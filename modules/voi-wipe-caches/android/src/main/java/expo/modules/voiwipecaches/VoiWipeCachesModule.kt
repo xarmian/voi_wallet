@@ -15,6 +15,14 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 
+/**
+ * The result of clearWebData, decided last, once every step has run. A
+ * provider without DELETE_BROWSING_DATA keeps IndexedDB, OPFS and service
+ * workers, so its clear is never complete even when no step threw.
+ */
+internal fun webDataCleared(failures: Int, browsingDataSupported: Boolean): Boolean =
+  failures == 0 && browsingDataSupported
+
 class VoiWipeCachesModule : Module() {
   private val context
     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
@@ -49,8 +57,9 @@ class VoiWipeCachesModule : Module() {
   }
 
   /**
-   * Resolves true once the cookie removal and, where the provider supports it,
-   * the browsing-data delete have both reported, and no step threw. Every
+   * Resolves true once the cookie removal and the browsing-data delete have
+   * both reported, and no step threw. A provider without the browsing-data
+   * delete resolves false after every fallback step has run (see below). Every
    * callback runs on the main looper, like this function, so the count of
    * outstanding steps needs no lock.
    */
@@ -81,6 +90,10 @@ class VoiWipeCachesModule : Module() {
     }
 
     val failures = mutableListOf<Throwable>()
+    // Set by the feature check below. False means only part of the site data
+    // can be cleared: every step still runs, but the result is false
+    // (webDataCleared).
+    var browsingDataSupported = false
     fun attempt(step: () -> Unit) {
       try {
         step()
@@ -93,7 +106,9 @@ class VoiWipeCachesModule : Module() {
     var pending = 1
     fun stepDone() {
       pending -= 1
-      if (pending == 0) promise.resolve(failures.isEmpty())
+      if (pending == 0) {
+        promise.resolve(webDataCleared(failures.size, browsingDataSupported))
+      }
     }
     fun startStep(start: (done: () -> Unit) -> Unit) {
       pending += 1
@@ -118,6 +133,7 @@ class VoiWipeCachesModule : Module() {
       failures.add(e)
       false
     }
+    browsingDataSupported = browsingData
     if (browsingData) {
       // All site data, including IndexedDB, OPFS and service workers. The
       // Runnable is posted to the main looper.
@@ -129,6 +145,9 @@ class VoiWipeCachesModule : Module() {
       // and Web SQL data only. Such providers keep IndexedDB, OPFS (origin
       // private file system) and service worker registrations, which no
       // public API removes; the app_webview directory holding them stays.
+      // The cookie, storage and cache steps all still run, but the result is
+      // false: the leftovers are reported as cache:web-data (cache-only, with
+      // the website-data wording), as when no provider exists at all.
       attempt { WebStorage.getInstance().deleteAllData() }
     }
 

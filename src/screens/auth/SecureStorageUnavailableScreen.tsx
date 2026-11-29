@@ -15,14 +15,13 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { redactError } from '@/utils/logRedaction';
-import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
+import { wipeAllLocalData } from '@/services/wipe';
 import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
-  wipeIncompleteNotice,
 } from '@/services/wipe/notices';
-import { WipeCachesIncompleteError } from '@/types/wallet';
+import type { WipeCachesIncompleteError } from '@/types/wallet';
 
 // Cross-platform confirm dialog (mirrors LockScreen.showAlert): on web there is
 // no native Alert, so fall back to window.confirm for the multi-button
@@ -68,8 +67,9 @@ const RESET_STEP_TIMEOUT_MS = 8000;
  * clearAll), and one that never settles keeps the wipe running for good. Past
  * this deadline the screen reports the wipe incomplete and frees its buttons,
  * and keeps following the same wipe: a late success shows the complete notice
- * and re-runs the check. It is longer than the boot's 30 s finish bound, so a
- * wipe the boot gave up on gets more time here.
+ * and re-runs the check (a late result with only library caches left does the
+ * same with the caches notice, TASK-597). It is longer than the boot's 30 s
+ * finish bound, so a wipe the boot gave up on gets more time here.
  */
 export const RECOVERY_WIPE_DEADLINE_MS = 120000;
 
@@ -158,10 +158,6 @@ export default function SecureStorageUnavailableScreen({
   // same wipe (wipeAllLocalData returns the running one) and owns its outcome,
   // so one outcome shows one notice.
   const attemptRef = useRef(0);
-  // TASK-597: set once a wipe failed only on library caches. Its key steps are
-  // confirmed and its request is cleared, so the next reset re-runs the cache
-  // step only, never the key deletion.
-  const cacheStepOnlyRef = useRef(false);
 
   const busy = isRetrying || isResetting;
 
@@ -190,38 +186,32 @@ export default function SecureStorageUnavailableScreen({
    * The screen already reported this wipe incomplete at the deadline. If it
    * later completes while this screen is mounted and no later press took it
    * over, show the complete notice and re-run the check, as the success path
-   * does. A later failure shows no new notice; one with only library caches
-   * left replaces the on-screen text with the caches text (TASK-597).
+   * does. A late result with only library caches left is finished too
+   * (TASK-597): the same steps with the caches notice instead. Any other late
+   * failure shows no new notice.
    */
   const followLateWipe = (wipe: Promise<void>, attempt: number) => {
     const current = () => mountedRef.current && attemptRef.current === attempt;
-    wipe.then(
-      async () => {
-        if (!current()) return;
-        setResetError(null);
-        setIsResetting(true);
-        showWipeCompleteNotice();
-        try {
-          await recheckAfterWipe();
-        } catch (error) {
-          console.error(
-            'Recheck after a late reset failed:',
-            redactError(error)
-          );
-        } finally {
-          if (mountedRef.current) {
-            setIsResetting(false);
-          }
-        }
-      },
-      (error: unknown) => {
-        if (!isCacheOnlyWipeFailure(error)) return;
-        cacheStepOnlyRef.current = true;
-        // The generic text shown at the deadline is wrong by now: the wallet
-        // and its keys are erased. No new notice, as for any late failure.
+    const finishLate = async (cachesLeft?: WipeCachesIncompleteError) => {
+      if (!current()) return;
+      setResetError(null);
+      setIsResetting(true);
+      if (cachesLeft) showWipeIncompleteNotice(cachesLeft);
+      else showWipeCompleteNotice();
+      try {
+        await recheckAfterWipe();
+      } catch (error) {
+        console.error('Recheck after a late reset failed:', redactError(error));
+      } finally {
         if (mountedRef.current) {
-          setResetError(wipeIncompleteNotice(error).body);
+          setIsResetting(false);
         }
+      }
+    };
+    wipe.then(
+      () => finishLate(),
+      (error: unknown) => {
+        if (isCacheOnlyWipeFailure(error)) return finishLate(error);
       }
     );
   };
@@ -237,6 +227,12 @@ export default function SecureStorageUnavailableScreen({
     setResetError(null);
     try {
       let wipe: Promise<void> | undefined;
+      // TASK-597: a result with only library caches left is finished. Every
+      // key and storage step is confirmed and the wipe cleared its request,
+      // so it moves on exactly as a complete wipe does, with the caches notice
+      // instead of the complete one. This matches LockScreen's reset and the
+      // boot resume in AuthContext; a later press runs the whole wipe again.
+      let cachesLeft: WipeCachesIncompleteError | undefined;
       try {
         // TASK-415 / TASK-469: reset fails closed when key material can't be
         // verifiably erased. wipeAllLocalData records the wipe request first, then
@@ -245,33 +241,31 @@ export default function SecureStorageUnavailableScreen({
         // complete; an incomplete wipe is finished by the next
         // launch. A keychain that fails every read can't support wallet setup
         // either; wiping metadata here would recreate TASK-413's orphan-PIN state.
-        if (cacheStepOnlyRef.current) {
-          const left = await clearLibraryCaches();
-          if (left.length > 0) throw new WipeCachesIncompleteError(left);
-        } else {
-          wipe = wipeAllLocalData();
-          await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');
-        }
+        wipe = wipeAllLocalData();
+        await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');
       } catch (error) {
-        const cacheOnly = isCacheOnlyWipeFailure(error);
-        if (cacheOnly) cacheStepOnlyRef.current = true;
-        if (mountedRef.current) {
-          setResetError(
-            cacheOnly
-              ? wipeIncompleteNotice(error).body
-              : "Couldn't erase all wallet data from secure storage. Restart your device and try again. If your device is low on storage, free some up first."
-          );
+        if (isCacheOnlyWipeFailure(error)) {
+          console.error('Reset left library caches:', redactError(error));
+          cachesLeft = error;
+        } else {
+          if (mountedRef.current) {
+            setResetError(
+              "Couldn't erase all wallet data from secure storage. Restart your device and try again. If your device is low on storage, free some up first."
+            );
+          }
+          // The same message as the lock screen; the user stays on this
+          // screen, and the next reset runs the whole wipe.
+          showWipeIncompleteNotice(error);
+          // Past the deadline the wipe is still running: keep following it.
+          if (wipe && error instanceof StepTimeoutError)
+            followLateWipe(wipe, attempt);
+          throw error;
         }
-        // The same message as the lock screen; the user stays on this screen.
-        showWipeIncompleteNotice(error);
-        // Past the deadline the wipe is still running: keep following it.
-        if (wipe && error instanceof StepTimeoutError)
-          followLateWipe(wipe, attempt);
-        throw error;
       }
-      cacheStepOnlyRef.current = false;
-      // Only after the wipe reported complete.
-      showWipeCompleteNotice();
+      // Only after the wipe reported complete, or confirmed every key and
+      // storage step with only caches left.
+      if (cachesLeft) showWipeIncompleteNotice(cachesLeft);
+      else showWipeCompleteNotice();
       await recheckAfterWipe();
     } catch (error) {
       // A throw here (or a recheck that re-lands on recovery without throwing)

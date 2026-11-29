@@ -22,4 +22,7 @@ dependencies {
   // WebStorageCompat.deleteBrowsingData (IndexedDB, OPFS, service workers).
   // The same version react-native-webview pins, so one copy is resolved.
   implementation "androidx.webkit:webkit:1.14.0"
+
+  // Plain JVM unit tests (src/test): the web-data result decision.
+  testImplementation 'junit:junit:4.13.2'
 }
