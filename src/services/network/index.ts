@@ -660,6 +660,29 @@ export class NetworkService {
   }
 
   /**
+   * Parse an ARC-200 balance read from the indexer (Mimir returns it as a
+   * string) into a trustworthy base-unit amount. A negative or fractional
+   * balance cannot be a holding (the indexer can report the mint source
+   * negative), so this returns null and callers omit the asset rather than
+   * show it or sum it into a total. Missing/empty maps to 0n. Never throws.
+   */
+  private parseArc200Balance(value: unknown): bigint | null {
+    if (value === undefined || value === null || value === '') {
+      return 0n;
+    }
+    if (typeof value === 'string') {
+      return /^\d+$/.test(value) ? BigInt(value) : null;
+    }
+    if (typeof value === 'number') {
+      return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+    }
+    if (typeof value === 'bigint') {
+      return value >= 0n ? value : null;
+    }
+    return null;
+  }
+
+  /**
    * Targeted balance lookup for a single asset (used by the send flow's asset
    * picker). Unlike getAccountBalance, this resolves only the requested asset
    * and skips the heavy parts of that pipeline — pricing, rekey info, and the
@@ -699,9 +722,17 @@ export class NetworkService {
         // risk showing an inflated balance.
         return null;
       }
+      const amount = this.parseArc200Balance(arc200Match.balance);
+      if (amount === null) {
+        // A negative or malformed balance cannot be a holding — omit it.
+        console.warn(
+          `Omitting ARC-200 ${arc200Match.contractId}: unusable balance`
+        );
+        return null;
+      }
       return {
         assetId: arc200Match.contractId,
-        amount: arc200Match.balance ? BigInt(arc200Match.balance) : 0n,
+        amount,
         decimals,
         name: arc200Match.name,
         symbol: arc200Match.symbol,
@@ -880,12 +911,28 @@ export class NetworkService {
       return algodAsset;
     });
 
-    // Add ARC-200 assets that don't exist in algod
-    const arc200Assets: AssetBalance[] = mimirArc200Assets.map(
-      (mimirAsset) => ({
+    // Add ARC-200 assets that don't exist in algod. An entry whose decimals or
+    // balance can't be trusted is omitted rather than shown or summed.
+    const arc200Assets: AssetBalance[] = [];
+    for (const mimirAsset of mimirArc200Assets) {
+      const decimals = this.normalizeDecimals(mimirAsset.decimals);
+      const amount = this.parseArc200Balance(mimirAsset.balance);
+      if (decimals === null || amount === null) {
+        const fields = [
+          decimals === null ? 'decimals' : null,
+          amount === null ? 'balance' : null,
+        ]
+          .filter(Boolean)
+          .join(' and ');
+        console.warn(
+          `Omitting ARC-200 ${mimirAsset.contractId}: unusable ${fields}`
+        );
+        continue;
+      }
+      arc200Assets.push({
         assetId: mimirAsset.contractId, // Use contractId as assetId for ARC-200
-        amount: mimirAsset.balance ? BigInt(mimirAsset.balance) : 0n,
-        decimals: mimirAsset.decimals,
+        amount,
+        decimals,
         name: mimirAsset.name,
         symbol: mimirAsset.symbol,
         imageUrl: mimirAsset.imageUrl,
@@ -893,8 +940,8 @@ export class NetworkService {
         verified: mimirAsset.verified,
         assetType: 'arc200',
         contractId: mimirAsset.contractId,
-      })
-    );
+      });
+    }
 
     return [...enhancedAssets, ...arc200Assets];
   }
