@@ -858,9 +858,10 @@ describe('library caches (TASK-597)', () => {
     }
   });
 
-  test('a native member that never settles is bounded: every delete is done and only that member is unresolved', async () => {
+  test('a native member that never settles is bounded: every delete is done, only that member is unresolved, and the wipe record and request are cleared', async () => {
     seedEverything();
     mockWebDataHangs = true;
+    const endWipe = jest.spyOn(AccountSecureStorage, 'endWipe');
     jest.useFakeTimers();
     try {
       const outcome = failure();
@@ -868,14 +869,54 @@ describe('library caches (TASK-597)', () => {
       const error = await outcome;
       expect(error).toBeInstanceOf(WipeIncompleteError);
       expect((error as WipeIncompleteError).keys).toEqual(['cache:web-data']);
+      // Every key step is confirmed, so the wipe itself is finished: the next
+      // launch must not resume it.
+      expect(endWipe).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
+      endWipe.mockRestore();
     }
     expectKeysAndStorageErased();
     // The other members still ran.
     for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
-    expect(mockPlain.get('voi_wipe_intent')).toBe('1');
+    expect(mockEvents).toContain('remove:voi_wipe_secure_leftovers');
+    expect(mockPlain.has('voi_wipe_secure_leftovers')).toBe(false);
+    expect(mockPlain.has('voi_wipe_intent')).toBe(false);
   });
+
+  test.each([
+    [
+      'a key the storage sweep leaves',
+      () => mockStickyKeys.add('some_unknown_key'),
+      'some_unknown_key',
+    ],
+    [
+      'a secure item whose delete fails',
+      () => mockSecureDeleteFailures.add('voi_wc_v1_session_key'),
+      'voi_wc_v1_session_key',
+    ],
+  ])(
+    'a cache failure alongside %s keeps the wipe record and request and does not end the wipe',
+    async (_what, fail, name) => {
+      seedEverything();
+      fail();
+      mockImageCacheResults = { disk: false, memory: true };
+      const endWipe = jest.spyOn(AccountSecureStorage, 'endWipe');
+      try {
+        const error = await failure();
+        expect(error).toBeInstanceOf(WipeIncompleteError);
+        expect((error as WipeIncompleteError).keys).toEqual(
+          expect.arrayContaining(['cache:images', name])
+        );
+        expect(endWipe).not.toHaveBeenCalled();
+      } finally {
+        endWipe.mockRestore();
+      }
+      expect(mockEvents).not.toContain('remove:voi_wipe_secure_leftovers');
+      expect(mockEvents).not.toContain('remove:voi_wipe_intent');
+      expect(mockPlain.get('voi_wipe_intent')).toBe('1');
+    }
+  );
 
   test.each([
     ['the disk cache', { disk: false, memory: true }],
@@ -920,7 +961,7 @@ describe('library caches (TASK-597)', () => {
     expect(mockEvents).not.toContain('cache-call:http');
   });
 
-  test('a complete wipe clears the leftover record and the request after the caches; a cache failure keeps both for the retry', async () => {
+  test('a complete wipe clears the leftover record and the request after the caches; so does a wipe whose only failure is a cache', async () => {
     seedEverything();
     await wipeAllLocalData();
     const lastCacheCall = Math.max(
@@ -934,6 +975,17 @@ describe('library caches (TASK-597)', () => {
     mockEvents.length = 0;
     seedEverything();
     mockImageCacheResults = { disk: false, memory: true };
+    const error = await failure();
+    expect(error).toBeInstanceOf(WipeIncompleteError);
+    expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+    expect(mockEvents).toContain('remove:voi_wipe_secure_leftovers');
+    expect(mockEvents).toContain('remove:voi_wipe_intent');
+    expect(mockPlain.has('voi_wipe_intent')).toBe(false);
+
+    // A failure outside the caches keeps both for the retry.
+    mockEvents.length = 0;
+    seedEverything();
+    mockStickyKeys.add('some_unknown_key');
     expect(await failure()).toBeInstanceOf(WipeIncompleteError);
     expect(mockEvents).not.toContain('remove:voi_wipe_secure_leftovers');
     expect(mockEvents).not.toContain('remove:voi_wipe_intent');

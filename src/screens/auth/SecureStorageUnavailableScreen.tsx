@@ -15,11 +15,14 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { redactError } from '@/utils/logRedaction';
-import { wipeAllLocalData } from '@/services/wipe';
+import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
 import {
+  isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
+  wipeIncompleteNotice,
 } from '@/services/wipe/notices';
+import { WipeIncompleteError } from '@/types/wallet';
 
 // Cross-platform confirm dialog (mirrors LockScreen.showAlert): on web there is
 // no native Alert, so fall back to window.confirm for the multi-button
@@ -155,6 +158,10 @@ export default function SecureStorageUnavailableScreen({
   // same wipe (wipeAllLocalData returns the running one) and owns its outcome,
   // so one outcome shows one notice.
   const attemptRef = useRef(0);
+  // TASK-597: set once a wipe failed only on library caches. Its key steps are
+  // confirmed and its request is cleared, so the next reset re-runs the cache
+  // step only, never the key deletion.
+  const cacheStepOnlyRef = useRef(false);
 
   const busy = isRetrying || isResetting;
 
@@ -206,7 +213,9 @@ export default function SecureStorageUnavailableScreen({
           }
         }
       },
-      () => {}
+      (error: unknown) => {
+        if (isCacheOnlyWipeFailure(error)) cacheStepOnlyRef.current = true;
+      }
     );
   };
 
@@ -229,21 +238,31 @@ export default function SecureStorageUnavailableScreen({
         // complete; an incomplete wipe is finished by the next
         // launch. A keychain that fails every read can't support wallet setup
         // either; wiping metadata here would recreate TASK-413's orphan-PIN state.
-        wipe = wipeAllLocalData();
-        await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');
+        if (cacheStepOnlyRef.current) {
+          const left = await clearLibraryCaches();
+          if (left.length > 0) throw new WipeIncompleteError(left);
+        } else {
+          wipe = wipeAllLocalData();
+          await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');
+        }
       } catch (error) {
+        const cacheOnly = isCacheOnlyWipeFailure(error);
+        if (cacheOnly) cacheStepOnlyRef.current = true;
         if (mountedRef.current) {
           setResetError(
-            "Couldn't erase all wallet data from secure storage. Restart your device and try again. If your device is low on storage, free some up first."
+            cacheOnly
+              ? wipeIncompleteNotice(error).body
+              : "Couldn't erase all wallet data from secure storage. Restart your device and try again. If your device is low on storage, free some up first."
           );
         }
         // The same message as the lock screen; the user stays on this screen.
-        showWipeIncompleteNotice();
+        showWipeIncompleteNotice(error);
         // Past the deadline the wipe is still running: keep following it.
         if (wipe && error instanceof StepTimeoutError)
           followLateWipe(wipe, attempt);
         throw error;
       }
+      cacheStepOnlyRef.current = false;
       // Only after the wipe reported complete.
       showWipeCompleteNotice();
       await recheckAfterWipe();

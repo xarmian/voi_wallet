@@ -106,6 +106,7 @@ const NOT_STORAGE_KEYS = new Set([
   'KEY_UNREADABLE_ADVICE', // user-facing copy
   'IPFS_SCHEME_PREFIX', // a URL scheme
   'SUPABASE_ANON_KEY', // an API key
+  'CACHE_NAME_PREFIX', // the wipe's report names for library caches
 ]);
 
 /** SDK constants imported by messagesRetention.ts (wc@2 storage prefixes). */

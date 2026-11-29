@@ -21,10 +21,12 @@ import {
   redactKeyName,
 } from './allowList';
 import {
+  CACHE_NAME_PREFIX,
   LEGACY_WALLET_BLOB_NAME,
   LEGACY_WALLET_SECURE_KEY,
   SECURE_LEFTOVERS_RECORD_KEY,
   WALLET_BLOB_NAME,
+  WEB_DATA_CACHE_NAME,
 } from './constants';
 import {
   WipeResetRun,
@@ -285,7 +287,7 @@ async function clearImageCaches(): Promise<boolean> {
  */
 const LIBRARY_CACHES: { name: string; clear: () => Promise<boolean> }[] = [
   { name: 'cache:images', clear: clearImageCaches },
-  { name: 'cache:web-data', clear: clearWebData },
+  { name: WEB_DATA_CACHE_NAME, clear: clearWebData },
   { name: 'cache:http', clear: clearHttpCache },
 ];
 
@@ -388,8 +390,17 @@ async function runWipe(): Promise<void> {
   // storage step above has run: the caches hold copies, never keys, so they
   // never hold up or reorder those steps.
   (await clearLibraryCaches()).forEach((name) => unresolved.add(name));
-  if (unresolved.size > 0)
-    throw new WipeIncompleteError([...unresolved].map(redactKeyName));
+  if (unresolved.size > 0) {
+    const names = [...unresolved];
+    // Only caches left: every key and storage step above is confirmed, so the
+    // wipe itself is finished and the next launch must not resume it (it would
+    // otherwise erase a wallet set up after this). It still reports the caches.
+    if (names.every((name) => name.startsWith(CACHE_NAME_PREFIX))) {
+      await clearLeftoverRecord();
+      await AccountSecureStorage.endWipe();
+    }
+    throw new WipeIncompleteError(names.map(redactKeyName));
+  }
   await clearLeftoverRecord();
   await AccountSecureStorage.endWipe();
 }
@@ -409,6 +420,14 @@ async function runWipe(): Promise<void> {
  * when every step is complete; otherwise it throws WipeIncompleteError naming
  * what is unresolved (never values). Callers must not show "deleted" or route
  * to onboarding on any throw.
+ *
+ * Cache-only contract (TASK-597): when every step before the caches is
+ * confirmed and the only unresolved names are cache:*, the wipe still clears
+ * the leftover record and the request (so the next launch does not resume it)
+ * and then throws WipeIncompleteError naming those caches. A caller retrying
+ * that result re-runs clearLibraryCaches() only, never the key steps. Any
+ * unresolved name outside cache:* keeps the record and the request, so the
+ * next boot finishes the wipe and fails closed until it does.
  *
  * One wipe at a time: a call made while a wipe is running (a Retry after a
  * boot-time timeout abandoned it, or a recheck during a user-started wipe)

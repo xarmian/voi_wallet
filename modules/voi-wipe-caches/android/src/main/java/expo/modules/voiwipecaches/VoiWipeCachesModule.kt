@@ -1,8 +1,13 @@
 package expo.modules.voiwipecaches
 
+import android.content.Context
+import android.os.Build
+import android.util.AndroidRuntimeException
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Queues
@@ -17,55 +22,16 @@ class VoiWipeCachesModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("VoiWipeCaches")
 
-    // Every WebView's cookies, storage and cache. These are process-wide and
-    // safe with a live WebView. The app_webview directory is never deleted: a
-    // live WebView process holds it. Resolves true once the cookie removal has
-    // reported and no step threw.
+    // Every WebView's cookies, storage and cache, on the main thread. These are
+    // process-wide and safe with a live WebView. The app_webview directory is
+    // never deleted: a live WebView process holds it.
     AsyncFunction("clearWebData") { promise: Promise ->
-      val ctx = context
-      val failures = mutableListOf<Throwable>()
-      fun attempt(step: () -> Unit) {
-        try {
-          step()
-        } catch (e: Throwable) {
-          failures.add(e)
-        }
-      }
-      fun settle() = promise.resolve(failures.isEmpty())
-
-      val cookies = try {
-        CookieManager.getInstance()
-      } catch (e: Throwable) {
-        failures.add(e)
-        null
-      }
-      attempt { WebStorage.getInstance().deleteAllData() }
-      attempt {
-        val webView = WebView(ctx)
-        try {
-          webView.clearCache(true)
-        } finally {
-          webView.destroy()
-        }
-      }
-      if (cookies == null) {
-        settle()
-      } else {
-        try {
-          // The callback runs on this (main) looper, after this block returns.
-          cookies.removeAllCookies { _ ->
-            attempt { cookies.flush() }
-            settle()
-          }
-        } catch (e: Throwable) {
-          failures.add(e)
-          settle()
-        }
-      }
+      clearWebData(context, promise)
     }.runOnQueue(Queues.MAIN)
 
     // React Native's OkHttp response cache (NetworkingModule, see
-    // OkHttpClientProvider). No second client or Cache is opened on this
+    // OkHttpClientProvider), on the module's background queue: a file delete
+    // needs no UI thread. No second client or Cache is opened on this
     // directory: two Caches on one directory corrupt each other. Resolves true
     // only if the directory is gone afterwards.
     AsyncFunction("clearHttpCache") { promise: Promise ->
@@ -79,6 +45,98 @@ class VoiWipeCachesModule : Module() {
         false
       }
       promise.resolve(gone)
-    }.runOnQueue(Queues.MAIN)
+    }
+  }
+
+  /**
+   * Resolves true once the cookie removal and, where the provider supports it,
+   * the browsing-data delete have both reported, and no step threw. Every
+   * callback runs on the main looper, like this function, so the count of
+   * outstanding steps needs no lock.
+   */
+  private fun clearWebData(ctx: Context, promise: Promise) {
+    // No WebView provider (the System WebView is missing, disabled or broken):
+    // no WebView ever ran in this app, so nothing was stored.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+      WebView.getCurrentWebViewPackage() == null
+    ) {
+      promise.resolve(true)
+      return
+    }
+    val cookies = try {
+      CookieManager.getInstance()
+    } catch (e: AndroidRuntimeException) {
+      // How WebViewFactory reports a provider it cannot find or load
+      // (MissingWebViewPackageException is not public); also the only check
+      // below API 26.
+      promise.resolve(true)
+      return
+    } catch (e: Throwable) {
+      promise.resolve(false)
+      return
+    }
+
+    val failures = mutableListOf<Throwable>()
+    fun attempt(step: () -> Unit) {
+      try {
+        step()
+      } catch (e: Throwable) {
+        failures.add(e)
+      }
+    }
+    // One for this function, released at its end, so a callback that reports
+    // early cannot settle before every step has started.
+    var pending = 1
+    fun stepDone() {
+      pending -= 1
+      if (pending == 0) promise.resolve(failures.isEmpty())
+    }
+    fun startStep(start: (done: () -> Unit) -> Unit) {
+      pending += 1
+      try {
+        start(::stepDone)
+      } catch (e: Throwable) {
+        failures.add(e)
+        stepDone()
+      }
+    }
+
+    startStep { done ->
+      cookies.removeAllCookies { _ ->
+        attempt { cookies.flush() }
+        done()
+      }
+    }
+
+    val browsingData = try {
+      WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)
+    } catch (e: Throwable) {
+      failures.add(e)
+      false
+    }
+    if (browsingData) {
+      // All site data, including IndexedDB, OPFS and service workers. The
+      // Runnable is posted to the main looper.
+      startStep { done ->
+        WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) { done() }
+      }
+    } else {
+      // A provider without DELETE_BROWSING_DATA: this clears the Web Storage
+      // and Web SQL data only. Such providers keep IndexedDB, OPFS (origin
+      // private file system) and service worker registrations, which no
+      // public API removes; the app_webview directory holding them stays.
+      attempt { WebStorage.getInstance().deleteAllData() }
+    }
+
+    attempt {
+      val webView = WebView(ctx)
+      try {
+        webView.clearCache(true)
+      } finally {
+        webView.destroy()
+      }
+    }
+
+    stepDone()
   }
 }

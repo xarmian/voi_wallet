@@ -29,11 +29,13 @@ import { useAuth } from '@/contexts/AuthContext';
 import { AccountSecureStorage } from '@/services/secure';
 import type { PinThrottleState } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
-import { wipeAllLocalData } from '@/services/wipe';
+import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
 import {
+  isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
 } from '@/services/wipe/notices';
+import { WipeIncompleteError } from '@/types/wallet';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
 import { SECURITY_CONFIG, SECURITY_MESSAGES } from '@/config/security';
@@ -432,17 +434,31 @@ export default function LockScreen({
     );
   };
 
+  // TASK-597: set once a wipe from this screen failed only on library caches.
+  // Its key steps are confirmed and its request is cleared, so a retry re-runs
+  // the cache step only, never the key deletion. This screen unmounts before
+  // any new wallet can exist (setup needs it uncovered), so the flag cannot
+  // reach one.
+  const cacheStepOnlyRef = useRef(false);
+
   const performReset = async () => {
     // TASK-469: one bounded, verified wipe. It resolves ONLY when everything is
     // erased; on any failure the user stays on this screen with a plain message
     // and the wipe request stays recorded, so the next launch finishes it.
     try {
-      await wipeAllLocalData();
+      if (cacheStepOnlyRef.current) {
+        const left = await clearLibraryCaches();
+        if (left.length > 0) throw new WipeIncompleteError(left);
+      } else {
+        await wipeAllLocalData();
+      }
     } catch (error) {
       console.error('Reset error:', redactError(error));
-      showWipeIncompleteNotice();
+      if (isCacheOnlyWipeFailure(error)) cacheStepOnlyRef.current = true;
+      showWipeIncompleteNotice(error);
       return;
     }
+    cacheStepOnlyRef.current = false;
 
     // TASK-469: everything is gone, so the routes under this overlay are the
     // previous wallet's. Send the root to Onboarding while still covered.

@@ -97,9 +97,11 @@ jest.mock('@/services/wallet', () => ({
 // The library caches the wipe clears last report cleared (jest has no
 // expo-image native module); their failures are tested in
 // wipeAllLocalData.test.ts.
+// mockImageDiskCleared = false makes the image cache the one failure.
+let mockImageDiskCleared = true;
 jest.mock('expo-image', () => ({
   Image: {
-    clearDiskCache: async () => true,
+    clearDiskCache: async () => mockImageDiskCleared,
     clearMemoryCache: async () => true,
   },
 }));
@@ -167,6 +169,7 @@ beforeEach(() => {
   mockWalletsHang = false;
   mockBlobStillThere = false;
   mockBlobVerifyFailure = false;
+  mockImageDiskCleared = true;
   mockNonceCounter = 0;
   (
     AccountSecureStorage as unknown as Record<string, unknown>
@@ -237,6 +240,50 @@ describe('marker lifecycle', () => {
     });
     expect(mockPlainValues.get(MARKER)).toBe('1');
     expect(mockSecureValues.has(secretKey('one'))).toBe(false);
+  });
+
+  test('a wipe whose only failure is a library cache clears the request: the next boot does not resume it', async () => {
+    seedWallet(['one']);
+    mockImageDiskCleared = false;
+    await expect(wipeAllLocalData()).rejects.toMatchObject({
+      name: 'WipeIncompleteError',
+      keys: ['cache:images'],
+    });
+    expectEverythingGone(['one']);
+    // What the boot reads to decide whether to finish a wipe.
+    await expect(AccountSecureStorage.readWipeIntentStrict()).resolves.toBe(
+      false
+    );
+  });
+
+  test('a cache failure alongside a storage key the sweep leaves keeps the request: the next boot resumes the wipe', async () => {
+    seedWallet(['one']);
+    mockPlainValues.set('some_unknown_key', 'x');
+    mockImageDiskCleared = false;
+    (require('@/platform').storage.multiRemove as jest.Mock).mockImplementation(
+      async (keys: string[]) => {
+        keys
+          .filter((key) => key !== 'some_unknown_key')
+          .forEach((key) => mockPlainValues.delete(key));
+      }
+    );
+    try {
+      const error = await wipeAllLocalData().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(
+        expect.arrayContaining(['cache:images', 'some_unknown_key'])
+      );
+    } finally {
+      (
+        require('@/platform').storage.multiRemove as jest.Mock
+      ).mockImplementation(async (keys: string[]) => {
+        keys.forEach((key) => mockPlainValues.delete(key));
+      });
+    }
+    expect(mockPlainValues.get(MARKER)).toBe('1');
+    await expect(AccountSecureStorage.readWipeIntentStrict()).resolves.toBe(
+      true
+    );
   });
 
   test('readWipeIntentStrict reports the marker and fails on a read error', async () => {

@@ -17,3 +17,9 @@ android {
     versionName '1.0.0'
   }
 }
+
+dependencies {
+  // WebStorageCompat.deleteBrowsingData (IndexedDB, OPFS, service workers).
+  // The same version react-native-webview pins, so one copy is resolved.
+  implementation "androidx.webkit:webkit:1.14.0"
+}
