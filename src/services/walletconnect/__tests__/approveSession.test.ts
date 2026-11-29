@@ -103,7 +103,9 @@ const account = (address: string): AccountMetadata =>
 
 const proposalWith = (
   required?: string[],
-  optional?: string[]
+  optional?: string[],
+  requiredMethods: string[] = [],
+  optionalMethods: string[] = []
 ): SessionProposal =>
   ({
     id: 1,
@@ -113,10 +115,14 @@ const proposalWith = (
       metadata: { name: 'dApp', description: '', url: '', icons: [] },
     },
     requiredNamespaces: required
-      ? { algorand: { chains: required, methods: [], events: [] } }
+      ? {
+          algorand: { chains: required, methods: requiredMethods, events: [] },
+        }
       : {},
     optionalNamespaces: optional
-      ? { algorand: { chains: optional, methods: [], events: [] } }
+      ? {
+          algorand: { chains: optional, methods: optionalMethods, events: [] },
+        }
       : undefined,
     expiryTimestamp: 0,
   }) as SessionProposal;
@@ -318,6 +324,60 @@ it('approves only covered Voi using the real SDK namespace builder', async () =>
   expect(
     (mockApprove.mock.calls as any)[0][0].namespaces.algorand.accounts
   ).toEqual([`${VOI}:RK`]);
+});
+
+// TASK-583: the session advertises only the methods a request is served for
+// (algo_signTxn), plus any ALGORAND_METHODS entry the dApp REQUIRES (dropping a
+// required method would make the SDK builder throw and the dApp fail to
+// connect). Driven through the REAL SDK namespace builder.
+describe('advertised methods (real SDK namespace builder)', () => {
+  const approvedMethods = (): string[] =>
+    (mockApprove.mock.calls as any)[0][0].namespaces.algorand.methods;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAllowUnsupportedNetworks = false;
+    jest.mocked(Keys.getSigningInfo).mockResolvedValue({
+      canSign: true,
+      signingAddress: 'AAAA',
+      isRekeyed: false,
+    });
+    const { buildApprovedNamespaces } = require('@walletconnect/utils');
+    buildApprovedNamespaces.mockImplementationOnce(
+      jest.requireActual('@walletconnect/utils').buildApprovedNamespaces
+    );
+  });
+
+  it('does not advertise unhandled OPTIONAL methods', async () => {
+    await WalletConnectService.getInstance().approveSession(
+      proposalWith(
+        [VOI],
+        [ALGO],
+        ['algo_signTxn'],
+        ['algo_signTxn', 'algo_signData', 'algo_signAndPostTxn']
+      ),
+      [account('AAAA')]
+    );
+    expect(approvedMethods()).toEqual(['algo_signTxn']);
+  });
+
+  it('still connects a dApp that REQUIRES an unhandled ALGORAND_METHODS entry', async () => {
+    await WalletConnectService.getInstance().approveSession(
+      proposalWith([VOI], undefined, ['algo_signTxn', 'algo_signData']),
+      [account('AAAA')]
+    );
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+    expect(approvedMethods()).toContain('algo_signData');
+  });
+
+  // With no namespaces at all the SDK builder returns our supported namespaces
+  // verbatim, so this is where the advertised list reaches the dApp unfiltered.
+  it('advertises exactly algo_signTxn when the proposal lists no methods', async () => {
+    await WalletConnectService.getInstance().approveSession(proposalWith(), [
+      account('AAAA'),
+    ]);
+    expect(approvedMethods()).toEqual(['algo_signTxn']);
+  });
 });
 
 it('DEFECT rejectProposal preserves the coordinator code and message', async () => {

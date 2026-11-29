@@ -31,6 +31,7 @@ import {
   areAllRequiredChainsSupported,
   normalizeV1Metadata,
   parseAccountAddress,
+  advertisedMethods,
 } from './utils';
 import { DEFAULT_NAMESPACES } from './config';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -866,7 +867,7 @@ export class WalletConnectService extends EventEmitter {
       const supportedNamespaces = {
         algorand: {
           chains: chainsToInclude,
-          methods: DEFAULT_NAMESPACES.algorand.methods,
+          methods: advertisedMethods(proposal),
           events: DEFAULT_NAMESPACES.algorand.events,
           accounts: formattedAccounts,
         },

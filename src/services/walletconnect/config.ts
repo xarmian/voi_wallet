@@ -60,6 +60,9 @@ export const ALGORAND_METHODS = [
   'algo_signData',
 ];
 
+// The methods a session request is actually served for (signRequestController).
+export const WALLETCONNECT_HANDLED_METHODS = ['algo_signTxn'];
+
 export const ALGORAND_EVENTS = ['accountsChanged', 'chainChanged'];
 
 export const WALLETCONNECT_CONFIG: WalletConnectConfig = {

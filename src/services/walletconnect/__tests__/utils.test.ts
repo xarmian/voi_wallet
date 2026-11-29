@@ -33,8 +33,14 @@ import {
   areAllRequiredChainsSupported,
   getChainIdByGenesisHash,
   getNetworkByGenesisHash,
+  advertisedMethods,
 } from '../utils';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import {
+  VOI_CHAIN_DATA,
+  ALGORAND_MAINNET_CHAIN_DATA,
+  ALGORAND_METHODS,
+  WALLETCONNECT_HANDLED_METHODS,
+} from '../config';
 import { WalletConnectSession, SessionProposal } from '../types';
 import {
   AccountType,
@@ -1050,5 +1056,95 @@ describe('getNetworkByGenesisHash', () => {
   it('returns null for malformed / wrong-length hash strings', () => {
     expect(getNetworkByGenesisHash('not-a-real-genesis-hash!!!')).toBeNull();
     expect(getNetworkByGenesisHash(hexToBase64('deadbeefdeadbeef'))).toBeNull();
+  });
+});
+
+// ===========================================================================
+// advertisedMethods (TASK-583)
+// ===========================================================================
+
+describe('advertisedMethods', () => {
+  const withRequired = (methods: string[]) =>
+    makeProposal({
+      requiredNamespaces: { algorand: { chains: [VOI], methods, events: [] } },
+    });
+
+  it('advertises only the handled methods when nothing is required', () => {
+    expect(advertisedMethods(withRequired([]))).toEqual(['algo_signTxn']);
+  });
+
+  it('every handled method is an ALGORAND_METHODS entry', () => {
+    for (const method of WALLETCONNECT_HANDLED_METHODS) {
+      expect(ALGORAND_METHODS).toContain(method);
+    }
+  });
+
+  it('adds required ALGORAND_METHODS entries in ALGORAND_METHODS order', () => {
+    expect(
+      advertisedMethods(
+        withRequired(['algo_signData', 'algo_accounts', 'algo_signTxn'])
+      )
+    ).toEqual(['algo_accounts', 'algo_signTxn', 'algo_signData']);
+  });
+
+  it('deduplicates a required method that is also handled or repeated', () => {
+    expect(
+      advertisedMethods(
+        withRequired(['algo_signTxn', 'algo_signData', 'algo_signData'])
+      )
+    ).toEqual(['algo_signTxn', 'algo_signData']);
+  });
+
+  it('does not add a required method outside ALGORAND_METHODS', () => {
+    expect(
+      advertisedMethods(withRequired(['algo_signTxn', 'eth_sendTransaction']))
+    ).toEqual(['algo_signTxn']);
+  });
+
+  it('ignores OPTIONAL methods', () => {
+    expect(
+      advertisedMethods(
+        makeProposal({
+          optionalNamespaces: {
+            algorand: { chains: [VOI], methods: ALGORAND_METHODS, events: [] },
+          },
+        })
+      )
+    ).toEqual(['algo_signTxn']);
+  });
+
+  it('reads required methods from a chain-keyed algorand namespace', () => {
+    expect(
+      advertisedMethods(
+        makeProposal({
+          requiredNamespaces: {
+            [VOI]: { methods: ['algo_signTxn', 'algo_signData'], events: [] },
+            eip155: {
+              chains: [UNSUPPORTED_CHAIN],
+              methods: ['algo_accounts'],
+              events: [],
+            },
+          } as any,
+        })
+      )
+    ).toEqual(['algo_signTxn', 'algo_signData']);
+  });
+
+  it('tolerates a missing requiredNamespaces or algorand namespace', () => {
+    expect(
+      advertisedMethods({
+        ...makeProposal({}),
+        requiredNamespaces: undefined,
+      } as unknown as SessionProposal)
+    ).toEqual(['algo_signTxn']);
+    expect(
+      advertisedMethods(
+        makeProposal({
+          requiredNamespaces: {
+            eip155: { chains: [UNSUPPORTED_CHAIN], methods: [], events: [] },
+          },
+        })
+      )
+    ).toEqual(['algo_signTxn']);
   });
 });
