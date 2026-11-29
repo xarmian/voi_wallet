@@ -22,6 +22,7 @@ const mockGetSubscription = jest.fn();
 const mockDisableAccount = jest.fn();
 const mockUnsubscribeAccount = jest.fn();
 const mockSubscribeAccount = jest.fn();
+const mockUpdatePreferences = jest.fn();
 jest.mock('@/services/notifications', () => {
   const types = jest.requireActual('@/services/notifications/types');
   return {
@@ -35,6 +36,8 @@ jest.mock('@/services/notifications', () => {
       unsubscribeAccount: (address: string) => mockUnsubscribeAccount(address),
       subscribeAccount: (address: string, prefs: unknown) =>
         mockSubscribeAccount(address, prefs),
+      updatePreferences: (address: string, prefs: unknown) =>
+        mockUpdatePreferences(address, prefs),
       initialize: jest.fn(async () => {}),
       registerPushToken: jest.fn(async () => 'push-token'),
     },
@@ -87,6 +90,7 @@ beforeEach(() => {
   mockDisableAccount.mockResolvedValue(true);
   mockUnsubscribeAccount.mockResolvedValue(true);
   mockSubscribeAccount.mockResolvedValue(true);
+  mockUpdatePreferences.mockResolvedValue(true);
   appStateListeners = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((
     _type: string,
@@ -316,6 +320,62 @@ it('Disable writes an off row instead of deleting it, and the switch ends off', 
     minVoiAmount: 9_000_000,
   });
   expect(mockUnsubscribeAccount).not.toHaveBeenCalled();
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+// Switch order: master, messages, VOI, block rewards, ARC-200, NFT, outgoing.
+const nftSwitch = (view: Awaited<ReturnType<typeof mount>>) =>
+  view.getAllByRole('switch')[5];
+
+it('Disable waits for a preference write in flight before writing the off row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(nftSwitch(view)).toBeChecked();
+  const write = deferred<boolean>();
+  mockUpdatePreferences.mockReturnValue(write.promise);
+
+  // Start the write and leave it in flight. fireEvent would wait for the
+  // handler (and so for this write); the host switch's onChange calls
+  // onValueChange without returning its promise.
+  await act(async () => {
+    nftSwitch(view).props.onChange({ nativeEvent: { value: false } });
+  });
+  expect(mockUpdatePreferences).toHaveBeenCalledTimes(1);
+  confirmDestructiveAlerts();
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockDisableAccount).not.toHaveBeenCalled();
+
+  await act(async () => {
+    write.resolve(true);
+  });
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+});
+
+it('sends no preference write while Disable is writing the off row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  const disable = deferred<boolean>();
+  mockDisableAccount.mockReturnValue(disable.promise);
+  confirmDestructiveAlerts();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+  await fireEvent(nftSwitch(view), 'valueChange', true);
+  expect(mockUpdatePreferences).not.toHaveBeenCalled();
+
+  await act(async () => {
+    disable.resolve(true);
+  });
   expect(masterSwitch(view)).not.toBeChecked();
 });
 

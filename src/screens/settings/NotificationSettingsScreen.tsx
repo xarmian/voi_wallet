@@ -328,6 +328,9 @@ export default function NotificationSettingsScreen() {
   // Loads can resolve out of order after a quick account change; only the
   // newest applies its results.
   const loadSeq = useRef(0);
+  // Preference writes in flight, and whether a Disable is writing the off row.
+  const preferenceWrites = useRef(new Set<Promise<boolean>>());
+  const disabling = useRef(false);
   const [preferences, setPreferences] = useState<NotificationPreferences>(
     DEFAULT_NOTIFICATION_PREFERENCES
   );
@@ -512,7 +515,12 @@ export default function NotificationSettingsScreen() {
           style: 'destructive',
           onPress: async () => {
             setIsSaving(true);
+            // Block new preference writes, and let any in flight land first,
+            // so none reaches the server after the off row and turns a type
+            // back on.
+            disabling.current = true;
             try {
+              await Promise.allSettled(Array.from(preferenceWrites.current));
               // Keep the row with every flag off: a deleted row would be
               // re-subscribed with defaults at the next launch (TASK-603).
               const disabled = await notificationService.disableAccount(
@@ -538,6 +546,7 @@ export default function NotificationSettingsScreen() {
               console.error('Failed to disable notifications:', error);
               Alert.alert('Error', 'Failed to disable notifications.');
             } finally {
+              disabling.current = false;
               setIsSaving(false);
             }
           },
@@ -548,17 +557,21 @@ export default function NotificationSettingsScreen() {
 
   const updatePreference = useCallback(
     async (key: keyof NotificationPreferences, value: boolean | number) => {
-      if (!selectedAccount || !notificationsEnabled) return;
+      if (!selectedAccount || !notificationsEnabled || disabling.current) {
+        return;
+      }
 
       const newPreferences = { ...preferences, [key]: value };
       setPreferences(newPreferences);
 
       // Save to server (debounced for sliders)
+      const write = notificationService.updatePreferences(
+        selectedAccount.address,
+        { [key]: value }
+      );
+      preferenceWrites.current.add(write);
       try {
-        const saved = await notificationService.updatePreferences(
-          selectedAccount.address,
-          { [key]: value }
-        );
+        const saved = await write;
         if (!saved) throw new Error('Notification preference save failed');
       } catch (error) {
         console.error('Failed to update preference:', error);
@@ -568,6 +581,8 @@ export default function NotificationSettingsScreen() {
           'Error',
           "Couldn't save notification setting. Please try again."
         );
+      } finally {
+        preferenceWrites.current.delete(write);
       }
     },
     [selectedAccount, notificationsEnabled, preferences]
