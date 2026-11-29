@@ -25,7 +25,10 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { AccountSecureStorage } from '@/services/secure';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
-import { showWipeCompleteNotice } from '@/services/wipe/notices';
+import {
+  showWipeCompleteNotice,
+  showWipeIncompleteNotice,
+} from '@/services/wipe/notices';
 import { WipeIncompleteError } from '@/types/wallet';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
@@ -84,6 +87,9 @@ jest.mock('@/services/wipe', () => ({
 }));
 jest.mock('@/services/wipe/notices', () => ({
   showWipeCompleteNotice: jest.fn(),
+  showWipeIncompleteNotice: jest.fn(),
+  isCacheOnlyWipeFailure: jest.requireActual('@/services/wipe/notices')
+    .isCacheOnlyWipeFailure,
 }));
 
 // TASK-213 restore-before-PIN breadcrumb. Separate submodule path (NOT the
@@ -302,6 +308,7 @@ beforeEach(() => {
   mockWipeAllLocalData.mockResolvedValue(undefined);
   mockIsWipeInFlight.mockReturnValue(false);
   mockShowWipeComplete.mockClear();
+  (showWipeIncompleteNotice as jest.Mock).mockClear();
 });
 
 afterEach(() => {
@@ -1636,6 +1643,38 @@ describe('interrupted wipe (wipe-intent marker)', () => {
     expect(mockShowWipeComplete).not.toHaveBeenCalled();
     expect(mockHasWalletStrict).not.toHaveBeenCalled();
     expect(mockHasPinStrict).not.toHaveBeenCalled();
+  });
+
+  test('a finish that left only library caches boots normally with the caches notice, never the recovery screen', async () => {
+    mockReadWipeIntent.mockResolvedValue(true);
+    const error = new WipeIncompleteError(['cache:web-data', 'cache:http']);
+    mockWipeAllLocalData.mockRejectedValue(error);
+    mockHasWalletStrict.mockResolvedValue(false);
+    mockHasPinStrict.mockResolvedValue(false);
+
+    const { result } = await mountAuth();
+
+    expect(result.current.authState.securityUnavailable).toBe(false);
+    expect(result.current.authState.authChecked).toBe(true);
+    expect(result.current.authState.hasWallet).toBe(false);
+    expect(mockHasWalletStrict).toHaveBeenCalled();
+    expect(mockShowWipeComplete).not.toHaveBeenCalled();
+    expect(showWipeIncompleteNotice).toHaveBeenCalledTimes(1);
+    expect(showWipeIncompleteNotice).toHaveBeenCalledWith(error);
+  });
+
+  test('a finish that left a cache AND anything else still fails closed', async () => {
+    mockReadWipeIntent.mockResolvedValue(true);
+    mockWipeAllLocalData.mockRejectedValue(
+      new WipeIncompleteError(['cache:http', 'k'])
+    );
+
+    const { result } = await mountAuth();
+
+    expect(result.current.authState.securityUnavailable).toBe(true);
+    expect(mockShowWipeComplete).not.toHaveBeenCalled();
+    expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+    expect(mockHasWalletStrict).not.toHaveBeenCalled();
   });
 
   test('a timed-out finish fails closed with no notice', async () => {
