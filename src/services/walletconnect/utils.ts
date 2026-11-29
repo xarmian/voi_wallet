@@ -9,7 +9,12 @@ import {
 import type { WalletConnectV1PeerMeta } from './v1/types';
 import { AccountType, AccountMetadata } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './config';
+import {
+  VOI_CHAIN_DATA,
+  ALGORAND_MAINNET_CHAIN_DATA,
+  ALGORAND_METHODS,
+  WALLETCONNECT_HANDLED_METHODS,
+} from './config';
 
 const GENESIS_HASH_NETWORK_MAP: Record<
   string,
@@ -303,6 +308,21 @@ export function getProposalChains(
   return chains.length
     ? chains
     : [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId];
+}
+
+/**
+ * Methods to advertise for a session (TASK-583): the handled methods, plus any
+ * ALGORAND_METHODS entry the proposal REQUIRES so that dApp still connects. In
+ * ALGORAND_METHODS order, deduplicated; a required method outside
+ * ALGORAND_METHODS is left for the SDK builder to reject.
+ */
+export function advertisedMethods(proposal: SessionProposal): string[] {
+  const required = proposal.requiredNamespaces?.algorand?.methods ?? [];
+  return ALGORAND_METHODS.filter(
+    (method) =>
+      WALLETCONNECT_HANDLED_METHODS.includes(method) ||
+      required.includes(method)
+  );
 }
 
 export function formatChainId(genesisHash: string): string {
