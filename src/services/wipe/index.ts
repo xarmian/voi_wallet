@@ -422,15 +422,17 @@ async function runWipe(): Promise<void> {
  * clear the request. It resolves ONLY
  * when every step is complete; otherwise it throws WipeIncompleteError naming
  * what is unresolved (never values). Callers must not show "deleted" or route
- * to onboarding on any throw.
+ * to onboarding on any throw, with one exception: WipeCachesIncompleteError
+ * (below), after which callers move on to onboarding with the caches notice,
+ * never the "deleted" one.
  *
  * Cache-only contract (TASK-597): when every step before the caches is
  * confirmed and only the cache step failed, the wipe still clears the leftover
  * record and the request (so the next launch does not resume it) and then
  * throws WipeCachesIncompleteError naming those caches. Callers tell it apart
  * by type (isCacheOnlyWipeFailure), never by name: a storage key may be named
- * cache:* too. A caller treats that result as finished (it never re-runs the
- * key steps). Any failure before the cache step throws a plain
+ * cache:* too. A caller treats that result as finished: it moves on as after a
+ * complete wipe and never re-runs the key steps. Any failure before the cache step throws a plain
  * WipeIncompleteError and keeps the record and the request, so the next boot
  * finishes the wipe and fails closed until it does.
  *
