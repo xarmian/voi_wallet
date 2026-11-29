@@ -406,6 +406,9 @@ export default function NotificationSettingsScreen() {
       }
     } catch (error) {
       console.error('Failed to load notification preferences:', error);
+      // A thrown read leaves the previous account's state behind; disable the
+      // switch rather than write it to this account.
+      if (load === loadSeq.current) setSubscription('unknown');
     } finally {
       if (load === loadSeq.current) setIsLoading(false);
     }

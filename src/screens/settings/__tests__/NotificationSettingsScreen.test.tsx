@@ -475,3 +475,22 @@ it('disables the switch when the subscription read fails', async () => {
   // toBeDisabled (accessibility state only) does not read.
   expect(masterSwitch(view).props.disabled).toBe(true);
 });
+
+it('disables the switch, not the previous account state, when a later load throws', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(masterSwitch(view)).toBeChecked();
+
+  mockGetSubscription.mockRejectedValue(new Error('network'));
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => {
+    mockModal.onAccountSelect!('a2');
+  });
+
+  expect(masterSwitch(view)).not.toBeChecked();
+  expect(masterSwitch(view).props.disabled).toBe(true);
+});
