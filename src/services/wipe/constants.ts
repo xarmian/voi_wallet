@@ -23,12 +23,5 @@ export const LEGACY_WALLET_SECURE_KEY = 'voi_wallet_metadata';
  */
 export const SECURE_LEFTOVERS_RECORD_KEY = 'voi_wipe_secure_leftovers';
 
-/**
- * TASK-597: the prefix of the names the wipe reports for library-managed
- * caches (cache:images, cache:web-data, cache:http). They hold copies, never
- * keys.
- */
-export const CACHE_NAME_PREFIX = 'cache:';
-
 /** TASK-597: the cache name for WebView data (cookies, site storage, caches). */
 export const WEB_DATA_CACHE_NAME = 'cache:web-data';

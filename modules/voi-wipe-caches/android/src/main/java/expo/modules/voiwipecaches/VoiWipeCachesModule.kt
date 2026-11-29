@@ -55,12 +55,15 @@ class VoiWipeCachesModule : Module() {
    * outstanding steps needs no lock.
    */
   private fun clearWebData(ctx: Context, promise: Promise) {
-    // No WebView provider (the System WebView is missing, disabled or broken):
-    // no WebView ever ran in this app, so nothing was stored.
+    // No WebView provider now (the System WebView is missing, disabled or
+    // broken): no provider can load, so nothing can be cleared through the
+    // WebView APIs. That says nothing about a provider that ran earlier, so
+    // its data may remain in app_webview (never deleted here). It is reported
+    // as cache:web-data, which is cache-only and never blocks boot.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
       WebView.getCurrentWebViewPackage() == null
     ) {
-      promise.resolve(true)
+      promise.resolve(false)
       return
     }
     val cookies = try {
@@ -68,8 +71,9 @@ class VoiWipeCachesModule : Module() {
     } catch (e: AndroidRuntimeException) {
       // How WebViewFactory reports a provider it cannot find or load
       // (MissingWebViewPackageException is not public); also the only check
-      // below API 26.
-      promise.resolve(true)
+      // below API 26. As above: nothing can be cleared, and data an earlier
+      // provider stored may remain, so this is reported as not cleared.
+      promise.resolve(false)
       return
     } catch (e: Throwable) {
       promise.resolve(false)

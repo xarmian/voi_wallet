@@ -269,7 +269,7 @@ import { wipeAllLocalData } from '../index';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { registerWipeReset } from '../gate';
 import { useFriendsStore } from '@/store/friendsStore';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 // Kept by the allow-list (one of each kind) and the wipe's own bookkeeping.
 const KEPT = {
@@ -867,7 +867,7 @@ describe('library caches (TASK-597)', () => {
       const outcome = failure();
       await jest.advanceTimersByTimeAsync(6000);
       const error = await outcome;
-      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect(error).toBeInstanceOf(WipeCachesIncompleteError);
       expect((error as WipeIncompleteError).keys).toEqual(['cache:web-data']);
       // Every key step is confirmed, so the wipe itself is finished: the next
       // launch must not resume it.
@@ -905,6 +905,7 @@ describe('library caches (TASK-597)', () => {
       try {
         const error = await failure();
         expect(error).toBeInstanceOf(WipeIncompleteError);
+        expect(error).not.toBeInstanceOf(WipeCachesIncompleteError);
         expect((error as WipeIncompleteError).keys).toEqual(
           expect.arrayContaining(['cache:images', name])
         );
@@ -918,6 +919,28 @@ describe('library caches (TASK-597)', () => {
     }
   );
 
+  test('a storage key left by the sweep whose name starts with cache: is a storage failure, not a cache-only result', async () => {
+    seedEverything();
+    // Libraries name their own keys; the sweep reports leftovers by raw name.
+    seed({ 'cache:collide': 'x' });
+    mockStickyKeys.add('cache:collide');
+    const endWipe = jest.spyOn(AccountSecureStorage, 'endWipe');
+    try {
+      const error = await failure();
+      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect(error).not.toBeInstanceOf(WipeCachesIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:collide']);
+      expect(endWipe).not.toHaveBeenCalled();
+    } finally {
+      endWipe.mockRestore();
+    }
+    // Every cache cleared; the record and the request stay for the retry.
+    for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    expect(mockEvents).not.toContain('remove:voi_wipe_secure_leftovers');
+    expect(mockEvents).not.toContain('remove:voi_wipe_intent');
+    expect(mockPlain.get('voi_wipe_intent')).toBe('1');
+  });
+
   test.each([
     ['the disk cache', { disk: false, memory: true }],
     ['the memory cache', { disk: true, memory: false }],
@@ -927,7 +950,7 @@ describe('library caches (TASK-597)', () => {
       seedEverything();
       mockImageCacheResults = results;
       const error = await failure();
-      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect(error).toBeInstanceOf(WipeCachesIncompleteError);
       expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
       expectKeysAndStorageErased();
     }
@@ -937,7 +960,7 @@ describe('library caches (TASK-597)', () => {
     seedEverything();
     mockNativeUnavailable = true;
     const error = await failure();
-    expect(error).toBeInstanceOf(WipeIncompleteError);
+    expect(error).toBeInstanceOf(WipeCachesIncompleteError);
     expect([...(error as WipeIncompleteError).keys].sort()).toEqual([
       'cache:http',
       'cache:web-data',
@@ -976,7 +999,7 @@ describe('library caches (TASK-597)', () => {
     seedEverything();
     mockImageCacheResults = { disk: false, memory: true };
     const error = await failure();
-    expect(error).toBeInstanceOf(WipeIncompleteError);
+    expect(error).toBeInstanceOf(WipeCachesIncompleteError);
     expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
     expect(mockEvents).toContain('remove:voi_wipe_secure_leftovers');
     expect(mockEvents).toContain('remove:voi_wipe_intent');

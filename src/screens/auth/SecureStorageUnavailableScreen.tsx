@@ -22,7 +22,7 @@ import {
   showWipeIncompleteNotice,
   wipeIncompleteNotice,
 } from '@/services/wipe/notices';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError } from '@/types/wallet';
 
 // Cross-platform confirm dialog (mirrors LockScreen.showAlert): on web there is
 // no native Alert, so fall back to window.confirm for the multi-button
@@ -190,7 +190,8 @@ export default function SecureStorageUnavailableScreen({
    * The screen already reported this wipe incomplete at the deadline. If it
    * later completes while this screen is mounted and no later press took it
    * over, show the complete notice and re-run the check, as the success path
-   * does. A later failure shows nothing new.
+   * does. A later failure shows no new notice; one with only library caches
+   * left replaces the on-screen text with the caches text (TASK-597).
    */
   const followLateWipe = (wipe: Promise<void>, attempt: number) => {
     const current = () => mountedRef.current && attemptRef.current === attempt;
@@ -214,7 +215,13 @@ export default function SecureStorageUnavailableScreen({
         }
       },
       (error: unknown) => {
-        if (isCacheOnlyWipeFailure(error)) cacheStepOnlyRef.current = true;
+        if (!isCacheOnlyWipeFailure(error)) return;
+        cacheStepOnlyRef.current = true;
+        // The generic text shown at the deadline is wrong by now: the wallet
+        // and its keys are erased. No new notice, as for any late failure.
+        if (mountedRef.current) {
+          setResetError(wipeIncompleteNotice(error).body);
+        }
       }
     );
   };
@@ -240,7 +247,7 @@ export default function SecureStorageUnavailableScreen({
         // either; wiping metadata here would recreate TASK-413's orphan-PIN state.
         if (cacheStepOnlyRef.current) {
           const left = await clearLibraryCaches();
-          if (left.length > 0) throw new WipeIncompleteError(left);
+          if (left.length > 0) throw new WipeCachesIncompleteError(left);
         } else {
           wipe = wipeAllLocalData();
           await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');

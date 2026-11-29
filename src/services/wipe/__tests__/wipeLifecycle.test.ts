@@ -107,7 +107,7 @@ jest.mock('expo-image', () => ({
 }));
 
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 import { UNKNOWN_WRITES_STORAGE_KEY } from '@/services/secure/boundedWrites';
 import {
   wipeAllLocalData,
@@ -245,8 +245,10 @@ describe('marker lifecycle', () => {
   test('a wipe whose only failure is a library cache clears the request: the next boot does not resume it', async () => {
     seedWallet(['one']);
     mockImageDiskCleared = false;
-    await expect(wipeAllLocalData()).rejects.toMatchObject({
-      name: 'WipeIncompleteError',
+    const error = await wipeAllLocalData().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WipeCachesIncompleteError);
+    expect(error).toMatchObject({
+      name: 'WipeCachesIncompleteError',
       keys: ['cache:images'],
     });
     expectEverythingGone(['one']);
@@ -270,6 +272,7 @@ describe('marker lifecycle', () => {
     try {
       const error = await wipeAllLocalData().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect(error).not.toBeInstanceOf(WipeCachesIncompleteError);
       expect((error as WipeIncompleteError).keys).toEqual(
         expect.arrayContaining(['cache:images', 'some_unknown_key'])
       );

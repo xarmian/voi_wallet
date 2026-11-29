@@ -29,7 +29,7 @@ import {
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
 } from '@/services/wipe/notices';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
 import { enterLockedState } from '@/services/secure/sessionTeardown';
@@ -1647,7 +1647,10 @@ describe('interrupted wipe (wipe-intent marker)', () => {
 
   test('a finish that left only library caches boots normally with the caches notice, never the recovery screen', async () => {
     mockReadWipeIntent.mockResolvedValue(true);
-    const error = new WipeIncompleteError(['cache:web-data', 'cache:http']);
+    const error = new WipeCachesIncompleteError([
+      'cache:web-data',
+      'cache:http',
+    ]);
     mockWipeAllLocalData.mockRejectedValue(error);
     mockHasWalletStrict.mockResolvedValue(false);
     mockHasPinStrict.mockResolvedValue(false);
@@ -1663,11 +1666,12 @@ describe('interrupted wipe (wipe-intent marker)', () => {
     expect(showWipeIncompleteNotice).toHaveBeenCalledWith(error);
   });
 
-  test('a finish that left a cache AND anything else still fails closed', async () => {
+  test.each([
+    ['a cache AND anything else', ['cache:http', 'k']],
+    ['a storage key that only looks like a cache name', ['cache:http']],
+  ])('a finish that left %s still fails closed', async (_what, names) => {
     mockReadWipeIntent.mockResolvedValue(true);
-    mockWipeAllLocalData.mockRejectedValue(
-      new WipeIncompleteError(['cache:http', 'k'])
-    );
+    mockWipeAllLocalData.mockRejectedValue(new WipeIncompleteError(names));
 
     const { result } = await mountAuth();
 

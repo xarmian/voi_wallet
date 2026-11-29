@@ -12,7 +12,7 @@ import {
   showWipeIncompleteNotice,
   wipeIncompleteNotice,
 } from '../notices';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 describe('wipeIncompleteNotice', () => {
   test.each([
@@ -22,7 +22,7 @@ describe('wipeIncompleteNotice', () => {
   ])(
     'cache-only names %j say the wallet and its keys were erased, with no web-data sentence',
     (names) => {
-      const notice = wipeIncompleteNotice(new WipeIncompleteError(names));
+      const notice = wipeIncompleteNotice(new WipeCachesIncompleteError(names));
       expect(notice.title).toBe(WIPE_CACHES_INCOMPLETE_NOTICE.title);
       expect(notice.body).toBe(WIPE_CACHES_INCOMPLETE_NOTICE.body);
       expect(notice.body).toMatch(/wallet and its keys/);
@@ -34,7 +34,7 @@ describe('wipeIncompleteNotice', () => {
   test.each([[['cache:web-data']], [['cache:images', 'cache:web-data']]])(
     'cache-only names %j with the web data add the website sign-ins sentence',
     (names) => {
-      const notice = wipeIncompleteNotice(new WipeIncompleteError(names));
+      const notice = wipeIncompleteNotice(new WipeCachesIncompleteError(names));
       expect(notice.title).toBe(WIPE_CACHES_INCOMPLETE_NOTICE.title);
       expect(notice.body).toBe(
         `${WIPE_CACHES_INCOMPLETE_NOTICE.body} ${WIPE_WEB_DATA_REMAINS}`
@@ -59,16 +59,32 @@ describe('wipeIncompleteNotice', () => {
     expect(isCacheOnlyWipeFailure(error)).toBe(false);
   });
 
-  test('isCacheOnlyWipeFailure is true only for cache-only names', () => {
+  test('isCacheOnlyWipeFailure decides by the error type, never by the names', () => {
+    // A storage key a library named cache:* is still a storage failure.
     expect(
-      isCacheOnlyWipeFailure(new WipeIncompleteError(['cache:web-data']))
+      isCacheOnlyWipeFailure(new WipeIncompleteError(['cache:http']))
+    ).toBe(false);
+    expect(
+      isCacheOnlyWipeFailure(new WipeCachesIncompleteError(['cache:http']))
     ).toBe(true);
+    expect(
+      wipeIncompleteNotice(new WipeIncompleteError(['cache:web-data']))
+    ).toEqual(WIPE_INCOMPLETE_NOTICE);
+  });
+
+  test('WipeCachesIncompleteError is a WipeIncompleteError with its own name', () => {
+    const error = new WipeCachesIncompleteError(['cache:http']);
+    expect(error).toBeInstanceOf(WipeIncompleteError);
+    expect(error.name).toBe('WipeCachesIncompleteError');
+    expect(error.keys).toEqual(['cache:http']);
   });
 
   test('showWipeIncompleteNotice shows the message chosen for the error', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
-      showWipeIncompleteNotice(new WipeIncompleteError(['cache:web-data']));
+      showWipeIncompleteNotice(
+        new WipeCachesIncompleteError(['cache:web-data'])
+      );
       showWipeIncompleteNotice();
       expect(alert.mock.calls.map((call) => call.slice(0, 2))).toEqual([
         [

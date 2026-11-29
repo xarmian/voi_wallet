@@ -1,6 +1,6 @@
 import { Alert, Platform } from 'react-native';
-import { WipeIncompleteError } from '@/types/wallet';
-import { CACHE_NAME_PREFIX, WEB_DATA_CACHE_NAME } from './constants';
+import { WipeCachesIncompleteError } from '@/types/wallet';
+import { WEB_DATA_CACHE_NAME } from './constants';
 
 /**
  * TASK-469: the messages about a wipe, in one place so the lock screen, the
@@ -34,14 +34,14 @@ export const WIPE_WEB_DATA_REMAINS =
 
 /**
  * True when a wipe failed only on library caches: every key and storage step
- * was confirmed, and the wipe cleared its request.
+ * was confirmed, and the wipe cleared its request. Decided by the error type,
+ * never by the names: a storage key a library named cache:* is a storage
+ * failure.
  */
-export function isCacheOnlyWipeFailure(error: unknown): boolean {
-  return (
-    error instanceof WipeIncompleteError &&
-    error.keys.length > 0 &&
-    error.keys.every((name) => name.startsWith(CACHE_NAME_PREFIX))
-  );
+export function isCacheOnlyWipeFailure(
+  error: unknown
+): error is WipeCachesIncompleteError {
+  return error instanceof WipeCachesIncompleteError;
 }
 
 /** The incomplete message for a wipe failure, in plain words (never names). */
@@ -50,8 +50,7 @@ export function wipeIncompleteNotice(error?: unknown): {
   body: string;
 } {
   if (!isCacheOnlyWipeFailure(error)) return WIPE_INCOMPLETE_NOTICE;
-  const { keys } = error as WipeIncompleteError;
-  return keys.includes(WEB_DATA_CACHE_NAME)
+  return error.keys.includes(WEB_DATA_CACHE_NAME)
     ? {
         title: WIPE_CACHES_INCOMPLETE_NOTICE.title,
         body: `${WIPE_CACHES_INCOMPLETE_NOTICE.body} ${WIPE_WEB_DATA_REMAINS}`,

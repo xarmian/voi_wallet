@@ -12,7 +12,7 @@ import {
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 import { withTimeout } from '@/utils/withTimeout';
 import {
   PRESENCE_SENTINEL_PREFIX,
@@ -21,7 +21,6 @@ import {
   redactKeyName,
 } from './allowList';
 import {
-  CACHE_NAME_PREFIX,
   LEGACY_WALLET_BLOB_NAME,
   LEGACY_WALLET_SECURE_KEY,
   SECURE_LEFTOVERS_RECORD_KEY,
@@ -388,21 +387,25 @@ async function runWipe(): Promise<void> {
       unresolved.add(key);
   // Last, once every key, secure-store, blob, backup-file, leftover and
   // storage step above has run: the caches hold copies, never keys, so they
-  // never hold up or reorder those steps.
-  (await clearLibraryCaches()).forEach((name) => unresolved.add(name));
+  // never hold up or reorder those steps. Their result is kept apart from
+  // `unresolved`: the sweep reports leftover keys by raw name, and a library
+  // may name its own key cache:*, so a name never says which step left it.
+  const cachesLeft = await clearLibraryCaches();
   if (unresolved.size > 0) {
-    const names = [...unresolved];
-    // Only caches left: every key and storage step above is confirmed, so the
-    // wipe itself is finished and the next launch must not resume it (it would
-    // otherwise erase a wallet set up after this). It still reports the caches.
-    if (names.every((name) => name.startsWith(CACHE_NAME_PREFIX))) {
-      await clearLeftoverRecord();
-      await AccountSecureStorage.endWipe();
-    }
-    throw new WipeIncompleteError(names.map(redactKeyName));
+    throw new WipeIncompleteError(
+      [...unresolved, ...cachesLeft].map(redactKeyName)
+    );
   }
+  // Every key and storage step above is confirmed, so the wipe itself is
+  // finished and the next launch must not resume it (it would otherwise erase
+  // a wallet set up after this). A failure of either step below throws its
+  // own (not cache-only) error, and the request stays.
   await clearLeftoverRecord();
   await AccountSecureStorage.endWipe();
+  // Only caches left: still reported, by their own error type.
+  if (cachesLeft.length > 0) {
+    throw new WipeCachesIncompleteError(cachesLeft.map(redactKeyName));
+  }
 }
 
 /**
@@ -422,12 +425,14 @@ async function runWipe(): Promise<void> {
  * to onboarding on any throw.
  *
  * Cache-only contract (TASK-597): when every step before the caches is
- * confirmed and the only unresolved names are cache:*, the wipe still clears
- * the leftover record and the request (so the next launch does not resume it)
- * and then throws WipeIncompleteError naming those caches. A caller retrying
- * that result re-runs clearLibraryCaches() only, never the key steps. Any
- * unresolved name outside cache:* keeps the record and the request, so the
- * next boot finishes the wipe and fails closed until it does.
+ * confirmed and only the cache step failed, the wipe still clears the leftover
+ * record and the request (so the next launch does not resume it) and then
+ * throws WipeCachesIncompleteError naming those caches. Callers tell it apart
+ * by type (isCacheOnlyWipeFailure), never by name: a storage key may be named
+ * cache:* too. A caller treats that result as finished (it never re-runs the
+ * key steps). Any failure before the cache step throws a plain
+ * WipeIncompleteError and keeps the record and the request, so the next boot
+ * finishes the wipe and fails closed until it does.
  *
  * One wipe at a time: a call made while a wipe is running (a Retry after a
  * boot-time timeout abandoned it, or a recheck during a user-started wipe)

@@ -24,7 +24,7 @@ import {
   WIPE_INCOMPLETE_NOTICE,
   WIPE_WEB_DATA_REMAINS,
 } from '@/services/wipe/notices';
-import { WipeIncompleteError } from '@/types/wallet';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: { clearAll: jest.fn(async () => {}) },
@@ -496,6 +496,36 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       alertSpy.mockRestore();
     });
 
+    it('a wipe that fails after the deadline with only caches left says so on the screen, and the next reset is the cache step only', async () => {
+      const held = holdClearAll();
+      const { alertSpy, onRetry, titles, count, screen, pressReset } =
+        await startReset();
+
+      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
+      expect(screen.queryByText(ERROR_TEXT)).not.toBeNull();
+      const shown = titles().length;
+
+      held.reject(new WipeCachesIncompleteError(['cache:web-data']));
+      await advance(0);
+      // The generic text is wrong by now: the wallet and its keys are gone.
+      expect(screen.queryByText(ERROR_TEXT)).toBeNull();
+      expect(
+        screen.getByText(
+          `${WIPE_CACHES_INCOMPLETE_NOTICE.body} ${WIPE_WEB_DATA_REMAINS}`
+        )
+      ).toBeTruthy();
+      expect(titles()).toHaveLength(shown);
+      expect(onRetry).not.toHaveBeenCalled();
+
+      await pressReset();
+      await advance(0);
+      expect(clearLibraryCaches).toHaveBeenCalledTimes(1);
+      expect(wipeAllLocalData).toHaveBeenCalledTimes(1);
+      expect(count(WIPE_COMPLETE_NOTICE.title)).toBe(1);
+      alertSpy.mockRestore();
+    });
+
     it('a wipe that finishes after the screen unmounted shows nothing', async () => {
       const held = holdClearAll();
       const { alertSpy, onRetry, count, screen } = await startReset();
@@ -563,7 +593,7 @@ describe('a reset whose only failure is a library cache (TASK-597)', () => {
 
   it('names what is left in plain words, in the notice and on the screen', async () => {
     mockClearAll.mockRejectedValueOnce(
-      new WipeIncompleteError(['cache:web-data'])
+      new WipeCachesIncompleteError(['cache:web-data'])
     );
     const { view, onRetry, pressReset, titles, alertSpy, restore } =
       await setUp();
@@ -582,7 +612,7 @@ describe('a reset whose only failure is a library cache (TASK-597)', () => {
 
   it('the next reset re-runs only the cache step; once it clears, the complete notice shows and the check re-runs', async () => {
     mockClearAll.mockRejectedValueOnce(
-      new WipeIncompleteError(['cache:web-data'])
+      new WipeCachesIncompleteError(['cache:web-data'])
     );
     const { onRetry, pressReset, titles, restore } = await setUp();
     await pressReset();
@@ -597,7 +627,7 @@ describe('a reset whose only failure is a library cache (TASK-597)', () => {
 
   it('a cache step that still fails shows the cache message again and never the complete notice', async () => {
     mockClearAll.mockRejectedValueOnce(
-      new WipeIncompleteError(['cache:web-data'])
+      new WipeCachesIncompleteError(['cache:web-data'])
     );
     mockClearCaches.mockResolvedValueOnce(['cache:images']);
     const { view, onRetry, pressReset, titles, restore } = await setUp();
@@ -610,19 +640,36 @@ describe('a reset whose only failure is a library cache (TASK-597)', () => {
     expect(titles()).not.toContain(WIPE_COMPLETE_NOTICE.title);
     expect(view.getByText(WIPE_CACHES_INCOMPLETE_NOTICE.body)).toBeTruthy();
     expect(onRetry).not.toHaveBeenCalled();
+    // A second cache-only failure is still cache-only: the next reset is
+    // still the cache step alone.
+    await pressReset();
+    expect(mockClearCaches).toHaveBeenCalledTimes(2);
+    expect(wipeAllLocalData).toHaveBeenCalledTimes(1);
+    expect(titles()).toContain(WIPE_COMPLETE_NOTICE.title);
+    expect(onRetry).toHaveBeenCalledTimes(1);
     restore();
   });
 
-  it('after a failure outside the caches the next reset runs the whole wipe', async () => {
-    mockClearAll.mockRejectedValueOnce(
-      new WipeIncompleteError(['cache:web-data', 'voi_wallet_pin'])
-    );
-    const { pressReset, titles, restore } = await setUp();
-    await pressReset();
-    expect(titles()).toContain(WIPE_INCOMPLETE_NOTICE.title);
-    await pressReset();
-    expect(wipeAllLocalData).toHaveBeenCalledTimes(2);
-    expect(mockClearCaches).not.toHaveBeenCalled();
-    restore();
-  });
+  it.each([
+    [
+      'a key alongside a cache',
+      () => new WipeIncompleteError(['cache:web-data', 'voi_wallet_pin']),
+    ],
+    [
+      'a storage key that only looks like a cache name',
+      () => new WipeIncompleteError(['cache:web-data']),
+    ],
+  ])(
+    'after a failure outside the caches (%s) the next reset runs the whole wipe',
+    async (_what, makeError) => {
+      mockClearAll.mockRejectedValueOnce(makeError());
+      const { pressReset, titles, restore } = await setUp();
+      await pressReset();
+      expect(titles()).toContain(WIPE_INCOMPLETE_NOTICE.title);
+      await pressReset();
+      expect(wipeAllLocalData).toHaveBeenCalledTimes(2);
+      expect(mockClearCaches).not.toHaveBeenCalled();
+      restore();
+    }
+  );
 });
