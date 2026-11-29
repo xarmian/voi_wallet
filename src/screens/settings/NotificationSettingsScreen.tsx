@@ -34,6 +34,7 @@ import {
   notificationService,
   NotificationPreferences,
   DEFAULT_NOTIFICATION_PREFERENCES,
+  hasAnyNotificationOn,
   voiToMicroVoi,
   microVoiToVoi,
 } from '@/services/notifications';
@@ -312,15 +313,31 @@ export default function NotificationSettingsScreen() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [permissionGranted, setPermissionGranted] = useState(false);
+  // The stored row for the selected account (TASK-603). 'unknown' means the
+  // read failed, so the master switch is disabled rather than writing over
+  // state we could not read.
+  const [subscription, setSubscription] = useState<
+    'unknown' | 'absent' | 'present'
+  >('unknown');
   // Not granted and the system will not ask again: only the device settings
   // can turn notifications on (TASK-565).
   const [blockedInDeviceSettings, setBlockedInDeviceSettings] = useState(false);
   // Permission reads can resolve out of order; only the newest sets the notice.
   const permissionReadSeq = useRef(0);
+  // Loads can resolve out of order after a quick account change; only the
+  // newest applies its results.
+  const loadSeq = useRef(0);
   const [preferences, setPreferences] = useState<NotificationPreferences>(
     DEFAULT_NOTIFICATION_PREFERENCES
   );
+
+  // On only with permission AND a stored row with something on. A row with
+  // every flag off is the account's opt-out.
+  const notificationsEnabled =
+    permissionGranted &&
+    subscription === 'present' &&
+    hasAnyNotificationOn(preferences);
 
   // Check if Supabase is configured
   const isConfigured = isSupabaseConfigured();
@@ -356,39 +373,46 @@ export default function NotificationSettingsScreen() {
       return;
     }
 
+    const load = ++loadSeq.current;
     setIsLoading(true);
     try {
       // Check if notifications are enabled
       const seq = ++permissionReadSeq.current;
       const { status, canAskAgain } =
         await notificationService.getPermissionState();
-      setNotificationsEnabled(status === 'granted');
+      if (load !== loadSeq.current) return;
       if (seq === permissionReadSeq.current) {
+        setPermissionGranted(status === 'granted');
         setBlockedInDeviceSettings(
           status !== 'granted' && canAskAgain === false
         );
       }
 
-      // Load preferences from server for selected account
-      const prefs = await notificationService.getPreferences(
+      // Load the stored subscription for the selected account
+      const result = await notificationService.getSubscription(
         selectedAccount.address
       );
-      if (prefs) {
-        setPreferences(prefs);
-      } else {
+      if (load !== loadSeq.current) return;
+      if (result.state === 'present') {
+        setSubscription('present');
+        setPreferences(result.preferences);
+      } else if (result.state === 'absent') {
         // Account not yet subscribed - use defaults
+        setSubscription('absent');
         setPreferences(DEFAULT_NOTIFICATION_PREFERENCES);
+      } else {
+        // Read failed: keep the switch disabled until a reselect retries.
+        setSubscription('unknown');
       }
     } catch (error) {
       console.error('Failed to load notification preferences:', error);
     } finally {
-      setIsLoading(false);
+      if (load === loadSeq.current) setIsLoading(false);
     }
   };
 
   // Re-read the permission when the app returns to the foreground, so a
-  // change made in the device settings updates the notice. The switch keeps
-  // its own state.
+  // change made in the device settings updates the notice and the switch.
   useEffect(() => {
     if (!isConfigured) return;
     let active = true;
@@ -398,6 +422,7 @@ export default function NotificationSettingsScreen() {
       notificationService.getPermissionState().then(
         ({ status, canAskAgain }) => {
           if (!active || seq !== permissionReadSeq.current) return;
+          setPermissionGranted(status === 'granted');
           setBlockedInDeviceSettings(
             status !== 'granted' && canAskAgain === false
           );
@@ -425,12 +450,34 @@ export default function NotificationSettingsScreen() {
       const token = await notificationService.registerPushToken();
 
       if (token) {
-        // Subscribe the selected account
-        await notificationService.subscribeAccount(
+        // An off or absent row (the opt-out) re-subscribes with the defaults,
+        // keeping the current thresholds. A row that is still on (the switch
+        // was off only for the permission) keeps the stored choices.
+        const rowIsOn =
+          subscription === 'present' && hasAnyNotificationOn(preferences);
+        const next: NotificationPreferences = rowIsOn
+          ? preferences
+          : {
+              ...DEFAULT_NOTIFICATION_PREFERENCES,
+              messages: !isWatchAccount,
+              minVoiAmount: preferences.minVoiAmount,
+              minArc200Amount: preferences.minArc200Amount,
+              priceAlertThreshold: preferences.priceAlertThreshold,
+            };
+        const subscribed = await notificationService.subscribeAccount(
           selectedAccount.address,
-          preferences
+          next
         );
-        setNotificationsEnabled(true);
+        if (!subscribed) {
+          Alert.alert(
+            'Error',
+            'Failed to enable notifications. Please try again.'
+          );
+          return;
+        }
+        setPermissionGranted(true);
+        setSubscription('present');
+        setPreferences(next);
         Alert.alert(
           'Success',
           'Push notifications have been enabled for this account'
@@ -463,10 +510,27 @@ export default function NotificationSettingsScreen() {
           onPress: async () => {
             setIsSaving(true);
             try {
-              await notificationService.unsubscribeAccount(
-                selectedAccount.address
+              // Keep the row with every flag off: a deleted row would be
+              // re-subscribed with defaults at the next launch (TASK-603).
+              const disabled = await notificationService.disableAccount(
+                selectedAccount.address,
+                preferences
               );
-              setNotificationsEnabled(false);
+              if (!disabled) {
+                Alert.alert('Error', 'Failed to disable notifications.');
+                return;
+              }
+              setPreferences({
+                ...preferences,
+                messages: false,
+                voiPayments: false,
+                blockRewards: false,
+                arc200Transfers: false,
+                arc72Transfers: false,
+                outgoingConfirmations: false,
+                priceAlerts: false,
+              });
+              setSubscription('present');
             } catch (error) {
               console.error('Failed to disable notifications:', error);
               Alert.alert('Error', 'Failed to disable notifications.');
@@ -596,7 +660,7 @@ export default function NotificationSettingsScreen() {
                   handleDisableNotifications();
                 }
               }}
-              disabled={isSaving}
+              disabled={isSaving || subscription === 'unknown'}
             />
             {blockedInDeviceSettings && (
               <View style={styles.deviceSettingsNotice}>

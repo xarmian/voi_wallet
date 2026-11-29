@@ -31,6 +31,7 @@ import {
   NotificationPreferences,
   DEFAULT_NOTIFICATION_PREFERENCES,
   NotificationData,
+  SubscriptionState,
 } from './types';
 import {
   takeAccountSubscribeToken,
@@ -457,7 +458,8 @@ class NotificationService {
    *
    * 1. Accounts that ALREADY have preferences are excluded from the payload
    *    entirely. A blanket upsert of defaults would silently reset every user's
-   *    notification settings on the next app start.
+   *    notification settings on the next app start. A row with every flag off
+   *    is the user's opt-out (see `disableAccount`) and must stay untouched.
    * 2. Defaults are per account, not per batch: watch accounts cannot decrypt,
    *    so they get `messages: false`, as does a REKEYED account that has not
    *    kept its own key; every other type gets `true`.
@@ -664,6 +666,63 @@ class NotificationService {
   }
 
   /**
+   * Turn every notification off for an account while keeping its row
+   * (TASK-603). Deleting the row is not an opt-out: the next launch's
+   * `subscribeAllAccounts` inserts defaults for any account without one. A row
+   * with every `notify_*` false is left alone by that pass, and the push sender
+   * sends nothing for it. Thresholds are kept from `keep`, so a later Enable
+   * restores them.
+   * @param address - Algorand address (58-char format)
+   * @param keep - Current preferences; only the thresholds are written
+   */
+  async disableAccount(
+    address: string,
+    keep: NotificationPreferences
+  ): Promise<boolean> {
+    const validatedAddress = this.validateAddress(address, 'disableAccount');
+    if (!validatedAddress) {
+      console.error(
+        '[NotificationService] disableAccount called with invalid address, skipping'
+      );
+      return false;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase || !this.deviceId) {
+      console.warn('Cannot disable: Supabase or device ID not available');
+      return false;
+    }
+
+    const off: NotificationPreferences = {
+      messages: false,
+      voiPayments: false,
+      blockRewards: false,
+      arc200Transfers: false,
+      arc72Transfers: false,
+      outgoingConfirmations: false,
+      priceAlerts: false,
+      minVoiAmount: keep.minVoiAmount,
+      minArc200Amount: keep.minArc200Amount,
+      priceAlertThreshold: keep.priceAlertThreshold,
+    };
+
+    const { error } = await supabase
+      .schema('voiwallet')
+      .from('account_subscriptions')
+      .upsert(this.buildSubscriptionRow(this.deviceId, validatedAddress, off), {
+        onConflict: 'device_id,account_address',
+      });
+
+    if (error) {
+      console.error('Failed to disable account notifications:', error);
+      return false;
+    }
+
+    console.log('Account notifications disabled:', validatedAddress);
+    return true;
+  }
+
+  /**
    * Update notification preferences for an account
    * @param address - Algorand address (58-char format)
    * @param preferences - Partial preferences to update
@@ -766,18 +825,37 @@ class NotificationService {
       return null;
     }
 
-    return {
-      messages: data.notify_messages,
-      voiPayments: data.notify_voi_payments,
-      blockRewards: data.notify_proposer_payouts ?? false,
-      arc200Transfers: data.notify_arc200_transfers,
-      arc72Transfers: data.notify_arc72_transfers,
-      outgoingConfirmations: data.notify_outgoing_confirmations,
-      priceAlerts: data.notify_price_alerts,
-      minVoiAmount: data.min_voi_amount,
-      minArc200Amount: data.min_arc200_amount,
-      priceAlertThreshold: data.price_alert_threshold_percent,
-    };
+    return this.rowToPreferences(data);
+  }
+
+  /**
+   * Read an account's stored subscription, telling an absent row apart from a
+   * failed read (TASK-603). `getPreferences` returns null for both; a caller
+   * that writes based on the answer must not treat an unread row as absent.
+   * @param address - Algorand address (58-char format)
+   */
+  async getSubscription(address: string): Promise<SubscriptionState> {
+    const validatedAddress = this.validateAddress(address, 'getSubscription');
+    if (!validatedAddress) return { state: 'error' };
+
+    const supabase = getSupabaseClient();
+    if (!supabase || !this.deviceId) return { state: 'error' };
+
+    const { data, error } = await supabase
+      .schema('voiwallet')
+      .from('account_subscriptions')
+      .select('*')
+      .eq('device_id', this.deviceId)
+      .eq('account_address', validatedAddress)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('Failed to read notification subscription:', error);
+      return { state: 'error' };
+    }
+    if (!data) return { state: 'absent' };
+
+    return { state: 'present', preferences: this.rowToPreferences(data) };
   }
 
   /**
@@ -816,6 +894,24 @@ class NotificationService {
   }
 
   // Private methods
+
+  /** Map a stored `account_subscriptions` row to preferences. */
+  private rowToPreferences(
+    data: Record<string, unknown>
+  ): NotificationPreferences {
+    return {
+      messages: data.notify_messages as boolean,
+      voiPayments: data.notify_voi_payments as boolean,
+      blockRewards: (data.notify_proposer_payouts as boolean | null) ?? false,
+      arc200Transfers: data.notify_arc200_transfers as boolean,
+      arc72Transfers: data.notify_arc72_transfers as boolean,
+      outgoingConfirmations: data.notify_outgoing_confirmations as boolean,
+      priceAlerts: data.notify_price_alerts as boolean,
+      minVoiAmount: data.min_voi_amount as number,
+      minArc200Amount: data.min_arc200_amount as number,
+      priceAlertThreshold: data.price_alert_threshold_percent as number,
+    };
+  }
 
   /**
    * Build one `account_subscriptions` row. Shared by the single-account
