@@ -35,6 +35,32 @@ export interface NotificationPreferences {
   priceAlertThreshold: number;
 }
 
+/**
+ * An account's stored subscription as read by `getSubscription`. `absent`
+ * means a successful read found no row; `error` means the row could not be
+ * read, so the caller must not act as if it were absent.
+ */
+export type SubscriptionState =
+  | { state: 'present'; preferences: NotificationPreferences }
+  | { state: 'absent' }
+  | { state: 'error' };
+
+/**
+ * True if any notification type is on. A row with every flag off is the
+ * user's opt-out (TASK-603): the push sender sends nothing for it.
+ */
+export function hasAnyNotificationOn(p: NotificationPreferences): boolean {
+  return (
+    p.messages ||
+    p.voiPayments ||
+    p.blockRewards ||
+    p.arc200Transfers ||
+    p.arc72Transfers ||
+    p.outgoingConfirmations ||
+    p.priceAlerts
+  );
+}
+
 /** Convert VOI to the stored micro-VOI unit. */
 export function voiToMicroVoi(voi: number): number {
   return Math.round(voi * 1_000_000);

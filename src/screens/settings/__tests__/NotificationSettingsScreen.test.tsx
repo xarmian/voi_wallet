@@ -2,9 +2,13 @@
 // app can no longer ask, the screen says so and opens the device settings. A
 // return to the app re-reads the permission, so turning it on there clears the
 // notice.
+//
+// TASK-603: the master switch reflects the stored subscription as well as the
+// permission. Disable writes an "off" row rather than deleting it, so the next
+// launch's insert-if-absent pass cannot re-subscribe the account.
 
 import React from 'react';
-import { AppState, AppStateStatus, Linking } from 'react-native';
+import { Alert, AppState, AppStateStatus, Linking } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import NotificationSettingsScreen from '../NotificationSettingsScreen';
 
@@ -14,6 +18,11 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
 }));
 const mockGetPermissionState = jest.fn();
+const mockGetSubscription = jest.fn();
+const mockDisableAccount = jest.fn();
+const mockUnsubscribeAccount = jest.fn();
+const mockSubscribeAccount = jest.fn();
+const mockUpdatePreferences = jest.fn();
 jest.mock('@/services/notifications', () => {
   const types = jest.requireActual('@/services/notifications/types');
   return {
@@ -21,14 +30,27 @@ jest.mock('@/services/notifications', () => {
     notificationService: {
       getPermissionState: () => mockGetPermissionState(),
       getPreferences: jest.fn(async () => null),
+      getSubscription: (address: string) => mockGetSubscription(address),
+      disableAccount: (address: string, keep: unknown) =>
+        mockDisableAccount(address, keep),
+      unsubscribeAccount: (address: string) => mockUnsubscribeAccount(address),
+      subscribeAccount: (address: string, prefs: unknown) =>
+        mockSubscribeAccount(address, prefs),
+      updatePreferences: (address: string, prefs: unknown) =>
+        mockUpdatePreferences(address, prefs),
+      initialize: jest.fn(async () => {}),
+      registerPushToken: jest.fn(async () => 'push-token'),
     },
   };
 });
 jest.mock('@/services/supabase', () => ({ isSupabaseConfigured: () => true }));
 const mockAccount = { id: 'a1', address: 'ADDR1', type: 'standard' };
+const mockAccountB = { id: 'a2', address: 'ADDR2', type: 'standard' };
+let mockActiveAccount: { id: string; address: string; type: string } =
+  mockAccount;
 jest.mock('@/store/walletStore', () => ({
-  useActiveAccount: () => mockAccount,
-  useAccounts: () => [mockAccount],
+  useActiveAccount: () => mockActiveAccount,
+  useAccounts: () => [mockActiveAccount, mockAccountB],
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -42,7 +64,15 @@ jest.mock('react-native-safe-area-context', () => {
   };
 });
 jest.mock('@/components/common/UniversalHeader', () => () => null);
-jest.mock('@/components/account/AccountListModal', () => () => null);
+// Capture the picker's select callback so a test can change the account.
+const mockModal: { onAccountSelect?: (accountId: string) => void } = {};
+jest.mock(
+  '@/components/account/AccountListModal',
+  () => (props: { onAccountSelect: (accountId: string) => void }) => {
+    mockModal.onAccountSelect = props.onAccountSelect;
+    return null;
+  }
+);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -54,6 +84,13 @@ let appStateListeners: ((state: AppStateStatus) => void)[];
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockActiveAccount = mockAccount;
+  mockModal.onAccountSelect = undefined;
+  mockGetSubscription.mockResolvedValue({ state: 'absent' });
+  mockDisableAccount.mockResolvedValue(true);
+  mockUnsubscribeAccount.mockResolvedValue(true);
+  mockSubscribeAccount.mockResolvedValue(true);
+  mockUpdatePreferences.mockResolvedValue(true);
   appStateListeners = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((
     _type: string,
@@ -185,4 +222,335 @@ it('ignores an older permission read that resolves after a newer one', async () 
   });
 
   expect(view.queryByText(NOTICE)).toBeNull();
+});
+
+// --- TASK-603: the master switch and the per-account opt-out ---------------
+
+const ON_PREFS = {
+  messages: true,
+  voiPayments: true,
+  blockRewards: false,
+  arc200Transfers: true,
+  arc72Transfers: true,
+  outgoingConfirmations: false,
+  priceAlerts: false,
+  minVoiAmount: 0,
+  minArc200Amount: 0,
+  priceAlertThreshold: 5,
+};
+
+const OFF_PREFS = {
+  messages: false,
+  voiPayments: false,
+  blockRewards: false,
+  arc200Transfers: false,
+  arc72Transfers: false,
+  outgoingConfirmations: false,
+  priceAlerts: false,
+  minVoiAmount: 3_000_000,
+  minArc200Amount: 4,
+  priceAlertThreshold: 6,
+};
+
+const GRANTED = { status: 'granted', canAskAgain: true };
+
+const masterSwitch = (view: Awaited<ReturnType<typeof mount>>) =>
+  view.getAllByRole('switch')[0];
+
+const deferred = <T,>() => {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+};
+
+/** Confirm the Disable alert by pressing its destructive button. */
+const confirmDestructiveAlerts = () =>
+  jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+    buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+  });
+
+it('shows the switch off for a granted permission and an off row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: OFF_PREFS,
+  });
+  const view = await mount();
+
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('shows the switch off for a granted permission and no row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({ state: 'absent' });
+  const view = await mount();
+
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('shows the switch on for a granted permission and a row with a flag on', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: { ...OFF_PREFS, arc72Transfers: true },
+  });
+  const view = await mount();
+
+  expect(masterSwitch(view)).toBeChecked();
+  expect(masterSwitch(view).props.disabled).toBe(false);
+});
+
+it('Disable writes an off row instead of deleting it, and the switch ends off', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: { ...ON_PREFS, minVoiAmount: 9_000_000 },
+  });
+  const view = await mount();
+  expect(masterSwitch(view)).toBeChecked();
+  confirmDestructiveAlerts();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+
+  expect(mockDisableAccount).toHaveBeenCalledWith('ADDR1', {
+    ...ON_PREFS,
+    minVoiAmount: 9_000_000,
+  });
+  expect(mockUnsubscribeAccount).not.toHaveBeenCalled();
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+// Switch order: master, messages, VOI, block rewards, ARC-200, NFT, outgoing.
+const nftSwitch = (view: Awaited<ReturnType<typeof mount>>) =>
+  view.getAllByRole('switch')[5];
+
+it('Disable waits for a preference write in flight before writing the off row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(nftSwitch(view)).toBeChecked();
+  const write = deferred<boolean>();
+  mockUpdatePreferences.mockReturnValue(write.promise);
+
+  // Start the write and leave it in flight. fireEvent would wait for the
+  // handler (and so for this write); the host switch's onChange calls
+  // onValueChange without returning its promise.
+  await act(async () => {
+    nftSwitch(view).props.onChange({ nativeEvent: { value: false } });
+  });
+  expect(mockUpdatePreferences).toHaveBeenCalledTimes(1);
+  confirmDestructiveAlerts();
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockDisableAccount).not.toHaveBeenCalled();
+
+  await act(async () => {
+    write.resolve(true);
+  });
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+});
+
+it('sends no preference write while Disable is writing the off row', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  const disable = deferred<boolean>();
+  mockDisableAccount.mockReturnValue(disable.promise);
+  confirmDestructiveAlerts();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+  await fireEvent(nftSwitch(view), 'valueChange', true);
+  expect(mockUpdatePreferences).not.toHaveBeenCalled();
+
+  await act(async () => {
+    disable.resolve(true);
+  });
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('shows an error and keeps the switch on when Disable fails', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  mockDisableAccount.mockResolvedValue(false);
+  const view = await mount();
+  const alert = confirmDestructiveAlerts();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledWith(
+    'Error',
+    'Failed to disable notifications.'
+  );
+  expect(masterSwitch(view)).toBeChecked();
+});
+
+it('Enable from an off row subscribes with the defaults and the kept thresholds (messages off for a watch account)', async () => {
+  mockActiveAccount = { id: 'w1', address: 'WATCH1', type: 'watch' };
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: OFF_PREFS,
+  });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+  expect(masterSwitch(view)).not.toBeChecked();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledWith('WATCH1', {
+    messages: false,
+    voiPayments: true,
+    blockRewards: false,
+    arc200Transfers: true,
+    arc72Transfers: true,
+    outgoingConfirmations: false,
+    priceAlerts: false,
+    minVoiAmount: OFF_PREFS.minVoiAmount,
+    minArc200Amount: OFF_PREFS.minArc200Amount,
+    priceAlertThreshold: OFF_PREFS.priceAlertThreshold,
+  });
+  expect(masterSwitch(view)).toBeChecked();
+});
+
+it('Enable with permission off but a row still on keeps the stored choices', async () => {
+  const custom = {
+    ...ON_PREFS,
+    voiPayments: false,
+    outgoingConfirmations: true,
+  };
+  mockGetPermissionState.mockResolvedValue({
+    status: 'denied',
+    canAskAgain: true,
+  });
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: custom,
+  });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+  expect(masterSwitch(view)).not.toBeChecked();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledWith('ADDR1', custom);
+  expect(masterSwitch(view)).toBeChecked();
+});
+
+it('keeps the switch off and shows an error when the Enable write fails', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({ state: 'absent' });
+  mockSubscribeAccount.mockResolvedValue(false);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledWith(
+    'Error',
+    'Failed to enable notifications. Please try again.'
+  );
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('ignores an older load that resolves after a newer one', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(masterSwitch(view)).toBeChecked();
+  const select = mockModal.onAccountSelect!;
+
+  // Switch to B (slow, would say on), then straight back to A (says off).
+  const slowB = deferred<unknown>();
+  const fastA = deferred<unknown>();
+  mockGetSubscription.mockImplementation((address: string) =>
+    address === 'ADDR2' ? slowB.promise : fastA.promise
+  );
+  await act(async () => {
+    select('a2');
+  });
+  await act(async () => {
+    select('a1');
+  });
+
+  await act(async () => {
+    fastA.resolve({ state: 'present', preferences: OFF_PREFS });
+  });
+  expect(masterSwitch(view)).not.toBeChecked();
+
+  await act(async () => {
+    slowB.resolve({ state: 'present', preferences: ON_PREFS });
+  });
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('turns the switch off when the app returns active with permission revoked', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(masterSwitch(view)).toBeChecked();
+
+  mockGetPermissionState.mockResolvedValue({
+    status: 'denied',
+    canAskAgain: true,
+  });
+  await act(async () => {
+    appStateListeners.forEach((listener) => listener('active'));
+  });
+
+  expect(masterSwitch(view)).not.toBeChecked();
+});
+
+it('disables the switch when the subscription read fails', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({ state: 'error' });
+  const view = await mount();
+
+  // The iOS host switch carries `disabled` as a plain prop, which
+  // toBeDisabled (accessibility state only) does not read.
+  expect(masterSwitch(view).props.disabled).toBe(true);
+});
+
+it('disables the switch, not the previous account state, when a later load throws', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+  expect(masterSwitch(view)).toBeChecked();
+
+  mockGetSubscription.mockRejectedValue(new Error('network'));
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  await act(async () => {
+    mockModal.onAccountSelect!('a2');
+  });
+
+  expect(masterSwitch(view)).not.toBeChecked();
+  expect(masterSwitch(view).props.disabled).toBe(true);
 });
