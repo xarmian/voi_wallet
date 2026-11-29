@@ -1113,6 +1113,23 @@ describe('advertisedMethods', () => {
     ).toEqual(['algo_signTxn']);
   });
 
+  it('reads required methods from a chain-keyed algorand namespace', () => {
+    expect(
+      advertisedMethods(
+        makeProposal({
+          requiredNamespaces: {
+            [VOI]: { methods: ['algo_signTxn', 'algo_signData'], events: [] },
+            eip155: {
+              chains: [UNSUPPORTED_CHAIN],
+              methods: ['algo_accounts'],
+              events: [],
+            },
+          } as any,
+        })
+      )
+    ).toEqual(['algo_signTxn', 'algo_signData']);
+  });
+
   it('tolerates a missing requiredNamespaces or algorand namespace', () => {
     expect(
       advertisedMethods({

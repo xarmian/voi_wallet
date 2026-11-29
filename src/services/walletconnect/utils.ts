@@ -314,10 +314,14 @@ export function getProposalChains(
  * Methods to advertise for a session (TASK-583): the handled methods, plus any
  * ALGORAND_METHODS entry the proposal REQUIRES so that dApp still connects. In
  * ALGORAND_METHODS order, deduplicated; a required method outside
- * ALGORAND_METHODS is left for the SDK builder to reject.
+ * ALGORAND_METHODS is left for the SDK builder to reject. Reads both the
+ * `algorand` key and chain-keyed `algorand:<genesis>` keys, which the SDK
+ * builder normalizes into the same namespace.
  */
 export function advertisedMethods(proposal: SessionProposal): string[] {
-  const required = proposal.requiredNamespaces?.algorand?.methods ?? [];
+  const required = Object.entries(proposal.requiredNamespaces ?? {})
+    .filter(([key]) => key === 'algorand' || key.startsWith('algorand:'))
+    .flatMap(([, namespace]) => namespace?.methods ?? []);
   return ALGORAND_METHODS.filter(
     (method) =>
       WALLETCONNECT_HANDLED_METHODS.includes(method) ||
