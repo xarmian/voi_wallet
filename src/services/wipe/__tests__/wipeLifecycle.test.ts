@@ -94,6 +94,15 @@ jest.mock('@/services/wallet', () => ({
     }),
   },
 }));
+// The library caches the wipe clears last report cleared (jest has no
+// expo-image native module); their failures are tested in
+// wipeAllLocalData.test.ts.
+jest.mock('expo-image', () => ({
+  Image: {
+    clearDiskCache: async () => true,
+    clearMemoryCache: async () => true,
+  },
+}));
 
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WipeIncompleteError } from '@/types/wallet';

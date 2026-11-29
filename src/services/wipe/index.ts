@@ -1,5 +1,8 @@
 import { Directory, File } from 'expo-file-system';
+import { Image } from 'expo-image';
 import { Platform } from 'react-native';
+import { cache as imageColorsCache } from 'react-native-image-colors';
+import { clearHttpCache, clearWebData } from '../../../modules/voi-wipe-caches';
 import { storage } from '@/platform';
 import {
   BACKUP_FILE_EXTENSION,
@@ -260,6 +263,63 @@ async function deleteBackupFiles(): Promise<string[]> {
   return unresolved;
 }
 
+/**
+ * Clear the expo-image disk and memory caches (NFT thumbnails, avatars, dApp
+ * icons) and the image-colors memory cache (keyed by image URL). True only
+ * when expo-image reports both cleared.
+ */
+async function clearImageCaches(): Promise<boolean> {
+  imageColorsCache.clear();
+  const [disk, memory] = await Promise.all([
+    Image.clearDiskCache(),
+    Image.clearMemoryCache(),
+  ]);
+  return disk === true && memory === true;
+}
+
+/**
+ * The caches libraries keep of the previous wallet's data, each with the name
+ * it is reported under when it cannot be confirmed cleared. They hold copies
+ * (images, WebView data and cookies, HTTP responses whose URLs carry account
+ * addresses), never keys.
+ */
+const LIBRARY_CACHES: { name: string; clear: () => Promise<boolean> }[] = [
+  { name: 'cache:images', clear: clearImageCaches },
+  { name: 'cache:web-data', clear: clearWebData },
+  { name: 'cache:http', clear: clearHttpCache },
+];
+
+/**
+ * Clear the library-managed caches, each bounded and independent of the
+ * others. Never rejects: returns the names of the caches not confirmed
+ * cleared (a false result, a throw or a timeout).
+ */
+export async function clearLibraryCaches(): Promise<string[]> {
+  if (Platform.OS === 'web') {
+    // The native module is mobile-only and expo-image has no cache to clear on
+    // web (both calls resolve false there). The colour cache is JS memory.
+    try {
+      imageColorsCache.clear();
+    } catch {
+      // Memory only; nothing to report on web.
+    }
+    return [];
+  }
+  const outcomes = await Promise.allSettled(
+    LIBRARY_CACHES.map(async ({ clear }) => {
+      const cleared = await withTimeout(
+        Promise.resolve().then(clear),
+        WRITE_TIMEOUT_MS,
+        stepTimedOut
+      );
+      if (cleared !== true) throw new Error('cache not cleared');
+    })
+  );
+  return LIBRARY_CACHES.filter((_, i) => outcomes[i].status === 'rejected').map(
+    ({ name }) => name
+  );
+}
+
 async function runWipe(): Promise<void> {
   await AccountSecureStorage.beginWipe();
   // Before the first delete: every store forgets the previous wallet, and
@@ -324,6 +384,10 @@ async function runWipe(): Promise<void> {
   for (const key of swept.spared)
     if (!failedNames.has(key.slice(PRESENCE_SENTINEL_PREFIX.length)))
       unresolved.add(key);
+  // Last, once every key, secure-store, blob, backup-file, leftover and
+  // storage step above has run: the caches hold copies, never keys, so they
+  // never hold up or reorder those steps.
+  (await clearLibraryCaches()).forEach((name) => unresolved.add(name));
   if (unresolved.size > 0)
     throw new WipeIncompleteError([...unresolved].map(redactKeyName));
   await clearLeftoverRecord();
@@ -339,7 +403,9 @@ async function runWipe(): Promise<void> {
  * wallet blob and verify it reads back absent; delete the backup files in the
  * app cache and verify they are gone; delete secure items outside the account
  * layer; remove every general-storage key not on the allow-list and
- * list storage again to confirm; only then clear the request. It resolves ONLY
+ * list storage again to confirm; then, last, clear the library-managed caches
+ * (images, WebView data and cookies, HTTP responses; TASK-597); only then
+ * clear the request. It resolves ONLY
  * when every step is complete; otherwise it throws WipeIncompleteError naming
  * what is unresolved (never values). Callers must not show "deleted" or route
  * to onboarding on any throw.

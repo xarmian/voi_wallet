@@ -92,6 +92,7 @@ jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     clearAllWallets: jest.fn(async () => {
       mockPlain.delete('voi_wallet_metadata');
+      mockEvents.push('clear-all-wallets');
     }),
     hasWalletWithAccountsStrict: jest.fn(async () => false),
   },
@@ -162,6 +163,7 @@ jest.mock('expo-file-system', () => {
     if (mockDeleteHangs.has(uri)) return new Promise<void>(() => {});
     if (!exists) throw new Error('path does not exist');
     if (mockDeleteIgnored.has(uri)) return undefined;
+    mockEvents.push(`fs-delete:${uri}`);
     mockFiles.delete(uri);
     mockDirs.delete(uri);
     for (const f of [...mockFiles])
@@ -218,7 +220,53 @@ jest.mock('expo-file-system', () => {
   };
 });
 
+// The library caches the wipe clears last: expo-image's disk and memory
+// caches, the image-colors memory cache and the local native module. Each call
+// is recorded in mockEvents.
+let mockImageCacheResults = { disk: true, memory: true };
+let mockWebDataHangs = false;
+let mockNativeUnavailable = false;
+jest.mock('expo-image', () => ({
+  Image: {
+    clearDiskCache: async () => {
+      mockEvents.push('cache-call:image-disk');
+      return mockImageCacheResults.disk;
+    },
+    clearMemoryCache: async () => {
+      mockEvents.push('cache-call:image-memory');
+      return mockImageCacheResults.memory;
+    },
+  },
+}));
+jest.mock('react-native-image-colors', () => ({
+  cache: {
+    clear: () => {
+      mockEvents.push('cache-call:image-colors');
+      return true;
+    },
+  },
+}));
+jest.mock('../../../../modules/voi-wipe-caches', () => {
+  // The real index, which finds no native module under jest.
+  const actual = jest.requireActual('../../../../modules/voi-wipe-caches');
+  return {
+    clearWebData: () => {
+      mockEvents.push('cache-call:web-data');
+      if (mockNativeUnavailable) return actual.clearWebData();
+      if (mockWebDataHangs) return new Promise<boolean>(() => {});
+      return Promise.resolve(true);
+    },
+    clearHttpCache: () => {
+      mockEvents.push('cache-call:http');
+      if (mockNativeUnavailable) return actual.clearHttpCache();
+      return Promise.resolve(true);
+    },
+  };
+});
+
+import { Platform } from 'react-native';
 import { wipeAllLocalData } from '../index';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { registerWipeReset } from '../gate';
 import { useFriendsStore } from '@/store/friendsStore';
 import { WipeIncompleteError } from '@/types/wallet';
@@ -281,6 +329,9 @@ beforeEach(() => {
   mockDeleteFailures = new Set();
   mockDeleteHangs = new Set();
   mockDeleteIgnored = new Set();
+  mockImageCacheResults = { disk: true, memory: true };
+  mockWebDataHangs = false;
+  mockNativeUnavailable = false;
 });
 
 // A delete still refused when a test ends leaves its name in the wipe's
@@ -731,5 +782,161 @@ describe('backup files in the app cache', () => {
     expect((error as WipeIncompleteError).keys.join(' ')).not.toContain(
       'stray'
     );
+  });
+});
+
+describe('library caches (TASK-597)', () => {
+  const BACKUPS = `${MOCK_CACHE}/backups`;
+  const PICKER = `${MOCK_CACHE}/DocumentPicker`;
+  const CACHE_CALLS = [
+    'cache-call:image-disk',
+    'cache-call:image-memory',
+    'cache-call:image-colors',
+    'cache-call:web-data',
+    'cache-call:http',
+  ];
+  const seedEverything = () => {
+    seed(KEPT);
+    seed(WIPED);
+    mockSecure.set('voi_wc_v1_session_key', 'k');
+    mockDirs.add(BACKUPS);
+    mockDirs.add(PICKER);
+    mockFiles.add(`${BACKUPS}/voi-wallet-backup-2026-11-27.voibackup`);
+    mockFiles.add(`${PICKER}/0f8e7d6c.voibackup`);
+  };
+  // Every key, file and storage delete is done.
+  const expectKeysAndStorageErased = () => {
+    expect(mockSecure.has('voi_wc_v1_session_key')).toBe(false);
+    expect(mockDirs.has(BACKUPS)).toBe(false);
+    expect(mockDirs.has(PICKER)).toBe(false);
+    expect(remainingKeys().filter((key) => key in WIPED)).toEqual([]);
+  };
+  const failure = async () =>
+    wipeAllLocalData().then(
+      () => undefined,
+      (e: unknown) => e
+    );
+
+  test('a complete wipe clears the image caches, the colour cache, the web data and the HTTP cache, and resolves', async () => {
+    seedEverything();
+    await expect(wipeAllLocalData()).resolves.toBeUndefined();
+    for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    expectKeysAndStorageErased();
+  });
+
+  test('the caches are cleared only after every key, file and storage step', async () => {
+    seedEverything();
+    const clearAll = AccountSecureStorage.clearAll.bind(AccountSecureStorage);
+    const spy = jest
+      .spyOn(AccountSecureStorage, 'clearAll')
+      .mockImplementation(async () => {
+        await clearAll();
+        mockEvents.push('clear-all-done');
+      });
+    try {
+      await wipeAllLocalData();
+    } finally {
+      spy.mockRestore();
+    }
+    const firstCacheCall = mockEvents.findIndex((e) =>
+      e.startsWith('cache-call:')
+    );
+    expect(firstCacheCall).toBeGreaterThan(0);
+    const steps = [
+      'clear-all-done',
+      'clear-all-wallets',
+      'secure-delete:voi_wallet_metadata',
+      `fs-delete:${BACKUPS}`,
+      `fs-delete:${PICKER}`,
+      'secure-delete:voi_wc_v1_session_key',
+      'multi-remove',
+    ];
+    for (const step of steps) {
+      const at = mockEvents.lastIndexOf(step);
+      expect([step, at >= 0]).toEqual([step, true]);
+      expect([step, at < firstCacheCall]).toEqual([step, true]);
+    }
+  });
+
+  test('a native member that never settles is bounded: every delete is done and only that member is unresolved', async () => {
+    seedEverything();
+    mockWebDataHangs = true;
+    jest.useFakeTimers();
+    try {
+      const outcome = failure();
+      await jest.advanceTimersByTimeAsync(6000);
+      const error = await outcome;
+      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:web-data']);
+    } finally {
+      jest.useRealTimers();
+    }
+    expectKeysAndStorageErased();
+    // The other members still ran.
+    for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    expect(mockPlain.get('voi_wipe_intent')).toBe('1');
+  });
+
+  test.each([
+    ['the disk cache', { disk: false, memory: true }],
+    ['the memory cache', { disk: true, memory: false }],
+  ])(
+    'an image cache clear of %s that resolves false is unresolved as cache:images only',
+    async (_what, results) => {
+      seedEverything();
+      mockImageCacheResults = results;
+      const error = await failure();
+      expect(error).toBeInstanceOf(WipeIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+      expectKeysAndStorageErased();
+    }
+  );
+
+  test('without the native module, the web data and HTTP cache are unresolved', async () => {
+    seedEverything();
+    mockNativeUnavailable = true;
+    const error = await failure();
+    expect(error).toBeInstanceOf(WipeIncompleteError);
+    expect([...(error as WipeIncompleteError).keys].sort()).toEqual([
+      'cache:http',
+      'cache:web-data',
+    ]);
+    expectKeysAndStorageErased();
+  });
+
+  test('on web there are no native or expo-image calls and no cache names; the colour cache is still cleared', async () => {
+    seed(KEPT);
+    seed(WIPED);
+    const os = jest.replaceProperty(Platform, 'OS', 'web');
+    try {
+      await expect(wipeAllLocalData()).resolves.toBeUndefined();
+    } finally {
+      os.restore();
+    }
+    expect(mockEvents).toContain('cache-call:image-colors');
+    expect(mockEvents).not.toContain('cache-call:image-disk');
+    expect(mockEvents).not.toContain('cache-call:image-memory');
+    expect(mockEvents).not.toContain('cache-call:web-data');
+    expect(mockEvents).not.toContain('cache-call:http');
+  });
+
+  test('a complete wipe clears the leftover record and the request after the caches; a cache failure keeps both for the retry', async () => {
+    seedEverything();
+    await wipeAllLocalData();
+    const lastCacheCall = Math.max(
+      ...CACHE_CALLS.map((call) => mockEvents.lastIndexOf(call))
+    );
+    expect(
+      mockEvents.indexOf('remove:voi_wipe_secure_leftovers')
+    ).toBeGreaterThan(lastCacheCall);
+    expect(mockPlain.has('voi_wipe_intent')).toBe(false);
+
+    mockEvents.length = 0;
+    seedEverything();
+    mockImageCacheResults = { disk: false, memory: true };
+    expect(await failure()).toBeInstanceOf(WipeIncompleteError);
+    expect(mockEvents).not.toContain('remove:voi_wipe_secure_leftovers');
+    expect(mockEvents).not.toContain('remove:voi_wipe_intent');
+    expect(mockPlain.get('voi_wipe_intent')).toBe('1');
   });
 });

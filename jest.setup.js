@@ -17,6 +17,38 @@ jest.mock(
   { virtual: true }
 );
 
+// The wipe's native cache clearing: each call reports the cache cleared.
+// Suites that test a failure replace this mock themselves.
+jest.mock(
+  './modules/voi-wipe-caches',
+  () => ({
+    clearWebData: () => Promise.resolve(true),
+    clearHttpCache: () => Promise.resolve(true),
+  }),
+  { virtual: true }
+);
+
+// react-native-image-colors loads its native module on import, which jest
+// cannot provide, and the wipe imports it to clear its in-memory cache. This
+// stand-in keeps that cache; colour extraction itself is unavailable.
+jest.mock('react-native-image-colors', () => {
+  let entries = {};
+  const cache = {
+    getItem: (key) => entries[key],
+    setItem: (key, value) => {
+      entries[key] = value;
+    },
+    removeItem: (key) => delete entries[key],
+    clear: () => {
+      entries = {};
+      return true;
+    },
+  };
+  const getColors = () =>
+    Promise.reject(new Error('react-native-image-colors is mocked in jest'));
+  return { __esModule: true, default: { getColors, cache }, getColors, cache };
+});
+
 // WalletConnect config (src/services/walletconnect/config.ts) throws at module
 // load time if no project ID is configured. The real value comes from a .env
 // file that jest does not load, so provide a harmless dummy here (setupFiles run
