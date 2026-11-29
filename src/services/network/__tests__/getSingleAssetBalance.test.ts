@@ -182,4 +182,32 @@ describe('NetworkService.getSingleAssetBalance', () => {
 
     expect(result).toBeNull();
   });
+
+  it('returns null for an ARC-200 whose Mimir balance is negative (mint source)', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(service as any, 'getMimirAssets').mockResolvedValue([
+      mimirAsa({
+        assetType: 'arc200',
+        decimals: 6,
+        balance: '-42441946385190650000',
+      }),
+    ]);
+
+    const result = await service.getSingleAssetBalance(ADDRESS, ASSET_ID);
+
+    expect(result).toBeNull();
+  });
+
+  it('resolves to null (does not reject) for an ARC-200 whose Mimir balance is fractional', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest
+      .spyOn(service as any, 'getMimirAssets')
+      .mockResolvedValue([
+        mimirAsa({ assetType: 'arc200', decimals: 6, balance: '1.5' }),
+      ]);
+
+    await expect(
+      service.getSingleAssetBalance(ADDRESS, ASSET_ID)
+    ).resolves.toBeNull();
+  });
 });
