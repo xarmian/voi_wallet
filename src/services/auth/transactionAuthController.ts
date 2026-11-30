@@ -26,6 +26,7 @@ import {
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { clearSessionSecurity } from '@/services/secure/sessionTeardown';
 import { isSoftwareAuthError } from '@/services/secure/authErrors';
+import { isUserRejection } from '@/services/auth/userRejection';
 import { LedgerSigningInfo, WalletAccount, AccountType } from '@/types/wallet';
 import {
   ledgerTransportService,
@@ -487,21 +488,16 @@ export class TransactionAuthController {
   }
 
   /**
-   * Helper to set a safe error without transitioning to a fatal state when it's a user cancel.
+   * A signing outcome is a user rejection only by type or by an exact known
+   * message (see isUserRejection), or when sanitizeLedgerError maps its text
+   * to the cancelled-by-user message. Never by the words "cancel", "reject",
+   * "denied" or "refused" alone: a build or custody error can carry them.
    */
-  private failIfNotCancelled(error: unknown): void {
-    const message = this.sanitizeLedgerError(error);
-    if (message.toLowerCase().includes('cancel')) {
-      // Soft reset back to authenticating so user can retry without "Transaction Failed"
-      this.updateState({
-        state: 'authenticating',
-        error: null,
-        ledgerStatus: this.currentState.isLedgerFlow ? 'searching' : 'idle',
-        signingProgress: null,
-      });
-      return;
-    }
-    this.updateState({ state: 'error', error: new Error(message) });
+  private isUserRejectedOutcome(error: unknown): boolean {
+    return (
+      isUserRejection(error) ||
+      this.sanitizeLedgerError(error) === 'Transaction cancelled by user'
+    );
   }
 
   /**
@@ -1873,12 +1869,7 @@ export class TransactionAuthController {
           const lower = errorMessage.toLowerCase();
 
           // User explicitly rejected - STOP the signing process completely
-          if (
-            lower.includes('reject') ||
-            lower.includes('denied') ||
-            lower.includes('refused') ||
-            lower.includes('cancel')
-          ) {
+          if (this.isUserRejectedOutcome(ctx.error)) {
             if (__DEV__) {
               console.log(
                 '🚫 User explicitly rejected transaction in onLedgerRejected'
@@ -2013,10 +2004,7 @@ export class TransactionAuthController {
           // After the send no user rejection is possible, so rejection text is the node's.
           if (
             !this.hasSubmittedToNetwork &&
-            (lower.includes('rejected') ||
-              lower.includes('denied') ||
-              lower.includes('refused') ||
-              lower.includes('cancel'))
+            this.isUserRejectedOutcome(error)
           ) {
             if (__DEV__) {
               console.log(
@@ -2342,10 +2330,7 @@ export class TransactionAuthController {
           });
         } else if (
           !this.hasSubmittedToNetwork &&
-          (lower.includes('cancel') ||
-            lower.includes('reject') ||
-            lower.includes('denied') ||
-            lower.includes('refused'))
+          this.isUserRejectedOutcome(error)
         ) {
           this.updateState({
             state: 'authenticating',
@@ -2422,13 +2407,7 @@ export class TransactionAuthController {
         await this.ensureLedgerDeviceReady();
       };
 
-      if (
-        !this.hasSubmittedToNetwork &&
-        (lower.includes('cancel') ||
-          lower.includes('reject') ||
-          lower.includes('denied') ||
-          lower.includes('refused'))
-      ) {
+      if (!this.hasSubmittedToNetwork && this.isUserRejectedOutcome(error)) {
         // User cancelled during signing; return to authenticating so they can retry
         this.updateState({
           state: 'authenticating',
