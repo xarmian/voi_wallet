@@ -172,6 +172,19 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
   );
 };
 
+// The label carries the menu state and the unread count. Android rebuilds a
+// view's content description when its label changes, but not when an
+// accessibilityValue loses its text, so a count kept in the value would still
+// be announced after it drops to zero. An expanded accessibilityState is left
+// out because Android would then offer expand and collapse actions that only
+// flip the native state without opening or closing the menu.
+const fabAccessibilityLabel = (open: boolean, unreadCount: number): string => {
+  const action = open ? 'Close actions menu' : 'Open actions menu';
+  if (unreadCount <= 0) return action;
+  const noun = unreadCount === 1 ? 'message' : 'messages';
+  return `${action}, ${unreadCount} unread ${noun}`;
+};
+
 // Main FAB Radial Menu component. The button is seated in the tab bar's
 // content row (see fabGeometry), above the bottom safe-area inset.
 export const FABRadialMenu: React.FC = () => {
@@ -300,8 +313,14 @@ export const FABRadialMenu: React.FC = () => {
 
   return (
     <>
-      {/* Dark backdrop overlay */}
-      <Animated.View style={[styles.backdrop, backdropAnimatedStyle]}>
+      {/* Dark backdrop overlay. Hidden from screen readers, which close the
+          menu with the labelled centre button instead. */}
+      <Animated.View
+        style={[styles.backdrop, backdropAnimatedStyle]}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        testID="fab-backdrop"
+      >
         <TouchableWithoutFeedback onPress={() => closeMenu()}>
           <View style={StyleSheet.absoluteFill} />
         </TouchableWithoutFeedback>
@@ -339,17 +358,7 @@ export const FABRadialMenu: React.FC = () => {
             onPress={toggleMenu}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={
-              menuOpen ? 'Close actions menu' : 'Open actions menu'
-            }
-            accessibilityState={{ expanded: menuOpen }}
-            accessibilityValue={
-              unreadCount > 0
-                ? {
-                    text: `${unreadCount} unread ${unreadCount === 1 ? 'message' : 'messages'}`,
-                  }
-                : undefined
-            }
+            accessibilityLabel={fabAccessibilityLabel(menuOpen, unreadCount)}
             testID="fab-button"
           >
             <Animated.View

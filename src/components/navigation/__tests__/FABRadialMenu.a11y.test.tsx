@@ -43,33 +43,35 @@ describe('FABRadialMenu accessibility', () => {
 
     expect(button.props.accessibilityRole).toBe('button');
     expect(button.props.accessibilityLabel).toBe('Open actions menu');
-    expect(button.props.accessibilityState.expanded).toBe(false);
   });
 
-  it('updates the label and expanded state on each press', async () => {
+  it('switches the label on each press', async () => {
     const { getByTestId } = await render(<FABRadialMenu />);
 
     await fireEvent.press(getByTestId('fab-button'));
-
     expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
       'Close actions menu'
     );
-    expect(getByTestId('fab-button').props.accessibilityState.expanded).toBe(
-      true
-    );
 
     await fireEvent.press(getByTestId('fab-button'));
+    expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Open actions menu'
+    );
+  });
+
+  it('switches the label back when a menu item closes the menu', async () => {
+    const { getByTestId, getByLabelText } = await render(<FABRadialMenu />);
+
+    await fireEvent.press(getByTestId('fab-button'));
+    await fireEvent.press(getByLabelText('Send Tokens'));
 
     expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
       'Open actions menu'
     );
-    expect(getByTestId('fab-button').props.accessibilityState.expanded).toBe(
-      false
-    );
   });
 
-  it('hides the rotating icon wrapper and all its glyphs', async () => {
-    const { getByTestId } = await render(<FABRadialMenu />);
+  it('hides the glyphs and the backdrop from screen readers', async () => {
+    const { getByTestId, queryByTestId } = await render(<FABRadialMenu />);
     const iconWrapper = getByTestId('fab-button').children[0];
 
     expect(iconWrapper).toHaveProp('accessibilityElementsHidden', true);
@@ -77,37 +79,50 @@ describe('FABRadialMenu accessibility', () => {
       'importantForAccessibility',
       'no-hide-descendants'
     );
+    expect(queryByTestId('fab-backdrop')).toBeNull();
+    expect(
+      getByTestId('fab-backdrop', { includeHiddenElements: true })
+    ).toHaveProp('importantForAccessibility', 'no-hide-descendants');
   });
 
-  it('omits the accessibility value when there are no unread messages', async () => {
+  it('announces unread messages in the label and hides the badge', async () => {
+    mockUnreadCount = 3;
+    const { getByTestId, queryByText } = await render(<FABRadialMenu />);
+
+    expect(queryByText('3')).toBeNull();
+    expect(queryByText('3', { includeHiddenElements: true })).not.toBeNull();
+    expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Open actions menu, 3 unread messages'
+    );
+
+    await fireEvent.press(getByTestId('fab-button'));
+    expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Close actions menu, 3 unread messages'
+    );
+  });
+
+  it('uses the singular for one unread message', async () => {
+    mockUnreadCount = 1;
     const { getByTestId } = await render(<FABRadialMenu />);
+
+    expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Open actions menu, 1 unread message'
+    );
+  });
+
+  it('keeps the count out of accessibilityValue and drops it at zero', async () => {
+    mockUnreadCount = 2;
+    const { getByTestId, rerender } = await render(<FABRadialMenu />);
 
     expect(
       getByTestId('fab-button').props.accessibilityValue?.text
     ).toBeUndefined();
-  });
 
-  it('announces unread messages through the button and hides the badge', async () => {
-    mockUnreadCount = 3;
-    const { getByTestId, getByText } = await render(<FABRadialMenu />);
-    const badge = getByText('3', { includeHiddenElements: true }).parent;
+    mockUnreadCount = 0;
+    await rerender(<FABRadialMenu />);
 
-    expect(badge).toHaveProp('accessibilityElementsHidden', true);
-    expect(badge).toHaveProp(
-      'importantForAccessibility',
-      'no-hide-descendants'
-    );
-    expect(getByTestId('fab-button').props.accessibilityValue.text).toBe(
-      '3 unread messages'
-    );
-  });
-
-  it('uses the singular value for one unread message', async () => {
-    mockUnreadCount = 1;
-    const { getByTestId } = await render(<FABRadialMenu />);
-
-    expect(getByTestId('fab-button').props.accessibilityValue.text).toBe(
-      '1 unread message'
+    expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Open actions menu'
     );
   });
 });
