@@ -4,9 +4,9 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  Image,
   StyleSheet,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { reviewGrant } from '@/services/auth/reviewGrant';
 import { safeDappText } from '@/utils/signingSummary';
@@ -86,6 +86,7 @@ export default function LockedRequestGate({
         <Image
           source={{ uri: dapp.icon }}
           style={styles.icon}
+          contentFit="cover"
           accessibilityIgnoresInvertColors
         />
       )}

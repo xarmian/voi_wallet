@@ -20,6 +20,22 @@ module.exports = [
       // without extra resolver config — so it only produces false positives.
       'import/no-unresolved': 'off',
 
+      // Use expo-image so Delete Everything clears image caches; React Native's
+      // Fresco caches on Android are not cleared by the wipe.
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react-native',
+              importNames: ['Image', 'ImageBackground'],
+              message:
+                "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
+            },
+          ],
+        },
+      ],
+
       // React Compiler is enabled (app.config.js experiments.reactCompiler).
       // eslint-plugin-react-hooks v7 ships the compiler's *advisory* Rules-of-React
       // diagnostics at "error"; several fire on patterns that are correct in this
