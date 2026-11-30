@@ -110,6 +110,7 @@ jest.mock('@/services/ledger/transport', () => ({
     initialize: jest.fn(async () => {}),
     waitForDevice: jest.fn(async () => undefined),
     connect: jest.fn(async () => {}),
+    cancelConnect: jest.fn(),
   },
 }));
 
@@ -122,6 +123,7 @@ import {
   AccountType,
   AuthenticationRequiredError,
   LedgerAccountError,
+  LedgerUserRejectedError,
 } from '@/types/wallet';
 import { isUserRejection } from '@/services/auth/userRejection';
 import { ledgerTransportService } from '@/services/ledger/transport';
@@ -671,14 +673,17 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
   const transport = ledgerTransportService as unknown as {
     waitForDevice: jest.Mock;
     connect: jest.Mock;
+    cancelConnect: jest.Mock;
   };
 
   function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((res) => {
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
       resolve = res;
+      reject = rej;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
   }
 
   const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -822,6 +827,159 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
     expect(mockLedgerSignTransaction).not.toHaveBeenCalled();
     expect((error as Error).message).toBe('Signing cancelled');
     expect(isUserRejection(error)).toBe(true);
+  });
+
+  // The transport rejects a cancelled connect with 'Connection cancelled'; a
+  // cancelled signing still surfaces as the cancel on both Ledger routes.
+  it.each([
+    ['direct', false],
+    ['rekeyedToLedger', true],
+  ] as const)(
+    'connectRejectedAfterAbortSurfacesAsSigningCancelled:%s',
+    async (_route, viaRekey) => {
+      if (viaRekey) {
+        setWallet([
+          watchAccount(REKEYED, 'acc-rekeyed'),
+          ledgerAccount(LEDGER, 'acc-ledger'),
+        ]);
+        mockGetAccountRekeyInfo.mockResolvedValue({
+          isRekeyed: true,
+          authAddress: LEDGER.addr,
+        });
+      } else {
+        setWallet([ledgerAccount(LEDGER, 'acc-ledger')]);
+      }
+      const sender = viaRekey ? REKEYED.addr : LEDGER.addr;
+      const txn = paymentTxn(sender);
+      deviceBlob(txn);
+      transport.waitForDevice.mockResolvedValueOnce(discoveredDevice);
+      const connect = deferred<void>();
+      transport.connect.mockReturnValueOnce(connect.promise);
+      const controller = new AbortController();
+
+      const pending = SecureKeyManager.signTransaction(
+        txn,
+        sender,
+        undefined,
+        undefined,
+        controller.signal
+      ).catch((error: unknown) => error);
+      await until(() => transport.connect.mock.calls.length === 1);
+      controller.abort();
+      connect.reject(new Error('Connection cancelled'));
+      const error = await pending;
+
+      expect(mockLedgerSignTransaction).not.toHaveBeenCalled();
+      expect((error as Error).message).toBe('Signing cancelled');
+      expect(error).not.toBeInstanceOf(LedgerAccountError);
+      expect(isUserRejection(error)).toBe(true);
+    }
+  );
+
+  it('abortDuringConnectCancelsTheConnect', async () => {
+    setWallet([ledgerAccount(LEDGER, 'acc-ledger')]);
+    const txn = paymentTxn(LEDGER.addr);
+    deviceBlob(txn);
+    transport.waitForDevice.mockResolvedValueOnce(discoveredDevice);
+    const connect = deferred<void>();
+    transport.connect.mockReturnValueOnce(connect.promise);
+    const controller = new AbortController();
+
+    const pending = SecureKeyManager.signTransaction(
+      txn,
+      LEDGER.addr,
+      undefined,
+      undefined,
+      controller.signal
+    ).catch((error: unknown) => error);
+    await until(() => transport.connect.mock.calls.length === 1);
+    expect(transport.cancelConnect).not.toHaveBeenCalled();
+    controller.abort();
+    expect(transport.cancelConnect).toHaveBeenCalledTimes(1);
+    connect.reject(new Error('Connection cancelled'));
+    const error = await pending;
+
+    expect((error as Error).message).toBe('Signing cancelled');
+    expect(mockLedgerSignTransaction).not.toHaveBeenCalled();
+  });
+
+  // A rejection on the device that lands after the abort is the user's own
+  // reject and is kept, on both Ledger routes.
+  it.each([
+    ['direct', false],
+    ['rekeyedToLedger', true],
+  ] as const)(
+    'deviceRejectionAfterAbortIsKept:%s',
+    async (_route, viaRekey) => {
+      if (viaRekey) {
+        setWallet([
+          watchAccount(REKEYED, 'acc-rekeyed'),
+          ledgerAccount(LEDGER, 'acc-ledger'),
+        ]);
+        mockGetAccountRekeyInfo.mockResolvedValue({
+          isRekeyed: true,
+          authAddress: LEDGER.addr,
+        });
+      } else {
+        setWallet([ledgerAccount(LEDGER, 'acc-ledger')]);
+      }
+      mockGetConnectedDevice.mockReturnValue({ id: 'device-acc-ledger' });
+      const sender = viaRekey ? REKEYED.addr : LEDGER.addr;
+      const sign = deferred<never>();
+      mockLedgerSignTransaction.mockReturnValueOnce(sign.promise);
+      const controller = new AbortController();
+
+      const pending = SecureKeyManager.signTransaction(
+        paymentTxn(sender),
+        sender,
+        undefined,
+        undefined,
+        controller.signal
+      ).catch((error: unknown) => error);
+      await until(() => mockLedgerSignTransaction.mock.calls.length === 1);
+      controller.abort();
+      const rejection = new LedgerUserRejectedError(
+        'Transaction rejected on Ledger device'
+      );
+      sign.reject(rejection);
+
+      expect(await pending).toBe(rejection);
+    }
+  );
+
+  it('completedConnectLeavesNoAbortListener', async () => {
+    setWallet([ledgerAccount(LEDGER, 'acc-ledger')]);
+    const txn = paymentTxn(LEDGER.addr);
+    deviceBlob(txn);
+    transport.waitForDevice.mockResolvedValueOnce(discoveredDevice);
+    let connected = false;
+    mockGetConnectedDevice.mockImplementation(() =>
+      connected ? { id: 'device-acc-ledger' } : null
+    );
+    transport.connect.mockImplementationOnce(async () => {
+      connected = true;
+    });
+    const verify = deferred<void>();
+    mockLedgerVerifyApp.mockReturnValueOnce(verify.promise);
+    const controller = new AbortController();
+
+    const pending = SecureKeyManager.signTransaction(
+      txn,
+      LEDGER.addr,
+      undefined,
+      undefined,
+      controller.signal
+    ).catch((error: unknown) => error);
+    await until(() => mockLedgerVerifyApp.mock.calls.length === 1);
+    controller.abort();
+    verify.resolve();
+    const error = await pending;
+
+    // The connect had already finished: the abort reaches no connect.
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    expect(transport.cancelConnect).not.toHaveBeenCalled();
+    expect((error as Error).message).toBe('Signing cancelled');
+    expect(mockLedgerSignTransaction).not.toHaveBeenCalled();
   });
 });
 

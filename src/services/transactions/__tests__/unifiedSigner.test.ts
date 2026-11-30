@@ -2816,6 +2816,133 @@ describe('signTransaction — cancel signal on non-batch paths', () => {
   );
 });
 
+// An abort that is not the user's Cancel (a lapse) must not read as a device
+// rejection: an entry that fails after the abort ends the batch as cancelled.
+describe('signWalletConnectBatch — entry failure after an abort', () => {
+  function batchRequest(
+    label: string,
+    sequentialSigning: boolean
+  ): UnifiedTransactionRequest {
+    const account = accountOf(
+      label,
+      sequentialSigning ? AccountType.LEDGER : AccountType.STANDARD
+    );
+    return {
+      type: 'batch_transaction',
+      account,
+      pin: sequentialSigning ? undefined : '1234',
+      walletConnectParams: {
+        transactions: [1, 2].map((amount) => ({
+          txn: unsignedB64(
+            payOn(NetworkId.VOI_MAINNET, account.address, amount)
+          ),
+        })),
+        reviewedSigners: [account.address],
+        sequentialSigning,
+        sessionBinding: bindingFor(NetworkId.VOI_MAINNET, [account.address]),
+      },
+    };
+  }
+
+  function pendingEntries(): {
+    reject: (index: number, error: Error) => void;
+  } {
+    const rejects: ((error: Error) => void)[] = [];
+    mockSignTransaction.mockImplementation(
+      () =>
+        new Promise<Uint8Array>((_resolve, reject) => {
+          rejects.push(reject);
+        })
+    );
+    return { reject: (index, error) => rejects[index](error) };
+  }
+
+  it.each([true, false])(
+    'abortedEntryFailureEndsCancelledWithoutOnLedgerRejected:sequential=%s',
+    async (sequentialSigning) => {
+      const entries = pendingEntries();
+      const controller = new AbortController();
+      const { cb, fns } = makeCallbacks();
+      const pending = signer.signTransaction(
+        batchRequest(`abort-entry-${sequentialSigning}`, sequentialSigning),
+        cb,
+        { signal: controller.signal }
+      );
+      await flushMicrotasks();
+      expect(mockSignTransaction).toHaveBeenCalledTimes(
+        sequentialSigning ? 1 : 2
+      );
+      mockClearCache.mockClear();
+      controller.abort();
+      entries.reject(0, new Error('Signing cancelled'));
+      const result = await pending;
+
+      expect(result.success).toBe(false);
+      expect(result.error?.message).toBe('Signing cancelled');
+      expect(fns.onLedgerRejected).not.toHaveBeenCalled();
+      expect(fns.onError).not.toHaveBeenCalled();
+      expect(fns.onComplete).toHaveBeenCalledWith(result);
+      expect(mockClearCache).toHaveBeenCalled();
+      expect(mockSignTransaction).toHaveBeenCalledTimes(
+        sequentialSigning ? 1 : 2
+      );
+    }
+  );
+
+  // The device's own rejection after an abort is still the user's reject.
+  it.each([true, false])(
+    'deviceRejectionAfterAbortCallsOnLedgerRejected:sequential=%s',
+    async (sequentialSigning) => {
+      const entries = pendingEntries();
+      const controller = new AbortController();
+      const { cb, fns } = makeCallbacks();
+      const pending = signer.signTransaction(
+        batchRequest(`abort-reject-${sequentialSigning}`, sequentialSigning),
+        cb,
+        { signal: controller.signal }
+      );
+      await flushMicrotasks();
+      controller.abort();
+      entries.reject(0, new Error('Transaction rejected on Ledger device'));
+      const result = await pending;
+
+      expect(result.success).toBe(false);
+      expect(result.error?.message).toBe(
+        'Transaction rejected on Ledger device'
+      );
+      expect(fns.onLedgerRejected).toHaveBeenCalledTimes(1);
+      expect(fns.onLedgerRejected.mock.calls[0][0].error.message).toBe(
+        'Transaction rejected on Ledger device'
+      );
+    }
+  );
+
+  it.each([true, false])(
+    'entryFailureWithoutAbortCallsOnLedgerRejected:sequential=%s',
+    async (sequentialSigning) => {
+      const entries = pendingEntries();
+      const controller = new AbortController();
+      const { cb, fns } = makeCallbacks();
+      const pending = signer.signTransaction(
+        batchRequest(`reject-entry-${sequentialSigning}`, sequentialSigning),
+        cb,
+        { signal: controller.signal }
+      );
+      await flushMicrotasks();
+      entries.reject(0, new Error('Transaction rejected on Ledger device'));
+      const result = await pending;
+
+      expect(result.success).toBe(false);
+      expect(fns.onLedgerRejected).toHaveBeenCalledTimes(1);
+      expect(fns.onLedgerRejected.mock.calls[0][0]).toMatchObject({
+        index: 1,
+        total: 2,
+      });
+      expect(fns.onError).toHaveBeenCalledTimes(1);
+    }
+  );
+});
+
 describe('post-send callback isolation', () => {
   it.each(['keyreg', 'appl'] as const)(
     '%s stays successful when onNetworkConfirmed throws',

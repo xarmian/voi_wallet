@@ -33,6 +33,7 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(() => []),
     connect: jest.fn(),
+    cancelConnect: jest.fn(),
   },
 }));
 jest.mock('@/services/ledger/algorand', () => ({
@@ -380,6 +381,127 @@ describe('recovery retry after a cancel starts no device connect', () => {
     expect((error as Error).message).toBe('Signing cancelled');
     expect(submit).not.toHaveBeenCalled();
   });
+
+  // The abort cancels the recovery connect it lands on; the transport's
+  // 'Connection cancelled' rejection still surfaces as the cancel.
+  it('abortDuringRecoveryConnectCancelsTheConnect', async () => {
+    const cancelConnect = ledgerTransportService.cancelConnect as jest.Mock;
+    const controller = new AbortController();
+    const connecting = deferred<void>();
+    connect.mockReturnValueOnce(connecting.promise);
+    deviceSign.mockRejectedValueOnce(new LedgerDeviceNotConnectedError());
+    const send = TransactionService.sendTransaction(
+      PARAMS,
+      ACCT,
+      undefined,
+      callbacks(),
+      { signal: controller.signal }
+    ).catch((error: unknown) => error);
+    await until(() => connect.mock.calls.length === 1);
+    expect(cancelConnect).not.toHaveBeenCalled();
+    controller.abort();
+    expect(cancelConnect).toHaveBeenCalledTimes(1);
+    connecting.reject(new Error('Connection cancelled'));
+    const error = await send;
+    expect(verifyApp).not.toHaveBeenCalled();
+    expect(deviceSign).toHaveBeenCalledTimes(1);
+    expect((error as Error).message).toBe('Signing cancelled');
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+// An abort that is not the user's Cancel (a lapse) must not read as a device
+// rejection: the callback is for a rejection on the device only.
+describe('TransactionService.signTransaction reports no device rejection for an aborted signing', () => {
+  const group = {
+    transactions: [TXN, TXN_2],
+    txnBytes: [TXN.toByte(), TXN_2.toByte()],
+  } as any;
+
+  it.each([
+    ['single', UNSIGNED],
+    ['group', group],
+  ] as const)(
+    'abortedEntryFailureSkipsOnLedgerRejected:%s',
+    async (_shape, txn) => {
+      const controller = new AbortController();
+      const sign = deferred<Uint8Array>();
+      deviceSign.mockReturnValueOnce(sign.promise);
+      const cb = callbacks();
+      const pending = TransactionService.signTransaction(
+        txn,
+        ACCT,
+        undefined,
+        cb,
+        'voi-mainnet' as any,
+        controller.signal
+      ).catch((error: unknown) => error);
+      await until(() => deviceSign.mock.calls.length === 1);
+      controller.abort();
+      const failure = new Error('Signing cancelled');
+      sign.reject(failure);
+      expect(await pending).toBe(failure);
+      expect(cb.onLedgerRejected).not.toHaveBeenCalled();
+    }
+  );
+
+  // The device's own rejection after an abort is still the user's reject.
+  it.each([
+    ['single', UNSIGNED],
+    ['group', group],
+  ] as const)(
+    'deviceRejectionAfterAbortCallsOnLedgerRejected:%s',
+    async (_shape, txn) => {
+      const controller = new AbortController();
+      const sign = deferred<Uint8Array>();
+      deviceSign.mockReturnValueOnce(sign.promise);
+      const cb = callbacks();
+      const pending = TransactionService.signTransaction(
+        txn,
+        ACCT,
+        undefined,
+        cb,
+        'voi-mainnet' as any,
+        controller.signal
+      ).catch((error: unknown) => error);
+      await until(() => deviceSign.mock.calls.length === 1);
+      controller.abort();
+      const rejection = new Error('Transaction rejected on Ledger device');
+      sign.reject(rejection);
+      expect(await pending).toBe(rejection);
+      expect(cb.onLedgerRejected).toHaveBeenCalledTimes(1);
+      expect(cb.onLedgerRejected.mock.calls[0][0].error).toBe(rejection);
+    }
+  );
+
+  it.each([
+    ['single', UNSIGNED],
+    ['group', group],
+  ] as const)(
+    'entryFailureWithoutAbortCallsOnLedgerRejected:%s',
+    async (_shape, txn) => {
+      const controller = new AbortController();
+      const failure = new Error('Transaction rejected on Ledger device');
+      deviceSign.mockRejectedValueOnce(failure);
+      const cb = callbacks();
+      await expect(
+        TransactionService.signTransaction(
+          txn,
+          ACCT,
+          undefined,
+          cb,
+          'voi-mainnet' as any,
+          controller.signal
+        )
+      ).rejects.toThrow(/Transaction rejected on Ledger device/);
+      expect(cb.onLedgerRejected).toHaveBeenCalledTimes(1);
+      expect(cb.onLedgerRejected).toHaveBeenCalledWith({
+        index: 1,
+        total: txn === group ? 2 : 1,
+        error: failure,
+      });
+    }
+  );
 });
 
 describe('TransactionService.signTransaction hands the signal to the key manager', () => {
