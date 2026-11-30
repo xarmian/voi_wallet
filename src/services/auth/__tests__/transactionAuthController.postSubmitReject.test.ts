@@ -203,6 +203,7 @@ it.each([
   ],
   ['Ledger', AccountType.LEDGER, 'request cancelled by node'],
   ['Ledger', AccountType.LEDGER, 'request denied by node'],
+  ['software', AccountType.STANDARD, 'request refused by node'],
 ] as const)(
   '%s preserves post-submit node error: %s / %s',
   async (_label, accountType, message) => {
@@ -262,34 +263,54 @@ it.each(accounts)(
   }
 );
 
-it.each(accounts)(
-  '%s ends in error when a callback throws after submit',
-  async (_label, accountType) => {
+// The outer catch is reached when onError itself throws: the real signer calls
+// onError from its own catch, so a throw there escapes signTransaction.
+it.each([
+  ['software', AccountType.STANDARD, 'user cancelled'],
+  ['software', AccountType.STANDARD, 'request denied'],
+  ['software', AccountType.STANDARD, 'refused'],
+  ['software', AccountType.STANDARD, 'Invalid PIN'],
+  ['Ledger', AccountType.LEDGER, 'user cancelled'],
+  ['Ledger', AccountType.LEDGER, 'action rejected'],
+  ['Ledger', AccountType.LEDGER, 'refused'],
+] as const)(
+  '%s never reopens a prompt when onError throws after submit: %s / %s',
+  async (_label, accountType, thrownMessage) => {
     const controller = new TransactionAuthController();
     controllers.push(controller);
-    const error = new Error('user cancelled');
+    const nodeError = new Error('transaction ABC: overspend');
+    const thrown = new Error(thrownMessage);
     const statesAfterSubmit: string[] = [];
     let submitted = false;
+    let threw = false;
     controller.subscribe((state) => {
       if (submitted) statesAfterSubmit.push(state.state);
-      if (state.state === 'completed') throw error;
+      if (submitted && state.state === 'error' && !threw) {
+        threw = true;
+        throw thrown;
+      }
     });
     signer.mockImplementationOnce(
       async (
         _request: UnifiedTransactionRequest,
         callbacks: UnifiedSigningCallbacks
       ) => {
-        submitted = true;
-        callbacks.onNetworkSubmit?.();
-        callbacks.onNetworkConfirmed?.('TXID', true);
+        try {
+          submitted = true;
+          callbacks.onNetworkSubmit?.();
+          throw nodeError;
+        } catch (error) {
+          callbacks.onError?.(error as Error);
+          callbacks.onComplete?.({ success: false, error: error as Error });
+        }
       }
     );
 
     await runFlow(accountType, controller);
 
-    expect(statesAfterSubmit).toContain('completed');
+    expect(threw).toBe(true);
     expect(controller.getState().state).toBe('error');
-    expect(controller.getState().error).toBe(error);
     expect(statesAfterSubmit).not.toContain('authenticating');
+    expect(signer).toHaveBeenCalledTimes(1);
   }
 );

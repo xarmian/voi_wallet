@@ -2312,9 +2312,10 @@ export class TransactionAuthController {
       // SOFTWARE (non-Ledger) flows must never enter the Ledger reconnect/retry
       // path or show "unlock your Ledger" (PR6.1). Handle plainly: a software-auth
       // failure returns to PIN entry, a user cancel returns to authenticating, and
-      // anything else is a real signing error.
+      // anything else is a real signing error. After the send neither prompt
+      // reopens: a PIN entered there would sign and send again.
       if (!this.currentState.isLedgerFlow) {
-        if (isSoftwareAuthError(error)) {
+        if (!this.hasSubmittedToNetwork && isSoftwareAuthError(error)) {
           this.updateState({
             state: 'authenticating',
             ledgerError: null,
