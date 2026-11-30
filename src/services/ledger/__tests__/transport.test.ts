@@ -631,9 +631,9 @@ describe('involuntary transport teardown (TASK-216)', () => {
 });
 
 // ===========================================================================
-// (e) A cancel applies to the attempt in flight and is consumed when that
-//     attempt ends: every exit from connect() after it claims the connection
-//     releases the claim, so a later connect() is neither refused nor left
+// (e) A cancel applies to the attempts in flight when it was requested, never
+//     to a later one: every exit from connect() after it claims the connection
+//     releases its own claim, so a later connect() is neither refused nor left
 //     waiting on a stale in-progress flag.
 // ===========================================================================
 
@@ -643,18 +643,15 @@ describe('connect claim is released on every exit', () => {
     const s = service as unknown as {
       isConnecting: boolean;
       connectingDeviceId: string | null;
-      cancelRequested: boolean;
     };
     return {
       isConnecting: s.isConnecting,
       connectingDeviceId: s.connectingDeviceId,
-      cancelRequested: s.cancelRequested,
     };
   };
   const RELEASED = {
     isConnecting: false,
     connectingDeviceId: null,
-    cancelRequested: false,
   };
 
   const flushMicrotasks = async () => {
@@ -768,5 +765,92 @@ describe('connect claim is released on every exit', () => {
       (service as unknown as { currentTransport: unknown }).currentTransport
     ).toBe(fake);
     expect(service.isHealthMonitoringActive()).toBe(true);
+  });
+
+  /**
+   * Two attempts that both claim the connection: the first is opening the
+   * device, the second waits out the in-progress helpers (a short timeoutMs
+   * keeps the wait brief) and then claims too, so both opens are pending at
+   * once. The returned handles settle each open.
+   */
+  async function twoOverlappingClaims() {
+    await initUsb();
+    type PendingOpen = {
+      resolve: (t: unknown) => void;
+      reject: (e: Error) => void;
+    };
+    const opens: PendingOpen[] = [];
+    const pendingOpen = () =>
+      new Promise((resolve, reject) => {
+        opens.push({ resolve, reject });
+      });
+    mockHidTransport.open
+      .mockImplementationOnce(pendingOpen)
+      .mockImplementationOnce(pendingOpen);
+
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb', timeoutMs: 600 })
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(2);
+    expect(first.status).toBe('pending');
+    expect(second.status).toBe('pending');
+    return { first, second, opens };
+  }
+
+  it('a cancel stops every attempt that claimed before it, not just the first to exit', async () => {
+    const { first, second, opens } = await twoOverlappingClaims();
+
+    service.cancelConnect();
+    const lateFirst = makeFakeTransport();
+    opens[0].resolve(lateFirst);
+    await flushMicrotasks();
+    const lateSecond = makeFakeTransport();
+    opens[1].resolve(lateSecond);
+    await flushMicrotasks();
+
+    expect(first.status).toBe('rejected');
+    expect((first.error as Error).message).toBe('Connection cancelled');
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBeNull();
+    expect(lateFirst.close).toHaveBeenCalled();
+    expect(lateSecond.close).toHaveBeenCalled();
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it("an attempt that exits leaves a newer attempt's claim for a later cancel", async () => {
+    const { first, second, opens } = await twoOverlappingClaims();
+
+    // The first attempt fails without retrying and exits.
+    opens[0].reject(new Error('Bluetooth permission denied'));
+    await flushMicrotasks();
+    expect(first.status).toBe('rejected');
+    expect(claim()).toEqual({
+      isConnecting: true,
+      connectingDeviceId: USB_DEVICE_ID,
+    });
+
+    // A cancel issued now still reaches the second attempt.
+    service.cancelConnect();
+    const late = makeFakeTransport();
+    opens[1].resolve(late);
+    await flushMicrotasks();
+
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBeNull();
+    expect(late.close).toHaveBeenCalled();
+    expect(claim()).toEqual(RELEASED);
   });
 });
