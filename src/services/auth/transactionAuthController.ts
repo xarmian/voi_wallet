@@ -773,6 +773,8 @@ export class TransactionAuthController {
    */
   private async initializeLedgerFlow(): Promise<void> {
     if (this.reviewFlowEnded) return;
+    // All signed (and sent, outside a batch): the device is not needed.
+    if (this.hasSubmittedToNetwork) return;
     if (!this.ledgerSigningInfo) return;
 
     // Always start with searching - don't assume device is ready
@@ -1151,6 +1153,8 @@ export class TransactionAuthController {
     if (this.ledgerListenersSetup) return;
     this.ledgerListenersSetup = true;
     const onConnected = async (device: LedgerDeviceInfo) => {
+      // All signed (and sent, outside a batch): the device is not needed.
+      if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
         device.id !== this.ledgerSigningInfo?.deviceId ||
@@ -1221,6 +1225,8 @@ export class TransactionAuthController {
     };
 
     const onDisconnected = () => {
+      // All signed (and sent, outside a batch): the device is not needed.
+      if (this.hasSubmittedToNetwork) return;
       if (!this.currentState.isLedgerFlow) {
         return;
       }
@@ -1246,6 +1252,8 @@ export class TransactionAuthController {
     };
 
     const onDeviceDiscovered = async (info: LedgerDeviceInfo) => {
+      // All signed (and sent, outside a batch): the device is not needed.
+      if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
         !this.currentState.isLedgerFlow ||
@@ -1336,6 +1344,8 @@ export class TransactionAuthController {
     ledgerTransportService.on('deviceDiscovered', onDeviceDiscovered);
     // React to device updates (e.g., after unlocking or opening app)
     ledgerTransportService.on('deviceUpdated', async (info) => {
+      // All signed (and sent, outside a batch): the device is not needed.
+      if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
         !this.currentState.isLedgerFlow ||
@@ -2680,6 +2690,8 @@ export class TransactionAuthController {
    */
   public async retryLedgerConnection(): Promise<void> {
     if (!this.currentState.isLedgerFlow) return;
+    // All signed (and sent, outside a batch): the device is not needed.
+    if (this.hasSubmittedToNetwork) return;
 
     this.updateState({
       ledgerStatus: 'searching',
