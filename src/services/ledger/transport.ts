@@ -339,11 +339,15 @@ export class LedgerTransportService {
     let lastError: Error | null = null;
     const usingBle = type === 'ble';
 
-    if (usingBle) {
-      await this.startDiscovery({ ble: true, usb: false });
-    }
-
+    // From the claim above, every exit (success, cancel, permission error or a
+    // failed discovery start) releases it in the finally below, so a cancel is
+    // consumed by the attempt it was requested for and never refuses or stalls
+    // a later connect().
     try {
+      if (usingBle) {
+        await this.startDiscovery({ ble: true, usb: false });
+      }
+
       for (let attempt = 1; ; attempt++) {
         if (this.cancelRequested) {
           lastError = new Error('Connection cancelled');
@@ -452,16 +456,16 @@ export class LedgerTransportService {
           });
         }
       }
+      console.log('Ledger Connection Aborted:', lastError?.message);
+      throw lastError || new Error('Connection cancelled');
     } finally {
       if (usingBle) {
         this.stopDiscovery({ ble: true, usb: false });
       }
+      this.connectingDeviceId = null;
+      this.isConnecting = false;
+      this.cancelRequested = false;
     }
-
-    this.connectingDeviceId = null;
-    this.isConnecting = false;
-    console.log('Ledger Connection Aborted:', lastError?.message);
-    throw lastError || new Error('Connection cancelled');
   }
 
   /**

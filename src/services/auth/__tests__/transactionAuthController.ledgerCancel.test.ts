@@ -54,6 +54,7 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(),
     connect: jest.fn(),
+    cancelConnect: jest.fn(),
   },
   LedgerDeviceInfo: class {},
 }));
@@ -290,4 +291,67 @@ it('submittedFlowSkipsPrepareForRetry', async () => {
   expect(controller.getState().error?.message).toMatch(/not connected/i);
   expect(internals(controller).hasStartedSigning).toBe(true);
   controller.cleanup();
+});
+
+// The device is known but not connected, so initializeLedgerFlow reaches its
+// connect() call. A user cancel while that connect is pending ends the flow: the
+// connect's 'Connection cancelled' rejection must not reconnect the device or
+// put the cancelled flow back to 'authenticating'.
+describe('ledger connect cancelled', () => {
+  const OFFLINE = { ...DEVICE, connected: false };
+
+  beforeEach(() => {
+    transport.getDevices.mockReturnValue([OFFLINE]);
+    transport.getConnectedDevice.mockReturnValue(null);
+    transport.connect.mockReset();
+  });
+
+  it('by the user does not retry the connect or reopen the flow', async () => {
+    let rejectConnect!: (error: Error) => void;
+    transport.connect.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectConnect = reject;
+        })
+    );
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'connecting',
+    });
+
+    controller.cancel({ byUser: true });
+    expect(transport.cancelConnect).toHaveBeenCalledTimes(1);
+    rejectConnect(new Error('Connection cancelled'));
+    await flush();
+
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+      ledgerError: null,
+    });
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('without a user cancel still retries the connect once', async () => {
+    transport.connect
+      .mockRejectedValueOnce(new Error('Connection cancelled'))
+      .mockRejectedValueOnce(new Error('Connection cancelled'));
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+
+    expect(transport.connect).toHaveBeenCalledTimes(2);
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'connecting',
+      ledgerError: null,
+    });
+    controller.cleanup();
+  });
 });

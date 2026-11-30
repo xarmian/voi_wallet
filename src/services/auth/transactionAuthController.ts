@@ -872,6 +872,9 @@ export class TransactionAuthController {
               } catch {}
               await this.maybeStartSigningIfReady();
             } catch (connectError) {
+              if (this.ledgerCancelRequested) {
+                return; // aborted
+              }
               const errorMessage = this.sanitizeLedgerError(connectError);
               const lower = errorMessage.toLowerCase();
 

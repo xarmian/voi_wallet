@@ -629,3 +629,144 @@ describe('involuntary transport teardown (TASK-216)', () => {
     expect(svc.currentDisconnectHandler).toBeNull();
   });
 });
+
+// ===========================================================================
+// (e) A cancel applies to the attempt in flight and is consumed when that
+//     attempt ends: every exit from connect() after it claims the connection
+//     releases the claim, so a later connect() is neither refused nor left
+//     waiting on a stale in-progress flag.
+// ===========================================================================
+
+describe('connect claim is released on every exit', () => {
+  /** The private connection-claim fields connect() sets and must clear. */
+  const claim = () => {
+    const s = service as unknown as {
+      isConnecting: boolean;
+      connectingDeviceId: string | null;
+      cancelRequested: boolean;
+    };
+    return {
+      isConnecting: s.isConnecting,
+      connectingDeviceId: s.connectingDeviceId,
+      cancelRequested: s.cancelRequested,
+    };
+  };
+  const RELEASED = {
+    isConnecting: false,
+    connectingDeviceId: null,
+    cancelRequested: false,
+  };
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+
+  /** Track a promise's outcome without awaiting it. */
+  function track<T>(promise: Promise<T>) {
+    const outcome: {
+      status: 'pending' | 'resolved' | 'rejected';
+      value?: T;
+      error?: unknown;
+    } = { status: 'pending' };
+    promise.then(
+      (value) => {
+        outcome.status = 'resolved';
+        outcome.value = value;
+      },
+      (error) => {
+        outcome.status = 'rejected';
+        outcome.error = error;
+      }
+    );
+    return outcome;
+  }
+
+  async function initUsb() {
+    jest
+      .spyOn(ledgerDeviceStorage, 'loadDevices')
+      .mockResolvedValue([persistedUsbDevice]);
+    await service.initialize({ enableBle: true, enableUsb: true });
+  }
+
+  it('a connect cancelled in flight does not refuse the next connect', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    // The user cancels while the open is pending; the open then lands.
+    service.cancelConnect();
+    const late = makeFakeTransport();
+    resolveOpen(late);
+    await flushMicrotasks();
+
+    expect(first.status).toBe('rejected');
+    expect((first.error as Error).message).toBe('Connection cancelled');
+    expect(late.close).toHaveBeenCalled();
+
+    // Past the post-cancel cooldown, a new connect opens normally.
+    jest.advanceTimersByTime(2000);
+    const fake = makeFakeTransport();
+    mockHidTransport.open.mockResolvedValueOnce(fake);
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fake);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('a failed pre-loop BLE discovery start does not leave the connect claimed', async () => {
+    const BLE_ID = 'ble-device-1';
+    jest
+      .spyOn(service, 'startDiscovery')
+      .mockRejectedValueOnce(new Error('discovery start failed'))
+      .mockResolvedValue(undefined);
+    jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
+
+    await expect(
+      service.connect(BLE_ID, { transportType: 'ble' })
+    ).rejects.toThrow('discovery start failed');
+
+    // A later connect proceeds straight to the open instead of waiting out a
+    // stale in-progress claim.
+    const fake = makeFakeTransport();
+    mockBleTransport.open.mockResolvedValueOnce(fake);
+    const second = track(service.connect(BLE_ID, { transportType: 'ble' }));
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fake);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('a successful connect releases the claim', async () => {
+    await initUsb();
+    const fake = makeFakeTransport();
+    mockHidTransport.open.mockResolvedValueOnce(fake);
+
+    await expect(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    ).resolves.toBe(fake);
+
+    expect(claim()).toEqual(RELEASED);
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fake);
+    expect(service.isHealthMonitoringActive()).toBe(true);
+  });
+});
