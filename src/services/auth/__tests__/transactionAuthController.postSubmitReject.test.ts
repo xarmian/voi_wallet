@@ -1,0 +1,316 @@
+jest.mock('@/services/messaging/keyDerivation', () => ({
+  clearMessagingKeyCache: jest.fn(),
+}));
+
+jest.mock('expo-local-authentication', () => ({
+  __esModule: true,
+  hasHardwareAsync: jest.fn(),
+  isEnrolledAsync: jest.fn(),
+  authenticateAsync: jest.fn(),
+}));
+jest.mock('@/services/secure/AccountSecureStorage', () => ({
+  AccountSecureStorage: {
+    hasPin: jest.fn(),
+    isBiometricEnabled: jest.fn(),
+    verifyPin: jest.fn(),
+    getBiometricSecret: jest.fn(),
+    clearPrivateKeyCache: jest.fn(),
+  },
+}));
+jest.mock('@/services/secure/biometricUnlock', () => ({
+  unlockVaultWithBiometrics: jest.fn(),
+}));
+jest.mock('@/services/secure/keyManager', () => ({
+  SecureKeyManager: {
+    getPrivateKey: jest.fn(),
+    getSigningInfo: jest.fn(),
+    getLedgerSigningInfo: jest.fn(),
+  },
+}));
+jest.mock('@/services/transactions/unifiedSigner', () => {
+  const signTransaction = jest.fn();
+  return {
+    signsSequentially: (request: unknown) =>
+      jest
+        .requireActual('@/services/transactions/unifiedSigner')
+        .signsSequentially(request),
+    UnifiedTransactionSigner: {
+      getInstance: () => ({ signTransaction }),
+    },
+  };
+});
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getAllAccounts: jest.fn(),
+    getCurrentWallet: jest.fn(),
+  },
+}));
+jest.mock('@/services/ledger/transport', () => ({
+  ledgerTransportService: {
+    startDiscovery: jest.fn(),
+    stopDiscovery: jest.fn(),
+    on: jest.fn(),
+    off: jest.fn(),
+    getConnectedDevice: jest.fn(),
+    getDevices: jest.fn(),
+    connect: jest.fn(),
+  },
+  LedgerDeviceInfo: class {},
+}));
+jest.mock('@/services/ledger/algorand', () => ({
+  ledgerAlgorandService: { verifyApp: jest.fn() },
+  LedgerAlgorandService: { isCurrentlySigningTransaction: jest.fn() },
+}));
+jest.mock('@/store/walletStore', () => ({ getRekeyStateStrict: jest.fn() }));
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: jest.fn(() => ({
+      getCurrentNetworkId: () => 'voi-mainnet',
+    })),
+  },
+}));
+jest.mock('@/services/walletconnect', () => ({
+  WalletConnectService: {
+    getInstance: () => ({ getApprovedAccountsForChain: () => [] }),
+  },
+}));
+jest.mock('@/services/transactions', () => ({
+  TransactionService: { buildTransaction: jest.fn() },
+}));
+
+import { AppState } from 'react-native';
+import * as LocalAuthentication from 'expo-local-authentication';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  UnifiedTransactionSigner,
+  UnifiedTransactionRequest,
+  UnifiedSigningCallbacks,
+} from '@/services/transactions/unifiedSigner';
+import { MultiAccountWalletService } from '@/services/wallet';
+import { ledgerTransportService } from '@/services/ledger/transport';
+import {
+  ledgerAlgorandService,
+  LedgerAlgorandService,
+} from '@/services/ledger/algorand';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import { AccountType } from '@/types/wallet';
+import { NetworkId } from '@/types/network';
+import { TransactionAuthController } from '../transactionAuthController';
+
+const signer = UnifiedTransactionSigner.getInstance()
+  .signTransaction as jest.Mock;
+const transport = ledgerTransportService as unknown as Record<
+  string,
+  jest.Mock
+>;
+const DEVICE = { id: 'device', connected: true, type: 'ble', name: 'Nano' };
+
+const request = (accountType: AccountType): UnifiedTransactionRequest => ({
+  type: 'appl',
+  account: {
+    address: 'ADDR',
+    type: accountType,
+  } as UnifiedTransactionRequest['account'],
+  networkId: NetworkId.VOI_MAINNET,
+  applParams: { senderAddress: 'ADDR', appId: 123 },
+});
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  Object.defineProperty(AppState, 'currentState', {
+    configurable: true,
+    writable: true,
+    value: 'active',
+  });
+  jest
+    .spyOn(AppState, 'addEventListener')
+    .mockReturnValue({ remove: jest.fn() });
+  AppLockSignal.setUnlocked(true);
+  (AccountSecureStorage.hasPin as jest.Mock).mockResolvedValue(true);
+  (AccountSecureStorage.isBiometricEnabled as jest.Mock).mockResolvedValue(
+    false
+  );
+  (LocalAuthentication.hasHardwareAsync as jest.Mock).mockResolvedValue(false);
+  (LocalAuthentication.isEnrolledAsync as jest.Mock).mockResolvedValue(false);
+  (SecureKeyManager.getSigningInfo as jest.Mock).mockResolvedValue({
+    signingAddress: 'ADDR',
+    canSign: true,
+  });
+  (SecureKeyManager.getLedgerSigningInfo as jest.Mock).mockResolvedValue({
+    deviceId: 'device',
+    derivationPath: [1],
+  });
+  (MultiAccountWalletService.getAllAccounts as jest.Mock).mockResolvedValue([
+    { address: 'ADDR', type: AccountType.LEDGER },
+  ]);
+  transport.on.mockReset();
+  transport.getDevices.mockReturnValue([DEVICE]);
+  transport.getConnectedDevice.mockReturnValue(DEVICE);
+  transport.startDiscovery.mockResolvedValue(undefined);
+  (ledgerAlgorandService.verifyApp as jest.Mock).mockResolvedValue(undefined);
+  (
+    LedgerAlgorandService.isCurrentlySigningTransaction as jest.Mock
+  ).mockReturnValue(false);
+  (AccountSecureStorage.verifyPin as jest.Mock).mockResolvedValue(true);
+  signer.mockReset();
+});
+afterEach(() => {
+  controllers.forEach((controller) => controller.cleanup());
+  controllers = [];
+  AppLockSignal.setUnlocked(false);
+  jest.clearAllTimers();
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+let controllers: TransactionAuthController[] = [];
+
+async function runFlow(
+  accountType: AccountType,
+  controller: TransactionAuthController
+) {
+  (SecureKeyManager.getLedgerSigningInfo as jest.Mock).mockResolvedValue(
+    accountType === AccountType.LEDGER
+      ? { deviceId: 'device', derivationPath: [1] }
+      : null
+  );
+  (MultiAccountWalletService.getAllAccounts as jest.Mock).mockResolvedValue([
+    { address: 'ADDR', type: accountType },
+  ]);
+  await controller.initializeSigningFlow(request(accountType));
+  if (accountType === AccountType.STANDARD) {
+    await controller.authenticateWithPin('123456');
+  }
+  // Ledger readiness starts signing asynchronously.
+  for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  expect(signer).toHaveBeenCalledTimes(1);
+}
+
+const accounts = [
+  ['software', AccountType.STANDARD],
+  ['Ledger', AccountType.LEDGER],
+] as const;
+
+it.each([
+  [
+    'software',
+    AccountType.STANDARD,
+    'transaction ABC: logic eval error: ... rejected by ApprovalProgram',
+  ],
+  ['Ledger', AccountType.LEDGER, 'request cancelled by node'],
+  ['Ledger', AccountType.LEDGER, 'request denied by node'],
+  ['software', AccountType.STANDARD, 'request refused by node'],
+] as const)(
+  '%s preserves post-submit node error: %s / %s',
+  async (_label, accountType, message) => {
+    const controller = new TransactionAuthController();
+    controllers.push(controller);
+    const error = new Error(message);
+    const statesAfterSubmit: string[] = [];
+    let submitted = false;
+    controller.subscribe((state) => {
+      if (submitted) statesAfterSubmit.push(state.state);
+    });
+    signer.mockImplementationOnce(
+      async (
+        _request: UnifiedTransactionRequest,
+        callbacks: UnifiedSigningCallbacks
+      ) => {
+        submitted = true;
+        callbacks.onNetworkSubmit?.();
+        callbacks.onError?.(error);
+        callbacks.onComplete?.({ success: false, error });
+      }
+    );
+
+    await runFlow(accountType, controller);
+
+    expect(controller.getState().state).toBe('error');
+    expect(controller.getState().error?.message).toBe(message);
+    expect(controller.getState().error?.message).not.toBe(
+      'Transaction cancelled by user'
+    );
+    expect(statesAfterSubmit).not.toContain('authenticating');
+  }
+);
+
+it.each(accounts)(
+  '%s retains the pre-submit user rejection outcome',
+  async (_label, accountType) => {
+    const controller = new TransactionAuthController();
+    controllers.push(controller);
+    const error = new Error('Transaction rejected by user');
+    signer.mockImplementationOnce(
+      async (
+        _request: UnifiedTransactionRequest,
+        callbacks: UnifiedSigningCallbacks
+      ) => {
+        callbacks.onError?.(error);
+        callbacks.onComplete?.({ success: false, error });
+      }
+    );
+
+    await runFlow(accountType, controller);
+
+    expect(controller.getState().state).toBe('error');
+    expect(controller.getState().error?.message).toBe(
+      'Transaction cancelled by user'
+    );
+  }
+);
+
+// The outer catch is reached when onError itself throws: the real signer calls
+// onError from its own catch, so a throw there escapes signTransaction.
+it.each([
+  ['software', AccountType.STANDARD, 'user cancelled'],
+  ['software', AccountType.STANDARD, 'request denied'],
+  ['software', AccountType.STANDARD, 'refused'],
+  ['software', AccountType.STANDARD, 'Invalid PIN'],
+  ['Ledger', AccountType.LEDGER, 'user cancelled'],
+  ['Ledger', AccountType.LEDGER, 'action rejected'],
+  ['Ledger', AccountType.LEDGER, 'refused'],
+] as const)(
+  '%s never reopens a prompt when onError throws after submit: %s / %s',
+  async (_label, accountType, thrownMessage) => {
+    const controller = new TransactionAuthController();
+    controllers.push(controller);
+    const nodeError = new Error('transaction ABC: overspend');
+    const thrown = new Error(thrownMessage);
+    const statesAfterSubmit: string[] = [];
+    let submitted = false;
+    let threw = false;
+    controller.subscribe((state) => {
+      if (submitted) statesAfterSubmit.push(state.state);
+      if (submitted && state.state === 'error' && !threw) {
+        threw = true;
+        throw thrown;
+      }
+    });
+    signer.mockImplementationOnce(
+      async (
+        _request: UnifiedTransactionRequest,
+        callbacks: UnifiedSigningCallbacks
+      ) => {
+        try {
+          submitted = true;
+          callbacks.onNetworkSubmit?.();
+          throw nodeError;
+        } catch (error) {
+          callbacks.onError?.(error as Error);
+          callbacks.onComplete?.({ success: false, error: error as Error });
+        }
+      }
+    );
+
+    await runFlow(accountType, controller);
+
+    expect(threw).toBe(true);
+    expect(controller.getState().state).toBe('error');
+    expect(statesAfterSubmit).not.toContain('authenticating');
+    expect(signer).toHaveBeenCalledTimes(1);
+  }
+);
