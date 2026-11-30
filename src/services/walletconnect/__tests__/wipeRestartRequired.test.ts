@@ -8,7 +8,9 @@ const mockStore = () => ({
 const mockPair = jest.fn(async (_args: { uri: string }) => {});
 const mockApprove = jest.fn();
 const mockClose = jest.fn(async () => {});
+const mockHeartbeatStop = jest.fn();
 const mockCore = {
+  heartbeat: { stop: mockHeartbeatStop },
   pairing: { pairings: mockStore() },
   crypto: { keychain: { keychain: new Map(), del: jest.fn() } },
   expirer: { keys: [] },
@@ -164,6 +166,7 @@ beforeEach(() => {
     mockInitialized = true;
   });
   mockClose.mockReset().mockResolvedValue(undefined);
+  mockHeartbeatStop.mockReset();
   mockPair.mockReset().mockResolvedValue(undefined);
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -287,12 +290,32 @@ test('a Core already global mid-start is closed at the purge and again after the
   expect(mockInitialize).toHaveBeenCalledTimes(1);
   const purging = service.purgeLocalForWipe();
   expect(order).toEqual(['close']);
+  expect(mockHeartbeatStop).toHaveBeenCalledTimes(1);
   finish();
   await starting;
   await purging;
   expect(order).toEqual(['close', 'reopen', 'close']);
+  // The settled start may have restarted the heartbeat: stopped again.
+  expect(mockHeartbeatStop).toHaveBeenCalledTimes(2);
   expect(mockStorage.get(MARKER)).toBe('1');
   await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
+});
+test('the purge stops the heartbeat that drives publisher retries, and a throwing stop still closes the relay', async () => {
+  const { service } = load();
+  await service.initialize();
+  await service.purgeLocalForWipe();
+  expect(mockHeartbeatStop).toHaveBeenCalledTimes(1);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+
+  jest.resetModules();
+  mockClose.mockClear();
+  mockHeartbeatStop.mockImplementationOnce(() => {
+    throw new Error('heartbeat');
+  });
+  const again = load().service;
+  await expect(again.purgeLocalForWipe()).resolves.toBeUndefined();
+  expect(mockHeartbeatStop).toHaveBeenCalledTimes(2);
+  expect(mockClose).toHaveBeenCalledTimes(1);
 });
 test('marker write failure rejects purge and still refuses later pairing', async () => {
   (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;

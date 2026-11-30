@@ -285,10 +285,12 @@ export class WalletConnectService extends EventEmitter {
 
   /**
    * Close the relay of the current Core, even one whose provider failed to
-   * initialize, without waiting. Called again at every point where the SDK may
-   * have reopened it since (a start or an SDK pairing that settled after the
-   * last close): the SDK's connect clears its explicit-close flag, and closing
-   * a closed transport is harmless.
+   * initialize, without waiting, and stop its heartbeat: on each pulse the
+   * publisher retries its queued publishes, which reconnects the relay. Called
+   * again at every point where the SDK may have reopened the relay or restarted
+   * the heartbeat since (a start or an SDK pairing that settled after the last
+   * close): the SDK's connect clears its explicit-close flag, and closing a
+   * closed transport or stopping a stopped heartbeat is harmless.
    */
   private closeRelayForWipe(): void {
     try {
@@ -298,6 +300,12 @@ export class WalletConnectService extends EventEmitter {
             WC_GLOBAL_CORE_KEY
           ];
       if (!core) return;
+      const heartbeat = (core as { heartbeat?: { stop?: unknown } }).heartbeat;
+      try {
+        if (typeof heartbeat?.stop === 'function') heartbeat.stop();
+      } catch {
+        // A heartbeat that cannot stop must not keep the relay open.
+      }
       const relayer = (core as { relayer?: { transportClose?: unknown } })
         .relayer;
       if (typeof relayer?.transportClose === 'function') {
