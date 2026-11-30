@@ -437,6 +437,8 @@ async function runWipe(): Promise<void> {
  * WipeIncompleteError and keeps the record and the request, so the next boot
  * finishes the wipe and fails closed until it does.
  *
+ * After a finished wipe (complete, or caches only) the app restarts when the notice is acknowledged.
+ *
  * One wipe at a time: a call made while a wipe is running (a Retry after a
  * boot-time timeout abandoned it, or a recheck during a user-started wipe)
  * joins that wipe instead of starting a second one.

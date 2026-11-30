@@ -3,13 +3,14 @@
  * wipe whose only unresolved names are library caches erased the wallet and
  * its keys; anything else keeps the generic "didn't finish" message.
  */
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import {
   WIPE_CACHES_INCOMPLETE_NOTICE,
   WIPE_INCOMPLETE_NOTICE,
   WIPE_WEB_DATA_REMAINS,
   isCacheOnlyWipeFailure,
   showWipeIncompleteNotice,
+  showWipeCompleteNotice,
   wipeIncompleteNotice,
 } from '../notices';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
@@ -95,6 +96,57 @@ describe('wipeIncompleteNotice', () => {
       ]);
     } finally {
       alert.mockRestore();
+    }
+  });
+});
+
+jest.mock('../restart', () => ({ restartAfterWipe: jest.fn(async () => {}) }));
+import { restartAfterWipe } from '../restart';
+describe('restart on acknowledgement', () => {
+  afterEach(() => jest.restoreAllMocks());
+  test.each(['complete', 'cache-only'])(
+    '%s waits for OK and cannot be dismissed',
+    (kind) => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      if (kind === 'complete') showWipeCompleteNotice();
+      else
+        showWipeIncompleteNotice(new WipeCachesIncompleteError(['cache:http']));
+      expect(restartAfterWipe).not.toHaveBeenCalled();
+      expect(alert.mock.calls[0][3]).toEqual({ cancelable: false });
+      expect(alert.mock.calls[0][2]).toEqual([
+        { text: 'OK', onPress: expect.any(Function) },
+      ]);
+      alert.mock.calls[0][2]?.[0].onPress?.();
+      expect(restartAfterWipe).toHaveBeenCalledTimes(1);
+    }
+  );
+  test('plain incomplete notice keeps the old shape and never restarts', () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    showWipeIncompleteNotice(new WipeIncompleteError(['storage']));
+    expect(alert).toHaveBeenCalledWith(
+      WIPE_INCOMPLETE_NOTICE.title,
+      WIPE_INCOMPLETE_NOTICE.body,
+      [{ text: 'OK' }]
+    );
+    expect(restartAfterWipe).not.toHaveBeenCalled();
+  });
+  test('web acknowledges only after window.alert returns', () => {
+    jest.replaceProperty(Platform, 'OS', 'web');
+    const alert = jest.fn(() => {
+      expect(restartAfterWipe).not.toHaveBeenCalled();
+    });
+    const previous = Object.getOwnPropertyDescriptor(window, 'alert');
+    Object.defineProperty(window, 'alert', {
+      configurable: true,
+      value: alert,
+    });
+    try {
+      showWipeCompleteNotice();
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(restartAfterWipe).toHaveBeenCalledTimes(1);
+    } finally {
+      if (previous) Object.defineProperty(window, 'alert', previous);
+      else Reflect.deleteProperty(window, 'alert');
     }
   });
 });

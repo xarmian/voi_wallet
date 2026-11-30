@@ -25,3 +25,6 @@ export const SECURE_LEFTOVERS_RECORD_KEY = 'voi_wipe_secure_leftovers';
 
 /** TASK-597: the cache name for WebView data (cookies, site storage, caches). */
 export const WEB_DATA_CACHE_NAME = 'cache:web-data';
+
+/** A cold launch must sweep SDK records before constructing WalletConnect Core. */
+export const WC_WIPE_SWEEP_MARKER_KEY = 'voi_wc_wipe_sweep_pending';

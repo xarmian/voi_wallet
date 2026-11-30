@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { detectPlatform, isMobile } from '@/platform/detection';
 import { WalletConnectClient } from './client';
 import { sweepWalletConnectMessageStore } from './messagesRetention';
+import { markWipeResidue, sweepWipeResidue } from './wipeResidue';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { AccountMetadata, AccountType } from '@/types/wallet';
@@ -79,6 +80,16 @@ import {
  */
 let hasEverInitialized = false;
 
+/** Only a new JS runtime can make a Core that lived through a wipe usable. */
+let restartRequired = false;
+
+export class WalletConnectRestartRequiredError extends Error {
+  constructor() {
+    super('Restart the app to connect to dApps again.');
+    this.name = 'WalletConnectRestartRequiredError';
+  }
+}
+
 /** The single in-flight (or settled) sweep every initializer awaits. */
 let retentionSweep: Promise<void> | null = null;
 
@@ -137,11 +148,16 @@ function beginRetentionSweep(): Promise<void> | null {
       retentionSweep = (
         startedDuringWipe ? wipeWindowClosed() : Promise.resolve()
       )
-        .then(() => {
+        .then(async () => {
           // Re-check at the moment of execution, not just at scheduling: Core
           // may have been constructed in between. From here on every service
           // initializer is parked on this promise, so nothing else can reach
           // `client.initialize()` while the sweep writes.
+          if (isCoreAlreadyConstructed()) return;
+          const residue = await Promise.resolve()
+            .then(() => sweepWipeResidue())
+            .catch(() => 'failed' as const);
+          if (residue === 'failed') restartRequired = true;
           if (isCoreAlreadyConstructed()) return;
           return sweepWalletConnectMessageStore();
         })
@@ -179,7 +195,7 @@ export class WalletConnectService extends EventEmitter {
   }
 
   /**
-   * TASK-469: remove every WalletConnect session, proposal, request, pairing,
+   * Remove every WalletConnect session, proposal, request, pairing,
    * key, expiry, history record, relay message and relay subscription (active,
    * pending or cached for a reconnect) from this device, through the SDK's
    * own stores. Nothing here waits on the network: the dApps are not told, and
@@ -189,14 +205,11 @@ export class WalletConnectService extends EventEmitter {
    * persists); the returned promise settles when the emptied stores have been
    * written, so the wipe's storage sweep runs after them.
    *
-   * Residual: the SDK core stays alive in this process. A relay event that
-   * lands after the wipe's final storage check can write a `wc@2:` record
-   * again; it holds no session (they are gone from memory) and the next
-   * Delete Everything removes it. The same holds for an SDK pairing already
-   * in flight when the wipe starts: it can write its pairing, key and
-   * subscription after this purge. And when a start rejects after the SDK
-   * core loaded its stores (the client never reports initialized), this purge
-   * skips the client, so whatever that core restored stays in memory.
+   * A Core that lived through a wipe is never started, paired or approved on
+   * again. The app restarts after a finished wipe is acknowledged; the next
+   * launch removes every WalletConnect SDK record before a Core starts. Until
+   * the restart the old Core may still send telemetry over the network: the
+   * event client has no public stop.
    *
    * An initialize() under way restores the stored sessions into the SDK and
    * then loads them here, so the purge waits for it (bounded) and purges what
@@ -204,24 +217,32 @@ export class WalletConnectService extends EventEmitter {
    * still runs when that late start finishes, so what it restores does not
    * stay live (see purgeWhenStartSettles). An initialize() that starts during
    * the wipe waits for the wipe to settle (see runInitialization), so it finds
-   * nothing to restore.
+   * nothing to restore if no Core existed when the purge ran.
    */
   purgeLocalForWipe(): Promise<void> {
+    if (isCoreAlreadyConstructed()) restartRequired = true;
+    const closedCore = this.closeRelayForWipe();
     this.forgetLocalSessions();
     const starting = this.initializing;
-    if (!starting) return this.purgeClient();
+    if (!starting)
+      return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
+        () => undefined
+      );
     return withTimeout(
       starting.catch(() => undefined),
       WRITE_TIMEOUT_MS,
       () => {
         // Called only when the deadline fires, i.e. the start has not settled:
         // the purge below never runs for it, so nothing is purged twice.
-        this.purgeWhenStartSettles(starting);
+        this.purgeWhenStartSettles(starting, closedCore);
         return new Error('WalletConnect start did not finish');
       }
     ).then(() => {
+      this.closeRelayForWipe(closedCore);
       this.forgetLocalSessions();
-      return this.purgeClient();
+      return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
+        () => undefined
+      );
     });
   }
 
@@ -231,16 +252,24 @@ export class WalletConnectService extends EventEmitter {
    * and the v1 bridge. Registered at the timeout directly on the start's own
    * promise, so it runs before anything that starts awaiting that start after
    * the timeout. A `pair()` already waiting resumes first; it refuses on its
-   * own wipe check. On a rejected start the client does not report
-   * initialized, so only the service's own sessions and the v1 client are
-   * reset here; anything the SDK core loaded first is left (the residual
-   * above). Not awaited by the wipe, which has already reported the timeout; a
-   * failure here is logged.
+   * own wipe check. A Core that lived through the wipe is never started,
+   * paired or approved on again, even if the start rejected. After a finished
+   * wipe is acknowledged the app restarts, and the next launch removes every
+   * WalletConnect SDK record before a Core starts. Until restart the old Core
+   * may still send telemetry over the network; the event client has no public
+   * stop. This purge is not awaited by the wipe, which has already reported
+   * the timeout; a failure here is logged.
    */
-  private purgeWhenStartSettles(starting: Promise<void>): void {
+  private purgeWhenStartSettles(
+    starting: Promise<void>,
+    closedCore: unknown
+  ): void {
     const purge = () => {
+      this.closeRelayForWipe(closedCore);
       this.forgetLocalSessions();
-      return this.purgeClient();
+      return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
+        () => undefined
+      );
     };
     void starting.then(purge, purge).catch((error: unknown) => {
       console.warn(
@@ -248,6 +277,37 @@ export class WalletConnectService extends EventEmitter {
         redactError(error)
       );
     });
+  }
+
+  private noteCoreThroughWipe(): Promise<void> {
+    if (!isCoreAlreadyConstructed()) return Promise.resolve();
+    restartRequired = true;
+    return isMobile() ? markWipeResidue() : Promise.resolve();
+  }
+
+  /** Close even a Core whose provider failed to initialize, without waiting. */
+  private closeRelayForWipe(alreadyClosed?: unknown): unknown {
+    try {
+      const core = this.client.isInitialized()
+        ? this.client.getCore()
+        : (globalThis as unknown as Record<string, unknown>)[
+            WC_GLOBAL_CORE_KEY
+          ];
+      if (!core || core === alreadyClosed) return core;
+      const relayer = (core as { relayer?: { transportClose?: unknown } })
+        .relayer;
+      if (typeof relayer?.transportClose === 'function') {
+        void withTimeout(
+          Promise.resolve(relayer.transportClose()),
+          WRITE_TIMEOUT_MS,
+          () => new Error('WalletConnect relay close timed out')
+        ).catch(() => {});
+      }
+      return core;
+    } catch {
+      // Relay failures cannot fail a local reset, including synchronous throws.
+      return alreadyClosed;
+    }
   }
 
   private forgetLocalSessions(): void {
@@ -261,7 +321,6 @@ export class WalletConnectService extends EventEmitter {
     const signClient = this.client.getProvider().client;
     const core = this.client.getCore();
     const reason = getSdkError('USER_DISCONNECTED');
-    void core.relayer.transportClose().catch(() => {});
     const writes: Promise<unknown>[] = [
       ...signClient.session.keys.map((topic) =>
         signClient.session.delete(topic, reason)
@@ -401,6 +460,7 @@ export class WalletConnectService extends EventEmitter {
       // restore into memory.
       if (startedDuringWipe) await wipeWindowClosed();
 
+      if (restartRequired) throw new WalletConnectRestartRequiredError();
       await this.client.initialize();
       await this.loadExistingSessions();
       await this.loadV1Sessions();
@@ -742,8 +802,11 @@ export class WalletConnectService extends EventEmitter {
     // A pairing asked for before or during a wipe belongs to the wiped wallet:
     // if a wipe started before the SDK pairing call, it is refused rather than
     // created on the emptied client (the wait for a start can resume after the
-    // wipe's purge). A wipe that starts during the SDK call is not caught here
-    // (see the residual on purgeLocalForWipe).
+    // wipe's purge). A Core that lived through a wipe is never started, paired
+    // or approved on again. After a finished wipe is acknowledged the app
+    // restarts; the next launch removes every SDK record before a Core starts,
+    // including records written by an SDK pairing already in flight. Until
+    // restart the old Core may still send telemetry: there is no public stop.
     const epoch = wipeEpoch();
     try {
       // Startup race: `serviceBootstrap` starts WalletConnect and DeepLink init
@@ -761,12 +824,14 @@ export class WalletConnectService extends EventEmitter {
         await this.initializing;
       }
       if (wipedSince(epoch)) throw new Error('the wallet was wiped');
+      if (restartRequired) throw new WalletConnectRestartRequiredError();
 
       const provider = this.client.getProvider();
       const signClient = provider.client;
 
       await signClient.pair({ uri });
     } catch (error) {
+      if (error instanceof WalletConnectRestartRequiredError) throw error;
       throw new Error(
         `Pairing failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
@@ -777,6 +842,7 @@ export class WalletConnectService extends EventEmitter {
     proposal: SessionProposal,
     selectedAccounts?: AccountMetadata[]
   ): Promise<void> {
+    if (restartRequired) throw new WalletConnectRestartRequiredError();
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;

@@ -11,6 +11,8 @@
  * Dependency-free so the guard test can read it without native storage.
  */
 
+import { WC_WIPE_SWEEP_MARKER_KEY } from './constants';
+
 import { redactAddress } from '@/utils/logRedaction';
 
 /** Exact general-storage keys kept, with the reason each one is kept. */
@@ -50,6 +52,8 @@ export const ALLOWED_PREFIXES: Readonly<Record<string, string>> = {
  * Kept because the wipe itself depends on them. Not user data.
  */
 export const EXEMPT_KEYS: Readonly<Record<string, string>> = {
+  [WC_WIPE_SWEEP_MARKER_KEY]:
+    'WalletConnect: its SDK core lived through a wipe; the next launch removes every WalletConnect SDK record before the core starts, then this',
   voi_wipe_intent:
     'the wipe request; removed last, only when the wipe is complete',
   voi_secure_wiped:

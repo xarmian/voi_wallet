@@ -1,0 +1,332 @@
+/** Fresh service modules model process restarts; storage survives them. */
+const mockStorage = new Map<string, string>();
+const mockStore = () => ({
+  keys: [],
+  getAll: () => [],
+  delete: jest.fn(async () => {}),
+});
+const mockPair = jest.fn(async (_args: { uri: string }) => {});
+const mockApprove = jest.fn();
+const mockClose = jest.fn(async () => {});
+const mockCore = {
+  pairing: { pairings: mockStore() },
+  crypto: { keychain: { keychain: new Map(), del: jest.fn() } },
+  expirer: { keys: [] },
+  history: { values: [] },
+  relayer: {
+    transportClose: mockClose,
+    messages: { messages: new Map() },
+    subscriber: {
+      subscriptions: new Map(),
+      topicMap: new Map(),
+      pending: new Map(),
+    },
+  },
+};
+let mockInitialized = false;
+const mockInitialize = jest.fn(async () => {
+  (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
+  mockInitialized = true;
+});
+jest.mock('../client', () => ({
+  WalletConnectClient: {
+    getInstance: () => ({
+      initialize: () => mockInitialize(),
+      isInitialized: () => mockInitialized,
+      getCore: () => mockCore,
+      getProvider: () => ({
+        client: {
+          session: mockStore(),
+          proposal: mockStore(),
+          pendingRequest: mockStore(),
+          auth: {
+            requests: mockStore(),
+            pairingTopics: mockStore(),
+            authKeys: mockStore(),
+          },
+          engine: {},
+          on: jest.fn(),
+          pair: mockPair,
+          approve: mockApprove,
+        },
+      }),
+    }),
+  },
+}));
+jest.mock('../messagesRetention', () => ({
+  sweepWalletConnectMessageStore: jest.fn(async () => {}),
+}));
+jest.mock('@/platform/detection', () => ({
+  detectPlatform: () => 'mobile',
+  isMobile: () => true,
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+    setItem: jest.fn(async (key: string, value: string) => {
+      mockStorage.set(key, value);
+    }),
+    removeItem: jest.fn(async (key: string) => {
+      mockStorage.delete(key);
+    }),
+    getAllKeys: jest.fn(async () => [...mockStorage.keys()]),
+    multiRemove: jest.fn(async (keys: string[]) => {
+      keys.forEach((key) => mockStorage.delete(key));
+    }),
+  },
+}));
+jest.mock('@walletconnect/utils', () => ({
+  getSdkError: () => ({ code: 6000, message: 'disconnected' }),
+}));
+jest.mock('@/store/experimentalStore', () => ({
+  useExperimentalStore: {
+    getState: () => ({ allowUnsupportedNetworks: false }),
+  },
+}));
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getAllAccounts: jest.fn(async () => []),
+    clearAllWallets: jest.fn(async () => {}),
+    hasWalletWithAccountsStrict: jest.fn(async () => false),
+  },
+}));
+jest.mock('@/services/secure/keyManager', () => ({ SecureKeyManager: {} }));
+jest.mock('@/services/walletconnect/v1', () => ({
+  WalletConnectV1Client: {
+    getInstance: () => ({
+      getSessionData: () => null,
+      resetForWipe: jest.fn(),
+    }),
+  },
+}));
+// Real wipe orchestration, allow-list and sweeps; external storage and caches
+// are deterministic. AsyncStorage and platform.storage share the same map.
+jest.mock('@/platform', () => ({
+  storage: require('@react-native-async-storage/async-storage').default,
+}));
+jest.mock('@/services/secure/AccountSecureStorage', () => ({
+  AccountSecureStorage: {
+    beginWipe: jest.fn(async () => {
+      mockStorage.set('voi_wipe_intent', '1');
+    }),
+    endWipe: jest.fn(async () => {
+      mockStorage.delete('voi_wipe_intent');
+    }),
+    clearAll: jest.fn(async () => {}),
+    deleteSecureKeyVerified: jest.fn(async () => {}),
+  },
+}));
+jest.mock('@/services/backup/files', () => ({
+  BACKUP_FILE_EXTENSION: '.voi',
+  backupDirectory: () => ({
+    exists: false,
+    parentDirectory: { exists: false },
+  }),
+  pickerCacheDirectory: () => ({ exists: false }),
+}));
+jest.mock('expo-image', () => ({
+  Image: {
+    clearDiskCache: async () => true,
+    clearMemoryCache: async () => true,
+  },
+}));
+jest.mock('react-native-image-colors', () => ({ cache: { clear: jest.fn() } }));
+jest.mock('../../../../modules/voi-wipe-caches', () => ({
+  clearHttpCache: async () => true,
+  clearWebData: async () => true,
+}));
+jest.mock('expo', () => ({ reloadAppAsync: jest.fn(async () => {}) }));
+
+const MARKER = 'voi_wc_wipe_sweep_pending';
+const URI = 'wc:topic@2?relay-protocol=irn&symKey=00';
+const flush = async () => {
+  for (let i = 0; i < 40; i++) await Promise.resolve();
+};
+const load = () => {
+  const module: typeof import('../index') = require('../index');
+  return {
+    service: module.WalletConnectService.getInstance(),
+    RestartError: module.WalletConnectRestartRequiredError,
+  };
+};
+const storage = () =>
+  require('@react-native-async-storage/async-storage')
+    .default as typeof import('@react-native-async-storage/async-storage').default;
+beforeEach(() => {
+  jest.resetModules();
+  jest.clearAllMocks();
+  mockStorage.clear();
+  mockInitialized = false;
+  delete (globalThis as Record<string, unknown>)._walletConnectCore_;
+  mockInitialize.mockImplementation(async () => {
+    (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
+    mockInitialized = true;
+  });
+  mockClose.mockReset().mockResolvedValue(undefined);
+  mockPair.mockReset().mockResolvedValue(undefined);
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+});
+afterEach(() => {
+  delete (globalThis as Record<string, unknown>)._walletConnectCore_;
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+
+test('rejected start after Core construction is never retried after a purge', async () => {
+  mockInitialize.mockImplementationOnce(async () => {
+    (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
+    throw new Error('provider failed');
+  });
+  const { service, RestartError } = load();
+  await expect(service.initialize()).rejects.toThrow('provider failed');
+  await service.purgeLocalForWipe();
+  await expect(service.initialize()).rejects.toBeInstanceOf(RestartError);
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+  expect(mockStorage.get(MARKER)).toBe('1');
+});
+test('a live Core refuses pair and approve after purge', async () => {
+  const { service, RestartError } = load();
+  await service.initialize();
+  await service.purgeLocalForWipe();
+  await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
+  await expect(service.approveSession({} as never)).rejects.toBeInstanceOf(
+    RestartError
+  );
+  expect(mockPair).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+});
+test('a pair settling after purge leaves a marker and later pairs are refused', async () => {
+  const { service, RestartError } = load();
+  await service.initialize();
+  let finish!: () => void;
+  mockPair.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          mockStorage.set('wc@2:core:late-pair', 'secret');
+          resolve();
+        };
+      })
+  );
+  const pairing = service.pair(URI);
+  await flush();
+  await service.purgeLocalForWipe();
+  finish();
+  await pairing;
+  expect(mockStorage.get(MARKER)).toBe('1');
+  await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
+  expect(mockPair).toHaveBeenCalledTimes(1);
+});
+test('no Core at purge time leaves initialize and pair usable', async () => {
+  const { service } = load();
+  await service.purgeLocalForWipe();
+  expect(mockStorage.has(MARKER)).toBe(false);
+  expect(storage().setItem).not.toHaveBeenCalled();
+  await service.initialize();
+  await service.pair(URI);
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+  expect(mockPair).toHaveBeenCalledTimes(1);
+});
+test('Core built during a waited start is marked and tainted', async () => {
+  let finish!: () => void;
+  mockInitialize.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          (globalThis as Record<string, unknown>)._walletConnectCore_ =
+            mockCore;
+          mockInitialized = true;
+          resolve();
+        };
+      })
+  );
+  const { service, RestartError } = load();
+  const starting = service.initialize();
+  await flush();
+  const purging = service.purgeLocalForWipe();
+  finish();
+  await starting;
+  await purging;
+  expect(mockStorage.get(MARKER)).toBe('1');
+  await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
+  expect(mockClose).toHaveBeenCalledTimes(1);
+});
+test('marker write failure rejects purge and still refuses later pairing', async () => {
+  (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
+  const { service, RestartError } = load();
+  jest
+    .spyOn(storage(), 'setItem')
+    .mockRejectedValueOnce(new Error('marker failed'));
+  await expect(service.purgeLocalForWipe()).rejects.toThrow('marker failed');
+  await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
+});
+test.each(['resolve', 'reject', 'hang', 'throw', 'non-function'] as const)(
+  'uninitialized global Core transport close: %s never blocks reset',
+  async (mode) => {
+    jest.useFakeTimers();
+    if (mode === 'reject')
+      mockClose.mockRejectedValueOnce(new Error('offline'));
+    if (mode === 'hang')
+      mockClose.mockImplementationOnce(() => new Promise(() => {}));
+    if (mode === 'throw')
+      mockClose.mockImplementationOnce(() => {
+        throw new Error('offline');
+      });
+    (globalThis as Record<string, unknown>)._walletConnectCore_ = {
+      relayer: { transportClose: mode === 'non-function' ? true : mockClose },
+    };
+    const { service } = load();
+    await expect(service.purgeLocalForWipe()).resolves.toBeUndefined();
+    expect(mockClose).toHaveBeenCalledTimes(mode === 'non-function' ? 0 : 1);
+    expect(mockStorage.get(MARKER)).toBe('1');
+    await jest.advanceTimersByTimeAsync(5001);
+    expect(jest.getTimerCount()).toBe(0);
+  }
+);
+test('launch sweeps SDK keys and marker before constructing Core', async () => {
+  mockStorage.set(MARKER, '1');
+  mockStorage.set('wc@2:core:keychain', 'secret');
+  mockInitialize.mockImplementationOnce(async () => {
+    expect([...mockStorage.keys()]).toEqual([]);
+  });
+  await load().service.initialize();
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+});
+test('failed launch sweep constructs no Core', async () => {
+  mockStorage.set(MARKER, '1');
+  mockStorage.set('wc@2:core:keychain', 'secret');
+  jest
+    .spyOn(storage(), 'multiRemove')
+    .mockRejectedValueOnce(new Error('storage'));
+  const { service, RestartError } = load();
+  await expect(service.initialize()).rejects.toBeInstanceOf(RestartError);
+  expect(mockInitialize).not.toHaveBeenCalled();
+  expect(mockStorage.get(MARKER)).toBe('1');
+});
+test('kill before OK: real wipe preserves the marker, no reload; cold launch sweeps before Core', async () => {
+  const { service } = load();
+  await service.initialize();
+  mockStorage.set('wc@2:core:keychain', 'secret');
+  const { wipeAllLocalData } =
+    require('@/services/wipe') as typeof import('@/services/wipe');
+  const { reloadAppAsync } = require('expo');
+  await wipeAllLocalData();
+  expect(mockStorage.get(MARKER)).toBe('1');
+  expect(mockStorage.has('wc@2:core:keychain')).toBe(false);
+  expect(reloadAppAsync).not.toHaveBeenCalled();
+  // A late write from the old Core, followed by the OS killing the process.
+  mockStorage.set('wc@2:core:0.1//event-client', 'telemetry');
+  mockStorage.set('WALLETCONNECT_LINK_MODE_APPS', 'apps');
+  jest.resetModules();
+  delete (globalThis as Record<string, unknown>)._walletConnectCore_;
+  mockInitialized = false;
+  mockInitialize.mockImplementationOnce(async () => {
+    expect([...mockStorage.keys()]).toEqual([]);
+  });
+  await load().service.initialize();
+  expect(mockInitialize).toHaveBeenCalledTimes(2);
+  expect(reloadAppAsync).not.toHaveBeenCalled();
+});
