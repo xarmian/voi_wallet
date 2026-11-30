@@ -17,11 +17,14 @@ import SecureStorageUnavailableScreen, {
 } from '../SecureStorageUnavailableScreen';
 import { AccountSecureStorage } from '@/services/secure';
 import { MultiAccountWalletService } from '@/services/wallet';
-import { wipeAllLocalData } from '@/services/wipe';
+import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
 import {
+  WIPE_CACHES_INCOMPLETE_NOTICE,
   WIPE_COMPLETE_NOTICE,
   WIPE_INCOMPLETE_NOTICE,
+  WIPE_WEB_DATA_REMAINS,
 } from '@/services/wipe/notices';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 jest.mock('@/services/secure', () => ({
   AccountSecureStorage: { clearAll: jest.fn(async () => {}) },
@@ -51,6 +54,7 @@ jest.mock('@/services/wipe', () => ({
     return run;
   }),
   isWipeInFlight: () => mockInFlight !== null,
+  clearLibraryCaches: jest.fn(async () => []),
 }));
 
 // Keep the render host-component-light: theme + native leaves are opaque.
@@ -492,6 +496,78 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       alertSpy.mockRestore();
     });
 
+    // TASK-597: a late result with only library caches left is finished: every
+    // key and storage step is confirmed and the request is cleared. It moves
+    // on as a late success does, with the caches notice instead.
+    it('a wipe that fails after the deadline with only caches left moves on as a late success does, with the caches notice', async () => {
+      const held = holdClearAll();
+      const { alertSpy, onRetry, titles, count, screen, pressReset } =
+        await startReset();
+
+      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
+      expect(screen.queryByText(ERROR_TEXT)).not.toBeNull();
+
+      held.reject(new WipeCachesIncompleteError(['cache:web-data']));
+      await advance(0);
+      expect(count(WIPE_CACHES_INCOMPLETE_NOTICE.title)).toBe(1);
+      expect(count(WIPE_COMPLETE_NOTICE.title)).toBe(0);
+      expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
+      const notice = alertSpy.mock.calls.find(
+        (c) => c[0] === WIPE_CACHES_INCOMPLETE_NOTICE.title
+      );
+      expect(notice?.[1]).toBe(
+        `${WIPE_CACHES_INCOMPLETE_NOTICE.body} ${WIPE_WEB_DATA_REMAINS}`
+      );
+      // The recheck the success path runs, after the notice as there.
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      const noticeOrder =
+        alertSpy.mock.invocationCallOrder[
+          titles().indexOf(WIPE_CACHES_INCOMPLETE_NOTICE.title)
+        ];
+      expect(noticeOrder).toBeLessThan(onRetry.mock.invocationCallOrder[0]);
+      // The deadline's text is cleared, as a late success clears it.
+      expect(screen.queryByText(ERROR_TEXT)).toBeNull();
+
+      // A later press runs the whole wipe again, never the cache step alone.
+      await pressReset();
+      await advance(0);
+      expect(clearLibraryCaches).not.toHaveBeenCalled();
+      expect(wipeAllLocalData).toHaveBeenCalledTimes(2);
+      expect(mockClearAll).toHaveBeenCalledTimes(2);
+      alertSpy.mockRestore();
+    });
+
+    it('a wipe with only caches left after the screen unmounted shows nothing', async () => {
+      const held = holdClearAll();
+      const { alertSpy, onRetry, count, screen } = await startReset();
+
+      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await screen.unmount();
+
+      held.reject(new WipeCachesIncompleteError(['cache:web-data']));
+      await advance(0);
+      expect(count(WIPE_CACHES_INCOMPLETE_NOTICE.title)).toBe(0);
+      expect(onRetry).not.toHaveBeenCalled();
+      alertSpy.mockRestore();
+    });
+
+    it('a second press during a hung wipe with only caches left shows the caches notice once', async () => {
+      const held = holdClearAll();
+      const { alertSpy, onRetry, count, pressReset } = await startReset();
+
+      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await pressReset();
+      expect(mockClearAll).toHaveBeenCalledTimes(1);
+
+      held.reject(new WipeCachesIncompleteError(['cache:web-data']));
+      await advance(0);
+      expect(count(WIPE_CACHES_INCOMPLETE_NOTICE.title)).toBe(1);
+      expect(count(WIPE_COMPLETE_NOTICE.title)).toBe(0);
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      alertSpy.mockRestore();
+    });
+
     it('a wipe that finishes after the screen unmounted shows nothing', async () => {
       const held = holdClearAll();
       const { alertSpy, onRetry, count, screen } = await startReset();
@@ -528,4 +604,109 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       alertSpy.mockRestore();
     });
   });
+});
+
+describe('a reset whose only failure is a library cache (TASK-597)', () => {
+  const mockClearCaches = clearLibraryCaches as jest.Mock;
+  const cacheOnlyBody = () =>
+    `${WIPE_CACHES_INCOMPLETE_NOTICE.body} ${WIPE_WEB_DATA_REMAINS}`;
+  const GENERIC_ERROR =
+    "Couldn't erase all wallet data from secure storage. Restart your device and try again. If your device is low on storage, free some up first.";
+  const setUp = async () => {
+    const alertSpy = autoConfirmAlerts();
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const onRetry = jest.fn(async () => {});
+    const view = await render(
+      <SecureStorageUnavailableScreen onRetry={onRetry} />
+    );
+    await fireEvent.changeText(view.getByPlaceholderText('RESET'), 'RESET');
+    const pressReset = async () => {
+      await act(async () => {
+        await fireEvent.press(
+          view.getByLabelText('Reset app and restore from recovery phrase')
+        );
+      });
+    };
+    const titles = () => alertSpy.mock.calls.map((c) => c[0]);
+    const restore = () => {
+      errorSpy.mockRestore();
+      alertSpy.mockRestore();
+    };
+    return { view, onRetry, pressReset, titles, alertSpy, restore };
+  };
+
+  // TASK-597: a cache-only result is finished (every key and storage step is
+  // confirmed and the request is cleared), so the screen moves on exactly as a
+  // complete wipe does, with the caches notice instead of the complete one.
+  // This matches LockScreen's reset and the boot resume in AuthContext.
+  it('moves on as a complete wipe does: the caches notice once, then the check re-runs', async () => {
+    mockClearAll.mockRejectedValueOnce(
+      new WipeCachesIncompleteError(['cache:web-data'])
+    );
+    const { view, onRetry, pressReset, titles, alertSpy, restore } =
+      await setUp();
+    await pressReset();
+    expect(
+      titles().filter((t) => t === WIPE_CACHES_INCOMPLETE_NOTICE.title)
+    ).toHaveLength(1);
+    expect(titles()).not.toContain(WIPE_INCOMPLETE_NOTICE.title);
+    expect(titles()).not.toContain(WIPE_COMPLETE_NOTICE.title);
+    const index = titles().indexOf(WIPE_CACHES_INCOMPLETE_NOTICE.title);
+    expect(alertSpy.mock.calls[index][1]).toBe(cacheOnlyBody());
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    // The same order as success: the notice, then the recheck.
+    expect(alertSpy.mock.invocationCallOrder[index]).toBeLessThan(
+      onRetry.mock.invocationCallOrder[0]
+    );
+    // No error text: the screen says what a successful reset says if the
+    // recheck leaves it mounted.
+    expect(view.queryByText(cacheOnlyBody())).toBeNull();
+    expect(view.queryByText(GENERIC_ERROR)).toBeNull();
+    expect(view.queryByText(/resolve the problem/i)).not.toBeNull();
+    restore();
+  });
+
+  it('a later press runs the whole wipe, never the cache step alone', async () => {
+    mockClearAll.mockRejectedValueOnce(
+      new WipeCachesIncompleteError(['cache:web-data'])
+    );
+    const { onRetry, pressReset, titles, restore } = await setUp();
+    await pressReset();
+    await pressReset();
+    expect(mockClearCaches).not.toHaveBeenCalled();
+    expect(wipeAllLocalData).toHaveBeenCalledTimes(2);
+    expect(mockClearAll).toHaveBeenCalledTimes(2);
+    expect(mockClearAllWallets).toHaveBeenCalledTimes(1);
+    expect(titles()).toContain(WIPE_COMPLETE_NOTICE.title);
+    expect(onRetry).toHaveBeenCalledTimes(2);
+    restore();
+  });
+
+  it.each([
+    [
+      'a key alongside a cache',
+      () => new WipeIncompleteError(['cache:web-data', 'voi_wallet_pin']),
+    ],
+    [
+      'a storage key that only looks like a cache name',
+      () => new WipeIncompleteError(['cache:web-data']),
+    ],
+  ])(
+    'after a failure outside the caches (%s) the next reset runs the whole wipe',
+    async (_what, makeError) => {
+      mockClearAll.mockRejectedValueOnce(makeError());
+      const { view, onRetry, pressReset, titles, restore } = await setUp();
+      await pressReset();
+      expect(titles()).toContain(WIPE_INCOMPLETE_NOTICE.title);
+      expect(titles()).not.toContain(WIPE_CACHES_INCOMPLETE_NOTICE.title);
+      // The user stays, with the generic text.
+      expect(onRetry).not.toHaveBeenCalled();
+      expect(view.getByText(GENERIC_ERROR)).toBeTruthy();
+      await pressReset();
+      expect(wipeAllLocalData).toHaveBeenCalledTimes(2);
+      expect(mockClearAll).toHaveBeenCalledTimes(2);
+      expect(mockClearCaches).not.toHaveBeenCalled();
+      restore();
+    }
+  );
 });

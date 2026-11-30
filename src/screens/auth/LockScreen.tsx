@@ -31,9 +31,11 @@ import type { PinThrottleState } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { wipeAllLocalData } from '@/services/wipe';
 import {
+  isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
 } from '@/services/wipe/notices';
+import type { WipeCachesIncompleteError } from '@/types/wallet';
 import { hapticNotify } from '@/utils/haptics';
 import { redactError } from '@/utils/logRedaction';
 import { SECURITY_CONFIG, SECURITY_MESSAGES } from '@/config/security';
@@ -436,12 +438,20 @@ export default function LockScreen({
     // TASK-469: one bounded, verified wipe. It resolves ONLY when everything is
     // erased; on any failure the user stays on this screen with a plain message
     // and the wipe request stays recorded, so the next launch finishes it.
+    // TASK-597: a result with only library caches left is the exception. Every
+    // key and storage step is confirmed and the wipe cleared its request, so it
+    // goes on to Onboarding as success does, with the caches notice instead
+    // (as the boot resume in AuthContext does).
+    let cachesLeft: WipeCachesIncompleteError | undefined;
     try {
       await wipeAllLocalData();
     } catch (error) {
       console.error('Reset error:', redactError(error));
-      showWipeIncompleteNotice();
-      return;
+      if (!isCacheOnlyWipeFailure(error)) {
+        showWipeIncompleteNotice(error);
+        return;
+      }
+      cachesLeft = error;
     }
 
     // TASK-469: everything is gone, so the routes under this overlay are the
@@ -462,8 +472,10 @@ export default function LockScreen({
       console.error('Reset recheck error:', redactError(error));
     }
 
-    // Shown only here: after the wipe reported complete.
-    showWipeCompleteNotice();
+    // Shown only here: after the wipe reported complete, or confirmed every
+    // key and storage step with only caches left.
+    if (cachesLeft) showWipeIncompleteNotice(cachesLeft);
+    else showWipeCompleteNotice();
   };
 
   const renderPinDots = () => {

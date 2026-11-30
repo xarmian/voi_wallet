@@ -11,6 +11,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  *    overlay; the navigator under it still holds the previous wallet's routes).
  *  - An incomplete wipe (any error) shows the plain "didn't finish" message, the
  *    user stays on the screen, nothing is re-routed, and no "deleted" notice shows.
+ *  - TASK-597: a wipe that left only library caches (WipeCachesIncompleteError)
+ *    goes on to Onboarding as success does, with the caches notice instead.
  *
  * SECURITY NOTE: no key material; the wipe is a mocked sink.
  */
@@ -20,6 +22,7 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockRecheck = jest.fn(async () => {});
 const mockWipe = jest.fn();
+const mockClearCaches = jest.fn();
 const mockShowComplete = jest.fn();
 const mockShowIncomplete = jest.fn();
 const mockEvents: string[] = [];
@@ -29,15 +32,17 @@ const mockToOnboarding = jest.fn(() => {
 
 jest.mock('@/services/wipe', () => ({
   wipeAllLocalData: (...args: unknown[]) => mockWipe(...args),
+  clearLibraryCaches: (...args: unknown[]) => mockClearCaches(...args),
 }));
 jest.mock('@/services/wipe/notices', () => ({
+  ...jest.requireActual('@/services/wipe/notices'),
   showWipeCompleteNotice: () => {
     mockEvents.push('complete-notice');
     mockShowComplete();
   },
-  showWipeIncompleteNotice: () => {
+  showWipeIncompleteNotice: (...args: unknown[]) => {
     mockEvents.push('incomplete-notice');
-    mockShowIncomplete();
+    mockShowIncomplete(...args);
   },
 }));
 jest.mock('@/contexts/AuthContext', () => ({
@@ -81,7 +86,11 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@/utils/haptics', () => ({ hapticNotify: jest.fn() }));
 
 import LockScreen from '../LockScreen';
-import { WipeIncompleteError } from '@/types/wallet';
+import {
+  WIPE_INCOMPLETE_NOTICE,
+  wipeIncompleteNotice,
+} from '@/services/wipe/notices';
+import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 // Auto-confirm the two confirmation alerts (Reset, then Delete Everything).
 const autoConfirm = () =>
@@ -106,6 +115,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockEvents.length = 0;
   mockWipe.mockResolvedValue(undefined);
+  mockClearCaches.mockResolvedValue([]);
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -161,4 +171,58 @@ test('the first dialog states what is deleted and what is kept; the final button
   );
   const finalButtons = alertSpy.mock.calls[1][2] ?? [];
   expect(finalButtons.map((b) => b.text)).toContain('Delete Everything');
+});
+
+describe('a wipe whose only failure is a library cache (TASK-597)', () => {
+  const cacheOnly = () => new WipeCachesIncompleteError(['cache:web-data']);
+  const pressAgain = async (view: Awaited<ReturnType<typeof render>>) => {
+    await act(async () => {
+      await fireEvent.press(view.getByText('Reset Application'));
+    });
+    await act(async () => {});
+  };
+
+  test('routes to Onboarding as success does, in the same order, with the caches notice and never the complete notice', async () => {
+    autoConfirm();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const error = cacheOnly();
+    mockWipe.mockRejectedValueOnce(error);
+    await pressDeleteEverything();
+    expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+    expect(mockEvents).toEqual(['onboarding', 'recheck', 'incomplete-notice']);
+    expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+    expect(mockShowIncomplete).toHaveBeenCalledWith(error);
+    expect(mockShowComplete).not.toHaveBeenCalled();
+    // The wipe already cleared its request; nothing re-runs the cache step.
+    expect(mockClearCaches).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [
+      'a key alongside a cache',
+      () => new WipeIncompleteError(['cache:web-data', 'voi_wallet_pin']),
+    ],
+    [
+      'a storage key that only looks like a cache name',
+      () => new WipeIncompleteError(['cache:collide']),
+    ],
+  ])(
+    'a failure outside the caches (%s) keeps the user on the lock screen with the generic notice, and Delete Everything again runs the whole wipe',
+    async (_what, makeError) => {
+      autoConfirm();
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      const error = makeError();
+      mockWipe.mockRejectedValueOnce(error);
+      const view = await pressDeleteEverything();
+      expect(mockEvents).toEqual(['incomplete-notice']);
+      expect(mockShowIncomplete).toHaveBeenCalledWith(error);
+      expect(wipeIncompleteNotice(error)).toEqual(WIPE_INCOMPLETE_NOTICE);
+      expect(mockToOnboarding).not.toHaveBeenCalled();
+      expect(mockRecheck).not.toHaveBeenCalled();
+      expect(view.getByText('Reset Application')).toBeTruthy();
+      await pressAgain(view);
+      expect(mockWipe).toHaveBeenCalledTimes(2);
+      expect(mockClearCaches).not.toHaveBeenCalled();
+    }
+  );
 });

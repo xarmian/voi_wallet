@@ -22,3 +22,6 @@ export const LEGACY_WALLET_SECURE_KEY = 'voi_wallet_metadata';
  * next wipe find the item again.
  */
 export const SECURE_LEFTOVERS_RECORD_KEY = 'voi_wipe_secure_leftovers';
+
+/** TASK-597: the cache name for WebView data (cookies, site storage, caches). */
+export const WEB_DATA_CACHE_NAME = 'cache:web-data';

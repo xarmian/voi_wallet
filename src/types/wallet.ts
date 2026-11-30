@@ -547,6 +547,14 @@ export class WipeIncompleteError extends AccountStorageError {
   }
 }
 
+/** TASK-597: every key and storage step was confirmed and the request was cleared; only the named library caches are left. */
+export class WipeCachesIncompleteError extends WipeIncompleteError {
+  constructor(keys: string[], message?: string) {
+    super(keys, message);
+    this.name = 'WipeCachesIncompleteError';
+  }
+}
+
 /**
  * TASK-424: a deletion's caller-stated expectation (identity, type, or no own
  * key) no longer holds for the stored account, so nothing was deleted.

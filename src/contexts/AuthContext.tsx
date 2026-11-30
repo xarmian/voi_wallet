@@ -24,7 +24,11 @@ import { SecurityUtils } from '@/utils/security';
 import { DeepLinkService } from '@/services/deeplink';
 import { redactError } from '@/utils/logRedaction';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
-import { showWipeCompleteNotice } from '@/services/wipe/notices';
+import {
+  isCacheOnlyWipeFailure,
+  showWipeCompleteNotice,
+  showWipeIncompleteNotice,
+} from '@/services/wipe/notices';
 
 import { reviewGrant } from '@/services/auth/reviewGrant';
 import { openReviewKeys } from '@/services/walletconnect/queueReviewKeys';
@@ -474,21 +478,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         if (wipePending) {
           const startedHere = !isWipeInFlight();
+          let finished = false;
           try {
             await withTimeout(
               wipeAllLocalData(),
               WIPE_FINISH_TIMEOUT_MS,
               'interrupted wipe finish'
             );
+            finished = true;
           } catch (error) {
+            // TASK-597: only library caches left means every key and storage
+            // step is confirmed and the wipe cleared its request, so boot goes
+            // on (to Onboarding) and says what is left. Anything else fails
+            // closed until the wipe finishes.
+            if (!isCacheOnlyWipeFailure(error)) {
+              console.error(
+                'Interrupted wipe could not be finished; failing closed:',
+                redactError(error)
+              );
+              failClosed();
+              return;
+            }
             console.error(
-              'Interrupted wipe could not be finished; failing closed:',
+              'Interrupted wipe left library caches:',
               redactError(error)
             );
-            failClosed();
-            return;
+            if (startedHere) showWipeIncompleteNotice(error);
           }
-          if (startedHere) showWipeCompleteNotice();
+          if (finished && startedHere) showWipeCompleteNotice();
         }
       }
 
