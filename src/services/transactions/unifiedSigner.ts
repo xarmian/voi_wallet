@@ -1329,7 +1329,7 @@ export class UnifiedTransactionSigner {
 
       const txId = await submitAndConfirm(networkService, signedTxnBlob);
 
-      // The transaction is already on chain; a failing callback must not report it as failed.
+      // The transaction has been sent; a failing callback must not report it as failed.
       try {
         callbacks?.onNetworkConfirmed?.(txId);
       } catch (error) {
