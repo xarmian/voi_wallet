@@ -609,6 +609,12 @@ describe('normalizeLedgerError mapping', () => {
     ).rejects.toBeInstanceOf(LedgerUserRejectedError);
   });
 
+  it('maps TransportStatusError(USER_REFUSED_ON_DEVICE) -> LedgerUserRejectedError', async () => {
+    await expect(
+      deriveWith(new TransportStatusError(StatusCodes.USER_REFUSED_ON_DEVICE))
+    ).rejects.toBeInstanceOf(LedgerUserRejectedError);
+  });
+
   it('maps an unrecognized TransportStatusError to LEDGER_STATUS_<code>', async () => {
     // 0x6d00 (INS_NOT_SUPPORTED) is already mapped; use an arbitrary other code.
     const status = 0x6a80; // INCORRECT_DATA / not specially handled

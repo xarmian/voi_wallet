@@ -617,7 +617,10 @@ class LedgerAlgorandService {
       ) {
         return new LedgerAppNotOpenError('Ledger Algorand app is not open');
       }
-      if (error.statusCode === StatusCodes.CONDITIONS_OF_USE_NOT_SATISFIED) {
+      if (
+        error.statusCode === StatusCodes.CONDITIONS_OF_USE_NOT_SATISFIED ||
+        error.statusCode === StatusCodes.USER_REFUSED_ON_DEVICE
+      ) {
         return new LedgerUserRejectedError('Action rejected on Ledger device');
       }
       return new LedgerAccountError(
