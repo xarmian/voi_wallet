@@ -216,6 +216,9 @@ jest.mock('expo-file-system', () => {
       get cache() {
         return new Directory(MOCK_CACHE);
       },
+      get document() {
+        return new Directory('file:///container/Documents');
+      },
     },
   };
 });
@@ -806,6 +809,90 @@ describe('backup files in the app cache', () => {
     expect((error as WipeIncompleteError).keys.join(' ')).not.toContain(
       'stray'
     );
+  });
+});
+
+describe('document-picker Inboxes in tmp', () => {
+  const TMP = 'file:///container/tmp';
+  const INBOX = `${TMP}/com.example.wallet-Inbox`;
+  let os: ReturnType<typeof jest.replaceProperty>;
+
+  afterEach(() => {
+    os.restore();
+  });
+
+  const seedInbox = (filename = 'backup.voibackup') => {
+    mockDirs.add(TMP);
+    mockDirs.add(INBOX);
+    mockFiles.add(`${INBOX}/${filename}`);
+  };
+
+  test('iOS removes the Inbox and its backup while preserving other tmp files', async () => {
+    os = jest.replaceProperty(Platform, 'OS', 'ios');
+    seedInbox();
+    mockDirs.add(`${TMP}/other`);
+    mockFiles.add(`${TMP}/other/keep.txt`);
+
+    await expect(wipeAllLocalData()).resolves.toBeUndefined();
+
+    expect(mockDirs.has(INBOX)).toBe(false);
+    expect(mockFiles.has(`${INBOX}/backup.voibackup`)).toBe(false);
+    expect(mockDirs.has(TMP)).toBe(true);
+    expect(mockDirs.has(`${TMP}/other`)).toBe(true);
+    expect(mockFiles.has(`${TMP}/other/keep.txt`)).toBe(true);
+  });
+
+  test('iOS removes the whole Inbox even when the picked file has another extension', async () => {
+    os = jest.replaceProperty(Platform, 'OS', 'ios');
+    seedInbox('wallet backup.txt');
+
+    await expect(wipeAllLocalData()).resolves.toBeUndefined();
+
+    expect(mockDirs.has(INBOX)).toBe(false);
+    expect(mockFiles.has(`${INBOX}/wallet backup.txt`)).toBe(false);
+  });
+
+  test.each(['throws', 'is ignored'] as const)(
+    'iOS reports only the step name when the Inbox delete %s',
+    async (mode) => {
+      os = jest.replaceProperty(Platform, 'OS', 'ios');
+      seedInbox();
+      if (mode === 'throws') mockDeleteFailures.add(INBOX);
+      else mockDeleteIgnored.add(INBOX);
+
+      const error = await wipeAllLocalData().then(
+        () => undefined,
+        (e: unknown) => e
+      );
+
+      expect(error).toBeInstanceOf(WipeIncompleteError);
+      const keys = (error as WipeIncompleteError).keys;
+      expect(keys).toEqual(['file:picker-inbox']);
+      expect(keys.join(' ')).not.toContain('file:///');
+      expect(keys.join(' ')).not.toContain('com.example.wallet-Inbox');
+      expect(keys.join(' ')).not.toContain('backup.voibackup');
+      expect(mockDirs.has(INBOX)).toBe(true);
+      expect(mockFiles.has(`${INBOX}/backup.voibackup`)).toBe(true);
+    }
+  );
+
+  test('iOS completes without reporting an Inbox failure when tmp is absent', async () => {
+    os = jest.replaceProperty(Platform, 'OS', 'ios');
+    expect(mockDirs.has(TMP)).toBe(false);
+
+    await expect(wipeAllLocalData()).resolves.toBeUndefined();
+  });
+
+  test('Android completes without reporting an Inbox failure and leaves the tree untouched', async () => {
+    os = jest.replaceProperty(Platform, 'OS', 'android');
+    seedInbox();
+
+    await expect(wipeAllLocalData()).resolves.toBeUndefined();
+
+    expect(mockDirs.has(TMP)).toBe(true);
+    expect(mockDirs.has(INBOX)).toBe(true);
+    expect(mockFiles.has(`${INBOX}/backup.voibackup`)).toBe(true);
+    expect(mockEvents).not.toContain(`fs-delete:${INBOX}`);
   });
 });
 

@@ -139,6 +139,7 @@ jest.mock('@/services/backup/files', () => ({
     parentDirectory: { exists: false },
   }),
   pickerCacheDirectory: () => ({ exists: false }),
+  temporaryDirectory: () => ({ exists: false }),
 }));
 jest.mock('expo-image', () => ({
   Image: {

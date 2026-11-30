@@ -8,6 +8,7 @@ import {
   BACKUP_FILE_EXTENSION,
   backupDirectory,
   pickerCacheDirectory,
+  temporaryDirectory,
 } from '@/services/backup/files';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
@@ -202,6 +203,7 @@ const BACKUP_DIRECTORIES: { name: string; directory: () => Directory }[] = [
   { name: 'file:picker-cache', directory: pickerCacheDirectory },
 ];
 const STRAY_BACKUPS_NAME = 'file:cache-backups';
+const PICKER_INBOX_NAME = 'file:picker-inbox';
 
 /**
  * Run a file-system delete, bounded. The installed expo-file-system delete is
@@ -239,9 +241,29 @@ async function deleteStrayBackupFiles(): Promise<void> {
 }
 
 /**
- * Delete the backup files in the app cache: each one holds every key of the
- * wallet, encrypted with the backup password. Returns the names of the steps
- * that could not be confirmed. Touches no storage key, so nothing on the
+ * Delete UIKit's asCopy originals, which the picker module never removes and
+ * which may be encrypted backups. iOS only: Android's picker copies through
+ * the content resolver and leaves no Inbox.
+ */
+async function deletePickerInboxes(): Promise<void> {
+  const tmp = temporaryDirectory();
+  const inboxes = () =>
+    tmp.exists
+      ? tmp
+          .list()
+          .filter(
+            (item): item is Directory =>
+              item instanceof Directory && /-Inbox\/?$/.test(item.uri)
+          )
+      : [];
+  await Promise.allSettled(inboxes().map(deleteBounded));
+  if (inboxes().length > 0) throw new Error('picker inbox remains');
+}
+
+/**
+ * Delete the backup files in the app cache and tmp: each one holds every key
+ * of the wallet, encrypted with the backup password. Returns the names of the
+ * steps that could not be confirmed. Touches no storage key, so nothing on the
  * allow-list. The web build has no app file system.
  */
 async function deleteBackupFiles(): Promise<string[]> {
@@ -253,6 +275,8 @@ async function deleteBackupFiles(): Promise<string[]> {
     })),
     { name: STRAY_BACKUPS_NAME, run: deleteStrayBackupFiles },
   ];
+  if (Platform.OS === 'ios')
+    steps.push({ name: PICKER_INBOX_NAME, run: deletePickerInboxes });
   const unresolved: string[] = [];
   for (const { name, run } of steps) {
     try {
