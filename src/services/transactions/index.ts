@@ -537,7 +537,8 @@ export class TransactionService {
             txn,
             account.address,
             pin,
-            networkId
+            networkId,
+            signal
           ).catch((err) => {
             if (ledgerInfo) {
               const error = err instanceof Error ? err : new Error(String(err));
@@ -560,7 +561,8 @@ export class TransactionService {
           unsignedTxn.txn,
           account.address,
           pin,
-          networkId
+          networkId,
+          signal
         ).catch((err) => {
           if (ledgerInfo) {
             const error = err instanceof Error ? err : new Error(String(err));
@@ -621,6 +623,7 @@ export class TransactionService {
             );
             return null;
           });
+          TransactionService.throwIfAborted(signal);
 
           const targetIdentifier =
             signingInfo?.signingAccountId || account.address;
@@ -634,10 +637,15 @@ export class TransactionService {
             );
             return null;
           });
+          TransactionService.throwIfAborted(signal);
 
           if (ledgerInfo?.deviceId) {
             const connected = ledgerTransportService.getConnectedDevice();
             if (!connected || connected.id !== ledgerInfo.deviceId) {
+              // No await between this check and connect(): an abort either
+              // stops the connect or lands after it has entered, where the
+              // transport's cancelConnect reaches it.
+              TransactionService.throwIfAborted(signal);
               await ledgerTransportService
                 .connect(ledgerInfo.deviceId)
                 .catch((connectError) => {
@@ -646,10 +654,12 @@ export class TransactionService {
                     redactError(connectError)
                   );
                 });
+              TransactionService.throwIfAborted(signal);
             }
             try {
               await ledgerAlgorandService.verifyApp({ requireAppOpen: true });
             } catch (verifyError) {
+              TransactionService.throwIfAborted(signal);
               console.warn(
                 'Recovery: Failed to verify Algorand app on Ledger:',
                 redactError(verifyError)
@@ -669,6 +679,7 @@ export class TransactionService {
                 // Otherwise continue to retry, giving user time to open the app
               }
             }
+            TransactionService.throwIfAborted(signal);
           }
 
           // Small backoff before retrying sign

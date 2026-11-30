@@ -317,3 +317,101 @@ it.each([
     );
   }
 );
+
+describe('recovery retry after a cancel starts no device connect', () => {
+  const connect = ledgerTransportService.connect as jest.Mock;
+  const verifyApp = ledgerAlgorandService.verifyApp as jest.Mock;
+
+  beforeEach(() => {
+    connect.mockReset().mockResolvedValue(undefined);
+    verifyApp.mockClear();
+    (ledgerTransportService.getConnectedDevice as jest.Mock).mockReturnValue(
+      null
+    );
+  });
+
+  it('abortDuringLedgerSigningInfoNeverConnects', async () => {
+    const controller = new AbortController();
+    const info = deferred<{ deviceId: string }>();
+    (SecureKeyManager.getLedgerSigningInfo as jest.Mock).mockReturnValueOnce(
+      info.promise
+    );
+    deviceSign.mockRejectedValueOnce(new LedgerDeviceNotConnectedError());
+    const send = TransactionService.sendTransaction(
+      PARAMS,
+      ACCT,
+      undefined,
+      callbacks(),
+      { signal: controller.signal }
+    ).catch((error: unknown) => error);
+    await until(
+      () =>
+        (SecureKeyManager.getLedgerSigningInfo as jest.Mock).mock.calls
+          .length === 1
+    );
+    controller.abort();
+    info.resolve({ deviceId: 'device' });
+    const error = await send;
+    expect(connect).not.toHaveBeenCalled();
+    expect(verifyApp).not.toHaveBeenCalled();
+    expect(deviceSign).toHaveBeenCalledTimes(1);
+    expect((error as Error).message).toBe('Signing cancelled');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('abortDuringRecoveryConnectSkipsVerifyAndRetry', async () => {
+    const controller = new AbortController();
+    const connecting = deferred<void>();
+    connect.mockReturnValueOnce(connecting.promise);
+    deviceSign.mockRejectedValueOnce(new LedgerDeviceNotConnectedError());
+    const send = TransactionService.sendTransaction(
+      PARAMS,
+      ACCT,
+      undefined,
+      callbacks(),
+      { signal: controller.signal }
+    ).catch((error: unknown) => error);
+    await until(() => connect.mock.calls.length === 1);
+    controller.abort();
+    connecting.resolve();
+    const error = await send;
+    expect(verifyApp).not.toHaveBeenCalled();
+    expect(deviceSign).toHaveBeenCalledTimes(1);
+    expect((error as Error).message).toBe('Signing cancelled');
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('TransactionService.signTransaction hands the signal to the key manager', () => {
+  it('single transaction', async () => {
+    const controller = new AbortController();
+    await TransactionService.signTransaction(
+      UNSIGNED,
+      ACCT,
+      undefined,
+      callbacks(),
+      'voi-mainnet' as any,
+      controller.signal
+    );
+    expect(deviceSign).toHaveBeenCalledTimes(1);
+    expect(deviceSign.mock.calls[0][4]).toBe(controller.signal);
+  });
+
+  it('group', async () => {
+    const controller = new AbortController();
+    await TransactionService.signTransaction(
+      {
+        transactions: [TXN, TXN_2],
+        txnBytes: [TXN.toByte(), TXN_2.toByte()],
+      } as any,
+      ACCT,
+      undefined,
+      callbacks(),
+      'voi-mainnet' as any,
+      controller.signal
+    );
+    expect(deviceSign).toHaveBeenCalledTimes(2);
+    expect(deviceSign.mock.calls[0][4]).toBe(controller.signal);
+    expect(deviceSign.mock.calls[1][4]).toBe(controller.signal);
+  });
+});

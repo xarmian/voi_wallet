@@ -2481,7 +2481,8 @@ describe('signWalletConnectBatch — multi-account signer list (TASK-259)', () =
       expect.anything(),
       shown.address,
       '1234',
-      VOI
+      VOI,
+      undefined
     );
   });
 
@@ -2745,6 +2746,72 @@ describe('signTransaction — cancel signal on non-batch paths', () => {
       expect(result.error?.message).toBe('Signing cancelled');
       expect(sendRaw).not.toHaveBeenCalled();
       expect(fns.onNetworkSubmit).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['keyreg', 'appl'] as const)(
+    'keyregApplPassSignalToKeyManager:%s',
+    async (type) => {
+      const account = accountOf(`signal-pass-${type}`, AccountType.LEDGER);
+      mockGetInstance.mockReturnValue(
+        makeAlgod({
+          submitTransaction: jest.fn(async () => ({
+            txId: 'TXID_SIGNAL_PASS',
+            confirmed: true,
+          })),
+        })
+      );
+      const controller = new AbortController();
+      const result = await signer.signTransaction(
+        {
+          type,
+          account,
+          keyregParams: { address: account.address, goOffline: true },
+          applParams: { senderAddress: account.address, appId: 67890 },
+        },
+        undefined,
+        { signal: controller.signal }
+      );
+      expect(result.success).toBe(true);
+      expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+      expect(mockSignTransaction.mock.calls[0][4]).toBe(controller.signal);
+    }
+  );
+
+  it.each([true, false])(
+    'walletConnectBatchPassesSignalToKeyManager:sequential=%s',
+    async (sequentialSigning) => {
+      const account = accountOf(
+        `signal-batch-${sequentialSigning}`,
+        AccountType.STANDARD
+      );
+      const controller = new AbortController();
+      const result = await signer.signTransaction(
+        {
+          type: 'batch_transaction',
+          account,
+          pin: '1234',
+          walletConnectParams: {
+            transactions: [1, 2].map((amount) => ({
+              txn: unsignedB64(
+                payOn(NetworkId.VOI_MAINNET, account.address, amount)
+              ),
+            })),
+            reviewedSigners: [account.address],
+            sequentialSigning,
+            sessionBinding: bindingFor(NetworkId.VOI_MAINNET, [
+              account.address,
+            ]),
+          },
+        },
+        undefined,
+        { signal: controller.signal }
+      );
+      expect(result.success).toBe(true);
+      expect(mockSignTransaction).toHaveBeenCalledTimes(2);
+      for (const call of mockSignTransaction.mock.calls) {
+        expect(call[4]).toBe(controller.signal);
+      }
     }
   );
 });

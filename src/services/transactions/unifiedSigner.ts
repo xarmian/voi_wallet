@@ -583,7 +583,8 @@ export class UnifiedTransactionSigner {
               plan.txn,
               plan.sender,
               request.pin, // optional; controller supplies for software keys, undefined for Ledger
-              boundNetworkId
+              boundNetworkId,
+              signal
             );
 
             signedTxns.push(Buffer.from(signedTxnBlob).toString('base64'));
@@ -618,7 +619,8 @@ export class UnifiedTransactionSigner {
                 plan.txn,
                 plan.sender,
                 request.pin,
-                boundNetworkId
+                boundNetworkId,
+                signal
               );
 
               return Buffer.from(signedTxnBlob).toString('base64');
@@ -1319,7 +1321,8 @@ export class UnifiedTransactionSigner {
         txn,
         request.keyregParams.address,
         request.pin,
-        networkId
+        networkId,
+        signal
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });
@@ -1396,7 +1399,8 @@ export class UnifiedTransactionSigner {
         txn,
         request.applParams.senderAddress,
         request.pin,
-        networkId
+        networkId,
+        signal
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });

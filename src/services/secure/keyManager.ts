@@ -64,6 +64,14 @@ export type SigningRoute =
       rekeyedTo?: string;
     };
 
+/**
+ * Throw the cancel error once `signal` is aborted. The message is the one
+ * isUserRejection recognises, so a cancelled signing reads as a user cancel.
+ */
+function throwIfSigningAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error('Signing cancelled');
+}
+
 export class SecureKeyManager {
   /**
    * Get private key for specific address using biometric/PIN authentication
@@ -215,12 +223,17 @@ export class SecureKeyManager {
    * Sign transaction with secure key access
    * Handles rekeyed accounts by using the auth address's private key
    * @param networkId - Optional network ID to check network-specific rekey status
+   * @param signal - Optional cancel signal. On a Ledger route, once it is
+   *   aborted no device connect and no device signature is started; the call
+   *   rejects with 'Signing cancelled'. A connect or signature already under
+   *   way is not stopped here.
    */
   static async signTransaction(
     transaction: any,
     address: string,
     pin?: string,
-    networkId?: import('@/types/network').NetworkId
+    networkId?: import('@/types/network').NetworkId,
+    signal?: AbortSignal
   ): Promise<Uint8Array> {
     let privateKey: Uint8Array | null = null;
 
@@ -240,12 +253,15 @@ export class SecureKeyManager {
 
       // Rekeyed to a Ledger auth account.
       if (route.kind === 'ledger' && route.viaRekey) {
-        await this.ensureLedgerDeviceReady(route.ledgerAccount);
+        throwIfSigningAborted(signal);
+        await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
 
         if (!transaction) {
           throw new Error('Transaction is null or undefined');
         }
 
+        // No await between this check and the device request.
+        throwIfSigningAborted(signal);
         const result = await ledgerAlgorandService.signTransaction({
           transaction: transaction as Transaction | Uint8Array,
           derivationIndex: route.ledgerAccount.derivationIndex,
@@ -257,13 +273,16 @@ export class SecureKeyManager {
       // Handle Ledger accounts
       if (route.kind === 'ledger') {
         try {
+          throwIfSigningAborted(signal);
           // Attempt to ensure the device is ready; if not connected, this will try to discover and connect.
-          await this.ensureLedgerDeviceReady(route.ledgerAccount);
+          await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
 
           if (!transaction) {
             throw new Error('Transaction is null or undefined');
           }
 
+          // No await between this check and the device request.
+          throwIfSigningAborted(signal);
           const result = await ledgerAlgorandService.signTransaction({
             transaction: transaction as Transaction | Uint8Array,
             derivationIndex: route.ledgerAccount.derivationIndex,
@@ -274,6 +293,10 @@ export class SecureKeyManager {
         } catch (error) {
           console.error('Ledger Signing Error:', redactError(error));
 
+          // A cancelled signing surfaces as the cancel, never as a device failure.
+          if (signal?.aborted) {
+            throw error;
+          }
           // Normalize to LedgerAccountError for unexpected issues; known types propagate
           if (error instanceof LedgerDeviceNotConnectedError) {
             throw error;
@@ -474,8 +497,15 @@ export class SecureKeyManager {
     }
   }
 
+  /**
+   * Bring the account's Ledger to a connected, verified state. Every await is
+   * followed by a check of `signal`, and the check before connect() has no
+   * await between it and the call: an abort either stops the connect or lands
+   * after connect() has entered, where the transport's cancelConnect reaches it.
+   */
   private static async ensureLedgerDeviceReady(
-    account: LedgerAccountMetadata
+    account: LedgerAccountMetadata,
+    signal?: AbortSignal
   ): Promise<void> {
     const connectedDevice = ledgerTransportService.getConnectedDevice();
     if (connectedDevice && connectedDevice.id === account.deviceId) {
@@ -483,12 +513,14 @@ export class SecureKeyManager {
         account.id,
         connectedDevice
       );
+      throwIfSigningAborted(signal);
 
       // Skip app verification during active signing to avoid race conditions
       // The signing process will handle any app verification errors appropriately
       try {
         await ledgerAlgorandService.verifyApp({ requireAppOpen: true });
       } catch (error) {
+        throwIfSigningAborted(signal);
         // If verification fails due to race condition during signing, continue anyway
         // The signing process will handle and report the actual error
         const message =
@@ -505,6 +537,7 @@ export class SecureKeyManager {
         }
         throw error;
       }
+      throwIfSigningAborted(signal);
       return;
     }
 
@@ -514,6 +547,7 @@ export class SecureKeyManager {
 
     // Always initialize to ensure discovery is configured and persisted devices are loaded
     await ledgerTransportService.initialize();
+    throwIfSigningAborted(signal);
 
     // If we have a persisted record but the device is not currently connected,
     // actively wait for it to be discovered (powered on and in range) before attempting connect.
@@ -530,6 +564,7 @@ export class SecureKeyManager {
           account.deviceId,
           15000
         );
+        throwIfSigningAborted(signal);
         if (discovered) {
           deviceInfo = discovered;
           discoveredNow = true;
@@ -551,10 +586,13 @@ export class SecureKeyManager {
       );
     }
 
-    // Attempt a connect (for newly discovered or connected devices)
+    // Attempt a connect (for newly discovered or connected devices).
+    // No await between this check and the call.
+    throwIfSigningAborted(signal);
     await ledgerTransportService.connect(deviceInfo.id, {
       transportType: deviceInfo.type,
     });
+    throwIfSigningAborted(signal);
 
     const refreshedDevice = ledgerTransportService.getConnectedDevice();
     if (!refreshedDevice || refreshedDevice.id !== account.deviceId) {
@@ -567,11 +605,13 @@ export class SecureKeyManager {
       account.id,
       refreshedDevice
     );
+    throwIfSigningAborted(signal);
 
     // Skip app verification during active signing to avoid race conditions
     try {
       await ledgerAlgorandService.verifyApp({ requireAppOpen: true });
     } catch (error) {
+      throwIfSigningAborted(signal);
       // If verification fails due to race condition during signing, continue anyway
       const message = error instanceof Error ? error.message.toLowerCase() : '';
       if (
@@ -586,6 +626,7 @@ export class SecureKeyManager {
       }
       throw error;
     }
+    throwIfSigningAborted(signal);
   }
 
   /**
