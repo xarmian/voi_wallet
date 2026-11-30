@@ -206,10 +206,12 @@ export class WalletConnectService extends EventEmitter {
    * written, so the wipe's storage sweep runs after them.
    *
    * A Core that lived through a wipe is never started, paired or approved on
-   * again. The app restarts after a finished wipe is acknowledged; the next
-   * launch removes every WalletConnect SDK record before a Core starts. Until
-   * the restart the old Core may still send telemetry over the network: the
-   * event client has no public stop.
+   * again, sends no answer, and none of its events reach the app. The app
+   * restarts after a finished wipe is acknowledged; the next launch removes
+   * every WalletConnect SDK record before a Core starts. Until the restart the
+   * old Core may still use the network on its own: telemetry (the event client
+   * has no public stop), and a relay reconnect the SDK makes after a network
+   * change. What it writes then is SDK records, which that sweep removes.
    *
    * An initialize() under way restores the stored sessions into the SDK and
    * then loads them here, so the purge waits for it (bounded) and purges what
@@ -257,9 +259,9 @@ export class WalletConnectService extends EventEmitter {
    * paired or approved on again, even if the start rejected. After a finished
    * wipe is acknowledged the app restarts, and the next launch removes every
    * WalletConnect SDK record before a Core starts. Until restart the old Core
-   * may still send telemetry over the network; the event client has no public
-   * stop. This purge is not awaited by the wipe, which has already reported
-   * the timeout; a failure here is logged.
+   * may still use the network on its own (see purgeLocalForWipe). This purge
+   * is not awaited by the wipe, which has already reported the timeout; a
+   * failure here is logged.
    */
   private purgeWhenStartSettles(starting: Promise<void>): void {
     const purge = () => {
@@ -854,7 +856,8 @@ export class WalletConnectService extends EventEmitter {
     // or approved on again. After a finished wipe is acknowledged the app
     // restarts; the next launch removes every SDK record before a Core starts,
     // including records written by an SDK pairing already in flight. Until
-    // restart the old Core may still send telemetry: there is no public stop.
+    // restart the old Core may still use the network on its own (see
+    // purgeLocalForWipe).
     const epoch = wipeEpoch();
     try {
       // Startup race: `serviceBootstrap` starts WalletConnect and DeepLink init
