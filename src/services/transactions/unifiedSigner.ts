@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import { errorKind } from '@/utils/logRedaction';
 import nacl from 'tweetnacl';
 import { TransactionService, TransactionParams } from '@/services/transactions';
 import type { WalletTransaction } from '@/services/walletconnect/types';
@@ -381,7 +382,14 @@ export class UnifiedTransactionSigner {
           throw new Error(`Unsupported transaction type: ${request.type}`);
       }
 
-      callbacks?.onComplete?.(result);
+      try {
+        callbacks?.onComplete?.(result);
+      } catch (error) {
+        console.warn(
+          '[UnifiedSigner] onComplete callback failed',
+          errorKind(error)
+        );
+      }
       return result;
     } catch (error) {
       const errorObj =
@@ -1321,7 +1329,15 @@ export class UnifiedTransactionSigner {
 
       const txId = await submitAndConfirm(networkService, signedTxnBlob);
 
-      callbacks?.onNetworkConfirmed?.(txId);
+      // The transaction has been sent; a failing callback must not report it as failed.
+      try {
+        callbacks?.onNetworkConfirmed?.(txId);
+      } catch (error) {
+        console.warn(
+          '[UnifiedSigner] onNetworkConfirmed callback failed',
+          errorKind(error)
+        );
+      }
 
       return {
         success: true,
@@ -1390,7 +1406,14 @@ export class UnifiedTransactionSigner {
 
       const txId = await submitAndConfirm(networkService, signedTxnBlob);
 
-      callbacks?.onNetworkConfirmed?.(txId);
+      try {
+        callbacks?.onNetworkConfirmed?.(txId);
+      } catch (error) {
+        console.warn(
+          '[UnifiedSigner] onNetworkConfirmed callback failed',
+          errorKind(error)
+        );
+      }
 
       return {
         success: true,

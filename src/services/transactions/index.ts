@@ -35,7 +35,7 @@ import {
 import { ledgerTransportService } from '@/services/ledger/transport';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { useWalletStore } from '@/store/walletStore';
-import { redactError } from '@/utils/logRedaction';
+import { errorKind, redactError } from '@/utils/logRedaction';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 export interface TransactionParams {
@@ -776,7 +776,15 @@ export class TransactionService {
         signedTxnBlob,
         params.networkId
       );
-      callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      // The transaction has been sent; a failing callback must not report it as failed.
+      try {
+        callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      } catch (error) {
+        console.warn(
+          '[TransactionService] onNetworkConfirmed callback failed',
+          errorKind(error)
+        );
+      }
 
       // Record successful transaction for replay protection.
       // Pass the exact amount as a string so the tracker's identical-transaction
@@ -1688,7 +1696,14 @@ export class TransactionService {
         params.networkId
       );
       invalidateRekeyStatus();
-      callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      try {
+        callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      } catch (error) {
+        console.warn(
+          '[TransactionService] onNetworkConfirmed callback failed',
+          errorKind(error)
+        );
+      }
 
       // Record successful transaction
       await TransactionTracker.recordTransaction(
@@ -1850,7 +1865,14 @@ export class TransactionService {
         params.networkId
       );
       invalidateRekeyStatus();
-      callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      try {
+        callbacks?.onNetworkConfirmed?.(txId, confirmed);
+      } catch (error) {
+        console.warn(
+          '[TransactionService] onNetworkConfirmed callback failed',
+          errorKind(error)
+        );
+      }
 
       // Record successful transaction
       await TransactionTracker.recordTransaction(

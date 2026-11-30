@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import { errorKind } from '@/utils/logRedaction';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -29,7 +30,15 @@ let appStateSubscription:
 let authenticating = false;
 let authenticatingKey: string | null = null;
 const listeners = new Set<() => void>();
-const emit = () => listeners.forEach((listener) => listener());
+const emit = () => {
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('[reviewGrant] listener failed', errorKind(error));
+    }
+  }
+};
 
 function createCapability(keys: string[], lockedSitting: boolean): void {
   endReasons.clear();

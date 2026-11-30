@@ -4,6 +4,7 @@
  * submit all honour the signal. Once the send is issued, it is not stopped.
  */
 
+import { errorKind } from '@/utils/logRedaction';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
 import { LedgerDeviceNotConnectedError } from '@/types/wallet';
 
@@ -272,3 +273,47 @@ it('abortAfterNetworkSubmitDoesNotStopSend', async () => {
   expect(cb.onNetworkConfirmed).toHaveBeenCalledWith(TX_ID, true);
   expect(recordTransaction).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['sendTransaction', PARAMS],
+  [
+    'sendRekeyTransaction',
+    { fromAddress: ACCOUNT.addr, rekeyToAddress: ACCOUNT.addr },
+  ],
+  ['sendRekeyReverseTransaction', { fromAddress: ACCOUNT.addr }],
+] as const)(
+  '%s preserves a sent transaction when onNetworkConfirmed throws',
+  async (method, params) => {
+    const error = new TypeError('private callback details');
+    const cb = callbacks();
+    cb.onNetworkConfirmed.mockImplementation(() => {
+      throw error;
+    });
+    const clearCache = jest.spyOn(svc, 'clearCachedTransaction');
+
+    await expect(svc[method](params, ACCT, undefined, cb)).resolves.toEqual({
+      txId: TX_ID,
+      confirmed: true,
+    });
+
+    expect(cb.onNetworkConfirmed).toHaveBeenCalledWith(TX_ID, true);
+    expect(recordTransaction).toHaveBeenCalledTimes(1);
+    expect(recordTransaction).toHaveBeenCalledWith(
+      TX_ID,
+      ACCOUNT.addr,
+      ACCOUNT.addr,
+      method === 'sendTransaction' ? '1' : '0',
+      expect.any(Number)
+    );
+    expect(svc.notifyTransactionSuccess).toHaveBeenCalledWith(
+      ACCOUNT.addr,
+      ACCOUNT.addr
+    );
+    expect(clearCache).toHaveBeenCalledTimes(1);
+    expect(svc.notifyTransactionFailure).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith(
+      '[TransactionService] onNetworkConfirmed callback failed',
+      errorKind(error)
+    );
+  }
+);
