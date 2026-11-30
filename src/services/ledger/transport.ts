@@ -145,8 +145,18 @@ export class LedgerTransportService {
   private disposed = false;
   // Guard to avoid races when multiple connect calls happen while scanning
   private isConnecting: boolean = false;
-  // Cancellation flag to allow aborting in-flight connection attempts
-  private cancelRequested: boolean = false;
+  // Cancel epoch: cancelConnect() advances it, and a connect() call is cancelled
+  // once it differs from the value captured when that call began. A cancel thus
+  // reaches every call in flight when it was requested and never a later one.
+  private cancelEpoch = 0;
+  // Claim token: the latest attempt to claim the connection. Only that attempt
+  // clears connectingDeviceId/isConnecting, so a superseded one exiting never
+  // drops a newer attempt's claim.
+  private connectClaim = 0;
+  // connect() calls that have begun and not yet exited, whether still waiting to
+  // claim or claimed (a superseded attempt keeps running after a newer one
+  // releases the claim). cancelConnect() reaches them while this is non-zero.
+  private liveConnectAttempts = 0;
   // Cooldown after a cancel to avoid unstable BLE state
   private lastCancelAt: number | null = null;
   // Global backoff to suppress new connects after cancel/failure
@@ -259,8 +269,6 @@ export class LedgerTransportService {
     deviceId: string,
     options: ConnectOptions = {}
   ): Promise<Transport> {
-    const { timeoutMs, transportType, forceReconnect = false } = options;
-
     console.log('Ledger Connect Request:', { deviceId, options });
 
     if (!deviceId) {
@@ -269,10 +277,26 @@ export class LedgerTransportService {
       );
     }
 
-    // If cancellation requested, do not start connection
-    if (this.cancelRequested) {
-      throw new Error('Connection cancelled');
+    // A cancel reaches this call from here on, including while it waits
+    // before claiming the connection: the epoch is read before the first await
+    // and the call counts as live until it exits, so cancelConnect() never
+    // skips it.
+    const epoch = this.cancelEpoch;
+    const isCancelled = () => this.cancelEpoch !== epoch;
+    this.liveConnectAttempts += 1;
+    try {
+      return await this.runConnect(deviceId, options, isCancelled);
+    } finally {
+      this.liveConnectAttempts -= 1;
     }
+  }
+
+  private async runConnect(
+    deviceId: string,
+    options: ConnectOptions,
+    isCancelled: () => boolean
+  ): Promise<Transport> {
+    const { timeoutMs, transportType, forceReconnect = false } = options;
 
     // If we recently cancelled a connection, wait a short cooldown to let BLE stack settle
     if (this.lastCancelAt) {
@@ -284,6 +308,8 @@ export class LedgerTransportService {
           `Ledger Waiting ${waitMs}ms after recent cancel before connecting`
         );
         await new Promise((r) => setTimeout(r, waitMs));
+        // Leave lastCancelAt for the next connect: this cancel starts a cooldown.
+        if (isCancelled()) throw new Error('Connection cancelled');
       }
       this.lastCancelAt = null;
     }
@@ -306,20 +332,24 @@ export class LedgerTransportService {
       }
       console.log('Ledger Force Reconnect, Disconnecting First');
       await this.disconnect();
+      if (isCancelled()) throw new Error('Connection cancelled');
     } else if (this.currentTransport && this.currentDeviceId) {
       console.log('Ledger Switching Devices, Disconnecting Current');
       await this.disconnect();
+      if (isCancelled()) throw new Error('Connection cancelled');
     }
 
     // If any connection is underway but was cancelled, don't block retries
     if (this.isConnecting) {
       console.log('Ledger Connection In Progress, Waiting...');
       await this.waitWhileConnecting((timeoutMs || 30000) / 3);
+      if (isCancelled()) throw new Error('Connection cancelled');
     }
 
     if (this.connectingDeviceId) {
       console.log('Ledger Another Connection In Progress, Waiting...');
       await this.awaitActiveConnection((timeoutMs || 30000) / 3);
+      if (isCancelled()) throw new Error('Connection cancelled');
       if (
         this.currentTransport &&
         this.currentDeviceId === deviceId &&
@@ -332,20 +362,29 @@ export class LedgerTransportService {
 
     this.connectingDeviceId = deviceId;
     this.isConnecting = true;
-    this.cancelRequested = false;
+    const claim = ++this.connectClaim;
+    const releaseClaim = () => {
+      if (this.connectClaim === claim) {
+        this.connectingDeviceId = null;
+        this.isConnecting = false;
+      }
+    };
     console.log('Ledger Starting Connection Process');
 
     // Continuous retry mechanism for connection until cancel
     let lastError: Error | null = null;
     const usingBle = type === 'ble';
 
-    if (usingBle) {
-      await this.startDiscovery({ ble: true, usb: false });
-    }
-
+    // From the claim above, every exit (success, cancel, permission error or a
+    // failed discovery start) releases this attempt's claim in the finally
+    // below, so a later connect() is never refused or left waiting on it.
     try {
+      if (usingBle) {
+        await this.startDiscovery({ ble: true, usb: false });
+      }
+
       for (let attempt = 1; ; attempt++) {
-        if (this.cancelRequested) {
+        if (isCancelled()) {
           lastError = new Error('Connection cancelled');
           break;
         }
@@ -357,7 +396,7 @@ export class LedgerTransportService {
           if (usingBle) {
             // Give the device longer to appear after being powered on
             const discovered = await this.waitForDevice(deviceId, 12000);
-            if (this.cancelRequested) {
+            if (isCancelled()) {
               lastError = new Error('Connection cancelled');
               break;
             }
@@ -381,7 +420,11 @@ export class LedgerTransportService {
           }
           const transport =
             type === 'ble'
-              ? await this.openBleTransport(deviceId, bleDescriptor)
+              ? await this.openBleTransport(
+                  deviceId,
+                  bleDescriptor,
+                  isCancelled
+                )
               : await this.openUsbTransport(
                   record?.descriptor ||
                     this.createUsbDescriptorFromDeviceInfo(record?.info)
@@ -389,7 +432,7 @@ export class LedgerTransportService {
 
           console.log('Ledger Transport Opened Successfully');
 
-          if (this.cancelRequested) {
+          if (isCancelled()) {
             // If cancelled after transport opened, close it immediately and abort
             try {
               await transport.close();
@@ -401,8 +444,7 @@ export class LedgerTransportService {
           this.attachDisconnectListener(transport, deviceId);
           this.currentTransport = transport;
           this.currentDeviceId = deviceId;
-          this.connectingDeviceId = null;
-          this.isConnecting = false;
+          releaseClaim();
 
           // F-24: begin health monitoring only now that a transport is actually
           // connected. Every path that clears currentTransport (explicit
@@ -443,8 +485,7 @@ export class LedgerTransportService {
             let elapsed = 0;
             const step = 100;
             const tick = () => {
-              if (this.cancelRequested || elapsed >= delay)
-                return resolve(undefined);
+              if (isCancelled() || elapsed >= delay) return resolve(undefined);
               elapsed += step;
               setTimeout(tick, step);
             };
@@ -452,27 +493,27 @@ export class LedgerTransportService {
           });
         }
       }
+      console.log('Ledger Connection Aborted:', lastError?.message);
+      throw lastError || new Error('Connection cancelled');
     } finally {
       if (usingBle) {
         this.stopDiscovery({ ble: true, usb: false });
       }
+      releaseClaim();
     }
-
-    this.connectingDeviceId = null;
-    this.isConnecting = false;
-    console.log('Ledger Connection Aborted:', lastError?.message);
-    throw lastError || new Error('Connection cancelled');
   }
 
   /**
    * Cancel any in-flight connection attempt and stop discovery.
    */
   cancelConnect(): void {
-    if (!this.isConnecting && !this.connectingDeviceId) {
+    // Every claim belongs to a live call, so this covers claimed attempts and
+    // those still waiting to claim.
+    if (this.liveConnectAttempts === 0) {
       return;
     }
     console.log('Ledger Connection Cancel Requested');
-    this.cancelRequested = true;
+    this.cancelEpoch += 1;
     this.lastCancelAt = Date.now();
     this.stopDiscovery({ ble: true, usb: true });
   }
@@ -937,16 +978,17 @@ export class LedgerTransportService {
 
   private async openBleTransport(
     deviceId: string,
-    descriptor?: BleDevice | string
+    descriptor: BleDevice | string | undefined,
+    isCancelled: () => boolean
   ): Promise<Transport> {
     try {
-      if (this.cancelRequested) {
+      if (isCancelled()) {
         throw new Error('Connection cancelled');
       }
       const TransportBLE = await loadTransportBLE();
       // Prefer an up-to-date descriptor when available; fallback to deviceId
       const transport = await TransportBLE.open(descriptor ?? deviceId);
-      if (this.cancelRequested) {
+      if (isCancelled()) {
         try {
           (transport as any).close?.();
         } catch {}

@@ -403,6 +403,10 @@ export class TransactionAuthController {
       return;
     }
 
+    // The flow this check runs for; a cancel or reset during the verification
+    // makes it stale.
+    const generation = this.cancelledFlowGeneration;
+
     const device = this.currentState.ledgerDevice;
     if (!device) {
       this.scheduleLedgerAutoRecovery(reason);
@@ -411,12 +415,14 @@ export class TransactionAuthController {
 
     try {
       await this.verifyLedgerDeviceReady(device, { skipIfSigning: true });
+      if (generation !== this.cancelledFlowGeneration) return;
       this.updateState({
         ledgerStatus: 'ready',
         ledgerError: null,
       });
       await this.maybeStartSigningIfReady();
     } catch (error) {
+      if (generation !== this.cancelledFlowGeneration) return;
       const errorMessage = this.sanitizeLedgerError(error);
       const lower = errorMessage.toLowerCase();
 
@@ -773,6 +779,12 @@ export class TransactionAuthController {
     if (this.hasSubmittedToNetwork) return;
     if (!this.ledgerSigningInfo) return;
 
+    // The flow this run belongs to. cancel() and resetAfterDismiss() both
+    // advance cancelledFlowGeneration, so a mismatch after an await means the
+    // flow was cancelled meanwhile, even if a reset has since cleared
+    // ledgerCancelRequested.
+    const generation = this.cancelledFlowGeneration;
+
     // Always start with searching - don't assume device is ready
     this.updateState({ ledgerStatus: 'searching' });
     this.ledgerCancelRequested = false;
@@ -821,7 +833,10 @@ export class TransactionAuthController {
         }
       }
 
-      if (this.ledgerCancelRequested) {
+      if (
+        this.ledgerCancelRequested ||
+        generation !== this.cancelledFlowGeneration
+      ) {
         return; // aborted
       }
       if (isDeviceReady && connectedDevice) {
@@ -841,7 +856,10 @@ export class TransactionAuthController {
           (d) => d.id === this.ledgerSigningInfo!.deviceId
         );
 
-        if (this.ledgerCancelRequested) {
+        if (
+          this.ledgerCancelRequested ||
+          generation !== this.cancelledFlowGeneration
+        ) {
           return; // aborted
         }
         if (targetDevice) {
@@ -855,7 +873,10 @@ export class TransactionAuthController {
               await ledgerTransportService.connect(targetDevice.id, {
                 transportType: targetDevice.type,
               });
-              if (this.ledgerCancelRequested) {
+              if (
+                this.ledgerCancelRequested ||
+                generation !== this.cancelledFlowGeneration
+              ) {
                 return; // aborted after connect
               }
               // After connecting, verify it's ready using the freshly connected device
@@ -866,12 +887,21 @@ export class TransactionAuthController {
               await this.verifyLedgerDeviceReady(connectedNow, {
                 skipIfSigning: true,
               });
+              if (generation !== this.cancelledFlowGeneration) {
+                return; // aborted during verification
+              }
               this.updateState({ ledgerStatus: 'ready' });
               try {
                 ledgerTransportService.stopDiscovery({ ble: true, usb: true });
               } catch {}
               await this.maybeStartSigningIfReady();
             } catch (connectError) {
+              if (
+                this.ledgerCancelRequested ||
+                generation !== this.cancelledFlowGeneration
+              ) {
+                return; // aborted
+              }
               const errorMessage = this.sanitizeLedgerError(connectError);
               const lower = errorMessage.toLowerCase();
 
@@ -939,15 +969,24 @@ export class TransactionAuthController {
                 });
                 // Kick another connect attempt to keep trying
                 try {
+                  if (generation !== this.cancelledFlowGeneration) {
+                    return; // aborted
+                  }
                   await ledgerTransportService.connect(targetDevice.id, {
                     transportType: targetDevice.type,
                   });
+                  if (generation !== this.cancelledFlowGeneration) {
+                    return; // aborted during the retry connect
+                  }
                   const connectedNow =
                     ledgerTransportService.getConnectedDevice();
                   if (connectedNow) {
                     await this.verifyLedgerDeviceReady(connectedNow, {
                       skipIfSigning: true,
                     });
+                    if (generation !== this.cancelledFlowGeneration) {
+                      return; // aborted during verification
+                    }
                     this.updateState({ ledgerStatus: 'ready' });
                     await this.maybeStartSigningIfReady();
                   }
@@ -974,6 +1013,9 @@ export class TransactionAuthController {
         }
       }
     } catch (error) {
+      if (generation !== this.cancelledFlowGeneration) {
+        return; // aborted
+      }
       const message = this.sanitizeLedgerError(error);
       if (message.toLowerCase().includes('cancel')) {
         // Return to authenticating on cancel
@@ -1160,6 +1202,9 @@ export class TransactionAuthController {
         return;
       }
       this.clearLedgerConnectionTimeout();
+      // The flow this event is handled for; a cancel or reset during the
+      // verification makes it stale.
+      const generation = this.cancelledFlowGeneration;
       // Verify actual readiness before advertising 'ready' to UI
       try {
         const connectedNow = ledgerTransportService.getConnectedDevice();
@@ -1167,6 +1212,7 @@ export class TransactionAuthController {
         await this.verifyLedgerDeviceReady(connectedNow, {
           skipIfSigning: true,
         });
+        if (generation !== this.cancelledFlowGeneration) return;
         this.updateState({
           ledgerDevice: connectedNow,
           ledgerStatus: 'ready',
@@ -1174,6 +1220,7 @@ export class TransactionAuthController {
         });
         await this.maybeStartSigningIfReady();
       } catch (err) {
+        if (generation !== this.cancelledFlowGeneration) return;
         const errorMessage = this.sanitizeLedgerError(err);
         const lower = errorMessage.toLowerCase();
 
@@ -1271,6 +1318,11 @@ export class TransactionAuthController {
       )
         return;
 
+      // The flow that adopts this device. The listener is registered once per
+      // controller and outlives flows, so the flow is captured when the event
+      // is handled; a cancel or reset during the connect makes it stale.
+      const generation = this.cancelledFlowGeneration;
+
       // Adopt discovered device and attempt connect
       this.updateState({
         ledgerDevice: info,
@@ -1281,14 +1333,17 @@ export class TransactionAuthController {
         await ledgerTransportService.connect(info.id, {
           transportType: info.type,
         });
+        if (generation !== this.cancelledFlowGeneration) return;
         const connectedNow = ledgerTransportService.getConnectedDevice();
         if (!connectedNow) throw new Error('Device not connected');
         await this.verifyLedgerDeviceReady(connectedNow, {
           skipIfSigning: true,
         });
+        if (generation !== this.cancelledFlowGeneration) return;
         this.updateState({ ledgerStatus: 'ready' });
         await this.maybeStartSigningIfReady();
       } catch (err) {
+        if (generation !== this.cancelledFlowGeneration) return;
         const errorMessage = this.sanitizeLedgerError(err);
         const msg = errorMessage.toLowerCase();
 
@@ -1359,12 +1414,16 @@ export class TransactionAuthController {
         this.currentState.ledgerStatus === 'app_required' ||
         this.currentState.ledgerStatus === 'error'
       ) {
+        // The flow this event is handled for; a cancel or reset during the
+        // verification makes it stale.
+        const generation = this.cancelledFlowGeneration;
         try {
           const connectedNow = ledgerTransportService.getConnectedDevice();
           if (!connectedNow) return;
           await this.verifyLedgerDeviceReady(connectedNow, {
             skipIfSigning: true,
           });
+          if (generation !== this.cancelledFlowGeneration) return;
           this.updateState({ ledgerStatus: 'ready', ledgerError: null });
           await this.maybeStartSigningIfReady();
         } catch {}
@@ -2510,11 +2569,18 @@ export class TransactionAuthController {
       return;
     }
 
+    // The flow this check runs for. A cancel or reset during the verification
+    // makes it stale, and like the check above this returns quietly: callers
+    // do not sign after it returns.
+    const generation = this.cancelledFlowGeneration;
+
     try {
       await this.verifyLedgerDeviceReady(device, { skipIfSigning: true });
+      if (generation !== this.cancelledFlowGeneration) return;
       this.updateState({ ledgerStatus: 'ready', ledgerError: null });
       await this.maybeStartSigningIfReady();
     } catch (err) {
+      if (generation !== this.cancelledFlowGeneration) return;
       const errorMessage = this.sanitizeLedgerError(err);
       const lower = errorMessage.toLowerCase();
 

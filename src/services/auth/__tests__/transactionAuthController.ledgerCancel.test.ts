@@ -54,6 +54,7 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(),
     connect: jest.fn(),
+    cancelConnect: jest.fn(),
   },
   LedgerDeviceInfo: class {},
 }));
@@ -290,4 +291,323 @@ it('submittedFlowSkipsPrepareForRetry', async () => {
   expect(controller.getState().error?.message).toMatch(/not connected/i);
   expect(internals(controller).hasStartedSigning).toBe(true);
   controller.cleanup();
+});
+
+// The device is known but not connected, so initializeLedgerFlow reaches its
+// connect() call. A user cancel while that connect is pending ends the flow: the
+// connect's 'Connection cancelled' rejection must not reconnect the device or
+// put the cancelled flow back to 'authenticating'. The modal's cancel calls
+// cancel() and then resetAfterDismiss() in the same tick, so the tests do too.
+describe('ledger connect cancelled', () => {
+  const OFFLINE = { ...DEVICE, connected: false };
+
+  beforeEach(() => {
+    transport.getDevices.mockReturnValue([OFFLINE]);
+    transport.getConnectedDevice.mockReturnValue(null);
+    transport.connect.mockReset();
+  });
+
+  /** What the modal does when the user taps Cancel. */
+  const userCancelsAndDismisses = (controller: TransactionAuthController) => {
+    controller.cancel({ byUser: true });
+    controller.resetAfterDismiss();
+  };
+
+  /** A connect() that stays pending until the test settles it. */
+  const pendingConnect = () => {
+    const handle: {
+      resolve: (value?: unknown) => void;
+      reject: (error: Error) => void;
+    } = { resolve: () => {}, reject: () => {} };
+    transport.connect.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          handle.resolve = resolve;
+          handle.reject = reject;
+        })
+    );
+    return handle;
+  };
+
+  it('by the user and dismissed does not retry the connect or reopen the flow', async () => {
+    const connect = pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'connecting',
+    });
+
+    userCancelsAndDismisses(controller);
+    expect(transport.cancelConnect).toHaveBeenCalledTimes(1);
+    connect.reject(new Error('Connection cancelled'));
+    await flush();
+
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+      ledgerError: null,
+    });
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('by the user while the retry connect is pending does not adopt the device it connects', async () => {
+    transport.connect.mockRejectedValueOnce(new Error('Connection cancelled'));
+    const retry = pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(2);
+
+    userCancelsAndDismisses(controller);
+    // The retry lands after the cancel with the device connected.
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    retry.resolve({});
+    await flush();
+
+    expect(ledgerAlgorandService.verifyApp).not.toHaveBeenCalled();
+    expect(controller.getState().ledgerStatus).not.toBe('ready');
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+    });
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('by the user while a discovered device connects does not adopt it', async () => {
+    // The device is not known yet, so the flow waits for discovery.
+    transport.getDevices.mockReturnValue([]);
+    const connect = pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).not.toHaveBeenCalled();
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'searching',
+      ledgerDevice: null,
+    });
+
+    const discovered = transport.on.mock.calls.find(
+      ([event]) => event === 'deviceDiscovered'
+    );
+    expect(discovered).toBeDefined();
+    void (discovered![1] as (info: unknown) => Promise<void>)(OFFLINE);
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+
+    userCancelsAndDismisses(controller);
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    connect.resolve({});
+    await flush();
+
+    expect(ledgerAlgorandService.verifyApp).not.toHaveBeenCalled();
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+    });
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('by the user, then a discovered device connect fails, leaves the flow idle', async () => {
+    transport.getDevices.mockReturnValue([]);
+    const connect = pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+
+    const discovered = transport.on.mock.calls.find(
+      ([event]) => event === 'deviceDiscovered'
+    );
+    void (discovered![1] as (info: unknown) => Promise<void>)(OFFLINE);
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+
+    userCancelsAndDismisses(controller);
+    connect.reject(new Error('Device not connected'));
+    await flush();
+
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+      ledgerError: null,
+    });
+    controller.cleanup();
+  });
+
+  /** A device verification that stays pending until the test settles it. */
+  const pendingVerify = () => {
+    let resolve: () => void = () => {};
+    (ledgerAlgorandService.verifyApp as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise<void>((r) => {
+          resolve = r;
+        })
+    );
+    return () => resolve();
+  };
+
+  /** Run the handler the controller registered for a transport event. */
+  const emit = (event: string, payload: unknown) => {
+    const call = transport.on.mock.calls.find(([name]) => name === event);
+    expect(call).toBeDefined();
+    void (call![1] as (info: unknown) => Promise<void>)(payload);
+  };
+
+  /** No 'ready' and no signing: the cancelled flow stays ended. */
+  const expectEndedIdle = (controller: TransactionAuthController) => {
+    expect(controller.getState().ledgerStatus).not.toBe('ready');
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      ledgerStatus: 'idle',
+    });
+    expect(signer).not.toHaveBeenCalled();
+  };
+
+  /**
+   * A flow whose connect stays pending, then a 'connected' event for a device
+   * that turns out to be locked: the flow holds that device in device_locked.
+   */
+  async function lockedOnConnectedDevice() {
+    pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    (ledgerAlgorandService.verifyApp as jest.Mock).mockRejectedValueOnce(
+      new Error('Device locked')
+    );
+    emit('connected', DEVICE);
+    await flush();
+    expect(controller.getState()).toMatchObject({
+      ledgerDevice: DEVICE,
+      ledgerStatus: 'device_locked',
+    });
+    return controller;
+  }
+
+  it('by the user while the connected device is verified does not mark it ready', async () => {
+    const connect = pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+
+    const verified = pendingVerify();
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    connect.resolve({});
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(1);
+
+    userCancelsAndDismisses(controller);
+    verified();
+    await flush();
+
+    expectEndedIdle(controller);
+    controller.cleanup();
+  });
+
+  it('by the user while a connected event is verified does not hand the device to the next flow', async () => {
+    pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+
+    const verified = pendingVerify();
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    emit('connected', DEVICE);
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(1);
+
+    userCancelsAndDismisses(controller);
+    // The next flow starts while the device is not connected.
+    transport.getConnectedDevice.mockReturnValue(null);
+    pendingConnect();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(2);
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'connecting',
+      ledgerDevice: OFFLINE,
+    });
+
+    // The first flow's verification lands during the next flow.
+    verified();
+    await flush();
+
+    expect(controller.getState()).toMatchObject({
+      state: 'authenticating',
+      ledgerStatus: 'connecting',
+      ledgerDevice: OFFLINE,
+    });
+    expect(signer).not.toHaveBeenCalled();
+    controller.cleanup();
+  });
+
+  it('by the user while an updated device is verified does not mark it ready', async () => {
+    const controller = await lockedOnConnectedDevice();
+    const verified = pendingVerify();
+    emit('deviceUpdated', DEVICE);
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+
+    userCancelsAndDismisses(controller);
+    verified();
+    await flush();
+
+    expectEndedIdle(controller);
+    controller.cleanup();
+  });
+
+  it('by the user while auto recovery verifies the device does not mark it ready', async () => {
+    const controller = await lockedOnConnectedDevice();
+    const verified = pendingVerify();
+    // device_locked schedules a recovery check after a second.
+    jest.advanceTimersByTime(1000);
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+
+    userCancelsAndDismisses(controller);
+    verified();
+    await flush();
+
+    expectEndedIdle(controller);
+    controller.cleanup();
+  });
+
+  it('by the user while a PIN sign-in verifies the device does not mark it ready', async () => {
+    const controller = await lockedOnConnectedDevice();
+    (AccountSecureStorage.verifyPin as jest.Mock).mockResolvedValueOnce(true);
+    const verified = pendingVerify();
+    void controller.authenticateWithPin('1234');
+    await flush();
+    expect(ledgerAlgorandService.verifyApp).toHaveBeenCalledTimes(2);
+
+    userCancelsAndDismisses(controller);
+    verified();
+    await flush();
+
+    expectEndedIdle(controller);
+    controller.cleanup();
+  });
+
+  it('without a user cancel still retries the connect once', async () => {
+    transport.connect
+      .mockRejectedValueOnce(new Error('Connection cancelled'))
+      .mockRejectedValueOnce(new Error('Connection cancelled'));
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+
+    expect(transport.connect).toHaveBeenCalledTimes(2);
+    controller.cleanup();
+  });
 });
