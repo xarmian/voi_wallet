@@ -877,4 +877,96 @@ describe('connect claim is released on every exit', () => {
     expect(late.close).toHaveBeenCalled();
     expect(claim()).toEqual(RELEASED);
   });
+
+  /** The per-call and per-claim counters connect() keeps. */
+  const counters = () => {
+    const s = service as unknown as {
+      liveConnectAttempts: number;
+      connectClaim: number;
+    };
+    return { live: s.liveConnectAttempts, claims: s.connectClaim };
+  };
+
+  it('a cancel during the post-cancel cooldown stops a connect before it claims', async () => {
+    await initUsb();
+    // A first connect is cancelled while its open is pending, which starts the
+    // post-cancel cooldown.
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    service.cancelConnect();
+    resolveOpen(makeFakeTransport());
+    await flushMicrotasks();
+    expect(first.status).toBe('rejected');
+    const claimsBefore = counters().claims;
+
+    // A second connect starts inside the cooldown and is cancelled while it
+    // waits there.
+    mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(second.status).toBe('pending');
+    service.cancelConnect();
+    await jest.advanceTimersByTimeAsync(2000);
+
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(counters()).toEqual({ live: 0, claims: claimsBefore });
+    expect(claim()).toEqual(RELEASED);
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBeNull();
+  });
+
+  it('a cancel while a connect waits on another attempt stops it before it claims', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    const claimsBefore = counters().claims;
+
+    // The second connect waits for the first attempt's claim to clear.
+    mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    expect(second.status).toBe('pending');
+
+    // The cancel reaches both; the first then exits and releases its claim.
+    service.cancelConnect();
+    resolveOpen(makeFakeTransport());
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(first.status).toBe('rejected');
+    expect((first.error as Error).message).toBe('Connection cancelled');
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(counters()).toEqual({ live: 0, claims: claimsBefore });
+    expect(claim()).toEqual(RELEASED);
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBeNull();
+  });
 });

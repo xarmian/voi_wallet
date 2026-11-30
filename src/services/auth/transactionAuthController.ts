@@ -403,6 +403,10 @@ export class TransactionAuthController {
       return;
     }
 
+    // The flow this check runs for; a cancel or reset during the verification
+    // makes it stale.
+    const generation = this.cancelledFlowGeneration;
+
     const device = this.currentState.ledgerDevice;
     if (!device) {
       this.scheduleLedgerAutoRecovery(reason);
@@ -411,12 +415,14 @@ export class TransactionAuthController {
 
     try {
       await this.verifyLedgerDeviceReady(device, { skipIfSigning: true });
+      if (generation !== this.cancelledFlowGeneration) return;
       this.updateState({
         ledgerStatus: 'ready',
         ledgerError: null,
       });
       await this.maybeStartSigningIfReady();
     } catch (error) {
+      if (generation !== this.cancelledFlowGeneration) return;
       const errorMessage = this.sanitizeLedgerError(error);
       const lower = errorMessage.toLowerCase();
 
@@ -1007,6 +1013,9 @@ export class TransactionAuthController {
         }
       }
     } catch (error) {
+      if (generation !== this.cancelledFlowGeneration) {
+        return; // aborted
+      }
       const message = this.sanitizeLedgerError(error);
       if (message.toLowerCase().includes('cancel')) {
         // Return to authenticating on cancel
@@ -1193,6 +1202,9 @@ export class TransactionAuthController {
         return;
       }
       this.clearLedgerConnectionTimeout();
+      // The flow this event is handled for; a cancel or reset during the
+      // verification makes it stale.
+      const generation = this.cancelledFlowGeneration;
       // Verify actual readiness before advertising 'ready' to UI
       try {
         const connectedNow = ledgerTransportService.getConnectedDevice();
@@ -1200,6 +1212,7 @@ export class TransactionAuthController {
         await this.verifyLedgerDeviceReady(connectedNow, {
           skipIfSigning: true,
         });
+        if (generation !== this.cancelledFlowGeneration) return;
         this.updateState({
           ledgerDevice: connectedNow,
           ledgerStatus: 'ready',
@@ -1207,6 +1220,7 @@ export class TransactionAuthController {
         });
         await this.maybeStartSigningIfReady();
       } catch (err) {
+        if (generation !== this.cancelledFlowGeneration) return;
         const errorMessage = this.sanitizeLedgerError(err);
         const lower = errorMessage.toLowerCase();
 
@@ -1400,12 +1414,16 @@ export class TransactionAuthController {
         this.currentState.ledgerStatus === 'app_required' ||
         this.currentState.ledgerStatus === 'error'
       ) {
+        // The flow this event is handled for; a cancel or reset during the
+        // verification makes it stale.
+        const generation = this.cancelledFlowGeneration;
         try {
           const connectedNow = ledgerTransportService.getConnectedDevice();
           if (!connectedNow) return;
           await this.verifyLedgerDeviceReady(connectedNow, {
             skipIfSigning: true,
           });
+          if (generation !== this.cancelledFlowGeneration) return;
           this.updateState({ ledgerStatus: 'ready', ledgerError: null });
           await this.maybeStartSigningIfReady();
         } catch {}
@@ -2551,11 +2569,18 @@ export class TransactionAuthController {
       return;
     }
 
+    // The flow this check runs for. A cancel or reset during the verification
+    // makes it stale, and like the check above this returns quietly: callers
+    // do not sign after it returns.
+    const generation = this.cancelledFlowGeneration;
+
     try {
       await this.verifyLedgerDeviceReady(device, { skipIfSigning: true });
+      if (generation !== this.cancelledFlowGeneration) return;
       this.updateState({ ledgerStatus: 'ready', ledgerError: null });
       await this.maybeStartSigningIfReady();
     } catch (err) {
+      if (generation !== this.cancelledFlowGeneration) return;
       const errorMessage = this.sanitizeLedgerError(err);
       const lower = errorMessage.toLowerCase();
 
