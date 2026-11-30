@@ -5,11 +5,21 @@ import React, {
   forwardRef,
   useMemo,
   useCallback,
+  useEffect,
+  useLayoutEffect,
 } from 'react';
 import { Alert, View, Text, StyleSheet, Platform, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+
+const mountedWebViews = new Set<() => Promise<void>>();
+
+registerWipeReset('webviews', () => {
+  if (mountedWebViews.size === 0) return;
+  return Promise.all([...mountedWebViews].map((retire) => retire()));
+});
 
 // Conditionally import WebView - it doesn't work on web
 let WebView: any = null;
@@ -89,6 +99,42 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
     },
     ref
   ) => {
+    const [capturedEpoch] = useState(() => wipeEpoch());
+    const [retiredByReset, setRetiredByReset] = useState(false);
+    const retired = retiredByReset || wipedSince(capturedEpoch);
+    const retirementCommitted = useRef(false);
+    const retirementWaiters = useRef<(() => void)[]>([]);
+
+    // Registered in the commit that mounts the WebView, so no wipe can run
+    // between that commit and the registration. A wipe that started after the
+    // first render, before this commit, retires the instance at once.
+    useLayoutEffect(() => {
+      if (wipedSince(capturedEpoch)) setRetiredByReset(true);
+      const waiters = retirementWaiters.current;
+      const retire = () =>
+        new Promise<void>((resolve) => {
+          if (retirementCommitted.current) {
+            resolve();
+          } else {
+            waiters.push(resolve);
+            setRetiredByReset(true);
+          }
+        });
+      mountedWebViews.add(retire);
+      return () => {
+        mountedWebViews.delete(retire);
+        waiters.splice(0).forEach((resolve) => resolve());
+      };
+    }, [capturedEpoch]);
+
+    // A reset finishes only after the render without web content commits.
+    useEffect(() => {
+      retirementCommitted.current = retired;
+      if (retired) {
+        retirementWaiters.current.splice(0).forEach((resolve) => resolve());
+      }
+    }, [retired]);
+
     const [isLoading, setIsLoading] = useState(true);
     const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
     const [initialUrl, setInitialUrl] = useState<string | null>(null);
@@ -335,6 +381,8 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
         </Text>
       </View>
     );
+
+    if (retired) return <View style={[styles.webview, style]} />;
 
     // Web: Use iframe
     if (Platform.OS === 'web') {

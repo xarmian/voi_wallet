@@ -264,7 +264,31 @@ jest.mock('../../../../modules/voi-wipe-caches', () => {
   };
 });
 
+jest.mock('react-native-webview', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  return {
+    WebView: () => {
+      React.useEffect(() => {
+        mockEvents.push('webview-mount');
+        return () => mockEvents.push('webview-unmount');
+      }, []);
+      return React.createElement(View, { testID: 'webview' });
+    },
+  };
+});
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
+import React from 'react';
+import { act, render } from '@testing-library/react-native';
 import { Platform } from 'react-native';
+import ThemedWebView from '@/components/common/ThemedWebView';
 import { wipeAllLocalData } from '../index';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { registerWipeReset } from '../gate';
@@ -786,6 +810,27 @@ describe('backup files in the app cache', () => {
 });
 
 describe('library caches (TASK-597)', () => {
+  test('web data is cleared only after the mounted WebView unmounts', async () => {
+    const view = await render(
+      React.createElement(ThemedWebView, {
+        source: { uri: 'https://dapp.test' },
+      })
+    );
+    expect(view.getByTestId('webview')).toBeTruthy();
+    let wiping: Promise<void> | undefined;
+    await act(async () => {
+      wiping = wipeAllLocalData();
+    });
+    await wiping;
+    expect(
+      mockEvents.filter(
+        (event) =>
+          event.startsWith('webview-') || event === 'cache-call:web-data'
+      )
+    ).toEqual(['webview-mount', 'webview-unmount', 'cache-call:web-data']);
+    expect(view.queryByTestId('webview')).toBeNull();
+  });
+
   const BACKUPS = `${MOCK_CACHE}/backups`;
   const PICKER = `${MOCK_CACHE}/DocumentPicker`;
   const CACHE_CALLS = [
