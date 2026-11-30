@@ -7,6 +7,7 @@ const mockStore = () => ({
 });
 const mockPair = jest.fn(async (_args: { uri: string }) => {});
 const mockApprove = jest.fn();
+const mockOn = jest.fn();
 const mockClose = jest.fn(async () => {});
 const mockHeartbeatStop = jest.fn();
 const mockCore = {
@@ -47,7 +48,7 @@ jest.mock('../client', () => ({
             authKeys: mockStore(),
           },
           engine: {},
-          on: jest.fn(),
+          on: mockOn,
           pair: mockPair,
           approve: mockApprove,
         },
@@ -349,6 +350,39 @@ test.each(['resolve', 'reject', 'hang', 'throw', 'non-function'] as const)(
     expect(jest.getTimerCount()).toBe(0);
   }
 );
+test('events from a Core that lived through a wipe never reach the app', async () => {
+  const { service } = load();
+  await service.initialize();
+  const handlers = new Map<string, (event: unknown) => void>(
+    mockOn.mock.calls.map(([name, handler]) => [name, handler])
+  );
+  expect([...handlers.keys()].sort()).toEqual([
+    'session_delete',
+    'session_expire',
+    'session_proposal',
+    'session_request',
+    'session_update',
+  ]);
+  const proposal = {
+    id: 1,
+    params: {
+      pairingTopic: 'p',
+      proposer: { publicKey: 'k', metadata: {} },
+      requiredNamespaces: {},
+    },
+  };
+  const seen = jest.fn();
+  service.on('session_proposal', seen);
+  handlers.get('session_proposal')!(proposal);
+  expect(seen).toHaveBeenCalledTimes(1);
+
+  await service.purgeLocalForWipe();
+  const emit = jest.spyOn(service, 'emit');
+  for (const handler of handlers.values()) handler(proposal);
+  expect(seen).toHaveBeenCalledTimes(1);
+  expect(emit).not.toHaveBeenCalled();
+  expect(mockClose).toHaveBeenCalledTimes(1);
+});
 test('launch sweeps SDK keys and marker before constructing Core', async () => {
   mockStorage.set(MARKER, '1');
   mockStorage.set('wc@2:core:keychain', 'secret');

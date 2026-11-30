@@ -801,11 +801,40 @@ export class WalletConnectService extends EventEmitter {
     const provider = this.client.getProvider();
     const signClient = provider.client;
 
-    signClient.on('session_proposal', this.onSessionProposal.bind(this));
-    signClient.on('session_request', this.onSessionRequest.bind(this));
-    signClient.on('session_update', this.onSessionUpdate.bind(this));
-    signClient.on('session_delete', this.onSessionDelete.bind(this));
-    signClient.on('session_expire', this.onSessionExpire.bind(this));
+    signClient.on(
+      'session_proposal',
+      this.unlessRestartRequired(this.onSessionProposal.bind(this))
+    );
+    signClient.on(
+      'session_request',
+      this.unlessRestartRequired(this.onSessionRequest.bind(this))
+    );
+    signClient.on(
+      'session_update',
+      this.unlessRestartRequired(this.onSessionUpdate.bind(this))
+    );
+    signClient.on(
+      'session_delete',
+      this.unlessRestartRequired(this.onSessionDelete.bind(this))
+    );
+    signClient.on(
+      'session_expire',
+      this.unlessRestartRequired(this.onSessionExpire.bind(this))
+    );
+  }
+
+  /**
+   * An event from a Core that lived through a wipe belongs to the wiped
+   * wallet: it is dropped before the app sees it, so nothing records, answers
+   * or shows it (an answer would also reconnect the relay the wipe closed).
+   */
+  private unlessRestartRequired<A extends unknown[]>(
+    handler: (...args: A) => void
+  ): (...args: A) => void {
+    return (...args: A) => {
+      if (restartRequired) return;
+      handler(...args);
+    };
   }
 
   async pair(uri: string): Promise<void> {
