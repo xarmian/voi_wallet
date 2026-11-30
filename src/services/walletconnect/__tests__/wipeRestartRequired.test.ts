@@ -1,4 +1,6 @@
 /** Fresh service modules model process restarts; storage survives them. */
+import { VOI_CHAIN_DATA } from '../config';
+
 const mockStorage = new Map<string, string>();
 const mockStore = () => ({
   keys: [],
@@ -8,6 +10,9 @@ const mockStore = () => ({
 const mockPair = jest.fn(async (_args: { uri: string }) => {});
 const mockApprove = jest.fn();
 const mockOn = jest.fn();
+const mockRespond = jest.fn(async () => {});
+const mockReject = jest.fn(async () => {});
+const mockEligibility = jest.fn();
 const mockClose = jest.fn(async () => {});
 const mockHeartbeatStop = jest.fn();
 const mockCore = {
@@ -51,6 +56,8 @@ jest.mock('../client', () => ({
           on: mockOn,
           pair: mockPair,
           approve: mockApprove,
+          respond: mockRespond,
+          reject: mockReject,
         },
       }),
     }),
@@ -81,6 +88,11 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('@walletconnect/utils', () => ({
   getSdkError: () => ({ code: 6000, message: 'disconnected' }),
+  buildApprovedNamespaces: () => ({ algorand: { chains: [], accounts: [] } }),
+}));
+jest.mock('../utils', () => ({
+  ...jest.requireActual('../utils'),
+  resolveProposalEligibility: (...args: unknown[]) => mockEligibility(...args),
 }));
 jest.mock('@/store/experimentalStore', () => ({
   useExperimentalStore: {
@@ -382,6 +394,97 @@ test('events from a Core that lived through a wipe never reach the app', async (
   expect(seen).toHaveBeenCalledTimes(1);
   expect(emit).not.toHaveBeenCalled();
   expect(mockClose).toHaveBeenCalledTimes(1);
+});
+const ACCOUNT = { id: 'a1', address: 'ADDR' } as never;
+const approvable = () =>
+  ({
+    id: 7,
+    pairingTopic: 'p',
+    proposer: { publicKey: 'k', metadata: { name: 'd' } },
+    requiredNamespaces: {
+      algorand: {
+        chains: [VOI_CHAIN_DATA.chainId],
+        methods: [],
+        events: [],
+      },
+    },
+  }) as never;
+const eligible = () => [
+  {
+    account: ACCOUNT,
+    eligibleChains: [VOI_CHAIN_DATA.chainId],
+    errorChains: [],
+  },
+];
+test('a wipe during the eligibility read stops the approval before the SDK call', async () => {
+  const { service, RestartError } = load();
+  await service.initialize();
+  let finish!: () => void;
+  mockEligibility.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(eligible());
+      })
+  );
+  const approving = service.approveSession(approvable(), [ACCOUNT]);
+  await flush();
+  expect(mockEligibility).toHaveBeenCalledTimes(1);
+  await service.purgeLocalForWipe();
+  finish();
+  await expect(approving).rejects.toBeInstanceOf(RestartError);
+  expect(mockApprove).not.toHaveBeenCalled();
+});
+test('an approval settling after the wipe is not cached or reported, and closes the relay again', async () => {
+  const { service, RestartError } = load();
+  await service.initialize();
+  mockEligibility.mockResolvedValueOnce(eligible());
+  const order: string[] = [];
+  mockClose.mockImplementation(async () => {
+    order.push('close');
+  });
+  let finish!: () => void;
+  mockApprove.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => {
+          order.push('reopen');
+          resolve({ topic: 't' });
+        };
+      })
+  );
+  const approved = jest.fn();
+  service.on('session_approved', approved);
+  const approving = service.approveSession(approvable(), [ACCOUNT]);
+  await flush();
+  expect(mockApprove).toHaveBeenCalledTimes(1);
+  await service.purgeLocalForWipe();
+  finish();
+  await expect(approving).rejects.toBeInstanceOf(RestartError);
+  expect(order).toEqual(['close', 'reopen', 'close']);
+  expect(approved).not.toHaveBeenCalled();
+  expect(service.getActiveSessions()).toEqual([]);
+});
+test('after a purge no answer leaves the old Core', async () => {
+  const { service, RestartError } = load();
+  await service.initialize();
+  await service.purgeLocalForWipe();
+  await expect(service.respondToRequest('t', 1, 'sig')).rejects.toBeInstanceOf(
+    RestartError
+  );
+  await expect(
+    service.rejectRequest('t', 1, { code: 5000, message: 'no' })
+  ).rejects.toBeInstanceOf(RestartError);
+  await expect(service.rejectSession(approvable())).rejects.toBeInstanceOf(
+    RestartError
+  );
+  await expect(
+    service.rejectProposal(7, { code: 5000, message: 'no' })
+  ).rejects.toBeInstanceOf(RestartError);
+  await expect(service.disconnectSession('t')).rejects.toBeInstanceOf(
+    RestartError
+  );
+  expect(mockRespond).not.toHaveBeenCalled();
+  expect(mockReject).not.toHaveBeenCalled();
 });
 test('launch sweeps SDK keys and marker before constructing Core', async () => {
   mockStorage.set(MARKER, '1');

@@ -277,6 +277,15 @@ export class WalletConnectService extends EventEmitter {
     });
   }
 
+  /**
+   * Refuse any answer from a Core that lived through a wipe, and any answer
+   * prepared before a wipe that ran since `epoch`.
+   */
+  private refuseAfterWipe(epoch: number): void {
+    if (restartRequired || wipedSince(epoch))
+      throw new WalletConnectRestartRequiredError();
+  }
+
   private noteCoreThroughWipe(): Promise<void> {
     if (!isCoreAlreadyConstructed()) return Promise.resolve();
     restartRequired = true;
@@ -889,7 +898,10 @@ export class WalletConnectService extends EventEmitter {
     proposal: SessionProposal,
     selectedAccounts?: AccountMetadata[]
   ): Promise<void> {
-    if (restartRequired) throw new WalletConnectRestartRequiredError();
+    // Checked again before each answer the SDK sends: a wipe can start while
+    // the accounts and their signing authority are read.
+    const epoch = wipeEpoch();
+    this.refuseAfterWipe(epoch);
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;
@@ -918,6 +930,7 @@ export class WalletConnectService extends EventEmitter {
         if (!areAllRequiredChainsSupported(proposal)) {
           // Send the dApp a protocol-level rejection, then surface the failure
           // to the caller (SessionProposalScreen shows the thrown message).
+          this.refuseAfterWipe(epoch);
           try {
             await signClient.reject({
               id: proposal.id,
@@ -1014,10 +1027,21 @@ export class WalletConnectService extends EventEmitter {
         methods: approvedNamespaces.algorand?.methods?.length ?? 0,
       });
 
-      const session = await signClient.approve({
-        id: proposal.id,
-        namespaces: approvedNamespaces,
-      });
+      this.refuseAfterWipe(epoch);
+      let session: { topic: string };
+      try {
+        session = await signClient.approve({
+          id: proposal.id,
+          namespaces: approvedNamespaces,
+        });
+      } finally {
+        // A wipe that ran during the SDK call: the approval reopened the relay
+        // the wipe closed, so close it again.
+        if (restartRequired) this.closeRelayForWipe();
+      }
+      // A session approved on the wiped wallet's Core is never cached or
+      // reported as connected.
+      this.refuseAfterWipe(epoch);
 
       // Get the complete session data from the client after approval
       // The approve() response might not have all the data populated
@@ -1034,6 +1058,7 @@ export class WalletConnectService extends EventEmitter {
       this.emit('session_approved', sessionWithMetadata);
       this.emit('sessions_changed');
     } catch (error) {
+      if (error instanceof WalletConnectRestartRequiredError) throw error;
       console.error('Failed to approve session:', redactError(error));
       throw new Error(
         `Session approval failed: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -1042,6 +1067,7 @@ export class WalletConnectService extends EventEmitter {
   }
 
   async rejectSession(proposal: SessionProposal): Promise<void> {
+    this.refuseAfterWipe(wipeEpoch());
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;
@@ -1063,6 +1089,7 @@ export class WalletConnectService extends EventEmitter {
     proposalId: number,
     reason: { code: number; message: string }
   ): Promise<void> {
+    this.refuseAfterWipe(wipeEpoch());
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;
@@ -1090,6 +1117,7 @@ export class WalletConnectService extends EventEmitter {
       }
 
       // Otherwise, disconnect v2 session
+      this.refuseAfterWipe(wipeEpoch());
       const provider = this.client.getProvider();
       // UniversalProvider.disconnect() takes no arguments in this SDK version;
       // the topic/reason were already ignored at runtime. Disconnecting closes
@@ -1101,6 +1129,7 @@ export class WalletConnectService extends EventEmitter {
       this.emit('session_disconnected', topic);
       this.emit('sessions_changed');
     } catch (error) {
+      if (error instanceof WalletConnectRestartRequiredError) throw error;
       console.error('Failed to disconnect session:', redactError(error));
       throw new Error(
         `Session disconnect failed: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -1301,6 +1330,8 @@ export class WalletConnectService extends EventEmitter {
     id: number,
     result: any
   ): Promise<void> {
+    // A result signed before a wipe is never sent from the wiped wallet's Core.
+    this.refuseAfterWipe(wipeEpoch());
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;
@@ -1322,6 +1353,7 @@ export class WalletConnectService extends EventEmitter {
   }
 
   async rejectRequest(topic: string, id: number, error: any): Promise<void> {
+    this.refuseAfterWipe(wipeEpoch());
     try {
       const provider = this.client.getProvider();
       const signClient = provider.client;
