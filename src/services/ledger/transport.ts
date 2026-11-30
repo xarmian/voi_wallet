@@ -153,6 +153,10 @@ export class LedgerTransportService {
   // clears connectingDeviceId/isConnecting, so a superseded one exiting never
   // drops a newer attempt's claim.
   private connectClaim = 0;
+  // Attempts that have claimed and not yet exited. A superseded attempt keeps
+  // running after a newer one releases the claim, so cancelConnect() must still
+  // reach it while this is non-zero.
+  private liveConnectAttempts = 0;
   // Cooldown after a cancel to avoid unstable BLE state
   private lastCancelAt: number | null = null;
   // Global backoff to suppress new connects after cancel/failure
@@ -334,6 +338,7 @@ export class LedgerTransportService {
     this.connectingDeviceId = deviceId;
     this.isConnecting = true;
     const claim = ++this.connectClaim;
+    this.liveConnectAttempts += 1;
     const epoch = this.cancelEpoch;
     const isCancelled = () => this.cancelEpoch !== epoch;
     const releaseClaim = () => {
@@ -473,6 +478,7 @@ export class LedgerTransportService {
         this.stopDiscovery({ ble: true, usb: false });
       }
       releaseClaim();
+      this.liveConnectAttempts -= 1;
     }
   }
 
@@ -480,7 +486,11 @@ export class LedgerTransportService {
    * Cancel any in-flight connection attempt and stop discovery.
    */
   cancelConnect(): void {
-    if (!this.isConnecting && !this.connectingDeviceId) {
+    if (
+      !this.isConnecting &&
+      !this.connectingDeviceId &&
+      this.liveConnectAttempts === 0
+    ) {
       return;
     }
     console.log('Ledger Connection Cancel Requested');

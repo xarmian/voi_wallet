@@ -853,4 +853,28 @@ describe('connect claim is released on every exit', () => {
     expect(late.close).toHaveBeenCalled();
     expect(claim()).toEqual(RELEASED);
   });
+
+  it('a cancel still reaches an older attempt after the newer one exits', async () => {
+    const { first, second, opens } = await twoOverlappingClaims();
+
+    // The newer attempt fails without retrying and exits first.
+    opens[1].reject(new Error('Bluetooth permission denied'));
+    await flushMicrotasks();
+    expect(second.status).toBe('rejected');
+    expect(first.status).toBe('pending');
+
+    // A cancel issued now still reaches the older attempt.
+    service.cancelConnect();
+    const late = makeFakeTransport();
+    opens[0].resolve(late);
+    await flushMicrotasks();
+
+    expect(first.status).toBe('rejected');
+    expect((first.error as Error).message).toBe('Connection cancelled');
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBeNull();
+    expect(late.close).toHaveBeenCalled();
+    expect(claim()).toEqual(RELEASED);
+  });
 });
