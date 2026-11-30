@@ -1,3 +1,7 @@
+jest.mock('../wipeResidue', () => ({
+  sweepWipeResidue: jest.fn(async () => 'none'),
+  markWipeResidue: jest.fn(async () => {}),
+}));
 /**
  * TASK-469: a wipe removes WalletConnect state from this device through the
  * SDK's own stores, without waiting on the network, and the request bookkeeping
@@ -49,7 +53,7 @@ const mockMessages = new Map([['s1', {}]]);
 const mockSubscriptions = new Map([['sub1', { topic: 's1' }]]);
 const mockTopicMapClear = jest.fn();
 const mockPendingSubscriptions = new Map([['s1', { topic: 's1' }]]);
-const mockTransportClose = jest.fn(() => new Promise<void>(() => {}));
+const mockTransportClose = jest.fn(async (): Promise<void> => {});
 // The sign-client engine's private request pipeline (2.26.0 engine.ts):
 // `sessionRequestQueue` emits the next `session_request` only while idle, and
 // `emittedSessionRequests` (a LimitedSet over a private `set`) skips ids
@@ -188,23 +192,31 @@ const settle = async () => {
 };
 
 test('sessions, proposals, requests, pairings, keys, expiries, history and messages are emptied; the relay close is not awaited', async () => {
-  WalletConnectService.getInstance();
-  const run = await settle();
-  expect(run.pending.map((p) => p.name)).toContain('walletconnect');
-  expect(run.failed).toEqual([]);
-  expect(mockSession.keys).toEqual([]);
-  expect(mockProposal.keys).toEqual([]);
-  expect(mockPendingRequest.keys).toEqual([]);
-  expect(mockPairings.keys).toEqual([]);
-  expect(mockKeychain.size).toBe(0);
-  expect(mockExpirer.size).toBe(0);
-  expect(mockHistory.size).toBe(0);
-  expect(mockMessages.size).toBe(0);
-  expect(mockSubscriptions.size).toBe(0);
-  expect(mockTopicMapClear).toHaveBeenCalled();
-  expect(mockTransportClose).toHaveBeenCalledTimes(1);
-  expect(mockV1Reset).toHaveBeenCalled();
-  expect(WalletConnectService.getInstance().getActiveSessions()).toEqual([]);
+  jest.useFakeTimers();
+  mockTransportClose.mockImplementationOnce(() => new Promise<void>(() => {}));
+  try {
+    WalletConnectService.getInstance();
+    const run = await settle();
+    expect(run.pending.map((p) => p.name)).toContain('walletconnect');
+    expect(run.failed).toEqual([]);
+    expect(mockSession.keys).toEqual([]);
+    expect(mockProposal.keys).toEqual([]);
+    expect(mockPendingRequest.keys).toEqual([]);
+    expect(mockPairings.keys).toEqual([]);
+    expect(mockKeychain.size).toBe(0);
+    expect(mockExpirer.size).toBe(0);
+    expect(mockHistory.size).toBe(0);
+    expect(mockMessages.size).toBe(0);
+    expect(mockSubscriptions.size).toBe(0);
+    expect(mockTopicMapClear).toHaveBeenCalled();
+    expect(mockTransportClose).toHaveBeenCalledTimes(1);
+    expect(mockV1Reset).toHaveBeenCalled();
+    expect(WalletConnectService.getInstance().getActiveSessions()).toEqual([]);
+    await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test('the expirer drops its topic and id targets through the key its del takes', async () => {

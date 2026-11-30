@@ -1,13 +1,13 @@
 import { Alert, Platform } from 'react-native';
 import { WipeCachesIncompleteError } from '@/types/wallet';
 import { WEB_DATA_CACHE_NAME } from './constants';
+import { restartAfterWipe } from './restart';
 
 /**
- * TASK-469: the messages about a wipe, in one place so the lock screen, the
- * recovery screen and the boot-time finish say the same thing.
- *
- * The "deleted" notice must be shown ONLY after wipeAllLocalData() has resolved
- * (its completeness check passed). Never on an error or timeout path.
+ * Shared wipe notices for the lock screen, recovery screen and boot-time finish.
+ * The complete notice is shown only after wipeAllLocalData() resolves. A
+ * finished wipe (complete or caches only) restarts the app when acknowledged;
+ * an incomplete wallet-data wipe keeps the app open for a retry.
  */
 export const WIPE_COMPLETE_NOTICE = {
   title: 'Everything is deleted',
@@ -58,19 +58,33 @@ export function wipeIncompleteNotice(error?: unknown): {
     : WIPE_CACHES_INCOMPLETE_NOTICE;
 }
 
-function show(notice: { title: string; body: string }): void {
+function show(
+  notice: { title: string; body: string },
+  onAcknowledge?: () => void
+): void {
   if (Platform.OS === 'web') {
     window.alert(`${notice.title}\n\n${notice.body}`);
+    onAcknowledge?.();
+  } else if (onAcknowledge) {
+    Alert.alert(
+      notice.title,
+      notice.body,
+      [{ text: 'OK', onPress: onAcknowledge }],
+      { cancelable: false }
+    );
   } else {
     Alert.alert(notice.title, notice.body, [{ text: 'OK' }]);
   }
 }
 
 export function showWipeCompleteNotice(): void {
-  show(WIPE_COMPLETE_NOTICE);
+  show(WIPE_COMPLETE_NOTICE, () => void restartAfterWipe());
 }
 
 /** Show the incomplete message chosen for `error` (generic when absent). */
 export function showWipeIncompleteNotice(error?: unknown): void {
-  show(wipeIncompleteNotice(error));
+  show(
+    wipeIncompleteNotice(error),
+    isCacheOnlyWipeFailure(error) ? () => void restartAfterWipe() : undefined
+  );
 }

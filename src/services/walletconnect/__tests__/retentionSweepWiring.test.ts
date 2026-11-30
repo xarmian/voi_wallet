@@ -1,3 +1,8 @@
+const mockResidueSweep = jest.fn(async () => 'none');
+jest.mock('../wipeResidue', () => ({
+  sweepWipeResidue: () => mockResidueSweep(),
+  markWipeResidue: jest.fn(async () => {}),
+}));
 // Wiring tests for the pre-init WalletConnect retention sweep (PLAN-324,
 // TASK-327). The sweep must run exactly once per process, BEFORE the SDK's Core
 // is constructed, coalesced across concurrent initializers, native-only, and
@@ -151,8 +156,7 @@ describe('pre-init retention sweep wiring (TASK-327)', () => {
     });
 
     const init = loadService().getInstance().initialize();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
 
     // The sweep is in flight; Core must not have been touched.
     expect(mockClientInitialize).not.toHaveBeenCalled();
@@ -185,8 +189,7 @@ describe('pre-init retention sweep wiring (TASK-327)', () => {
     const first = service.initialize();
     const second = service.initialize();
     const third = service.initialize();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
 
     // Every caller is parked on the same sweep — none has reached Core.
     expect(mockSweep).toHaveBeenCalledTimes(1);
@@ -238,8 +241,7 @@ describe('pre-init retention sweep wiring (TASK-327)', () => {
     const service = loadService().getInstance();
     const init = service.initialize();
     const pairing = service.pair('wc:topic@2?relay-protocol=irn&symKey=ab');
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
 
     expect(mockSignClient.pair).not.toHaveBeenCalled();
 
@@ -342,8 +344,7 @@ describe('pre-init retention sweep wiring (TASK-327)', () => {
     });
 
     const first = service.initialize();
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 20; i++) await Promise.resolve();
     await Promise.resolve();
 
     expect(mockSweep).toHaveBeenCalledTimes(1);
@@ -441,4 +442,17 @@ describe('pre-init retention sweep wiring (TASK-327)', () => {
       'session_expire',
     ]);
   });
+});
+
+test('residue sweep runs before message retention, and neither runs with a global Core', async () => {
+  await loadService().getInstance().initialize();
+  expect(mockResidueSweep).toHaveBeenCalledTimes(1);
+  expect(mockResidueSweep.mock.invocationCallOrder[0]).toBeLessThan(
+    mockSweep.mock.invocationCallOrder[0]
+  );
+  jest.clearAllMocks();
+  (globalThis as unknown as Record<string, unknown>)._walletConnectCore_ = {};
+  await loadService().getInstance().initialize();
+  expect(mockResidueSweep).not.toHaveBeenCalled();
+  expect(mockSweep).not.toHaveBeenCalled();
 });

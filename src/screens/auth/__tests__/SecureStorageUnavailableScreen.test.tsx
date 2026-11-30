@@ -1,3 +1,7 @@
+jest.mock('@/services/wipe/restart', () => ({
+  restartAfterWipe: jest.fn(async () => {}),
+}));
+import { restartAfterWipe } from '@/services/wipe/restart';
 // Regression tests for TASK-213 (Codex round-4 P2): the fail-closed recovery
 // screen must offer an ESCAPE HATCH for a PERSISTENT failure. Retry alone leaves
 // a permanently-desynced keystore / irrecoverably-corrupt blob stranded forever
@@ -143,6 +147,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       await Promise.resolve();
     });
 
+    expect(restartAfterWipe).toHaveBeenCalledTimes(1);
     // Double confirmation was shown (two nested alerts).
     expect(alertSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     // Local data wiped, THEN the auth check re-run (→ Onboarding on absence).
@@ -280,6 +285,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
     expect(titles).toContain(WIPE_INCOMPLETE_NOTICE.title);
     expect(titles).not.toContain(WIPE_COMPLETE_NOTICE.title);
     expect(onRetry).not.toHaveBeenCalled();
+    expect(restartAfterWipe).not.toHaveBeenCalled();
     expect(
       getByLabelText('Reset app and restore from recovery phrase')
     ).toBeTruthy();
