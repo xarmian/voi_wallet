@@ -101,13 +101,15 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
   ) => {
     const [capturedEpoch] = useState(() => wipeEpoch());
     const [retiredByReset, setRetiredByReset] = useState(false);
+    // The WebView renders only once this instance is registered for the wipe
+    // reset, so every render that could mount one is visible to a wipe.
+    const [registered, setRegistered] = useState(false);
     const retired = retiredByReset || wipedSince(capturedEpoch);
     const retirementCommitted = useRef(false);
     const retirementWaiters = useRef<(() => void)[]>([]);
 
-    // Registered in the commit that mounts the WebView, so no wipe can run
-    // between that commit and the registration. A wipe that started after the
-    // first render, before this commit, retires the instance at once.
+    // A wipe that started after the first render, before this commit, retires
+    // the instance at once.
     useLayoutEffect(() => {
       if (wipedSince(capturedEpoch)) setRetiredByReset(true);
       const waiters = retirementWaiters.current;
@@ -121,6 +123,7 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
           }
         });
       mountedWebViews.add(retire);
+      setRegistered(true);
       return () => {
         mountedWebViews.delete(retire);
         waiters.splice(0).forEach((resolve) => resolve());
@@ -382,7 +385,7 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
       </View>
     );
 
-    if (retired) return <View style={[styles.webview, style]} />;
+    if (retired || !registered) return <View style={[styles.webview, style]} />;
 
     // Web: Use iframe
     if (Platform.OS === 'web') {
