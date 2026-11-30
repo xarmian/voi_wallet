@@ -345,11 +345,16 @@ export const FABRadialMenu: React.FC = () => {
               <Animated.View style={closeIconOpacityStyle}>
                 <Ionicons name="close" size={FAB_ICON_SIZE} color="white" />
               </Animated.View>
-              {/* Invisible placeholder for sizing */}
+              {/* Hide the sizing placeholder with opacity: Android treats a
+                  transparent text colour as unset and draws default black. */}
               <Ionicons
+                testID="fab-compass-placeholder"
                 name="compass"
                 size={FAB_ICON_SIZE}
-                color="transparent"
+                color="white"
+                style={{ opacity: 0 }}
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
               />
             </Animated.View>
           </TouchableOpacity>
