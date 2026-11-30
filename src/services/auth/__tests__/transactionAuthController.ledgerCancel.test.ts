@@ -125,6 +125,8 @@ type Internals = {
   hasStartedSigning: boolean;
   hasSubmittedToNetwork: boolean;
   signerRunToken: symbol | null;
+  updateState: (patch: { ledgerStatus: 'ready' }) => void;
+  maybeStartSigningIfReady: () => Promise<void>;
 };
 const internals = (controller: TransactionAuthController) =>
   controller as unknown as Internals;
@@ -213,9 +215,10 @@ async function processingWithDeviceLost() {
   expect(signer).toHaveBeenCalledTimes(1);
   expect(controller.getState().state).toBe('processing');
   fireDisconnected();
+  // The send was issued, so the disconnect changes nothing.
   expect(controller.getState()).toMatchObject({
     state: 'processing',
-    ledgerDevice: null,
+    ledgerDevice: DEVICE,
   });
   return controller;
 }
@@ -250,12 +253,15 @@ describe('processingTryAgainDoesNotSignTwice', () => {
 });
 
 // Isolates the submit marker in maybeStartSigningIfReady: the start latch and the
-// signer-run token are both forced open.
+// signer-run token are both forced open, and the check is called directly with
+// the device reported ready, since every public path into it already stops
+// once the send is issued.
 it('submittedFlowNeverRestartsSigning', async () => {
   const controller = await processingWithDeviceLost();
   internals(controller).hasStartedSigning = false;
   internals(controller).signerRunToken = null;
-  void controller.retryLedgerConnection();
+  internals(controller).updateState({ ledgerStatus: 'ready' });
+  void internals(controller).maybeStartSigningIfReady();
   await flush();
   expect(signer).toHaveBeenCalledTimes(1);
   await finish(controller);

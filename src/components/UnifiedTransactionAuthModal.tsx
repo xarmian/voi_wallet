@@ -974,11 +974,16 @@ export default function UnifiedTransactionAuthModal({
       return null;
     }
 
-    if (authState.state === 'processing' || authState.state === 'signing') {
+    // The transaction is sent in 'processing': nothing is left to cancel or
+    // retry, whatever the device reports.
+    if (authState.state === 'processing') {
+      return null;
+    }
+
+    if (authState.state === 'signing') {
       if (
         authState.isLedgerFlow &&
-        ((authState.state === 'signing' &&
-          request?.type === 'batch_transaction') ||
+        (request?.type === 'batch_transaction' ||
           authState.ledgerStatus === 'error' ||
           authState.ledgerStatus === 'app_required')
       ) {
@@ -1002,7 +1007,7 @@ export default function UnifiedTransactionAuthModal({
         );
       }
 
-      // No buttons during active processing
+      // No buttons otherwise while signing
       return null;
     }
 
