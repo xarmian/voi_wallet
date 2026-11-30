@@ -206,12 +206,14 @@ export class WalletConnectService extends EventEmitter {
    * written, so the wipe's storage sweep runs after them.
    *
    * A Core that lived through a wipe is never started, paired or approved on
-   * again, sends no answer, and none of its events reach the app. The app
-   * restarts after a finished wipe is acknowledged; the next launch removes
-   * every WalletConnect SDK record before a Core starts. Until the restart the
-   * old Core may still use the network on its own: telemetry (the event client
-   * has no public stop), and a relay reconnect the SDK makes after a network
-   * change. What it writes then is SDK records, which that sweep removes.
+   * again, is given no answer to send, and none of its events reach the app.
+   * The app restarts after a finished wipe is acknowledged; the next launch
+   * removes every WalletConnect SDK record before a Core starts. Until the
+   * restart the old Core may still use the network on its own: telemetry (the
+   * event client has no public stop), a relay reconnect the SDK makes after a
+   * network change, and an answer the SDK was already sending when the wipe
+   * started (it can publish once the SDK's own checks finish). What it writes
+   * then is SDK records, which that sweep removes.
    *
    * An initialize() under way restores the stored sessions into the SDK and
    * then loads them here, so the purge waits for it (bounded) and purges what
@@ -1333,7 +1335,8 @@ export class WalletConnectService extends EventEmitter {
     id: number,
     result: any
   ): Promise<void> {
-    // A result signed before a wipe is never sent from the wiped wallet's Core.
+    // Refused once a wipe has started; a respond the SDK is already sending
+    // when it starts is not stopped (see purgeLocalForWipe).
     this.refuseAfterWipe(wipeEpoch());
     try {
       const provider = this.client.getProvider();
