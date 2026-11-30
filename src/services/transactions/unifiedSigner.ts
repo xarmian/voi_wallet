@@ -33,6 +33,11 @@ import {
  */
 export { RemoteSignerRequiredError };
 
+/** True for the error a signing stopped by its abort signal throws. */
+function isSigningCancelled(error: unknown): boolean {
+  return error instanceof Error && error.message === 'Signing cancelled';
+}
+
 /** Hardware routes require a sequential batch even when the reviewed account is rekeyed. */
 export function signsSequentially(request: UnifiedTransactionRequest): boolean {
   return (
@@ -583,12 +588,19 @@ export class UnifiedTransactionSigner {
               plan.txn,
               plan.sender,
               request.pin, // optional; controller supplies for software keys, undefined for Ledger
-              boundNetworkId
+              boundNetworkId,
+              signal
             );
 
             signedTxns.push(Buffer.from(signedTxnBlob).toString('base64'));
             callbacks?.onLedgerSigned?.({ index: i + 1, total });
           } catch (error) {
+            // The entry stopped on the abort (Cancel or a lapse), not on the
+            // device: end as the pre-entry check does, so a lapse publishes
+            // its own outcome. A rejection on the device is still reported.
+            if (signal?.aborted && isSigningCancelled(error)) {
+              return { success: false, error: new Error('Signing cancelled') };
+            }
             const sanitizedError = this.sanitizeBLEError(error);
             callbacks?.onLedgerRejected?.({
               index: i + 1,
@@ -618,11 +630,17 @@ export class UnifiedTransactionSigner {
                 plan.txn,
                 plan.sender,
                 request.pin,
-                boundNetworkId
+                boundNetworkId,
+                signal
               );
 
               return Buffer.from(signedTxnBlob).toString('base64');
             } catch (error) {
+              // An entry stopped by the abort is not a device rejection; the
+              // batch ends as cancelled below.
+              if (signal?.aborted && isSigningCancelled(error)) {
+                throw new Error('Signing cancelled');
+              }
               const sanitizedError = this.sanitizeBLEError(error);
               callbacks?.onLedgerRejected?.({
                 index: i + 1,
@@ -635,7 +653,15 @@ export class UnifiedTransactionSigner {
         );
 
         // Sign all transactions in parallel
-        const results = await Promise.all(signingPromises);
+        let results: (string | null)[];
+        try {
+          results = await Promise.all(signingPromises);
+        } catch (error) {
+          if (signal?.aborted && isSigningCancelled(error)) {
+            return { success: false, error: new Error('Signing cancelled') };
+          }
+          throw error;
+        }
 
         signedTxns.push(...results);
 
@@ -1319,7 +1345,8 @@ export class UnifiedTransactionSigner {
         txn,
         request.keyregParams.address,
         request.pin,
-        networkId
+        networkId,
+        signal
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });
@@ -1396,7 +1423,8 @@ export class UnifiedTransactionSigner {
         txn,
         request.applParams.senderAddress,
         request.pin,
-        networkId
+        networkId,
+        signal
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });

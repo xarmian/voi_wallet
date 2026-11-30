@@ -537,9 +537,11 @@ export class TransactionService {
             txn,
             account.address,
             pin,
-            networkId
+            networkId,
+            signal
           ).catch((err) => {
-            if (ledgerInfo) {
+            // A signing stopped by its abort is not a device rejection.
+            if (ledgerInfo && !TransactionService.stoppedByAbort(err, signal)) {
               const error = err instanceof Error ? err : new Error(String(err));
               callbacks?.onLedgerRejected?.({ index: i + 1, total, error });
             }
@@ -560,9 +562,11 @@ export class TransactionService {
           unsignedTxn.txn,
           account.address,
           pin,
-          networkId
+          networkId,
+          signal
         ).catch((err) => {
-          if (ledgerInfo) {
+          // A signing stopped by its abort is not a device rejection.
+          if (ledgerInfo && !TransactionService.stoppedByAbort(err, signal)) {
             const error = err instanceof Error ? err : new Error(String(err));
             callbacks?.onLedgerRejected?.({ index: 1, total: 1, error });
           }
@@ -621,6 +625,7 @@ export class TransactionService {
             );
             return null;
           });
+          TransactionService.throwIfAborted(signal);
 
           const targetIdentifier =
             signingInfo?.signingAccountId || account.address;
@@ -634,22 +639,38 @@ export class TransactionService {
             );
             return null;
           });
+          TransactionService.throwIfAborted(signal);
 
           if (ledgerInfo?.deviceId) {
             const connected = ledgerTransportService.getConnectedDevice();
             if (!connected || connected.id !== ledgerInfo.deviceId) {
-              await ledgerTransportService
-                .connect(ledgerInfo.deviceId)
-                .catch((connectError) => {
-                  console.warn(
-                    'Recovery: Failed to reconnect to Ledger device:',
-                    redactError(connectError)
-                  );
-                });
+              // No await between this check and connect(): an abort either
+              // stops the connect from starting or lands while it runs, where
+              // the abort listener cancels it. The listener is removed on every
+              // exit. A cancelled connect's rejection is swallowed below, and
+              // the check after it throws 'Signing cancelled'.
+              TransactionService.throwIfAborted(signal);
+              const cancelConnect = () =>
+                ledgerTransportService.cancelConnect();
+              signal?.addEventListener('abort', cancelConnect, { once: true });
+              try {
+                await ledgerTransportService
+                  .connect(ledgerInfo.deviceId)
+                  .catch((connectError) => {
+                    console.warn(
+                      'Recovery: Failed to reconnect to Ledger device:',
+                      redactError(connectError)
+                    );
+                  });
+              } finally {
+                signal?.removeEventListener('abort', cancelConnect);
+              }
+              TransactionService.throwIfAborted(signal);
             }
             try {
               await ledgerAlgorandService.verifyApp({ requireAppOpen: true });
             } catch (verifyError) {
+              TransactionService.throwIfAborted(signal);
               console.warn(
                 'Recovery: Failed to verify Algorand app on Ledger:',
                 redactError(verifyError)
@@ -669,6 +690,7 @@ export class TransactionService {
                 // Otherwise continue to retry, giving user time to open the app
               }
             }
+            TransactionService.throwIfAborted(signal);
           }
 
           // Small backoff before retrying sign
@@ -1958,6 +1980,15 @@ export class TransactionService {
   /** The batch signer's cancellation text, so every path reports it alike. */
   private static throwIfAborted(signal?: AbortSignal): void {
     if (signal?.aborted) throw new Error('Signing cancelled');
+  }
+
+  /** True when `signal` is aborted and `error` is the cancel it caused. */
+  private static stoppedByAbort(error: unknown, signal?: AbortSignal): boolean {
+    return (
+      !!signal?.aborted &&
+      error instanceof Error &&
+      error.message === 'Signing cancelled'
+    );
   }
 
   private static delay(ms: number): Promise<void> {

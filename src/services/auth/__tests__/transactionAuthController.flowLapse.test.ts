@@ -25,6 +25,8 @@ jest.mock('@/services/secure/keyManager', () => ({
     getPrivateKey: jest.fn(),
     getSigningInfo: jest.fn(),
     getLedgerSigningInfo: jest.fn(),
+    signTransaction: jest.fn(),
+    resolveSigningRoute: jest.fn(),
   },
 }));
 jest.mock('@/services/transactions/unifiedSigner', () => {
@@ -54,6 +56,7 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(),
     connect: jest.fn(),
+    cancelConnect: jest.fn(),
   },
   LedgerDeviceInfo: class {},
 }));
@@ -78,6 +81,8 @@ jest.mock('@/services/transactions', () => ({
   TransactionService: { buildTransaction: jest.fn() },
 }));
 
+import algosdk from 'algosdk';
+import { Buffer } from 'buffer';
 import { AppState, type AppStateStatus } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -97,6 +102,8 @@ import {
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { makeAccount } from '@/__tests__/fixtures/algorand';
 import * as flowLapse from '../flowLapse';
 import { ReviewEndedError } from '../ReviewEndedError';
 import {
@@ -165,6 +172,7 @@ const transfer = (): UnifiedTransactionRequest => ({
 type Internals = {
   cancelledFlowGeneration: number;
   pendingStartAfterReady: boolean;
+  userExplicitlyRejected: boolean;
   startSigning(pin?: string): Promise<void>;
 };
 const internals = (controller: TransactionAuthController) =>
@@ -409,6 +417,94 @@ describe.each(['lock', 'background'] as const)('lapse by %s', (reason) => {
     expectLapseError(controller, STOPPED);
   });
 });
+
+// With the real batch signer: a lapse while entry 1 is inside the key manager
+// makes that entry fail with the cancel. The flow ends with the lapse's own
+// text, never as a rejection on the device.
+describe.each(['lock', 'background'] as const)(
+  'lapse by %s during a Ledger entry',
+  (reason) => {
+    it('lapseDuringEntryKeepsLapseOutcome', async () => {
+      const sender = makeAccount('flow-lapse:ledger-entry').addr;
+      const config = NETWORK_CONFIGURATIONS[VOI];
+      const txns = [1, 2].map((amount) =>
+        Buffer.from(
+          algosdk.encodeUnsignedTransaction(
+            algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+              sender,
+              receiver: sender,
+              amount,
+              suggestedParams: {
+                fee: 1000,
+                firstValid: 1,
+                lastValid: 1001,
+                genesisID: config.genesisId,
+                genesisHash: new Uint8Array(
+                  Buffer.from(config.genesisHash, 'base64')
+                ),
+                flatFee: true,
+                minFee: 1000,
+              },
+            })
+          )
+        ).toString('base64')
+      );
+      const request: UnifiedTransactionRequest = {
+        type: 'batch_transaction',
+        account: {
+          address: sender,
+          type: AccountType.LEDGER,
+        } as UnifiedTransactionRequest['account'],
+        networkId: VOI,
+        walletConnectParams: {
+          transactions: txns.map((txn) => ({ txn })),
+          reviewedSigners: [sender],
+          sequentialSigning: true,
+          sessionBinding: null,
+        } as UnifiedTransactionRequest['walletConnectParams'],
+      };
+      const { UnifiedTransactionSigner: RealSigner } = jest.requireActual(
+        '@/services/transactions/unifiedSigner'
+      );
+      const realSigner = new RealSigner();
+      let finished!: Promise<unknown>;
+      signer.mockImplementationOnce(
+        (
+          req: UnifiedTransactionRequest,
+          callbacks: UnifiedSigningCallbacks,
+          options: { signal: AbortSignal }
+        ) => {
+          finished = realSigner.signTransaction(req, callbacks, options);
+          return finished;
+        }
+      );
+      let failEntry!: (error: Error) => void;
+      (SecureKeyManager.signTransaction as jest.Mock).mockImplementationOnce(
+        () =>
+          new Promise<Uint8Array>((_resolve, reject) => {
+            failEntry = reject;
+          })
+      );
+
+      const controller = await signing(request);
+      expect(SecureKeyManager.signTransaction).toHaveBeenCalledTimes(1);
+      const signal = (SecureKeyManager.signTransaction as jest.Mock).mock
+        .calls[0][4] as AbortSignal;
+      lapse(reason);
+      expect(signal.aborted).toBe(true);
+      failEntry(new Error('Signing cancelled'));
+      await finished;
+      await flush();
+
+      expect(controller.getState().error?.message).not.toBe(
+        'Transaction cancelled by user'
+      );
+      expectLapseError(controller, STOPPED);
+      expect(internals(controller).userExplicitlyRejected).toBe(false);
+      expect(SecureKeyManager.signTransaction).toHaveBeenCalledTimes(1);
+    });
+  }
+);
 
 it('noGrantSuccessCarriesLapseEpoch', async () => {
   const controller = await signing(batch());
