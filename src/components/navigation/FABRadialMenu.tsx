@@ -5,7 +5,7 @@
  * in a circular arc, providing quick access to key wallet actions.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   useIsSwapEnabled,
   useIsMessagingEnabled,
@@ -181,6 +181,7 @@ export const FABRadialMenu: React.FC = () => {
   const navigation = useNavigation<any>();
   const activeAccount = useActiveAccount();
   const unreadCount = useTotalUnreadCount();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // Experimental feature flags
   const swapEnabled = useIsSwapEnabled();
@@ -202,6 +203,7 @@ export const FABRadialMenu: React.FC = () => {
 
   // Open menu animation
   const openMenu = useCallback(() => {
+    setMenuOpen(true);
     isOpen.value = true;
     menuProgress.value = withSpring(1, springConfigs.bouncy);
     buttonRotation.value = withSpring(180, springConfigs.snappy);
@@ -210,6 +212,7 @@ export const FABRadialMenu: React.FC = () => {
   // Close menu animation with optional completion callback
   const closeMenu = useCallback(
     (onComplete?: () => void) => {
+      setMenuOpen(false);
       isOpen.value = false;
       menuProgress.value = withSpring(0, springConfigs.snappy, (finished) => {
         if (finished && onComplete) {
@@ -335,8 +338,25 @@ export const FABRadialMenu: React.FC = () => {
             ]}
             onPress={toggleMenu}
             activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={
+              menuOpen ? 'Close actions menu' : 'Open actions menu'
+            }
+            accessibilityState={{ expanded: menuOpen }}
+            accessibilityValue={
+              unreadCount > 0
+                ? {
+                    text: `${unreadCount} unread ${unreadCount === 1 ? 'message' : 'messages'}`,
+                  }
+                : undefined
+            }
+            testID="fab-button"
           >
-            <Animated.View style={buttonIconStyle}>
+            <Animated.View
+              style={buttonIconStyle}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
               {/* Compass icon (visible when closed) */}
               <Animated.View style={compassOpacityStyle}>
                 <Ionicons name="compass" size={FAB_ICON_SIZE} color="white" />
@@ -366,6 +386,8 @@ export const FABRadialMenu: React.FC = () => {
                 styles.unreadBadge,
                 { backgroundColor: theme.colors.error },
               ]}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
             >
               <Text style={styles.unreadBadgeText}>
                 {unreadCount > 99 ? '99+' : unreadCount}
