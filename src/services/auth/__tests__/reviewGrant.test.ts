@@ -1,4 +1,5 @@
 import { AppState } from 'react-native';
+import { errorKind } from '@/utils/logRedaction';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { AppLockSignal } from '@/services/secure/appLockState';
@@ -210,3 +211,37 @@ it('requires fresh authentication for a proposal arriving after a signing review
   expect(await reviewGrant.unlock(proposalKey, { pin: '123456' })).toBe(true);
   expect(AccountSecureStorage.verifyPin).toHaveBeenCalledTimes(2);
 });
+
+it.each(['mintForWaiting', 'revoke'] as const)(
+  '%s isolates throwing subscribers and warns with only the error kind',
+  (operation) => {
+    AppLockSignal.setUnlocked(true);
+    SessionKeyVault.set('fixture', 'pin');
+    reviewGrant.mintForWaiting(['a:1']);
+    const error = new TypeError('private listener details');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const unsubscribeFirst = reviewGrant.subscribe(() => {
+      throw error;
+    });
+    const second = jest.fn();
+    const unsubscribeSecond = reviewGrant.subscribe(second);
+    try {
+      expect(() => {
+        if (operation === 'mintForWaiting') reviewGrant.mintForWaiting(['b:2']);
+        else reviewGrant.revoke();
+      }).not.toThrow();
+      expect(second).toHaveBeenCalled();
+      expect(warn.mock.calls).toEqual(
+        Array.from({ length: operation === 'mintForWaiting' ? 2 : 1 }, () => [
+          '[reviewGrant] listener failed',
+          errorKind(error),
+        ])
+      );
+      expect(reviewGrant.isValid('b:2')).toBe(operation === 'mintForWaiting');
+    } finally {
+      unsubscribeFirst();
+      unsubscribeSecond();
+      SessionKeyVault.clear();
+    }
+  }
+);

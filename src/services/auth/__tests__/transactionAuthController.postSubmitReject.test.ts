@@ -79,6 +79,7 @@ jest.mock('@/services/transactions', () => ({
 }));
 
 import { AppState } from 'react-native';
+import { errorKind } from '@/utils/logRedaction';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -314,3 +315,39 @@ it.each([
     expect(signer).toHaveBeenCalledTimes(1);
   }
 );
+
+it('keeps a software send completed when a completed-state listener throws', async () => {
+  const controller = new TransactionAuthController();
+  controllers.push(controller);
+  const error = new TypeError('private listener details');
+  const states: string[] = [];
+  controller.subscribe((state) => {
+    states.push(state.state);
+    if (state.state === 'completed') throw error;
+  });
+  const secondStates: string[] = [];
+  controller.subscribe((state) => secondStates.push(state.state));
+  const result = { success: true, transactionId: 'TXID_SENT', confirmed: true };
+  signer.mockImplementationOnce(
+    async (
+      _request: UnifiedTransactionRequest,
+      callbacks: UnifiedSigningCallbacks
+    ) => {
+      callbacks.onNetworkSubmit?.();
+      callbacks.onNetworkConfirmed?.(result.transactionId, true);
+      callbacks.onComplete?.(result);
+      return result;
+    }
+  );
+
+  await runFlow(AccountType.STANDARD, controller);
+
+  expect(controller.getState().state).toBe('completed');
+  expect(controller.getState().result).toEqual(result);
+  expect(secondStates).toContain('completed');
+  expect(states.slice(states.indexOf('completed') + 1)).not.toContain('error');
+  expect(console.warn).toHaveBeenCalledWith(
+    '[TransactionAuthController] listener failed',
+    errorKind(error)
+  );
+});

@@ -24,6 +24,7 @@
  */
 
 import algosdk from 'algosdk';
+import { errorKind } from '@/utils/logRedaction';
 import nacl from 'tweetnacl';
 import { Buffer } from 'buffer';
 
@@ -2746,4 +2747,80 @@ describe('signTransaction — cancel signal on non-batch paths', () => {
       expect(fns.onNetworkSubmit).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('post-send callback isolation', () => {
+  it.each(['keyreg', 'appl'] as const)(
+    '%s stays successful when onNetworkConfirmed throws',
+    async (type) => {
+      const account = accountOf(
+        `confirmed-callback-${type}`,
+        AccountType.STANDARD
+      );
+      const error = new TypeError('private callback details');
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const { cb, fns } = makeCallbacks();
+      fns.onNetworkConfirmed.mockImplementation(() => {
+        throw error;
+      });
+      try {
+        const result = await signer.signTransaction(
+          {
+            type,
+            account,
+            pin: '1234',
+            keyregParams: { address: account.address, goOffline: true },
+            applParams: { senderAddress: account.address, appId: 67890 },
+          },
+          cb
+        );
+        expect(result).toEqual({
+          success: true,
+          transactionId: 'TXID_NETWORK',
+        });
+        expect(fns.onNetworkConfirmed).toHaveBeenCalledWith('TXID_NETWORK');
+        expect(fns.onError).not.toHaveBeenCalled();
+        expect(fns.onComplete).toHaveBeenCalledTimes(1);
+        expect(fns.onComplete).toHaveBeenCalledWith(result);
+        expect(warn.mock.calls).toEqual([
+          [
+            '[UnifiedSigner] onNetworkConfirmed callback failed',
+            errorKind(error),
+          ],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+    }
+  );
+
+  it('returns success when the success onComplete callback throws', async () => {
+    const account = accountOf('complete-callback', AccountType.STANDARD);
+    const error = new TypeError('private callback details');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const { cb, fns } = makeCallbacks();
+    fns.onComplete.mockImplementationOnce(() => {
+      throw error;
+    });
+    try {
+      const result = await signer.signTransaction(
+        {
+          type: 'keyreg',
+          account,
+          pin: '1234',
+          keyregParams: { address: account.address, goOffline: true },
+        },
+        cb
+      );
+      expect(result).toEqual({ success: true, transactionId: 'TXID_NETWORK' });
+      expect(fns.onError).not.toHaveBeenCalled();
+      expect(fns.onComplete).toHaveBeenCalledTimes(1);
+      expect(fns.onComplete).toHaveBeenCalledWith(result);
+      expect(warn.mock.calls).toEqual([
+        ['[UnifiedSigner] onComplete callback failed', errorKind(error)],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

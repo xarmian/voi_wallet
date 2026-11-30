@@ -47,7 +47,7 @@ import { NetworkId } from '@/types/network';
 import { NetworkService } from '@/services/network';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import { getRekeyStateStrict } from '@/store/walletStore';
-import { redactError } from '@/utils/logRedaction';
+import { errorKind, redactError } from '@/utils/logRedaction';
 
 export const SIGNED_THEN_LAPSED_BATCH_MESSAGE =
   'Your approval ended after signing finished, so the signed result was not returned to the dApp. This wallet did not send anything. Check the dApp, then try again there if you still need it.';
@@ -301,7 +301,16 @@ export class TransactionAuthController {
       this.handleLedgerStatusChange(nextLedgerStatus);
     }
 
-    this.stateListeners.forEach((listener) => listener(this.currentState));
+    for (const listener of Array.from(this.stateListeners)) {
+      try {
+        listener(this.currentState);
+      } catch (error) {
+        console.warn(
+          '[TransactionAuthController] listener failed',
+          errorKind(error)
+        );
+      }
+    }
   }
 
   private handleLedgerStatusChange(status: LedgerSigningStatus): void {
