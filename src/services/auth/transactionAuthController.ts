@@ -1991,11 +1991,13 @@ export class TransactionAuthController {
           }
 
           // User explicitly rejected - STOP completely
+          // After the send no user rejection is possible, so rejection text is the node's.
           if (
-            lower.includes('rejected') ||
-            lower.includes('denied') ||
-            lower.includes('refused') ||
-            lower.includes('cancel')
+            !this.hasSubmittedToNetwork &&
+            (lower.includes('rejected') ||
+              lower.includes('denied') ||
+              lower.includes('refused') ||
+              lower.includes('cancel'))
           ) {
             if (__DEV__) {
               console.log(
@@ -2319,10 +2321,11 @@ export class TransactionAuthController {
             error: new Error('Enter your PIN to authorize this transaction.'),
           });
         } else if (
-          lower.includes('cancel') ||
-          lower.includes('reject') ||
-          lower.includes('denied') ||
-          lower.includes('refused')
+          !this.hasSubmittedToNetwork &&
+          (lower.includes('cancel') ||
+            lower.includes('reject') ||
+            lower.includes('denied') ||
+            lower.includes('refused'))
         ) {
           this.updateState({
             state: 'authenticating',
@@ -2400,10 +2403,11 @@ export class TransactionAuthController {
       };
 
       if (
-        lower.includes('cancel') ||
-        lower.includes('reject') ||
-        lower.includes('denied') ||
-        lower.includes('refused')
+        !this.hasSubmittedToNetwork &&
+        (lower.includes('cancel') ||
+          lower.includes('reject') ||
+          lower.includes('denied') ||
+          lower.includes('refused'))
       ) {
         // User cancelled during signing; return to authenticating so they can retry
         this.updateState({
