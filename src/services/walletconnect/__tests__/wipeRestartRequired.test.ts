@@ -198,14 +198,20 @@ test('a live Core refuses pair and approve after purge', async () => {
   expect(mockPair).not.toHaveBeenCalled();
   expect(mockApprove).not.toHaveBeenCalled();
 });
-test('a pair settling after purge leaves a marker and later pairs are refused', async () => {
+test('a pair settling after purge closes the relay it reopened, is refused, and leaves a marker', async () => {
   const { service, RestartError } = load();
   await service.initialize();
+  const order: string[] = [];
+  mockClose.mockImplementation(async () => {
+    order.push('close');
+  });
   let finish!: () => void;
   mockPair.mockImplementationOnce(
     () =>
       new Promise<void>((resolve) => {
         finish = () => {
+          // The SDK's subscribe reconnects the relay and persists the pairing.
+          order.push('reopen');
           mockStorage.set('wc@2:core:late-pair', 'secret');
           resolve();
         };
@@ -215,7 +221,8 @@ test('a pair settling after purge leaves a marker and later pairs are refused', 
   await flush();
   await service.purgeLocalForWipe();
   finish();
-  await pairing;
+  await expect(pairing).rejects.toBeInstanceOf(RestartError);
+  expect(order).toEqual(['close', 'reopen', 'close']);
   expect(mockStorage.get(MARKER)).toBe('1');
   await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
   expect(mockPair).toHaveBeenCalledTimes(1);
@@ -253,6 +260,39 @@ test('Core built during a waited start is marked and tainted', async () => {
   expect(mockStorage.get(MARKER)).toBe('1');
   await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
   expect(mockClose).toHaveBeenCalledTimes(1);
+});
+test('a Core already global mid-start is closed at the purge and again after the start settles', async () => {
+  // The SDK's Core constructor puts the Core on globalThis before its relayer
+  // init connects, so a wipe during a start sees the Core before the start
+  // settles, and the start's connect reopens what the first close shut.
+  const order: string[] = [];
+  mockClose.mockImplementation(async () => {
+    order.push('close');
+  });
+  let finish!: () => void;
+  mockInitialize.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;
+        finish = () => {
+          order.push('reopen');
+          mockInitialized = true;
+          resolve();
+        };
+      })
+  );
+  const { service, RestartError } = load();
+  const starting = service.initialize();
+  await flush();
+  expect(mockInitialize).toHaveBeenCalledTimes(1);
+  const purging = service.purgeLocalForWipe();
+  expect(order).toEqual(['close']);
+  finish();
+  await starting;
+  await purging;
+  expect(order).toEqual(['close', 'reopen', 'close']);
+  expect(mockStorage.get(MARKER)).toBe('1');
+  await expect(service.pair(URI)).rejects.toBeInstanceOf(RestartError);
 });
 test('marker write failure rejects purge and still refuses later pairing', async () => {
   (globalThis as Record<string, unknown>)._walletConnectCore_ = mockCore;

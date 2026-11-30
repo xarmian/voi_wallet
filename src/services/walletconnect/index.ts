@@ -221,7 +221,7 @@ export class WalletConnectService extends EventEmitter {
    */
   purgeLocalForWipe(): Promise<void> {
     if (isCoreAlreadyConstructed()) restartRequired = true;
-    const closedCore = this.closeRelayForWipe();
+    this.closeRelayForWipe();
     this.forgetLocalSessions();
     const starting = this.initializing;
     if (!starting)
@@ -234,11 +234,12 @@ export class WalletConnectService extends EventEmitter {
       () => {
         // Called only when the deadline fires, i.e. the start has not settled:
         // the purge below never runs for it, so nothing is purged twice.
-        this.purgeWhenStartSettles(starting, closedCore);
+        this.purgeWhenStartSettles(starting);
         return new Error('WalletConnect start did not finish');
       }
     ).then(() => {
-      this.closeRelayForWipe(closedCore);
+      // Again: a start that settled after the first close reopened the relay.
+      this.closeRelayForWipe();
       this.forgetLocalSessions();
       return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
         () => undefined
@@ -260,12 +261,9 @@ export class WalletConnectService extends EventEmitter {
    * stop. This purge is not awaited by the wipe, which has already reported
    * the timeout; a failure here is logged.
    */
-  private purgeWhenStartSettles(
-    starting: Promise<void>,
-    closedCore: unknown
-  ): void {
+  private purgeWhenStartSettles(starting: Promise<void>): void {
     const purge = () => {
-      this.closeRelayForWipe(closedCore);
+      this.closeRelayForWipe();
       this.forgetLocalSessions();
       return Promise.all([this.noteCoreThroughWipe(), this.purgeClient()]).then(
         () => undefined
@@ -285,15 +283,21 @@ export class WalletConnectService extends EventEmitter {
     return isMobile() ? markWipeResidue() : Promise.resolve();
   }
 
-  /** Close even a Core whose provider failed to initialize, without waiting. */
-  private closeRelayForWipe(alreadyClosed?: unknown): unknown {
+  /**
+   * Close the relay of the current Core, even one whose provider failed to
+   * initialize, without waiting. Called again at every point where the SDK may
+   * have reopened it since (a start or an SDK pairing that settled after the
+   * last close): the SDK's connect clears its explicit-close flag, and closing
+   * a closed transport is harmless.
+   */
+  private closeRelayForWipe(): void {
     try {
       const core = this.client.isInitialized()
         ? this.client.getCore()
         : (globalThis as unknown as Record<string, unknown>)[
             WC_GLOBAL_CORE_KEY
           ];
-      if (!core || core === alreadyClosed) return core;
+      if (!core) return;
       const relayer = (core as { relayer?: { transportClose?: unknown } })
         .relayer;
       if (typeof relayer?.transportClose === 'function') {
@@ -303,10 +307,8 @@ export class WalletConnectService extends EventEmitter {
           () => new Error('WalletConnect relay close timed out')
         ).catch(() => {});
       }
-      return core;
     } catch {
       // Relay failures cannot fail a local reset, including synchronous throws.
-      return alreadyClosed;
     }
   }
 
@@ -829,7 +831,15 @@ export class WalletConnectService extends EventEmitter {
       const provider = this.client.getProvider();
       const signClient = provider.client;
 
-      await signClient.pair({ uri });
+      try {
+        await signClient.pair({ uri });
+      } finally {
+        // A wipe that ran during the SDK call: its subscribe reopened the
+        // relay the wipe closed, so close it again.
+        if (restartRequired) this.closeRelayForWipe();
+      }
+      // The pairing belongs to the wiped wallet's Core: never report it made.
+      if (restartRequired) throw new WalletConnectRestartRequiredError();
     } catch (error) {
       if (error instanceof WalletConnectRestartRequiredError) throw error;
       throw new Error(
