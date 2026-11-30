@@ -24,3 +24,12 @@ export function backupDirectory(): Directory {
 export function pickerCacheDirectory(): Directory {
   return new Directory(Paths.cache, 'DocumentPicker');
 }
+
+/**
+ * expo-file-system 58 has no Paths entry for tmp. On iOS, Paths.document is
+ * <container>/Documents, so its parent is the container; UIKit's document
+ * picker puts its copies in tmp/<bundle-id>-Inbox there.
+ */
+export function temporaryDirectory(): Directory {
+  return new Directory(Paths.document.parentDirectory, 'tmp');
+}
