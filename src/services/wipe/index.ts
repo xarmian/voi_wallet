@@ -294,6 +294,7 @@ const LIBRARY_CACHES: { name: string; clear: () => Promise<boolean> }[] = [
  * Clear the library-managed caches, each bounded and independent of the
  * others. Never rejects: returns the names of the caches not confirmed
  * cleared (a false result, a throw or a timeout).
+ * Mounted WebViews are retired by the "webviews" reset before the cache step.
  */
 export async function clearLibraryCaches(): Promise<string[]> {
   if (Platform.OS === 'web') {
