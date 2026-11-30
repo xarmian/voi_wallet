@@ -231,7 +231,7 @@ async function finish(controller: TransactionAuthController) {
 }
 
 describe('processingTryAgainDoesNotSignTwice', () => {
-  it('as the app reaches it', async () => {
+  it('when retry is called after the send', async () => {
     const controller = await processingWithDeviceLost();
     void controller.retryLedgerConnection();
     await flush();

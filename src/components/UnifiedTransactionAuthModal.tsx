@@ -974,8 +974,9 @@ export default function UnifiedTransactionAuthModal({
       return null;
     }
 
-    // The transaction is sent in 'processing': nothing is left to cancel or
-    // retry, whatever the device reports.
+    // In 'processing' every entry is signed (and, outside a batch, sent): the
+    // device is no longer needed, so nothing is left to cancel or retry,
+    // whatever it reports.
     if (authState.state === 'processing') {
       return null;
     }

@@ -773,7 +773,7 @@ export class TransactionAuthController {
    */
   private async initializeLedgerFlow(): Promise<void> {
     if (this.reviewFlowEnded) return;
-    // The transaction is sent; the device is no longer needed.
+    // All signed (and sent, outside a batch): the device is not needed.
     if (this.hasSubmittedToNetwork) return;
     if (!this.ledgerSigningInfo) return;
 
@@ -1153,7 +1153,7 @@ export class TransactionAuthController {
     if (this.ledgerListenersSetup) return;
     this.ledgerListenersSetup = true;
     const onConnected = async (device: LedgerDeviceInfo) => {
-      // The transaction is sent; the device is no longer needed.
+      // All signed (and sent, outside a batch): the device is not needed.
       if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
@@ -1225,7 +1225,7 @@ export class TransactionAuthController {
     };
 
     const onDisconnected = () => {
-      // The transaction is sent; the device is no longer needed.
+      // All signed (and sent, outside a batch): the device is not needed.
       if (this.hasSubmittedToNetwork) return;
       if (!this.currentState.isLedgerFlow) {
         return;
@@ -1252,7 +1252,7 @@ export class TransactionAuthController {
     };
 
     const onDeviceDiscovered = async (info: LedgerDeviceInfo) => {
-      // The transaction is sent; the device is no longer needed.
+      // All signed (and sent, outside a batch): the device is not needed.
       if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
@@ -1344,7 +1344,7 @@ export class TransactionAuthController {
     ledgerTransportService.on('deviceDiscovered', onDeviceDiscovered);
     // React to device updates (e.g., after unlocking or opening app)
     ledgerTransportService.on('deviceUpdated', async (info) => {
-      // The transaction is sent; the device is no longer needed.
+      // All signed (and sent, outside a batch): the device is not needed.
       if (this.hasSubmittedToNetwork) return;
       if (this.reviewFlowEnded) return;
       if (
@@ -2690,7 +2690,7 @@ export class TransactionAuthController {
    */
   public async retryLedgerConnection(): Promise<void> {
     if (!this.currentState.isLedgerFlow) return;
-    // The transaction is sent; the device is no longer needed.
+    // All signed (and sent, outside a batch): the device is not needed.
     if (this.hasSubmittedToNetwork) return;
 
     this.updateState({
