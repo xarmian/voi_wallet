@@ -21,6 +21,7 @@ import {
   backupVerifiedAtImport,
 } from '@/types/wallet';
 import { getAccountSecret, clearAccountSecret } from '@/utils/accountQRParser';
+import { nextNumberedAccountLabel } from '@/utils/accountLabel';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -327,7 +328,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           const defaultLabel = !addingAccount
             ? 'Main Account'
             : source === 'create'
-              ? `Account ${Date.now()}`
+              ? nextNumberedAccountLabel(
+                  (useWalletStore.getState().wallet?.accounts ?? []).map(
+                    (a) => a.label
+                  )
+                )
               : `Imported Account ${new Date().toLocaleDateString()}`;
           const request: ImportAccountRequest = {
             type: AccountType.STANDARD,

@@ -32,11 +32,17 @@ jest.mock('@/services/wallet', () => ({
 const mockImportAccount = jest.fn(async () => ({ id: 'new-account-id' }));
 const mockSetActiveAccount = jest.fn(async () => {});
 
+// TASK-586: two accounts, one already named "Account 3", so the blank-name
+// default must step past 3.
+const mockWallet = {
+  accounts: [{ label: 'Main Account' }, { label: 'Account 3' }],
+};
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (state: unknown) => unknown) =>
     selector({
       importAccount: mockImportAccount,
       setActiveAccount: mockSetActiveAccount,
+      wallet: mockWallet,
     }),
 }));
 
@@ -170,6 +176,8 @@ describe('CreateAccountScreen — backupVerified carrier (DR-11)', () => {
       expect.objectContaining({
         mnemonic: MOCK_MNEMONIC,
         backupVerified: false,
+        // TASK-586: a blank name gets the next free number, not epoch ms.
+        label: 'Account 4',
       })
     );
   });
