@@ -179,6 +179,9 @@ export class TransactionAuthController {
   private isSigningInProgress: boolean = false;
   private userExplicitlyRejected: boolean = false;
   private signingAbortController: AbortController | null = null;
+  // The current Ledger flow's own scope: every connect the flow starts runs on
+  // its signal, so ending the flow ends those connects and no other caller's.
+  private ledgerFlowScope: { abort: AbortController } | null = null;
   private signerRunToken: symbol | null = null;
   private reviewLapseUnsubscribe: (() => void) | null = null;
   private userCancelled = false;
@@ -515,6 +518,7 @@ export class TransactionAuthController {
     this.unsubscribeReviewLapse();
     this.cancelledFlowGeneration += 1; // invalidate any previous async callbacks
     this.signingAbortController?.abort();
+    this.endLedgerFlowScope(); // end the previous flow's connects
     if (
       this.currentRequest?.reviewGrantKey !== request.reviewGrantKey ||
       !request.reviewGrantKey
@@ -770,6 +774,21 @@ export class TransactionAuthController {
     });
   }
 
+  /** The current Ledger flow's scope, created on first use. */
+  private ledgerScope(): { abort: AbortController } {
+    if (!this.ledgerFlowScope) {
+      this.ledgerFlowScope = { abort: new AbortController() };
+    }
+    return this.ledgerFlowScope;
+  }
+
+  /** End the current Ledger flow's scope, aborting the connects it started. */
+  private endLedgerFlowScope(): void {
+    const scope = this.ledgerFlowScope;
+    this.ledgerFlowScope = null;
+    scope?.abort.abort();
+  }
+
   /**
    * Initialize Ledger flow
    */
@@ -784,6 +803,8 @@ export class TransactionAuthController {
     // flow was cancelled meanwhile, even if a reset has since cleared
     // ledgerCancelRequested.
     const generation = this.cancelledFlowGeneration;
+    // Connects this run starts end when the flow does.
+    const { signal } = this.ledgerScope().abort;
 
     // Always start with searching - don't assume device is ready
     this.updateState({ ledgerStatus: 'searching' });
@@ -872,6 +893,7 @@ export class TransactionAuthController {
             try {
               await ledgerTransportService.connect(targetDevice.id, {
                 transportType: targetDevice.type,
+                signal,
               });
               if (
                 this.ledgerCancelRequested ||
@@ -974,6 +996,7 @@ export class TransactionAuthController {
                   }
                   await ledgerTransportService.connect(targetDevice.id, {
                     transportType: targetDevice.type,
+                    signal,
                   });
                   if (generation !== this.cancelledFlowGeneration) {
                     return; // aborted during the retry connect
@@ -1322,6 +1345,7 @@ export class TransactionAuthController {
       // controller and outlives flows, so the flow is captured when the event
       // is handled; a cancel or reset during the connect makes it stale.
       const generation = this.cancelledFlowGeneration;
+      const { signal } = this.ledgerScope().abort;
 
       // Adopt discovered device and attempt connect
       this.updateState({
@@ -1332,6 +1356,7 @@ export class TransactionAuthController {
       try {
         await ledgerTransportService.connect(info.id, {
           transportType: info.type,
+          signal,
         });
         if (generation !== this.cancelledFlowGeneration) return;
         const connectedNow = ledgerTransportService.getConnectedDevice();
@@ -2660,9 +2685,7 @@ export class TransactionAuthController {
     // invalidate current flow; any late async callbacks will be ignored
     this.cancelledFlowGeneration += 1;
     this.startDeferredByCover = false;
-    try {
-      ledgerTransportService.cancelConnect();
-    } catch {}
+    this.endLedgerFlowScope();
     this.remoteBatchPlan = null;
     this.endReviewCapability();
     this.currentRequest = null;
@@ -2714,6 +2737,7 @@ export class TransactionAuthController {
       this.signingAbortController.abort();
       this.signingAbortController = null;
     }
+    this.endLedgerFlowScope();
 
     this.remoteBatchPlan = null;
     this.endReviewCapability();
@@ -3203,6 +3227,7 @@ export class TransactionAuthController {
       this.signingAbortController.abort();
       this.signingAbortController = null;
     }
+    this.endLedgerFlowScope();
 
     this.isSigningInProgress = false;
     this.stateListeners.length = 0;

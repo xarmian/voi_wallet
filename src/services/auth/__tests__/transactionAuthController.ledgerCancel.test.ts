@@ -54,7 +54,6 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(),
     connect: jest.fn(),
-    cancelConnect: jest.fn(),
   },
   LedgerDeviceInfo: class {},
 }));
@@ -340,8 +339,12 @@ describe('ledger connect cancelled', () => {
       ledgerStatus: 'connecting',
     });
 
+    const { signal } = transport.connect.mock.calls[0][1] as {
+      signal: AbortSignal;
+    };
+    expect(signal.aborted).toBe(false);
     userCancelsAndDismisses(controller);
-    expect(transport.cancelConnect).toHaveBeenCalledTimes(1);
+    expect(signal.aborted).toBe(true);
     connect.reject(new Error('Connection cancelled'));
     await flush();
 
@@ -597,6 +600,31 @@ describe('ledger connect cancelled', () => {
 
     expectEndedIdle(controller);
     controller.cleanup();
+  });
+
+  it('cancelInOneControllerLeavesAnothersConnect', async () => {
+    pendingConnect();
+    pendingConnect();
+    const c1 = new TransactionAuthController();
+    const c2 = new TransactionAuthController();
+    void c1.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    void c2.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(2);
+    const signals = transport.connect.mock.calls.map(
+      ([, options]) => (options as { signal?: AbortSignal }).signal
+    );
+
+    c1.cancel({ byUser: true });
+
+    expect(signals[0]).toBeDefined();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals[1]).toBeDefined();
+    expect(signals[1]!.aborted).toBe(false);
+    c1.cleanup();
+    c2.cleanup();
   });
 
   it('without a user cancel still retries the connect once', async () => {

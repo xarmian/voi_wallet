@@ -110,7 +110,6 @@ jest.mock('@/services/ledger/transport', () => ({
     initialize: jest.fn(async () => {}),
     waitForDevice: jest.fn(async () => undefined),
     connect: jest.fn(async () => {}),
-    cancelConnect: jest.fn(),
   },
 }));
 
@@ -673,7 +672,6 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
   const transport = ledgerTransportService as unknown as {
     waitForDevice: jest.Mock;
     connect: jest.Mock;
-    cancelConnect: jest.Mock;
   };
 
   function deferred<T>() {
@@ -722,6 +720,12 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
       controller.signal
     ).catch((error: unknown) => error);
     await until(() => transport.waitForDevice.mock.calls.length === 1);
+    // The discovery wait ends on this signing's own signal.
+    expect(transport.waitForDevice).toHaveBeenCalledWith(
+      'device-acc-ledger',
+      15000,
+      controller.signal
+    );
     controller.abort();
     discovery.resolve(discoveredDevice);
     const error = await pending;
@@ -893,9 +897,13 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
       controller.signal
     ).catch((error: unknown) => error);
     await until(() => transport.connect.mock.calls.length === 1);
-    expect(transport.cancelConnect).not.toHaveBeenCalled();
+    // The connect runs on this signing's own signal, so the abort ends it.
+    expect(transport.connect).toHaveBeenCalledWith(
+      'device-acc-ledger',
+      expect.objectContaining({ signal: controller.signal })
+    );
+    expect(controller.signal.aborted).toBe(false);
     controller.abort();
-    expect(transport.cancelConnect).toHaveBeenCalledTimes(1);
     connect.reject(new Error('Connection cancelled'));
     const error = await pending;
 
@@ -947,7 +955,7 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
     }
   );
 
-  it('completedConnectLeavesNoAbortListener', async () => {
+  it('abortAfterConnectCompletesStillCancelsSigning', async () => {
     setWallet([ledgerAccount(LEDGER, 'acc-ledger')]);
     const txn = paymentTxn(LEDGER.addr);
     deviceBlob(txn);
@@ -975,9 +983,13 @@ describe('SecureKeyManager.signTransaction (Ledger abort signal)', () => {
     verify.resolve();
     const error = await pending;
 
-    // The connect had already finished: the abort reaches no connect.
+    // The connect had already finished on this signal; the abort then ends
+    // the signing before the device signs.
     expect(transport.connect).toHaveBeenCalledTimes(1);
-    expect(transport.cancelConnect).not.toHaveBeenCalled();
+    expect(transport.connect).toHaveBeenCalledWith(
+      'device-acc-ledger',
+      expect.objectContaining({ signal: controller.signal })
+    );
     expect((error as Error).message).toBe('Signing cancelled');
     expect(mockLedgerSignTransaction).not.toHaveBeenCalled();
   });

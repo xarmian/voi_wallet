@@ -517,9 +517,9 @@ export class SecureKeyManager {
 
   /**
    * Bring the account's Ledger to a connected, verified state. Every await is
-   * followed by a check of `signal`. The check before connect() has no await
-   * between it and the call, so an abort either stops the connect from
-   * starting or lands while it runs, where the abort listener cancels it.
+   * followed by a check of `signal`. The discovery wait and the connect run on
+   * `signal` themselves, so an abort that lands while either runs ends that
+   * call alone and leaves any other caller's connect running.
    */
   private static async ensureLedgerDeviceReady(
     account: LedgerAccountMetadata,
@@ -580,7 +580,8 @@ export class SecureKeyManager {
         // Begin active discovery and wait until it appears
         const discovered = await ledgerTransportService.waitForDevice(
           account.deviceId,
-          15000
+          15000,
+          signal
         );
         throwIfSigningAborted(signal);
         if (discovered) {
@@ -604,19 +605,13 @@ export class SecureKeyManager {
       );
     }
 
-    // Attempt a connect (for newly discovered or connected devices).
-    // No await between this check and the call. While the connect runs, any
-    // abort of this signal cancels it; the listener is removed on every exit.
+    // Attempt a connect (for newly discovered or connected devices). It runs
+    // on this signing's signal, so an abort while it runs cancels it.
     throwIfSigningAborted(signal);
-    const cancelConnect = () => ledgerTransportService.cancelConnect();
-    signal?.addEventListener('abort', cancelConnect, { once: true });
-    try {
-      await ledgerTransportService.connect(deviceInfo.id, {
-        transportType: deviceInfo.type,
-      });
-    } finally {
-      signal?.removeEventListener('abort', cancelConnect);
-    }
+    await ledgerTransportService.connect(deviceInfo.id, {
+      transportType: deviceInfo.type,
+      signal,
+    });
     throwIfSigningAborted(signal);
 
     const refreshedDevice = ledgerTransportService.getConnectedDevice();

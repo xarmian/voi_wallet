@@ -33,7 +33,6 @@ jest.mock('@/services/ledger/transport', () => ({
     getConnectedDevice: jest.fn(),
     getDevices: jest.fn(() => []),
     connect: jest.fn(),
-    cancelConnect: jest.fn(),
   },
 }));
 jest.mock('@/services/ledger/algorand', () => ({
@@ -382,10 +381,10 @@ describe('recovery retry after a cancel starts no device connect', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  // The abort cancels the recovery connect it lands on; the transport's
-  // 'Connection cancelled' rejection still surfaces as the cancel.
+  // The recovery connect runs on the send's own signal, so the abort ends it;
+  // the transport's 'Connection cancelled' rejection still surfaces as the
+  // cancel.
   it('abortDuringRecoveryConnectCancelsTheConnect', async () => {
-    const cancelConnect = ledgerTransportService.cancelConnect as jest.Mock;
     const controller = new AbortController();
     const connecting = deferred<void>();
     connect.mockReturnValueOnce(connecting.promise);
@@ -398,9 +397,12 @@ describe('recovery retry after a cancel starts no device connect', () => {
       { signal: controller.signal }
     ).catch((error: unknown) => error);
     await until(() => connect.mock.calls.length === 1);
-    expect(cancelConnect).not.toHaveBeenCalled();
+    expect(connect).toHaveBeenCalledWith(
+      'device',
+      expect.objectContaining({ signal: controller.signal })
+    );
+    expect(controller.signal.aborted).toBe(false);
     controller.abort();
-    expect(cancelConnect).toHaveBeenCalledTimes(1);
     connecting.reject(new Error('Connection cancelled'));
     const error = await send;
     expect(verifyApp).not.toHaveBeenCalled();
