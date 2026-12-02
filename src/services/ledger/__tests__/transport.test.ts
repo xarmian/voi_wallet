@@ -878,6 +878,72 @@ describe('connect claim is released on every exit', () => {
     expect(claim()).toEqual(RELEASED);
   });
 
+  it('secondConnectReusesFirstTransport', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    // The second connect waits while the first is opening the same device.
+    mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    expect(second.status).toBe('pending');
+
+    const fakeA = makeFakeTransport();
+    resolveOpen(fakeA);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(fakeA.off).not.toHaveBeenCalled();
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('overlapAfterWaitTimeoutKeepsFirstCommit', async () => {
+    const { first, second, opens } = await twoOverlappingClaims();
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second attempt's open lands after the first has committed.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeB.close).toHaveBeenCalled();
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
   /** The per-call and per-claim counters connect() keeps. */
   const counters = () => {
     const s = service as unknown as {

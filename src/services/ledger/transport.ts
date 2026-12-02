@@ -344,20 +344,30 @@ export class LedgerTransportService {
       console.log('Ledger Connection In Progress, Waiting...');
       await this.waitWhileConnecting((timeoutMs || 30000) / 3);
       if (isCancelled()) throw new Error('Connection cancelled');
+      const reused = this.reusable(deviceId, forceReconnect);
+      if (reused) {
+        console.log('Ledger Reusing Transport After Wait');
+        return reused;
+      }
     }
 
     if (this.connectingDeviceId) {
       console.log('Ledger Another Connection In Progress, Waiting...');
       await this.awaitActiveConnection((timeoutMs || 30000) / 3);
       if (isCancelled()) throw new Error('Connection cancelled');
-      if (
-        this.currentTransport &&
-        this.currentDeviceId === deviceId &&
-        !forceReconnect
-      ) {
+      const reused = this.reusable(deviceId, forceReconnect);
+      if (reused) {
         console.log('Ledger Reusing Transport After Wait');
-        return this.currentTransport;
+        return reused;
       }
+    }
+
+    // A transport another call committed while this one waited, which this
+    // call cannot reuse, is closed before claiming so it is never orphaned.
+    if (this.currentTransport) {
+      console.log('Ledger Transport Committed During Wait, Disconnecting');
+      await this.disconnect();
+      if (isCancelled()) throw new Error('Connection cancelled');
     }
 
     this.connectingDeviceId = deviceId;
@@ -387,6 +397,14 @@ export class LedgerTransportService {
         if (isCancelled()) {
           lastError = new Error('Connection cancelled');
           break;
+        }
+        if (attempt >= 2) {
+          // Another call may have connected this device during the retry wait.
+          const reused = this.reusable(deviceId, forceReconnect);
+          if (reused) {
+            console.log('Ledger Reusing Transport Before Retry');
+            return reused;
+          }
         }
         try {
           console.log(`Ledger Connection Attempt ${attempt}`);
@@ -439,6 +457,17 @@ export class LedgerTransportService {
             } catch {}
             lastError = new Error('Connection cancelled');
             break;
+          }
+
+          // Another call committed this device while our open was pending:
+          // keep the first commit and close ours instead of orphaning it.
+          const committed = this.currentTransport;
+          if (committed && this.currentDeviceId === deviceId) {
+            console.log('Ledger Device Already Connected, Closing Duplicate');
+            try {
+              await transport.close();
+            } catch {}
+            return committed;
           }
 
           this.attachDisconnectListener(transport, deviceId);
@@ -1099,6 +1128,17 @@ export class LedgerTransportService {
     } catch (e) {
       console.log('Ledger attachDisconnectListener error:', e);
     }
+  }
+
+  /**
+   * The current transport when it is for `deviceId` and the caller did not ask
+   * for a fresh connection; otherwise null.
+   */
+  private reusable(deviceId: string, force: boolean): Transport | null {
+    if (this.currentTransport && this.currentDeviceId === deviceId && !force) {
+      return this.currentTransport;
+    }
+    return null;
   }
 
   private async awaitActiveConnection(
