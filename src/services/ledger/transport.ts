@@ -110,6 +110,13 @@ interface InitializeOptions {
 }
 
 /**
+ * Ends one discovery hold taken by {@link LedgerTransportService.startDiscovery}.
+ * It drops only the channel counts that hold took, and only once, so a holder
+ * can never end another holder's discovery.
+ */
+export type DiscoveryRelease = () => void;
+
+/**
  * Centralizes Ledger transport management for BLE and USB connections.
  * Handles device discovery, permissions, connection lifecycle, and reconnection.
  */
@@ -219,14 +226,18 @@ export class LedgerTransportService {
     // consumers see previously paired Ledgers even before discovery/connect.
     await this.loadPersistedDevices();
 
+    // A disabled channel stops scanning; holders keep their counts and
+    // release them as usual.
     if (!enableBle) {
-      this.stopDiscovery({ ble: true });
+      this.stopBleDiscovery();
     }
 
     if (!enableUsb) {
-      this.stopDiscovery({ usb: true });
+      this.stopUsbDiscovery();
     }
 
+    // Discovery started here is held for the service's lifetime, so its
+    // release is not kept.
     if (autoStartDiscovery) {
       await this.startDiscovery({
         ble: enableBle,
@@ -402,9 +413,10 @@ export class LedgerTransportService {
     // From the claim above, every exit (success, cancel, permission error or a
     // failed discovery start) releases this attempt's claim in the finally
     // below, so a later connect() is never refused or left waiting on it.
+    let releaseBleScan: DiscoveryRelease | null = null;
     try {
       if (usingBle) {
-        await this.startDiscovery({ ble: true, usb: false });
+        releaseBleScan = await this.startDiscovery({ ble: true, usb: false });
       }
 
       for (let attempt = 1; ; attempt++) {
@@ -526,8 +538,12 @@ export class LedgerTransportService {
 
           // Restart BLE discovery to refresh descriptors between attempts
           if (usingBle) {
-            this.stopDiscovery({ ble: true, usb: false });
-            await this.startDiscovery({ ble: true, usb: false });
+            releaseBleScan?.();
+            releaseBleScan = null;
+            releaseBleScan = await this.startDiscovery({
+              ble: true,
+              usb: false,
+            });
           }
 
           // Wait before next retry
@@ -539,9 +555,7 @@ export class LedgerTransportService {
       console.log('Ledger Connection Aborted:', lastError?.message);
       throw lastError || new Error('Connection cancelled');
     } finally {
-      if (usingBle) {
-        this.stopDiscovery({ ble: true, usb: false });
-      }
+      releaseBleScan?.();
       releaseClaim();
     }
   }
@@ -974,34 +988,45 @@ export class LedgerTransportService {
     }
   }
 
+  /**
+   * Hold discovery on the requested channels until the returned release runs.
+   * A disabled channel is not counted, so its release does not drop it. If a
+   * start fails, the hold is released before the error is rethrown.
+   */
   async startDiscovery(
     options: { ble?: boolean; usb?: boolean } = {}
-  ): Promise<void> {
+  ): Promise<DiscoveryRelease> {
     const { ble = true, usb = true } = options;
+    const holdsBle = ble && this.bleEnabled;
+    const holdsUsb = usb && this.usbEnabled;
+
+    let released = false;
+    const release: DiscoveryRelease = () => {
+      if (released) return;
+      released = true;
+      if (holdsBle) this.releaseBleDiscovery();
+      if (holdsUsb) this.releaseUsbDiscovery();
+    };
 
     const tasks: Promise<void>[] = [];
-
-    if (ble) {
+    if (holdsBle) {
       tasks.push(this.acquireBleDiscovery());
     }
-
-    if (usb) {
+    if (holdsUsb) {
       tasks.push(this.acquireUsbDiscovery());
     }
 
-    await Promise.all(tasks);
-  }
-
-  stopDiscovery(options: { ble?: boolean; usb?: boolean } = {}): void {
-    const { ble = true, usb = true } = options;
-
-    if (ble) {
-      this.releaseBleDiscovery();
+    // Settle every channel's start before a failure releases the hold, so a
+    // start still pending never subscribes after its count was dropped.
+    const results = await Promise.allSettled(tasks);
+    const failure = results.find(
+      (result): result is PromiseRejectedResult => result.status === 'rejected'
+    );
+    if (failure) {
+      release();
+      throw failure.reason;
     }
-
-    if (usb) {
-      this.releaseUsbDiscovery();
-    }
+    return release;
   }
 
   private async openBleTransport(
@@ -1289,7 +1314,10 @@ export class LedgerTransportService {
     const shouldScanUsb =
       this.usbEnabled && (!record || record.info.type !== 'ble');
 
-    await this.startDiscovery({ ble: shouldScanBle, usb: shouldScanUsb });
+    const releaseScan = await this.startDiscovery({
+      ble: shouldScanBle,
+      usb: shouldScanUsb,
+    });
 
     try {
       if (signal?.aborted) {
@@ -1365,7 +1393,7 @@ export class LedgerTransportService {
         }
       });
     } finally {
-      this.stopDiscovery({ ble: shouldScanBle, usb: shouldScanUsb });
+      releaseScan();
     }
   }
 

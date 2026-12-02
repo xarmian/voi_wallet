@@ -174,6 +174,19 @@ const claim = () => {
 };
 const RELEASED = { isConnecting: false, connectingDeviceId: null };
 
+/** The private per-channel discovery holder counts. */
+const discoveryCounts = () => {
+  const s = ledgerTransportService as unknown as {
+    bleDiscoveryRefCount: number;
+    usbDiscoveryRefCount: number;
+  };
+  return { ble: s.bleDiscoveryRefCount, usb: s.usbDiscoveryRefCount };
+};
+
+/** Every discovery subscription the transport opened, per channel. */
+let bleSubs: { unsubscribe: jest.Mock }[] = [];
+let usbSubs: { unsubscribe: jest.Mock }[] = [];
+
 beforeEach(async () => {
   jest.useFakeTimers();
   (LedgerTransportService as unknown as { instance?: unknown }).instance =
@@ -221,12 +234,18 @@ beforeEach(async () => {
       'ensureBlePermissions'
     )
     .mockResolvedValue(true);
-  mockBleTransport.listen.mockReset().mockImplementation(() => ({
-    unsubscribe: jest.fn(),
-  }));
-  mockHidTransport.listen.mockReset().mockImplementation(() => ({
-    unsubscribe: jest.fn(),
-  }));
+  bleSubs = [];
+  usbSubs = [];
+  mockBleTransport.listen.mockReset().mockImplementation(() => {
+    const sub = { unsubscribe: jest.fn() };
+    bleSubs.push(sub);
+    return sub;
+  });
+  mockHidTransport.listen.mockReset().mockImplementation(() => {
+    const sub = { unsubscribe: jest.fn() };
+    usbSubs.push(sub);
+    return sub;
+  });
   mockBleTransport.open.mockReset();
   mockHidTransport.open.mockReset();
   jest
@@ -280,5 +299,33 @@ describe('ending a Ledger flow ends its connect', () => {
 
     expect(mockBleTransport.open).not.toHaveBeenCalled();
     expect(claim()).toEqual(RELEASED);
+  });
+});
+
+describe('ending a Ledger flow releases only its own discovery', () => {
+  it('signingCancelRestoresHolderCounts', async () => {
+    // Another holder, such as the device list, keeps discovery running.
+    const holder = await ledgerTransportService.startDiscovery({
+      ble: true,
+      usb: true,
+    });
+    expect(discoveryCounts()).toEqual({ ble: 1, usb: 1 });
+    const controller = await flowInConnectLoop();
+
+    controller.cancel({ byUser: true });
+    controller.resetAfterDismiss();
+    await jest.advanceTimersByTimeAsync(5_000);
+
+    expect(claim()).toEqual(RELEASED);
+    expect(discoveryCounts()).toEqual({ ble: 1, usb: 1 });
+    expect(bleSubs).toHaveLength(1);
+    expect(bleSubs[0].unsubscribe).not.toHaveBeenCalled();
+    expect(usbSubs[0].unsubscribe).not.toHaveBeenCalled();
+
+    holder();
+    expect(discoveryCounts()).toEqual({ ble: 0, usb: 0 });
+    expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    controller.cleanup();
   });
 });

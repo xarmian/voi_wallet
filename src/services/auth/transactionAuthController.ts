@@ -31,6 +31,7 @@ import { LedgerSigningInfo, WalletAccount, AccountType } from '@/types/wallet';
 import {
   ledgerTransportService,
   LedgerDeviceInfo,
+  type DiscoveryRelease,
 } from '@/services/ledger/transport';
 import {
   ledgerAlgorandService,
@@ -132,6 +133,12 @@ export interface TransactionAuthState_Interface {
   result: UnifiedSigningResult | null;
 }
 
+/** What one Ledger flow started: its connects' signal and discovery holds. */
+interface LedgerFlowScope {
+  abort: AbortController;
+  releases: DiscoveryRelease[];
+}
+
 /**
  * Unified Transaction Authentication Controller
  * Manages the complete authentication and signing flow for ALL transaction types
@@ -180,8 +187,9 @@ export class TransactionAuthController {
   private userExplicitlyRejected: boolean = false;
   private signingAbortController: AbortController | null = null;
   // The current Ledger flow's own scope: every connect the flow starts runs on
-  // its signal, so ending the flow ends those connects and no other caller's.
-  private ledgerFlowScope: { abort: AbortController } | null = null;
+  // its signal and every discovery hold it takes is kept in releases, so
+  // ending the flow ends those connects and holds and no other caller's.
+  private ledgerFlowScope: LedgerFlowScope | null = null;
   private signerRunToken: symbol | null = null;
   private reviewLapseUnsubscribe: (() => void) | null = null;
   private userCancelled = false;
@@ -775,18 +783,48 @@ export class TransactionAuthController {
   }
 
   /** The current Ledger flow's scope, created on first use. */
-  private ledgerScope(): { abort: AbortController } {
+  private ledgerScope(): LedgerFlowScope {
     if (!this.ledgerFlowScope) {
-      this.ledgerFlowScope = { abort: new AbortController() };
+      this.ledgerFlowScope = { abort: new AbortController(), releases: [] };
     }
     return this.ledgerFlowScope;
   }
 
-  /** End the current Ledger flow's scope, aborting the connects it started. */
+  /**
+   * Hold BLE and USB discovery for the current flow. A hold that lands after
+   * its flow's scope ended is released at once.
+   */
+  private async acquireFlowDiscovery(): Promise<void> {
+    const scope = this.ledgerScope();
+    const release = await ledgerTransportService.startDiscovery({
+      ble: true,
+      usb: true,
+    });
+    if (this.ledgerFlowScope === scope) {
+      scope.releases.push(release);
+    } else {
+      release();
+    }
+  }
+
+  /** Release the current flow's discovery holds, leaving its connects. */
+  private releaseFlowDiscovery(): void {
+    const releases = this.ledgerFlowScope?.releases.splice(0) ?? [];
+    for (const release of releases) {
+      release();
+    }
+  }
+
+  /**
+   * End the current Ledger flow's scope: abort the connects it started and
+   * release the discovery it holds.
+   */
   private endLedgerFlowScope(): void {
     const scope = this.ledgerFlowScope;
+    if (!scope) return;
+    this.releaseFlowDiscovery();
     this.ledgerFlowScope = null;
-    scope?.abort.abort();
+    scope.abort.abort();
   }
 
   /**
@@ -812,7 +850,7 @@ export class TransactionAuthController {
 
     // Proactively start discovery for both BLE and USB so WalletConnect can pick up devices turning on later
     try {
-      await ledgerTransportService.startDiscovery({ ble: true, usb: true });
+      await this.acquireFlowDiscovery();
     } catch {}
 
     try {
@@ -866,9 +904,7 @@ export class TransactionAuthController {
           ledgerStatus: 'ready',
         });
         // Stop active discovery once ready
-        try {
-          ledgerTransportService.stopDiscovery({ ble: true, usb: true });
-        } catch {}
+        this.releaseFlowDiscovery();
         await this.maybeStartSigningIfReady();
       } else {
         // Try to find and connect to the device
@@ -913,9 +949,7 @@ export class TransactionAuthController {
                 return; // aborted during verification
               }
               this.updateState({ ledgerStatus: 'ready' });
-              try {
-                ledgerTransportService.stopDiscovery({ ble: true, usb: true });
-              } catch {}
+              this.releaseFlowDiscovery();
               await this.maybeStartSigningIfReady();
             } catch (connectError) {
               if (
@@ -2458,16 +2492,14 @@ export class TransactionAuthController {
 
         if (shouldRestartDiscovery) {
           // Ensure discovery continues so we detect the Ledger coming back online
-          void ledgerTransportService
-            .startDiscovery({ ble: true, usb: true })
-            .catch((startError) => {
-              if (__DEV__) {
-                console.warn(
-                  'Failed to (re)start Ledger discovery during retry preparation',
-                  redactError(startError)
-                );
-              }
-            });
+          void this.acquireFlowDiscovery().catch((startError) => {
+            if (__DEV__) {
+              console.warn(
+                'Failed to (re)start Ledger discovery during retry preparation',
+                redactError(startError)
+              );
+            }
+          });
         }
 
         this.updateState({
@@ -2665,16 +2697,6 @@ export class TransactionAuthController {
     this.isSigningInProgress = false;
     this.ledgerVerificationCache = null; // Clear cache on cancel
     this.cancelLedgerAutoRecovery();
-    try {
-      ledgerTransportService.stopDiscovery({ ble: true, usb: true });
-    } catch (stopError) {
-      if (__DEV__) {
-        console.warn(
-          'Failed to stop Ledger discovery on cancel',
-          redactError(stopError)
-        );
-      }
-    }
 
     // Abort any active signing process
     if (this.signingAbortController) {
@@ -2722,16 +2744,6 @@ export class TransactionAuthController {
     this.ledgerVerificationCache = null;
     this.deviceVerificationInProgress = false;
     this.cancelLedgerAutoRecovery();
-    try {
-      ledgerTransportService.stopDiscovery({ ble: true, usb: true });
-    } catch (stopError) {
-      if (__DEV__) {
-        console.warn(
-          'Failed to stop Ledger discovery during reset',
-          redactError(stopError)
-        );
-      }
-    }
 
     if (this.signingAbortController) {
       this.signingAbortController.abort();

@@ -735,7 +735,7 @@ describe('connect claim is released on every exit', () => {
     jest
       .spyOn(service, 'startDiscovery')
       .mockRejectedValueOnce(new Error('discovery start failed'))
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(() => {});
     jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
 
     await expect(
@@ -1196,5 +1196,130 @@ describe('connect claim is released on every exit', () => {
     expect(waiting.status).toBe('rejected');
     expect((waiting.error as Error).message).toBe('Connection cancelled');
     expect(bleCount()).toBe(before);
+  });
+});
+
+describe('discovery leases', () => {
+  /** The private per-channel discovery holder counts. */
+  const counts = () => {
+    const s = service as unknown as {
+      bleDiscoveryRefCount: number;
+      usbDiscoveryRefCount: number;
+    };
+    return { ble: s.bleDiscoveryRefCount, usb: s.usbDiscoveryRefCount };
+  };
+  const setBleEnabled = (enabled: boolean) => {
+    (service as unknown as { bleEnabled: boolean }).bleEnabled = enabled;
+  };
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+
+  let bleSubs: { unsubscribe: jest.Mock }[];
+  let usbSubs: { unsubscribe: jest.Mock }[];
+
+  beforeEach(() => {
+    jest
+      .spyOn(
+        service as unknown as {
+          ensureBlePermissions: () => Promise<boolean>;
+        },
+        'ensureBlePermissions'
+      )
+      .mockResolvedValue(true);
+    bleSubs = [];
+    usbSubs = [];
+    mockBleTransport.listen.mockReset().mockImplementation(() => {
+      const sub = { unsubscribe: jest.fn() };
+      bleSubs.push(sub);
+      return sub;
+    });
+    mockHidTransport.listen.mockReset().mockImplementation(() => {
+      const sub = { unsubscribe: jest.fn() };
+      usbSubs.push(sub);
+      return sub;
+    });
+  });
+
+  it('releaseIsIdempotent', async () => {
+    const holder = await service.startDiscovery({ ble: false, usb: true });
+    const lease = await service.startDiscovery({ ble: false, usb: true });
+    expect(counts().usb).toBe(2);
+
+    lease();
+    lease();
+
+    expect(counts().usb).toBe(1);
+    expect(usbSubs[0].unsubscribe).not.toHaveBeenCalled();
+    holder();
+    expect(counts().usb).toBe(0);
+    expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('disabledChannelReleaseDoesNotDropOtherHolder', async () => {
+    const holder = await service.startDiscovery({ ble: true, usb: false });
+    expect(counts().ble).toBe(1);
+
+    // A lease taken while BLE is disabled holds no BLE count, so its release
+    // must not take the other holder's.
+    setBleEnabled(false);
+    const lease = await service.startDiscovery({ ble: true, usb: false });
+    expect(counts().ble).toBe(1);
+    lease();
+
+    expect(counts().ble).toBe(1);
+    expect(bleSubs[0].unsubscribe).not.toHaveBeenCalled();
+    setBleEnabled(true);
+    holder();
+    expect(counts().ble).toBe(0);
+    expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('failedStartRollsBack', async () => {
+    mockHidTransport.listen.mockImplementationOnce(() => {
+      throw new Error('listen failed');
+    });
+
+    await expect(
+      service.startDiscovery({ ble: false, usb: true })
+    ).rejects.toThrow('listen failed');
+
+    expect(counts().usb).toBe(0);
+    // The next lease starts discovery again instead of joining a dead count.
+    const lease = await service.startDiscovery({ ble: false, usb: true });
+    expect(mockHidTransport.listen).toHaveBeenCalledTimes(2);
+    expect(counts().usb).toBe(1);
+    lease();
+    expect(counts().usb).toBe(0);
+  });
+
+  it('abortedConnectReleasesOnlyItsOwnScan', async () => {
+    const holder = await service.startDiscovery({ ble: true, usb: true });
+    expect(counts()).toEqual({ ble: 1, usb: 1 });
+
+    // An unknown BLE device that never appears: connect holds its own BLE
+    // scan and waitForDevice scans both channels.
+    const abort = new AbortController();
+    const outcome = service
+      .connect('ble-absent', { transportType: 'ble', signal: abort.signal })
+      .then(
+        () => null,
+        (error: Error) => error
+      );
+    await jest.advanceTimersByTimeAsync(100);
+    expect(counts()).toEqual({ ble: 3, usb: 2 });
+
+    abort.abort();
+    await flushMicrotasks();
+
+    expect((await outcome)?.message).toBe('Connection cancelled');
+    expect(counts()).toEqual({ ble: 1, usb: 1 });
+    expect(bleSubs).toHaveLength(1);
+    expect(bleSubs[0].unsubscribe).not.toHaveBeenCalled();
+    expect(usbSubs[0].unsubscribe).not.toHaveBeenCalled();
+    holder();
+    expect(counts()).toEqual({ ble: 0, usb: 0 });
+    expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

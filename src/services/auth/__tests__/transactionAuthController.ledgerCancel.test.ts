@@ -47,8 +47,7 @@ jest.mock('@/services/wallet', () => ({
 }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
-    startDiscovery: jest.fn(),
-    stopDiscovery: jest.fn(),
+    startDiscovery: jest.fn(async () => () => {}),
     on: jest.fn(),
     off: jest.fn(),
     getConnectedDevice: jest.fn(),
@@ -181,7 +180,7 @@ beforeEach(() => {
   transport.on.mockReset();
   transport.getDevices.mockReturnValue([DEVICE]);
   transport.getConnectedDevice.mockReturnValue(DEVICE);
-  transport.startDiscovery.mockResolvedValue(undefined);
+  transport.startDiscovery.mockResolvedValue(() => {});
   (ledgerAlgorandService.verifyApp as jest.Mock).mockResolvedValue(undefined);
   (
     LedgerAlgorandService.isCurrentlySigningTransaction as jest.Mock
@@ -625,6 +624,45 @@ describe('ledger connect cancelled', () => {
     expect(signals[1]!.aborted).toBe(false);
     c1.cleanup();
     c2.cleanup();
+  });
+
+  it('eachFlowLeaseReleasedOnce', async () => {
+    const releases: jest.Mock[] = [];
+    transport.startDiscovery.mockImplementation(async () => {
+      const release = jest.fn();
+      releases.push(release);
+      return release;
+    });
+
+    // A flow the user cancels while its connect is pending.
+    pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(releases).toHaveLength(1);
+    userCancelsAndDismisses(controller);
+    await flush();
+    expect(releases[0]).toHaveBeenCalledTimes(1);
+
+    // A flow that reaches ready releases its discovery then, and not again
+    // when it ends.
+    const connect = pendingConnect();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(releases).toHaveLength(2);
+    expect(releases[1]).not.toHaveBeenCalled();
+    transport.getConnectedDevice.mockReturnValue(DEVICE);
+    connect.resolve({});
+    await flush();
+    expect(signer).toHaveBeenCalledTimes(1);
+    expect(releases[1]).toHaveBeenCalledTimes(1);
+
+    controller.cleanup();
+    await flush();
+    expect(releases).toHaveLength(2);
+    for (const release of releases) {
+      expect(release).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('without a user cancel still retries the connect once', async () => {

@@ -236,9 +236,7 @@ jest.mock('@/services/transactions/unifiedSigner', () => ({
 }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
-    startDiscovery: jest.fn(),
-    stopDiscovery: jest.fn(),
-    cancelConnect: jest.fn(),
+    startDiscovery: jest.fn(async () => () => {}),
     getConnectedDevice: () => null,
     getDevices: () => [],
     on: (event: string, cb: (...args: any[]) => void) => {
