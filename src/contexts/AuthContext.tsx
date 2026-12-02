@@ -360,6 +360,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearInterval(activityTimer.current);
     }
 
+    // A pending one-shot session timer was armed with the previous timeout. A
+    // timeout change must not leave it armed: the interval below locks on the
+    // new value from lastActivity, and 'never' must not lock at all.
+    if (sessionTimer.current) {
+      clearTimeout(sessionTimer.current);
+      sessionTimer.current = undefined;
+    }
+
     // Don't set up timeout monitoring if timeout is set to 'never'
     if (authState.timeoutMinutes === 'never') {
       return;
@@ -998,12 +1006,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(sessionTimer.current);
     }
 
+    // Read the current setting from the ref, not the closed-over authState: a
+    // caller holding an older updateActivity must not arm a timer on a stale
+    // timeout.
+    const timeoutMinutes = authStateRef.current.timeoutMinutes;
+
     // Don't set a new timer if timeout is 'never'
-    if (authState.timeoutMinutes === 'never') {
+    if (timeoutMinutes === 'never') {
       return;
     }
 
-    const timeoutMs = authState.timeoutMinutes * 60 * 1000;
+    const timeoutMs = timeoutMinutes * 60 * 1000;
 
     sessionTimer.current = setTimeout(() => {
       lock();
