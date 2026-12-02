@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { WalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure';
 import { storeMnemonicSecret } from '@/utils/accountQRParser';
+import { nextNumberedAccountLabel } from '@/utils/accountLabel';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
 import { useWalletStore } from '@/store/walletStore';
 import { AccountType, backupVerifiedAtImport } from '@/types/wallet';
@@ -40,6 +41,7 @@ export default function CreateAccountScreen() {
   const [accountLabel, setAccountLabel] = useState('');
   const importAccount = useWalletStore((state) => state.importAccount);
   const setActiveAccount = useWalletStore((state) => state.setActiveAccount);
+  const accounts = useWalletStore((state) => state.wallet?.accounts);
 
   useFocusEffect(
     useCallback(() => {
@@ -112,7 +114,9 @@ export default function CreateAccountScreen() {
       // as un-backed-up and the Home banner keeps prompting.
       const newAccount = await importAccount({
         type: AccountType.STANDARD,
-        label: normalizedLabel || `Account ${Date.now()}`,
+        label:
+          normalizedLabel ||
+          nextNumberedAccountLabel((accounts ?? []).map((a) => a.label)),
         mnemonic,
         backupVerified: backupVerifiedAtImport('quiz', result.verified),
       });

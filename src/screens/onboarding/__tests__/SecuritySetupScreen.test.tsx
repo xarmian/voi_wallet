@@ -27,6 +27,7 @@ jest.mock('@/store/walletStore', () => ({
       refresh: mockRefresh,
       importAccount: mockStoreImportAccount,
       setActiveAccount: mockSetActiveAccount,
+      wallet: { accounts: [{ label: 'Main Account' }, { label: 'Savings' }] },
     }),
   },
 }));
@@ -1058,7 +1059,8 @@ describe('TASK-522: adding an account to a wallet with no PIN', () => {
       expect.objectContaining({
         mnemonic: FAKE_MNEMONIC,
         backupVerified: true,
-        label: expect.stringMatching(/^Account \d+$/),
+        // TASK-586: the next free number after the wallet's two accounts.
+        label: 'Account 3',
       })
     );
     expect(mockSetActiveAccount).toHaveBeenCalledWith('added-account-id');
