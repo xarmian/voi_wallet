@@ -45,6 +45,31 @@ import { redactAddress } from '@/utils/logRedaction';
 
 const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
 
+const LOGGABLE_NOTIFICATION_TYPES: readonly string[] = [
+  'message',
+  'payment',
+  'arc200',
+  'arc72',
+  'key_registration',
+  'test',
+];
+
+/**
+ * A notification's type for a log line, and nothing else from its payload: the
+ * data carries addresses, a txid and an amount. Only a known type is echoed,
+ * since the value arrives in the push payload.
+ */
+function notificationTypeForLog(data: unknown): string {
+  const type =
+    data && typeof data === 'object'
+      ? (data as { type?: unknown }).type
+      : undefined;
+  if (type === undefined) return 'none';
+  return typeof type === 'string' && LOGGABLE_NOTIFICATION_TYPES.includes(type)
+    ? type
+    : 'unrecognised';
+}
+
 // Flag to track if notification handler has been configured
 let notificationHandlerConfigured = false;
 
@@ -238,8 +263,8 @@ class NotificationService {
     // If there was a pending notification tap before the handler was set, process it now
     if (this.pendingNotificationTap) {
       console.log(
-        'Processing pending notification tap:',
-        this.pendingNotificationTap
+        'Processing pending notification tap, type:',
+        notificationTypeForLog(this.pendingNotificationTap)
       );
       const pendingData = this.pendingNotificationTap;
       const pendingId = this.pendingNotificationTapId;
@@ -443,7 +468,10 @@ class NotificationService {
       return false;
     }
 
-    console.log('Account subscribed to notifications:', validatedAddress);
+    console.log(
+      'Account subscribed to notifications:',
+      redactAddress(validatedAddress)
+    );
     return true;
   }
 
@@ -661,7 +689,10 @@ class NotificationService {
       return false;
     }
 
-    console.log('Account unsubscribed from notifications:', validatedAddress);
+    console.log(
+      'Account unsubscribed from notifications:',
+      redactAddress(validatedAddress)
+    );
     return true;
   }
 
@@ -718,7 +749,10 @@ class NotificationService {
       return false;
     }
 
-    console.log('Account notifications disabled:', validatedAddress);
+    console.log(
+      'Account notifications disabled:',
+      redactAddress(validatedAddress)
+    );
     return true;
   }
 
@@ -1005,10 +1039,12 @@ class NotificationService {
     // Handle notifications received while app is foregrounded
     this.notificationListener = Notifications.addNotificationReceivedListener(
       (notification) => {
-        console.log('Notification received in foreground:', notification);
-
         // Show in-app toast for foreground notifications
         const { title, body, data } = notification.request.content;
+        console.log(
+          'Notification received in foreground, type:',
+          notificationTypeForLog(data)
+        );
         if (title || body) {
           Toast.show({
             type: 'info',
@@ -1042,7 +1078,7 @@ class NotificationService {
           console.log('[Notifications] Tap dropped by a wipe');
           return;
         }
-        console.log('Notification tapped:', data);
+        console.log('Notification tapped, type:', notificationTypeForLog(data));
 
         if (this.onNotificationTap) {
           this.onNotificationTap(data, notificationId);
