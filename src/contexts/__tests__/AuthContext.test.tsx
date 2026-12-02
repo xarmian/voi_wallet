@@ -1295,6 +1295,109 @@ describe('AuthContext — inactivity timeout lock', () => {
   });
 });
 
+describe('AuthContext — changing the auto-lock timeout', () => {
+  const MINUTE = 60 * 1000;
+  // Mirrors ACTIVITY_CHECK_INTERVAL in AuthContext.
+  const CHECK_INTERVAL = 30 * 1000;
+
+  // Boot with the given stored timeout, then unlock with the PIN.
+  const unlockedSession = async (initialTimeout: number | 'never') => {
+    mockGetPinTimeout.mockResolvedValue(initialTimeout);
+    const rendered = await mountAuth();
+    await act(async () => {
+      await rendered.result.current.unlock(TEST_PIN);
+    });
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+    expect(rendered.result.current.authState.timeoutMinutes).toBe(
+      initialTimeout
+    );
+    return rendered;
+  };
+
+  const advance = async (ms: number) => {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      await Promise.resolve();
+    });
+  };
+
+  const changeTimeoutTo = async (
+    rendered: Awaited<ReturnType<typeof unlockedSession>>,
+    next: number | 'never'
+  ) => {
+    mockGetPinTimeout.mockResolvedValue(next);
+    await act(async () => {
+      await rendered.result.current.updateTimeoutSetting();
+    });
+    expect(rendered.result.current.authState.timeoutMinutes).toBe(next);
+  };
+
+  it('timeoutRaisedAfterActivity_locksOnNewTimeout', async () => {
+    const rendered = await unlockedSession(1);
+
+    await act(async () => {
+      rendered.result.current.updateActivity();
+    });
+    await changeTimeoutTo(rendered, 5);
+
+    // The old one-minute timer must not fire.
+    await advance(90 * 1000);
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+
+    // Still inside the new five-minute window.
+    await advance(3 * MINUTE);
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+
+    // Past five minutes after the activity, plus one check interval.
+    await advance(5 * MINUTE + CHECK_INTERVAL - (90 * 1000 + 3 * MINUTE));
+    expect(rendered.result.current.authState.isLocked).toBe(true);
+    expect(rendered.result.current.authState.isAuthenticated).toBe(false);
+  });
+
+  it('timeoutSetToNeverAfterActivity_neverLocks', async () => {
+    const rendered = await unlockedSession(1);
+
+    await act(async () => {
+      rendered.result.current.updateActivity();
+    });
+    await changeTimeoutTo(rendered, 'never');
+
+    await advance(10 * MINUTE);
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+    expect(rendered.result.current.authState.isAuthenticated).toBe(true);
+  });
+
+  it('staleUpdateActivityReference_usesCurrentTimeout', async () => {
+    const rendered = await unlockedSession(1);
+
+    // A caller that captured updateActivity while the timeout was one minute.
+    const staleUpdateActivity = rendered.result.current.updateActivity;
+
+    await changeTimeoutTo(rendered, 5);
+
+    await act(async () => {
+      staleUpdateActivity();
+    });
+
+    await advance(90 * 1000);
+    expect(rendered.result.current.authState.isLocked).toBe(false);
+  });
+
+  it('timeoutLoweredAfterActivity_locksOnNewTimeout', async () => {
+    const rendered = await unlockedSession(5);
+
+    await act(async () => {
+      rendered.result.current.updateActivity();
+    });
+    await changeTimeoutTo(rendered, 1);
+
+    // One minute after the activity plus one check interval.
+    await advance(MINUTE + CHECK_INTERVAL);
+    expect(rendered.result.current.authState.isLocked).toBe(true);
+    expect(rendered.result.current.authState.isAuthenticated).toBe(false);
+  });
+});
+
 describe('AuthContext — background/foreground app-state lock', () => {
   it('locks after the background grace period expires', async () => {
     const { result } = await mountAuth();
