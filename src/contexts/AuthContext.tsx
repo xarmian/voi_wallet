@@ -24,6 +24,7 @@ import { SecurityUtils } from '@/utils/security';
 import { DeepLinkService } from '@/services/deeplink';
 import { redactError } from '@/utils/logRedaction';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
@@ -436,8 +437,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // as the lock reads) or the wipe cannot finish, go to the recovery screen
       // (zero wallet access; its Retry runs this again); never onboarding. The
       // "deleted" notice is shown only after the wipe reports complete, and only
-      // by the caller that started it (a wipe already running is joined, not
-      // duplicated).
+      // by the caller that started it, while no later press has claimed the
+      // outcome (a wipe already running is joined, not duplicated).
       // Skipped on a LIVE unlocked session (a recheck after ChangePin etc.): unlock
       // refuses while a wipe is pending (below) and wipes start from the lock and
       // recovery screens, so an unlocked session cannot have one pending, and a
@@ -487,6 +488,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (wipePending) {
           const startedHere = !isWipeInFlight();
           let finished = false;
+          // The boot claims only a wipe it starts, so a later press that joins
+          // it reports the outcome instead.
+          const isOwner = startedHere ? claimWipeOutcome() : () => false;
           try {
             await withTimeout(
               wipeAllLocalData(),
@@ -511,9 +515,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               'Interrupted wipe left library caches:',
               redactError(error)
             );
-            if (startedHere) showWipeIncompleteNotice(error);
+            if (startedHere && isOwner()) showWipeIncompleteNotice(error);
           }
-          if (finished && startedHere) showWipeCompleteNotice();
+          if (finished && startedHere && isOwner()) showWipeCompleteNotice();
         }
       }
 

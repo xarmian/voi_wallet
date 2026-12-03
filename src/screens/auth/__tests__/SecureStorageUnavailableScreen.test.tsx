@@ -16,9 +16,9 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 
-import SecureStorageUnavailableScreen, {
-  RECOVERY_WIPE_DEADLINE_MS,
-} from '../SecureStorageUnavailableScreen';
+import SecureStorageUnavailableScreen from '../SecureStorageUnavailableScreen';
+import { WIPE_SCREEN_DEADLINE_MS } from '@/services/wipe/deadline';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import { AccountSecureStorage } from '@/services/secure';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
@@ -399,7 +399,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
     });
 
     it('the recovery deadline is 120 s', () => {
-      expect(RECOVERY_WIPE_DEADLINE_MS).toBe(120000);
+      expect(WIPE_SCREEN_DEADLINE_MS).toBe(120000);
     });
 
     it('a wipe that finishes after 8 s shows the complete notice, not the incomplete one', async () => {
@@ -412,7 +412,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       expect(screen.queryByText(ERROR_TEXT)).toBeNull();
 
       await advance(4000);
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_COMPLETE_NOTICE.title)).toBe(1);
       expect(titles()).not.toContain(WIPE_INCOMPLETE_NOTICE.title);
       expect(onRetry).toHaveBeenCalledTimes(1);
@@ -427,7 +427,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       expect(titles()).not.toContain(WIPE_INCOMPLETE_NOTICE.title);
 
       await advance(4000);
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       expect(titles()).not.toContain(WIPE_COMPLETE_NOTICE.title);
       expect(onRetry).not.toHaveBeenCalled();
@@ -444,7 +444,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       expect(screen.queryByText('Resetting…')).not.toBeNull();
       expect(resetDisabled()).toBe(true);
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS - 8000 - 1);
+      await advance(WIPE_SCREEN_DEADLINE_MS - 8000 - 1);
       expect(titles()).not.toContain(WIPE_INCOMPLETE_NOTICE.title);
 
       await advance(1);
@@ -470,7 +470,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, count } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       expect(count(WIPE_COMPLETE_NOTICE.title)).toBe(0);
       expect(onRetry).not.toHaveBeenCalled();
@@ -489,7 +489,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, titles, count, screen } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       const shown = titles().length;
 
@@ -510,7 +510,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const { alertSpy, onRetry, titles, count, screen, pressReset } =
         await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       expect(screen.queryByText(ERROR_TEXT)).not.toBeNull();
 
@@ -548,7 +548,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, count, screen } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       await screen.unmount();
 
       held.reject(new WipeCachesIncompleteError(['cache:web-data']));
@@ -562,7 +562,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, count, pressReset } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       await pressReset();
       expect(mockClearAll).toHaveBeenCalledTimes(1);
 
@@ -578,7 +578,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, count, screen } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       await screen.unmount();
 
@@ -593,7 +593,7 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       const held = holdClearAll();
       const { alertSpy, onRetry, count, pressReset } = await startReset();
 
-      await advance(RECOVERY_WIPE_DEADLINE_MS);
+      await advance(WIPE_SCREEN_DEADLINE_MS);
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
 
       await pressReset();
@@ -607,6 +607,16 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       expect(mockClearAllWallets).toHaveBeenCalledTimes(1);
       expect(onRetry).toHaveBeenCalledTimes(1);
+      alertSpy.mockRestore();
+    });
+
+    it('a reset press claims the wipe outcome, so an earlier press elsewhere no longer owns it (TASK-593)', async () => {
+      // A press made earlier, as the lock screen's Delete Everything makes one.
+      const earlierPress = claimWipeOutcome();
+      expect(earlierPress()).toBe(true);
+      holdClearAll();
+      const { alertSpy } = await startReset();
+      expect(earlierPress()).toBe(false);
       alertSpy.mockRestore();
     });
   });

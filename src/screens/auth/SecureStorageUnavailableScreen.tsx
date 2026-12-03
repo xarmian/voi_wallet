@@ -17,6 +17,12 @@ import { Theme } from '@/constants/themes';
 import { redactError } from '@/utils/logRedaction';
 import { wipeAllLocalData } from '@/services/wipe';
 import {
+  StepTimeoutError,
+  WIPE_SCREEN_DEADLINE_MS,
+  withTimeout,
+} from '@/services/wipe/deadline';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
+import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
@@ -56,45 +62,6 @@ const showAlert = (
 // Bound the recheck after a reset, so a wedged native call leaves the reset
 // retry usable. A timeout fails closed just like a rejected deletion.
 const RESET_STEP_TIMEOUT_MS = 8000;
-
-/**
- * TASK-469: the longest this screen shows "Resetting…" for one wipe. The wipe
- * bounds each of its own steps (5 s or 15 s) and runs many of them; on this
- * screen the keychain is failing, so those bounds can run out and the wipe can
- * take far longer than the step bound and still complete. So the screen never
- * calls a wipe that is merely slow incomplete before this deadline. But a few
- * waits inside the wipe have no bound (a storage read or a mutex wait in
- * clearAll), and one that never settles keeps the wipe running for good. Past
- * this deadline the screen reports the wipe incomplete and frees its buttons,
- * and keeps following the same wipe: a late success shows the complete notice
- * and re-runs the check (a late result with only library caches left does the
- * same with the caches notice, TASK-597). It is longer than the boot's 30 s
- * finish bound, so a wipe the boot gave up on gets more time here.
- */
-export const RECOVERY_WIPE_DEADLINE_MS = 120000;
-
-class StepTimeoutError extends Error {}
-
-const withTimeout = <T,>(
-  promise: Promise<T>,
-  ms: number,
-  label: string
-): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new StepTimeoutError(`${label} timed out after ${ms}ms`));
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
 
 interface SecureStorageUnavailableScreenProps {
   /**
@@ -156,7 +123,10 @@ export default function SecureStorageUnavailableScreen({
   // Each reset press is one attempt. A wipe that outlived the deadline is
   // followed only while its attempt is the latest: a second press joins the
   // same wipe (wipeAllLocalData returns the running one) and owns its outcome,
-  // so one outcome shows one notice.
+  // so one outcome shows one notice. The press also claims the wipe outcome for
+  // the whole app (claimWipeOutcome), so the lock screen's Delete Everything,
+  // which can be waiting on the same wipe, reports nothing once this press has
+  // taken it over.
   const attemptRef = useRef(0);
 
   const busy = isRetrying || isResetting;
@@ -241,8 +211,9 @@ export default function SecureStorageUnavailableScreen({
         // complete; an incomplete wipe is finished by the next
         // launch. A keychain that fails every read can't support wallet setup
         // either; wiping metadata here would recreate TASK-413's orphan-PIN state.
+        claimWipeOutcome();
         wipe = wipeAllLocalData();
-        await withTimeout(wipe, RECOVERY_WIPE_DEADLINE_MS, 'wipe');
+        await withTimeout(wipe, WIPE_SCREEN_DEADLINE_MS, 'wipe');
       } catch (error) {
         if (isCacheOnlyWipeFailure(error)) {
           console.error('Reset left library caches:', redactError(error));
