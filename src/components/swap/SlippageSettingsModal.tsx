@@ -144,9 +144,9 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <TouchableWithoutFeedback onPress={onClose}>
+      <TouchableWithoutFeedback onPress={onClose} accessible={false}>
         <View style={styles.overlay}>
-          <TouchableWithoutFeedback>
+          <TouchableWithoutFeedback accessible={false}>
             <Animated.View
               style={[styles.modalContainer, { transform: [{ translateY }] }]}
             >

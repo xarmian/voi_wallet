@@ -1,5 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Alert,
+  AccessibilityActionEvent,
+} from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -221,12 +228,57 @@ export default function AccountListItem({
   };
 
   const typeLabel = getAccountTypeLabel(account);
+  const balanceText =
+    isBalanceLoading || formatBalance(displayBalance) === null
+      ? 'Loading...'
+      : `${formatBalance(displayBalance)} ${currentNetworkConfig.nativeToken}`;
+
+  // The row is one accessible element, so on iOS a screen reader cannot reach
+  // the nested copy / edit / delete buttons and would otherwise read their
+  // labels as if the row performed them. Name the row from what it shows and
+  // expose the nested buttons as custom actions instead.
+  const rowAccessibilityLabel = [
+    account.label || 'Account',
+    typeLabel,
+    formatAddress(account.address),
+    hideBalance ? '' : balanceText,
+    isActive ? 'Active' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+  const rowAccessibilityActions = [
+    { name: 'copy', label: 'Copy address' },
+    ...(onEdit ? [{ name: 'edit', label: 'Edit account' }] : []),
+    ...(onDelete && canDelete
+      ? [{ name: 'delete', label: 'Delete account' }]
+      : []),
+  ];
+
+  const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
+    switch (event.nativeEvent.actionName) {
+      case 'copy':
+        void handleCopyAddress();
+        break;
+      case 'edit':
+        handleEdit();
+        break;
+      case 'delete':
+        handleDelete();
+        break;
+    }
+  };
 
   return (
     <TouchableOpacity
       style={[styles.container, isActive && styles.activeContainer]}
       onPress={handleSelect}
       activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={rowAccessibilityLabel}
+      accessibilityHint="Switches to this account"
+      accessibilityActions={rowAccessibilityActions}
+      onAccessibilityAction={handleAccessibilityAction}
     >
       <View style={styles.content}>
         <AccountAvatar
@@ -261,9 +313,7 @@ export default function AccountListItem({
         <View style={styles.balanceContainer}>
           {!hideBalance && (
             <Text style={[styles.balance, isActive && styles.activeText]}>
-              {isBalanceLoading || formatBalance(displayBalance) === null
-                ? 'Loading...'
-                : `${formatBalance(displayBalance)} ${currentNetworkConfig.nativeToken}`}
+              {balanceText}
             </Text>
           )}
 

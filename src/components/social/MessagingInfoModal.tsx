@@ -66,9 +66,9 @@ export default function MessagingInfoModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <TouchableWithoutFeedback onPress={onClose}>
+      <TouchableWithoutFeedback onPress={onClose} accessible={false}>
         <View style={styles.overlay}>
-          <TouchableWithoutFeedback>
+          <TouchableWithoutFeedback accessible={false}>
             <BlurredContainer
               style={styles.modal}
               borderRadius={theme.borderRadius.xl}

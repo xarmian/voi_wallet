@@ -175,6 +175,9 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
             ]}
             onPress={onRefresh}
             disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Refresh quote"
+            accessibilityState={{ busy: loading, disabled: loading }}
           >
             <ActivityIndicator
               size={16}

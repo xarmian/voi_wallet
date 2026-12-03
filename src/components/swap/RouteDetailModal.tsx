@@ -277,7 +277,11 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessible={false}
+        />
         <Animated.View
           style={[styles.modalContainer, { transform: [{ translateY }] }]}
         >

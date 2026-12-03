@@ -473,9 +473,12 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableWithoutFeedback onPress={onClose}>
+        <TouchableWithoutFeedback onPress={onClose} accessible={false}>
           <View style={styles.overlay}>
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <TouchableWithoutFeedback
+              onPress={Keyboard.dismiss}
+              accessible={false}
+            >
               <Animated.View
                 style={[styles.modalContainer, { transform: [{ translateY }] }]}
               >

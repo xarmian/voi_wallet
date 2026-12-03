@@ -238,7 +238,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         </AnimatedText>
       )}
 
-      <Pressable onPress={() => inputRef.current?.focus()}>
+      <Pressable onPress={() => inputRef.current?.focus()} accessible={false}>
         <AnimatedView style={[containerStyles, animatedContainerStyle]}>
           {/* Glow effect on focus */}
           <AnimatedView

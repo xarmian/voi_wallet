@@ -85,6 +85,7 @@ export default function OnboardingOptionsModal({
           style={styles.backdropTouch}
           activeOpacity={1}
           onPress={onClose}
+          accessible={false}
         />
         <View
           style={[

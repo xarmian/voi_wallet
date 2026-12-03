@@ -355,6 +355,12 @@ export default function MessageInput({
           onPress={handleSend}
           disabled={!canSend || isOverLimit}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          accessibilityState={{
+            busy: isSending,
+            disabled: !canSend || isOverLimit,
+          }}
         >
           {isSending ? (
             <ActivityIndicator size="small" color="white" />
