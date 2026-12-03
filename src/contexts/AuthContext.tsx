@@ -26,6 +26,10 @@ import { redactError } from '@/utils/logRedaction';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
 import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
+  StepTimeoutError,
+  withTimeout as withWipeDeadline,
+} from '@/services/wipe/deadline';
+import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
@@ -438,7 +442,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // (zero wallet access; its Retry runs this again); never onboarding. The
       // "deleted" notice is shown only after the wipe reports complete, and only
       // by the caller that started it, while no later press has claimed the
-      // outcome (a wipe already running is joined, not duplicated).
+      // outcome (a wipe already running is joined, not duplicated). A wipe the
+      // boot started and stopped waiting on at its 30 s bound is still followed:
+      // when it finishes, the boot re-checks and shows the notice while it
+      // still owns the outcome.
       // Skipped on a LIVE unlocked session (a recheck after ChangePin etc.): unlock
       // refuses while a wipe is pending (below) and wipes start from the lock and
       // recovery screens, so an unlocked session cannot have one pending, and a
@@ -491,9 +498,43 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // The boot claims only a wipe it starts, so a later press that joins
           // it reports the outcome instead.
           const isOwner = startedHere ? claimWipeOutcome() : () => false;
+          // TASK-632: the boot failed closed at its bound while the wipe it
+          // started still runs. When that wipe finishes (or leaves only
+          // caches) and the boot still owns its outcome, re-check, then show
+          // the notice, as an on-time finish does. Any other late failure
+          // adds nothing: the recovery screen is already up.
+          const followAbandonedWipe = (wipe: Promise<void>) => {
+            const reportLate = async (notify: () => void) => {
+              if (!isOwner()) return;
+              try {
+                await checkInitialAuthState();
+              } catch (error) {
+                console.error(
+                  'Late wipe finish re-check error:',
+                  redactError(error)
+                );
+              }
+              if (isOwner()) notify();
+            };
+            wipe
+              .then(
+                () => reportLate(showWipeCompleteNotice),
+                (error: unknown) =>
+                  isCacheOnlyWipeFailure(error)
+                    ? reportLate(() => showWipeIncompleteNotice(error))
+                    : undefined
+              )
+              .catch((error: unknown) => {
+                console.error(
+                  'Late wipe finish report error:',
+                  redactError(error)
+                );
+              });
+          };
+          const wipe = wipeAllLocalData();
           try {
-            await withTimeout(
-              wipeAllLocalData(),
+            await withWipeDeadline(
+              wipe,
               WIPE_FINISH_TIMEOUT_MS,
               'interrupted wipe finish'
             );
@@ -509,6 +550,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 redactError(error)
               );
               failClosed();
+              if (startedHere && error instanceof StepTimeoutError) {
+                followAbandonedWipe(wipe);
+              }
               return;
             }
             console.error(

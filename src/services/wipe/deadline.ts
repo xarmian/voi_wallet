@@ -17,7 +17,7 @@
  * buttons, and keeps following the same wipe: a late success shows the complete
  * notice and re-runs the check (a late result with only library caches left
  * does the same with the caches notice, TASK-597). It is longer than the boot's
- * 30 s finish bound, so a wipe the boot gave up on gets more time here.
+ * 30 s finish bound, so a wipe the boot stopped waiting on gets more time here.
  */
 export const WIPE_SCREEN_DEADLINE_MS = 120000;
 

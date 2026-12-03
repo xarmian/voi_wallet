@@ -2031,6 +2031,150 @@ describe('interrupted wipe (wipe-intent marker)', () => {
       expect(mockShowWipeComplete).not.toHaveBeenCalled();
       expect(result.current.authState.securityUnavailable).toBe(false);
     });
+
+    // TASK-632: the boot's 30 s bound passes while the wipe it started is
+    // still running. The boot fails closed, and still reports that wipe when it
+    // settles, while it owns the outcome.
+    describe('a wipe the boot started outlives its 30 s bound', () => {
+      const passBound = async () => {
+        await act(async () => {
+          await Promise.resolve();
+          jest.advanceTimersByTime(31000);
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
+      };
+      // A wipe that finished (or left only caches) cleared its request.
+      const markerCleared = () => mockReadWipeIntent.mockResolvedValue(false);
+      let errorSpy: jest.SpyInstance;
+
+      beforeEach(() => {
+        errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      });
+      afterEach(() => {
+        errorSpy.mockRestore();
+      });
+
+      const mountPastBound = async () => {
+        const held = holdWipe();
+        const rendered = await mountAuth();
+        await passBound();
+        expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1);
+        expect(rendered.result.current.authState.securityUnavailable).toBe(
+          true
+        );
+        expect(mockShowWipeComplete).not.toHaveBeenCalled();
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(mockHasWalletStrict).not.toHaveBeenCalled();
+        return { held, ...rendered };
+      };
+
+      test('a late success re-checks, then shows the complete notice once', async () => {
+        const { held, result } = await mountPastBound();
+        markerCleared();
+        const order: string[] = [];
+        mockHasWalletStrict.mockImplementation(async () => {
+          order.push('lock-read');
+          return false;
+        });
+        mockShowWipeComplete.mockImplementation(() => {
+          order.push('notice');
+        });
+
+        await settle(() => held.resolve());
+        await flush();
+
+        expect(mockShowWipeComplete).toHaveBeenCalledTimes(1);
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(order.indexOf('lock-read')).toBeGreaterThanOrEqual(0);
+        expect(order.indexOf('notice')).toBeGreaterThan(
+          order.indexOf('lock-read')
+        );
+        expect(result.current.authState.securityUnavailable).toBe(false);
+      });
+
+      test('a late caches-only result re-checks, then shows the caches notice once', async () => {
+        const { held, result } = await mountPastBound();
+        markerCleared();
+        const error = new WipeCachesIncompleteError(['cache:web-data']);
+
+        await settle(() => held.reject(error));
+        await flush();
+
+        expect(showWipeIncompleteNotice).toHaveBeenCalledTimes(1);
+        expect(showWipeIncompleteNotice).toHaveBeenCalledWith(error);
+        expect(mockShowWipeComplete).not.toHaveBeenCalled();
+        expect(mockHasWalletStrict).toHaveBeenCalled();
+        expect(result.current.authState.securityUnavailable).toBe(false);
+      });
+
+      test('a late incomplete result shows no notice and leaves the recovery screen up', async () => {
+        const { held, result } = await mountPastBound();
+
+        await settle(() => held.reject(new WipeIncompleteError(['k'])));
+        await flush();
+
+        expect(mockShowWipeComplete).not.toHaveBeenCalled();
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(mockHasWalletStrict).not.toHaveBeenCalled();
+        expect(result.current.authState.securityUnavailable).toBe(true);
+      });
+
+      test('a press that claims the wipe after the bound takes the report: the boot neither re-checks nor notifies', async () => {
+        const { held } = await mountPastBound();
+        markerCleared();
+        const press = claimWipeOutcome();
+
+        await settle(() => held.resolve());
+        await flush();
+
+        expect(press()).toBe(true);
+        expect(mockShowWipeComplete).not.toHaveBeenCalled();
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(mockHasWalletStrict).not.toHaveBeenCalled();
+      });
+
+      test('a Retry that joins the still-running wipe leaves the report to the boot: one notice in total', async () => {
+        const { held, result } = await mountPastBound();
+        // Retry while the wipe still runs: the check joins it.
+        mockIsWipeInFlight.mockReturnValue(true);
+        let retry: Promise<void> = Promise.resolve();
+        await act(async () => {
+          retry = result.current.recheckAuthState();
+          for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        });
+        expect(mockWipeAllLocalData).toHaveBeenCalledTimes(2); // the join
+        markerCleared();
+
+        await settle(() => held.resolve());
+        await act(async () => {
+          await retry;
+        });
+        await flush();
+
+        expect(mockShowWipeComplete).toHaveBeenCalledTimes(1);
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(result.current.authState.securityUnavailable).toBe(false);
+      });
+
+      test('a boot that joined the wipe never follows it past the bound', async () => {
+        mockIsWipeInFlight.mockReturnValue(true);
+        const held = holdWipe();
+        const earlier = claimWipeOutcome();
+        const { result } = await mountAuth();
+        await passBound();
+        expect(result.current.authState.securityUnavailable).toBe(true);
+        markerCleared();
+
+        await settle(() => held.resolve());
+        await flush();
+
+        expect(earlier()).toBe(true);
+        expect(mockShowWipeComplete).not.toHaveBeenCalled();
+        expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+        expect(mockHasWalletStrict).not.toHaveBeenCalled();
+        expect(result.current.authState.securityUnavailable).toBe(true);
+      });
+    });
   });
 
   // The half-wiped wallet a failed Delete Everything leaves must not be unlockable:
