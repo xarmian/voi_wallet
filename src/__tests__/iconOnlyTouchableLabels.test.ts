@@ -1,6 +1,7 @@
 /**
  * Guards that every icon-only touchable has an accessible name, and that no
- * accessible touchable silently swallows labelled touchables nested in it.
+ * accessible touchable silently swallows labelled touchables, switches or text
+ * fields nested in it.
  *
  * Ionicons (src/components/common/Ionicons.tsx) hides the icon-font glyph from
  * screen readers, so a TouchableOpacity / Pressable / TouchableHighlight /
@@ -43,6 +44,14 @@
  * outer touchable must either give itself an accessibilityLabel (and expose the
  * nested actions as accessibilityActions) or, when it is only a pass-through
  * wrapper or a backdrop, be marked accessible={false}.
+ *
+ * The same holds for a Switch nested in an accessible touchable: VoiceOver
+ * cannot reach it, so the outer touchable must name the row with an
+ * accessibilityLabel and carry the switch's value in accessibilityState (and
+ * hide the Switch), or be marked accessible={false}. A TextInput nested in an
+ * accessible touchable cannot be focused for editing on iOS, and no label on
+ * the outer helps, so only accessible={false} on the outer passes. A nested
+ * element marked accessibilityElementsHidden is skipped in all three cases.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -292,7 +301,10 @@ function scanSource(
         }
       }
 
-      if (!notAccessible && !attrs.includes('accessibilityLabel')) {
+      if (!notAccessible) {
+        // A spread supplies neither: an outer must write both out.
+        const outerLabel = attrs.includes('accessibilityLabel');
+        const outerState = attrs.includes('accessibilityState');
         let swallows = false;
         const nested = (c: any): void => {
           const o = openingOf(c);
@@ -300,9 +312,15 @@ function scanSource(
             const hidden = findAttr(o, sf, 'accessibilityElementsHidden');
             // A hidden subtree adds nothing to the outer element's label.
             if (hidden && !isLiteralFalse(hidden)) return;
-            if (
-              TOUCH.test(o.tagName.getText(sf)) &&
-              findAttr(o, sf, 'accessibilityLabel')
+            const tag = o.tagName.getText(sf);
+            if (tag === 'TextInput') {
+              swallows = true;
+            } else if (tag === 'Switch') {
+              if (!outerLabel || !outerState) swallows = true;
+            } else if (
+              TOUCH.test(tag) &&
+              findAttr(o, sf, 'accessibilityLabel') &&
+              !outerLabel
             ) {
               swallows = true;
             }
@@ -437,6 +455,69 @@ ${icons}
     expect(flagged(`<TouchableOpacity>${body}</TouchableOpacity>`)).toEqual([
       'fixture.tsx:2',
     ]);
+  });
+});
+
+describe('nested control classifier', () => {
+  const swallowed = (jsx: string): string[] =>
+    scanSource('fixture.tsx', `const x = (\n${jsx}\n);`).nestedLabelSwallowed;
+
+  it('flags an unlabelled accessible touchable wrapping a Switch', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle}>
+  <Text>Share</Text>
+  <Switch value={on} onValueChange={toggle} />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags a labelled touchable with no accessibilityState wrapping a Switch', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle} accessibilityLabel="Share">
+  <Switch value={on} onValueChange={toggle} />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('passes a touchable with accessibilityLabel and accessibilityState wrapping a Switch', () => {
+    expect(
+      swallowed(`<TouchableOpacity
+  onPress={toggle}
+  accessibilityLabel="Share"
+  accessibilityState={{ checked: on }}
+>
+  <Switch value={on} onValueChange={toggle} />
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('flags a labelled touchable wrapping a TextInput', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={focus} accessibilityLabel="Amount">
+  <TextInput value={amount} onChangeText={setAmount} />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('passes accessible={false} wrapping a TextInput or a Switch', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={focus} accessible={false}>
+  <TextInput value={amount} onChangeText={setAmount} />
+</TouchableOpacity>`)
+    ).toEqual([]);
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle} accessible={false}>
+  <Switch value={on} onValueChange={toggle} />
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('passes a touchable wrapping a hidden Switch', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle}>
+  <Switch value={on} onValueChange={toggle} accessibilityElementsHidden />
+</TouchableOpacity>`)
+    ).toEqual([]);
   });
 });
 

@@ -49,11 +49,22 @@ export default function AccountSelectionItem({
     onToggleSelection(account.id);
   };
 
+  // The row is the one control screen readers reach, so it names the account
+  // as shown (label, address, type) and carries the Switch's value; an
+  // unlabelled account starts with the address, announced once.
+  const shortAddress = truncateAddress(account.address);
+  const rowLabel = [account.label, shortAddress, typeLabel]
+    .filter(Boolean)
+    .join(', ');
+
   return (
     <TouchableOpacity
       style={[styles.container, isSelected && styles.selectedContainer]}
       onPress={handlePress}
       activeOpacity={0.7}
+      accessibilityRole="switch"
+      accessibilityLabel={rowLabel}
+      accessibilityState={{ checked: isSelected }}
     >
       <View style={styles.accountInfo}>
         <View
@@ -61,14 +72,16 @@ export default function AccountSelectionItem({
         />
         <View style={styles.accountDetails}>
           <Text style={styles.accountLabel}>{account.label}</Text>
-          <Text style={styles.accountAddress}>
-            {truncateAddress(account.address)}
-          </Text>
+          <Text style={styles.accountAddress}>{shortAddress}</Text>
         </View>
         <Text style={styles.accountType}>{typeLabel}</Text>
       </View>
 
+      {/* Hidden: the row above speaks and toggles for it. A sighted tap on
+          the Switch still toggles through onValueChange. */}
       <Switch
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
         value={isSelected}
         onValueChange={() => onToggleSelection(account.id)}
         trackColor={{
