@@ -45,13 +45,18 @@
  * nested actions as accessibilityActions) or, when it is only a pass-through
  * wrapper or a backdrop, be marked accessible={false}.
  *
- * The same holds for a Switch nested in an accessible touchable: VoiceOver
- * cannot reach it, so the outer touchable must name the row with an
- * accessibilityLabel and carry the switch's value in accessibilityState (and
- * hide the Switch), or be marked accessible={false}. A TextInput nested in an
- * accessible touchable cannot be focused for editing on iOS, and no label on
- * the outer helps, so only accessible={false} on the outer passes. A nested
- * element marked accessibilityElementsHidden is skipped in all three cases.
+ * The same holds for a <Switch> element nested in an accessible touchable:
+ * VoiceOver cannot reach it, so the outer touchable must name the row with an
+ * accessibilityLabel and carry the switch's value as an accessibilityState
+ * object literal with a `checked` key, and the Switch itself must be hidden on
+ * both platforms (accessibilityElementsHidden for iOS, importantForAccessibility
+ * "no-hide-descendants" or "no" for Android, where TalkBack would otherwise
+ * focus it as a second, nameless switch). Otherwise the outer must be marked
+ * accessible={false}. A <TextInput> element nested in an accessible touchable
+ * cannot be focused for editing on iOS, and no label on the outer helps, so
+ * only accessible={false} on the outer passes. Only those exact tags are
+ * matched: a wrapper component around a text field or toggle is not followed.
+ * A subtree under an ancestor marked accessibilityElementsHidden is skipped.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -102,6 +107,38 @@ function isLiteralFalse(attr: any): boolean {
     attr?.initializer &&
     ts.isJsxExpression(attr.initializer) &&
     attr.initializer.expression?.kind === ts.SyntaxKind.FalseKeyword
+  );
+}
+
+/**
+ * Whether an accessibilityState attribute is written as an object literal with
+ * a `checked` key, so a switch's value reaches screen readers. A spread or a
+ * variable is not followed and does not count.
+ */
+function carriesChecked(attr: any, sf: any): boolean {
+  const e = attr?.initializer?.expression;
+  if (!e || !ts.isObjectLiteralExpression(e)) return false;
+  return e.properties.some(
+    (p: any) =>
+      (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
+      p.name.getText(sf) === 'checked'
+  );
+}
+
+/**
+ * Whether an element is hidden from VoiceOver (accessibilityElementsHidden,
+ * not literally false) and from TalkBack (importantForAccessibility "no" or
+ * "no-hide-descendants", as a string literal).
+ */
+function hiddenOnBothPlatforms(opening: any, sf: any): boolean {
+  const ios = findAttr(opening, sf, 'accessibilityElementsHidden');
+  if (!ios || isLiteralFalse(ios)) return false;
+  let v = findAttr(opening, sf, 'importantForAccessibility')?.initializer;
+  if (v && ts.isJsxExpression(v)) v = v.expression;
+  return Boolean(
+    v &&
+    (ts.isStringLiteral(v) || ts.isNoSubstitutionTemplateLiteral(v)) &&
+    (v.text === 'no' || v.text === 'no-hide-descendants')
   );
 }
 
@@ -304,19 +341,27 @@ function scanSource(
       if (!notAccessible) {
         // A spread supplies neither: an outer must write both out.
         const outerLabel = attrs.includes('accessibilityLabel');
-        const outerState = attrs.includes('accessibilityState');
+        const outerChecked = carriesChecked(
+          findAttr(n.openingElement, sf, 'accessibilityState'),
+          sf
+        );
         let swallows = false;
         const nested = (c: any): void => {
           const o = openingOf(c);
           if (o) {
+            const tag = o.tagName.getText(sf);
+            // Checked before the hidden skip: hiding the Switch is part of
+            // its rule, not an exemption from it.
+            if (tag === 'Switch') {
+              if (!outerLabel || !outerChecked || !hiddenOnBothPlatforms(o, sf))
+                swallows = true;
+              return;
+            }
             const hidden = findAttr(o, sf, 'accessibilityElementsHidden');
             // A hidden subtree adds nothing to the outer element's label.
             if (hidden && !isLiteralFalse(hidden)) return;
-            const tag = o.tagName.getText(sf);
             if (tag === 'TextInput') {
               swallows = true;
-            } else if (tag === 'Switch') {
-              if (!outerLabel || !outerState) swallows = true;
             } else if (
               TOUCH.test(tag) &&
               findAttr(o, sf, 'accessibilityLabel') &&
@@ -479,16 +524,55 @@ describe('nested control classifier', () => {
     ).toEqual(['fixture.tsx:2']);
   });
 
-  it('passes a touchable with accessibilityLabel and accessibilityState wrapping a Switch', () => {
-    expect(
-      swallowed(`<TouchableOpacity
+  const row = (state: string, switchProps: string): string =>
+    `<TouchableOpacity
   onPress={toggle}
   accessibilityLabel="Share"
-  accessibilityState={{ checked: on }}
+  accessibilityState={${state}}
 >
-  <Switch value={on} onValueChange={toggle} />
-</TouchableOpacity>`)
+  <Switch value={on} onValueChange={toggle} ${switchProps} />
+</TouchableOpacity>`;
+  const HIDDEN =
+    'accessibilityElementsHidden importantForAccessibility="no-hide-descendants"';
+
+  it('passes a labelled, checked touchable wrapping a Switch hidden on both platforms', () => {
+    expect(swallowed(row('{ checked: on }', HIDDEN))).toEqual([]);
+    expect(swallowed(row('{ checked }', HIDDEN))).toEqual([]);
+    expect(
+      swallowed(
+        row(
+          '{ checked: on }',
+          `accessibilityElementsHidden={true} importantForAccessibility={'no'}`
+        )
+      )
     ).toEqual([]);
+  });
+
+  it('flags a labelled, checked touchable whose Switch stays exposed', () => {
+    expect(swallowed(row('{ checked: on }', ''))).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags a Switch hidden from VoiceOver only, which TalkBack still focuses', () => {
+    expect(
+      swallowed(row('{ checked: on }', 'accessibilityElementsHidden'))
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags a Switch hidden from TalkBack only', () => {
+    expect(
+      swallowed(
+        row(
+          '{ checked: on }',
+          'importantForAccessibility="no-hide-descendants"'
+        )
+      )
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags an accessibilityState that does not carry checked', () => {
+    expect(swallowed(row('{ disabled }', HIDDEN))).toEqual(['fixture.tsx:2']);
+    expect(swallowed(row('state', HIDDEN))).toEqual(['fixture.tsx:2']);
+    expect(swallowed(row('{ ...state }', HIDDEN))).toEqual(['fixture.tsx:2']);
   });
 
   it('flags a labelled touchable wrapping a TextInput', () => {
@@ -512,12 +596,13 @@ describe('nested control classifier', () => {
     ).toEqual([]);
   });
 
-  it('passes a touchable wrapping a hidden Switch', () => {
+  it('flags an unlabelled touchable wrapping a hidden Switch, whose value then reaches no screen reader', () => {
     expect(
       swallowed(`<TouchableOpacity onPress={toggle}>
-  <Switch value={on} onValueChange={toggle} accessibilityElementsHidden />
+  <Text>Share</Text>
+  <Switch value={on} onValueChange={toggle} ${HIDDEN} />
 </TouchableOpacity>`)
-    ).toEqual([]);
+    ).toEqual(['fixture.tsx:2']);
   });
 });
 
