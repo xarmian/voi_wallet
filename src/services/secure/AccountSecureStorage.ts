@@ -60,6 +60,7 @@ import {
 } from './pinSetupPending';
 import { SECURITY_CONFIG } from '../../config/security';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
+import { isWipeWindowOpen } from '@/services/wipe/gate';
 import { pbkdf2Hex } from './pbkdf2Kdf';
 import { errorKind, redactAddress, redactError } from '@/utils/logRedaction';
 import {
@@ -348,11 +349,14 @@ export class AccountSecureStorage {
   //
   //   - secureResetGeneration: in-memory monotonic counter bumped SYNCHRONOUSLY
   //     at clearAll() entry (before the mutex), so it is synchronous with the
-  //     reset REQUEST. A creation captures it before its secret write; the write
-  //     (storeAccountForCreation) and the later wallet-metadata write are both
-  //     skipped/aborted if it advanced — the discriminator that fires in the
-  //     clearAll()→clearAllWallets() window (the wallet epoch bumps only in
-  //     clearAllWallets, too late for the secure side).
+  //     reset REQUEST. A creation captures it (through getResetGeneration)
+  //     before its secret write; the write (storeAccountForCreation) and the
+  //     later wallet-metadata write are both skipped/aborted if it advanced —
+  //     the discriminator that fires in the clearAll()→clearAllWallets() window
+  //     (the wallet epoch bumps only in clearAllWallets, too late for the
+  //     secure side). The counter covers a capture taken BEFORE a reset; a
+  //     capture taken while the wipe window is open reads NaN instead (see
+  //     getResetGeneration), which every later compare refuses.
   //   - SECURE_WIPE_TOMBSTONE_KEY: durable "secrets were intentionally wiped"
   //     marker. Set by clearAll before its destructive removals; makes
   //     migrateLegacyAccountDataLocked REFUSE to resurrect a wiped secret from a
@@ -1690,9 +1694,16 @@ export class AccountSecureStorage {
   // ───────────────────────────────────────────────────────────────────────────
 
   /** Current in-memory secure reset generation (bumped by clearAll). A creation
-   *  captures this before its secret write and guards both stores on it. */
+   *  captures this before its secret write and guards both stores on it.
+   *
+   *  While the wipe window is open this returns NaN. A capture taken then may
+   *  belong to a write that lands after the wipe's final listing, so it must be
+   *  refused for good: NaN is unequal to every value, itself included, so each
+   *  later `!==` check (raw counter or another call here) refuses it, even
+   *  after the window closes. Callers only pass the value through and compare
+   *  it with `!==`; never persist it or do arithmetic on it. */
   static getResetGeneration(): number {
-    return this.secureResetGeneration;
+    return isWipeWindowOpen() ? NaN : this.secureResetGeneration;
   }
 
   /** Mint a per-attempt ownership token. In-memory monotonic counter — ownership
@@ -3652,8 +3663,9 @@ export class AccountSecureStorage {
     // it synchronously and zeroes the in-memory key cache; if it advances while
     // this read is in flight, we must NOT repopulate the cache with a key derived
     // from a now-wiped secret (that would revive a key a "delete everything" just
-    // removed, for up to the 60 s TTL).
-    const readGen = this.secureResetGeneration;
+    // removed, for up to the 60 s TTL). A read that starts while the wipe window
+    // is open captures NaN, so the check below always aborts it.
+    const readGen = this.getResetGeneration();
 
     // Periodically clean up expired entries
     if (Math.random() < 0.1) {
@@ -3881,6 +3893,8 @@ export class AccountSecureStorage {
 
         // TASK-220: a full reset (clearAll) during any await of this read wiped the
         // persisted secret this key derives from and zeroed the in-memory cache.
+        // A read that started inside the wipe window holds a NaN readGen and
+        // always lands here.
         // Abort (zero + throw) — mirroring the vault-lock abort above — so an
         // in-flight pre-reset signing read never RETURNS or re-caches a key a
         // "delete everything" just removed. In normal operation the generation
@@ -6694,11 +6708,10 @@ export class AccountSecureStorage {
     // clearAllWallets bumping walletResetEpoch at its entry (TASK-212).
     this.secureResetGeneration += 1;
     // TASK-192: cancel any in-flight deferred notification subscribe pass, here
-    // rather than only in clearAllWallets. Every reset path awaits THIS method
-    // first and reaches clearAllWallets second (LockScreen.performReset,
-    // SecureStorageUnavailableScreen,
-    // keyManager), so invalidating downstream leaves a window the length of a
-    // full secure-storage wipe in which the boot-time batch can still write
+    // rather than only in clearAllWallets. The wipe (runWipe, reached through
+    // wipeAllLocalData) awaits THIS method first and reaches clearAllWallets
+    // second, so invalidating downstream leaves a window the length of a full
+    // secure-storage wipe in which the boot-time batch can still write
     // subscriptions for accounts being erased. Synchronous and before the mutex,
     // for the same reason the generation bump above is.
     invalidateAccountSubscribePasses();

@@ -73,13 +73,20 @@ import {
   ResetRacedError,
   DuplicatePendingCreateError,
   StandardAccountMetadata,
+  WatchAccountMetadata,
 } from '@/types/wallet';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 
 const SECRET_PREFIX = 'voi_account_secret_';
 const JOURNAL_KEY = 'voi_pending_account_creates';
 const TOMBSTONE_KEY = 'voi_secure_wiped';
 const LEGACY_PREFIX = 'voi_account_';
 const METADATA_PREFIX = 'voi_account_metadata_';
+const ACCOUNT_LIST_KEY = 'voi_account_list';
 
 const nodeCrypto = require('crypto');
 
@@ -338,5 +345,118 @@ describe('TASK-220 legacy resurrection block', () => {
     // ...while the new account is fully usable.
     const fresh = await AccountSecureStorage.retrieveAccount('brand-new');
     expect(fresh.id).toBe('brand-new');
+  });
+});
+
+describe('a creation that starts inside the wipe window', () => {
+  /** What the wipe does first: open its window and move the epoch. */
+  function startWipe() {
+    openWipeWindow();
+    runWipeResets();
+  }
+
+  function watchAccount(id: string): WatchAccountMetadata {
+    return {
+      id,
+      address: `ADDR_${id}`,
+      publicKey: 'dd'.repeat(32),
+      type: AccountType.WATCH,
+      label: id,
+      color: '#123456',
+      isHidden: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    } as WatchAccountMetadata;
+  }
+
+  const hasMetadata = (id: string) =>
+    mockKv.has(`${METADATA_PREFIX}${id}`) ||
+    mockSecure.has(`${METADATA_PREFIX}${id}`);
+  const listed = (id: string) =>
+    (mockKv.get(ACCOUNT_LIST_KEY) ?? mockSecure.get(ACCOUNT_LIST_KEY) ?? '')
+      .split('"')
+      .includes(id);
+
+  afterEach(() => closeWipeWindow());
+
+  it('getResetGeneration is NaN only while the wipe window is open', () => {
+    expect(AccountSecureStorage.getResetGeneration()).not.toBeNaN();
+    startWipe();
+    expect(AccountSecureStorage.getResetGeneration()).toBeNaN();
+    closeWipeWindow();
+    expect(Number.isInteger(AccountSecureStorage.getResetGeneration())).toBe(
+      true
+    );
+  });
+
+  it('storeAccountForCreation refuses it and writes no secret and no journal entry', async () => {
+    startWipe();
+    await AccountSecureStorage.clearAll();
+    const gen = AccountSecureStorage.getResetGeneration();
+    await expect(
+      AccountSecureStorage.storeAccountForCreation(
+        standardAccount('win1'),
+        freshSk(),
+        gen
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(hasSecret('win1')).toBe(false);
+    expect(journal()['win1']).toBeUndefined();
+  });
+
+  it('storeAccountMetadataForCreation refuses it and writes no metadata and no list entry', async () => {
+    startWipe();
+    await AccountSecureStorage.clearAll();
+    const gen = AccountSecureStorage.getResetGeneration();
+    await expect(
+      AccountSecureStorage.storeAccountMetadataForCreation(
+        watchAccount('win2'),
+        gen
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(hasMetadata('win2')).toBe(false);
+    expect(listed('win2')).toBe(false);
+  });
+
+  it('still refuses the capture after the window closes', async () => {
+    startWipe();
+    await AccountSecureStorage.clearAll();
+    const gen = AccountSecureStorage.getResetGeneration();
+    closeWipeWindow();
+    await expect(
+      AccountSecureStorage.storeAccountForCreation(
+        standardAccount('win3'),
+        freshSk(),
+        gen
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    await expect(
+      AccountSecureStorage.storeAccountMetadataForCreation(
+        watchAccount('win4'),
+        gen
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(hasSecret('win3')).toBe(false);
+    expect(journal()['win3']).toBeUndefined();
+    expect(hasMetadata('win4')).toBe(false);
+  });
+
+  it('a capture taken after the window closes writes', async () => {
+    startWipe();
+    await AccountSecureStorage.clearAll();
+    closeWipeWindow();
+    const gen = AccountSecureStorage.getResetGeneration();
+    const token = await AccountSecureStorage.storeAccountForCreation(
+      standardAccount('after1'),
+      freshSk(),
+      gen
+    );
+    await AccountSecureStorage.storeAccountMetadataForCreation(
+      watchAccount('after2'),
+      gen
+    );
+    expect(hasSecret('after1')).toBe(true);
+    expect(journal()['after1']).toBe(token);
+    expect(hasMetadata('after2')).toBe(true);
+    expect(listed('after2')).toBe(true);
   });
 });

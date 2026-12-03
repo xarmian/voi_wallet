@@ -72,7 +72,12 @@ import 'crypto-js/pbkdf2';
 import { createHash, randomBytes } from 'crypto';
 import * as platform from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
-import { AccountStorageError } from '../../../types/wallet';
+import { AccountStorageError, ResetRacedError } from '../../../types/wallet';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 import { encryptKeyEnvelopeV2, KeyEnvelopeV2 } from '../envelopeV2';
 import type { ScryptKdfParams } from '../../backup/types';
 
@@ -323,5 +328,33 @@ describe('legacy migration cleanup failure', () => {
     expect(await AccountSecureStorage.getPrivateKey(id, PIN)).toEqual(sk);
     expect(mockPlatform.__secure.has(`voi_account_${id}`)).toBe(false);
     expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe('getPrivateKey during a wipe', () => {
+  const keyCache = (): Map<string, unknown> =>
+    (
+      AccountSecureStorage as unknown as {
+        privateKeyCache: Map<string, unknown>;
+      }
+    ).privateKeyCache;
+
+  afterEach(() => closeWipeWindow());
+
+  it('a read that starts inside the wipe window rejects and caches nothing', async () => {
+    const sk = fakeKey(64);
+    const accountId = 'acct-wipe-window';
+    seedSecret(accountId, {
+      accountId,
+      encryptedPrivateKey: makeFormatA(sk),
+      authMethod: 'pin',
+    });
+
+    openWipeWindow();
+    runWipeResets();
+    await expect(
+      AccountSecureStorage.getPrivateKey(accountId, PIN)
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(keyCache().size).toBe(0);
   });
 });

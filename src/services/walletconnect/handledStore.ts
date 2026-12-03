@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { redactError } from '@/utils/logRedaction';
-import { registerWipeReset } from '@/services/wipe/gate';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 export type HandledKind = 'request' | 'proposal';
 export type HandledOutcome =
@@ -66,7 +66,12 @@ export class HandledStore {
   private loaded = false;
   private loading: Promise<void> | undefined;
   private mutex: Promise<void> = Promise.resolve();
-  /** Moves on each wipe reset: a load or write begun before it is dropped. */
+  /**
+   * Moves on each wipe reset: a load or write begun before it is dropped. Each
+   * load and write also captures the wipe epoch beside it, so one that begins
+   * while the wipe window is open is dropped too, even after the window closes
+   * (the store may not have been reset, e.g. one created during the wipe).
+   */
   private generation = 0;
 
   constructor(
@@ -117,8 +122,14 @@ export class HandledStore {
 
   private async loadStored(): Promise<void> {
     const generation = this.generation;
+    const wipe = wipeEpoch();
     const raw = await this.storage.getItem(STORAGE_KEY);
     if (generation !== this.generation) return;
+    if (wipedSince(wipe)) {
+      // Install nothing and stay unloaded; a later load reads storage again.
+      this.loading = undefined;
+      return;
+    }
     let entries: Entry[] = [];
     if (raw !== null) {
       try {
@@ -180,13 +191,14 @@ export class HandledStore {
 
   async noteSeen(ref: HandledRef): Promise<number> {
     const generation = this.generation;
+    const wipe = wipeEpoch();
     await this.load();
     return this.withLock(async () => {
       const h = identityHash(ref);
       const existing = this.entries.get(h);
       if (existing) return existing.s;
       const s = this.now();
-      await this.write({ h, s }, generation);
+      await this.write({ h, s }, generation, wipe);
       return s;
     });
   }
@@ -201,15 +213,21 @@ export class HandledStore {
     outcome: HandledOutcome
   ): Promise<boolean> {
     const generation = this.generation;
+    const wipe = wipeEpoch();
     await this.load();
     return this.withLock(async () => {
-      // A wipe since this call began: nothing is recorded.
-      if (generation !== this.generation) return false;
+      // A wipe since this call began, or one running when it began: nothing is
+      // recorded.
+      if (generation !== this.generation || wipedSince(wipe)) return false;
       const h = identityHash(ref);
       const existing = this.entries.get(h);
       if (existing?.d !== undefined) return false;
       const d = this.now();
-      await this.write({ h, s: existing?.s ?? d, d, o: outcome }, generation);
+      await this.write(
+        { h, s: existing?.s ?? d, d, o: outcome },
+        generation,
+        wipe
+      );
       return true;
     });
   }
@@ -219,8 +237,12 @@ export class HandledStore {
     return this.entries.get(identityHash(ref))?.s ?? null;
   }
 
-  private async write(entry: Entry, generation: number): Promise<void> {
-    if (generation !== this.generation) return;
+  private async write(
+    entry: Entry,
+    generation: number,
+    wipe: number
+  ): Promise<void> {
+    if (generation !== this.generation || wipedSince(wipe)) return;
     const next = new Map(this.entries);
     next.set(entry.h, entry);
     if (next.size > this.maxEntries) {
@@ -247,7 +269,8 @@ export class HandledStore {
       JSON.stringify({ v: 1, e: [...next.values()] })
     );
     // Publish only after durability: a rejection leaves entries and evictions intact.
-    if (generation === this.generation) this.entries = next;
+    if (generation === this.generation && !wipedSince(wipe))
+      this.entries = next;
   }
 
   __resetForTests(): void {

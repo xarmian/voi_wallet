@@ -7,6 +7,11 @@ import {
   HANDLED_STORE_MAX_ENTRIES,
   SEEN_ONLY_TTL_MS,
 } from '../handledStore';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -231,4 +236,61 @@ it('DEFECT mutations resolve only after persistence and a failed load can retry'
   complete?.();
   await pending;
   expect(resolved).toBe(true);
+});
+
+describe('a call that starts inside the wipe window', () => {
+  /** What the wipe does first: open its window, move the epoch, reset. */
+  function startWipe(target: HandledStore) {
+    openWipeWindow();
+    runWipeResets();
+    target.resetForWipe();
+  }
+
+  afterEach(() => closeWipeWindow());
+
+  it('markHandled records nothing, even after the window closes', async () => {
+    await store.load();
+    startWipe(store);
+    const pending = store.markHandled(ref, 'approved');
+    closeWipeWindow();
+    expect(await pending).toBe(false);
+    expect(store.isHandled(ref)).toBe(false);
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('noteSeen returns a time but stores nothing', async () => {
+    await store.load();
+    startWipe(store);
+    expect(await store.noteSeen(ref)).toBe(now);
+    expect(store.firstSeen(ref)).toBeNull();
+    expect(await AsyncStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('a load installs nothing; a load after the window closes reads storage', async () => {
+    await AsyncStorage.setItem(
+      KEY,
+      JSON.stringify({
+        v: 1,
+        e: [{ h: hash(ref), s: now, d: now, o: 'approved' }],
+      })
+    );
+    // A store the wipe's resets did not reach (created during the wipe).
+    openWipeWindow();
+    runWipeResets();
+    await store.load();
+    expect(() => store.isHandled(ref)).toThrow('HandledStore not loaded');
+    closeWipeWindow();
+    await store.load();
+    expect(store.isHandled(ref)).toBe(true);
+  });
+
+  it('a write that starts after the window closes lands', async () => {
+    await store.load();
+    startWipe(store);
+    closeWipeWindow();
+    expect(await store.markHandled(ref, 'approved')).toBe(true);
+    expect(await store.noteSeen({ ...ref, id: 'later' })).toBe(now);
+    expect(store.isHandled(ref)).toBe(true);
+    expect((await read()).e).toHaveLength(2);
+  });
 });

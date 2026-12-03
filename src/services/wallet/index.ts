@@ -1563,10 +1563,11 @@ export class MultiAccountWalletService {
     // in flight.
     invalidateAccountSubscribePasses();
 
-    // TASK-212: this is the canonical wallet-metadata wipe; reset paths such as
-    // LockScreen.performReset() funnel through it. Bump the reset epoch and bust the memo SYNCHRONOUSLY,
-    // before any await, so an in-flight read-repair write that captured an older
-    // epoch is skipped and no cached clone survives the reset.
+    // TASK-212: this is the canonical wallet-metadata wipe; the wipe (runWipe,
+    // reached through wipeAllLocalData) funnels through it. Bump the reset epoch
+    // and bust the memo SYNCHRONOUSLY, before any await, so an in-flight
+    // read-repair write that captured an older epoch is skipped and no cached
+    // clone survives the reset.
     walletResetEpoch++;
     const bumpedEpoch = walletResetEpoch;
     cachedWalletRawString = null;
@@ -1574,8 +1575,8 @@ export class MultiAccountWalletService {
     try {
       // Clears wallet METADATA only (the account list / active-account record).
       // Private keys in secure storage are NOT touched here; callers that need a
-      // full reset must also call AccountSecureStorage.clearAll() — as
-      // LockScreen.performReset() does immediately before invoking this method.
+      // full reset must also call AccountSecureStorage.clearAll() — as runWipe
+      // does immediately before invoking this method.
       //
       // Serialize ONLY the primary removeItem + tombstone-set on the chain, so a
       // hanging legacy secure-store deletion can never block it (or a subsequent
@@ -2148,6 +2149,8 @@ export class MultiAccountWalletService {
     // skipped) — the caller then rolls back the just-written secret and the
     // reset wins (DR-2). This is the guard that fires in the clearAll()→
     // clearAllWallets() window, where walletResetEpoch has not yet bumped.
+    // A creation that starts while the wipe window is open captured NaN
+    // (getResetGeneration), which the `!==` checks below always refuse.
     creationGen?: number,
     sourceRaw?: string
   ): Promise<void> {
