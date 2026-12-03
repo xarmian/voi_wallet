@@ -23,8 +23,11 @@
  * accessibilityState={{ busy }}.
  *
  * It reads JSX only as written inside the touchable: content held in a
- * variable or returned by a helper call is not followed, and wrappers other
- * than View / Animated.View count as other content.
+ * variable or returned by a helper call is not followed. Only conditionals
+ * that are themselves JSX children branch; one inside a callback (`.map`),
+ * behind `||` / `??` or wrapped in `as` / `!` counts all its branches at once.
+ * Fragments are transparent, any tag ending in Text counts as text, and
+ * wrappers other than View / Animated.View count as other content.
  *
  * To fix a failure, add to the listed touchable's opening tag an
  * accessibilityLabel naming the action its onPress performs (an expression when
@@ -406,12 +409,16 @@ ${icons}
   });
 
   it('counts a string branch as text', () => {
-    expect(
-      flagged(`<TouchableOpacity onPress={save}>
-  <Text>{busy ? 'Saving' : \`Save\`}</Text>
+    // Bare strings, not wrapped in Text: only the string counting names them.
+    // The busy branch carries the literal kind under test.
+    for (const busyText of [`'Saving'`, '`Saving`', '`Saving ${n}`']) {
+      expect(
+        flagged(`<TouchableOpacity onPress={save}>
+  {busy ? ${busyText} : 'Save'}
   {busy && <ActivityIndicator />}
 </TouchableOpacity>`)
-    ).toEqual([]);
+      ).toEqual([]);
+    }
   });
 
   it('does not count a string attribute as a name', () => {
