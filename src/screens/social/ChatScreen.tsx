@@ -488,6 +488,9 @@ export default function ChatScreen() {
             </View>
           </View>
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Enable"
+            accessibilityState={{ busy: isRegistering }}
             style={styles.registrationButton}
             onPress={handleRegisterKey}
             disabled={isRegistering}

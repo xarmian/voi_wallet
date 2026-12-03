@@ -124,6 +124,9 @@ export default function RenameAccountModal({
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Save"
+                accessibilityState={{ busy: isSubmitting }}
                 style={[
                   styles.button,
                   styles.confirmButton,

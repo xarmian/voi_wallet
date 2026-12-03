@@ -14,6 +14,12 @@
  * (optionally wrapped in View / Animated.View), with no Text and no string
  * child, and that has neither an accessibilityLabel nor a spread of props.
  *
+ * It checks each possible render separately, not the union of every branch:
+ * a button rendering `{busy ? <ActivityIndicator /> : <Text>Save</Text>}` is
+ * icon-only while busy, so a screen reader announces a nameless button then.
+ * Give such a button the idle text as its accessibilityLabel, so its name stays
+ * stable, and accessibilityState={{ busy }}.
+ *
  * To fix a failure, add to the listed touchable's opening tag an
  * accessibilityLabel naming the action its onPress performs (an expression when
  * the action depends on state, e.g. show / hide password) and
@@ -87,6 +93,129 @@ function openingOf(n: any): any {
   return null;
 }
 
+interface Counts {
+  icons: number;
+  texts: number;
+  other: number;
+}
+
+/**
+ * Most distinct render variants evaluated per touchable. Above it the
+ * touchable falls back to the union count (every branch of every conditional
+ * at once), which is what this guard did before it learned about variants; it
+ * is never skipped.
+ */
+const VARIANT_CAP = 64;
+
+class TooManyVariants extends Error {}
+
+const ZERO: Counts = { icons: 0, texts: 0, other: 0 };
+
+function isTextLiteral(e: any): boolean {
+  return Boolean(e && (ts.isStringLiteral(e) || ts.isTemplateExpression(e)));
+}
+
+/** What node `c` itself contributes, not counting its descendants. */
+function ownCounts(c: any, sf: any): Counts {
+  const counts = { ...ZERO };
+  if (ts.isJsxText(c) && c.getText(sf).trim()) counts.texts++;
+  if (ts.isJsxExpression(c) && isTextLiteral(c.expression)) counts.texts++;
+  if (ts.isJsxSelfClosingElement(c) || ts.isJsxOpeningElement(c)) {
+    const t = c.tagName.getText(sf);
+    if (ICON.test(t)) counts.icons++;
+    else if (/Text$/.test(t)) counts.texts++;
+    else if (!/^(View|Animated\.View)$/.test(t)) counts.other++;
+  }
+  return counts;
+}
+
+function dedupe(list: Counts[]): Counts[] {
+  const seen = new Map<string, Counts>();
+  for (const v of list) seen.set(`${v.icons},${v.texts},${v.other}`, v);
+  const out = [...seen.values()];
+  if (out.length > VARIANT_CAP) throw new TooManyVariants();
+  return out;
+}
+
+function product(a: Counts[], b: Counts[]): Counts[] {
+  const out: Counts[] = [];
+  for (const x of a) {
+    for (const y of b) {
+      out.push({
+        icons: x.icons + y.icons,
+        texts: x.texts + y.texts,
+        other: x.other + y.other,
+      });
+    }
+  }
+  return dedupe(out);
+}
+
+/**
+ * The counts of each possible render of `n`'s subtree. A JSX expression child
+ * `{cond ? A : B}` renders A in one variant and B in another, `{cond && A}`
+ * renders A or nothing (recursively, so nested conditionals branch too);
+ * `||` and `??` are treated as always rendering both sides. Sibling children
+ * combine as a cartesian product. With `union` set, conditionals do not
+ * branch: every branch counts at once, giving a single variant.
+ */
+function variantsOf(n: any, sf: any, union: boolean): Counts[] {
+  const exprVariants = (e: any): Counts[] => {
+    if (!union) {
+      if (ts.isParenthesizedExpression(e)) return exprVariants(e.expression);
+      if (ts.isConditionalExpression(e)) {
+        return product(
+          walk(e.condition),
+          dedupe([...exprVariants(e.whenTrue), ...exprVariants(e.whenFalse)])
+        );
+      }
+      if (
+        ts.isBinaryExpression(e) &&
+        e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+      ) {
+        return product(walk(e.left), dedupe([...exprVariants(e.right), ZERO]));
+      }
+      // A string branch of a conditional is text, like a string child.
+      if (isTextLiteral(e)) return product(walk(e), [{ ...ZERO, texts: 1 }]);
+    }
+    return walk(e);
+  };
+  const walk = (c: any): Counts[] => {
+    let acc = [ownCounts(c, sf)];
+    ts.forEachChild(c, (child: any) => {
+      const isJsxChild =
+        ts.isJsxExpression(child) &&
+        child.expression &&
+        (ts.isJsxElement(c) || ts.isJsxFragment(c));
+      acc = product(
+        acc,
+        isJsxChild
+          ? product([ownCounts(child, sf)], exprVariants(child.expression))
+          : walk(child)
+      );
+    });
+    return acc;
+  };
+  return walk(n);
+}
+
+/**
+ * Whether touchable element `n` can render as icon-only (Ionicons /
+ * ActivityIndicator, optionally wrapped in View / Animated.View) with no Text,
+ * no string child and no other element, in any variant.
+ */
+function canRenderIconOnly(n: any, sf: any): boolean {
+  let variants: Counts[];
+  try {
+    variants = variantsOf(n, sf, false);
+  } catch (e) {
+    if (!(e instanceof TooManyVariants)) throw e;
+    variants = variantsOf(n, sf, true);
+  }
+  // `other` counts the touchable's own opening element, hence <= 1.
+  return variants.some((v) => v.icons > 0 && v.texts === 0 && v.other <= 1);
+}
+
 interface Scan {
   files: number;
   touchables: number;
@@ -94,106 +223,176 @@ interface Scan {
   nestedLabelSwallowed: string[];
 }
 
-function scan(): Scan {
-  const result: Scan = {
+function emptyScan(): Scan {
+  return {
     files: 0,
     touchables: 0,
     unlabelledIconOnly: [],
     nestedLabelSwallowed: [],
   };
-  for (const file of listTsxFiles(SRC_DIR).sort()) {
-    result.files++;
-    const sf = ts.createSourceFile(
-      file,
-      fs.readFileSync(file, 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TSX
-    );
-    const where = (n: any): string => {
-      const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
-      return `${path.relative(REPO_ROOT, file)}:${line + 1}`;
-    };
-    const visit = (n: any): void => {
-      const opening = openingOf(n);
-      if (opening && TOUCH.test(opening.tagName.getText(sf))) {
-        result.touchables++;
-      }
-      if (
-        ts.isJsxElement(n) &&
-        TOUCH.test(n.openingElement.tagName.getText(sf))
-      ) {
-        const attrs = attrNames(n.openingElement, sf);
-        const notAccessible = isLiteralFalse(
-          findAttr(n.openingElement, sf, 'accessible')
-        );
-        let icons = 0;
-        let texts = 0;
-        let other = 0;
-        const inner = (c: any): void => {
-          if (ts.isJsxText(c) && c.getText(sf).trim()) texts++;
-          if (
-            ts.isJsxExpression(c) &&
-            c.expression &&
-            (ts.isStringLiteral(c.expression) ||
-              ts.isTemplateExpression(c.expression))
-          ) {
-            texts++;
-          }
-          if (ts.isJsxSelfClosingElement(c) || ts.isJsxOpeningElement(c)) {
-            const t = c.tagName.getText(sf);
-            if (ICON.test(t)) icons++;
-            else if (/Text$/.test(t)) texts++;
-            else if (!/^(View|Animated\.View)$/.test(t)) other++;
-          }
-          ts.forEachChild(c, inner);
-        };
-        inner(n);
-        // `other` counts the touchable's own opening element, hence <= 1.
-        if (
-          icons > 0 &&
-          texts === 0 &&
-          other <= 1 &&
-          !attrs.includes('accessibilityLabel') &&
-          !attrs.includes('...')
-        ) {
-          const hasHandler =
-            attrs.includes('onPress') || attrs.includes('onLongPress');
-          // A touchable with no press handler performs no action, so there is
-          // nothing to name; it is exempt only when it is also explicitly
-          // removed from the accessibility tree with accessible={false}.
-          if (hasHandler || !notAccessible) {
-            result.unlabelledIconOnly.push(where(n));
-          }
-        }
+}
 
-        if (!notAccessible && !attrs.includes('accessibilityLabel')) {
-          let swallows = false;
-          const nested = (c: any): void => {
-            const o = openingOf(c);
-            if (o) {
-              const hidden = findAttr(o, sf, 'accessibilityElementsHidden');
-              // A hidden subtree adds nothing to the outer element's label.
-              if (hidden && !isLiteralFalse(hidden)) return;
-              if (
-                TOUCH.test(o.tagName.getText(sf)) &&
-                findAttr(o, sf, 'accessibilityLabel')
-              ) {
-                swallows = true;
-              }
-            }
-            ts.forEachChild(c, nested);
-          };
-          n.children.forEach(nested);
-          if (swallows) result.nestedLabelSwallowed.push(where(n));
+/** Classifies every touchable in one source file, adding to `result`. */
+function scanSource(
+  fileName: string,
+  source: string,
+  result: Scan = emptyScan()
+): Scan {
+  result.files++;
+  const sf = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+  const where = (n: any): string => {
+    const { line } = sf.getLineAndCharacterOfPosition(n.getStart(sf));
+    return `${fileName}:${line + 1}`;
+  };
+  const visit = (n: any): void => {
+    const opening = openingOf(n);
+    if (opening && TOUCH.test(opening.tagName.getText(sf))) {
+      result.touchables++;
+    }
+    if (
+      ts.isJsxElement(n) &&
+      TOUCH.test(n.openingElement.tagName.getText(sf))
+    ) {
+      const attrs = attrNames(n.openingElement, sf);
+      const notAccessible = isLiteralFalse(
+        findAttr(n.openingElement, sf, 'accessible')
+      );
+      if (
+        !attrs.includes('accessibilityLabel') &&
+        !attrs.includes('...') &&
+        canRenderIconOnly(n, sf)
+      ) {
+        const hasHandler =
+          attrs.includes('onPress') || attrs.includes('onLongPress');
+        // A touchable with no press handler performs no action, so there is
+        // nothing to name; it is exempt only when it is also explicitly
+        // removed from the accessibility tree with accessible={false}.
+        if (hasHandler || !notAccessible) {
+          result.unlabelledIconOnly.push(where(n));
         }
       }
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
+
+      if (!notAccessible && !attrs.includes('accessibilityLabel')) {
+        let swallows = false;
+        const nested = (c: any): void => {
+          const o = openingOf(c);
+          if (o) {
+            const hidden = findAttr(o, sf, 'accessibilityElementsHidden');
+            // A hidden subtree adds nothing to the outer element's label.
+            if (hidden && !isLiteralFalse(hidden)) return;
+            if (
+              TOUCH.test(o.tagName.getText(sf)) &&
+              findAttr(o, sf, 'accessibilityLabel')
+            ) {
+              swallows = true;
+            }
+          }
+          ts.forEachChild(c, nested);
+        };
+        n.children.forEach(nested);
+        if (swallows) result.nestedLabelSwallowed.push(where(n));
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return result;
+}
+
+function scan(): Scan {
+  const result = emptyScan();
+  for (const file of listTsxFiles(SRC_DIR).sort()) {
+    scanSource(
+      path.relative(REPO_ROOT, file),
+      fs.readFileSync(file, 'utf8'),
+      result
+    );
   }
   return result;
 }
+
+describe('icon-only touchable classifier', () => {
+  const flagged = (jsx: string): string[] =>
+    scanSource('fixture.tsx', `const x = (\n${jsx}\n);`).unlabelledIconOnly;
+
+  it('flags a spinner / Text ternary with no label', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save}>
+  {busy ? <ActivityIndicator /> : <Text>Save</Text>}
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('passes the same ternary with an accessibilityLabel', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save} accessibilityLabel="Save">
+  {busy ? <ActivityIndicator /> : <Text>Save</Text>}
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('flags complementary && children with no label', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save}>
+  {busy && <ActivityIndicator />}
+  {!busy && <Text>Save</Text>}
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('passes an icon beside Text', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save}>
+  <Ionicons name="save" />
+  <Text>Save</Text>
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('flags a nested ternary that can render only a spinner', () => {
+    expect(
+      flagged(`<Pressable onPress={save}>
+  {done ? (
+    <Text>Done</Text>
+  ) : busy ? (
+    <View>
+      <ActivityIndicator />
+    </View>
+  ) : (
+    <Text>Save</Text>
+  )}
+</Pressable>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('passes an always-text button with an optional icon', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save}>
+  {saved && <Ionicons name="checkmark" />}
+  <Text>Save</Text>
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('falls back to the union count above the variant cap, not skipping', () => {
+    const icons = Array.from(
+      { length: 70 },
+      (_, i) => `  {a${i} && <Ionicons name="i${i}" />}`
+    ).join('\n');
+    // 71 distinct icon counts exceed the cap; the union still has icons only.
+    expect(
+      flagged(
+        `<TouchableOpacity onPress={save}>\n${icons}\n</TouchableOpacity>`
+      )
+    ).toEqual(['fixture.tsx:2']);
+  });
+});
 
 describe('icon-only touchables', () => {
   const result = scan();

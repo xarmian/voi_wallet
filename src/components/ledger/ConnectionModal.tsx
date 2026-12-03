@@ -340,6 +340,11 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
             */}
 
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={
+                selectedDevice?.connected ? 'Disconnect' : connectionButtonLabel
+              }
+              accessibilityState={{ busy: connectionStatus === 'connecting' }}
               style={[
                 styles.button,
                 styles.primaryButton,

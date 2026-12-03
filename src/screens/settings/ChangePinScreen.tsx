@@ -401,6 +401,15 @@ export default function ChangePinScreen() {
         </View>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={
+            currentStep === 'confirm'
+              ? isInitialSetup
+                ? 'Set'
+                : 'Update'
+              : 'Next'
+          }
+          accessibilityState={{ busy: isSubmitting }}
           style={[styles.nextButton, { opacity: canProceed ? 1 : 0.5 }]}
           onPress={handleNext}
           disabled={!canProceed}

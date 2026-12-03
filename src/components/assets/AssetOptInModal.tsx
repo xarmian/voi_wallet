@@ -535,6 +535,9 @@ export default function AssetOptInModal({
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Opt In"
+                accessibilityState={{ busy: isProcessing }}
                 onPress={handleOptIn}
                 disabled={isProcessing}
                 style={styles.optInButton}
