@@ -1782,7 +1782,9 @@ export class AccountSecureStorage {
    *
    * Returns the ownership token to pass to commitPendingCreate (on success) or
    * deleteAccountIfAttemptMatches (on rollback). Throws ResetRacedError or
-   * DuplicatePendingCreateError WITHOUT persisting anything.
+   * DuplicatePendingCreateError WITHOUT persisting anything of this attempt's
+   * (a Duplicate on an id recovered from a corrupt journal writes that recovered
+   * journal back first, TASK-633).
    */
   static async storeAccountForCreation(
     account: AccountMetadata,
@@ -1818,6 +1820,20 @@ export class AccountSecureStorage {
     }
     const journal = await this.readPendingCreateJournal();
     if (journal[account.id] !== undefined) {
+      // TASK-633: an id recovered from a corrupt journal is refused like any
+      // journaled id, but the recovered journal is written back first, so it
+      // parses again and the next boot reconcile can resolve the id, as it
+      // would for an intact journal. A failed write leaves the journal as it
+      // was; the refusal stands either way.
+      if (journal[account.id] === this.SALVAGED_PENDING_CREATE_TOKEN) {
+        try {
+          await this.writePendingCreateJournal(journal);
+        } catch {
+          console.warn(
+            '[pending-creates] recovered journal could not be written back'
+          );
+        }
+      }
       throw new DuplicatePendingCreateError();
     }
     const token = this.nextPendingCreateToken();

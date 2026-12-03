@@ -52,6 +52,7 @@ jest.mock('@/platform', () => {
 
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '../AccountSecureStorage';
+import { DuplicatePendingCreateError } from '@/types/wallet';
 
 const JOURNAL_KEY = 'voi_pending_account_creates';
 const SECRET = (id: string) => `voi_account_secret_${id}`;
@@ -196,6 +197,36 @@ describe('TASK-633 journal writers keep ids salvaged from a corrupt journal', ()
         args.some((arg) => String(arg).includes('[pending-creates]'))
       )
     ).toBe(false);
+  });
+
+  it('a create whose id was salvaged is refused, and writes the recovered journal back so it parses', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPlainValues.set(JOURNAL_KEY, TORN);
+    await expect(create('acctA')).rejects.toBeInstanceOf(
+      DuplicatePendingCreateError
+    );
+    expect(mockSecureValues.has(SECRET('acctA'))).toBe(false);
+    await expect(
+      AccountSecureStorage.readPendingCreatesStrict()
+    ).resolves.toEqual({ acctA: 'salvaged', acctX: 'salvaged' });
+  });
+
+  it('a create whose id is in an intact journal is refused with the journal untouched', async () => {
+    const intact = JSON.stringify({ acctA: 't7' });
+    mockPlainValues.set(JOURNAL_KEY, intact);
+    await expect(create('acctA')).rejects.toBeInstanceOf(
+      DuplicatePendingCreateError
+    );
+    expect(journalText()).toBe(intact);
+  });
+
+  it('an array journal takes the corrupt branch and is rewritten as an object holding the new entry', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockPlainValues.set(JOURNAL_KEY, '["acctA"]');
+    const tokenB = await create('acctB');
+    await expect(
+      AccountSecureStorage.readPendingCreatesStrict()
+    ).resolves.toEqual({ acctB: tokenB });
   });
 
   it('warns once per corrupt read and never logs an id, a token or the raw text', async () => {

@@ -66,6 +66,7 @@ jest.mock('@/services/secure', () => ({
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { reconcileCrossStoreHalfState } from '../crossStoreReconcile';
+import { DuplicatePendingCreateError } from '@/types/wallet';
 
 const JOURNAL_KEY = 'voi_pending_account_creates';
 const QUARANTINE_KEY = 'voi_reconcile_quarantined_ids';
@@ -184,4 +185,35 @@ it('handles an interrupted unlisted creation the same whether or not the journal
   expect(untorn.result.orphanSecretsQuarantined).toEqual(['acctA']);
   expect(untorn.secretA).toBe('interrupted-secret-a');
   expect(torn).toEqual(untorn);
+});
+
+it('a restore refused on a salvaged id with an empty slot succeeds after the next reconcile drops it', async () => {
+  // A restore interrupted while journaling R, before R's secret was written,
+  // then the journal tore: R is salvaged, and its slot is empty.
+  mockKv.set(JOURNAL_KEY, '{"acctR":"t3","ac');
+  blobHolds([]);
+  const record = makeAccount('acctR');
+  const restore = () =>
+    AccountSecureStorage.storeAccountForRestore(
+      record.meta,
+      record.sk,
+      AccountSecureStorage.getResetGeneration()
+    );
+  await expect(restore()).rejects.toBeInstanceOf(DuplicatePendingCreateError);
+  expect(mockSecure.has(SECRET('acctR'))).toBe(false);
+  const result = await reconcileCrossStoreHalfState();
+  expect(result.ran).toBe(true);
+  expect(result.staleJournalDropped).toEqual(['acctR']);
+  const retried = await restore();
+  expect(retried.kind).toBe('written');
+  if (retried.kind !== 'written') return;
+  await expect(
+    AccountSecureStorage.commitPendingCreate('acctR', retried.token, {
+      upgrade: false,
+    })
+  ).resolves.toBe(true);
+  expect(mockSecure.has(SECRET('acctR'))).toBe(true);
+  await expect(
+    AccountSecureStorage.readPendingCreatesStrict()
+  ).resolves.toEqual({});
 });
