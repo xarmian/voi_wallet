@@ -306,6 +306,8 @@ export default function AddFriendScreen() {
                     setSearchResults([]);
                     setHasSearched(false);
                   }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
                 >
                   <Ionicons
                     name="close-circle"

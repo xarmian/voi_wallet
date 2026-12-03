@@ -471,6 +471,8 @@ export default function RestoreWalletScreen() {
             endOldPinSession(null);
             navigation.goBack();
           }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Ionicons name="arrow-back" size={24} color={colors.primary} />
         </TouchableOpacity>
@@ -519,7 +521,11 @@ export default function RestoreWalletScreen() {
                   {backupInfo.accountCount} account(s)
                 </Text>
               </View>
-              <TouchableOpacity onPress={handleSelectFile}>
+              <TouchableOpacity
+                onPress={handleSelectFile}
+                accessibilityRole="button"
+                accessibilityLabel="Choose a different file"
+              >
                 <Ionicons
                   name="close-circle"
                   size={24}

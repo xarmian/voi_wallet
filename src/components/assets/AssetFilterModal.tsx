@@ -180,7 +180,12 @@ export default function AssetFilterModal({
       <SafeAreaView style={styles.container} edges={['top']}>
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.closeButton}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
             <Ionicons name="close" size={24} color={styles.headerText.color} />
           </TouchableOpacity>
           <Text style={styles.headerText}>Filter & Sort Assets</Text>

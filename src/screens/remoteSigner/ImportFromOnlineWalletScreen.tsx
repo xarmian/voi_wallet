@@ -567,6 +567,8 @@ export default function ImportFromOnlineWalletScreen() {
           style={styles.headerBackButton}
           onPress={handleGoBack}
           disabled={['importing', 'signing'].includes(state)}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Ionicons
             name="arrow-back"

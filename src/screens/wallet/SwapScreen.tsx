@@ -1140,6 +1140,8 @@ export default function SwapScreen() {
               style={styles.swapButton}
               onPress={handleSwapTokens}
               disabled={!inputToken || !outputToken}
+              accessibilityRole="button"
+              accessibilityLabel="Swap input and output tokens"
             >
               <Ionicons
                 name="swap-vertical"

@@ -473,9 +473,12 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <TouchableWithoutFeedback onPress={onClose}>
+        <TouchableWithoutFeedback onPress={onClose} accessible={false}>
           <View style={styles.overlay}>
-            <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+            <TouchableWithoutFeedback
+              onPress={Keyboard.dismiss}
+              accessible={false}
+            >
               <Animated.View
                 style={[styles.modalContainer, { transform: [{ translateY }] }]}
               >
@@ -487,6 +490,8 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                   <TouchableOpacity
                     onPress={onClose}
                     style={styles.closeButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
                   >
                     <Ionicons
                       name="close"
@@ -515,7 +520,11 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                     returnKeyType="search"
                   />
                   {searchQuery.length > 0 && (
-                    <TouchableOpacity onPress={() => setSearchQuery('')}>
+                    <TouchableOpacity
+                      onPress={() => setSearchQuery('')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search"
+                    >
                       <Ionicons
                         name="close-circle"
                         size={20}

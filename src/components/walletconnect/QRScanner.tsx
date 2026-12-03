@@ -557,7 +557,12 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   const renderOverlay = () => (
     <View style={styles.overlay}>
       <View style={styles.header}>
-        <TouchableOpacity style={styles.closeButton} onPress={onClose}>
+        <TouchableOpacity
+          style={styles.closeButton}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
           <Ionicons name="close" size={24} color="#FFFFFF" />
         </TouchableOpacity>
         <Text style={styles.title}>Scan QR Code</Text>
@@ -634,7 +639,12 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
       )}
 
       <View style={styles.webHeader}>
-        <TouchableOpacity style={styles.webCloseButton} onPress={onClose}>
+        <TouchableOpacity
+          style={styles.webCloseButton}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
           <Ionicons name="close" size={24} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={[styles.webTitle, { color: theme.colors.text }]}>

@@ -280,6 +280,8 @@ export default function MessageInput({
         <TouchableOpacity
           onPress={onInfoPress}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Show messaging info"
         >
           <Ionicons
             name="information-circle-outline"
@@ -296,6 +298,10 @@ export default function MessageInput({
           style={styles.emojiButton}
           onPress={toggleEmojiPicker}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={
+            showEmojiPicker ? 'Show keyboard' : 'Show emoji picker'
+          }
         >
           <Ionicons
             name={showEmojiPicker ? 'keypad' : 'happy-outline'}
@@ -349,6 +355,12 @@ export default function MessageInput({
           onPress={handleSend}
           disabled={!canSend || isOverLimit}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          accessibilityState={{
+            busy: isSending,
+            disabled: !canSend || isOverLimit,
+          }}
         >
           {isSending ? (
             <ActivityIndicator size="small" color="white" />

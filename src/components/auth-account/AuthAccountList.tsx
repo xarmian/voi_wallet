@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AccessibilityActionEvent,
   ActivityIndicator,
   StyleSheet,
   Text,
@@ -62,12 +63,42 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
 
   const renderAccountItem = ({ item }: { item: NetworkAuthAccount }) => {
     const isSelected = selectedAddresses.has(item.address);
+    const unit = item.networkName === 'Voi Network' ? 'VOI' : 'ALGO';
+
+    // The row is one accessible element, so on iOS a screen reader cannot
+    // reach the nested checkbox. Name the row from what it shows and expose
+    // the checkbox as a custom action.
+    const rowAccessibilityLabel = [
+      formatAddress(item.address),
+      item.networkName,
+      `${formatBalance(item.balance)} ${unit}`,
+      item.assetCount !== undefined && item.assetCount > 0
+        ? `${item.assetCount} asset${item.assetCount === 1 ? '' : 's'}`
+        : '',
+      `Rekeyed to ${formatAddress(item.authAddress)}`,
+    ]
+      .filter(Boolean)
+      .join(', ');
+
+    const handleAccessibilityAction = (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === 'toggleSelect') onToggleSelect(item);
+    };
 
     return (
       <TouchableOpacity
         style={[styles.accountRow, isSelected && styles.accountRowSelected]}
         onPress={() => onPreviewAccount?.(item)}
         activeOpacity={0.8}
+        accessibilityRole="button"
+        accessibilityLabel={rowAccessibilityLabel}
+        accessibilityState={{ selected: isSelected }}
+        accessibilityActions={[
+          {
+            name: 'toggleSelect',
+            label: isSelected ? 'Deselect account' : 'Select account',
+          },
+        ]}
+        onAccessibilityAction={handleAccessibilityAction}
       >
         <View style={styles.accountRowLeft}>
           <TouchableOpacity
@@ -76,6 +107,9 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
               e.stopPropagation(); // Prevent row tap
               onToggleSelect(item);
             }}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: isSelected }}
+            accessibilityLabel={`Select account ${formatAddress(item.address)}`}
           >
             {isSelected ? (
               <Ionicons name="checkmark" size={14} color={colors.buttonText} />

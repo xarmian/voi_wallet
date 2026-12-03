@@ -193,6 +193,8 @@ const SocialLinkButton: React.FC<SocialLinkProps> = ({ platform, url }) => {
     <TouchableOpacity
       style={[styles.socialButton, { borderColor: getColor() }]}
       onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`Open ${platform.replace(/^com\./i, '')} link`}
     >
       <Ionicons name={getIcon() as any} size={18} color={getColor()} />
     </TouchableOpacity>

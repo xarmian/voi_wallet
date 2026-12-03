@@ -226,6 +226,8 @@ export default function AirgapHomeScreen() {
             <TouchableOpacity
               style={styles.accountButton}
               onPress={() => setIsAccountListVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Choose account"
             >
               {activeAccount ? (
                 <AccountAvatar

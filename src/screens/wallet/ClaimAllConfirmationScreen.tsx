@@ -579,6 +579,8 @@ export default function ClaimAllConfirmationScreen() {
                     <TouchableOpacity
                       style={styles.inputButton}
                       onPress={() => setIsRecipientModalVisible(true)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose recipient account"
                     >
                       <Ionicons
                         name="people"

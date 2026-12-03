@@ -66,9 +66,9 @@ export default function MessagingInfoModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <TouchableWithoutFeedback onPress={onClose}>
+      <TouchableWithoutFeedback onPress={onClose} accessible={false}>
         <View style={styles.overlay}>
-          <TouchableWithoutFeedback>
+          <TouchableWithoutFeedback accessible={false}>
             <BlurredContainer
               style={styles.modal}
               borderRadius={theme.borderRadius.xl}
@@ -76,7 +76,12 @@ export default function MessagingInfoModal({
               {/* Header */}
               <View style={styles.header}>
                 <Text style={styles.title}>How Messaging Works</Text>
-                <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                >
                   <Ionicons name="close" size={24} color={theme.colors.text} />
                 </TouchableOpacity>
               </View>

@@ -304,7 +304,12 @@ export default function AssetOptInModal({
       >
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.closeButton}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
             <Ionicons name="close" size={24} color={themeColors.textMuted} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Add Asset</Text>
@@ -383,6 +388,12 @@ export default function AssetOptInModal({
                 onPress={() => searchAssets()}
                 disabled={searching || isProcessing}
                 style={styles.searchButton}
+                accessibilityRole="button"
+                accessibilityLabel="Search assets"
+                accessibilityState={{
+                  busy: searching,
+                  disabled: searching || isProcessing,
+                }}
               >
                 {searching ? (
                   <ActivityIndicator size="small" color={themeColors.primary} />

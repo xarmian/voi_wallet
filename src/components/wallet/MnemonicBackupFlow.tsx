@@ -274,7 +274,12 @@ export default function MnemonicBackupFlow({
         ]}
       >
         {onBack && (
-          <TouchableOpacity style={styles.backButton} onPress={onBack}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
             <Ionicons
               name="arrow-back"
               size={24}

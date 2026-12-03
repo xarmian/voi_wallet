@@ -158,6 +158,8 @@ export default function MessageBubble({
           style={styles.retryButton}
           onPress={handleRetry}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Retry sending message"
         >
           <Ionicons name="refresh" size={18} color={errorColor} />
         </TouchableOpacity>

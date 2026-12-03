@@ -186,6 +186,8 @@ export default function TransactionDetailScreen() {
             <TouchableOpacity
               style={styles.explorerButton}
               onPress={handleOpenExplorer}
+              accessibilityRole="button"
+              accessibilityLabel="View on block explorer"
             >
               <Ionicons
                 name="open-outline"

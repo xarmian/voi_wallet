@@ -51,6 +51,8 @@ interface GlassInputProps extends Omit<TextInputProps, 'style'> {
   rightIcon?: keyof typeof Ionicons.glyphMap;
   /** Right icon press handler */
   onRightIconPress?: () => void;
+  /** Screen reader label for the right icon button, naming its action */
+  rightIconAccessibilityLabel?: string;
   /** Container style */
   containerStyle?: StyleProp<ViewStyle>;
   /** Input style */
@@ -74,6 +76,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   leftIcon,
   rightIcon,
   onRightIconPress,
+  rightIconAccessibilityLabel,
   containerStyle,
   inputStyle,
   clearButton = false,
@@ -235,7 +238,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
         </AnimatedText>
       )}
 
-      <Pressable onPress={() => inputRef.current?.focus()}>
+      <Pressable onPress={() => inputRef.current?.focus()} accessible={false}>
         <AnimatedView style={[containerStyles, animatedContainerStyle]}>
           {/* Glow effect on focus */}
           <AnimatedView
@@ -346,6 +349,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 onPress={handleClear}
                 style={styles.iconButton}
                 hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear text"
               >
                 <Ionicons
                   name="close-circle"
@@ -362,6 +367,8 @@ export const GlassInput: React.FC<GlassInputProps> = ({
                 style={styles.iconButton}
                 hitSlop={8}
                 disabled={!onRightIconPress}
+                accessibilityRole="button"
+                accessibilityLabel={rightIconAccessibilityLabel}
               >
                 <Ionicons
                   name={rightIcon}

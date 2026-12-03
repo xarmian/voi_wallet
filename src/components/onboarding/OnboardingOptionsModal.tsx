@@ -85,6 +85,7 @@ export default function OnboardingOptionsModal({
           style={styles.backdropTouch}
           activeOpacity={1}
           onPress={onClose}
+          accessible={false}
         />
         <View
           style={[
@@ -99,7 +100,12 @@ export default function OnboardingOptionsModal({
             <Text style={[styles.title, { color: theme.colors.text }]}>
               Get Started
             </Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <Ionicons
                 name="close"
                 size={24}

@@ -277,14 +277,23 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
+        <Pressable
+          style={styles.backdrop}
+          onPress={onClose}
+          accessible={false}
+        />
         <Animated.View
           style={[styles.modalContainer, { transform: [{ translateY }] }]}
         >
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Route Details</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <Ionicons name="close" size={24} color={themeColors.text} />
             </TouchableOpacity>
           </View>

@@ -215,6 +215,8 @@ export function AnimatedQRCode({
               { backgroundColor: theme.colors.card },
             ]}
             onPress={handlePrevFrame}
+            accessibilityRole="button"
+            accessibilityLabel="Previous frame"
           >
             <Ionicons name="play-back" size={20} color={theme.colors.text} />
           </TouchableOpacity>
@@ -226,6 +228,8 @@ export function AnimatedQRCode({
               { backgroundColor: theme.colors.primary },
             ]}
             onPress={handlePlayPause}
+            accessibilityRole="button"
+            accessibilityLabel={isPlaying ? 'Pause' : 'Play'}
           >
             <Ionicons
               name={isPlaying ? 'pause' : 'play'}
@@ -240,6 +244,8 @@ export function AnimatedQRCode({
               { backgroundColor: theme.colors.card },
             ]}
             onPress={handleNextFrame}
+            accessibilityRole="button"
+            accessibilityLabel="Next frame"
           >
             <Ionicons name="play-forward" size={20} color={theme.colors.text} />
           </TouchableOpacity>

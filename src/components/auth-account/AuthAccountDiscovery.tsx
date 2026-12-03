@@ -337,6 +337,8 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
           <TouchableOpacity
             style={styles.refreshButton}
             onPress={handleDiscoverAuthAccounts}
+            accessibilityRole="button"
+            accessibilityLabel="Search again"
           >
             <Ionicons name="refresh" size={20} color={colors.textSecondary} />
           </TouchableOpacity>
