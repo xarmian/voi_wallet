@@ -225,8 +225,7 @@ describe('TASK-635: the restore entry point writes nothing for a file with a bad
       experimental: {} as VoiBackupFile['experimental'],
     };
     const json = JSON.stringify(payload);
-    // The id survives serialisation as an own property, as a hand-edited file
-    // would carry it.
+    // The bad id value reaches the file, as a hand-edited file would carry it.
     expect(json).toContain('"id":"__proto__"');
     const uri = 'file:///mock/task635.voibackup';
     mockFiles.set(uri, JSON.stringify(await encryptBackup(json, PASSWORD)));
