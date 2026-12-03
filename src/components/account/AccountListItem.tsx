@@ -276,7 +276,7 @@ export default function AccountListItem({
       activeOpacity={0.7}
       accessibilityRole="button"
       accessibilityLabel={rowAccessibilityLabel}
-      accessibilityHint="Switches to this account"
+      accessibilityHint={isActive ? undefined : 'Switches to this account'}
       accessibilityActions={rowAccessibilityActions}
       onAccessibilityAction={handleAccessibilityAction}
     >

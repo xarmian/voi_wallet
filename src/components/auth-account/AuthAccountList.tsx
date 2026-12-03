@@ -91,6 +91,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
         activeOpacity={0.8}
         accessibilityRole="button"
         accessibilityLabel={rowAccessibilityLabel}
+        accessibilityState={{ selected: isSelected }}
         accessibilityActions={[
           {
             name: 'toggleSelect',

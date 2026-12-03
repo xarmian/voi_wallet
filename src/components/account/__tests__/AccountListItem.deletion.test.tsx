@@ -253,3 +253,60 @@ it.each(['loading', 'error', 'loaded'])(
     expect(view.queryByText('Rekeyed (No Key)')).toBeNull();
   }
 );
+
+describe('screen reader row actions', () => {
+  const rowElement = (view: Awaited<ReturnType<typeof render>>) =>
+    view.findByLabelText(/^Account, /);
+  const actionNames = (el: Awaited<ReturnType<typeof rowElement>>) =>
+    (el.props.accessibilityActions as { name: string }[]).map((a) => a.name);
+
+  it('offers delete when the trash button is shown', async () => {
+    const view = await render(row(account()));
+    await view.findByText('trash-outline');
+    expect(actionNames(await rowElement(view))).toEqual(['copy', 'delete']);
+  });
+
+  it('offers no delete when the trash button is hidden', async () => {
+    const view = await render(row(account({ originalOwner: true })));
+    expect(view.queryByText('trash-outline')).toBeNull();
+    expect(actionNames(await rowElement(view))).toEqual(['copy']);
+  });
+
+  it('routes the delete action through the same confirmation as the button', async () => {
+    const alert = jest.spyOn(Alert, 'alert');
+    const view = await render(row(account()));
+    await view.findByText('trash-outline');
+    await fireEvent(await rowElement(view), 'accessibilityAction', {
+      nativeEvent: { actionName: 'delete' },
+    });
+    expect(alert).toHaveBeenCalledWith(
+      'Delete Account',
+      expect.any(String),
+      expect.any(Array)
+    );
+    expect(onDelete).not.toHaveBeenCalled();
+    await act(async () => {
+      await alert.mock.calls[0][2]?.[1].onPress?.();
+    });
+    expect(onDelete).toHaveBeenCalledWith('rekeyed', EXPECTED);
+  });
+
+  it('gives an inactive row the switch hint', async () => {
+    const view = await render(row(account({ type: AccountType.WATCH })));
+    expect((await rowElement(view)).props.accessibilityHint).toBe(
+      'Switches to this account'
+    );
+  });
+
+  it('gives the active row no switch hint', async () => {
+    const view = await render(
+      <AccountListItem
+        account={account({ type: AccountType.WATCH })}
+        isActive
+        onSelect={jest.fn()}
+        onDelete={onDelete}
+      />
+    );
+    expect((await rowElement(view)).props.accessibilityHint).toBeUndefined();
+  });
+});

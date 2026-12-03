@@ -126,7 +126,7 @@ export default function SessionsScreen({ navigation }: Props) {
             style={styles.disconnectButton}
             onPress={() => handleDisconnect(session)}
             accessibilityRole="button"
-            accessibilityLabel="Disconnect session"
+            accessibilityLabel={`Disconnect ${peerName}`}
           >
             <Ionicons
               name="close-circle"
