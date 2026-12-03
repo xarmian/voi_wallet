@@ -479,6 +479,35 @@ describe('locked wallet (TASK-438)', () => {
     expect(screen.queryByText('Unlock to review')).toBeNull();
     expect(MultiAccountWalletService.getAllAccounts).toHaveBeenCalled();
   });
+
+  // A namespace keyed by CAIP-2 chain (no `chains` array) names its network
+  // in the key; the gate and the permissions list show that network only.
+  it('shows the network of a chain-keyed namespace on the gate and in the permissions', async () => {
+    const keyedProposal = {
+      ...lockedProposal,
+      id: 606,
+      pairingTopic: 'pairing-keyed',
+      requiredNamespaces: {
+        [VOI_CHAIN_DATA.chainId]: { methods: ['algo_signTxn'], events: [] },
+      },
+      optionalNamespaces: {},
+    };
+    const props = {
+      navigation: navigationStub() as unknown as ScreenProps['navigation'],
+      route: {
+        key: 'proposal-route',
+        params: { proposal: keyedProposal },
+      } as unknown as ScreenProps['route'],
+    };
+    const screen = await render(<SessionProposalScreen {...props} />);
+    expect(screen.getByText('Unlock to review')).toBeTruthy();
+    expect(screen.getByText('Voi Network')).toBeTruthy();
+
+    mockGrantValid = true;
+    await screen.rerender(<SessionProposalScreen {...props} />);
+    await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+    expect(screen.getByText('Networks: Voi Network')).toBeTruthy();
+  });
 });
 
 type ScreenProps = React.ComponentProps<typeof SessionProposalScreen>;

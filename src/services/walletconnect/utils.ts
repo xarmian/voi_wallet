@@ -292,6 +292,47 @@ export async function resolveProposalEligibility(
   );
 }
 
+type ProposalNamespaces = SessionProposal['optionalNamespaces'];
+
+/** True for the `algorand` namespace key and chain keys `algorand:<genesis>`. */
+function isAlgorandNamespaceKey(key: string): boolean {
+  return key === 'algorand' || key.startsWith('algorand:');
+}
+
+function chainsOf(
+  namespaces: ProposalNamespaces,
+  keep: (key: string) => boolean
+): string[] {
+  const chains = Object.entries(namespaces ?? {})
+    .filter(([key]) => keep(key))
+    .flatMap(([key, namespace]) =>
+      key.includes(':') ? [key] : (namespace?.chains ?? [])
+    );
+  return [...new Set(chains)];
+}
+
+/**
+ * Every chain a proposal namespaces record names, deduplicated in first-seen
+ * order. Mirrors the SDK builder's `normalizeNamespaces`: a namespace keyed by
+ * a CAIP-2 chain (`algorand:<genesis>`, `eip155:1`) names that chain, and its
+ * `chains` array is ignored; any other key's chains are its `chains` array.
+ * Read proposal chains only through this or `algorandNamespaceChains`, never
+ * `namespace.chains` directly, or a chain-keyed proposal goes unseen.
+ */
+export function namespaceChains(namespaces: ProposalNamespaces): string[] {
+  return chainsOf(namespaces, () => true);
+}
+
+/**
+ * The chains of the `algorand` namespace and the `algorand:<genesis>` chain
+ * keys, which the SDK builder merges into the one `algorand` namespace.
+ */
+export function algorandNamespaceChains(
+  namespaces: ProposalNamespaces
+): string[] {
+  return chainsOf(namespaces, isAlgorandNamespaceKey);
+}
+
 /** Shared approval chain policy; unsupported required chains are rejected by the service. */
 export function getProposalChains(
   proposal: SessionProposal,
@@ -300,8 +341,8 @@ export function getProposalChains(
   const chains = allowUnsupportedNetworks
     ? [
         ...new Set([
-          ...(proposal.requiredNamespaces?.algorand?.chains ?? []),
-          ...(proposal.optionalNamespaces?.algorand?.chains ?? []),
+          ...algorandNamespaceChains(proposal.requiredNamespaces),
+          ...algorandNamespaceChains(proposal.optionalNamespaces),
         ]),
       ]
     : detectRequestedChains(proposal);
@@ -320,7 +361,7 @@ export function getProposalChains(
  */
 export function advertisedMethods(proposal: SessionProposal): string[] {
   const required = Object.entries(proposal.requiredNamespaces ?? {})
-    .filter(([key]) => key === 'algorand' || key.startsWith('algorand:'))
+    .filter(([key]) => isAlgorandNamespaceKey(key))
     .flatMap(([, namespace]) => namespace?.methods ?? []);
   return ALGORAND_METHODS.filter(
     (method) =>
@@ -483,30 +524,14 @@ export function detectRequestedChains(proposal: SessionProposal): string[] {
     ALGORAND_MAINNET_CHAIN_DATA.chainId,
   ];
 
-  // Get chains from required namespaces (only add if supported)
-  if (proposal.requiredNamespaces) {
-    Object.values(proposal.requiredNamespaces).forEach((namespace) => {
-      if (namespace.chains) {
-        namespace.chains.forEach((chain: string) => {
-          if (supportedChains.includes(chain)) {
-            chains.add(chain);
-          }
-        });
-      }
-    });
-  }
-
-  // Get chains from optional namespaces (only add if supported)
-  if (proposal.optionalNamespaces) {
-    Object.values(proposal.optionalNamespaces).forEach((namespace) => {
-      if (namespace.chains) {
-        namespace.chains.forEach((chain: string) => {
-          if (supportedChains.includes(chain)) {
-            chains.add(chain);
-          }
-        });
-      }
-    });
+  // Required then optional chains (array or chain key), only if supported.
+  for (const chain of [
+    ...namespaceChains(proposal.requiredNamespaces),
+    ...namespaceChains(proposal.optionalNamespaces),
+  ]) {
+    if (supportedChains.includes(chain)) {
+      chains.add(chain);
+    }
   }
 
   return Array.from(chains);
@@ -519,7 +544,8 @@ export function detectRequestedChains(proposal: SessionProposal): string[] {
  * This is deliberately NOT "at least one supported required chain" — a proposal
  * whose required list is `[voi-mainnet, attacker-chosen-chain]` must be rejected,
  * because approving it would publish the wallet's addresses as signable on the
- * unrecognized chain too. A proposal with no required chains (absent, empty, or
+ * unrecognized chain too. A chain key (`eip155:1` as a required namespace key)
+ * counts as a required chain. A proposal with no required chains (absent, empty, or
  * a namespace with an empty `chains` array) is trivially satisfied and returns
  * true. Used by `approveSession` when the `allowUnsupportedNetworks` flag is OFF.
  */
@@ -531,23 +557,11 @@ export function areAllRequiredChainsSupported(
     ALGORAND_MAINNET_CHAIN_DATA.chainId,
   ];
 
-  // No required namespaces at all -> nothing to disqualify the proposal.
-  if (!proposal.requiredNamespaces) {
-    return true;
-  }
-
-  // Every chain in every required namespace must be supported.
-  for (const namespace of Object.values(proposal.requiredNamespaces)) {
-    if (namespace.chains) {
-      for (const chain of namespace.chains) {
-        if (!supportedChains.includes(chain)) {
-          return false;
-        }
-      }
-    }
-  }
-
-  return true;
+  // Every chain in every required namespace, listed in `chains` or given as
+  // the namespace key, must be supported. No required chain -> true.
+  return namespaceChains(proposal.requiredNamespaces).every((chain) =>
+    supportedChains.includes(chain)
+  );
 }
 
 /**

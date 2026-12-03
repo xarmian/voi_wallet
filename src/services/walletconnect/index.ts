@@ -33,6 +33,7 @@ import {
   normalizeV1Metadata,
   parseAccountAddress,
   advertisedMethods,
+  algorandNamespaceChains,
 } from './utils';
 import { DEFAULT_NAMESPACES } from './config';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -978,7 +979,9 @@ export class WalletConnectService extends EventEmitter {
             chains: errorChains,
           }))
         );
-      for (const chain of proposal.requiredNamespaces?.algorand?.chains ?? []) {
+      for (const chain of algorandNamespaceChains(
+        proposal.requiredNamespaces
+      )) {
         if (
           !eligibility.some((result) => result.eligibleChains.includes(chain))
         ) {
@@ -1006,8 +1009,8 @@ export class WalletConnectService extends EventEmitter {
 
       // Redacted (TASK-33): log chain ids + counts, not full account addresses.
       console.log('[WalletConnect] Proposal namespaces:', {
-        requiredChains: proposal.requiredNamespaces?.algorand?.chains ?? [],
-        optionalChains: proposal.optionalNamespaces?.algorand?.chains ?? [],
+        requiredChains: algorandNamespaceChains(proposal.requiredNamespaces),
+        optionalChains: algorandNamespaceChains(proposal.optionalNamespaces),
         requiredMethods:
           proposal.requiredNamespaces?.algorand?.methods?.length ?? 0,
         optionalMethods:
