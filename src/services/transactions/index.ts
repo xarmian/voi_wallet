@@ -8,6 +8,7 @@ import { NetworkId } from '@/types/network';
 import {
   WalletAccount,
   LedgerSigningInfo,
+  LedgerAccountError,
   LedgerDeviceNotConnectedError,
   LedgerUserRejectedError,
   AccountType,
@@ -583,8 +584,10 @@ export class TransactionService {
         redactError(error)
       );
 
-      // Propagate known domain errors and a cancellation unchanged
-      if (error instanceof LedgerDeviceNotConnectedError || signal?.aborted) {
+      // Propagate Ledger errors and a cancellation unchanged: the recovery
+      // loop classifies a Ledger error by its type and code, so a rejection
+      // on the device must keep both.
+      if (error instanceof LedgerAccountError || signal?.aborted) {
         throw error;
       }
       throw new Error(

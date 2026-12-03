@@ -128,15 +128,6 @@ export function toLedgerFriendlyError(
       mappedCode = 'LEDGER_TRANSPORT';
       retryable = true;
     } else if (
-      message.includes('reject') ||
-      message.includes('refuse') ||
-      message.includes('denied') ||
-      message.includes('cancel')
-    ) {
-      mappedCode = 'LEDGER_USER_REJECTED';
-      retryable = false;
-      userAction = 'Approve on your Ledger to continue, or cancel to abort.';
-    } else if (
       message.includes('connection') ||
       message.includes('transport')
     ) {
@@ -155,24 +146,10 @@ export function toLedgerFriendlyError(
     };
   }
 
+  // A rejection is decided by type or code (above), never by the words in a
+  // message: a transport failure such as 'Connection cancelled' stays
+  // retryable.
   const unknown = error instanceof Error ? error : new Error(String(error));
-  const lower = (unknown.message || '').toLowerCase();
-
-  if (
-    lower.includes('reject') ||
-    lower.includes('refuse') ||
-    lower.includes('denied') ||
-    lower.includes('cancel')
-  ) {
-    return {
-      code: 'LEDGER_USER_REJECTED',
-      message: unknown.message || 'Action rejected on Ledger device.',
-      retryable: false,
-      userAction: 'Approve on your Ledger to continue, or cancel to abort.',
-      original: unknown,
-      ...base,
-    };
-  }
 
   return {
     code: 'LEDGER_UNKNOWN',
