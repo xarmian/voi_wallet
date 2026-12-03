@@ -327,6 +327,72 @@ test('clearAll salvages quarantined ids from a corrupt registry and deletes thei
   expect(mockPlainValues.has('voi_reconcile_quarantined_ids')).toBe(false);
 });
 
+// TASK-631: the pending-create journal is the only index of a secret written
+// before its id is listed, so a corrupt journal is salvaged, not read as empty.
+test('clearAll salvages journaled ids from a torn pending-create journal and deletes their secrets', async () => {
+  mockSecureValues.set('voi_account_secret_pending', JSON.stringify(payload));
+  mockPlainValues.set(
+    'voi_pending_account_creates',
+    '{"pending":"t1","other":"t'
+  );
+  await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+  expect(mockSecureValues.has('voi_account_secret_pending')).toBe(false);
+  expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+});
+
+test('clearAll finishes and clears a pending-create journal that is valid JSON but not an object', async () => {
+  mockPlainValues.set('voi_pending_account_creates', '["pending"]');
+  await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+  expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+});
+
+test('clearAll finishes and clears a garbage pending-create journal', async () => {
+  mockPlainValues.set('voi_pending_account_creates', '{not json');
+  await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+  expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+});
+
+test('clearAll reports a salvaged journal id whose delete fails and keeps the journal', async () => {
+  mockSecureValues.set('voi_account_secret_pending', JSON.stringify(payload));
+  const torn = '{"pending":"t1","other":"t';
+  mockPlainValues.set('voi_pending_account_creates', torn);
+  const target = AccountSecureStorage as unknown as {
+    deleteAccountLocked: (
+      id: string,
+      opts?: { timeoutMs?: number }
+    ) => Promise<void>;
+  };
+  const original = target.deleteAccountLocked.bind(AccountSecureStorage);
+  const deleteLocked = jest
+    .spyOn(target, 'deleteAccountLocked')
+    .mockImplementation(async (id, opts) => {
+      if (id === 'pending') throw new Error('delete failed');
+      return original(id, opts);
+    });
+  try {
+    const result = AccountSecureStorage.clearAll();
+    await expect(result).rejects.toBeInstanceOf(WipeIncompleteError);
+    await expect(result).rejects.toMatchObject({
+      keys: expect.arrayContaining(['voi_account_secret_pending']),
+    });
+    expect(mockSecureValues.has('voi_account_secret_pending')).toBe(true);
+    // Deletes run before the journal clear, so the journal is kept.
+    expect(mockPlainValues.get('voi_pending_account_creates')).toBe(torn);
+  } finally {
+    deleteLocked.mockRestore();
+  }
+});
+
+test('clearAll does not take pending-create token values as ids', async () => {
+  mockSecureValues.set('voi_account_secret_pending', JSON.stringify(payload));
+  mockSecureValues.set('voi_account_secret_t7', JSON.stringify(payload));
+  mockPlainValues.set('voi_pending_account_creates', '{"pending":"t7","x');
+  await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+  expect(mockSecureValues.has('voi_account_secret_pending')).toBe(false);
+  expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+  expect(mockSecureValues.has('voi_account_secret_t7')).toBe(true);
+});
+
 test('deleteAccount succeeds even when the cleanup records are corrupt', async () => {
   mockSecureValues.set('voi_account_secret_one', JSON.stringify(payload));
   mockPlainValues.set('voi_reconcile_quarantined_ids', '{not json');

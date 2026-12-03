@@ -2693,6 +2693,38 @@ export class AccountSecureStorage {
     }
   }
 
+  /**
+   * TASK-631: erase-path reader for the pending-creation journal. The journal is
+   * the only index of a secret written before its id is listed (the keychain
+   * cannot list keys), so when it is corrupt recover every quoted string in KEY
+   * position from the raw text instead of reading it as empty. Values are
+   * per-attempt tokens, not ids, so they are never taken. On this path every
+   * key is an id to delete whatever its token. A storage read failure or
+   * timeout propagates; `opts.timeoutMs` bounds the read (the wipe passes it).
+   * Ids only; nothing is logged but the fact of recovery.
+   */
+  private static async readPendingCreateIdsSalvaged(opts?: {
+    timeoutMs?: number;
+  }): Promise<string[]> {
+    const raw = await this.readPlain(
+      this.PENDING_CREATES_KEY,
+      'Pending create journal read',
+      opts
+    );
+    if (raw == null) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = undefined;
+    }
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
+      return [...new Set(Object.keys(parsed).filter((id) => id !== ''))];
+    console.warn('[pending-creates] journal unreadable; salvaging ids');
+    const ids = [...raw.matchAll(/"([^"\\]+)"\s*:/g)].map((m) => m[1]);
+    return [...new Set(ids)];
+  }
+
   static async addQuarantinedIds(ids: string[]): Promise<void> {
     if (ids.length === 0) return;
     return this.runKeyMutationExclusive(async () => {
@@ -6588,7 +6620,12 @@ export class AccountSecureStorage {
         // may have written a secret that is not yet in the account list (the
         // list is written AFTER the secret), so deleting only listed ids would
         // leave that secret orphaned. Union the journaled ids with the account
-        // list and delete every one, then clear the journal.
+        // list and delete every one, then clear the journal. TASK-631: a corrupt
+        // journal is salvaged, not read as empty: its ids are recovered from the
+        // raw text (key positions only; the values are tokens), deleted with the
+        // rest and covered by the completeness check. If nothing can be
+        // recovered the wipe still finishes and clears the journal, the same
+        // contract as the corrupt quarantine registry below.
         //
         // TASK-593: the three reads below, and the account-list read inside each
         // id's delete, are bounded, so a read that never settles cannot hold the
@@ -6607,11 +6644,12 @@ export class AccountSecureStorage {
             throw new WipeIncompleteError([key]);
           }
         };
-        const journal = await headRead(this.PENDING_CREATES_KEY, () =>
-          this.readPendingCreateJournal(readBound)
+        const journaledIds = await headRead(this.PENDING_CREATES_KEY, () =>
+          this.readPendingCreateIdsSalvaged(readBound)
         );
         // A corrupt quarantine registry must never block a user-requested wipe:
-        // erase what the listed + journaled ids cover and still drop the registry.
+        // erase the ids salvaged from it with the listed + journaled ids and
+        // still drop the registry.
         const quarantinedIds = await headRead(this.QUARANTINED_IDS_KEY, () =>
           this.readQuarantinedIdsSalvaged(readBound)
         );
@@ -6620,7 +6658,7 @@ export class AccountSecureStorage {
         );
         const idsToDelete = new Set<string>([
           ...listedIds,
-          ...Object.keys(journal),
+          ...journaledIds,
           ...quarantinedIds,
         ]);
 
