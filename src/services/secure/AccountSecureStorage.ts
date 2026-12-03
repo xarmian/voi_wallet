@@ -367,7 +367,9 @@ export class AccountSecureStorage {
   //     AFTER the secret). Drained by clearAll (a reset deletes journaled
   //     in-flight secrets too) and consulted by boot reconcile (TASK-222). The
   //     token records per-attempt OWNERSHIP so a raced attempt's rollback only
-  //     deletes the secret IT wrote, never a later same-id attempt's.
+  //     deletes the secret IT wrote, never a later same-id attempt's. A corrupt
+  //     journal's recoverable ids are carried into the next write under a token
+  //     no attempt owns (TASK-633), so no writer drops them.
   //
   // Concurrency: storeAccountForCreation / commitPendingCreate /
   // deleteAccountIfAttemptMatches acquire the key-mutation mutex around the
@@ -387,6 +389,10 @@ export class AccountSecureStorage {
    */
   static readonly WIPE_INTENT_KEY = 'voi_wipe_intent';
   private static readonly PENDING_CREATES_KEY = 'voi_pending_account_creates';
+  /** TASK-633: the token of an entry recovered from a corrupt journal. It can
+   *  never equal a minted `t<N>` token, so no attempt's ownership check matches
+   *  it. */
+  private static readonly SALVAGED_PENDING_CREATE_TOKEN = 'salvaged';
   private static readonly QUARANTINED_IDS_KEY = 'voi_reconcile_quarantined_ids';
   // TASK-478: public caches for the found-accounts screen. The scan map holds
   // each scanned id's derived address (or that it did not open); the seen list
@@ -1714,8 +1720,15 @@ export class AccountSecureStorage {
       : this.withTimeout(read, opts.timeoutMs, label);
   }
 
-  /** Read the durable pending-creation journal. PLAIN storage op (no mutex) —
-   *  callers hold the key-mutation mutex around any read-modify-write. */
+  /**
+   * Read the durable pending-creation journal. PLAIN storage op (no mutex) —
+   * callers hold the key-mutation mutex around any read-modify-write. Absent
+   * reads as `{}`. TASK-633: a corrupt journal (unparseable, or not a non-null,
+   * non-array object) is not read as empty: every id recoverable from its raw
+   * text is returned with SALVAGED_PENDING_CREATE_TOKEN, so the next write
+   * repairs the journal without dropping an interrupted creation's id, and no
+   * attempt's ownership check ever matches a salvaged entry.
+   */
   private static async readPendingCreateJournal(opts?: {
     timeoutMs?: number;
   }): Promise<Record<string, string>> {
@@ -1725,14 +1738,21 @@ export class AccountSecureStorage {
       opts
     );
     if (!raw) return {};
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      return parsed && typeof parsed === 'object'
-        ? (parsed as Record<string, string>)
-        : {};
+      parsed = JSON.parse(raw);
     } catch {
-      return {};
+      parsed = undefined;
     }
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
+      return parsed as Record<string, string>;
+    console.warn(
+      '[pending-creates] journal unreadable; salvaging ids for rewrite'
+    );
+    const journal: Record<string, string> = {};
+    for (const id of this.salvagePendingCreateIdsFromRaw(raw))
+      journal[id] = this.SALVAGED_PENDING_CREATE_TOKEN;
+    return journal;
   }
 
   /** Write (or clear) the durable pending-creation journal. PLAIN storage op. */
@@ -1762,7 +1782,9 @@ export class AccountSecureStorage {
    *
    * Returns the ownership token to pass to commitPendingCreate (on success) or
    * deleteAccountIfAttemptMatches (on rollback). Throws ResetRacedError or
-   * DuplicatePendingCreateError WITHOUT persisting anything.
+   * DuplicatePendingCreateError WITHOUT persisting anything of this attempt's
+   * (a Duplicate on an id recovered from a corrupt journal writes that recovered
+   * journal back first, TASK-633).
    */
   static async storeAccountForCreation(
     account: AccountMetadata,
@@ -1798,6 +1820,22 @@ export class AccountSecureStorage {
     }
     const journal = await this.readPendingCreateJournal();
     if (journal[account.id] !== undefined) {
+      // TASK-633: an id recovered from a corrupt journal is refused like any
+      // journaled id, but the recovered journal is written back first, so it
+      // parses again and the next boot reconcile can resolve the id, as it
+      // would for an intact journal. A write that fails or times out is logged
+      // and the refusal stands; the only thing that can land late is this same
+      // recovered journal. An entry already carried into an intact journal
+      // keeps the salvaged token, so refusing it rewrites identical content.
+      if (journal[account.id] === this.SALVAGED_PENDING_CREATE_TOKEN) {
+        try {
+          await this.writePendingCreateJournal(journal);
+        } catch {
+          console.warn(
+            '[pending-creates] recovered journal could not be written back'
+          );
+        }
+      }
       throw new DuplicatePendingCreateError();
     }
     const token = this.nextPendingCreateToken();
@@ -2584,13 +2622,13 @@ export class AccountSecureStorage {
 
   /**
    * STRICT read of the durable pending-creation journal (TASK-222). Unlike the
-   * tolerant private readPendingCreateJournal (which degrades bad JSON to `{}` —
-   * a safe default on the WRITE paths), this FAILS CLOSED for the reconcile: a
-   * storage read failure OR structurally-malformed content (unparseable, or a
-   * non-object) PROPAGATES, so a corrupt journal aborts the destructive pass
-   * rather than silently hiding a journal-only half-created secret from repair
-   * (Codex P2). Resolves `{}` only for genuine absence. Bounded so a wedged read
-   * cannot stall boot.
+   * tolerant private readPendingCreateJournal (which carries a corrupt journal's
+   * salvaged ids forward so the next WRITE repairs it, TASK-633), this FAILS
+   * CLOSED for the reconcile: a storage read failure OR structurally-malformed
+   * content (unparseable, or a non-object) PROPAGATES, so a corrupt journal
+   * aborts the destructive pass rather than silently hiding a journal-only
+   * half-created secret from repair (Codex P2). Resolves `{}` only for genuine
+   * absence. Bounded so a wedged read cannot stall boot.
    */
   static async readPendingCreatesStrict(
     timeoutMs: number = 1500
@@ -2725,6 +2763,16 @@ export class AccountSecureStorage {
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
       return [...new Set(Object.keys(parsed).filter((id) => id !== ''))];
     console.warn('[pending-creates] journal unreadable; salvaging ids');
+    return this.salvagePendingCreateIdsFromRaw(raw);
+  }
+
+  /**
+   * TASK-631/633: recover the ids from a corrupt pending-creation journal's raw
+   * text: every complete quoted string in KEY position (preceded by `{` or `,`),
+   * skipping any that is not a valid storage key name, deduplicated. Pure; logs
+   * nothing.
+   */
+  private static salvagePendingCreateIdsFromRaw(raw: string): string[] {
     const ids = [...raw.matchAll(/[{,]\s*"([^"\\]+)"/g)]
       .map((m) => m[1])
       .filter((id) => /^[A-Za-z0-9._-]+$/.test(id));
