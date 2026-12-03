@@ -13,6 +13,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  *    user stays on the screen, nothing is re-routed, and no "deleted" notice shows.
  *  - TASK-597: a wipe that left only library caches (WipeCachesIncompleteError)
  *    goes on to Onboarding as success does, with the caches notice instead.
+ *  - TASK-593: a wipe still running at the screen deadline shows the incomplete
+ *    notice, and the screen keeps following that same wipe.
  *
  * SECURITY NOTE: no key material; the wipe is a mocked sink.
  */
@@ -90,6 +92,10 @@ import {
   WIPE_INCOMPLETE_NOTICE,
   wipeIncompleteNotice,
 } from '@/services/wipe/notices';
+import {
+  StepTimeoutError,
+  WIPE_SCREEN_DEADLINE_MS,
+} from '@/services/wipe/deadline';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 
 // Auto-confirm the two confirmation alerts (Reset, then Delete Everything).
@@ -225,4 +231,224 @@ describe('a wipe whose only failure is a library cache (TASK-597)', () => {
       expect(mockClearCaches).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('a wipe that outlasts the screen deadline (TASK-593)', () => {
+  const advance = async (ms: number) => {
+    await act(async () => {
+      jest.advanceTimersByTime(ms);
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+  };
+  const pressAgain = async (view: Awaited<ReturnType<typeof render>>) => {
+    await act(async () => {
+      await fireEvent.press(view.getByText('Reset Application'));
+    });
+    await advance(0);
+  };
+  // A wipe the test settles by hand; it stays in flight until then.
+  const holdWipe = () => {
+    const held: {
+      resolve: () => void;
+      reject: (error: Error) => void;
+      promise: Promise<void>;
+    } = { resolve: () => {}, reject: () => {}, promise: Promise.resolve() };
+    held.promise = new Promise<void>((resolve, reject) => {
+      held.resolve = resolve;
+      held.reject = reject;
+    });
+    return held;
+  };
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  test('wipe past the deadline shows the incomplete notice and keeps following', async () => {
+    autoConfirm();
+    const held = holdWipe();
+    mockWipe.mockReturnValueOnce(held.promise);
+    await pressDeleteEverything();
+
+    await advance(WIPE_SCREEN_DEADLINE_MS - 1);
+    expect(mockShowIncomplete).not.toHaveBeenCalled();
+
+    await advance(1);
+    expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+    expect(mockShowIncomplete.mock.calls[0][0]).toBeInstanceOf(
+      StepTimeoutError
+    );
+    expect(mockToOnboarding).not.toHaveBeenCalled();
+    expect(mockRecheck).not.toHaveBeenCalled();
+
+    held.resolve();
+    await advance(0);
+    expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+    expect(mockShowComplete).toHaveBeenCalledTimes(1);
+    expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+    expect(mockEvents).toEqual([
+      'incomplete-notice',
+      'onboarding',
+      'recheck',
+      'complete-notice',
+    ]);
+  });
+
+  test('late cache-only failure finishes with the caches notice', async () => {
+    autoConfirm();
+    const held = holdWipe();
+    mockWipe.mockReturnValueOnce(held.promise);
+    await pressDeleteEverything();
+    await advance(WIPE_SCREEN_DEADLINE_MS);
+    expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+
+    const error = new WipeCachesIncompleteError(['cache:web-data']);
+    held.reject(error);
+    await advance(0);
+    expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+    expect(mockShowComplete).not.toHaveBeenCalled();
+    expect(mockShowIncomplete).toHaveBeenCalledTimes(2);
+    expect(mockShowIncomplete).toHaveBeenLastCalledWith(error);
+    expect(mockEvents).toEqual([
+      'incomplete-notice',
+      'onboarding',
+      'recheck',
+      'incomplete-notice',
+    ]);
+  });
+
+  test('late non-cache failure shows nothing new', async () => {
+    autoConfirm();
+    const held = holdWipe();
+    mockWipe.mockReturnValueOnce(held.promise);
+    const view = await pressDeleteEverything();
+    await advance(WIPE_SCREEN_DEADLINE_MS);
+    expect(mockEvents).toEqual(['incomplete-notice']);
+
+    held.reject(new WipeIncompleteError(['voi_wallet_pin']));
+    await advance(0);
+    expect(mockEvents).toEqual(['incomplete-notice']);
+    expect(mockToOnboarding).not.toHaveBeenCalled();
+    expect(mockRecheck).not.toHaveBeenCalled();
+    // The user stays on the lock screen.
+    expect(view.getByText('Reset Application')).toBeTruthy();
+  });
+
+  describe('a second Delete Everything tap does not start a parallel wipe', () => {
+    // Like wipeAllLocalData: a call made while a wipe runs joins that wipe.
+    const joinOnRunning = (held: ReturnType<typeof holdWipe>) => {
+      const runWipe = jest.fn(() => held.promise);
+      let inFlight: Promise<void> | null = null;
+      mockWipe.mockImplementation(() => {
+        if (inFlight) return inFlight;
+        const run = runWipe().finally(() => {
+          inFlight = null;
+        });
+        inFlight = run;
+        return run;
+      });
+      return runWipe;
+    };
+
+    test('before the deadline: one outcome, one notice', async () => {
+      autoConfirm();
+      const held = holdWipe();
+      const runWipe = joinOnRunning(held);
+      const view = await pressDeleteEverything();
+      await advance(10000);
+      await pressAgain(view);
+      expect(mockWipe).toHaveBeenCalledTimes(2);
+      expect(runWipe).toHaveBeenCalledTimes(1);
+
+      held.resolve();
+      await advance(0);
+      expect(runWipe).toHaveBeenCalledTimes(1);
+      expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+      expect(mockRecheck).toHaveBeenCalledTimes(1);
+      expect(mockShowComplete).toHaveBeenCalledTimes(1);
+      expect(mockShowIncomplete).not.toHaveBeenCalled();
+      expect(mockEvents).toEqual(['onboarding', 'recheck', 'complete-notice']);
+    });
+
+    test('before the deadline and the wipe fails: one incomplete notice', async () => {
+      autoConfirm();
+      const held = holdWipe();
+      joinOnRunning(held);
+      const view = await pressDeleteEverything();
+      await pressAgain(view);
+
+      held.reject(new WipeIncompleteError(['voi_wallet_pin']));
+      await advance(0);
+      expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+      expect(mockShowComplete).not.toHaveBeenCalled();
+      expect(mockToOnboarding).not.toHaveBeenCalled();
+    });
+
+    test('before the deadline and the wipe hangs: the newer attempt owns the deadline notice', async () => {
+      autoConfirm();
+      const held = holdWipe();
+      joinOnRunning(held);
+      const view = await pressDeleteEverything();
+      await advance(60000);
+      await pressAgain(view);
+
+      // The first press's deadline passes: a newer press owns the outcome.
+      await advance(WIPE_SCREEN_DEADLINE_MS - 60000);
+      expect(mockShowIncomplete).not.toHaveBeenCalled();
+
+      await advance(60000);
+      expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+
+      held.resolve();
+      await advance(0);
+      expect(mockShowComplete).toHaveBeenCalledTimes(1);
+      expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+      expect(mockRecheck).toHaveBeenCalledTimes(1);
+      expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+    });
+
+    test('after the deadline: one outcome, one notice', async () => {
+      autoConfirm();
+      const held = holdWipe();
+      const runWipe = joinOnRunning(held);
+      const view = await pressDeleteEverything();
+      await advance(WIPE_SCREEN_DEADLINE_MS);
+      expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+
+      await pressAgain(view);
+      expect(mockWipe).toHaveBeenCalledTimes(2);
+      expect(runWipe).toHaveBeenCalledTimes(1);
+
+      held.resolve();
+      await advance(0);
+      expect(runWipe).toHaveBeenCalledTimes(1);
+      expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+      expect(mockRecheck).toHaveBeenCalledTimes(1);
+      expect(mockShowComplete).toHaveBeenCalledTimes(1);
+      expect(mockShowIncomplete).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  test('unmount before late completion does nothing', async () => {
+    autoConfirm();
+    const held = holdWipe();
+    mockWipe.mockReturnValueOnce(held.promise);
+    const view = await pressDeleteEverything();
+    await advance(WIPE_SCREEN_DEADLINE_MS);
+    expect(mockEvents).toEqual(['incomplete-notice']);
+    await view.unmount();
+
+    held.resolve();
+    await advance(0);
+    expect(mockEvents).toEqual(['incomplete-notice']);
+    expect(mockToOnboarding).not.toHaveBeenCalled();
+    expect(mockRecheck).not.toHaveBeenCalled();
+    expect(mockShowComplete).not.toHaveBeenCalled();
+  });
 });
