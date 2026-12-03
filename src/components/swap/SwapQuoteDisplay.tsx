@@ -11,7 +11,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import { SwapToken, UnifiedSwapQuote } from '../../services/swap/types';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';

@@ -26,7 +26,7 @@
 
 import React from 'react';
 import { Platform, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { useConnectivity } from '@/hooks/useConnectivity';

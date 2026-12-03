@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 
 import { NetworkAuthAccount } from '@/types/wallet';
 import { Theme } from '@/constants/themes';

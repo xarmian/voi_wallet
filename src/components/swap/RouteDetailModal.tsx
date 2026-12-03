@@ -17,7 +17,7 @@ import {
   Pressable,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import {
   SwapToken,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { GlassCard } from '@/components/common/GlassCard';
 import { Theme } from '@/constants/themes';

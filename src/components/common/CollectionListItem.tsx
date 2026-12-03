@@ -7,7 +7,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { ARC72Collection } from '@/types/nft';
 import { useTheme } from '@/contexts/ThemeContext';
 

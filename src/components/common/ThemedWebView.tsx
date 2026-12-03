@@ -9,7 +9,7 @@ import React, {
   useLayoutEffect,
 } from 'react';
 import { Alert, View, Text, StyleSheet, Platform, Linking } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';

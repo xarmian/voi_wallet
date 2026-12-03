@@ -12,7 +12,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { DeepLinkService } from '@/services/deeplink';
 import { isWalletConnectUri, isVoiUri } from '@/services/walletconnect/utils';
 import { isArc0090Uri, isLegacyVoiUri } from '@/utils/arc0090Uri';

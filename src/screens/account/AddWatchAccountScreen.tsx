@@ -18,7 +18,7 @@ import {
   useFocusEffect,
   CommonActions,
 } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import * as algosdk from 'algosdk';
 import { useWalletStore } from '@/store/walletStore';
 import { AccountType } from '@/types/wallet';

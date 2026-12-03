@@ -26,7 +26,7 @@ import {
 } from '@/services/walletconnect/requestRefs';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 
 import {
   WalletConnectService,

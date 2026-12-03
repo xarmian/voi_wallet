@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TextInput, Switch } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { ScannedAccount } from '@/utils/accountQRParser';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { useThemedStyles } from '@/hooks/useThemedStyles';

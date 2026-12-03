@@ -3,7 +3,7 @@ import { scopedNavigation } from '@/services/navigation/scopedNavigation';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';

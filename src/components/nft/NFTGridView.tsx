@@ -10,7 +10,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { NFTToken } from '@/types/nft';
 import { NFTService } from '@/services/nft';
 import { Theme } from '@/constants/themes';

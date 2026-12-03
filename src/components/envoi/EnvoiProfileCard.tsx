@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { formatAddress } from '@/utils/address';
 import { EnvoiNameInfo } from '@/services/envoi';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
