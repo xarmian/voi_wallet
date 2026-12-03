@@ -530,11 +530,14 @@ async function restoreAccountsNow(
     return counts;
   }
 
-  // TASK-220: capture the secure reset generation now so the whole restore, the
-  // per-account secret writes and the final wallet-metadata commit, aborts
-  // (ResetRacedError) if a full reset races it, and the secrets written so far
-  // are rolled back (ownership-checked), so the racing reset wins (DR-2).
-  const creationGen = AccountSecureStorage.getResetGeneration();
+  // TASK-220: the secure reset generation the whole restore is checked against,
+  // the per-account secret writes and the final wallet-metadata commit: if a
+  // full reset races it, it aborts (ResetRacedError) and the secrets written so
+  // far are rolled back (ownership-checked), so the racing reset wins (DR-2).
+  // The caller's capture is used when given (RestoreOptions.resetGeneration),
+  // so a reset that runs before this step starts is caught too.
+  const creationGen =
+    options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
   // Slots this attempt wrote (journaled, with the ownership token).
   const pendingCreates: { id: string; token: string }[] = [];
   // Metadata this attempt added without writing a slot.
@@ -1348,6 +1351,12 @@ export async function performFullRestore(
   // the first that finds a wipe stops the restore with RESTORE_FAILED, so no
   // count is reported for a wiped device.
   const epoch = wipeEpoch();
+  // Captured beside the epoch, before the first await, and passed to the
+  // accounts step, which checks its writes against it: a reset that runs
+  // before that step starts refuses them, and a capture taken while a wipe is
+  // running (NaN) refuses them for good.
+  const resetGeneration =
+    options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
   const stopIfWiped = () => {
     if (wipedSince(epoch)) {
       throw new BackupError(
@@ -1386,7 +1395,10 @@ export async function performFullRestore(
     await markPinSetupPending();
   }
 
-  const accountCounts = await restoreAccounts(stagedAccounts, options);
+  const accountCounts = await restoreAccounts(stagedAccounts, {
+    ...options,
+    resetGeneration,
+  });
   // A wipe during the accounts step deleted what it added.
   stopIfWiped();
 

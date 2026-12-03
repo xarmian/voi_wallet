@@ -469,6 +469,14 @@ export interface RestoreOptions {
    * first (step B), then restore add-only. Never together with `oldPinSession`.
    */
   removeOldPin?: boolean;
+  /**
+   * AccountSecureStorage.getResetGeneration() captured by the caller before
+   * its first await. Every secret write and the wallet-metadata commit of the
+   * accounts step are checked against it, so a reset that runs while the
+   * caller is still awaiting, or a wipe whose window was open at the capture
+   * (NaN), refuses them. When absent, the accounts step captures it itself.
+   */
+  resetGeneration?: number;
 }
 
 export interface RestoreRecordResult {

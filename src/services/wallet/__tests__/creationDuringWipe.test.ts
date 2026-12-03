@@ -78,6 +78,7 @@ jest.mock('@/services/notifications/subscribePass', () => ({
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AccountType, ResetRacedError, Wallet } from '@/types/wallet';
+import { NetworkId } from '@/types/network';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -209,6 +210,81 @@ describe('a creation that starts inside the wipe window and outlasts it', () => 
     expect(secretKeys()).toEqual([]);
     expect(journal()).toEqual({});
     expect(mockKv.get(WALLET_TOMBSTONE_KEY)).toBe('1');
+  });
+
+  function expectNothingWritten() {
+    expect(mockKv.has(WALLET_KEY)).toBe(false);
+    expect(secretKeys()).toEqual([]);
+    expect(journal()).toEqual({});
+    expect(mockKv.get(WALLET_TOMBSTONE_KEY)).toBe('1');
+  }
+
+  it('importStandardAccount is refused and writes nothing', async () => {
+    const mnemonic = algosdk.secretKeyToMnemonic(algosdk.generateAccount().sk);
+    await expect(
+      startThenCloseWindow(() =>
+        Service.importStandardAccount({ type: AccountType.STANDARD, mnemonic })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expectNothingWritten();
+  });
+
+  it('detectRekeyedAccount is refused and writes nothing', async () => {
+    // The network check passes; the hold lands on the wallet read after it.
+    jest
+      .spyOn(
+        Service as unknown as {
+          verifyRekeyRelationship: () => Promise<boolean>;
+        },
+        'verifyRekeyRelationship'
+      )
+      .mockResolvedValue(true);
+    await expect(
+      startThenCloseWindow(() =>
+        Service.detectRekeyedAccount({
+          type: AccountType.REKEYED,
+          originalAddress: algosdk.generateAccount().addr.toString(),
+          authAddress: algosdk.generateAccount().addr.toString(),
+        })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expectNothingWritten();
+  });
+
+  it('addRemoteSignerAccount is refused and writes nothing', async () => {
+    const address = algosdk.generateAccount().addr.toString();
+    await expect(
+      startThenCloseWindow(() =>
+        Service.addRemoteSignerAccount({
+          type: AccountType.REMOTE_SIGNER,
+          address,
+          publicKey: Buffer.from(
+            algosdk.decodeAddress(address).publicKey
+          ).toString('hex'),
+          signerDeviceId: 'signer-1',
+        })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expectNothingWritten();
+  });
+
+  it('importAuthAccount is refused and writes nothing', async () => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(
+      startThenCloseWindow(() =>
+        Service.importAuthAccount({
+          authAccount: {
+            address: algosdk.generateAccount().addr.toString(),
+            authAddress: algosdk.generateAccount().addr.toString(),
+            networkId: NetworkId.VOI_MAINNET,
+            networkName: 'Voi',
+            existsInWallet: false,
+          },
+        })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expectNothingWritten();
   });
 });
 
