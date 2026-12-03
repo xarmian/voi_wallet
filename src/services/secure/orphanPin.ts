@@ -3,6 +3,7 @@ import {
   FoundKeyNeedsPinError,
 } from './AccountSecureStorage';
 import { clearSessionSecurity } from './sessionTeardown';
+import { SessionKeyVault } from './SessionKeyVault';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 
@@ -146,6 +147,29 @@ export async function foundAccountsNeedExistingPin(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// Onboarding, for a user who does not know the PIN a found key needs, after
+// they confirm: remove the PIN credential and nothing else, as the
+// forgotten-PIN restore does (vault emptied first, then the credential, salt
+// and throttle record; no secret slot, metadata or biometric item is touched).
+// The found keys stay wrapped under the removed PIN. Refuses, changing
+// nothing, while the wallet holds a key-bearing account or that cannot be
+// read; the storage call itself refuses while the account list names any id.
+export async function removePinKeptForFoundAccounts(): Promise<void> {
+  let keyBearing: boolean;
+  try {
+    keyBearing = await withStrictReadTimeout(
+      MultiAccountWalletService.hasKeyBearingAccountStrict()
+    );
+  } catch {
+    throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
+  }
+  if (keyBearing !== false) {
+    throw new Error('The PIN is not removed while accounts hold keys');
+  }
+  SessionKeyVault.clear();
+  await AccountSecureStorage.removeCredentialForForgottenPin();
 }
 
 // Strict account-list ∪ journal ids; any read failure or malformed shape throws.

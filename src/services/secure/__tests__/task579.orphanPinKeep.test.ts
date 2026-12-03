@@ -26,16 +26,28 @@ import {
   AccountSecureStorage,
   FoundKeyNeedsPinError,
 } from '../AccountSecureStorage';
-import { clearOrphanPin, foundAccountsNeedExistingPin } from '../orphanPin';
+import {
+  clearOrphanPin,
+  foundAccountsNeedExistingPin,
+  removePinKeptForFoundAccounts,
+} from '../orphanPin';
+import { SessionKeyVault } from '../SessionKeyVault';
+import { readFoundAccountsSummary, scanFoundAccounts } from '../foundAccounts';
+import { idsNeedingScan } from '../foundAccountsCount';
+import { MultiAccountWalletService } from '@/services/wallet';
 import {
   LEGACY,
   PIN,
   REGISTRY_KEY,
   SECRET,
+  addLedger,
   addWatch,
+  authed,
   boot,
+  installPrompter,
   mockPlatform,
   pinDeviceWithTwoOrphans,
+  pinWrappedRegistryOnlyOrphan,
   readRegistry,
   resetAll,
   spyDecryptors,
@@ -274,5 +286,102 @@ describe('foundAccountsNeedExistingPin', () => {
     mockPlatform.__state.writes.length = 0;
     await foundAccountsNeedExistingPin();
     expect(mockPlatform.__state.writes).toEqual([]);
+  });
+});
+
+describe('removePinKeptForFoundAccounts', () => {
+  /** A device with no wallet accounts, a PIN and a registry-only orphan. */
+  async function zeroAccountDevice() {
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    unlock();
+    await pinWrappedRegistryOnlyOrphan();
+    expect(readRegistry()).toEqual(['orphan-v2']);
+    return mockPlatform.__secure.get(SECRET('orphan-v2'));
+  }
+
+  it('removes only the PIN: the found slot is byte-identical, and a new PIN can then be set', async () => {
+    const slot = await zeroAccountDevice();
+    expect(typeof slot).toBe('string');
+
+    await expect(removePinKeptForFoundAccounts()).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+    expect(readRegistry()).toEqual(['orphan-v2']);
+    expect(SessionKeyVault.isUnlocked()).toBe(false);
+
+    await expect(
+      AccountSecureStorage.setupPin(NEW_PIN, 'pin')
+    ).resolves.toBeUndefined();
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+  });
+
+  it('a found-accounts scan under the new PIN reports the found key as unreadable', async () => {
+    await zeroAccountDevice();
+    await removePinKeptForFoundAccounts();
+    await AccountSecureStorage.setupPin(NEW_PIN, 'pin');
+    SessionKeyVault.set(NEW_PIN, 'pin');
+    const { unregister } = installPrompter(true);
+    try {
+      const summary = await readFoundAccountsSummary();
+      expect(summary.unscannedIds).toEqual(['orphan-v2']);
+      await expect(
+        authed('scan_found_accounts', (cap) =>
+          scanFoundAccounts(idsNeedingScan(summary), cap)
+        )
+      ).resolves.toBeUndefined();
+      const after = await readFoundAccountsSummary();
+      expect(after.unreadableIds).toEqual(['orphan-v2']);
+      expect(after.rows).toEqual([]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('removes the PIN beside Ledger accounts, which hold no key', async () => {
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    unlock();
+    await addLedger();
+    await pinWrappedRegistryOnlyOrphan();
+    const slot = mockPlatform.__secure.get(SECRET('orphan-v2'));
+
+    await expect(removePinKeptForFoundAccounts()).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    await AccountSecureStorage.setupPin(NEW_PIN, 'pin');
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    expect(wallet?.accounts.map((account) => account.id)).toEqual(['ledger-1']);
+  });
+
+  it('refuses while the wallet holds a key-bearing account, and changes nothing', async () => {
+    const slot = await zeroAccountDevice();
+    jest
+      .spyOn(MultiAccountWalletService, 'hasKeyBearingAccountStrict')
+      .mockResolvedValue(true);
+    const remove = jest.spyOn(
+      AccountSecureStorage,
+      'removeCredentialForForgottenPin'
+    );
+
+    await expect(removePinKeptForFoundAccounts()).rejects.toThrow();
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(SessionKeyVault.isUnlocked()).toBe(true);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+  });
+
+  it('refuses when the key-bearing check cannot be read', async () => {
+    await zeroAccountDevice();
+    jest
+      .spyOn(MultiAccountWalletService, 'hasKeyBearingAccountStrict')
+      .mockRejectedValue(new Error('store unavailable'));
+
+    await expect(removePinKeptForFoundAccounts()).rejects.toThrow();
+
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
   });
 });
