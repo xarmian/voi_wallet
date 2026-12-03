@@ -187,7 +187,12 @@ it('an unknown PIN change outcome locks the wallet first, then tells the user (P
     jest.mocked(Alert.alert).mock.invocationCallOrder[0]
   );
   expect(mockRecheckAuthState).not.toHaveBeenCalled();
-  expect(mockGoBack).not.toHaveBeenCalled();
+  // The screen drops its entered secrets and closes behind the lock, so no
+  // stale current secret is left to submit after unlocking.
+  expect(mockGoBack).toHaveBeenCalledTimes(1);
+  expect(mockLock.mock.invocationCallOrder[0]).toBeLessThan(
+    mockGoBack.mock.invocationCallOrder[0]
+  );
 });
 
 it('an unknown outcome names each kind: a PIN to passphrase change', async () => {

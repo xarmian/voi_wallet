@@ -21,6 +21,7 @@ jest.mock('@/platform', () => {
     pinReadThrows: false,
     pinReadHangsAfterCred: false,
     pinReadHangs: false,
+    biometricDeleteHangs: false,
   };
   return {
     __secure: secure,
@@ -36,6 +37,7 @@ jest.mock('@/platform', () => {
       ctl.pinReadThrows = false;
       ctl.pinReadHangsAfterCred = false;
       ctl.pinReadHangs = false;
+      ctl.biometricDeleteHangs = false;
     },
     crypto: {
       getRandomBytes: async (n: number): Promise<Uint8Array> =>
@@ -77,6 +79,9 @@ jest.mock('@/platform', () => {
       deleteItem: async (k: string) => {
         if (k === 'voi_biometric_secret') {
           events.push({ e: 'clearBiometricItem' });
+          if (ctl.biometricDeleteHangs) {
+            return new Promise<void>(() => {});
+          }
         }
         secure.delete(k);
       },
@@ -130,6 +135,7 @@ const mockPlatform = platform as unknown as {
     pinReadThrows: boolean;
     pinReadHangsAfterCred: boolean;
     pinReadHangs: boolean;
+    biometricDeleteHangs: boolean;
   };
   __reset: () => void;
 };
@@ -443,4 +449,20 @@ describe('TASK-574: a PIN change whose credential outcome is unknown', () => {
     );
     expect(biometricClears()).toHaveLength(0);
   });
+
+  it('(j) a biometric item delete that never settles does not hold back the unknown outcome', async () => {
+    await withOldPin();
+    withBiometricUnlock();
+    timeoutHost.KEYCHAIN_READ_TIMEOUT_MS = 50;
+    mockPlatform.__ctl.credWrite = 'land-then-throw';
+    mockPlatform.__ctl.pinReadThrowsAfterCred = true;
+    mockPlatform.__ctl.biometricDeleteHangs = true;
+
+    const error = await rejection();
+
+    expect(error).toBeInstanceOf(PinChangeOutcomeUnknownError);
+    // The read gate closed before the hung delete: the stale item is inert.
+    expect(mockPlatform.__kv.get(BIOMETRIC_ENABLED_KEY)).toBe('false');
+    expect(biometricClears()).toHaveLength(1);
+  }, 5000);
 });

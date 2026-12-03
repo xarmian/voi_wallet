@@ -5381,8 +5381,16 @@ export class AccountSecureStorage {
           // biometric unlock cannot load a stale secret. The vault is NOT
           // rotated and `legacyCheckRequired` is left alone: which secret is
           // stored is not known here. The caller locks and tells the user.
+          // Bounded: an unknown outcome means the secure store is already
+          // failing, and a hung write or delete must not hold the key mutex or
+          // keep the caller from locking. The read gate (an AsyncStorage write)
+          // goes first, so the stale item is inert before any secure-store wait.
           if (error instanceof PinChangeOutcomeUnknownError) {
-            await this.failSafeDisableBiometrics();
+            await this.withTimeout(
+              this.failSafeDisableBiometrics(),
+              this.KEYCHAIN_READ_TIMEOUT_MS,
+              'biometric fail-safe after an unknown PIN change'
+            ).catch(() => {});
           }
           throw error;
         }
