@@ -629,6 +629,9 @@ export default function RemoteSignerSettingsScreen() {
                 <Text style={styles.modalCancelButtonText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Set Up"
+                accessibilityState={{ busy: isModeSwitching }}
                 style={[
                   styles.modalConfirmButton,
                   (!setupDeviceName.trim() || isModeSwitching) &&

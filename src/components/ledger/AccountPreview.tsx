@@ -133,6 +133,9 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
 
       <View style={styles.actionsRow}>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Verify on Device"
+          accessibilityState={{ busy: isVerifying }}
           style={[styles.secondaryButton, isVerifying && styles.buttonDisabled]}
           onPress={() => account && onVerifyAddress?.(account)}
           disabled={!onVerifyAddress || isVerifying}
@@ -145,6 +148,13 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedCount > 1
+              ? `Import ${selectedCount} Accounts`
+              : 'Import Account'
+          }
+          accessibilityState={{ busy: isImporting }}
           style={[
             styles.primaryButton,
             (importDisabled || isImporting || selectedCount === 0) &&

@@ -273,6 +273,11 @@ export default function PasswordInputModal({
               </TouchableOpacity>
 
               <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel={
+                  mode === 'create' ? 'Create Backup' : 'Decrypt'
+                }
+                accessibilityState={{ busy: isSubmitting }}
                 style={[
                   styles.button,
                   styles.confirmButton,

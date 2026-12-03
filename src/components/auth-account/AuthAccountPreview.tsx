@@ -157,6 +157,13 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
 
       <View style={styles.actionsContainer}>
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={
+            selectedCount > 1
+              ? `Import ${selectedCount} Auth Accounts`
+              : 'Import Auth Account'
+          }
+          accessibilityState={{ busy: isImporting }}
           style={[
             styles.importButton,
             (importDisabled || isImporting || selectedCount === 0) &&

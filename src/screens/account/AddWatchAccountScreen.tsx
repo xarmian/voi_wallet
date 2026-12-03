@@ -310,6 +310,9 @@ export default function AddWatchAccountScreen() {
         {/* Add Button */}
         <View style={styles.buttonContainer}>
           <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Add Watch Account"
+            accessibilityState={{ busy: isLoading }}
             style={[
               styles.addButton,
               (!isAddressValid || isLoading) && styles.disabledButton,

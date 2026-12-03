@@ -641,6 +641,9 @@ export default function TransactionReviewScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={isGroup ? `Sign All ${totalTxns}` : 'Sign'}
+          accessibilityState={{ busy: isSigning }}
           style={[styles.signButton, signBlocked && styles.buttonDisabled]}
           onPress={handleSign}
           disabled={signBlocked}
