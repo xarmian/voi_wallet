@@ -235,6 +235,7 @@ describe('TASK-635: the restore entry point writes nothing for a file with a bad
     ).rejects.toMatchObject({
       name: 'BackupError',
       code: 'INVALID_FILE_FORMAT',
+      message: 'Backup contains an invalid account id',
     });
 
     expect([...mockPlatform.__secure.keys()]).toEqual([]);
