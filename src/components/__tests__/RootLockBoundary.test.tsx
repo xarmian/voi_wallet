@@ -521,3 +521,18 @@ it('DEFECT unmount unregisters the wipe-finished handler (TASK-590)', async () =
     registerWipeFinished.mock.calls.length
   );
 });
+it('DEFECT the wipe-finished handler leaves the navigator alone once the cover has lifted (TASK-590)', async () => {
+  const nav = navigation('Main');
+  auth = { ...unlocked, isLocked: true, isAuthenticated: false };
+  const view = await render(tree(nav));
+  const handler = registerWipeFinished.mock.lastCall![0];
+  // The setup verdict of another check lifts the cover first; a wipe that
+  // finishes after that must not pull the person out of setup.
+  auth = { ...unlocked };
+  await view.rerender(tree(nav));
+  expect(nav.value.isReady()).toBe(true);
+  await act(async () => {
+    handler();
+  });
+  expect(nav.value.resetRoot).not.toHaveBeenCalled();
+});

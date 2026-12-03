@@ -203,22 +203,40 @@ afterEach(() => {
 });
 
 describe('an unlock that finishes a pending wipe calls the wipe-finished handler', () => {
-  test('a finished wipe calls it once, while consumers still see the locked state', async () => {
-    const { result, seen } = await mount();
+  test('a finished wipe calls it once, before any read the verdict is built from', async () => {
+    const { result } = await mount();
     expect(result.current.authState.isLocked).toBe(true);
-    const lockedAtCall: boolean[] = [];
+    // The rendered state cannot show the order: one act() holds every render
+    // until unlock() returns. The reads that follow the wipe can: the verdict
+    // that lifts the cover is set only after them.
+    const order: string[] = [];
     const handler = jest.fn(() => {
-      lockedAtCall.push(seen.current!.isLocked);
+      order.push('handler');
     });
     result.current.registerWipeFinishedHandler(handler);
     arrangePendingWipe();
+    mockWipe.mockImplementation(async () => {
+      order.push('wipe');
+    });
+    jest
+      .mocked(AccountSecureStorage.isBiometricEnabled)
+      .mockImplementation(async () => {
+        order.push('display read');
+        return false;
+      });
+    mockHasWalletStrict.mockImplementation(async () => {
+      order.push('lock read');
+      return false;
+    });
 
     const outcome = await unlock(result);
 
     expect(outcome).toBe(false);
     expect(mockWipe).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(lockedAtCall).toEqual([true]);
+    expect(order.slice(0, 2)).toEqual(['wipe', 'handler']);
+    expect(order).toContain('display read');
+    expect(order).toContain('lock read');
     expect(mockVerifyPin).not.toHaveBeenCalled();
     expectSetupVerdict(result.current.authState);
   });
