@@ -23,6 +23,7 @@
     "test:watch": "jest --watch"
   },
   "dependencies": {
+    "@algorandfoundation/react-native-falcon": "1.0.0-canary.1",
     "@expo/vector-icons": "15.1.1",
     "@gorhom/bottom-sheet": "5.2.14",
     "@ledgerhq/errors": "6.37.0",
@@ -104,6 +105,7 @@
     "zustand": "5.0.15"
   },
   "devDependencies": {
+    "@algorandfoundation/falcon-wasm": "1.0.1",
     "@eslint/js": "9.39.5",
     "@react-native/jest-preset": "0.88.1",
     "@testing-library/react-native": "14.1.0",
@@ -129,6 +131,9 @@
     "typescript": "6.0.3"
   },
   "overrides": {
+    "@algorandfoundation/react-native-falcon": {
+      "react-native-nitro-modules": "$react-native-nitro-modules"
+    },
     "@walletconnect/react-native-compat": {
       "react-native-url-polyfill": "$react-native-url-polyfill"
     }
