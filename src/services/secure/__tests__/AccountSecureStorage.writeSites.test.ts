@@ -2,24 +2,11 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import ts from 'typescript';
 
-// The original 51 source write sites plus eight quarantine/recovery bookkeeping
-// writes. TASK-469 moved deleteAccountLocked's two raw deletes and ALL of
-// clearAll's raw writes (including the wipe tombstone and the two registry
-// removals) onto the bounded wrappers; clearAll now loops, so six textual deletes plus the
-// multiRemove collapse into three call sites, which lowers the textual total from
-// 64 to 59; the wipe-intent marker (beginWipe, endWipe) adds two bounded sites, and the tombstone and
-// registry removals two more, and the verified single-key delete the wipe
-// uses for the legacy wallet copy one more: 61; the metadata-only undo that
-// restore uses for a record it added without a slot (TASK-504) makes 62; the
-// forgotten-PIN step's credential removal (four bounded deletes, TASK-504) and
-// the confirmed throttle delete it and setupPin share make 67. The
-// found-accounts scan map and notice record (TASK-478) add one bounded set and
-// one bounded remove each: 71. deleteAccount's two registry writes moved into
-// dropQuarantineRecordsLocked unchanged.
-// 35 now call bounded wrappers, one
-// delegates to saveSecret, and 32 remain raw. The unknown journal adds one
-// three raw journal sites (write, late-write repair, reset). Counts prevent a
-// new raw write in an allowed method from passing.
+// Track 71 source write sites across account storage and PIN setup bookkeeping.
+// deletePin's four deletes moved onto the bounded wrappers: 43 sites now call
+// bounded wrappers, one delegates to saveSecret, and 27 remain raw. The unknown
+// journal adds three raw sites (write, late-write repair, reset), excluded from
+// that total. Counts prevent a new raw write in an allowed method from passing.
 const IN_SCOPE = new Set([
   'saveSecret',
   'saveSecretV2Checked',
@@ -38,6 +25,7 @@ const IN_SCOPE = new Set([
   'deleteSecureKeyVerified',
   'removeAccountMetadataOnly',
   'removeCredentialForForgottenPin',
+  'deletePin',
   'clearThrottleConfirmed',
   'writeQuarantineScanLocked',
   'writeFoundNoticeSeenLocked',
@@ -48,7 +36,6 @@ const OUT_OF_SCOPE_CLASSIFIED: Record<string, number> = {
   resetUnknownWrites: 1,
   saveThrottle: 1,
   resetThrottle: 1,
-  deletePin: 4,
   setBiometricEnabled: 1,
   isBiometricEnabled: 1,
   setBiometricSecret: 1,
@@ -110,7 +97,7 @@ test('all original and removal-record write sites stay classified', () => {
   const raw = [...secure.raw, ...pending.raw];
   const bounded = [...secure.bounded, ...pending.bounded];
   expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(71);
-  expect(bounded.length).toBe(39);
+  expect(bounded.length).toBe(43);
   expect(secure.delegated).toEqual(['migrateLegacyAccountDataLocked']);
   expect(bounded.every((method) => IN_SCOPE.has(method))).toBe(true);
   const actual = raw.reduce<Record<string, number>>((counts, method) => {

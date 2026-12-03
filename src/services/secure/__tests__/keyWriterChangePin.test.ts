@@ -98,7 +98,7 @@ import {
   KeyEnvelopeV2,
 } from '../envelopeV2';
 import type { ScryptKdfParams } from '../../backup/types';
-import { AccountType } from '../../../types/wallet';
+import { AccountStorageError, AccountType } from '../../../types/wallet';
 import type {
   RekeyedAccountMetadata,
   StandardAccountMetadata,
@@ -666,6 +666,14 @@ describe('changePin crash-injection — verify-before-delete, never strands (§4
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('deletePin policy (§5.5)', () => {
+  afterEach(() => {
+    mockPlatform.secureStorage.deleteItem.mockImplementation(
+      async (k: string) => {
+        mockPlatform.__secure.delete(k);
+      }
+    );
+  });
+
   it('THROWS on a wallet that holds standard-account keys (v2 blob)', async () => {
     const a = makeAlgoKey();
     await seedV2('acct-a', a.sk, '111111');
@@ -702,6 +710,47 @@ describe('deletePin policy (§5.5)', () => {
 
     await expect(AccountSecureStorage.deletePin()).resolves.toBeUndefined();
     expect(await AccountSecureStorage.hasPin()).toBe(false);
+  });
+
+  it('THROWS when secure-store PIN deletion is refused on a watch-only wallet', async () => {
+    addToList('acct-watch');
+    await asPriv.persistPinCredential({
+      hash: await asPriv.hashPin('111111', 'a'.repeat(64), PIN_ITERATIONS),
+      iterations: PIN_ITERATIONS,
+      salt: 'a'.repeat(64),
+      secretSource: 'pin',
+    });
+    mockPlatform.secureStorage.deleteItem.mockImplementation(
+      async (k: string) => {
+        if (k === 'voi_wallet_pin') throw new Error('Secure delete refused');
+        mockPlatform.__secure.delete(k);
+      }
+    );
+
+    await expect(AccountSecureStorage.deletePin()).rejects.toThrow(
+      AccountStorageError
+    );
+    expect(await AccountSecureStorage.hasPin()).toBe(true);
+  });
+
+  it('THROWS when secure-store SALT deletion is refused on a watch-only wallet', async () => {
+    addToList('acct-watch');
+    await asPriv.persistPinCredential({
+      hash: await asPriv.hashPin('111111', 'a'.repeat(64), PIN_ITERATIONS),
+      iterations: PIN_ITERATIONS,
+      salt: 'a'.repeat(64),
+      secretSource: 'pin',
+    });
+    mockPlatform.secureStorage.deleteItem.mockImplementation(
+      async (k: string) => {
+        if (k === 'voi_wallet_salt') throw new Error('Secure delete refused');
+        mockPlatform.__secure.delete(k);
+      }
+    );
+
+    await expect(AccountSecureStorage.deletePin()).rejects.toThrow(
+      AccountStorageError
+    );
   });
 });
 

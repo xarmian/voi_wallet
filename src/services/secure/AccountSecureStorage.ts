@@ -6064,6 +6064,7 @@ export class AccountSecureStorage {
    * key-bearing wallet this THROWS. The genuine "no PIN" escape hatch is the
    * explicit, mnemonic-required destructive Reset Wallet, never a silent
    * downgrade. Watch-only wallets (no key material) may still remove the PIN.
+   * Credential deletes are confirmed through bounded wrappers; a refusal throws.
    *
    * The enumerate-then-delete runs under the global key-mutation mutex so a
    * concurrent storeAccount can't add a key between the check and the delete
@@ -6088,10 +6089,10 @@ export class AccountSecureStorage {
         }
 
         // Watch-only (no key material) — safe to remove the credential.
-        await storage.removeItem(this.PIN_KEY);
-        await secureStorage.deleteItem(this.PIN_KEY).catch(() => {});
-        await storage.removeItem(this.SALT_KEY).catch(() => {});
-        await secureStorage.deleteItem(this.SALT_KEY).catch(() => {});
+        await this.boundedSecureDelete(this.PIN_KEY);
+        await this.boundedStorageRemove(this.PIN_KEY);
+        await this.boundedSecureDelete(this.SALT_KEY);
+        await this.boundedStorageRemove(this.SALT_KEY);
         this.legacyCheckRequired = undefined;
       } catch (error) {
         if (error instanceof AccountStorageError) {
