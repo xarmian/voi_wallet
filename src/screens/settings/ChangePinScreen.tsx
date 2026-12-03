@@ -20,6 +20,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemeColors, useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
+import { PinChangeOutcomeUnknownError } from '@/types/wallet';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -39,7 +40,7 @@ export default function ChangePinScreen() {
   const { theme } = useTheme();
   const themeColors = useThemeColors();
   const styles = useThemedStyles(createStyles);
-  const { recheckAuthState } = useAuth();
+  const { recheckAuthState, lock } = useAuth();
   const [currentStep, setCurrentStep] = useState<PinStep>('current');
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
@@ -231,10 +232,28 @@ export default function ChangePinScreen() {
           [{ text: 'OK', onPress: () => navigation.goBack() }]
         );
       } catch (error) {
-        Alert.alert(
-          'Error',
-          `Failed to update: ${error instanceof Error ? error.message : 'Unknown error'}`
-        );
+        if (!isInitialSetup && error instanceof PinChangeOutcomeUnknownError) {
+          // TASK-574: the store could not say whether the new secret was
+          // saved, so it may be the live one. Lock FIRST so the session is not
+          // left open on the old secret even if the alert is dismissed; the
+          // user then unlocks with whichever secret the store accepts. Then drop
+          // the entered secrets and close, so no stale current secret is left
+          // on a live form behind the lock.
+          lock();
+          setCurrentPin('');
+          setNewPin('');
+          setConfirmPin('');
+          navigation.goBack();
+          Alert.alert(
+            "Couldn't confirm the change",
+            `We couldn't confirm whether your new ${noun(newSource)} was saved, so the wallet is now locked. Unlock with your new ${noun(newSource)} first. If it isn't accepted, use your old ${noun(currentSource)}. If you use biometric unlock, turn it back on in Settings after unlocking.`
+          );
+        } else {
+          Alert.alert(
+            'Error',
+            `Failed to update: ${error instanceof Error ? error.message : 'Unknown error'}`
+          );
+        }
       } finally {
         setIsSubmitting(false);
       }

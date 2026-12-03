@@ -95,6 +95,7 @@ jest.mock('@/platform', () => {
 
 import algosdk from 'algosdk';
 import * as platform from '@/platform';
+import { PinChangeOutcomeUnknownError } from '@/types/wallet';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
 import {
@@ -274,9 +275,10 @@ describe('TASK-573: a credential write that throws is settled by a read-back', (
     mockPlatform.__ctl.credWrite = 'throw';
     mockPlatform.__ctl.pinReadThrowsAfterCred = true;
 
+    // TASK-574: an unknown outcome is its own error, not the write error.
     await expect(
       AccountSecureStorage.changePin(OLD_PIN, NEW_PIN, 'pin')
-    ).rejects.toThrow('credential write failed');
+    ).rejects.toBeInstanceOf(PinChangeOutcomeUnknownError);
 
     SLOTS.forEach((key, i) => {
       const blobs = slot(key).blobs ?? [];
@@ -295,9 +297,10 @@ describe('TASK-573: a credential write that throws is settled by a read-back', (
     mockPlatform.__ctl.credWrite = 'land-then-throw';
     mockPlatform.__ctl.pinReadThrowsAfterCred = true;
 
+    // TASK-574: an unknown outcome is its own error, not the write error.
     await expect(
       AccountSecureStorage.changePin(OLD_PIN, NEW_PIN, 'pin')
-    ).rejects.toThrow('credential write failed');
+    ).rejects.toBeInstanceOf(PinChangeOutcomeUnknownError);
 
     for (const key of SLOTS) {
       expect(slot(key).blobs ?? []).toHaveLength(2);
@@ -315,9 +318,10 @@ describe('TASK-573: a credential write that throws is settled by a read-back', (
     mockPlatform.__ctl.credWrite = 'land-then-throw';
     mockPlatform.__ctl.pinReadHangsAfterCred = true;
 
+    // TASK-574: an unknown outcome is its own error, not the write error.
     await expect(
       AccountSecureStorage.changePin(OLD_PIN, NEW_PIN, 'pin')
-    ).rejects.toThrow('credential write failed');
+    ).rejects.toBeInstanceOf(PinChangeOutcomeUnknownError);
 
     for (const key of SLOTS) {
       expect(slot(key).blobs ?? []).toHaveLength(2);
