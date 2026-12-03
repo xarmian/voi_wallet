@@ -256,6 +256,17 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     }
   };
 
+  // A found key needs this device's existing secret: ask for it instead of
+  // setting a new one.
+  const askForExistingSecret = async () => {
+    const source = await readExistingSecretSource();
+    if (mountedRef.current) enterExistingSecretStep(source);
+    Alert.alert(
+      `Existing ${secretNoun(source)} needed`,
+      existingSecretMessage(source)
+    );
+  };
+
   const confirmUnknownSecret = (existing: SecretSource) => {
     if (submittingRef.current) return;
     const noun = secretNoun(existing);
@@ -448,19 +459,24 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             }
             foundKeyNeedsPin = true;
           }
-          // The PIN was kept because a found key needs it: ask for it
-          // instead of setting a new one.
+          // The PIN was kept because a found key needs it.
           if (foundKeyNeedsPin) {
-            const source = await readExistingSecretSource();
-            if (mountedRef.current) enterExistingSecretStep(source);
-            Alert.alert(
-              `Existing ${secretNoun(source)} needed`,
-              existingSecretMessage(source)
-            );
+            await askForExistingSecret();
             return;
           }
         }
-        await setUpSecretAndBiometrics();
+        try {
+          await setUpSecretAndBiometrics();
+        } catch (error) {
+          // The setup itself found a PIN a found key needs (one that
+          // appeared after the check above). Onboarding only: adding an
+          // account never uses the existing-PIN step.
+          if (addingAccount || !(error instanceof FoundKeyNeedsPinError)) {
+            throw error;
+          }
+          await askForExistingSecret();
+          return;
+        }
       }
 
       let successMessage: string | null = null;

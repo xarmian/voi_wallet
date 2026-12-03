@@ -188,7 +188,7 @@ jest.mock('@/components/common/GlassButton', () => {
 });
 
 import { Alert } from 'react-native';
-import { AccountSecureStorage } from '@/services/secure';
+import { AccountSecureStorage, FoundKeyNeedsPinError } from '@/services/secure';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { ORPHAN_PIN_UNVERIFIABLE_MESSAGE } from '@/services/secure/orphanPin';
@@ -1603,6 +1603,39 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
 
     expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith('246810');
     expectNothingStored();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(getAccountSecret(id)).toBeUndefined();
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a found key met by the PIN setup itself switches to the existing-PIN step', async () => {
+    mockAuthSetupPin.mockRejectedValueOnce(new FoundKeyNeedsPinError());
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'create',
+    });
+
+    await submitPin(screen, '654321');
+
+    expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Existing PIN needed',
+      expect.stringMatching(STEP_COPY)
+    );
+    expect(AccountSecureStorage.setBiometricEnabled).not.toHaveBeenCalled();
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
+
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+    await submitExisting(screen, '246810');
+
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith('246810');
+    expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     expect(getAccountSecret(id)).toBeUndefined();
     expect(navigation.navigate).toHaveBeenCalledWith('Main');
