@@ -184,3 +184,60 @@ export function resetAll() {
   SessionKeyVault.clear();
   AccountSecureStorage.clearPrivateKeyCache();
 }
+
+/** A Ledger account in the wallet: wallet metadata only, no key slot. */
+export async function addLedger(id = 'ledger-1') {
+  const now = new Date().toISOString();
+  const address = algosdk.generateAccount().addr.toString();
+  const wallet = MultiAccountWalletService as unknown as {
+    addAccountToWallet: (meta: unknown, gen: number) => Promise<void>;
+  };
+  await wallet.addAccountToWallet(
+    {
+      id,
+      address,
+      publicKey: Buffer.from(algosdk.decodeAddress(address).publicKey).toString(
+        'hex'
+      ),
+      type: AccountType.LEDGER,
+      label: 'Ledger',
+      color: '#000000',
+      isHidden: false,
+      createdAt: now,
+      importedAt: now,
+      lastUsed: now,
+      deviceId: 'ledger-device',
+      deviceName: 'Nano',
+      derivationIndex: 0,
+      derivationPath: "m/44'/283'/0'/0/0",
+      lastDeviceConnection: now,
+    },
+    AccountSecureStorage.getResetGeneration()
+  );
+  return { id, address };
+}
+
+/**
+ * On a device whose PIN is set and unlocked: a key rewrapped under the PIN,
+ * quarantined by a boot, then left in the quarantine registry only (no account
+ * list, no journal). The vault is left unlocked.
+ */
+export async function pinWrappedRegistryOnlyOrphan(id = 'orphan-v2') {
+  const orphan = await writeUnboundKey(id);
+  await AccountSecureStorage.migrateAccountToV2(id, PIN, 'pin');
+  await boot();
+  unlock();
+  const list: string[] = JSON.parse(
+    mockPlatform.__kv.get('voi_account_list') ?? '[]'
+  );
+  mockPlatform.__kv.set(
+    'voi_account_list',
+    JSON.stringify(list.filter((listed) => listed !== id))
+  );
+  const journal: Record<string, string> = JSON.parse(
+    mockPlatform.__kv.get('voi_pending_account_creates') ?? '{}'
+  );
+  delete journal[id];
+  mockPlatform.__kv.set('voi_pending_account_creates', JSON.stringify(journal));
+  return orphan;
+}

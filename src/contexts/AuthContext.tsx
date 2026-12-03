@@ -727,8 +727,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!bootReconcileDoneRef.current) {
         bootReconcileDoneRef.current = true;
 
+        // Boot only: no creation starts before this check finishes, so a
+        // still-journaled consistent id is a completed creation. Under the
+        // residual above, an abandoned pass that outlives the timeout can drop
+        // a new creation's entry; its commit then reports false and the
+        // account keeps its key, missing only the scheduled v2 upgrade.
         const reconcileOutcome = await withTimeout(
-          reconcileCrossStoreHalfState(),
+          reconcileCrossStoreHalfState({ dropCompletedCreates: true }),
           STRICT_READ_TIMEOUT_MS,
           'cross-store boot reconcile'
         ).catch((error) => {

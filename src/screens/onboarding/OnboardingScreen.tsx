@@ -17,6 +17,7 @@ import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 import RemovedAccountNoticeHost from '@/components/account/RemovedAccountNoticeHost';
+import FoundAccountsOnboardingNotice from '@/components/account/FoundAccountsOnboardingNotice';
 import { springConfigs, getStaggerDelay } from '@/utils/animations';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -207,6 +208,8 @@ export default function OnboardingScreen({ navigation }: Props) {
               navigation.navigate('MnemonicImport', { isOnboarding: true })
             }
           />
+
+          <FoundAccountsOnboardingNotice />
 
           <View style={styles.optionsContainer}>
             {accountOptions.map((option, index) => (

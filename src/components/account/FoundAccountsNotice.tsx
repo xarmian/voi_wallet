@@ -12,16 +12,20 @@ interface FoundAccountsNoticeProps {
   count: number;
   /** Shown when exactly one account was found and its address is known. */
   address?: string;
-  onReview: () => void;
+  /** The body text; the default offers a restore. */
+  body?: string;
+  /** Without it the notice has no Review button. */
+  onReview?: () => void;
   onDismiss: () => void;
 }
 
-const BODY =
+const DEFAULT_BODY =
   "Keys for accounts that aren't in your list were found on this device. You can restore them as accounts.";
 
 export default function FoundAccountsNotice({
   count,
   address,
+  body = DEFAULT_BODY,
   onReview,
   onDismiss,
 }: FoundAccountsNoticeProps) {
@@ -41,7 +45,7 @@ export default function FoundAccountsNotice({
         <View style={styles.content}>
           <View style={styles.textContainer}>
             <Text style={styles.title}>{title}</Text>
-            <Text style={styles.body}>{BODY}</Text>
+            <Text style={styles.body}>{body}</Text>
             {address ? (
               <Text style={styles.address}>{formatAddress(address)}</Text>
             ) : null}
@@ -58,16 +62,18 @@ export default function FoundAccountsNotice({
           </TouchableOpacity>
         </View>
         <View style={styles.actions}>
-          <TouchableOpacity
-            onPress={onReview}
-            style={styles.reviewButton}
-            accessibilityRole="button"
-          >
-            <Text style={styles.buttonText}>Review</Text>
-          </TouchableOpacity>
+          {onReview ? (
+            <TouchableOpacity
+              onPress={onReview}
+              style={styles.reviewButton}
+              accessibilityRole="button"
+            >
+              <Text style={styles.buttonText}>Review</Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             onPress={onDismiss}
-            style={styles.laterButton}
+            style={onReview ? styles.laterButton : styles.laterButtonAlone}
             accessibilityRole="button"
           >
             <Text style={styles.laterText}>Not now</Text>
@@ -106,5 +112,6 @@ const createStyles = (theme: Theme) =>
     },
     buttonText: { color: '#FFFFFF', fontWeight: '600' },
     laterButton: { paddingVertical: 8, paddingHorizontal: 14, marginLeft: 8 },
+    laterButtonAlone: { paddingVertical: 8, paddingHorizontal: 14 },
     laterText: { color: theme.colors.textSecondary, fontWeight: '600' },
   });

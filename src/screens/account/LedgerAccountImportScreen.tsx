@@ -3,6 +3,7 @@ import React, {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   useState,
 } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -35,6 +36,7 @@ import {
 import { useWalletStore } from '@/store/walletStore';
 import AuthAccountDiscovery from '@/components/auth-account/AuthAccountDiscovery';
 import { AccountSecureStorage } from '@/services/secure';
+import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import {
   clearOrphanPin,
   onboardingNeedsSecuritySetup,
@@ -178,6 +180,8 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
     INITIAL_IMPORT_STATE
   );
   const [showAuthDiscovery, setShowAuthDiscovery] = useState(false);
+  // Set when onboarding kept the PIN because a found key needs it.
+  const foundKeyNeedsPinRef = useRef(false);
   const [importedLedgerAccounts, setImportedLedgerAccounts] = useState<
     LedgerAccountDiscoveryResult[]
   >([]);
@@ -247,7 +251,9 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
       return;
     }
 
-    if (await onboardingNeedsSecuritySetup()) {
+    // A kept PIN that a found key needs is asked for in SecuritySetup, even
+    // though the wallet now has accounts.
+    if (foundKeyNeedsPinRef.current || (await onboardingNeedsSecuritySetup())) {
       navigation.replace('SecuritySetup', { source: 'ledger' });
     } else {
       navigation.navigate('Main');
@@ -410,7 +416,14 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
         (await onboardingNeedsSecuritySetup()) &&
         (await withStrictReadTimeout(AccountSecureStorage.hasPinStrict()))
       ) {
-        await clearOrphanPin();
+        try {
+          await clearOrphanPin();
+        } catch (error) {
+          if (!(error instanceof FoundKeyNeedsPinError)) throw error;
+          // A found key opens only with this PIN: keep it, import, and ask
+          // for it in SecuritySetup on completion.
+          foundKeyNeedsPinRef.current = true;
+        }
       }
       // Store the accounts being imported for auth discovery.
       setImportedLedgerAccounts(toImport);
