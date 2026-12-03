@@ -42,6 +42,7 @@ import { AccountMetadata } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import {
   getProposalChains,
+  namespaceChains,
   resolveProposalEligibility,
 } from '@/services/walletconnect/utils';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -439,34 +440,29 @@ export function ConnectReview({
       ALGORAND_MAINNET_CHAIN_DATA.chainId,
     ];
 
-    // Collect from required namespaces
+    // Collect chains (a `chains` array or a chain key) from required, then
+    // optional, namespaces; only supported chains are shown.
+    [
+      ...namespaceChains(proposal!.requiredNamespaces),
+      ...namespaceChains(proposal!.optionalNamespaces),
+    ].forEach((chain) => {
+      if (supportedChainIds.includes(chain)) {
+        allChains.add(chain);
+      }
+    });
+
+    // Collect methods from required namespaces
     if (proposal!.requiredNamespaces) {
       Object.values(proposal!.requiredNamespaces).forEach((namespace) => {
-        if (namespace.chains) {
-          namespace.chains.forEach((chain: string) => {
-            // Only add supported chains
-            if (supportedChainIds.includes(chain)) {
-              allChains.add(chain);
-            }
-          });
-        }
         if (namespace.methods) {
           namespace.methods.forEach((method: string) => allMethods.add(method));
         }
       });
     }
 
-    // Collect from optional namespaces
+    // Collect methods from optional namespaces
     if (proposal!.optionalNamespaces) {
       Object.values(proposal!.optionalNamespaces).forEach((namespace) => {
-        if (namespace.chains) {
-          namespace.chains.forEach((chain: string) => {
-            // Only add supported chains
-            if (supportedChainIds.includes(chain)) {
-              allChains.add(chain);
-            }
-          });
-        }
         if (namespace.methods) {
           namespace.methods.forEach((method: string) => allMethods.add(method));
         }

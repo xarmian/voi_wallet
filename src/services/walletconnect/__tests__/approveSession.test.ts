@@ -326,6 +326,91 @@ it('approves only covered Voi using the real SDK namespace builder', async () =>
   ).toEqual([`${VOI}:RK`]);
 });
 
+// A proposal may key a required namespace by CAIP-2 chain (no `chains` array);
+// the SDK builder normalizes that key into namespace `algorand` with
+// `chains: [key]`. The chain policy, the probes and the required-chain check
+// read the same chain. Driven through the REAL SDK namespace builder.
+describe('chain-keyed required namespace (real SDK namespace builder)', () => {
+  const UNKNOWN_ALGORAND = 'algorand:unknown-genesis-hash-not-supported';
+  const keyedProposal = (chain: string): SessionProposal =>
+    ({
+      ...proposalWith(),
+      requiredNamespaces: {
+        [chain]: { methods: ['algo_signTxn'], events: [] },
+      },
+    }) as unknown as SessionProposal;
+  const signsOn = (networks: string[]) =>
+    jest.mocked(Keys.getSigningInfo).mockImplementation(async (_, network) => ({
+      canSign: networks.includes(network as string),
+      signingAddress: 'RK',
+      isRekeyed: false,
+    }));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockAllowUnsupportedNetworks = false;
+    const { buildApprovedNamespaces } = require('@walletconnect/utils');
+    buildApprovedNamespaces.mockImplementationOnce(
+      jest.requireActual('@walletconnect/utils').buildApprovedNamespaces
+    );
+  });
+
+  it.each([
+    ['only on Voi', ['voi-mainnet']],
+    ['on Voi and Algorand', ['voi-mainnet', 'algorand-mainnet']],
+  ])(
+    'approves exactly the keyed Voi chain for an account that signs %s',
+    async (_label, networks) => {
+      signsOn(networks);
+      await WalletConnectService.getInstance().approveSession(
+        keyedProposal(VOI),
+        [account('RK')]
+      );
+      const { buildApprovedNamespaces } = require('@walletconnect/utils');
+      expect(
+        buildApprovedNamespaces.mock.calls[0][0].supportedNamespaces.algorand
+          .chains
+      ).toEqual([VOI]);
+      expect(Keys.getSigningInfo).not.toHaveBeenCalledWith(
+        'RK',
+        'algorand-mainnet'
+      );
+      expect((mockApprove.mock.calls as any)[0][0].namespaces).toEqual({
+        algorand: {
+          chains: [VOI],
+          methods: ['algo_signTxn'],
+          events: [],
+          accounts: [`${VOI}:RK`],
+        },
+      });
+    }
+  );
+
+  it('rejects a keyed Voi chain no selected account can sign on', async () => {
+    signsOn(['algorand-mainnet']);
+    await expect(
+      WalletConnectService.getInstance().approveSession(keyedProposal(VOI), [
+        account('RK'),
+      ])
+    ).rejects.toThrow('No signable accounts available for required chain');
+    expect(mockApprove).not.toHaveBeenCalled();
+  });
+
+  it('strict mode rejects a required unknown algorand chain key as unsupported', async () => {
+    signsOn(['voi-mainnet', 'algorand-mainnet']);
+    await expect(
+      WalletConnectService.getInstance().approveSession(
+        keyedProposal(UNKNOWN_ALGORAND),
+        [account('RK')]
+      )
+    ).rejects.toThrow(/Session approval failed/);
+    expect((mockReject.mock.calls as any)[0][0].reason.message).toBe(
+      'UNSUPPORTED_CHAINS'
+    );
+    expect(mockApprove).not.toHaveBeenCalled();
+  });
+});
+
 // TASK-583: the session advertises only the methods a request is served for
 // (algo_signTxn), plus any ALGORAND_METHODS entry the dApp REQUIRES (dropping a
 // required method would make the SDK builder throw and the dApp fail to

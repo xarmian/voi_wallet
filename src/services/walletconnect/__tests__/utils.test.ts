@@ -34,6 +34,7 @@ import {
   getChainIdByGenesisHash,
   getNetworkByGenesisHash,
   advertisedMethods,
+  getProposalChains,
 } from '../utils';
 import {
   VOI_CHAIN_DATA,
@@ -984,6 +985,96 @@ describe('areAllRequiredChainsSupported', () => {
         algorand: { chains: [], methods: [], events: [] },
       },
     });
+    expect(areAllRequiredChainsSupported(proposal)).toBe(true);
+  });
+});
+
+// A WalletConnect proposal may key a namespace by CAIP-2 chain instead of
+// listing it in `chains`; the SDK builder (normalizeNamespaces) reads such a
+// key as namespace `algorand` with `chains: [key]`. Every chain reader must
+// see the same chains the builder approves.
+describe('chain-keyed namespaces', () => {
+  const UNKNOWN_ALGORAND = 'algorand:unknown-genesis-hash-not-supported';
+  const keyed = (chain: string): Record<string, Namespace> => ({
+    [chain]: { methods: ['algo_signTxn'], events: [] },
+  });
+
+  it.each([false, true])(
+    'getProposalChains reads a chain-keyed required Voi namespace (allowUnsupported=%s)',
+    (allowUnsupported) => {
+      const proposal = makeProposal({ requiredNamespaces: keyed(VOI) });
+      expect(getProposalChains(proposal, allowUnsupported)).toEqual([VOI]);
+    }
+  );
+
+  it.each([false, true])(
+    'getProposalChains reads a chain-keyed optional namespace (allowUnsupported=%s)',
+    (allowUnsupported) => {
+      const proposal = makeProposal({ optionalNamespaces: keyed(ALGO) });
+      expect(getProposalChains(proposal, allowUnsupported)).toEqual([ALGO]);
+    }
+  );
+
+  it('detectRequestedChains reads chain keys and filters unsupported ones', () => {
+    const proposal = makeProposal({
+      requiredNamespaces: { ...keyed(VOI), ...keyed(UNSUPPORTED_CHAIN) },
+      optionalNamespaces: keyed(UNKNOWN_ALGORAND),
+    });
+    expect(detectRequestedChains(proposal)).toEqual([VOI]);
+  });
+
+  it('areAllRequiredChainsSupported is false for a required eip155:1 key', () => {
+    expect(
+      areAllRequiredChainsSupported(
+        makeProposal({ requiredNamespaces: keyed(UNSUPPORTED_CHAIN) })
+      )
+    ).toBe(false);
+  });
+
+  it('areAllRequiredChainsSupported is false for a required unknown algorand genesis key', () => {
+    expect(
+      areAllRequiredChainsSupported(
+        makeProposal({ requiredNamespaces: keyed(UNKNOWN_ALGORAND) })
+      )
+    ).toBe(false);
+  });
+
+  it('areAllRequiredChainsSupported is true for a required Voi key', () => {
+    expect(
+      areAllRequiredChainsSupported(
+        makeProposal({ requiredNamespaces: keyed(VOI) })
+      )
+    ).toBe(true);
+  });
+
+  it('a mixed proposal unions the algorand chains array and the chain keys', () => {
+    const proposal = makeProposal({
+      requiredNamespaces: {
+        algorand: { chains: [VOI], methods: [], events: [] },
+        ...keyed(UNKNOWN_ALGORAND),
+      },
+    });
+    expect(getProposalChains(proposal, true)).toEqual([VOI, UNKNOWN_ALGORAND]);
+    expect(areAllRequiredChainsSupported(proposal)).toBe(false);
+    expect(
+      detectRequestedChains(
+        makeProposal({
+          requiredNamespaces: {
+            algorand: { chains: [VOI], methods: [], events: [] },
+            ...keyed(ALGO),
+          },
+        })
+      )
+    ).toEqual([VOI, ALGO]);
+  });
+
+  it('a chain key wins over a chains array on the same entry, as in the SDK builder', () => {
+    const proposal = makeProposal({
+      requiredNamespaces: {
+        [VOI]: { chains: [UNSUPPORTED_CHAIN], methods: [], events: [] },
+      },
+    });
+    expect(getProposalChains(proposal, true)).toEqual([VOI]);
     expect(areAllRequiredChainsSupported(proposal)).toBe(true);
   });
 });
