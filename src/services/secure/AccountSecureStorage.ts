@@ -2696,9 +2696,13 @@ export class AccountSecureStorage {
   /**
    * TASK-631: erase-path reader for the pending-creation journal. The journal is
    * the only index of a secret written before its id is listed (the keychain
-   * cannot list keys), so when it is corrupt recover every quoted string in KEY
-   * position from the raw text instead of reading it as empty. Values are
-   * per-attempt tokens, not ids, so they are never taken. On this path every
+   * cannot list keys), so when it is corrupt recover every complete quoted
+   * string in KEY position from the raw text instead of reading it as empty.
+   * Key position is told by what precedes the string (`{` or `,`), so a key
+   * whose colon was torn off is still recovered; values follow `:` and are
+   * per-attempt tokens, not ids, so they are never taken. A recovered string
+   * that is not a valid storage key name is skipped, since deleting it could
+   * only fail and leave the wipe incomplete on every retry. On this path every
    * key is an id to delete whatever its token. A storage read failure or
    * timeout propagates; `opts.timeoutMs` bounds the read (the wipe passes it).
    * Ids only; nothing is logged but the fact of recovery.
@@ -2721,7 +2725,9 @@ export class AccountSecureStorage {
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed))
       return [...new Set(Object.keys(parsed).filter((id) => id !== ''))];
     console.warn('[pending-creates] journal unreadable; salvaging ids');
-    const ids = [...raw.matchAll(/"([^"\\]+)"\s*:/g)].map((m) => m[1]);
+    const ids = [...raw.matchAll(/[{,]\s*"([^"\\]+)"/g)]
+      .map((m) => m[1])
+      .filter((id) => /^[A-Za-z0-9._-]+$/.test(id));
     return [...new Set(ids)];
   }
 

@@ -393,6 +393,40 @@ test('clearAll does not take pending-create token values as ids', async () => {
   expect(mockSecureValues.has('voi_account_secret_t7')).toBe(true);
 });
 
+test('clearAll salvages the last journal key when the tear falls right after its closing quote', async () => {
+  mockSecureValues.set('voi_account_secret_pending', JSON.stringify(payload));
+  mockPlainValues.set(
+    'voi_pending_account_creates',
+    '{"account_1_x":"t3","pending"'
+  );
+  await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+  expect(mockSecureValues.has('voi_account_secret_pending')).toBe(false);
+  expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+});
+
+test('clearAll skips a salvaged journal string that is not a storage key and still finishes', async () => {
+  mockSecureValues.set('voi_account_secret_pending', JSON.stringify(payload));
+  mockPlainValues.set(
+    'voi_pending_account_creates',
+    '{"bad id/x":"t1","pending":"t2'
+  );
+  const target = AccountSecureStorage as unknown as {
+    deleteAccountLocked: (
+      id: string,
+      opts?: { timeoutMs?: number }
+    ) => Promise<void>;
+  };
+  const deleteLocked = jest.spyOn(target, 'deleteAccountLocked');
+  try {
+    await expect(AccountSecureStorage.clearAll()).resolves.toBeUndefined();
+    expect(deleteLocked.mock.calls.map(([id]) => id)).not.toContain('bad id/x');
+    expect(mockSecureValues.has('voi_account_secret_pending')).toBe(false);
+    expect(mockPlainValues.has('voi_pending_account_creates')).toBe(false);
+  } finally {
+    deleteLocked.mockRestore();
+  }
+});
+
 test('deleteAccount succeeds even when the cleanup records are corrupt', async () => {
   mockSecureValues.set('voi_account_secret_one', JSON.stringify(payload));
   mockPlainValues.set('voi_reconcile_quarantined_ids', '{not json');
