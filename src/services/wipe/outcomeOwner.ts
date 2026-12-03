@@ -2,9 +2,9 @@
  * TASK-593: who reports the outcome of a wipe that several callers share.
  * wipeAllLocalData returns the running wipe to a second caller, so the lock
  * screen's Delete Everything, the recovery screen's Reset and the boot's join
- * can all wait on one wipe. Exactly one of the pressed screens reports it:
- * the latest press. Dependency-free, so either screen can import it without
- * loading native storage.
+ * can all wait on one wipe. Exactly one caller reports it: the latest claim,
+ * made by a user press or by the boot when it starts the wipe itself.
+ * Dependency-free, so any caller can import it without loading native storage.
  */
 
 let latestClaim = 0;

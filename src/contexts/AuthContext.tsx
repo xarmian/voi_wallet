@@ -437,8 +437,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // as the lock reads) or the wipe cannot finish, go to the recovery screen
       // (zero wallet access; its Retry runs this again); never onboarding. The
       // "deleted" notice is shown only after the wipe reports complete, and only
-      // by the caller that started it (a wipe already running is joined, not
-      // duplicated).
+      // by the caller that started it, while no later press has claimed the
+      // outcome (a wipe already running is joined, not duplicated).
       // Skipped on a LIVE unlocked session (a recheck after ChangePin etc.): unlock
       // refuses while a wipe is pending (below) and wipes start from the lock and
       // recovery screens, so an unlocked session cannot have one pending, and a
