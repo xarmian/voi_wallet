@@ -616,6 +616,27 @@ describe('a wipe that outlasts the screen deadline (TASK-593)', () => {
     });
   });
 
+  // The boot (AuthContext) starts a pending wipe and claims it, then a press
+  // joins it. The boot itself is not rendered here, so its claim is made by the
+  // test; the boot side is covered in AuthContext.test.tsx.
+  test('a press joining a boot-started wipe reports once', async () => {
+    autoConfirm();
+    const held = holdWipe();
+    const bootClaim = claimWipeOutcome();
+    mockWipe.mockReturnValueOnce(held.promise);
+    await pressDeleteEverything();
+    // The press claimed after the boot, so the boot reports nothing.
+    expect(bootClaim()).toBe(false);
+
+    held.resolve();
+    await advance(0);
+    expect(mockToOnboarding).toHaveBeenCalledTimes(1);
+    expect(mockRecheck).toHaveBeenCalledTimes(1);
+    expect(mockShowComplete).toHaveBeenCalledTimes(1);
+    expect(mockShowIncomplete).not.toHaveBeenCalled();
+    expect(mockEvents).toEqual(['onboarding', 'recheck', 'complete-notice']);
+  });
+
   describe('another claim on the wipe outcome after this press', () => {
     // The recovery screen's Reset (or a later press elsewhere) claims the
     // outcome of the wipe this press started or joined. This press then reports

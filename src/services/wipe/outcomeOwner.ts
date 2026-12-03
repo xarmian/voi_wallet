@@ -10,11 +10,15 @@
 let latestClaim = 0;
 
 /**
- * Claim the outcome of the wipe a user press is about to start or join. Call it
+ * Claim the outcome of the wipe a caller is about to start or join. Call it
  * just before wipeAllLocalData(). The returned function is true until a later
- * claim is made; a press reports its outcome (notice, re-check, navigation)
- * only while it is true. The boot's join does not claim: it reports its outcome
- * only for a wipe it started itself.
+ * claim is made: a claim makes every earlier claim's function false.
+ * - The lock screen's press and the boot gate their reports (notice, re-check,
+ *   navigation) on it. The boot claims only a wipe it starts itself; a boot
+ *   that joins a wipe already running does not claim and reports nothing.
+ * - The recovery screen claims only so that an earlier claim (the lock
+ *   screen's) stops reporting. It relies on its own attempt check instead of
+ *   the returned function, because the two screens never render together.
  */
 export const claimWipeOutcome = (): (() => boolean) => {
   latestClaim += 1;

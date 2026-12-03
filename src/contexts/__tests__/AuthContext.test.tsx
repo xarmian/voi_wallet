@@ -25,6 +25,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { AccountSecureStorage } from '@/services/secure';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
   showWipeCompleteNotice,
   showWipeIncompleteNotice,
@@ -1883,6 +1884,153 @@ describe('interrupted wipe (wipe-intent marker)', () => {
     expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1); // the join
     expect(mockShowWipeComplete).not.toHaveBeenCalled();
     expect(result.current.authState.securityUnavailable).toBe(false);
+  });
+
+  // TASK-593: the boot reports the outcome of a wipe only when it started that
+  // wipe, and only while no press has claimed it since.
+  describe('who reports the outcome of the boot finish', () => {
+    // A wipe the test settles by hand: it stays in flight until then.
+    const holdWipe = () => {
+      const held: {
+        resolve: () => void;
+        reject: (error: Error) => void;
+      } = { resolve: () => {}, reject: () => {} };
+      mockWipeAllLocalData.mockReturnValue(
+        new Promise<void>((resolve, reject) => {
+          held.resolve = resolve;
+          held.reject = reject;
+        })
+      );
+      return held;
+    };
+    const settle = async (run: () => void) => {
+      await act(async () => {
+        run();
+      });
+      await flush();
+    };
+
+    beforeEach(() => {
+      mockReadWipeIntent.mockResolvedValue(true);
+      mockHasWalletStrict.mockResolvedValue(false);
+      mockHasPinStrict.mockResolvedValue(false);
+    });
+
+    test('boot starts the wipe and no press claims it: the boot shows the complete notice once', async () => {
+      const held = holdWipe();
+      const earlier = claimWipeOutcome();
+      const { result } = await mountAuth();
+      expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1);
+      // Starting the wipe is a claim of its own: it supersedes an earlier one.
+      expect(earlier()).toBe(false);
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+
+      await settle(() => held.resolve());
+
+      expect(mockShowWipeComplete).toHaveBeenCalledTimes(1);
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      expect(result.current.authState.authChecked).toBe(true);
+      expect(result.current.authState.securityUnavailable).toBe(false);
+    });
+
+    test('boot starts the wipe and no press claims it: a caches-only result shows the caches notice once', async () => {
+      const held = holdWipe();
+      const error = new WipeCachesIncompleteError(['cache:web-data']);
+      const { result } = await mountAuth();
+      expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1);
+
+      await settle(() => held.reject(error));
+
+      expect(showWipeIncompleteNotice).toHaveBeenCalledTimes(1);
+      expect(showWipeIncompleteNotice).toHaveBeenCalledWith(error);
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(result.current.authState.securityUnavailable).toBe(false);
+    });
+
+    test('boot starts the wipe, a press claims it before it settles: the boot shows no notice (success)', async () => {
+      const held = holdWipe();
+      const { result } = await mountAuth();
+      expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1);
+      const press = claimWipeOutcome();
+
+      await settle(() => held.resolve());
+
+      expect(press()).toBe(true);
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      // The boot still goes on: only the report is the press's.
+      expect(result.current.authState.authChecked).toBe(true);
+      expect(result.current.authState.securityUnavailable).toBe(false);
+      expect(mockHasWalletStrict).toHaveBeenCalled();
+    });
+
+    test('boot starts the wipe, a press claims it before it settles: the boot shows no notice (caches only)', async () => {
+      const held = holdWipe();
+      const { result } = await mountAuth();
+      expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1);
+      const press = claimWipeOutcome();
+
+      await settle(() =>
+        held.reject(new WipeCachesIncompleteError(['cache:web-data']))
+      );
+
+      expect(press()).toBe(true);
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      expect(result.current.authState.authChecked).toBe(true);
+      expect(result.current.authState.securityUnavailable).toBe(false);
+      expect(mockHasWalletStrict).toHaveBeenCalled();
+    });
+
+    test('boot starts the wipe, a press claims it, the wipe fails: the boot still fails closed', async () => {
+      const held = holdWipe();
+      const errorSpy = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const { result } = await mountAuth();
+      claimWipeOutcome();
+
+      await settle(() => held.reject(new WipeIncompleteError(['k'])));
+
+      expect(result.current.authState.securityUnavailable).toBe(true);
+      expect(mockHasWalletStrict).not.toHaveBeenCalled();
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    test('boot joins a wipe already in flight: no claim and no notice', async () => {
+      mockIsWipeInFlight.mockReturnValue(true);
+      const held = holdWipe();
+      const earlier = claimWipeOutcome();
+      const { result } = await mountAuth();
+      expect(mockWipeAllLocalData).toHaveBeenCalledTimes(1); // the join
+      // The join claims nothing: the earlier claim stays the owner.
+      expect(earlier()).toBe(true);
+
+      await settle(() => held.resolve());
+
+      expect(earlier()).toBe(true);
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      expect(result.current.authState.securityUnavailable).toBe(false);
+    });
+
+    test('boot joins a wipe already in flight: a caches-only result shows no notice and keeps the earlier claim', async () => {
+      mockIsWipeInFlight.mockReturnValue(true);
+      const held = holdWipe();
+      const earlier = claimWipeOutcome();
+      const { result } = await mountAuth();
+
+      await settle(() =>
+        held.reject(new WipeCachesIncompleteError(['cache:web-data']))
+      );
+
+      expect(earlier()).toBe(true);
+      expect(showWipeIncompleteNotice).not.toHaveBeenCalled();
+      expect(mockShowWipeComplete).not.toHaveBeenCalled();
+      expect(result.current.authState.securityUnavailable).toBe(false);
+    });
   });
 
   // The half-wiped wallet a failed Delete Everything leaves must not be unlockable:

@@ -24,6 +24,7 @@ import { SecurityUtils } from '@/utils/security';
 import { DeepLinkService } from '@/services/deeplink';
 import { redactError } from '@/utils/logRedaction';
 import { isWipeInFlight, wipeAllLocalData } from '@/services/wipe';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
@@ -487,6 +488,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (wipePending) {
           const startedHere = !isWipeInFlight();
           let finished = false;
+          // The boot claims only a wipe it starts, so a later press that joins
+          // it reports the outcome instead.
+          const isOwner = startedHere ? claimWipeOutcome() : () => false;
           try {
             await withTimeout(
               wipeAllLocalData(),
@@ -511,9 +515,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               'Interrupted wipe left library caches:',
               redactError(error)
             );
-            if (startedHere) showWipeIncompleteNotice(error);
+            if (startedHere && isOwner()) showWipeIncompleteNotice(error);
           }
-          if (finished && startedHere) showWipeCompleteNotice();
+          if (finished && startedHere && isOwner()) showWipeCompleteNotice();
         }
       }
 
