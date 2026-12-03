@@ -1823,8 +1823,10 @@ export class AccountSecureStorage {
       // TASK-633: an id recovered from a corrupt journal is refused like any
       // journaled id, but the recovered journal is written back first, so it
       // parses again and the next boot reconcile can resolve the id, as it
-      // would for an intact journal. A failed write leaves the journal as it
-      // was; the refusal stands either way.
+      // would for an intact journal. A write that fails or times out is logged
+      // and the refusal stands; the only thing that can land late is this same
+      // recovered journal. An entry already carried into an intact journal
+      // keeps the salvaged token, so refusing it rewrites identical content.
       if (journal[account.id] === this.SALVAGED_PENDING_CREATE_TOKEN) {
         try {
           await this.writePendingCreateJournal(journal);
