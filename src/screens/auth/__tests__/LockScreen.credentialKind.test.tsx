@@ -286,6 +286,15 @@ test('T4: a wrong PIN on a known PIN wallet still shows Incorrect PIN with the a
   await pressPinDigits(view);
 
   expect(mockGetCredentialSource).toHaveBeenCalledTimes(2);
+  // Whether the entry was counted is inferred from the reads around unlock:
+  // the baseline (second read) must come before it, the after-read after it.
+  expect(mockGetThrottle).toHaveBeenCalledTimes(3);
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  const [, baselineOrder, afterOrder] =
+    mockGetThrottle.mock.invocationCallOrder;
+  const unlockOrder = mockUnlock.mock.invocationCallOrder[0];
+  expect(baselineOrder).toBeLessThan(unlockOrder);
+  expect(afterOrder).toBeGreaterThan(unlockOrder);
   expect(alertSpy).toHaveBeenCalledTimes(1);
   expect(alertSpy).toHaveBeenCalledWith(
     'Incorrect PIN',
