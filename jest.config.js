@@ -15,6 +15,10 @@ module.exports = {
     // fallback in scryptKdf) so local and CI behave identically.
     '^react-native-quick-crypto$':
       '<rootDir>/__mocks__/react-native-quick-crypto.js',
+    // Native Nitro module (Falcon-1024) — can't load under jest; force the
+    // mock, which runs the same deterministic C code through falcon-wasm.
+    '^@algorandfoundation/react-native-falcon$':
+      '<rootDir>/__mocks__/react-native-falcon.js',
     // Native module whose reachability probe calls global.fetch — which unit
     // tests replace. Force the stub; suites that need real NetInfo semantics
     // re-mock it themselves (src/platform/__tests__/connectivity.test.ts).
