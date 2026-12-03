@@ -137,6 +137,9 @@ export interface TransactionAuthState_Interface {
 interface LedgerFlowScope {
   abort: AbortController;
   releases: DiscoveryRelease[];
+  // Advanced each time the flow releases its holds, so a hold whose start
+  // began before a release is released when it lands.
+  releaseEpoch: number;
 }
 
 /**
@@ -785,22 +788,28 @@ export class TransactionAuthController {
   /** The current Ledger flow's scope, created on first use. */
   private ledgerScope(): LedgerFlowScope {
     if (!this.ledgerFlowScope) {
-      this.ledgerFlowScope = { abort: new AbortController(), releases: [] };
+      this.ledgerFlowScope = {
+        abort: new AbortController(),
+        releases: [],
+        releaseEpoch: 0,
+      };
     }
     return this.ledgerFlowScope;
   }
 
   /**
    * Hold BLE and USB discovery for the current flow. A hold that lands after
-   * its flow's scope ended is released at once.
+   * its flow's scope ended, or after the flow released its holds, is released
+   * at once.
    */
   private async acquireFlowDiscovery(): Promise<void> {
     const scope = this.ledgerScope();
+    const epoch = scope.releaseEpoch;
     const release = await ledgerTransportService.startDiscovery({
       ble: true,
       usb: true,
     });
-    if (this.ledgerFlowScope === scope) {
+    if (this.ledgerFlowScope === scope && scope.releaseEpoch === epoch) {
       scope.releases.push(release);
     } else {
       release();
@@ -809,22 +818,36 @@ export class TransactionAuthController {
 
   /** Release the current flow's discovery holds, leaving its connects. */
   private releaseFlowDiscovery(): void {
-    const releases = this.ledgerFlowScope?.releases.splice(0) ?? [];
-    for (const release of releases) {
-      release();
+    if (this.ledgerFlowScope) this.releaseScopeDiscovery(this.ledgerFlowScope);
+  }
+
+  /** Release every hold a scope keeps; one that throws does not stop the rest. */
+  private releaseScopeDiscovery(scope: LedgerFlowScope): void {
+    scope.releaseEpoch += 1;
+    for (const release of scope.releases.splice(0)) {
+      try {
+        release();
+      } catch (releaseError) {
+        if (__DEV__) {
+          console.warn(
+            'Failed to release Ledger discovery',
+            redactError(releaseError)
+          );
+        }
+      }
     }
   }
 
   /**
-   * End the current Ledger flow's scope: abort the connects it started and
+   * End the current Ledger flow's scope: abort the connects it started, then
    * release the discovery it holds.
    */
   private endLedgerFlowScope(): void {
     const scope = this.ledgerFlowScope;
     if (!scope) return;
-    this.releaseFlowDiscovery();
     this.ledgerFlowScope = null;
     scope.abort.abort();
+    this.releaseScopeDiscovery(scope);
   }
 
   /**
@@ -1751,6 +1774,7 @@ export class TransactionAuthController {
       this.reviewFlowEnded = true;
       this.hasStartedSigning = false;
       this.cancelLedgerAutoRecovery();
+      this.endLedgerFlowScope();
       reviewGrant.settle(key);
     }
   }

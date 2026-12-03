@@ -142,8 +142,9 @@ const persistedBleDevice: PersistedLedgerDevice = {
   lastSeen: new Date('2026-07-20T00:00:00.000Z').toISOString(),
 };
 
-const request = (): UnifiedTransactionRequest => ({
+const request = (reviewGrantKey?: string): UnifiedTransactionRequest => ({
   type: 'voi_transfer',
+  reviewGrantKey,
   account: {
     address: 'ADDR',
     type: AccountType.LEDGER,
@@ -267,9 +268,9 @@ afterEach(() => {
 });
 
 /** Start a flow whose connect is in the transport's discover-and-retry loop. */
-async function flowInConnectLoop() {
+async function flowInConnectLoop(reviewGrantKey?: string) {
   const controller = new TransactionAuthController();
-  void controller.initializeSigningFlow(request());
+  void controller.initializeSigningFlow(request(reviewGrantKey));
   await flush();
   expect(controller.getState()).toMatchObject({
     state: 'authenticating',
@@ -326,6 +327,38 @@ describe('ending a Ledger flow releases only its own discovery', () => {
     expect(discoveryCounts()).toEqual({ ble: 0, usb: 0 });
     expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
     expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    controller.cleanup();
+  });
+});
+
+describe('a review flow that ends ends its Ledger flow', () => {
+  it('settledReviewStopsRetryLoopAndReleasesDiscovery', async () => {
+    // Another holder, such as the device list, keeps discovery running.
+    const holder = await ledgerTransportService.startDiscovery({
+      ble: true,
+      usb: true,
+    });
+    expect(discoveryCounts()).toEqual({ ble: 1, usb: 1 });
+    const connect = jest.spyOn(ledgerTransportService, 'connect');
+    const controller = await flowInConnectLoop('review-key');
+    expect(discoveryCounts().ble).toBeGreaterThan(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+    const { signal } = connect.mock.calls[0][1] as { signal: AbortSignal };
+    expect(signal.aborted).toBe(false);
+
+    // The review key was never bound, so its use fails and settles the review.
+    await expect(
+      controller.authenticateWithReviewGrant('review-key')
+    ).resolves.toBe(false);
+    expect(controller.getState().state).toBe('error');
+    expect(signal.aborted).toBe(true);
+    await jest.advanceTimersByTimeAsync(60_000);
+
+    expect(mockBleTransport.open).not.toHaveBeenCalled();
+    expect(claim()).toEqual(RELEASED);
+    expect(discoveryCounts()).toEqual({ ble: 1, usb: 1 });
+
+    holder();
     controller.cleanup();
   });
 });

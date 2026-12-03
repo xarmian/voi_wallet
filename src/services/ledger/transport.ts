@@ -490,13 +490,18 @@ export class LedgerTransportService {
           }
 
           // Another call committed this device while our open was pending:
-          // keep the first commit and close ours instead of orphaning it.
+          // keep the first commit. A USB duplicate is closed so it is not
+          // orphaned; a BLE one is not, because BLE close() schedules a
+          // disconnect of the shared physical device (and open(id) can return
+          // the committed instance itself).
           const committed = this.currentTransport;
           if (committed && this.currentDeviceId === deviceId) {
-            console.log('Ledger Device Already Connected, Closing Duplicate');
-            try {
-              await transport.close();
-            } catch {}
+            if (transport !== committed && !usingBle) {
+              console.log('Ledger Device Already Connected, Closing Duplicate');
+              try {
+                await transport.close();
+              } catch {}
+            }
             return committed;
           }
 

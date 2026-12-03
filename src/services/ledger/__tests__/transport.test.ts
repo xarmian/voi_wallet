@@ -678,6 +678,8 @@ describe('connect claim is released on every exit', () => {
     return outcome;
   }
 
+  const BLE_OVERLAP_ID = 'ble-device-1';
+
   async function initUsb() {
     jest
       .spyOn(ledgerDeviceStorage, 'loadDevices')
@@ -775,12 +777,31 @@ describe('connect claim is released on every exit', () => {
    * Two attempts that both claim the connection: the first is opening the
    * device, the second waits out the in-progress helpers (a short timeoutMs
    * keeps the wait brief) and then claims too, so both opens are pending at
-   * once. The returned handles settle each open.
+   * once. The returned handles settle each open. Over BLE the device is never
+   * discovered, so each attempt opens by its id.
    */
   async function twoOverlappingClaims(
-    signals: { first?: AbortSignal; second?: AbortSignal } = {}
+    signals: { first?: AbortSignal; second?: AbortSignal } = {},
+    transportType: 'usb' | 'ble' = 'usb'
   ) {
-    await initUsb();
+    const deviceId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
+    const leaf = transportType === 'ble' ? mockBleTransport : mockHidTransport;
+    if (transportType === 'ble') {
+      jest
+        .spyOn(
+          service as unknown as {
+            ensureBlePermissions: () => Promise<boolean>;
+          },
+          'ensureBlePermissions'
+        )
+        .mockResolvedValue(true);
+      mockBleTransport.listen.mockImplementation(() => ({
+        unsubscribe: jest.fn(),
+      }));
+      jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
+    } else {
+      await initUsb();
+    }
     type PendingOpen = {
       resolve: (t: unknown) => void;
       reject: (e: Error) => void;
@@ -790,28 +811,28 @@ describe('connect claim is released on every exit', () => {
       new Promise((resolve, reject) => {
         opens.push({ resolve, reject });
       });
-    mockHidTransport.open
+    leaf.open
       .mockImplementationOnce(pendingOpen)
       .mockImplementationOnce(pendingOpen);
 
     const first = track(
-      service.connect(USB_DEVICE_ID, {
-        transportType: 'usb',
+      service.connect(deviceId, {
+        transportType,
         signal: signals.first,
       })
     );
     await flushMicrotasks();
-    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(leaf.open).toHaveBeenCalledTimes(1);
 
     const second = track(
-      service.connect(USB_DEVICE_ID, {
-        transportType: 'usb',
+      service.connect(deviceId, {
+        transportType,
         timeoutMs: 600,
         signal: signals.second,
       })
     );
     await jest.advanceTimersByTimeAsync(1000);
-    expect(mockHidTransport.open).toHaveBeenCalledTimes(2);
+    expect(leaf.open).toHaveBeenCalledTimes(2);
     expect(first.status).toBe('pending');
     expect(second.status).toBe('pending');
     return { first, second, opens };
@@ -961,6 +982,56 @@ describe('connect claim is released on every exit', () => {
     expect(second.value).toBe(fakeA);
     expect(fakeB.close).toHaveBeenCalled();
     expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  // A BLE close() schedules a disconnect of the physical device, and open(id)
+  // can return the cached instance already committed.
+  it('bleOverlapSameInstanceIsNotClosed', async () => {
+    const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second open resolves to the committed instance itself.
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('bleOverlapDuplicateIsNotClosed', async () => {
+    const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // A distinct transport on the same peripheral lands after the commit.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(fakeB.close).not.toHaveBeenCalled();
     expect(
       (service as unknown as { currentTransport: unknown }).currentTransport
     ).toBe(fakeA);

@@ -59,8 +59,8 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
     useState<LedgerPermissionsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
-  // The modal's own connect: a new connect or unmounting aborts it, so an
-  // abandoned connect does not keep retrying.
+  // The modal's own connect: a new connect, hiding the modal or unmounting
+  // aborts it, so an abandoned connect does not keep retrying.
   const connectAbortRef = useRef<AbortController | null>(null);
 
   useEffect(
@@ -69,6 +69,15 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
     },
     []
   );
+
+  // Close, back and a parent hiding the modal all set visible to false while
+  // the modal stays mounted.
+  useEffect(() => {
+    if (!visible) {
+      connectAbortRef.current?.abort();
+      connectAbortRef.current = null;
+    }
+  }, [visible]);
 
   const connectedDevice = ledgerTransportService.getConnectedDevice();
 
@@ -205,7 +214,7 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
         throw new Error('Ledger device connection lost during initialization');
       }
     } catch (err) {
-      // This connect was aborted by a newer one or by unmounting: its
+      // This connect was aborted by a newer one, hiding or unmounting: its
       // 'Connection cancelled' is not a failure to show.
       if (abort.signal.aborted) {
         return;

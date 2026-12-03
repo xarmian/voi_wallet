@@ -126,6 +126,7 @@ type Internals = {
   signerRunToken: symbol | null;
   updateState: (patch: { ledgerStatus: 'ready' }) => void;
   maybeStartSigningIfReady: () => Promise<void>;
+  acquireFlowDiscovery: () => Promise<void>;
 };
 const internals = (controller: TransactionAuthController) =>
   controller as unknown as Internals;
@@ -289,6 +290,54 @@ it('submittedFlowSkipsPrepareForRetry', async () => {
   expect(controller.getState().error?.message).toMatch(/not connected/i);
   expect(internals(controller).hasStartedSigning).toBe(true);
   controller.cleanup();
+});
+
+// A device lost while signing restarts discovery for the retry, and the flow
+// reaches ready again before that discovery start settles: the hold it then
+// returns is released at once, not kept for the rest of the flow.
+it('discoveryHoldLandingAfterReadyIsReleasedAtOnce', async () => {
+  const releases: jest.Mock[] = [];
+  let settleRetryStart!: () => void;
+  transport.startDiscovery.mockImplementation(() => {
+    const release = jest.fn();
+    releases.push(release);
+    // The second start is the one the retry preparation takes.
+    if (releases.length === 2) {
+      return new Promise((resolve) => {
+        settleRetryStart = () => resolve(release);
+      });
+    }
+    return Promise.resolve(release);
+  });
+  signer.mockImplementationOnce(async () => {
+    throw new Error('Ledger device not connected');
+  });
+  const controller = new TransactionAuthController();
+  void controller.initializeSigningFlow(request());
+  await flush();
+
+  // The retry's own flow start reached ready and released its hold while the
+  // retry preparation's start was still pending.
+  expect(signer).toHaveBeenCalledTimes(2);
+  expect(controller.getState().ledgerStatus).toBe('ready');
+  expect(releases).toHaveLength(3);
+  expect(releases[0]).toHaveBeenCalledTimes(1);
+  expect(releases[2]).toHaveBeenCalledTimes(1);
+  expect(releases[1]).not.toHaveBeenCalled();
+
+  settleRetryStart();
+  await flush();
+
+  expect(releases[1]).toHaveBeenCalledTimes(1);
+  for (const hold of releases) {
+    expect(hold).toHaveBeenCalledTimes(1);
+  }
+  release?.();
+  await flush();
+  controller.cleanup();
+  for (const hold of releases) {
+    expect(hold).toHaveBeenCalledTimes(1);
+  }
 });
 
 // The device is known but not connected, so initializeLedgerFlow reaches its
@@ -663,6 +712,37 @@ describe('ledger connect cancelled', () => {
     for (const release of releases) {
       expect(release).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('aThrowingReleaseDoesNotStopCancel', async () => {
+    const throwing = jest.fn(() => {
+      throw new Error('unsubscribe failed');
+    });
+    const other = jest.fn();
+    transport.startDiscovery
+      .mockResolvedValueOnce(throwing)
+      .mockResolvedValueOnce(other);
+    pendingConnect();
+    const controller = new TransactionAuthController();
+    void controller.initializeSigningFlow(request());
+    await flush();
+    expect(transport.connect).toHaveBeenCalledTimes(1);
+    // A second hold for the same flow, as a retry preparation takes.
+    await internals(controller).acquireFlowDiscovery();
+    const { signal } = transport.connect.mock.calls[0][1] as {
+      signal: AbortSignal;
+    };
+
+    expect(() => controller.cancel({ byUser: true })).not.toThrow();
+
+    expect(signal.aborted).toBe(true);
+    expect(throwing).toHaveBeenCalledTimes(1);
+    expect(other).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({
+      state: 'idle',
+      isLedgerFlow: false,
+    });
+    controller.cleanup();
   });
 
   it('without a user cancel still retries the connect once', async () => {
