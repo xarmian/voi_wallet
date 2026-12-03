@@ -217,6 +217,22 @@ describe('pendingRoute', () => {
     expect(after).toHaveBeenCalledTimes(1);
   });
 
+  it('redacts the error message of a throwing run before logging it', async () => {
+    const h = makeHarness();
+    h.setReady(true);
+
+    await h.queue.deliver('k1', async () => {
+      throw new Error(
+        'pair failed for wc:abc@2?relay-protocol=irn&symKey=SECRETSYMKEY'
+      );
+    });
+
+    expect(h.logger.error).toHaveBeenCalledTimes(1);
+    const logged = JSON.stringify(h.logger.error.mock.calls);
+    expect(logged).not.toContain('SECRETSYMKEY');
+    expect(logged).toContain('pair failed for wc:[redacted]');
+  });
+
   it('pauses again if readiness is lost mid-queue and resumes on the next signal', async () => {
     const h = makeHarness();
     const events: string[] = [];

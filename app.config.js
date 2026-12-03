@@ -99,8 +99,8 @@ const ANDROID_PROGUARD_RULES = `
 # --- Nitro (react-native-quick-crypto) ---
 # C++ resolves these by literal JNI descriptor (JAnyMap.hpp:23, JPromise.hpp:20,
 # JHybridObject.hpp:24). No shipped consumer rule covers them. If stripped, the
-# scrypt KAT parity gate in src/services/secure/scryptKdf.ts falls back to
-# @noble — correct but far slower, and it logs nothing. Silent perf regression.
+# KAT parity gates in src/services/secure/scryptKdf.ts and pbkdf2Kdf.ts fall back
+# to @noble and CryptoJS — correct but far slower — and each console.warns.
 -keep class com.margelo.nitro.** { *; }
 
 # --- Expo Module outside the expo.modules.* namespace ---
@@ -115,12 +115,12 @@ const ANDROID_PROGUARD_RULES = `
 # OFF) reproduced it, isolating CODE shrinking as the cause and exonerating
 # resource shrinking.
 #
-# react-native-screens ships NO consumer proguard rules of its own (no *.pro in
-# the package, no consumerProguardFiles in its build.gradle), so nothing keeps
-# its classes under R8 — the whole native stack/fragment machinery that drives
-# the pop transition is subject to shrinking and renaming. RN's own rules do not
-# reach it: proguard-rules.pro covers NativeModules, and the ViewManager rule
-# above is -keepnames, which prevents renaming but still ALLOWS shrinking.
+# react-native-screens' own consumer rule (android/consumer-rules.pro, wired via
+# consumerProguardFiles) is only -keepnames on its Fragment subclasses: it keeps
+# those class NAMES but still ALLOWS shrinking, and reaches nothing else. So the
+# native stack/fragment machinery that drives the pop transition is otherwise
+# subject to shrinking. RN's own rules do not reach it either: proguard-rules.pro
+# covers NativeModules, and the ViewManager rule above is also -keepnames.
 -keep class com.swmansion.rnscreens.** { *; }
 
 # --- Enum values()/valueOf() ---

@@ -25,6 +25,8 @@
  * Navigation (src/services/deeplink/__tests__/pendingRoute.test.ts).
  */
 
+import { redactError } from '@/utils/logRedaction';
+
 export type RouteRun = () => Promise<void> | void;
 
 export interface PendingRouteDeps {
@@ -156,10 +158,7 @@ export function createPendingRouteQueue(
     try {
       await item.run();
     } catch (error) {
-      logger.error(
-        '[PendingRoute] Route handler failed:',
-        error instanceof Error ? error.message : 'unknown error'
-      );
+      logger.error('[PendingRoute] Route handler failed:', redactError(error));
     } finally {
       active.delete(item.key);
       completed.set(item.key, now());
