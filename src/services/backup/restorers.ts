@@ -89,8 +89,34 @@ function generateDeviceId(): string {
   return `voi-signer-${timestamp}-${randomPart}`;
 }
 
+/**
+ * TASK-635: whether a backup record's account id can be restored. An id becomes
+ * the suffix of secure-store key names (`voi_account_secret_<id>`), and
+ * expo-secure-store accepts only keys matching ^[\w.-]+$, so any other id makes
+ * the write throw partway through a restore. The pending-create journal and
+ * other id-keyed maps are plain objects, so an id naming an Object.prototype
+ * member (`__proto__`, `constructor`, ...) is silently not journaled or reads
+ * as already present. The app only generates ids in this alphabet; no prefix
+ * format is required, so older ids still restore.
+ */
+export function isRestorableAccountId(id: unknown): id is string {
+  return (
+    typeof id === 'string' && /^[\w.-]+$/.test(id) && !(id in Object.prototype)
+  );
+}
+
 /** Validate required standard phrases and retained keys before any write. */
 export function validateRetainedKeys(accounts: BackupAccountData[]): void {
+  // A record's id must be usable as a storage key before anything is written
+  // (TASK-635). The message does not repeat the id: the file is untrusted.
+  for (const account of accounts) {
+    if (!isRestorableAccountId(account.id)) {
+      throw new BackupError(
+        'Backup contains an invalid account id',
+        'INVALID_FILE_FORMAT'
+      );
+    }
+  }
   // A later record reusing an id would overwrite (or, metadata-only, delete)
   // the key an earlier record stored, so ids must be unique.
   const ids = new Set<string>();
