@@ -1,4 +1,7 @@
-import { AccountSecureStorage } from './AccountSecureStorage';
+import {
+  AccountSecureStorage,
+  FoundKeyNeedsPinError,
+} from './AccountSecureStorage';
 import { clearSessionSecurity } from './sessionTeardown';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
@@ -60,7 +63,9 @@ export async function clearOrphanPin(): Promise<void> {
     // failed secret delete indexed, so post alone suffices; pre ∪ post is a
     // second layer should any delete path ever unindex before it verifies.
     const before = await readCandidateIdsStrict();
-    const result = await reconcileCrossStoreHalfState();
+    const result = await reconcileCrossStoreHalfState({
+      dropCompletedCreates: false,
+    });
     // A report-only pass (a downgraded write marker) repaired nothing: unverifiable.
     // Unresolved ids were skipped, so their secrets were not verified either.
     if (
@@ -70,6 +75,14 @@ export async function clearOrphanPin(): Promise<void> {
     ) {
       throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
     }
+    // A quarantined key wrapped under this PIN opens only with it, whether or
+    // not any index still lists it, so the PIN is kept.
+    const pinWrappedFound = await withStrictReadTimeout(
+      AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
+    );
+    if (pinWrappedFound === true) throw new FoundKeyNeedsPinError();
+    if (pinWrappedFound !== false)
+      throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
     const after = await readCandidateIdsStrict();
 
     // TASK-413: steps 3→4 are not under the key mutex. SecuritySetup's
@@ -87,7 +100,8 @@ export async function clearOrphanPin(): Promise<void> {
     if (deleted !== undefined) {
       throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof FoundKeyNeedsPinError) throw error;
     throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
   }
 
@@ -114,6 +128,23 @@ export async function clearOrphanPin(): Promise<void> {
     await AccountSecureStorage.setBiometricEnabled(false);
   } catch {
     console.warn('Failed to disable biometrics during orphan PIN cleanup');
+  }
+}
+
+// Onboarding: true when a PIN exists and a quarantined key is wrapped under
+// it, so setup must use that PIN rather than a new one. Read-only and bounded;
+// false on any error (clearOrphanPin and setupPin still refuse on their own).
+export async function foundAccountsNeedExistingPin(): Promise<boolean> {
+  try {
+    return (
+      (await withStrictReadTimeout(AccountSecureStorage.hasPinStrict())) ===
+        true &&
+      (await withStrictReadTimeout(
+        AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
+      )) === true
+    );
+  } catch {
+    return false;
   }
 }
 

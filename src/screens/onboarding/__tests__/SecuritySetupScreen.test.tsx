@@ -44,9 +44,11 @@ jest.mock('@/services/wallet', () => ({
 }));
 
 jest.mock('@/services/secure', () => ({
+  FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
   AccountSecureStorage: {
     PASSPHRASE_MIN_LENGTH: 12,
     hasPinStrict: jest.fn(),
+    hasPinWrappedQuarantinedKeyStrict: jest.fn(),
     deletePin: jest.fn(),
     readAccountListStrict: jest.fn(),
     readPendingCreatesStrict: jest.fn(),
@@ -281,6 +283,9 @@ beforeEach(() => {
     .mockResolvedValue({ journaled: 'attempt' });
   jest
     .mocked(AccountSecureStorage.probeSecretPresenceStrict)
+    .mockResolvedValue(false);
+  jest
+    .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
     .mockResolvedValue(false);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});

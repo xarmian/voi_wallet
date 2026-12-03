@@ -217,6 +217,17 @@ export class FoundAccountUncheckedError extends Error {
   }
 }
 
+/**
+ * A quarantined key on this device is wrapped under the current PIN, so the
+ * PIN must be kept: removing or replacing it would leave that key unopenable.
+ */
+export class FoundKeyNeedsPinError extends AccountStorageError {
+  constructor() {
+    super("Accounts found on this device need this device's existing PIN");
+    this.name = 'FoundKeyNeedsPinError';
+  }
+}
+
 /** TASK-478: the id is not (or no longer) a quarantined key. */
 export class FoundAccountNotQuarantinedError extends Error {
   constructor() {
@@ -2743,6 +2754,41 @@ export class AccountSecureStorage {
   }
 
   /**
+   * Whether any quarantine-registry id's slot holds a PIN-wrapped (v2) key. Each
+   * slot is fetched once, bounded, and never decrypted; only the boolean is
+   * kept. A payload that does not parse counts as PIN-wrapped; a key held only
+   * at the legacy location does not. Takes no lock, so it can run inside the
+   * key mutex. A read failure or timeout throws.
+   */
+  static async hasPinWrappedQuarantinedKeyStrict(): Promise<boolean> {
+    const timeoutMs = this.KEYCHAIN_READ_TIMEOUT_MS;
+    for (const id of await this.readQuarantinedIdsSalvaged({ timeoutMs })) {
+      const raw = await this.withTimeout(
+        secureStorage.getItem(this.secretKey(id)),
+        timeoutMs,
+        'quarantined key format read'
+      );
+      if (!raw) continue;
+      let blobs: unknown;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (
+          parsed === null ||
+          typeof parsed !== 'object' ||
+          Array.isArray(parsed)
+        )
+          return true;
+        blobs = (parsed as { blobs?: unknown }).blobs;
+      } catch {
+        return true;
+      }
+      if (blobs !== undefined && (!Array.isArray(blobs) || blobs.length > 0))
+        return true;
+    }
+    return false;
+  }
+
+  /**
    * TASK-631: erase-path reader for the pending-creation journal. The journal is
    * the only index of a secret written before its id is listed (the keychain
    * cannot list keys), so when it is corrupt recover every complete quoted
@@ -5059,14 +5105,22 @@ export class AccountSecureStorage {
       // Acquire the GLOBAL key-mutation mutex, then run the atomic rewrap+commit
       // under it (P1-3: no verify/commit races). setupPin has no current secret
       // to verify (first-secret setup).
-      await this.runKeyMutationExclusive(() =>
-        this.rewrapAndCommitCredentialLocked({
+      await this.runKeyMutationExclusive(async () => {
+        // A quarantined key wrapped under an existing PIN opens only with that
+        // PIN, so it is never replaced here.
+        if (
+          (await this.hasPinWrappedQuarantinedKeyStrict()) &&
+          (await this.hasPin())
+        ) {
+          throw new FoundKeyNeedsPinError();
+        }
+        await this.rewrapAndCommitCredentialLocked({
           currentSecret: undefined,
           newSecret,
           newSource: secretSource,
           clearBreadcrumbBeforeCommit: true,
-        })
-      );
+        });
+      });
       this.legacyCheckRequired = false;
     } catch (error) {
       // TASK-574: the shared commit reports a credential write whose outcome
@@ -6074,6 +6128,11 @@ export class AccountSecureStorage {
   static async deletePin(): Promise<void> {
     return this.runKeyMutationExclusive(async () => {
       try {
+        // A quarantined key that only this PIN opens keeps the PIN. A failed
+        // read refuses too (rethrown below as a generic failure).
+        if (await this.hasPinWrappedQuarantinedKeyStrict()) {
+          throw new FoundKeyNeedsPinError();
+        }
         const ids = await this.getAllAccountIds();
         for (const id of ids) {
           // readSecretLocked: we already hold the key mutex (no nesting).
