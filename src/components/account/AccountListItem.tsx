@@ -271,6 +271,8 @@ export default function AccountListItem({
             <TouchableOpacity
               style={styles.actionButton}
               onPress={handleCopyAddress}
+              accessibilityRole="button"
+              accessibilityLabel="Copy address"
             >
               <Ionicons
                 name="copy-outline"
@@ -283,6 +285,8 @@ export default function AccountListItem({
               <TouchableOpacity
                 style={styles.actionButton}
                 onPress={handleEdit}
+                accessibilityRole="button"
+                accessibilityLabel="Edit account"
               >
                 <Ionicons
                   name="pencil-outline"
@@ -296,6 +300,8 @@ export default function AccountListItem({
               <TouchableOpacity
                 style={styles.actionButton}
                 onPress={handleDelete}
+                accessibilityRole="button"
+                accessibilityLabel="Delete account"
               >
                 <Ionicons name="trash-outline" size={16} color={colors.error} />
               </TouchableOpacity>

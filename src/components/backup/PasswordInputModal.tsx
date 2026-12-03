@@ -174,6 +174,10 @@ export default function PasswordInputModal({
               <TouchableOpacity
                 style={styles.eyeButton}
                 onPress={() => setShowPassword(!showPassword)}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  showPassword ? 'Hide password' : 'Show password'
+                }
               >
                 <Ionicons
                   name={showPassword ? 'eye-off' : 'eye'}
@@ -237,6 +241,12 @@ export default function PasswordInputModal({
                 <TouchableOpacity
                   style={styles.eyeButton}
                   onPress={() => setShowConfirmPassword(!showConfirmPassword)}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showConfirmPassword
+                      ? 'Hide password confirmation'
+                      : 'Show password confirmation'
+                  }
                 >
                   <Ionicons
                     name={showConfirmPassword ? 'eye-off' : 'eye'}

@@ -269,6 +269,10 @@ export default function FriendProfileScreen() {
             <TouchableOpacity
               style={styles.favoriteButton}
               onPress={handleToggleFavorite}
+              accessibilityRole="button"
+              accessibilityLabel={
+                friend.isFavorite ? 'Remove from favorites' : 'Add to favorites'
+              }
             >
               <Ionicons
                 name={friend.isFavorite ? 'star' : 'star-outline'}

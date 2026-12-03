@@ -219,7 +219,12 @@ export default function AccountListModal({
               </TouchableOpacity>
             )}
           </View>
-          <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+          <TouchableOpacity
+            onPress={onClose}
+            style={styles.closeButton}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
+          >
             <Ionicons name="close" size={24} color={colors.textMuted} />
           </TouchableOpacity>
         </View>

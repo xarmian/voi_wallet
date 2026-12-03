@@ -373,7 +373,11 @@ export default function NewMessageScreen() {
               <ActivityIndicator size="small" color={theme.colors.primary} />
             )}
             {searchQuery.length > 0 && !isLoading && (
-              <TouchableOpacity onPress={() => setSearchQuery('')}>
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
                 <Ionicons
                   name="close-circle"
                   size={20}

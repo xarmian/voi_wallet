@@ -284,7 +284,12 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
           {/* Header */}
           <View style={styles.header}>
             <Text style={styles.title}>Route Details</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.closeButton}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+            >
               <Ionicons name="close" size={24} color={themeColors.text} />
             </TouchableOpacity>
           </View>

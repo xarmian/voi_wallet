@@ -302,6 +302,8 @@ export default function SignatureDisplayScreen() {
               navigation.goBack();
             }
           }}
+          accessibilityRole="button"
+          accessibilityLabel={screenState === 'display' ? 'Done' : 'Go back'}
         >
           <Ionicons
             name={screenState === 'display' ? 'checkmark' : 'arrow-back'}

@@ -381,7 +381,12 @@ export default function AccountImportPreviewScreen({
           },
         ]}
       >
-        <TouchableOpacity style={styles.backButton} onPress={handleClose}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={handleClose}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+        >
           <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: theme.colors.text }]}>

@@ -779,6 +779,8 @@ export default function LockScreen({
                     style={styles.keypadButton}
                     onPress={handleBackspace}
                     disabled={inputDisabled}
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete last digit"
                   >
                     <Ionicons
                       name="backspace-outline"

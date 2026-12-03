@@ -76,6 +76,10 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
               e.stopPropagation(); // Prevent row tap
               onToggleSelect(item);
             }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              isSelected ? 'Deselect account' : 'Select account'
+            }
           >
             {isSelected ? (
               <Ionicons name="checkmark" size={14} color={colors.buttonText} />

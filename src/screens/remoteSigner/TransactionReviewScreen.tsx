@@ -525,7 +525,12 @@ export default function TransactionReviewScreen() {
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={handleReject}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={handleReject}
+          accessibilityRole="button"
+          accessibilityLabel="Reject transaction"
+        >
           <Ionicons name="close" size={24} color={theme.colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>Review Transaction</Text>

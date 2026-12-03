@@ -153,7 +153,12 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
               {/* Header */}
               <View style={styles.header}>
                 <Text style={styles.title}>Slippage Tolerance</Text>
-                <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                >
                   <Ionicons name="close" size={24} color={themeColors.text} />
                 </TouchableOpacity>
               </View>

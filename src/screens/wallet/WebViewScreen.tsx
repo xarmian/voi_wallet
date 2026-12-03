@@ -36,6 +36,8 @@ export default function WebViewScreen() {
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
         >
           <Ionicons name="arrow-back" size={24} color={theme.colors.primary} />
         </TouchableOpacity>
@@ -45,6 +47,8 @@ export default function WebViewScreen() {
         <TouchableOpacity
           style={styles.closeButton}
           onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
         >
           <Ionicons name="close" size={24} color={theme.colors.primary} />
         </TouchableOpacity>

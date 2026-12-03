@@ -271,7 +271,12 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
     >
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity style={styles.headerButton} onPress={handleClose}>
+        <TouchableOpacity
+          style={styles.headerButton}
+          onPress={handleClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+        >
           <Ionicons name="close" size={24} color="#FFFFFF" />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: theme.colors.background }]}>
@@ -280,6 +285,8 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
         <TouchableOpacity
           style={styles.headerButton}
           onPress={toggleCameraFacing}
+          accessibilityRole="button"
+          accessibilityLabel="Switch camera"
         >
           <Ionicons name="camera-reverse" size={24} color="#FFFFFF" />
         </TouchableOpacity>

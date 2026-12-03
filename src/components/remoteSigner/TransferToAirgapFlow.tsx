@@ -855,6 +855,8 @@ export function TransferToAirgapFlow({
             style={styles.closeButton}
             onPress={onCancel}
             disabled={!canClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
           >
             <Ionicons
               name="close"

@@ -526,6 +526,8 @@ export function AirgapVerificationFlow({
             style={styles.closeButton}
             onPress={onCancel}
             disabled={state === 'verifying' || state === 'success'}
+            accessibilityRole="button"
+            accessibilityLabel="Close"
           >
             <Ionicons
               name="close"

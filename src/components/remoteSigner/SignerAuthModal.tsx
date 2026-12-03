@@ -345,6 +345,8 @@ export default function SignerAuthModal({
                   style={styles.numberButton}
                   onPress={handleBiometricAuth}
                   disabled={isVerifying || isLocked}
+                  accessibilityRole="button"
+                  accessibilityLabel="Use biometrics"
                 >
                   <Ionicons
                     name="finger-print"
@@ -364,6 +366,8 @@ export default function SignerAuthModal({
                   style={styles.numberButton}
                   onPress={handleBackspace}
                   disabled={isVerifying || isLocked}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete last digit"
                 >
                   <Ionicons
                     name="backspace-outline"

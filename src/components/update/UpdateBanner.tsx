@@ -145,6 +145,8 @@ export default function UpdateBanner({
               // reader path is the `dismiss` accessibility action above.
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss update"
             >
               <Ionicons
                 name="close"

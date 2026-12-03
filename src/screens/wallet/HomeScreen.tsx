@@ -1556,6 +1556,8 @@ export default function HomeScreen() {
                       <Pressable
                         onPress={handleAccountInfo}
                         style={styles.infoButtonInline}
+                        accessibilityRole="button"
+                        accessibilityLabel="Show account info"
                       >
                         <Ionicons
                           name="information-circle-outline"

@@ -612,6 +612,8 @@ export default function AccountInfoScreen() {
               <TouchableOpacity
                 style={styles.searchButton}
                 onPress={navigateToMyAccount}
+                accessibilityRole="button"
+                accessibilityLabel="Show my account info"
               >
                 <Ionicons
                   name="person"

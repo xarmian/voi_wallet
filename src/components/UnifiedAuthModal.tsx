@@ -451,6 +451,8 @@ export default function UnifiedAuthModal({
                   style={styles.keypadButton}
                   onPress={handleBackspace}
                   disabled={isLocked || isAuthenticating}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete last digit"
                 >
                   <Ionicons
                     name="backspace-outline"

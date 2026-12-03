@@ -323,6 +323,8 @@ export default function NFTThemeSettingsScreen() {
           style={styles.backButton}
           onPress={handleBackToCollections}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Back to collections"
         >
           <Ionicons name="chevron-back" size={24} color={theme.colors.text} />
         </TouchableOpacity>

@@ -125,6 +125,8 @@ export default function SessionsScreen({ navigation }: Props) {
           <TouchableOpacity
             style={styles.disconnectButton}
             onPress={() => handleDisconnect(session)}
+            accessibilityRole="button"
+            accessibilityLabel="Disconnect session"
           >
             <Ionicons
               name="close-circle"

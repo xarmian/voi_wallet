@@ -462,6 +462,8 @@ export default function UnifiedTransactionAuthModal({
                       authState.isLocked ||
                       authState.state !== 'authenticating'
                     }
+                    accessibilityRole="button"
+                    accessibilityLabel="Use biometrics"
                   >
                     <Ionicons
                       name="finger-print"
@@ -485,6 +487,8 @@ export default function UnifiedTransactionAuthModal({
                     disabled={
                       authState.isLocked || authState.state !== 'authenticating'
                     }
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete last digit"
                   >
                     <Ionicons
                       name="backspace-outline"

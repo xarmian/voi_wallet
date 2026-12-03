@@ -487,6 +487,8 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                   <TouchableOpacity
                     onPress={onClose}
                     style={styles.closeButton}
+                    accessibilityRole="button"
+                    accessibilityLabel="Close"
                   >
                     <Ionicons
                       name="close"
@@ -515,7 +517,11 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                     returnKeyType="search"
                   />
                   {searchQuery.length > 0 && (
-                    <TouchableOpacity onPress={() => setSearchQuery('')}>
+                    <TouchableOpacity
+                      onPress={() => setSearchQuery('')}
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search"
+                    >
                       <Ionicons
                         name="close-circle"
                         size={20}

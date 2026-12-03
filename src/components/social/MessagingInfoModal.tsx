@@ -76,7 +76,12 @@ export default function MessagingInfoModal({
               {/* Header */}
               <View style={styles.header}>
                 <Text style={styles.title}>How Messaging Works</Text>
-                <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close"
+                >
                   <Ionicons name="close" size={24} color={theme.colors.text} />
                 </TouchableOpacity>
               </View>

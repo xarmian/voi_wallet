@@ -203,7 +203,7 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
         <View style={styles.quoteRow}>
           <View style={styles.labelWithIcon}>
             <Text style={styles.quoteLabel}>Price Impact</Text>
-            <TouchableOpacity>
+            <TouchableOpacity accessible={false}>
               <Ionicons
                 name="information-circle-outline"
                 size={16}
@@ -227,7 +227,7 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
         <View style={styles.quoteRow}>
           <View style={styles.labelWithIcon}>
             <Text style={styles.quoteLabel}>Minimum Received</Text>
-            <TouchableOpacity>
+            <TouchableOpacity accessible={false}>
               <Ionicons
                 name="information-circle-outline"
                 size={16}

@@ -373,6 +373,8 @@ export default function NFTScreen() {
                 { backgroundColor: theme.colors.glassBackground },
               ]}
               onPress={handleBackToCollections}
+              accessibilityRole="button"
+              accessibilityLabel="Back to collections"
             >
               <Ionicons
                 name="chevron-back"
