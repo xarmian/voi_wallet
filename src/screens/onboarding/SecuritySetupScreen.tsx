@@ -14,6 +14,7 @@ import {
   clearOrphanPin,
   foundAccountsNeedExistingPin,
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+  removePinKeptForFoundAccounts,
   withStrictReadTimeout,
 } from '@/services/secure/orphanPin';
 import {
@@ -62,6 +63,11 @@ const secretNoun = (source: SecretSource) =>
 
 const existingSecretMessage = (source: SecretSource) =>
   `This device already has a ${secretNoun(source)}, and accounts found on this device can only be opened with it. Enter it to continue. Your new account will use the same ${secretNoun(source)}.`;
+
+const unknownSecretMessage = (source: SecretSource) => {
+  const noun = secretNoun(source);
+  return `Accounts found on this device can only be opened with this device's current ${noun}. If you set a new ${noun}, they won't open in this app, even if you remember the old ${noun} later. Recover them from their recovery phrase or a backup instead.`;
+};
 
 // The kind of the stored credential, to show the right field. A failed read
 // shows the PIN field; verifyPin checks against the stored kind either way.
@@ -201,6 +207,56 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       }
     };
   }, [accounts, mnemonicSecretId]);
+
+  // The user does not know the existing secret: after a confirm, remove only
+  // the credential and continue to new-secret setup here. Cancel does nothing.
+  const removeUnknownSecret = async (existing: SecretSource) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      let removed = true;
+      try {
+        await removePinKeptForFoundAccounts();
+      } catch {
+        // A removal that failed part way may still have removed it.
+        removed = await withStrictReadTimeout(
+          AccountSecureStorage.hasPinStrict()
+        ).then(
+          (hasPin) => hasPin === false,
+          () => false
+        );
+      }
+      if (!removed) {
+        Alert.alert(
+          'Error',
+          `The ${secretNoun(existing)} was not removed. Try again.`
+        );
+        return;
+      }
+      if (mountedRef.current) {
+        setExistingSecretSource(null);
+        setPin('');
+        setConfirmPin('');
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const confirmUnknownSecret = (existing: SecretSource) => {
+    if (submittingRef.current) return;
+    const noun = secretNoun(existing);
+    Alert.alert(`Set a new ${noun}?`, unknownSecretMessage(existing), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: `Set a new ${noun}`,
+        style: 'destructive',
+        onPress: () => removeUnknownSecret(existing),
+      },
+    ]);
+  };
 
   const isPhraseSource = source === 'create' || source === 'mnemonic';
   // Presence check only — the copy returned by getAccountSecret is dropped
@@ -824,6 +880,20 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                 style={[styles.forgotText, { color: theme.colors.primary }]}
               >
                 Forgot it? You can restore from a backup file instead.
+              </Text>
+            </Pressable>
+          )}
+
+          {existingSecretSource && (
+            <Pressable
+              onPress={() => confirmUnknownSecret(existingSecretSource)}
+              disabled={submitting}
+              style={styles.forgotButton}
+            >
+              <Text
+                style={[styles.forgotText, { color: theme.colors.primary }]}
+              >
+                I don&apos;t know it
               </Text>
             </Pressable>
           )}

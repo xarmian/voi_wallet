@@ -59,6 +59,7 @@ jest.mock('@/services/secure', () => ({
     verifyPin: jest.fn(),
     getCredentialSource: jest.fn(),
     getPinThrottleState: jest.fn(),
+    removeCredentialForForgottenPin: jest.fn(),
   },
 }));
 
@@ -1621,6 +1622,64 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallet', {
       isOnboarding: true,
     });
+    expectNothingStored();
+    await screen.unmount();
+  });
+
+  it("words the I don't know it confirm for a passphrase", async () => {
+    foundKeyNeedsPin();
+    jest
+      .mocked(AccountSecureStorage.getCredentialSource)
+      .mockResolvedValue('passphrase');
+    const { screen } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+    await screen.findByText(/already has a passphrase/);
+
+    await fireEvent.press(screen.getByText("I don't know it"));
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Set a new passphrase?',
+      "Accounts found on this device can only be opened with this device's current passphrase. If you set a new passphrase, they won't open in this app, even if you remember the old passphrase later. Recover them from their recovery phrase or a backup instead.",
+      [
+        { text: 'Cancel', style: 'cancel' },
+        expect.objectContaining({
+          text: 'Set a new passphrase',
+          style: 'destructive',
+        }),
+      ]
+    );
+    expect(
+      AccountSecureStorage.removeCredentialForForgottenPin
+    ).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it('a refused removal keeps the existing-PIN step', async () => {
+    foundKeyNeedsPin();
+    jest
+      .mocked(MultiAccountWalletService.hasKeyBearingAccountStrict)
+      .mockResolvedValue(true);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+    await screen.findByText(STEP_COPY);
+    await fireEvent.press(screen.getByText("I don't know it"));
+    const buttons = jest.mocked(Alert.alert).mock.calls[0][2]!;
+    await act(async () => {
+      await buttons[1].onPress?.();
+    });
+
+    expect(
+      AccountSecureStorage.removeCredentialForForgottenPin
+    ).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Error',
+      'The PIN was not removed. Try again.'
+    );
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
     expectNothingStored();
     await screen.unmount();
   });
