@@ -5107,10 +5107,11 @@ export class AccountSecureStorage {
       // to verify (first-secret setup).
       await this.runKeyMutationExclusive(async () => {
         // A quarantined key wrapped under an existing PIN opens only with that
-        // PIN, so it is never replaced here.
+        // PIN, so it is never replaced here. With no PIN stored there is
+        // nothing to keep, so the quarantine is read only when a PIN exists.
         if (
-          (await this.hasPinWrappedQuarantinedKeyStrict()) &&
-          (await this.hasPin())
+          (await this.hasPin()) &&
+          (await this.hasPinWrappedQuarantinedKeyStrict())
         ) {
           throw new FoundKeyNeedsPinError();
         }

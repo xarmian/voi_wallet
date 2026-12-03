@@ -158,6 +158,22 @@ describe('deletePin and setupPin', () => {
     ).resolves.toBeUndefined();
     expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
   });
+
+  it('setupPin with no PIN stored is not blocked by an unreadable quarantined slot', async () => {
+    mockPlatform.__kv.set(REGISTRY_KEY, JSON.stringify(['lost']));
+    const read = platform.secureStorage.getItem.bind(platform.secureStorage);
+    jest
+      .spyOn(platform.secureStorage, 'getItem')
+      .mockImplementation((key: string) =>
+        key === SECRET('lost')
+          ? Promise.reject(new Error('keychain unavailable'))
+          : read(key)
+      );
+    await expect(
+      AccountSecureStorage.setupPin(NEW_PIN, 'pin')
+    ).resolves.toBeUndefined();
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+  });
 });
 
 describe('hasPinWrappedQuarantinedKeyStrict', () => {
