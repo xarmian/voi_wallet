@@ -2,7 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { redactError } from '@/utils/logRedaction';
-import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  isWipeWindowOpen,
+  registerWipeReset,
+  wipeEpoch,
+  wipedSince,
+} from '@/services/wipe/gate';
 
 export type HandledKind = 'request' | 'proposal';
 export type HandledOutcome =
@@ -110,7 +115,19 @@ export class HandledStore {
     this.loading = Promise.resolve();
   }
 
-  load(): Promise<void> {
+  /**
+   * Resolves only with the store loaded. A load refused because a wipe ran (or
+   * was running) while it read storage leaves the store unloaded; every caller
+   * awaiting it then starts one fresh load if no wipe is running, and rejects
+   * ("HandledStore not loaded") if the store is still not loaded.
+   */
+  async load(): Promise<void> {
+    await this.startOrJoinLoad();
+    if (!this.loaded && !isWipeWindowOpen()) await this.startOrJoinLoad();
+    this.requireLoaded();
+  }
+
+  private startOrJoinLoad(): Promise<void> {
     if (!this.loading) {
       this.loading = this.loadStored().catch((error: unknown) => {
         this.loading = undefined;
@@ -126,7 +143,8 @@ export class HandledStore {
     const raw = await this.storage.getItem(STORAGE_KEY);
     if (generation !== this.generation) return;
     if (wipedSince(wipe)) {
-      // Install nothing and stay unloaded; a later load reads storage again.
+      // Install nothing and stay unloaded; load() reads storage again, or
+      // rejects while a wipe is running.
       this.loading = undefined;
       return;
     }
@@ -242,6 +260,8 @@ export class HandledStore {
     generation: number,
     wipe: number
   ): Promise<void> {
+    // Never from an unloaded store: the entries would not be the stored ones.
+    this.requireLoaded();
     if (generation !== this.generation || wipedSince(wipe)) return;
     const next = new Map(this.entries);
     next.set(entry.h, entry);

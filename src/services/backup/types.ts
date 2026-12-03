@@ -477,6 +477,13 @@ export interface RestoreOptions {
    * (NaN), refuses them. When absent, the accounts step captures it itself.
    */
   resetGeneration?: number;
+  /**
+   * wipeEpoch() captured by the caller before its first await. The restore's
+   * wipe checks compare against it, so a wipe that runs while the caller is
+   * still awaiting, or one whose window was open at the capture, stops the
+   * restore before it writes. When absent, the restore captures it itself.
+   */
+  wipeEpoch?: number;
 }
 
 export interface RestoreRecordResult {

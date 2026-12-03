@@ -1350,11 +1350,13 @@ export async function performFullRestore(
   // or not), before each settings write, and once more after the last write;
   // the first that finds a wipe stops the restore with RESTORE_FAILED, so no
   // count is reported for a wiped device.
-  const epoch = wipeEpoch();
-  // Captured beside the epoch, before the first await, and passed to the
-  // accounts step, which checks its writes against it: a reset that runs
-  // before that step starts refuses them, and a capture taken while a wipe is
-  // running (NaN) refuses them for good.
+  // The caller's capture is used when given (RestoreOptions.wipeEpoch), so a
+  // wipe that runs before this function starts is caught too.
+  const epoch = options.wipeEpoch ?? wipeEpoch();
+  // Captured beside the epoch, before the first await (or taken from the
+  // caller), and passed to the accounts step, which checks its writes against
+  // it: a reset that runs before that step starts refuses them, and a capture
+  // taken while a wipe is running (NaN) refuses them for good.
   const resetGeneration =
     options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
   const stopIfWiped = () => {

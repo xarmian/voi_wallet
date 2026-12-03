@@ -97,6 +97,42 @@ jest.mock('@/store/walletStore', () => ({
   removePersistedBalanceCaches: jest.fn(async () => {}),
 }));
 
+// BackupService.restoreBackup reads the file, then decrypts it: the read
+// returns a fixed envelope, and the decrypt returns what the test supplies,
+// when the test releases it.
+let mockDecrypt: () => Promise<string> = async () => '';
+jest.mock('expo-file-system', () => {
+  class Directory {
+    get exists() {
+      return true;
+    }
+    async create() {}
+  }
+  class File {
+    uri: string;
+    constructor(uri: string) {
+      this.uri = uri;
+    }
+    async text() {
+      return '{"version":2}';
+    }
+  }
+  return { Directory, File, Paths: { cache: 'file:///mock/cache' } };
+});
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: async () => false,
+  shareAsync: async () => {},
+}));
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  default: { expoConfig: { version: '9.9.9' } },
+}));
+jest.mock('../encryption', () => ({
+  ...jest.requireActual('../encryption'),
+  validateEncryptedBackupFile: (value: unknown) => value,
+  decryptBackup: () => mockDecrypt(),
+}));
+
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
@@ -108,7 +144,8 @@ import {
   openWipeWindow,
   runWipeResets,
 } from '@/services/wipe/gate';
-import { performFullRestore } from '../restorers';
+import { BackupService } from '../index';
+import { performFullRestore, restoreAccounts } from '../restorers';
 import type { BackupAccountData, BackupSettings } from '../types';
 
 const WALLET_KEY = 'voi_wallet_metadata';
@@ -238,5 +275,77 @@ describe('a full restore that a complete wipe overlaps', () => {
     expect(secretKeys()).toEqual([]);
     expect(mockKv.has(WALLET_KEY)).toBe(false);
     expect(mockKv.has(PIN_SETUP_PENDING_KEY)).toBe(false);
+  });
+});
+
+describe('a reset generation captured while the wipe window is open', () => {
+  it('refuses the accounts step even after the window closes', async () => {
+    openWipeWindow();
+    const captured = AccountSecureStorage.getResetGeneration();
+    closeWipeWindow();
+    // No reset ran: only the in-window capture can refuse the writes.
+    const account = keyed('f-3');
+    await expect(
+      restoreAccounts([account], { resetGeneration: captured })
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(secretKeys()).toEqual([]);
+    expect(
+      wallet()?.accounts.some((a) => a.address === account.address) ?? false
+    ).toBe(false);
+  });
+});
+
+describe('a backup restore that a wipe overlaps before it reaches the restore', () => {
+  /** The decrypted file, held until the test releases it. */
+  function holdDecrypt(account: BackupAccountData) {
+    const hold = deferred();
+    mockDecrypt = async () => {
+      hold.entered();
+      await hold.released;
+      return JSON.stringify({
+        version: 1,
+        accounts: [account],
+        settings: { network: 'voi-mainnet' },
+        friends: [],
+        experimental: {},
+      });
+    };
+    return hold;
+  }
+
+  function expectNothingWritten() {
+    expect(secretKeys()).toEqual([]);
+    expect(mockKv.has(WALLET_KEY)).toBe(false);
+    expect(mockKv.has(PIN_SETUP_PENDING_KEY)).toBe(false);
+  }
+
+  it('a restore that starts inside the wipe window and outlasts it writes nothing', async () => {
+    startWipe();
+    await clearStores();
+    const hold = holdDecrypt(keyed('f-4'));
+    const restoring = BackupService.restoreBackup('file:///backup', 'pw');
+    const settled = restoring.catch(() => undefined);
+    await hold.started;
+    closeWipeWindow();
+    hold.release();
+    await settled;
+
+    await expect(restoring).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    expectNothingWritten();
+  });
+
+  it('a whole wipe while the file is decrypted leaves nothing behind', async () => {
+    const hold = holdDecrypt(keyed('f-5'));
+    const restoring = BackupService.restoreBackup('file:///backup', 'pw');
+    const settled = restoring.catch(() => undefined);
+    await hold.started;
+    startWipe();
+    await clearStores();
+    closeWipeWindow();
+    hold.release();
+    await settled;
+
+    await expect(restoring).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    expectNothingWritten();
   });
 });

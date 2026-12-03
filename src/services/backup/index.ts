@@ -36,6 +36,7 @@ import type { FreshAuthCapability } from '@/services/secure/freshAuth';
 import { AccountType } from '@/types/wallet';
 import { BACKUP_FILE_EXTENSION, backupDirectory } from './files';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import {
   performFullRestore,
   planRestore,
@@ -374,6 +375,17 @@ export class BackupService {
     password: string,
     options: RestoreOptions = {}
   ): Promise<RestoreResult> {
+    // Captured before the first await and passed to the restore, which checks
+    // its wipe checks and its account writes against them: a wipe that runs
+    // while the file is read or decrypted, or the old PIN removed, stops the
+    // restore, and a wipe running when the restore starts stops it for good,
+    // even after the wipe ends.
+    const restoreOptions: RestoreOptions = {
+      ...options,
+      wipeEpoch: options.wipeEpoch ?? wipeEpoch(),
+      resetGeneration:
+        options.resetGeneration ?? AccountSecureStorage.getResetGeneration(),
+    };
     try {
       // Step 1: Read file
       this.reportProgress({
@@ -462,7 +474,7 @@ export class BackupService {
         backup.settings,
         backup.friends,
         backup.experimental,
-        options
+        restoreOptions
       );
 
       this.reportProgress({
