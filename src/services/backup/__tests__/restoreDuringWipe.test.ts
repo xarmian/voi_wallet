@@ -319,6 +319,20 @@ describe('a backup restore that a wipe overlaps before it reaches the restore', 
     expect(mockKv.has(PIN_SETUP_PENDING_KEY)).toBe(false);
   }
 
+  it('with no wipe, the same restore writes the account (control)', async () => {
+    const account = keyed('f-6');
+    const hold = holdDecrypt(account);
+    const restoring = BackupService.restoreBackup('file:///backup', 'pw');
+    await hold.started;
+    hold.release();
+    await restoring;
+
+    expect(secretKeys().length).toBeGreaterThan(0);
+    expect(
+      wallet()?.accounts.some((a) => a.address === account.address) ?? false
+    ).toBe(true);
+  });
+
   it('a restore that starts inside the wipe window and outlasts it writes nothing', async () => {
     startWipe();
     await clearStores();
@@ -330,7 +344,10 @@ describe('a backup restore that a wipe overlaps before it reaches the restore', 
     hold.release();
     await settled;
 
-    await expect(restoring).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    await expect(restoring).rejects.toMatchObject({
+      code: 'RESTORE_FAILED',
+      message: expect.stringMatching(/deleted during the restore/),
+    });
     expectNothingWritten();
   });
 
@@ -345,7 +362,10 @@ describe('a backup restore that a wipe overlaps before it reaches the restore', 
     hold.release();
     await settled;
 
-    await expect(restoring).rejects.toMatchObject({ code: 'RESTORE_FAILED' });
+    await expect(restoring).rejects.toMatchObject({
+      code: 'RESTORE_FAILED',
+      message: expect.stringMatching(/deleted during the restore/),
+    });
     expectNothingWritten();
   });
 });
