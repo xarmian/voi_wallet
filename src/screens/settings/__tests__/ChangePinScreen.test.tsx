@@ -4,9 +4,13 @@
 
 import React from 'react';
 import { Alert } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import ChangePinScreen from '../ChangePinScreen';
 import { AccountSecureStorage } from '@/services/secure';
+import {
+  AccountStorageError,
+  PinChangeOutcomeUnknownError,
+} from '@/types/wallet';
 
 const mockGoBack = jest.fn();
 // Stable across renders, like the real hook (the load effect depends on it).
@@ -18,12 +22,16 @@ jest.mock('@/services/secure', () => ({
   AccountSecureStorage: {
     PASSPHRASE_MIN_LENGTH: 12,
     getCredentialSource: jest.fn(),
+    verifyPin: jest.fn(),
     setupPin: jest.fn(),
     changePin: jest.fn(),
   },
 }));
+const mockLock = jest.fn();
+const mockRecheckAuthState = jest.fn();
+const mockAuth = { recheckAuthState: mockRecheckAuthState, lock: mockLock };
 jest.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({ recheckAuthState: jest.fn() }),
+  useAuth: () => mockAuth,
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -59,6 +67,9 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  mockLock.mockReset();
+  mockRecheckAuthState.mockReset();
+  mockGoBack.mockReset();
 });
 
 it('a failed credential read asks for nothing new: no first-time setup, an alert that leaves', async () => {
@@ -103,4 +114,132 @@ it('a stored PIN asks for the current one first', async () => {
   await flush();
 
   expect(view.getByText('Enter Current PIN')).toBeTruthy();
+});
+
+// TASK-574: a PIN change whose outcome the store could not settle. The screen
+// locks the wallet first (the new secret may be live), then explains; every
+// other failure keeps the plain alert and leaves the session alone.
+const CURRENT_PIN = '123456';
+const NEW_PIN = '654321';
+const NEW_PASSPHRASE = 'correct horse battery staple';
+
+type View = Awaited<ReturnType<typeof render>>;
+
+async function press(view: View, text: string): Promise<void> {
+  await act(async () => {
+    fireEvent.press(view.getByText(text));
+  });
+  await flush();
+}
+
+async function type(view: View, placeholder: string, text: string) {
+  await act(async () => {
+    fireEvent.changeText(view.getByPlaceholderText(placeholder), text);
+  });
+}
+
+/** PIN stored; walk the three steps and press Update. */
+async function changeCredential(toPassphrase: boolean): Promise<void> {
+  jest
+    .mocked(AccountSecureStorage.getCredentialSource)
+    .mockResolvedValueOnce('pin');
+  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValueOnce(true);
+
+  const view = await render(<ChangePinScreen />);
+  await flush();
+
+  await type(view, '••••••', CURRENT_PIN);
+  await press(view, 'Next');
+  if (toPassphrase) {
+    await press(view, 'Passphrase');
+    await type(view, 'Enter passphrase', NEW_PASSPHRASE);
+    await press(view, 'Next');
+    await type(view, 'Enter passphrase', NEW_PASSPHRASE);
+  } else {
+    await type(view, '••••••', NEW_PIN);
+    await press(view, 'Next');
+    await type(view, '••••••', NEW_PIN);
+  }
+  await press(view, 'Update');
+}
+
+it('an unknown PIN change outcome locks the wallet first, then tells the user (PIN to PIN)', async () => {
+  jest
+    .mocked(AccountSecureStorage.changePin)
+    .mockRejectedValueOnce(new PinChangeOutcomeUnknownError(new Error('x')));
+
+  await changeCredential(false);
+
+  expect(AccountSecureStorage.changePin).toHaveBeenCalledWith(
+    CURRENT_PIN,
+    NEW_PIN,
+    'pin'
+  );
+  expect(mockLock).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith(
+    "Couldn't confirm the change",
+    "We couldn't confirm whether your new PIN was saved, so the wallet is now locked. Unlock with your new PIN first. If it isn't accepted, use your old PIN. If you use biometric unlock, turn it back on in Settings after unlocking."
+  );
+  // The wallet is locked before the alert is shown, so dismissing it cannot
+  // leave the session open.
+  expect(mockLock.mock.invocationCallOrder[0]).toBeLessThan(
+    jest.mocked(Alert.alert).mock.invocationCallOrder[0]
+  );
+  expect(mockRecheckAuthState).not.toHaveBeenCalled();
+  expect(mockGoBack).not.toHaveBeenCalled();
+});
+
+it('an unknown outcome names each kind: a PIN to passphrase change', async () => {
+  jest
+    .mocked(AccountSecureStorage.changePin)
+    .mockRejectedValueOnce(new PinChangeOutcomeUnknownError(new Error('x')));
+
+  await changeCredential(true);
+
+  expect(AccountSecureStorage.changePin).toHaveBeenCalledWith(
+    CURRENT_PIN,
+    NEW_PASSPHRASE,
+    'passphrase'
+  );
+  expect(mockLock).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith(
+    "Couldn't confirm the change",
+    "We couldn't confirm whether your new passphrase was saved, so the wallet is now locked. Unlock with your new passphrase first. If it isn't accepted, use your old PIN. If you use biometric unlock, turn it back on in Settings after unlocking."
+  );
+  expect(mockLock.mock.invocationCallOrder[0]).toBeLessThan(
+    jest.mocked(Alert.alert).mock.invocationCallOrder[0]
+  );
+});
+
+it('any other failure keeps the plain alert and does not lock', async () => {
+  jest
+    .mocked(AccountSecureStorage.changePin)
+    .mockRejectedValueOnce(
+      new AccountStorageError('Failed to change PIN: credential write failed')
+    );
+
+  await changeCredential(false);
+
+  expect(mockLock).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Error',
+    'Failed to update: Failed to change PIN: credential write failed'
+  );
+});
+
+it('a successful change still rechecks auth and does not lock', async () => {
+  jest.mocked(AccountSecureStorage.changePin).mockResolvedValueOnce(undefined);
+
+  await changeCredential(false);
+
+  expect(mockRecheckAuthState).toHaveBeenCalledTimes(1);
+  expect(mockLock).not.toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Updated',
+    'Your wallet is now secured with a PIN.',
+    [expect.objectContaining({ text: 'OK' })]
+  );
 });

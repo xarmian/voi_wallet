@@ -33,6 +33,7 @@ import {
   RekeyedAccountMetadata,
   SecureAccountStorage,
   AccountStorageError,
+  PinChangeOutcomeUnknownError,
   WipeIncompleteError,
   AccountRetrievalError,
   AccountNotFoundError,
@@ -4911,8 +4912,13 @@ export class AccountSecureStorage {
       );
       this.legacyCheckRequired = false;
     } catch (error) {
+      // TASK-574: the shared commit reports a credential write whose outcome
+      // could not be read back as PinChangeOutcomeUnknownError. Only changePin
+      // acts on it; setupPin reports the write error it always reported.
+      const reason =
+        error instanceof PinChangeOutcomeUnknownError ? error.cause : error;
       throw new AccountStorageError(
-        `Failed to set up PIN: ${error instanceof Error ? error.message : 'Unknown error'}`
+        `Failed to set up PIN: ${reason instanceof Error ? reason.message : 'Unknown error'}`
       );
     }
   }
@@ -5361,14 +5367,33 @@ export class AccountSecureStorage {
         if (!isCurrentValid) {
           throw new Error('Current secret is incorrect');
         }
-        await this.rewrapAndCommitCredentialLocked({
-          currentSecret: currentPin,
-          newSecret: newPin,
-          newSource,
-        });
+        try {
+          await this.rewrapAndCommitCredentialLocked({
+            currentSecret: currentPin,
+            newSecret: newPin,
+            newSource,
+          });
+        } catch (error) {
+          // TASK-574: the credential write threw and its read-back could not
+          // say whether it landed, so the NEW secret may be the live one. The
+          // biometric-convenience item still holds the OLD secret; close the
+          // biometric read gate and clear the item (it never throws) so a
+          // biometric unlock cannot load a stale secret. The vault is NOT
+          // rotated and `legacyCheckRequired` is left alone: which secret is
+          // stored is not known here. The caller locks and tells the user.
+          if (error instanceof PinChangeOutcomeUnknownError) {
+            await this.failSafeDisableBiometrics();
+          }
+          throw error;
+        }
       });
       this.legacyCheckRequired = false;
     } catch (error) {
+      // TASK-574: an unknown outcome is not a plain failure; it passes through
+      // unwrapped so the caller can tell the two apart.
+      if (error instanceof PinChangeOutcomeUnknownError) {
+        throw error;
+      }
       throw new AccountStorageError(
         `Failed to change PIN: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
@@ -5418,9 +5443,10 @@ export class AccountSecureStorage {
    *   - the NEW credential is stored → treated as the commit: the skipped
    *     stale-copy cleanup runs, then step 5, and the call resolves;
    *   - no credential, or a different one → rollback as below, original error;
-   *   - the read throws or times out → original error, and NO blob is dropped,
-   *     so every account keeps its old copy and its new blob and decrypts
-   *     under whichever credential is actually stored.
+   *   - the read throws or times out → PinChangeOutcomeUnknownError (TASK-574;
+   *     the write error is its `cause`), and NO blob is dropped, so every
+   *     account keeps its old copy and its new blob and decrypts under
+   *     whichever credential is actually stored.
    *
    * ROLLBACK on a pre-commit error drops ONLY the specific unproven new blob
    * (by MAC), never a stale full-payload snapshot (P1-B); it is skipped only
@@ -5640,6 +5666,16 @@ export class AccountSecureStorage {
         // The read-back's getItem also self-heals a missing Android sentinel.
         const outcome = await this.readBackPinCredentialOutcome(credential);
         credentialWriteOutcome = outcome;
+        if (outcome === 'unknown') {
+          // TASK-574: the credential may be the new one or the old one; the
+          // user is told so rather than given a definite failure. The write
+          // error is kept only as a redacted warning and as the error's cause.
+          console.warn(
+            'PIN credential write threw and a read-back could not tell whether it landed; the outcome is unknown',
+            redactError(writeError)
+          );
+          throw new PinChangeOutcomeUnknownError(writeError);
+        }
         if (outcome !== 'landed') {
           throw writeError;
         }

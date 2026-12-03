@@ -521,6 +521,21 @@ export class AccountStorageError extends AccountError {
 }
 
 /**
+ * TASK-574: a PIN change whose credential write threw and whose read-back
+ * could not say whether it landed (the read threw or timed out). The new secret
+ * may be the live one. Distinct from a plain AccountStorageError so the caller
+ * can lock the wallet and say so, rather than report a definite failure.
+ * `cause` is the write error, kept for the caller only; the message carries no
+ * secret material.
+ */
+export class PinChangeOutcomeUnknownError extends AccountStorageError {
+  constructor(readonly cause: unknown) {
+    super('PIN change outcome unknown');
+    this.name = 'PinChangeOutcomeUnknownError';
+  }
+}
+
+/**
  * TASK-478: a found-key restore whose wallet write committed, after which a
  * later step failed. The account is in the wallet; whether the found copy was
  * removed is not known. `cause` is the failure, kept for the caller only.
