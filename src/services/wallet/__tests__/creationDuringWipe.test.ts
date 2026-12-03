@@ -7,6 +7,10 @@
 
 const mockSecure = new Map<string, string>();
 const mockKv = new Map<string, string>();
+// When set, the next AsyncStorage read reports it started, then waits for
+// the release before it reads.
+let mockHoldNextRead: { entered: () => void; release: Promise<void> } | null =
+  null;
 
 jest.mock('@/platform', () => {
   const nodeCrypto = require('crypto');
@@ -36,9 +40,15 @@ jest.mock('@/platform', () => {
       }),
     },
     storage: {
-      getItem: jest.fn(async (k: string) =>
-        mockKv.has(k) ? mockKv.get(k)! : null
-      ),
+      getItem: jest.fn(async (k: string) => {
+        const hold = mockHoldNextRead;
+        if (hold) {
+          mockHoldNextRead = null;
+          hold.entered();
+          await hold.release;
+        }
+        return mockKv.has(k) ? mockKv.get(k)! : null;
+      }),
       setItem: jest.fn(async (k: string, v: string) => {
         mockKv.set(k, v);
       }),
@@ -103,7 +113,27 @@ async function clearStores() {
   await Service.clearAllWallets();
 }
 
+/**
+ * Hold the next AsyncStorage read. `entered` resolves once that read has
+ * started; the read finishes after `release()`.
+ */
+function holdNextRead() {
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  mockHoldNextRead = {
+    entered,
+    release: new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  };
+  return { entered: started, release };
+}
+
 beforeEach(() => {
+  mockHoldNextRead = null;
   mockSecure.clear();
   mockKv.clear();
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -136,6 +166,48 @@ describe('a creation that starts inside the wipe window', () => {
       })
     ).rejects.toBeInstanceOf(ResetRacedError);
     expect(mockKv.has(WALLET_KEY)).toBe(false);
+    expect(mockKv.get(WALLET_TOMBSTONE_KEY)).toBe('1');
+  });
+});
+
+describe('a creation that starts inside the wipe window and outlasts it', () => {
+  // The window closes while the creation's first read is pending, so every
+  // capture taken after that read would be an ordinary post-wipe value.
+  async function startThenCloseWindow<T>(create: () => Promise<T>) {
+    startWipe();
+    await clearStores();
+    const hold = holdNextRead();
+    const created = create();
+    await hold.entered;
+    closeWipeWindow();
+    hold.release();
+    return created;
+  }
+
+  it('createStandardAccount is refused and writes nothing', async () => {
+    await expect(
+      startThenCloseWindow(() =>
+        Service.createStandardAccount({ type: AccountType.STANDARD })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(mockKv.has(WALLET_KEY)).toBe(false);
+    expect(secretKeys()).toEqual([]);
+    expect(journal()).toEqual({});
+    expect(mockKv.get(WALLET_TOMBSTONE_KEY)).toBe('1');
+  });
+
+  it('addWatchAccount is refused and writes nothing', async () => {
+    await expect(
+      startThenCloseWindow(() =>
+        Service.addWatchAccount({
+          type: AccountType.WATCH,
+          address: algosdk.generateAccount().addr.toString(),
+        })
+      )
+    ).rejects.toBeInstanceOf(ResetRacedError);
+    expect(mockKv.has(WALLET_KEY)).toBe(false);
+    expect(secretKeys()).toEqual([]);
+    expect(journal()).toEqual({});
     expect(mockKv.get(WALLET_TOMBSTONE_KEY)).toBe('1');
   });
 });

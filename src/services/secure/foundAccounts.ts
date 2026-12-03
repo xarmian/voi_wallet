@@ -177,14 +177,16 @@ export async function restoreFoundAccount(
   cap: FreshAuthCapability
 ): Promise<{ kind: FoundRestoreOutcome; address: string }> {
   consumeFreshAuth(cap, 'restore_found_account');
+  // Captured before the first await, so a reset during the restore wins and a
+  // restore that starts while a wipe is running is refused even if the wipe
+  // ends before it writes.
+  const creationGen = AccountSecureStorage.getResetGeneration();
   // A key-bearing account on a device with no PIN boots to recovery.
   if (!(await AccountSecureStorage.hasPinStrict())) {
     throw new AccountStorageError('A PIN is required to restore this account');
   }
   // A wallet account's id is never treated as found.
   if (await walletOwns(id)) throw new FoundAccountNotQuarantinedError();
-  // Taken before the key is read, so a reset during the restore wins.
-  const creationGen = AccountSecureStorage.getResetGeneration();
   const hint = await AccountSecureStorage.readQuarantineHint(id);
   const hintLabel = hint?.address === listedAddress ? hint.label : undefined;
   const key = await AccountSecureStorage.readQuarantinedKeyForRestore(
