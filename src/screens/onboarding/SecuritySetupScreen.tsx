@@ -136,7 +136,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // Set once authSetupPin has committed in THIS screen session, so a retry after
   // an import failure does not run first-secret setup a second time over the
   // credential it just created (see handleComplete). Holds the same PIN the
-  // `pin` state already holds; dropped on success and on unmount.
+  // `pin` state already holds; dropped on success, on unmount and once a
+  // removal of the existing secret was attempted.
   const committedSecretRef = useRef<{
     secret: string;
     mode: SecretSource;
@@ -235,6 +236,14 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           () => false
         );
       }
+      // A secret verified earlier in this session may be gone with the
+      // credential, even when the outcome is unknown: drop it, so the next
+      // Continue checks the secret again, which fails closed without one.
+      committedSecretRef.current = null;
+      if (mountedRef.current) {
+        setPin('');
+        setConfirmPin('');
+      }
       if (!removed) {
         Alert.alert(
           'Error',
@@ -242,14 +251,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         );
         return;
       }
-      // A secret verified earlier in this session is gone with the credential.
-      committedSecretRef.current = null;
       secretRemovedRef.current = true;
-      if (mountedRef.current) {
-        setExistingSecretSource(null);
-        setPin('');
-        setConfirmPin('');
-      }
+      if (mountedRef.current) setExistingSecretSource(null);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);

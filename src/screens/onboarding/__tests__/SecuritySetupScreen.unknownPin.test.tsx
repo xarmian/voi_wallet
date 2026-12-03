@@ -335,6 +335,69 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     await screen.unmount();
   });
 
+  it('a removal with an unknown outcome drops the verified PIN, so the next Continue verifies again', async () => {
+    await deviceWithFoundKey();
+    const { screen, navigation } = await renderAtStep({
+      mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+      source: 'create',
+    });
+    const importSpy = jest
+      .spyOn(MultiAccountWalletService, 'importStandardAccount')
+      .mockRejectedValueOnce(new Error('import failed'));
+    const verifySpy = jest.spyOn(AccountSecureStorage, 'verifyPin');
+
+    await fireEvent.changeText(screen.getByPlaceholderText('Enter PIN'), PIN);
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Error',
+        'Failed to setup wallet security: import failed'
+      )
+    );
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+
+    // The removal deletes the PIN, then fails, and the read-back that would
+    // show it is gone fails too: the outcome is unknown to the screen.
+    removeSpy.mockImplementationOnce(async () => {
+      // The once-implementation is spent, so this runs the real removal.
+      await AccountSecureStorage.removeCredentialForForgottenPin();
+      jest
+        .spyOn(AccountSecureStorage, 'hasPinStrict')
+        .mockRejectedValueOnce(new Error('keystore read timed out'));
+      throw new Error('keystore write outcome unknown');
+    });
+    alertSpy.mockClear();
+    const [, confirm] = await openExit(screen);
+    await act(async () => {
+      await confirm.onPress?.();
+    });
+    expect(alertSpy).toHaveBeenLastCalledWith(
+      'Error',
+      'The PIN was not removed. Try again.'
+    );
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    expect(screen.getByPlaceholderText('Enter PIN').props.value).toBe('');
+
+    // Retry with the old PIN: it is checked again and, with no credential
+    // left, refused. Nothing is imported.
+    alertSpy.mockClear();
+    await fireEvent.changeText(screen.getByPlaceholderText('Enter PIN'), PIN);
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Incorrect PIN',
+        "That isn't this device's PIN. Try again."
+      )
+    );
+    expect(verifySpy).toHaveBeenCalledTimes(2);
+    expect(importSpy).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    expect(wallet?.accounts ?? []).toEqual([]);
+    await screen.unmount();
+  });
+
   it('a mount check still in flight does not bring the step back after the exit', async () => {
     await deviceWithFoundKey();
     let resolveMountRead: (source: 'pin') => void = () => {};
