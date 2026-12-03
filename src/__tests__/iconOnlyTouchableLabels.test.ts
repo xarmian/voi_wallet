@@ -56,7 +56,9 @@
  * cannot be focused for editing on iOS, and no label on the outer helps, so
  * only accessible={false} on the outer passes. Only those exact tags are
  * matched: a wrapper component around a text field or toggle is not followed.
- * A subtree under an ancestor marked accessibilityElementsHidden is skipped.
+ * A subtree under an ancestor marked accessibilityElementsHidden is skipped,
+ * except that a Switch in it is still checked: that attribute does not hide
+ * it from TalkBack.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -112,12 +114,14 @@ function isLiteralFalse(attr: any): boolean {
 
 /**
  * Whether an accessibilityState attribute is written as an object literal with
- * a `checked` key, so a switch's value reaches screen readers. A spread or a
- * variable is not followed and does not count.
+ * a `checked` key, so a switch's value reaches screen readers. A variable is
+ * not followed and does not count, and neither does an object with a spread,
+ * which could override `checked`.
  */
 function carriesChecked(attr: any, sf: any): boolean {
   const e = attr?.initializer?.expression;
   if (!e || !ts.isObjectLiteralExpression(e)) return false;
+  if (e.properties.some((p: any) => ts.isSpreadAssignment(p))) return false;
   return e.properties.some(
     (p: any) =>
       (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) &&
@@ -126,13 +130,23 @@ function carriesChecked(attr: any, sf: any): boolean {
 }
 
 /**
- * Whether an element is hidden from VoiceOver (accessibilityElementsHidden,
- * not literally false) and from TalkBack (importantForAccessibility "no" or
- * "no-hide-descendants", as a string literal).
+ * Whether an element is always hidden from VoiceOver (accessibilityElementsHidden
+ * written bare or as {true}; a variable could render false) and from TalkBack
+ * (importantForAccessibility "no" or "no-hide-descendants", as a string
+ * literal).
  */
 function hiddenOnBothPlatforms(opening: any, sf: any): boolean {
   const ios = findAttr(opening, sf, 'accessibilityElementsHidden');
-  if (!ios || isLiteralFalse(ios)) return false;
+  if (!ios) return false;
+  if (
+    ios.initializer &&
+    !(
+      ts.isJsxExpression(ios.initializer) &&
+      ios.initializer.expression?.kind === ts.SyntaxKind.TrueKeyword
+    )
+  ) {
+    return false;
+  }
   let v = findAttr(opening, sf, 'importantForAccessibility')?.initializer;
   if (v && ts.isJsxExpression(v)) v = v.expression;
   return Boolean(
@@ -346,21 +360,26 @@ function scanSource(
           sf
         );
         let swallows = false;
-        const nested = (c: any): void => {
+        // `underHidden`: inside a subtree an ancestor hides with
+        // accessibilityElementsHidden. That adds nothing to the outer label,
+        // so nested touchables and text fields there are skipped, but it
+        // does not hide a Switch from TalkBack, so Switches are still checked.
+        const nested = (c: any, underHidden: boolean): void => {
           const o = openingOf(c);
+          let hiddenBelow = underHidden;
           if (o) {
             const tag = o.tagName.getText(sf);
-            // Checked before the hidden skip: hiding the Switch is part of
-            // its rule, not an exemption from it.
+            // Hiding the Switch is part of its rule, not an exemption from it.
             if (tag === 'Switch') {
               if (!outerLabel || !outerChecked || !hiddenOnBothPlatforms(o, sf))
                 swallows = true;
               return;
             }
             const hidden = findAttr(o, sf, 'accessibilityElementsHidden');
-            // A hidden subtree adds nothing to the outer element's label.
-            if (hidden && !isLiteralFalse(hidden)) return;
-            if (tag === 'TextInput') {
+            if (hidden && !isLiteralFalse(hidden)) hiddenBelow = true;
+            if (hiddenBelow) {
+              // Nothing else in a hidden subtree counts.
+            } else if (tag === 'TextInput') {
               swallows = true;
             } else if (
               TOUCH.test(tag) &&
@@ -370,9 +389,9 @@ function scanSource(
               swallows = true;
             }
           }
-          ts.forEachChild(c, nested);
+          ts.forEachChild(c, (child: any) => nested(child, hiddenBelow));
         };
-        n.children.forEach(nested);
+        n.children.forEach((child: any) => nested(child, false));
         if (swallows) result.nestedLabelSwallowed.push(where(n));
       }
     }
@@ -573,6 +592,21 @@ describe('nested control classifier', () => {
     expect(swallowed(row('{ disabled }', HIDDEN))).toEqual(['fixture.tsx:2']);
     expect(swallowed(row('state', HIDDEN))).toEqual(['fixture.tsx:2']);
     expect(swallowed(row('{ ...state }', HIDDEN))).toEqual(['fixture.tsx:2']);
+    // A trailing spread can override checked.
+    expect(swallowed(row('{ checked: on, ...rest }', HIDDEN))).toEqual([
+      'fixture.tsx:2',
+    ]);
+  });
+
+  it('flags a Switch whose accessibilityElementsHidden is a value that can be false', () => {
+    expect(
+      swallowed(
+        row(
+          '{ checked: on }',
+          'accessibilityElementsHidden={collapsed} importantForAccessibility="no-hide-descendants"'
+        )
+      )
+    ).toEqual(['fixture.tsx:2']);
   });
 
   it('flags a labelled touchable wrapping a TextInput', () => {
@@ -603,6 +637,38 @@ describe('nested control classifier', () => {
   <Switch value={on} onValueChange={toggle} ${HIDDEN} />
 </TouchableOpacity>`)
     ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags a checked row with a hidden Switch but no accessibilityLabel', () => {
+    // checked and hiding are satisfied, so only the label rule can flag it.
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle} accessibilityState={{ checked: on }}>
+  <Text>Share</Text>
+  <Switch value={on} onValueChange={toggle} ${HIDDEN} />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('still checks a Switch under an ancestor hidden only from VoiceOver', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle}>
+  <Text>Share</Text>
+  <View accessibilityElementsHidden>
+    <Switch value={on} onValueChange={toggle} />
+  </View>
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('still skips a labelled touchable under a hidden ancestor', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={open}>
+  <Text>Row</Text>
+  <View accessibilityElementsHidden>
+    <TouchableOpacity onPress={remove} accessibilityLabel="Remove" />
+  </View>
+</TouchableOpacity>`)
+    ).toEqual([]);
   });
 });
 
