@@ -56,6 +56,9 @@ jest.mock('@/services/secure', () => ({
     clearBiometricSecret: jest.fn(),
     setBiometricEnabled: jest.fn(async () => {}),
     setBiometricSecret: jest.fn(async () => {}),
+    verifyPin: jest.fn(),
+    getCredentialSource: jest.fn(),
+    getPinThrottleState: jest.fn(),
   },
 }));
 
@@ -305,6 +308,13 @@ beforeEach(() => {
     address: 'FAKEADDRESS',
   });
   mockSetActiveAccount.mockResolvedValue(undefined);
+  jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(false);
+  jest
+    .mocked(AccountSecureStorage.getCredentialSource)
+    .mockResolvedValue('pin');
+  jest
+    .mocked(AccountSecureStorage.getPinThrottleState)
+    .mockResolvedValue({ lockedUntil: null, attemptsRemaining: 4 });
 });
 
 afterEach(() => {
@@ -348,6 +358,8 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
       mnemonicSecretId: id,
       source: 'mnemonic',
     });
+    // The mount check read it once; count the submits' reads only.
+    jest.mocked(AccountSecureStorage.hasPinStrict).mockClear();
 
     await submitPin(screen);
 
@@ -639,6 +651,8 @@ describe('SecuritySetupScreen — QR secret ownership (TASK-422)', () => {
           },
         ],
       });
+      // The mount check read it once; count the submit's reads only.
+      jest.mocked(AccountSecureStorage.hasPinStrict).mockClear();
       await submitPin(screen);
       expect(Alert.alert).toHaveBeenCalledWith(
         'Error',
@@ -1410,6 +1424,239 @@ describe('TASK-522: a QR watch-to-full upgrade through PIN setup', () => {
 
     expect(mockDeleteAccount).not.toHaveBeenCalled();
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+  });
+});
+
+describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
+  const STEP_COPY =
+    /already has a PIN, and accounts found on this device can only be opened with it/;
+
+  function foundKeyNeedsPin() {
+    jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+    jest
+      .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+      .mockResolvedValue(true);
+  }
+
+  function expectNothingStored() {
+    expect(mockAuthSetupPin).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.clearBiometricSecret).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.setBiometricEnabled).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.setBiometricSecret).not.toHaveBeenCalled();
+  }
+
+  async function submitExisting(
+    screen: Awaited<ReturnType<typeof render>>,
+    value: string,
+    placeholder = 'Enter PIN'
+  ) {
+    await fireEvent.changeText(screen.getByPlaceholderText(placeholder), value);
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+  }
+
+  it('asks for the existing PIN, verifies it and imports without setting a new one', async () => {
+    foundKeyNeedsPin();
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'create',
+      backupVerified: true,
+    });
+
+    expect(await screen.findByText(STEP_COPY)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
+
+    await submitExisting(screen, '246810');
+
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledTimes(1);
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith('246810');
+    expectNothingStored();
+    expect(reconcileCrossStoreHalfState).not.toHaveBeenCalled();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(mockImportStandardAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ mnemonic: FAKE_MNEMONIC })
+    );
+    expect(getAccountSecret(id)).toBeUndefined();
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a wrong existing PIN stores nothing, and the right one then imports', async () => {
+    foundKeyNeedsPin();
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+    });
+    await screen.findByText(STEP_COPY);
+
+    await submitExisting(screen, '111111');
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Incorrect PIN',
+      "That isn't this device's PIN. Try again."
+    );
+    expectNothingStored();
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(getAccountSecret(id)?.mnemonic).toBe(FAKE_MNEMONIC);
+
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+    await submitExisting(screen, '246810');
+
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledTimes(2);
+    expect(AccountSecureStorage.verifyPin).toHaveBeenLastCalledWith('246810');
+    expectNothingStored();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a locked-out PIN says so and stores nothing', async () => {
+    foundKeyNeedsPin();
+    jest.mocked(AccountSecureStorage.getPinThrottleState).mockResolvedValue({
+      lockedUntil: Date.now() + 60_000,
+      attemptsRemaining: 0,
+    });
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+    await screen.findByText(STEP_COPY);
+
+    await submitExisting(screen, '246810');
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Too Many Attempts',
+      'Too many failed attempts. Please try again later.'
+    );
+    expectNothingStored();
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    await screen.unmount();
+  });
+
+  it('asks for the existing passphrase when the credential is a passphrase', async () => {
+    foundKeyNeedsPin();
+    jest
+      .mocked(AccountSecureStorage.getCredentialSource)
+      .mockResolvedValue('passphrase');
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+
+    expect(
+      await screen.findByText(
+        /already has a passphrase, and accounts found on this device/
+      )
+    ).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Confirm passphrase')).toBeNull();
+
+    await submitExisting(
+      screen,
+      'fake passphrase not real',
+      'Enter passphrase'
+    );
+
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith(
+      'fake passphrase not real'
+    );
+    expectNothingStored();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a found key met at a new-PIN submit switches to the existing-PIN step', async () => {
+    jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+    // Not found at mount; found by the orphan check at submit.
+    jest
+      .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'create',
+    });
+
+    await submitPin(screen, '654321');
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Existing PIN needed',
+      expect.stringMatching(STEP_COPY)
+    );
+    expectNothingStored();
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
+
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValue(true);
+    await submitExisting(screen, '246810');
+
+    expect(AccountSecureStorage.verifyPin).toHaveBeenCalledWith('246810');
+    expectNothingStored();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
+    expect(getAccountSecret(id)).toBeUndefined();
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('offers restore from a backup file for a forgotten PIN', async () => {
+    foundKeyNeedsPin();
+    const { screen, navigation } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+    await screen.findByText(STEP_COPY);
+
+    await fireEvent.press(screen.getByText(/restore from a backup file/));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallet', {
+      isOnboarding: true,
+    });
+    expectNothingStored();
+    await screen.unmount();
+  });
+
+  it('keeps new-PIN setup when the found-key check fails', async () => {
+    jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+    jest
+      .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+      .mockRejectedValue(new Error('private details'));
+    const { screen } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+    });
+    await waitFor(() =>
+      expect(
+        AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict
+      ).toHaveBeenCalled()
+    );
+    expect(screen.getByPlaceholderText('Confirm PIN')).toBeTruthy();
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+    await screen.unmount();
+  });
+
+  it('never asks for an existing PIN while adding an account', async () => {
+    foundKeyNeedsPin();
+    const { screen } = await renderScreen({
+      mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      source: 'create',
+      addingAccount: true,
+    });
+    await act(async () => {});
+    expect(
+      AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict
+    ).not.toHaveBeenCalled();
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+    expect(screen.getByPlaceholderText('Confirm PIN')).toBeTruthy();
     await screen.unmount();
   });
 });
