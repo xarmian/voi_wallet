@@ -17,8 +17,14 @@
  * It checks each possible render separately, not the union of every branch:
  * a button rendering `{busy ? <ActivityIndicator /> : <Text>Save</Text>}` is
  * icon-only while busy, so a screen reader announces a nameless button then.
- * Give such a button the idle text as its accessibilityLabel, so its name stays
- * stable, and accessibilityState={{ busy }}.
+ * Give such a button an accessibilityLabel built from the same expression as
+ * its visible text (usually its idle text; where the component already words
+ * the busy state, as with "Connecting...", that wording is kept) and
+ * accessibilityState={{ busy }}.
+ *
+ * It reads JSX only as written inside the touchable: content held in a
+ * variable or returned by a helper call is not followed, and wrappers other
+ * than View / Animated.View count as other content.
  *
  * To fix a failure, add to the listed touchable's opening tag an
  * accessibilityLabel naming the action its onPress performs (an expression when
@@ -99,27 +105,39 @@ interface Counts {
   other: number;
 }
 
-/**
- * Most distinct render variants evaluated per touchable. Above it the
- * touchable falls back to the union count (every branch of every conditional
- * at once), which is what this guard did before it learned about variants; it
- * is never skipped.
- */
-const VARIANT_CAP = 64;
-
-class TooManyVariants extends Error {}
-
 const ZERO: Counts = { icons: 0, texts: 0, other: 0 };
 
-function isTextLiteral(e: any): boolean {
-  return Boolean(e && (ts.isStringLiteral(e) || ts.isTemplateExpression(e)));
+/**
+ * Counts are clamped to the precision the icon-only test needs (icons > 0,
+ * texts === 0, other <= 1), so a touchable has at most 2 x 2 x 3 distinct
+ * variants however many conditional children it has, and every render is
+ * evaluated exactly.
+ */
+function clamp(c: Counts): Counts {
+  return {
+    icons: Math.min(c.icons, 1),
+    texts: Math.min(c.texts, 1),
+    other: Math.min(c.other, 2),
+  };
 }
 
-/** What node `c` itself contributes, not counting its descendants. */
+function isTextLiteral(e: any): boolean {
+  return Boolean(
+    e &&
+    (ts.isStringLiteral(e) ||
+      ts.isNoSubstitutionTemplateLiteral(e) ||
+      ts.isTemplateExpression(e))
+  );
+}
+
+/**
+ * What node `c` itself contributes, not counting its descendants. A string in
+ * a JSX expression counts as text only in child position (see variantsOf), so
+ * a string attribute such as testID={`row-${id}`} names nothing.
+ */
 function ownCounts(c: any, sf: any): Counts {
   const counts = { ...ZERO };
   if (ts.isJsxText(c) && c.getText(sf).trim()) counts.texts++;
-  if (ts.isJsxExpression(c) && isTextLiteral(c.expression)) counts.texts++;
   if (ts.isJsxSelfClosingElement(c) || ts.isJsxOpeningElement(c)) {
     const t = c.tagName.getText(sf);
     if (ICON.test(t)) counts.icons++;
@@ -131,10 +149,11 @@ function ownCounts(c: any, sf: any): Counts {
 
 function dedupe(list: Counts[]): Counts[] {
   const seen = new Map<string, Counts>();
-  for (const v of list) seen.set(`${v.icons},${v.texts},${v.other}`, v);
-  const out = [...seen.values()];
-  if (out.length > VARIANT_CAP) throw new TooManyVariants();
-  return out;
+  for (const v of list) {
+    const c = clamp(v);
+    seen.set(`${c.icons},${c.texts},${c.other}`, c);
+  }
+  return [...seen.values()];
 }
 
 function product(a: Counts[], b: Counts[]): Counts[] {
@@ -154,30 +173,29 @@ function product(a: Counts[], b: Counts[]): Counts[] {
 /**
  * The counts of each possible render of `n`'s subtree. A JSX expression child
  * `{cond ? A : B}` renders A in one variant and B in another, `{cond && A}`
- * renders A or nothing (recursively, so nested conditionals branch too);
- * `||` and `??` are treated as always rendering both sides. Sibling children
- * combine as a cartesian product. With `union` set, conditionals do not
- * branch: every branch counts at once, giving a single variant.
+ * renders A or nothing (recursively, so nested conditionals branch too), and
+ * a string or template literal there is text; `||` and `??` are treated as
+ * always rendering both sides. Sibling children combine as a cartesian
+ * product, independently: `{busy && <ActivityIndicator />}{busy && <Text />}`
+ * is flagged although its spinner-only render cannot happen, so give such a
+ * touchable a label rather than reading the failure as a classifier bug.
  */
-function variantsOf(n: any, sf: any, union: boolean): Counts[] {
+function variantsOf(n: any, sf: any): Counts[] {
   const exprVariants = (e: any): Counts[] => {
-    if (!union) {
-      if (ts.isParenthesizedExpression(e)) return exprVariants(e.expression);
-      if (ts.isConditionalExpression(e)) {
-        return product(
-          walk(e.condition),
-          dedupe([...exprVariants(e.whenTrue), ...exprVariants(e.whenFalse)])
-        );
-      }
-      if (
-        ts.isBinaryExpression(e) &&
-        e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
-      ) {
-        return product(walk(e.left), dedupe([...exprVariants(e.right), ZERO]));
-      }
-      // A string branch of a conditional is text, like a string child.
-      if (isTextLiteral(e)) return product(walk(e), [{ ...ZERO, texts: 1 }]);
+    if (ts.isParenthesizedExpression(e)) return exprVariants(e.expression);
+    if (ts.isConditionalExpression(e)) {
+      return product(
+        walk(e.condition),
+        dedupe([...exprVariants(e.whenTrue), ...exprVariants(e.whenFalse)])
+      );
     }
+    if (
+      ts.isBinaryExpression(e) &&
+      e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ) {
+      return product(walk(e.left), dedupe([...exprVariants(e.right), ZERO]));
+    }
+    if (isTextLiteral(e)) return product(walk(e), [{ ...ZERO, texts: 1 }]);
     return walk(e);
   };
   const walk = (c: any): Counts[] => {
@@ -189,9 +207,7 @@ function variantsOf(n: any, sf: any, union: boolean): Counts[] {
         (ts.isJsxElement(c) || ts.isJsxFragment(c));
       acc = product(
         acc,
-        isJsxChild
-          ? product([ownCounts(child, sf)], exprVariants(child.expression))
-          : walk(child)
+        isJsxChild ? exprVariants(child.expression) : walk(child)
       );
     });
     return acc;
@@ -205,15 +221,10 @@ function variantsOf(n: any, sf: any, union: boolean): Counts[] {
  * no string child and no other element, in any variant.
  */
 function canRenderIconOnly(n: any, sf: any): boolean {
-  let variants: Counts[];
-  try {
-    variants = variantsOf(n, sf, false);
-  } catch (e) {
-    if (!(e instanceof TooManyVariants)) throw e;
-    variants = variantsOf(n, sf, true);
-  }
   // `other` counts the touchable's own opening element, hence <= 1.
-  return variants.some((v) => v.icons > 0 && v.texts === 0 && v.other <= 1);
+  return variantsOf(n, sf).some(
+    (v) => v.icons > 0 && v.texts === 0 && v.other <= 1
+  );
 }
 
 interface Scan {
@@ -380,17 +391,45 @@ describe('icon-only touchable classifier', () => {
     ).toEqual([]);
   });
 
-  it('falls back to the union count above the variant cap, not skipping', () => {
+  it('still finds the spinner-only render among many optional children', () => {
     const icons = Array.from(
       { length: 70 },
       (_, i) => `  {a${i} && <Ionicons name="i${i}" />}`
     ).join('\n');
-    // 71 distinct icon counts exceed the cap; the union still has icons only.
+    // Counting every branch at once would see the Text and pass this.
     expect(
-      flagged(
-        `<TouchableOpacity onPress={save}>\n${icons}\n</TouchableOpacity>`
-      )
+      flagged(`<TouchableOpacity onPress={save}>
+  {busy ? <ActivityIndicator /> : <Text>Save</Text>}
+${icons}
+</TouchableOpacity>`)
     ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('counts a string branch as text', () => {
+    expect(
+      flagged(`<TouchableOpacity onPress={save}>
+  <Text>{busy ? 'Saving' : \`Save\`}</Text>
+  {busy && <ActivityIndicator />}
+</TouchableOpacity>`)
+    ).toEqual([]);
+  });
+
+  it('does not count a string attribute as a name', () => {
+    expect(
+      flagged(`<TouchableOpacity testID={\`row-\${id}\`} onPress={open}>
+  <Ionicons name="open" />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('exempts a handler-less spinner touchable only with accessible={false}', () => {
+    const body = `{busy ? <ActivityIndicator /> : <Text>Idle</Text>}`;
+    expect(
+      flagged(`<TouchableOpacity accessible={false}>${body}</TouchableOpacity>`)
+    ).toEqual([]);
+    expect(flagged(`<TouchableOpacity>${body}</TouchableOpacity>`)).toEqual([
+      'fixture.tsx:2',
+    ]);
   });
 });
 
