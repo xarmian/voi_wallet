@@ -66,7 +66,6 @@ import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { reconcileCrossStoreHalfState } from '../crossStoreReconcile';
 
-const JOURNAL_KEY = 'voi_pending_account_creates';
 const MARKER_KEY = 'voi_reconcile_recovery_required';
 const SECRET = (id: string) => `voi_account_secret_${id}`;
 
