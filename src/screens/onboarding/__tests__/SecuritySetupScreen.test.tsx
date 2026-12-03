@@ -188,7 +188,8 @@ jest.mock('@/components/common/GlassButton', () => {
 });
 
 import { Alert } from 'react-native';
-import { AccountSecureStorage, FoundKeyNeedsPinError } from '@/services/secure';
+import { AccountSecureStorage } from '@/services/secure';
+import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { ORPHAN_PIN_UNVERIFIABLE_MESSAGE } from '@/services/secure/orphanPin';
