@@ -733,7 +733,7 @@ describe('deletePin policy (§5.5)', () => {
     expect(await AccountSecureStorage.hasPin()).toBe(true);
   });
 
-  it('THROWS when secure-store SALT deletion is refused on a watch-only wallet', async () => {
+  it('still removes the PIN when only the secure-store SALT deletion is refused', async () => {
     addToList('acct-watch');
     await asPriv.persistPinCredential({
       hash: await asPriv.hashPin('111111', 'a'.repeat(64), PIN_ITERATIONS),
@@ -748,9 +748,47 @@ describe('deletePin policy (§5.5)', () => {
       }
     );
 
-    await expect(AccountSecureStorage.deletePin()).rejects.toThrow(
-      AccountStorageError
+    await expect(AccountSecureStorage.deletePin()).resolves.toBeUndefined();
+    expect(await AccountSecureStorage.hasPin()).toBe(false);
+  });
+
+  it('does not settle while the secure-store PIN delete is still running, even past the write timeout', async () => {
+    addToList('acct-watch');
+    await asPriv.persistPinCredential({
+      hash: await asPriv.hashPin('111111', 'a'.repeat(64), PIN_ITERATIONS),
+      iterations: PIN_ITERATIONS,
+      salt: 'a'.repeat(64),
+      secretSource: 'pin',
+    });
+    let landPinDelete: () => void = () => {};
+    mockPlatform.secureStorage.deleteItem.mockImplementation(
+      async (k: string) => {
+        if (k === 'voi_wallet_pin') {
+          await new Promise<void>((resolve) => {
+            landPinDelete = resolve;
+          });
+        }
+        mockPlatform.__secure.delete(k);
+      }
     );
+
+    jest.useFakeTimers();
+    try {
+      let settled = false;
+      const pending = AccountSecureStorage.deletePin().finally(() => {
+        settled = true;
+      });
+      // Past the bounded-write timeout: an abandoned delete would let
+      // deletePin settle (and release the key mutex) here.
+      await jest.advanceTimersByTimeAsync(6000);
+      expect(settled).toBe(false);
+
+      landPinDelete();
+      await expect(pending).resolves.toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(await AccountSecureStorage.hasPin()).toBe(false);
   });
 });
 
