@@ -5,7 +5,7 @@
  * All features default to OFF and persist across app restarts.
  */
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -17,6 +17,10 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import {
+  runFalconSelfTest,
+  type FalconSelfTestResult,
+} from '@/services/secure/falcon/selfTest';
 
 interface SettingToggleProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -96,6 +100,68 @@ function SettingToggle({
   );
 }
 
+function falconSelfTestText(result: FalconSelfTestResult | null): string {
+  if (!result) return 'Falcon self-test: running…';
+  if (!result.ok) return 'Falcon self-test: unavailable on this device';
+  const keygen = Math.round(result.keygenMs ?? 0);
+  const sign = Math.round(result.signMs ?? 0);
+  return `Falcon self-test: passed, keygen ${keygen} ms, sign ${sign} ms`;
+}
+
+/** Read-only status row; mounted only while the post-quantum toggle is on. */
+function FalconSelfTestRow() {
+  const { theme } = useTheme();
+  const themeColors = useThemeColors();
+  const [result, setResult] = useState<FalconSelfTestResult | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    runFalconSelfTest().then((r) => {
+      if (live) setResult(r);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingVertical: theme.spacing.md,
+        paddingHorizontal: theme.spacing.md,
+        borderBottomWidth: 1,
+        borderBottomColor: theme.colors.glassBorder,
+      }}
+    >
+      <View
+        style={{
+          width: 32,
+          height: 32,
+          borderRadius: theme.borderRadius.sm,
+          backgroundColor: `${theme.colors.primary}15`,
+          alignItems: 'center',
+          justifyContent: 'center',
+          marginRight: theme.spacing.md,
+        }}
+      >
+        <Ionicons name="pulse-outline" size={18} color={theme.colors.primary} />
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text
+          style={{
+            fontSize: theme.typography.caption.fontSize,
+            color: themeColors.textMuted,
+          }}
+        >
+          {falconSelfTestText(result)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 function SectionHeader({
   title,
   icon,
@@ -159,6 +225,12 @@ export default function ExperimentalFeaturesScreen() {
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
+  const postQuantumEnabled = useExperimentalStore(
+    (state) => state.postQuantumEnabled
+  );
+  const setPostQuantumEnabled = useExperimentalStore(
+    (state) => state.setPostQuantumEnabled
+  );
 
   return (
     <NFTBackground>
@@ -212,6 +284,14 @@ export default function ExperimentalFeaturesScreen() {
               value={allowUnsupportedNetworks}
               onValueChange={setAllowUnsupportedNetworks}
             />
+            <SettingToggle
+              icon="shield-checkmark-outline"
+              label="Post-quantum accounts"
+              description="Preview of post-quantum (Falcon) accounts. Shows whether this device can run them."
+              value={postQuantumEnabled}
+              onValueChange={setPostQuantumEnabled}
+            />
+            {postQuantumEnabled && <FalconSelfTestRow />}
           </GlassCard>
 
           {/* Info Card */}
