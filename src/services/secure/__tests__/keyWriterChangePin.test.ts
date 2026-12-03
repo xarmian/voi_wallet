@@ -731,6 +731,7 @@ describe('deletePin policy (§5.5)', () => {
       AccountStorageError
     );
     expect(await AccountSecureStorage.hasPin()).toBe(true);
+    expect(await AccountSecureStorage.verifyPin('111111')).toBe(true);
   });
 
   it('still removes the PIN when only the secure-store SALT deletion is refused', async () => {
@@ -781,6 +782,9 @@ describe('deletePin policy (§5.5)', () => {
       // Past the bounded-write timeout: an abandoned delete would let
       // deletePin settle (and release the key mutex) here.
       await jest.advanceTimersByTimeAsync(6000);
+      expect(mockPlatform.secureStorage.deleteItem).toHaveBeenCalledWith(
+        'voi_wallet_pin'
+      );
       expect(settled).toBe(false);
 
       landPinDelete();
