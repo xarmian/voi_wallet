@@ -90,8 +90,9 @@ test('a refused unlock (wipe pending) shows no "Incorrect PIN" and does not touc
   await enterPin();
   expect(mockUnlock).toHaveBeenCalledTimes(1);
   expect(alert).not.toHaveBeenCalled();
-  // The attempt counter is read only once, at mount: never re-read after the refusal.
-  expect(mockGetThrottle).toHaveBeenCalledTimes(1);
+  // The attempt counter is read at mount and once more as the baseline taken
+  // before the entry is submitted: never re-read after the refusal.
+  expect(mockGetThrottle).toHaveBeenCalledTimes(2);
   expect(mockHaptic).not.toHaveBeenCalledWith('error');
 });
 
@@ -99,13 +100,18 @@ test('a genuinely wrong PIN still shows "Incorrect PIN" with the attempts remain
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockUnlock.mockResolvedValue(false);
   mockConsumeRefusal.mockReturnValue(null);
+  // A wrong PIN is counted: 5 attempts remain at mount and before the entry,
+  // 4 after it.
+  mockGetThrottle
+    .mockResolvedValueOnce({ lockedUntil: null, attemptsRemaining: 5 })
+    .mockResolvedValueOnce({ lockedUntil: null, attemptsRemaining: 5 });
   await enterPin();
   expect(alert).toHaveBeenCalledWith(
     'Incorrect PIN',
     '4 attempts remaining',
     undefined
   );
-  expect(mockGetThrottle).toHaveBeenCalledTimes(2);
+  expect(mockGetThrottle).toHaveBeenCalledTimes(3);
   expect(mockHaptic).toHaveBeenCalledWith('error');
 });
 

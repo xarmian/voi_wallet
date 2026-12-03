@@ -106,9 +106,10 @@ type CredentialKindRead = SecretSource | null | 'unreadable' | 'unmounted';
 // on AppState 'active' while the kind is unknown (so one failed read cannot
 // leave the wrong input up until the app is relaunched), and on demand through
 // the returned readCredentialKind (a refused entry re-reads it). A read already
-// in flight is shared, and nothing is applied once the screen is gone. Kept
-// behind a hook, like useAuthenticationGuard, so its refs are only read from
-// event handlers and effects, never during render.
+// in flight is shared, and nothing is applied once the screen is gone: a read
+// that resolves or fails after unmount reports 'unmounted'. Kept behind a hook,
+// like useAuthenticationGuard, so its refs are only read from event handlers and
+// effects, never during render.
 function useCredentialKind(focus: LockFocusSource, clearEntry: () => void) {
   const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
   const [known, setKnown] = useState(false);
@@ -137,7 +138,9 @@ function useCredentialKind(focus: LockFocusSource, clearEntry: () => void) {
         }
         return source;
       } catch {
-        return 'unreadable';
+        // A failed read that settles after the screen is gone must not be
+        // reported as a read at all: the caller would go on to alert.
+        return mounted.current ? 'unreadable' : 'unmounted';
       }
     })();
     inFlight.current = read;
@@ -434,6 +437,15 @@ export default function LockScreen({
     // The kind on display when this entry was submitted.
     const submittedKind = credentialSource;
     try {
+      // The throttle as it stood before this entry. Comparing it with the
+      // throttle after the refusal says whether the entry was counted. A failed
+      // read leaves the baseline unknown (null); it never stops the unlock.
+      let baseline: PinThrottleState | null = null;
+      try {
+        baseline = await AccountSecureStorage.getPinThrottleState();
+      } catch {
+        baseline = null;
+      }
       // unlock() -> AccountSecureStorage.verifyPin() applies the persistent
       // throttle internally (and returns a plain boolean). We read the resulting
       // lockout/remaining-attempts back via the separate throttle-state query.
@@ -459,25 +471,58 @@ export default function LockScreen({
       hapticNotify('error');
       // TASK-629: a refusal that never reached the attempt counter (no credential
       // read, or an entry in the wrong format for the stored kind) looks the same
-      // as a wrong entry here, so read the kind again before saying "incorrect".
-      // A kind that differs from the one on display switches the input (the read
-      // does it and clears the entry); one that cannot be read says so.
+      // as a wrong entry here, so say which it was. The kind is read again: one
+      // that differs from the one on display switches the input (the read does
+      // it and clears the entry). Whether the entry was counted comes from the
+      // throttle: it is counted when a lockout began or the attempts remaining
+      // fell below the baseline.
       const storedKind = await readCredentialKind();
       if (storedKind === 'unmounted') return;
       // getPinThrottleState() returns lockedUntil=null once a lockout has
       // elapsed, so a non-null value here means "currently locked".
       const state = await AccountSecureStorage.getPinThrottleState();
       setThrottle(state);
+      // The reads above can take a while; the screen may have lost focus.
+      if (!focus.isFocused()) return;
 
-      if (state.lockedUntil !== null) {
-        showAlert('Too Many Attempts', SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED);
-      } else if (storedKind === 'unreadable') {
+      const counted =
+        baseline !== null &&
+        (state.lockedUntil !== null ||
+          state.attemptsRemaining < baseline.attemptsRemaining);
+      const uncounted = baseline !== null && !counted;
+      const readKind =
+        storedKind === 'pin' || storedKind === 'passphrase' ? storedKind : null;
+      // A counted entry was checked against the stored kind, so name that one
+      // when the read switched the input; otherwise the kind it was entered as.
+      const incorrectNoun =
+        (readKind ?? submittedKind) === 'passphrase' ? 'passphrase' : 'PIN';
+      const showIncorrect = () => {
+        if (state.attemptsRemaining > 0) {
+          showAlert(
+            `Incorrect ${incorrectNoun}`,
+            `${state.attemptsRemaining} attempt${
+              state.attemptsRemaining === 1 ? '' : 's'
+            } remaining`
+          );
+        } else {
+          showAlert(
+            `Incorrect ${incorrectNoun}`,
+            SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED
+          );
+        }
+      };
+      const showCouldNotUnlock = () =>
         showAlert(
           "Couldn't Unlock",
           "The wallet couldn't read its stored PIN or passphrase. Try again in a moment. If this keeps happening, close and reopen the app."
         );
-      } else if (storedKind !== null && storedKind !== submittedKind) {
-        if (storedKind === 'passphrase') {
+
+      if (state.lockedUntil !== null) {
+        showAlert('Too Many Attempts', SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED);
+      } else if (counted) {
+        showIncorrect();
+      } else if (readKind !== null && readKind !== submittedKind) {
+        if (readKind === 'passphrase') {
           showAlert(
             'Use Your Passphrase',
             'This wallet unlocks with a passphrase.'
@@ -485,18 +530,17 @@ export default function LockScreen({
         } else {
           showAlert('Use Your PIN', 'This wallet unlocks with a 6-digit PIN.');
         }
-      } else if (state.attemptsRemaining > 0) {
-        showAlert(
-          `Incorrect ${secretNoun}`,
-          `${state.attemptsRemaining} attempt${
-            state.attemptsRemaining === 1 ? '' : 's'
-          } remaining`
-        );
+      } else if (
+        uncounted &&
+        AccountSecureStorage.isSecretFormatValid(enteredPin, submittedKind)
+      ) {
+        // Well-formed for the kind it was entered as, yet never counted: the
+        // store did not check it (no credential read, or the read failed).
+        showCouldNotUnlock();
+      } else if (baseline === null && storedKind === 'unreadable') {
+        showCouldNotUnlock();
       } else {
-        showAlert(
-          `Incorrect ${secretNoun}`,
-          SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED
-        );
+        showIncorrect();
       }
     } catch (error) {
       setPin('');

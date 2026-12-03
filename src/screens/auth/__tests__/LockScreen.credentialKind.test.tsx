@@ -10,7 +10,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * the screen to the default kind: the read is repeated on focus, on AppState
  * 'active' and after a refused entry, and a refusal caused by the wrong kind
  * (or an unreadable one) says so instead of "Incorrect <secret>, N attempts
- * remaining" with an unchanged count.
+ * remaining" with an unchanged count. Whether the entry was counted is read from
+ * the throttle (before and after the entry), not only from the kind re-read.
  */
 import React from 'react';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
@@ -48,6 +49,10 @@ jest.mock('@/services/secure', () => ({
     getPinThrottleState: (...args: unknown[]) => mockGetThrottle(...args),
     getCredentialSource: (...args: unknown[]) =>
       mockGetCredentialSource(...args),
+    // The same predicate the store applies: a PIN is 6 digits, a passphrase is
+    // at least 12 characters.
+    isSecretFormatValid: (secret: string, kind: 'pin' | 'passphrase') =>
+      kind === 'passphrase' ? secret.length >= 12 : /^\d{6}$/.test(secret),
   },
 }));
 jest.mock('@/services/wipe', () => ({ wipeAllLocalData: jest.fn() }));
@@ -118,17 +123,35 @@ const pressPinDigits = async (view: Awaited<ReturnType<typeof render>>) => {
   await settle();
 };
 
-const submitPassphrase = async (view: Awaited<ReturnType<typeof render>>) => {
+const submitPassphrase = async (
+  view: Awaited<ReturnType<typeof render>>,
+  entry: string = PASSPHRASE
+) => {
   await act(async () => {
     await fireEvent.changeText(
       view.getByPlaceholderText(PASSPHRASE_PLACEHOLDER),
-      PASSPHRASE
+      entry
     );
   });
   await act(async () => {
     await fireEvent.press(view.getByText('Unlock'));
   });
   await settle();
+};
+
+// The throttle reads in order: the mount hydration, the baseline taken before
+// the entry is submitted, then the read after the refusal.
+const throttleReads = (...attempts: (number | Error)[]) => {
+  for (const reading of attempts) {
+    if (reading instanceof Error) {
+      mockGetThrottle.mockRejectedValueOnce(reading);
+    } else {
+      mockGetThrottle.mockResolvedValueOnce({
+        lockedUntil: null,
+        attemptsRemaining: reading,
+      });
+    }
+  }
 };
 
 const alertTitles = () => alertSpy.mock.calls.map((call) => call[0] as string);
@@ -257,6 +280,7 @@ test('T3: a refusal while the kind cannot be read says so, with no attempts-rema
 });
 
 test('T4: a wrong PIN on a known PIN wallet still shows Incorrect PIN with the attempts remaining (regression)', async () => {
+  throttleReads(5, 5, 4);
   const view = await renderScreen();
 
   await pressPinDigits(view);
@@ -272,12 +296,11 @@ test('T4: a wrong PIN on a known PIN wallet still shows Incorrect PIN with the a
 });
 
 test('T5: a lockout wins over an unreadable kind: Too Many Attempts only', async () => {
-  mockGetThrottle
-    .mockResolvedValueOnce({ lockedUntil: null, attemptsRemaining: 5 })
-    .mockResolvedValue({
-      lockedUntil: Date.now() + 60_000,
-      attemptsRemaining: 0,
-    });
+  throttleReads(5, 5);
+  mockGetThrottle.mockResolvedValue({
+    lockedUntil: Date.now() + 60_000,
+    attemptsRemaining: 0,
+  });
   mockGetCredentialSource.mockRejectedValueOnce(new Error('read timeout'));
   const view = await renderScreen();
 
@@ -298,7 +321,9 @@ test('T6: a refusal for a pending wipe shows nothing and does not read the kind 
   expect(mockUnlock).toHaveBeenCalledTimes(1);
   expect(alertSpy).not.toHaveBeenCalled();
   expect(mockGetCredentialSource).toHaveBeenCalledTimes(1);
-  expect(mockGetThrottle).toHaveBeenCalledTimes(1);
+  // The mount hydration and the baseline taken before the entry; none after
+  // the refusal.
+  expect(mockGetThrottle).toHaveBeenCalledTimes(2);
   expect(mockHaptic).not.toHaveBeenCalledWith('error');
 });
 
@@ -365,9 +390,14 @@ test('T10: a successful read that changes the kind clears a half-typed entry', a
   expect(mockUnlock).not.toHaveBeenCalled();
 });
 
-test('T11: a re-read that resolves after the screen unmounted shows no alert', async () => {
+test('T11: a re-read that resolves after the screen unmounted shows no alert, and the hook leaves no listeners behind', async () => {
   let finishReread!: (source: 'passphrase') => void;
+  // The mount read rejects, so the kind is unknown and the hook's focus and
+  // AppState listeners are live until the screen unmounts.
+  mockGetCredentialSource.mockRejectedValueOnce(new Error('read timeout'));
   const view = await renderScreen();
+  expect(appStateListeners.size).toBeGreaterThan(0);
+  expect(mockFocusListeners.size).toBeGreaterThan(0);
   mockGetCredentialSource.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
@@ -386,4 +416,174 @@ test('T11: a re-read that resolves after the screen unmounted shows no alert', a
   expect(alertSpy).not.toHaveBeenCalled();
   expect(appStateListeners.size).toBe(0);
   expect(mockFocusListeners.size).toBe(0);
+});
+
+test('T12: a refusal that was not counted, with no credential read back, says "Couldn\'t Unlock"', async () => {
+  throttleReads(5, 5, 5);
+  mockGetCredentialSource
+    .mockResolvedValueOnce('pin')
+    .mockResolvedValueOnce(null);
+  const view = await renderScreen();
+
+  await pressPinDigits(view);
+
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    "Couldn't Unlock",
+    UNREADABLE_MESSAGE,
+    undefined
+  );
+  expect(alertTitles().some((title) => title.startsWith('Incorrect'))).toBe(
+    false
+  );
+});
+
+test('T13: a refusal that was not counted says "Couldn\'t Unlock" even when the store has recovered by the re-read', async () => {
+  throttleReads(5, 5, 5);
+  mockGetCredentialSource
+    .mockResolvedValueOnce('pin')
+    .mockResolvedValueOnce('pin');
+  const view = await renderScreen();
+
+  await pressPinDigits(view);
+
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    "Couldn't Unlock",
+    UNREADABLE_MESSAGE,
+    undefined
+  );
+});
+
+test('T14: a counted wrong PIN stays "Incorrect PIN" when only the re-read fails', async () => {
+  throttleReads(5, 5, 4);
+  mockGetCredentialSource
+    .mockResolvedValueOnce('pin')
+    .mockRejectedValueOnce(new Error('read timeout'));
+  const view = await renderScreen();
+
+  await pressPinDigits(view);
+
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    'Incorrect PIN',
+    '4 attempts remaining',
+    undefined
+  );
+  expect(alertTexts().join('\n')).not.toMatch(/Couldn't Unlock/);
+});
+
+test('T15: a counted entry that switches the input still reports the attempts, named for the stored kind', async () => {
+  throttleReads(5, 5, 4);
+  mockGetCredentialSource
+    .mockResolvedValueOnce('passphrase')
+    .mockResolvedValueOnce('pin');
+  const view = await renderScreen();
+  expect(view.getByPlaceholderText(PASSPHRASE_PLACEHOLDER)).toBeTruthy();
+
+  await submitPassphrase(view, '123456');
+
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(mockUnlock.mock.calls[0][0]).toBe('123456');
+  expect(view.queryByPlaceholderText(PASSPHRASE_PLACEHOLDER)).toBeNull();
+  expect(view.getByText('1')).toBeTruthy();
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    'Incorrect PIN',
+    '4 attempts remaining',
+    undefined
+  );
+  expect(alertTitles()).not.toContain('Use Your PIN');
+});
+
+test('T16: a re-read that rejects after the screen unmounted shows no alert', async () => {
+  let failReread!: (error: Error) => void;
+  const view = await renderScreen();
+  mockGetCredentialSource.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        failReread = reject;
+      })
+  );
+  await pressPinDigits(view);
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(mockGetCredentialSource).toHaveBeenCalledTimes(2);
+
+  await view.unmount();
+  await act(async () => {
+    failReread(new Error('read timeout'));
+  });
+
+  expect(alertSpy).not.toHaveBeenCalled();
+});
+
+test('T17: losing focus while the re-read is pending shows no alert', async () => {
+  let finishReread!: (source: 'pin') => void;
+  const view = await renderScreen();
+  mockGetCredentialSource.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishReread = resolve;
+      })
+  );
+  await pressPinDigits(view);
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(mockGetCredentialSource).toHaveBeenCalledTimes(2);
+
+  mockFocused = false;
+  await act(async () => {
+    finishReread('pin');
+  });
+
+  expect(alertSpy).not.toHaveBeenCalled();
+});
+
+test('T18: an uncounted passphrase shorter than the minimum is still "Incorrect passphrase"', async () => {
+  throttleReads(5, 5, 5);
+  mockGetCredentialSource.mockResolvedValue('passphrase');
+  const view = await renderScreen();
+
+  await submitPassphrase(view, 'abcd1234');
+
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    'Incorrect passphrase',
+    '5 attempts remaining',
+    undefined
+  );
+});
+
+test('T19: with no baseline, an unreadable re-read says "Couldn\'t Unlock"', async () => {
+  throttleReads(5, new Error('throttle read failed'), 4);
+  mockGetCredentialSource
+    .mockResolvedValueOnce('pin')
+    .mockRejectedValueOnce(new Error('read timeout'));
+  const view = await renderScreen();
+
+  await pressPinDigits(view);
+
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    "Couldn't Unlock",
+    UNREADABLE_MESSAGE,
+    undefined
+  );
+});
+
+test('T19b: with no baseline, a re-read that returns the same kind keeps "Incorrect PIN"', async () => {
+  throttleReads(5, new Error('throttle read failed'), 4);
+  mockGetCredentialSource.mockResolvedValue('pin');
+  const view = await renderScreen();
+
+  await pressPinDigits(view);
+
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledTimes(1);
+  expect(alertSpy).toHaveBeenCalledWith(
+    'Incorrect PIN',
+    '4 attempts remaining',
+    undefined
+  );
 });
