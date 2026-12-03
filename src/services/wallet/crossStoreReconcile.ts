@@ -74,8 +74,14 @@ const EMPTY_RESULT: ReconcileResult = {
  *    reports the repairs that ACTUALLY completed, so a later-step failure cannot
  *    discard a verdict-affecting prune the caller must react to. Remaining repairs
  *    are retried next boot.
+ *
+ * `dropCompletedCreates` also drops the journal entry of a consistent id (secret
+ * present and owned by a blob account): its creation completed, so no attempt
+ * will commit it. Only a caller that knows no creation is in flight may set it.
  */
-export async function reconcileCrossStoreHalfState(): Promise<ReconcileResult> {
+export async function reconcileCrossStoreHalfState(
+  options: { dropCompletedCreates?: boolean } = {}
+): Promise<ReconcileResult> {
   // ── Phase 1: STRICT reads. Any throw here aborts the whole pass (delete
   // nothing). getStandardAccountIdsStrict / readAccountListStrict / the journal
   // read all propagate a storage failure; a corrupt wallet blob propagates too.
@@ -170,6 +176,7 @@ export async function reconcileCrossStoreHalfState(): Promise<ReconcileResult> {
   const quarantinedOrphanIds: string[] = [];
   const phantomIds: string[] = [];
   const staleJournalIds: string[] = [];
+  const completedCreateIds: string[] = [];
 
   for (const id of candidates) {
     if (unresolvedIds.has(id)) continue;
@@ -192,6 +199,9 @@ export async function reconcileCrossStoreHalfState(): Promise<ReconcileResult> {
       // Stale journal entry: a never-completed / already-cleaned creation left a
       // journal id with no secret and no account. Drop the bookkeeping.
       staleJournalIds.push(id);
+    } else if (hasSecret && ownedByBlob && inJournal) {
+      // Consistent id still journaled: its creation completed.
+      completedCreateIds.push(id);
     }
     // hasSecret && inBlob → consistent; !hasSecret && !inBlob && !inJournal →
     // (an account-list-only ghost) not a repair target of this design; left as-is.
@@ -318,8 +328,15 @@ export async function reconcileCrossStoreHalfState(): Promise<ReconcileResult> {
       await AccountSecureStorage.deleteAccount(id);
       orphansDeleted.push(id);
     }
-    // Drop journal entries for the orphans we just deleted AND the stale entries.
-    const journalIdsToDrop = [...orphansDeleted, ...staleJournalIds];
+    // Drop journal entries for the orphans we just deleted, the stale entries
+    // and, when asked, completed creations.
+    const journalIdsToDrop = [
+      ...orphansDeleted,
+      ...staleJournalIds,
+      ...(options.dropCompletedCreates && !nonDestructive
+        ? completedCreateIds
+        : []),
+    ];
     if (journalIdsToDrop.length > 0) {
       await AccountSecureStorage.dropPendingCreateEntries(journalIdsToDrop);
       journalDropped.push(...journalIdsToDrop);

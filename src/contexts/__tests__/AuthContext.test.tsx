@@ -983,6 +983,8 @@ describe('AuthContext — TASK-222 boot reconcile hook', () => {
 
     const { result } = await mountAuth();
     expect(mockReconcile).toHaveBeenCalledTimes(1);
+    // Boot is the one caller that may drop completed creations' journal entries.
+    expect(mockReconcile).toHaveBeenCalledWith({ dropCompletedCreates: true });
 
     // A mid-session recheck (as ChangePinScreen / LockScreen trigger) must NOT
     // re-arm the ownership-unchecked reconcile against a possible live creation.

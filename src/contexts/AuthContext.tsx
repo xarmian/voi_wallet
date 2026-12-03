@@ -727,8 +727,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!bootReconcileDoneRef.current) {
         bootReconcileDoneRef.current = true;
 
+        // Boot only: no creation can be in flight before this check finishes,
+        // so a still-journaled consistent id is a completed creation.
         const reconcileOutcome = await withTimeout(
-          reconcileCrossStoreHalfState(),
+          reconcileCrossStoreHalfState({ dropCompletedCreates: true }),
           STRICT_READ_TIMEOUT_MS,
           'cross-store boot reconcile'
         ).catch((error) => {
