@@ -14,6 +14,8 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
       secret: 'fixture',
       secretSource: 'pin',
     })),
+    // The stored PIN credential verifies the biometric fixture secret.
+    checkBiometricSecretCurrent: jest.fn(async () => 'current'),
     clearPrivateKeyCache: jest.fn(),
   },
 }));

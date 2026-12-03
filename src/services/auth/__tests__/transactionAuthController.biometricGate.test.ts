@@ -37,6 +37,9 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
     isBiometricEnabled: jest.fn(),
     verifyPin: jest.fn(),
     getBiometricSecret: jest.fn(),
+    // The stored PIN credential verifies whatever biometric secret a test
+    // supplies (the suites that run the real biometric unlock).
+    checkBiometricSecretCurrent: jest.fn(async () => 'current'),
     clearPrivateKeyCache: jest.fn(),
   },
 }));
