@@ -22,7 +22,6 @@ jest.mock('@/store/walletStore', () => ({
 }));
 
 import * as platform from '@/platform';
-import { AccountStorageError } from '@/types/wallet';
 import {
   AccountSecureStorage,
   FoundKeyNeedsPinError,
@@ -144,7 +143,7 @@ describe('deletePin and setupPin', () => {
     const slot = mockPlatform.__secure.get(SECRET('orphan-v2'));
     await expect(
       AccountSecureStorage.setupPin(NEW_PIN, 'pin')
-    ).rejects.toBeInstanceOf(AccountStorageError);
+    ).rejects.toBeInstanceOf(FoundKeyNeedsPinError);
     expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
     expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
   });
@@ -210,6 +209,37 @@ describe('hasPinWrappedQuarantinedKeyStrict', () => {
     await expect(
       AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
     ).resolves.toBe(false);
+  });
+
+  it('reads every slot concurrently', async () => {
+    mockPlatform.__kv.set(REGISTRY_KEY, JSON.stringify(['a', 'b', 'c']));
+    let started = 0;
+    const release: (() => void)[] = [];
+    jest.spyOn(platform.secureStorage, 'getItem').mockImplementation(() => {
+      started += 1;
+      return new Promise((resolve) => release.push(() => resolve(null)));
+    });
+    const checking = AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(started).toBe(3);
+    release.forEach((go) => go());
+    await expect(checking).resolves.toBe(false);
+  });
+
+  it('a PIN-wrapped slot counts even when another slot read fails', async () => {
+    mockPlatform.__kv.set(REGISTRY_KEY, JSON.stringify(['bad', 'wrapped']));
+    mockPlatform.__secure.set(SECRET('wrapped'), '{"blobs":[{}]}');
+    const read = platform.secureStorage.getItem.bind(platform.secureStorage);
+    jest
+      .spyOn(platform.secureStorage, 'getItem')
+      .mockImplementation((key: string) =>
+        key === SECRET('bad')
+          ? Promise.reject(new Error('keychain unavailable'))
+          : read(key)
+      );
+    await expect(
+      AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
+    ).resolves.toBe(true);
   });
 
   it('throws when a slot read fails', async () => {

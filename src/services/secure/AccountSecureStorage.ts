@@ -2757,35 +2757,52 @@ export class AccountSecureStorage {
    * Whether any quarantine-registry id's slot holds a PIN-wrapped (v2) key. Each
    * slot is fetched once, bounded, and never decrypted; only the boolean is
    * kept. A payload that does not parse counts as PIN-wrapped; a key held only
-   * at the legacy location does not. Takes no lock, so it can run inside the
-   * key mutex. A read failure or timeout throws.
+   * at the legacy location does not. The slots are read concurrently, so the
+   * check takes one read's time however many keys are quarantined. Takes no
+   * lock, so it can run inside the key mutex. Unless a slot that was read is
+   * PIN-wrapped, a read failure or timeout throws.
    */
   static async hasPinWrappedQuarantinedKeyStrict(): Promise<boolean> {
     const timeoutMs = this.KEYCHAIN_READ_TIMEOUT_MS;
-    for (const id of await this.readQuarantinedIdsSalvaged({ timeoutMs })) {
-      const raw = await this.withTimeout(
-        secureStorage.getItem(this.secretKey(id)),
-        timeoutMs,
-        'quarantined key format read'
-      );
-      if (!raw) continue;
-      let blobs: unknown;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (
-          parsed === null ||
-          typeof parsed !== 'object' ||
-          Array.isArray(parsed)
+    const ids = await this.readQuarantinedIdsSalvaged({ timeoutMs });
+    const reads = await Promise.allSettled(
+      ids.map((id) =>
+        this.withTimeout(
+          secureStorage.getItem(this.secretKey(id)),
+          timeoutMs,
+          'quarantined key format read'
         )
-          return true;
-        blobs = (parsed as { blobs?: unknown }).blobs;
-      } catch {
-        return true;
+      )
+    );
+    let failure: unknown;
+    for (const read of reads) {
+      if (read.status === 'rejected') {
+        failure ??= read.reason;
+        continue;
       }
-      if (blobs !== undefined && (!Array.isArray(blobs) || blobs.length > 0))
-        return true;
+      if (this.isPinWrappedPayload(read.value)) return true;
     }
+    if (failure !== undefined) throw failure;
     return false;
+  }
+
+  /** A stored slot value that may hold a PIN-wrapped blob (see above). */
+  private static isPinWrappedPayload(raw: string | null): boolean {
+    if (!raw) return false;
+    let blobs: unknown;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed)
+      )
+        return true;
+      blobs = (parsed as { blobs?: unknown }).blobs;
+    } catch {
+      return true;
+    }
+    return blobs !== undefined && (!Array.isArray(blobs) || blobs.length > 0);
   }
 
   /**
@@ -5124,6 +5141,8 @@ export class AccountSecureStorage {
       });
       this.legacyCheckRequired = false;
     } catch (error) {
+      // A kept PIN is reported as itself, so a caller can ask for that PIN.
+      if (error instanceof FoundKeyNeedsPinError) throw error;
       // TASK-574: the shared commit reports a credential write whose outcome
       // could not be read back as PinChangeOutcomeUnknownError. Only changePin
       // acts on it; setupPin reports the write error it always reported.
