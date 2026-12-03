@@ -15,11 +15,14 @@
  * matches, feed the raw secret into the SAME SessionKeyVault the manual PIN
  * path populates, so a biometric-unlocked session can derive at-rest wrap keys
  * this session (the prerequisite for PR4's v2 keys, which read under
- * pin=undefined via the vault). A secret the credential does not verify (the
- * item missed a secret-change refresh) never reaches the vault: biometrics is
- * turned off and the item deleted (`invalidated`). A check that cannot be made
- * (the credential read fails) changes nothing (`cancelled`). The check does
- * not touch the PIN throttle.
+ * pin=undefined via the vault). A secret the credential does not verify at the
+ * check (the item missed a secret-change refresh) is not put in the vault:
+ * biometrics is turned off and the item deleted (`invalidated`). A check that
+ * cannot be made (the credential read fails) changes nothing (`cancelled`).
+ * The check does not touch the PIN throttle. It is not ordered against a
+ * secret change running at the same moment (that holds the key-mutation
+ * mutex, the check only the throttle mutex), so the v2 migration's own
+ * credential check stays the guard against an old secret in the vault.
  *
  * THE INVARIANT (§3.4): a biometric / enrollment-change invalidation NEVER
  * requires the mnemonic. expo-secure-store resolves `null` (not a throw) when a

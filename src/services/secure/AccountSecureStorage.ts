@@ -1197,9 +1197,9 @@ export class AccountSecureStorage {
   // `secret`, so phase-3 (which re-encrypts under `secret` then decrypts under the
   // SAME `secret`) is SELF-REFERENTIAL — it proves the new blob is well-formed, NOT
   // that `secret` is the credential. A stale/wrong secret in the vault (the
-  // biometric unlock checks its item against the current credential before it
-  // fills the vault, so this gate is the second line, not the only one) would
-  // pass phase-3 and strand the account. So the FIRST thing migrateAccountToV2Locked does is
+  // biometric unlock checks its item first, but not atomically with a PIN
+  // change, so this gate does not rely on it) would pass phase-3 and strand
+  // the account. So the FIRST thing migrateAccountToV2Locked does is
   // checkPinHash(secret): finalize ONLY if `secret` verifies against the CURRENT
   // PIN credential. That gate — not a caller precondition — is what makes the drop
   // safe. Serialized against every other key writer by the GLOBAL key-mutation
@@ -6026,8 +6026,9 @@ export class AccountSecureStorage {
    * the old-PIN step goes through `verifyPin`, fails, and fills nothing. A
    * stale secret read by the lock-screen, transaction or review unlock is
    * checked against the current credential first (`checkBiometricSecretCurrent`
-   * in `unlockVaultWithBiometrics`): it never reaches the vault, and that unlock
-   * turns biometrics off and deletes the item itself. Swallows all errors so it
+   * in `unlockVaultWithBiometrics`): one that fails that check is not put in
+   * the vault, and that unlock turns biometrics off and deletes the item
+   * itself. Swallows all errors so it
    * never rolls back the already-committed PIN change. Never logs the secret.
    */
   private static async failSafeDisableBiometrics(): Promise<void> {
@@ -6362,6 +6363,8 @@ export class AccountSecureStorage {
    *
    * Runs under the throttle mutex, as verifyPin's check does, but never reads,
    * counts or writes the PIN throttle: a stale stored secret is not a guess.
+   * So it must only ever be given the secret read from the biometric item,
+   * never user input: given typed input it would be an unthrottled PIN check.
    * Never logs the secret.
    */
   static async checkBiometricSecretCurrent(
