@@ -72,6 +72,14 @@ jest.mock('@react-navigation/native', () =>
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: { getAllAccounts: jest.fn() },
 }));
+// Nothing found on this device: this suite is about the removed-account card.
+jest.mock('@/hooks/useFoundAccountsSummary', () => ({
+  useFoundAccountsSummary: () => ({
+    summary: null,
+    error: false,
+    reload: () => {},
+  }),
+}));
 
 // A real, checksummed address: formatAddress only shortens valid ones.
 const REMOVAL = {
