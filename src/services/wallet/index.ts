@@ -142,6 +142,9 @@ export class MultiAccountWalletService {
   static async createStandardAccount(
     request: CreateAccountRequest
   ): Promise<StandardAccountMetadata> {
+    // Captured before the first await, so a creation that starts while a wipe
+    // is running is refused even if the wipe ends before it writes.
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       const account = algosdk.generateAccount();
       const mnemonic = algosdk.secretKeyToMnemonic(account.sk);
@@ -165,7 +168,11 @@ export class MultiAccountWalletService {
         backupVerified: false,
       };
 
-      await this.persistNewKeyedAccount(accountMetadata, account.sk);
+      await this.persistNewKeyedAccount(
+        accountMetadata,
+        account.sk,
+        creationGen
+      );
       return accountMetadata;
     } catch (error) {
       // Preserve ResetRacedError so the UI can show "wallet was reset — creation
@@ -182,6 +189,8 @@ export class MultiAccountWalletService {
   static async importStandardAccount(
     request: ImportAccountRequest
   ): Promise<StandardAccountMetadata> {
+    // Captured before the first await (see createStandardAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       // The mnemonic path yields an algosdk 3 `Account` (addr is an `Address`
       // object); the private-key path builds an object whose addr is already a
@@ -258,7 +267,11 @@ export class MultiAccountWalletService {
         backupVerified: !!request.mnemonic && request.backupVerified === true,
       };
 
-      await this.persistNewKeyedAccount(accountMetadata, account.sk);
+      await this.persistNewKeyedAccount(
+        accountMetadata,
+        account.sk,
+        creationGen
+      );
       return accountMetadata;
     } catch (error) {
       if (
@@ -331,9 +344,10 @@ export class MultiAccountWalletService {
   private static async persistNewKeyedAccount(
     accountMetadata: StandardAccountMetadata,
     secretKey: Uint8Array,
-    // Captured by the caller BEFORE the key was obtained, when it was not
-    // obtained here (a found-key restore).
-    creationGen: number = AccountSecureStorage.getResetGeneration(),
+    // AccountSecureStorage.getResetGeneration(), captured by the public entry
+    // point before its first await (for a found-key restore, before the key
+    // was read).
+    creationGen: number,
     // Called once the wallet metadata write has committed, so a caller can
     // tell a later failure from one that left nothing behind.
     onMetadataCommitted?: () => void,
@@ -711,6 +725,12 @@ export class MultiAccountWalletService {
   static async addWatchAccount(
     request: AddWatchAccountRequest
   ): Promise<WatchAccountMetadata> {
+    // Guards the (possibly wallet-creating) metadata write against a full
+    // reset. Watch accounts hold no secret, so there is nothing to roll back;
+    // the guard stops a reset being defeated by a recreated wallet. Captured
+    // before the first await, so a creation that starts while a wipe is
+    // running is refused even if the wipe ends before it writes.
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       if (!algosdk.isValidAddress(request.address)) {
         throw new InvalidAddressError('Invalid Algorand address');
@@ -741,11 +761,6 @@ export class MultiAccountWalletService {
         notes: request.notes,
       };
 
-      // TASK-220: guard the (possibly wallet-creating) metadata write against a
-      // concurrent full reset. Watch accounts hold no secret, so there is nothing
-      // to roll back — the guard just prevents a reset being defeated by a
-      // resurrected/recreated wallet.
-      const creationGen = AccountSecureStorage.getResetGeneration();
       await this.addAccountToWallet(accountMetadata, creationGen);
       return accountMetadata;
     } catch (error) {
@@ -765,6 +780,9 @@ export class MultiAccountWalletService {
   static async detectRekeyedAccount(
     request: DetectRekeyedAccountRequest
   ): Promise<RekeyedAccountMetadata> {
+    // Guards the metadata write against a full reset; captured before the
+    // first await (see addWatchAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       if (
         !algosdk.isValidAddress(request.originalAddress) ||
@@ -819,8 +837,6 @@ export class MultiAccountWalletService {
         rekeyedFrom: request.rekeyedFrom,
       };
 
-      // TASK-220: guard the metadata write against a concurrent full reset.
-      const creationGen = AccountSecureStorage.getResetGeneration();
       await this.addAccountToWallet(accountMetadata, creationGen);
       return accountMetadata;
     } catch (error) {
@@ -840,6 +856,9 @@ export class MultiAccountWalletService {
   static async addRemoteSignerAccount(
     request: ImportRemoteSignerAccountRequest
   ): Promise<RemoteSignerAccountMetadata> {
+    // Guards the metadata write against a full reset; captured before the
+    // first await (see addWatchAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       if (!algosdk.isValidAddress(request.address)) {
         throw new InvalidAddressError('Invalid Algorand address');
@@ -873,8 +892,6 @@ export class MultiAccountWalletService {
         authLevel: withDefaultAuthLevel(request.authLevel),
       };
 
-      // TASK-220: guard the metadata write against a concurrent full reset.
-      const creationGen = AccountSecureStorage.getResetGeneration();
       await this.addAccountToWallet(accountMetadata, creationGen);
       return accountMetadata;
     } catch (error) {
@@ -1563,10 +1580,11 @@ export class MultiAccountWalletService {
     // in flight.
     invalidateAccountSubscribePasses();
 
-    // TASK-212: this is the canonical wallet-metadata wipe; reset paths such as
-    // LockScreen.performReset() funnel through it. Bump the reset epoch and bust the memo SYNCHRONOUSLY,
-    // before any await, so an in-flight read-repair write that captured an older
-    // epoch is skipped and no cached clone survives the reset.
+    // TASK-212: this is the canonical wallet-metadata wipe; the wipe (runWipe,
+    // reached through wipeAllLocalData) funnels through it. Bump the reset epoch
+    // and bust the memo SYNCHRONOUSLY, before any await, so an in-flight
+    // read-repair write that captured an older epoch is skipped and no cached
+    // clone survives the reset.
     walletResetEpoch++;
     const bumpedEpoch = walletResetEpoch;
     cachedWalletRawString = null;
@@ -1574,8 +1592,8 @@ export class MultiAccountWalletService {
     try {
       // Clears wallet METADATA only (the account list / active-account record).
       // Private keys in secure storage are NOT touched here; callers that need a
-      // full reset must also call AccountSecureStorage.clearAll() — as
-      // LockScreen.performReset() does immediately before invoking this method.
+      // full reset must also call AccountSecureStorage.clearAll() — as runWipe
+      // does immediately before invoking this method.
       //
       // Serialize ONLY the primary removeItem + tombstone-set on the chain, so a
       // hanging legacy secure-store deletion can never block it (or a subsequent
@@ -1739,6 +1757,9 @@ export class MultiAccountWalletService {
   static async importAuthAccount(
     request: ImportAuthAccountRequest
   ): Promise<RekeyedAccountMetadata> {
+    // Guards the metadata write against a full reset; captured before the
+    // first await (see addWatchAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
     try {
       const { authAccount, label, color, notes } = request;
 
@@ -1800,8 +1821,6 @@ export class MultiAccountWalletService {
           : undefined,
       };
 
-      // TASK-220: guard the metadata write against a concurrent full reset.
-      const creationGen = AccountSecureStorage.getResetGeneration();
       await this.addAccountToWallet(accountMetadata, creationGen);
 
       return accountMetadata;
@@ -2148,6 +2167,8 @@ export class MultiAccountWalletService {
     // skipped) — the caller then rolls back the just-written secret and the
     // reset wins (DR-2). This is the guard that fires in the clearAll()→
     // clearAllWallets() window, where walletResetEpoch has not yet bumped.
+    // A creation that starts while the wipe window is open captured NaN
+    // (getResetGeneration), which the `!==` checks below always refuse.
     creationGen?: number,
     sourceRaw?: string
   ): Promise<void> {
