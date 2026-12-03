@@ -720,7 +720,8 @@ describe('the biometrics-off marker survives a reinstall', () => {
       'contexts/AuthContext.tsx': 1,
       'screens/onboarding/SecuritySetupScreen.tsx': 2,
       'services/secure/AccountSecureStorage.ts': 1,
-      'services/secure/biometricUnlock.ts': 1,
+      // The enrollment-change invalidation and the stale-secret refusal.
+      'services/secure/biometricUnlock.ts': 2,
       'services/secure/orphanPin.ts': 1,
     });
     // The backup collector names the key but reads the flag through

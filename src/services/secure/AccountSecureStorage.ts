@@ -1196,10 +1196,10 @@ export class AccountSecureStorage {
   // Format-A account, unwrapKeyForRewrap decrypts via the DEVICE key regardless of
   // `secret`, so phase-3 (which re-encrypts under `secret` then decrypts under the
   // SAME `secret`) is SELF-REFERENTIAL — it proves the new blob is well-formed, NOT
-  // that `secret` is the credential. A stale/wrong secret (e.g. a biometric-
-  // convenience item left stale by a crash between a changePin commit and its
-  // refresh, loaded into the vault on a biometric unlock) would pass phase-3 and
-  // strand the account. So the FIRST thing migrateAccountToV2Locked does is
+  // that `secret` is the credential. A stale/wrong secret in the vault (the
+  // biometric unlock checks its item first, but not atomically with a PIN
+  // change, so this gate does not rely on it) would pass phase-3 and strand
+  // the account. So the FIRST thing migrateAccountToV2Locked does is
   // checkPinHash(secret): finalize ONLY if `secret` verifies against the CURRENT
   // PIN credential. That gate — not a caller precondition — is what makes the drop
   // safe. Serialized against every other key writer by the GLOBAL key-mutation
@@ -1258,10 +1258,10 @@ export class AccountSecureStorage {
     // a Format-A account, unwrapKeyForRewrap decrypts via the DEVICE key
     // REGARDLESS of `secret`, and phase-3 verify only proves the new blob decrypts
     // under that SAME supplied secret — NEITHER proves `secret` is a secret the
-    // user can reproduce. A stale/wrong secret (e.g. a biometric-convenience item
-    // left stale by a crash between a changePin commit and its refresh, then
-    // loaded into the vault on a biometric unlock) would otherwise finalize an
-    // account under a secret the current PIN can't reproduce → PERMANENT STRAND.
+    // user can reproduce. A stale/wrong secret in the vault (the biometric
+    // unlock already refuses an item the current credential does not verify;
+    // this gate does not rely on that) would otherwise finalize an account
+    // under a secret the current PIN can't reproduce → PERMANENT STRAND.
     // So REFUSE to migrate unless `secret` verifies against the CURRENT PIN
     // credential. Pure hash compare — NO throttle side effect (background op with
     // an already-unlocked session, not a guess) and deadlock-safe inside the key
@@ -5351,9 +5351,16 @@ export class AccountSecureStorage {
    * Extracted PIN-hash verification (formerly inline in verifyPin). Returns
    * whether the supplied PIN matches the stored hash. Runs the PBKDF2 hash, so
    * verifyPin skips it entirely while locked out.
+   *
+   * `preRead` is a credential the caller already read; when given, the stored
+   * credential is not read again. Without it the credential is read through
+   * the swallowing `getStoredPinData` (a read failure reads as no match).
    */
-  private static async checkPinHash(pin: string): Promise<boolean> {
-    const storedData = await this.getStoredPinData();
+  private static async checkPinHash(
+    pin: string,
+    preRead?: StoredPinData
+  ): Promise<boolean> {
+    const storedData = preRead ?? (await this.getStoredPinData());
     if (!storedData) {
       return false;
     }
@@ -5938,14 +5945,20 @@ export class AccountSecureStorage {
    * GATE ON THE CONVENIENCE ITEM (the source of truth), NOT `isBiometricEnabled()`
    * (Codex P2-followup): the enabled-flag read returns `false` on a transient
    * storage-read failure, which would make this a NO-OP and let a STALE OLD-secret
-   * item survive (later readable => a biometric unlock loads the OLD PIN). So we
-   * probe the ITEM instead and FAIL SAFE on any read error:
+   * item survive. So we probe the ITEM instead and FAIL SAFE on any read error:
    *   - item present  -> refresh it with the new secret; on write failure, clear
    *                      the item + disable biometrics (no stale secret survives);
    *   - item null      -> nothing stale to handle (no-op);
    *   - read THROWS / undeterminable -> FAIL SAFE: best-effort clear the item +
    *                      disable biometrics, so a stale OLD-secret item can NEVER
    *                      survive a PIN change even under flaky storage reads.
+   *
+   * Nothing here covers a process death between the credential commit and this
+   * refresh: the item then keeps the OLD secret with biometrics enabled. Every
+   * biometric unlock (lock screen, transaction, review; all through
+   * `unlockVaultWithBiometrics`) checks the item's secret against the CURRENT
+   * credential (`checkBiometricSecretCurrent`) before it fills the vault, and
+   * turns biometrics off when it does not match.
    *
    * Swallows all errors so it can run AFTER the PIN-hash commit without rolling
    * back or misreporting the (successful) PIN change. Never logs the secret.
@@ -6009,11 +6022,14 @@ export class AccountSecureStorage {
    *
    * If even the flag write fails (total storage failure), the WORST case is a
    * failed biometric unlock that falls back to PIN — the new PIN always works —
-   * NEVER a security bypass or mnemonic-recovery event. (A stale secret read by
-   * the old-PIN step goes through `verifyPin`, fails, and fills nothing. Even
-   * if a stale old-PIN secret were somehow loaded, a v2 unwrap under it would
-   * MAC-fail → the op errors → PIN fallback.) Swallows all errors so it never
-   * rolls back the already-committed PIN change. Never logs the secret.
+   * NEVER a security bypass or mnemonic-recovery event. A stale secret read by
+   * the old-PIN step goes through `verifyPin`, fails, and fills nothing. A
+   * stale secret read by the lock-screen, transaction or review unlock is
+   * checked against the current credential first (`checkBiometricSecretCurrent`
+   * in `unlockVaultWithBiometrics`): one that fails that check is not put in
+   * the vault, and that unlock turns biometrics off and deletes the item
+   * itself. Swallows all errors so it
+   * never rolls back the already-committed PIN change. Never logs the secret.
    */
   private static async failSafeDisableBiometrics(): Promise<void> {
     try {
@@ -6330,6 +6346,51 @@ export class AccountSecureStorage {
    */
   static async clearBiometricSecret(): Promise<void> {
     await secureStorage.deleteItem(this.BIOMETRIC_SECRET_KEY).catch(() => {});
+  }
+
+  /**
+   * Whether a secret read from the biometric-convenience item still verifies
+   * against the CURRENT stored PIN credential. A secret change commits the new
+   * credential before it refreshes the item, so a process death between the two
+   * leaves the item holding the old secret while biometrics stays enabled; the
+   * biometric unlock calls this before it fills the vault.
+   *
+   *   - 'current': the secret matches the stored credential (the same check
+   *     verifyPin runs, including its legacy-hash upgrade on a match);
+   *   - 'stale': no credential is stored, or the secret does not match it;
+   *   - 'unknown': the credential read threw or outlived
+   *     KEYCHAIN_READ_TIMEOUT_MS, or the check itself threw.
+   *
+   * Runs under the throttle mutex, as verifyPin's check does, but never reads,
+   * counts or writes the PIN throttle: a stale stored secret is not a guess.
+   * So it must only ever be given the secret read from the biometric item,
+   * never user input: given typed input it would be an unthrottled PIN check.
+   * Never logs the secret.
+   */
+  static async checkBiometricSecretCurrent(
+    secret: string
+  ): Promise<'current' | 'stale' | 'unknown'> {
+    return this.runThrottleExclusive(async () => {
+      let stored: StoredPinData | null;
+      try {
+        stored = await this.readStoredPinData(this.KEYCHAIN_READ_TIMEOUT_MS);
+      } catch (error) {
+        console.warn(
+          'Biometric secret check could not read the PIN credential',
+          redactError(error)
+        );
+        return 'unknown';
+      }
+      if (!stored) {
+        return 'stale';
+      }
+      try {
+        return (await this.checkPinHash(secret, stored)) ? 'current' : 'stale';
+      } catch (error) {
+        console.warn('Biometric secret check failed', redactError(error));
+        return 'unknown';
+      }
+    });
   }
 
   // PIN Timeout Settings
