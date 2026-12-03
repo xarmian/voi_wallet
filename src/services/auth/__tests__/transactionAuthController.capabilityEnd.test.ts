@@ -54,8 +54,7 @@ jest.mock('@/services/wallet', () => ({
 }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
-    startDiscovery: jest.fn(),
-    stopDiscovery: jest.fn(),
+    startDiscovery: jest.fn(async () => () => {}),
     on: jest.fn(),
     off: jest.fn(),
     getConnectedDevice: jest.fn(),

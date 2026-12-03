@@ -644,27 +644,18 @@ export class TransactionService {
           if (ledgerInfo?.deviceId) {
             const connected = ledgerTransportService.getConnectedDevice();
             if (!connected || connected.id !== ledgerInfo.deviceId) {
-              // No await between this check and connect(): an abort either
-              // stops the connect from starting or lands while it runs, where
-              // the abort listener cancels it. The listener is removed on every
-              // exit. A cancelled connect's rejection is swallowed below, and
-              // the check after it throws 'Signing cancelled'.
+              // The connect runs on this send's signal, so an abort while it
+              // runs cancels it. A cancelled connect's rejection is swallowed
+              // below, and the check after it throws 'Signing cancelled'.
               TransactionService.throwIfAborted(signal);
-              const cancelConnect = () =>
-                ledgerTransportService.cancelConnect();
-              signal?.addEventListener('abort', cancelConnect, { once: true });
-              try {
-                await ledgerTransportService
-                  .connect(ledgerInfo.deviceId)
-                  .catch((connectError) => {
-                    console.warn(
-                      'Recovery: Failed to reconnect to Ledger device:',
-                      redactError(connectError)
-                    );
-                  });
-              } finally {
-                signal?.removeEventListener('abort', cancelConnect);
-              }
+              await ledgerTransportService
+                .connect(ledgerInfo.deviceId, { signal })
+                .catch((connectError) => {
+                  console.warn(
+                    'Recovery: Failed to reconnect to Ledger device:',
+                    redactError(connectError)
+                  );
+                });
               TransactionService.throwIfAborted(signal);
             }
             try {

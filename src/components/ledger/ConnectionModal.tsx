@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -53,6 +59,25 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
     useState<LedgerPermissionsStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDebugLogs, setShowDebugLogs] = useState<boolean>(false);
+  // The modal's own connect: a new connect, hiding the modal or unmounting
+  // aborts it, so an abandoned connect does not keep retrying.
+  const connectAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      connectAbortRef.current?.abort();
+    },
+    []
+  );
+
+  // Close, back and a parent hiding the modal all set visible to false while
+  // the modal stays mounted.
+  useEffect(() => {
+    if (!visible) {
+      connectAbortRef.current?.abort();
+      connectAbortRef.current = null;
+    }
+  }, [visible]);
 
   const connectedDevice = ledgerTransportService.getConnectedDevice();
 
@@ -156,6 +181,10 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
       return;
     }
 
+    connectAbortRef.current?.abort();
+    const abort = new AbortController();
+    connectAbortRef.current = abort;
+
     setConnectionStatus('connecting');
     setStatusMessage('Connecting to Ledger device...');
     setError(null);
@@ -170,6 +199,7 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
     try {
       await ledgerTransportService.connect(selectedDevice.id, {
         transportType: selectedDevice.type,
+        signal: abort.signal,
       });
       const refreshedDevice = ledgerTransportService.getConnectedDevice();
       if (refreshedDevice) {
@@ -184,6 +214,11 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
         throw new Error('Ledger device connection lost during initialization');
       }
     } catch (err) {
+      // This connect was aborted by a newer one, hiding or unmounting: its
+      // 'Connection cancelled' is not a failure to show.
+      if (abort.signal.aborted) {
+        return;
+      }
       setConnectionStatus('failed');
       const message =
         err instanceof Error

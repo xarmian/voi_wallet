@@ -678,6 +678,8 @@ describe('connect claim is released on every exit', () => {
     return outcome;
   }
 
+  const BLE_OVERLAP_ID = 'ble-device-1';
+
   async function initUsb() {
     jest
       .spyOn(ledgerDeviceStorage, 'loadDevices')
@@ -695,14 +697,18 @@ describe('connect claim is released on every exit', () => {
         })
     );
 
+    const abort = new AbortController();
     const first = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abort.signal,
+      })
     );
     await flushMicrotasks();
     expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
 
     // The user cancels while the open is pending; the open then lands.
-    service.cancelConnect();
+    abort.abort();
     const late = makeFakeTransport();
     resolveOpen(late);
     await flushMicrotasks();
@@ -731,7 +737,7 @@ describe('connect claim is released on every exit', () => {
     jest
       .spyOn(service, 'startDiscovery')
       .mockRejectedValueOnce(new Error('discovery start failed'))
-      .mockResolvedValue(undefined);
+      .mockResolvedValue(() => {});
     jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
 
     await expect(
@@ -767,14 +773,40 @@ describe('connect claim is released on every exit', () => {
     expect(service.isHealthMonitoringActive()).toBe(true);
   });
 
+  /** BLE connects get permission and never discover the device (open by id). */
+  function stubBleConnect() {
+    jest
+      .spyOn(
+        service as unknown as {
+          ensureBlePermissions: () => Promise<boolean>;
+        },
+        'ensureBlePermissions'
+      )
+      .mockResolvedValue(true);
+    mockBleTransport.listen.mockImplementation(() => ({
+      unsubscribe: jest.fn(),
+    }));
+    jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
+  }
+
   /**
    * Two attempts that both claim the connection: the first is opening the
    * device, the second waits out the in-progress helpers (a short timeoutMs
    * keeps the wait brief) and then claims too, so both opens are pending at
-   * once. The returned handles settle each open.
+   * once. The returned handles settle each open. Over BLE the device is never
+   * discovered, so each attempt opens by its id.
    */
-  async function twoOverlappingClaims() {
-    await initUsb();
+  async function twoOverlappingClaims(
+    signals: { first?: AbortSignal; second?: AbortSignal } = {},
+    transportType: 'usb' | 'ble' = 'usb'
+  ) {
+    const deviceId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
+    const leaf = transportType === 'ble' ? mockBleTransport : mockHidTransport;
+    if (transportType === 'ble') {
+      stubBleConnect();
+    } else {
+      await initUsb();
+    }
     type PendingOpen = {
       resolve: (t: unknown) => void;
       reject: (e: Error) => void;
@@ -784,30 +816,41 @@ describe('connect claim is released on every exit', () => {
       new Promise((resolve, reject) => {
         opens.push({ resolve, reject });
       });
-    mockHidTransport.open
+    leaf.open
       .mockImplementationOnce(pendingOpen)
       .mockImplementationOnce(pendingOpen);
 
     const first = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(deviceId, {
+        transportType,
+        signal: signals.first,
+      })
     );
     await flushMicrotasks();
-    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(leaf.open).toHaveBeenCalledTimes(1);
 
     const second = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb', timeoutMs: 600 })
+      service.connect(deviceId, {
+        transportType,
+        timeoutMs: 600,
+        signal: signals.second,
+      })
     );
     await jest.advanceTimersByTimeAsync(1000);
-    expect(mockHidTransport.open).toHaveBeenCalledTimes(2);
+    expect(leaf.open).toHaveBeenCalledTimes(2);
     expect(first.status).toBe('pending');
     expect(second.status).toBe('pending');
     return { first, second, opens };
   }
 
-  it('a cancel stops every attempt that claimed before it, not just the first to exit', async () => {
-    const { first, second, opens } = await twoOverlappingClaims();
+  it('an abort stops every attempt its signal was passed to, not just the first to exit', async () => {
+    const abort = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims({
+      first: abort.signal,
+      second: abort.signal,
+    });
 
-    service.cancelConnect();
+    abort.abort();
     const lateFirst = makeFakeTransport();
     opens[0].resolve(lateFirst);
     await flushMicrotasks();
@@ -828,7 +871,10 @@ describe('connect claim is released on every exit', () => {
   });
 
   it("an attempt that exits leaves a newer attempt's claim for a later cancel", async () => {
-    const { first, second, opens } = await twoOverlappingClaims();
+    const abort = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims({
+      second: abort.signal,
+    });
 
     // The first attempt fails without retrying and exits.
     opens[0].reject(new Error('Bluetooth permission denied'));
@@ -839,8 +885,8 @@ describe('connect claim is released on every exit', () => {
       connectingDeviceId: USB_DEVICE_ID,
     });
 
-    // A cancel issued now still reaches the second attempt.
-    service.cancelConnect();
+    // An abort of its signal now still reaches the second attempt.
+    abort.abort();
     const late = makeFakeTransport();
     opens[1].resolve(late);
     await flushMicrotasks();
@@ -855,7 +901,10 @@ describe('connect claim is released on every exit', () => {
   });
 
   it('a cancel still reaches an older attempt after the newer one exits', async () => {
-    const { first, second, opens } = await twoOverlappingClaims();
+    const abort = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims({
+      first: abort.signal,
+    });
 
     // The newer attempt fails without retrying and exits first.
     opens[1].reject(new Error('Bluetooth permission denied'));
@@ -863,8 +912,8 @@ describe('connect claim is released on every exit', () => {
     expect(second.status).toBe('rejected');
     expect(first.status).toBe('pending');
 
-    // A cancel issued now still reaches the older attempt.
-    service.cancelConnect();
+    // An abort of its signal now still reaches the older attempt.
+    abort.abort();
     const late = makeFakeTransport();
     opens[0].resolve(late);
     await flushMicrotasks();
@@ -878,13 +927,278 @@ describe('connect claim is released on every exit', () => {
     expect(claim()).toEqual(RELEASED);
   });
 
-  /** The per-call and per-claim counters connect() keeps. */
-  const counters = () => {
+  it('secondConnectReusesFirstTransport', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    // The second connect waits while the first is opening the same device.
+    mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
+    const second = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    expect(second.status).toBe('pending');
+
+    const fakeA = makeFakeTransport();
+    resolveOpen(fakeA);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+    expect(fakeA.off).not.toHaveBeenCalled();
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('overlapAfterWaitTimeoutKeepsFirstCommit', async () => {
+    const { first, second, opens } = await twoOverlappingClaims();
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second attempt's open lands after the first has committed.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeB.close).toHaveBeenCalled();
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  // A BLE close() schedules a disconnect of the physical device, and open(id)
+  // can return the cached instance already committed.
+  it('bleOverlapSameInstanceIsNotClosed', async () => {
+    const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second open resolves to the committed instance itself.
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('bleOverlapDuplicateIsNotClosed', async () => {
+    const { first, second, opens } = await twoOverlappingClaims({}, 'ble');
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // A distinct transport on the same peripheral lands after the commit.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeA);
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(fakeB.close).not.toHaveBeenCalled();
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  /**
+   * Abort `abort` once the nth BLE open has passed openBleTransport's own
+   * cancel check, so the cancel is first seen by connect's post-open check.
+   */
+  function abortAfterBleOpen(abort: AbortController, nth: number) {
     const s = service as unknown as {
-      liveConnectAttempts: number;
-      connectClaim: number;
+      openBleTransport: (...args: unknown[]) => Promise<unknown>;
     };
-    return { live: s.liveConnectAttempts, claims: s.connectClaim };
+    const original = s.openBleTransport.bind(service);
+    let calls = 0;
+    jest.spyOn(s, 'openBleTransport').mockImplementation(async (...args) => {
+      calls += 1;
+      const call = calls;
+      const transport = await original(...args);
+      if (call === nth) abort.abort();
+      return transport;
+    });
+  }
+
+  const currentTransport = () =>
+    (service as unknown as { currentTransport: unknown }).currentTransport;
+
+  // A cancelled connect must not close a transport another call committed on
+  // the same BLE device: BLE close() schedules a disconnect of the device.
+  it('bleCancelAfterOpenKeepsCommittedInstance', async () => {
+    const abortB = new AbortController();
+    abortAfterBleOpen(abortB, 2);
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second open returns the committed instance, then its call is aborted.
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(abortB.signal.aborted).toBe(true);
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelAfterOpenKeepsCommittedDevice', async () => {
+    const abortB = new AbortController();
+    abortAfterBleOpen(abortB, 2);
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.value).toBe(fakeA);
+
+    // A distinct transport on the same peripheral lands, then its call aborts.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(abortB.signal.aborted).toBe(true);
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(fakeB.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelDuringOpenKeepsCommittedInstance', async () => {
+    const abortB = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.value).toBe(fakeA);
+
+    // Aborted while its open is pending: openBleTransport sees the cancel.
+    abortB.abort();
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelAfterOpenWithNothingCommittedStillCloses', async () => {
+    stubBleConnect();
+    const abort = new AbortController();
+    abortAfterBleOpen(abort, 1);
+    const fake = makeFakeTransport();
+    mockBleTransport.open.mockResolvedValueOnce(fake);
+
+    const call = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        signal: abort.signal,
+      })
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(abort.signal.aborted).toBe(true);
+    expect(call.status).toBe('rejected');
+    expect((call.error as Error).message).toBe('Connection cancelled');
+    expect(fake.close).toHaveBeenCalled();
+    expect(currentTransport()).toBeNull();
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('bleCancelDuringOpenWithNothingCommittedStillCloses', async () => {
+    stubBleConnect();
+    let resolveOpen!: (t: unknown) => void;
+    mockBleTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const abort = new AbortController();
+    const call = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        signal: abort.signal,
+      })
+    );
+    await flushMicrotasks();
+    expect(mockBleTransport.open).toHaveBeenCalledTimes(1);
+
+    abort.abort();
+    const fake = makeFakeTransport();
+    resolveOpen(fake);
+    await flushMicrotasks();
+
+    expect(call.status).toBe('rejected');
+    expect((call.error as Error).message).toBe('Connection cancelled');
+    expect(fake.close).toHaveBeenCalled();
+    expect(currentTransport()).toBeNull();
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  /** The per-claim counter connect() keeps. */
+  const counters = () => {
+    const s = service as unknown as { connectClaim: number };
+    return { claims: s.connectClaim };
   };
 
   it('a cancel during the post-cancel cooldown stops a connect before it claims', async () => {
@@ -898,11 +1212,15 @@ describe('connect claim is released on every exit', () => {
           resolveOpen = resolve;
         })
     );
+    const firstAbort = new AbortController();
     const first = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: firstAbort.signal,
+      })
     );
     await flushMicrotasks();
-    service.cancelConnect();
+    firstAbort.abort();
     resolveOpen(makeFakeTransport());
     await flushMicrotasks();
     expect(first.status).toBe('rejected');
@@ -911,18 +1229,22 @@ describe('connect claim is released on every exit', () => {
     // A second connect starts inside the cooldown and is cancelled while it
     // waits there.
     mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
+    const secondAbort = new AbortController();
     const second = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: secondAbort.signal,
+      })
     );
     await flushMicrotasks();
     expect(second.status).toBe('pending');
-    service.cancelConnect();
+    secondAbort.abort();
     await jest.advanceTimersByTimeAsync(2000);
 
     expect(second.status).toBe('rejected');
     expect((second.error as Error).message).toBe('Connection cancelled');
     expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
-    expect(counters()).toEqual({ live: 0, claims: claimsBefore });
+    expect(counters()).toEqual({ claims: claimsBefore });
     expect(claim()).toEqual(RELEASED);
     expect(
       (service as unknown as { currentTransport: unknown }).currentTransport
@@ -938,8 +1260,13 @@ describe('connect claim is released on every exit', () => {
           resolveOpen = resolve;
         })
     );
+    // One signal shared by both calls, as a flow passes to each connect.
+    const abort = new AbortController();
     const first = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abort.signal,
+      })
     );
     await flushMicrotasks();
     expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
@@ -948,13 +1275,16 @@ describe('connect claim is released on every exit', () => {
     // The second connect waits for the first attempt's claim to clear.
     mockHidTransport.open.mockResolvedValueOnce(makeFakeTransport());
     const second = track(
-      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abort.signal,
+      })
     );
     await jest.advanceTimersByTimeAsync(300);
     expect(second.status).toBe('pending');
 
-    // The cancel reaches both; the first then exits and releases its claim.
-    service.cancelConnect();
+    // The abort reaches both; the first then exits and releases its claim.
+    abort.abort();
     resolveOpen(makeFakeTransport());
     await jest.advanceTimersByTimeAsync(1000);
 
@@ -963,10 +1293,261 @@ describe('connect claim is released on every exit', () => {
     expect(second.status).toBe('rejected');
     expect((second.error as Error).message).toBe('Connection cancelled');
     expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
-    expect(counters()).toEqual({ live: 0, claims: claimsBefore });
+    expect(counters()).toEqual({ claims: claimsBefore });
     expect(claim()).toEqual(RELEASED);
     expect(
       (service as unknown as { currentTransport: unknown }).currentTransport
     ).toBeNull();
+  });
+
+  it('abortOfOneCallDoesNotEndAnother', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const abortA = new AbortController();
+    const first = track(
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abortA.signal,
+      })
+    );
+    await flushMicrotasks();
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    // The second call has its own signal and waits on the first.
+    const abortB = new AbortController();
+    const fakeB = makeFakeTransport();
+    mockHidTransport.open.mockResolvedValueOnce(fakeB);
+    const second = track(
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abortB.signal,
+      })
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    expect(second.status).toBe('pending');
+
+    // Only the first call is aborted; its open then lands.
+    abortA.abort();
+    const lateA = makeFakeTransport();
+    resolveOpen(lateA);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(first.status).toBe('rejected');
+    expect((first.error as Error).message).toBe('Connection cancelled');
+    expect(lateA.close).toHaveBeenCalled();
+    expect(second.error).toBeUndefined();
+    expect(second.status).toBe('resolved');
+    expect(second.value).toBe(fakeB);
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(2);
+    expect(
+      (service as unknown as { currentTransport: unknown }).currentTransport
+    ).toBe(fakeB);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('abortWhileWaitingOnAnotherAttemptSettlesBeforeItsTimeout', async () => {
+    await initUsb();
+    let resolveOpen!: (t: unknown) => void;
+    mockHidTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const first = track(
+      service.connect(USB_DEVICE_ID, { transportType: 'usb' })
+    );
+    await flushMicrotasks();
+
+    // The second call waits on the first (a 10 s wait by default).
+    const abort = new AbortController();
+    const second = track(
+      service.connect(USB_DEVICE_ID, {
+        transportType: 'usb',
+        signal: abort.signal,
+      })
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    expect(second.status).toBe('pending');
+
+    abort.abort();
+    await jest.advanceTimersByTimeAsync(150);
+
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(first.status).toBe('pending');
+    expect(mockHidTransport.open).toHaveBeenCalledTimes(1);
+
+    const fake = makeFakeTransport();
+    resolveOpen(fake);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fake);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('abortSettlesWaitForDevicePromptly', async () => {
+    jest
+      .spyOn(
+        service as unknown as {
+          ensureBlePermissions: () => Promise<boolean>;
+        },
+        'ensureBlePermissions'
+      )
+      .mockResolvedValue(true);
+    mockBleTransport.listen.mockImplementation(() => ({
+      unsubscribe: jest.fn(),
+    }));
+    const bleCount = () =>
+      (service as unknown as { bleDiscoveryRefCount: number })
+        .bleDiscoveryRefCount;
+    const before = bleCount();
+
+    // No device event ever arrives for this id.
+    const abort = new AbortController();
+    const waiting = track(
+      service.waitForDevice('ble-absent', 15000, abort.signal)
+    );
+    await jest.advanceTimersByTimeAsync(100);
+    expect(waiting.status).toBe('pending');
+    expect(bleCount()).toBe(before + 1);
+
+    abort.abort();
+    await flushMicrotasks();
+
+    expect(waiting.status).toBe('rejected');
+    expect((waiting.error as Error).message).toBe('Connection cancelled');
+    expect(bleCount()).toBe(before);
+  });
+});
+
+describe('discovery leases', () => {
+  /** The private per-channel discovery holder counts. */
+  const counts = () => {
+    const s = service as unknown as {
+      bleDiscoveryRefCount: number;
+      usbDiscoveryRefCount: number;
+    };
+    return { ble: s.bleDiscoveryRefCount, usb: s.usbDiscoveryRefCount };
+  };
+  const setBleEnabled = (enabled: boolean) => {
+    (service as unknown as { bleEnabled: boolean }).bleEnabled = enabled;
+  };
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
+  };
+
+  let bleSubs: { unsubscribe: jest.Mock }[];
+  let usbSubs: { unsubscribe: jest.Mock }[];
+
+  beforeEach(() => {
+    jest
+      .spyOn(
+        service as unknown as {
+          ensureBlePermissions: () => Promise<boolean>;
+        },
+        'ensureBlePermissions'
+      )
+      .mockResolvedValue(true);
+    bleSubs = [];
+    usbSubs = [];
+    mockBleTransport.listen.mockReset().mockImplementation(() => {
+      const sub = { unsubscribe: jest.fn() };
+      bleSubs.push(sub);
+      return sub;
+    });
+    mockHidTransport.listen.mockReset().mockImplementation(() => {
+      const sub = { unsubscribe: jest.fn() };
+      usbSubs.push(sub);
+      return sub;
+    });
+  });
+
+  it('releaseIsIdempotent', async () => {
+    const holder = await service.startDiscovery({ ble: false, usb: true });
+    const lease = await service.startDiscovery({ ble: false, usb: true });
+    expect(counts().usb).toBe(2);
+
+    lease();
+    lease();
+
+    expect(counts().usb).toBe(1);
+    expect(usbSubs[0].unsubscribe).not.toHaveBeenCalled();
+    holder();
+    expect(counts().usb).toBe(0);
+    expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('disabledChannelReleaseDoesNotDropOtherHolder', async () => {
+    const holder = await service.startDiscovery({ ble: true, usb: false });
+    expect(counts().ble).toBe(1);
+
+    // A lease taken while BLE is disabled holds no BLE count, so its release
+    // must not take the other holder's.
+    setBleEnabled(false);
+    const lease = await service.startDiscovery({ ble: true, usb: false });
+    expect(counts().ble).toBe(1);
+    lease();
+
+    expect(counts().ble).toBe(1);
+    expect(bleSubs[0].unsubscribe).not.toHaveBeenCalled();
+    setBleEnabled(true);
+    holder();
+    expect(counts().ble).toBe(0);
+    expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('failedStartRollsBack', async () => {
+    mockHidTransport.listen.mockImplementationOnce(() => {
+      throw new Error('listen failed');
+    });
+
+    await expect(
+      service.startDiscovery({ ble: false, usb: true })
+    ).rejects.toThrow('listen failed');
+
+    expect(counts().usb).toBe(0);
+    // The next lease starts discovery again instead of joining a dead count.
+    const lease = await service.startDiscovery({ ble: false, usb: true });
+    expect(mockHidTransport.listen).toHaveBeenCalledTimes(2);
+    expect(counts().usb).toBe(1);
+    lease();
+    expect(counts().usb).toBe(0);
+  });
+
+  it('abortedConnectReleasesOnlyItsOwnScan', async () => {
+    const holder = await service.startDiscovery({ ble: true, usb: true });
+    expect(counts()).toEqual({ ble: 1, usb: 1 });
+
+    // An unknown BLE device that never appears: connect holds its own BLE
+    // scan and waitForDevice scans both channels.
+    const abort = new AbortController();
+    const outcome = service
+      .connect('ble-absent', { transportType: 'ble', signal: abort.signal })
+      .then(
+        () => null,
+        (error: Error) => error
+      );
+    await jest.advanceTimersByTimeAsync(100);
+    expect(counts()).toEqual({ ble: 3, usb: 2 });
+
+    abort.abort();
+    await flushMicrotasks();
+
+    expect((await outcome)?.message).toBe('Connection cancelled');
+    expect(counts()).toEqual({ ble: 1, usb: 1 });
+    expect(bleSubs).toHaveLength(1);
+    expect(bleSubs[0].unsubscribe).not.toHaveBeenCalled();
+    expect(usbSubs[0].unsubscribe).not.toHaveBeenCalled();
+    holder();
+    expect(counts()).toEqual({ ble: 0, usb: 0 });
+    expect(bleSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
+    expect(usbSubs[0].unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

@@ -19,6 +19,7 @@ import {
   ledgerTransportService,
   LedgerDeviceInfo,
   LedgerPermissionsStatus,
+  type DiscoveryRelease,
 } from '@/services/ledger/transport';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -134,8 +135,11 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
   const [isInitializing, setIsInitializing] = useState<boolean>(autoInitialize);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const discoveryActiveRef = useRef(false);
-  const discoveryStartPromiseRef = useRef<Promise<void> | null>(null);
+  // This list's own discovery hold, released once when the list stops.
+  const discoveryReleaseRef = useRef<DiscoveryRelease | null>(null);
+  const discoveryStartPromiseRef = useRef<Promise<DiscoveryRelease> | null>(
+    null
+  );
 
   const handleError = useCallback(
     (message: string) => {
@@ -148,7 +152,7 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
   );
 
   const ensureDiscoveryActive = useCallback(async () => {
-    if (discoveryActiveRef.current) {
+    if (discoveryReleaseRef.current) {
       return;
     }
 
@@ -157,8 +161,8 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
         ledgerTransportService.startDiscovery();
 
       discoveryStartPromiseRef.current
-        .then(() => {
-          discoveryActiveRef.current = true;
+        .then((release) => {
+          discoveryReleaseRef.current = release;
         })
         .catch((error) => {
           console.warn('Failed to start Ledger discovery', error);
@@ -173,15 +177,15 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
 
   const stopDiscoverySession = useCallback(() => {
     const stop = () => {
-      if (!discoveryActiveRef.current) {
-        return;
-      }
-      ledgerTransportService.stopDiscovery();
-      discoveryActiveRef.current = false;
+      const release = discoveryReleaseRef.current;
+      discoveryReleaseRef.current = null;
+      release?.();
     };
 
+    // A pending start is stopped once it settles; a failed start holds
+    // nothing, and its error is already reported where it started.
     if (discoveryStartPromiseRef.current) {
-      discoveryStartPromiseRef.current.finally(stop);
+      discoveryStartPromiseRef.current.then(stop, () => {});
       return;
     }
 

@@ -47,8 +47,7 @@ jest.mock('@/services/wallet', () => ({
 }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
-    startDiscovery: jest.fn(),
-    stopDiscovery: jest.fn(),
+    startDiscovery: jest.fn(async () => () => {}),
     on: jest.fn(),
     off: jest.fn(),
     getConnectedDevice: jest.fn(),
@@ -175,7 +174,7 @@ beforeEach(() => {
   transport.connect.mockReset().mockResolvedValue(undefined);
   transport.getDevices.mockReturnValue([DEVICE]);
   transport.getConnectedDevice.mockReturnValue(DEVICE);
-  transport.startDiscovery.mockReset().mockResolvedValue(undefined);
+  transport.startDiscovery.mockReset().mockResolvedValue(() => {});
   (ledgerAlgorandService.verifyApp as jest.Mock).mockResolvedValue(undefined);
   (
     LedgerAlgorandService.isCurrentlySigningTransaction as jest.Mock
