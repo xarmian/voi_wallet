@@ -393,8 +393,34 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     expect(importSpy).toHaveBeenCalledTimes(1);
     expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
     expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(
+      (await MultiAccountWalletService.readWalletStrict())?.accounts ?? []
+    ).toEqual([]);
+
+    // The exit still leads out: with no PIN left, a second removal reads
+    // back as done and new-PIN setup completes the import under a PIN.
+    alertSpy.mockClear();
+    const [, confirmAgain] = await openExit(screen);
+    await act(async () => {
+      await confirmAgain.onPress?.();
+    });
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+    alertSpy.mockClear();
+    await setNewPin(screen);
+    await waitFor(() =>
+      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(importSpy).toHaveBeenCalledTimes(2);
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
     const wallet = await MultiAccountWalletService.readWalletStrict();
-    expect(wallet?.accounts ?? []).toEqual([]);
+    expect(wallet?.accounts.map((account) => account.type)).toEqual([
+      AccountType.STANDARD,
+    ]);
+    const stored = JSON.parse(
+      mockPlatform.__secure.get(SECRET(wallet!.accounts[0].id))!
+    );
+    expect(stored.authMethod).toBe('pin');
     await screen.unmount();
   });
 
