@@ -21,6 +21,7 @@ import {
   WIPE_SCREEN_DEADLINE_MS,
   withTimeout,
 } from '@/services/wipe/deadline';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
@@ -122,7 +123,10 @@ export default function SecureStorageUnavailableScreen({
   // Each reset press is one attempt. A wipe that outlived the deadline is
   // followed only while its attempt is the latest: a second press joins the
   // same wipe (wipeAllLocalData returns the running one) and owns its outcome,
-  // so one outcome shows one notice.
+  // so one outcome shows one notice. The press also claims the wipe outcome for
+  // the whole app (claimWipeOutcome), so the lock screen's Delete Everything,
+  // which can be waiting on the same wipe, reports nothing once this press has
+  // taken it over.
   const attemptRef = useRef(0);
 
   const busy = isRetrying || isResetting;
@@ -207,6 +211,7 @@ export default function SecureStorageUnavailableScreen({
         // complete; an incomplete wipe is finished by the next
         // launch. A keychain that fails every read can't support wallet setup
         // either; wiping metadata here would recreate TASK-413's orphan-PIN state.
+        claimWipeOutcome();
         wipe = wipeAllLocalData();
         await withTimeout(wipe, WIPE_SCREEN_DEADLINE_MS, 'wipe');
       } catch (error) {

@@ -35,6 +35,7 @@ import {
   WIPE_SCREEN_DEADLINE_MS,
   withTimeout,
 } from '@/services/wipe/deadline';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import {
   isCacheOnlyWipeFailure,
   showWipeCompleteNotice,
@@ -230,8 +231,9 @@ export default function LockScreen({
   }, [throttle.lockedUntil, refreshThrottle]);
 
   // Delete Everything outlives a press: a wipe still running at the deadline is
-  // followed after the screen has reported it incomplete (TASK-593). The follow
-  // finishes only while this screen is mounted and its attempt is the latest.
+  // followed after the screen has reported it incomplete (TASK-593). Whether
+  // this screen is still mounted decides only whether it navigates and touches
+  // its own state; who reports the outcome is the press's claim (performReset).
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -239,7 +241,6 @@ export default function LockScreen({
       mountedRef.current = false;
     };
   }, []);
-  const resetAttemptRef = useRef(0);
   // The wipe can finish after this screen is gone, and recheckAuthState is
   // recreated on every AuthContext render, so a late finish takes the latest
   // one the screen was given.
@@ -493,25 +494,33 @@ export default function LockScreen({
   };
 
   /**
-   * The screen already reported this wipe incomplete at the deadline (or was
-   * unmounted before it). If the wipe later completes and no later attempt took
-   * it over, finish it: as an on-time wipe does while this screen is mounted,
-   * and with only the re-check and the notice once it is gone. A late result
-   * with only library caches left is finished too (TASK-597), with the caches
-   * notice. Any other late failure shows no new notice.
+   * The result of a wipe that finished, reported by the press that owns it
+   * (isOwner is that press's claim, see performReset), and by no other. A
+   * mounted screen goes on to Onboarding (finishWipe). An unmounted one
+   * (a failed-closed boot replaced it with the recovery screen) leaves
+   * navigation and local state to the screen that is gone, and only re-checks
+   * and shows the notice.
    */
-  const followLateWipe = (wipe: Promise<void>, attempt: number) => {
+  const reportFinishedWipe = (
+    isOwner: () => boolean,
+    cachesLeft?: WipeCachesIncompleteError
+  ): Promise<void> => {
+    if (!isOwner()) return Promise.resolve();
+    return mountedRef.current
+      ? finishWipe(cachesLeft)
+      : recheckAndNotify(cachesLeft);
+  };
+
+  /**
+   * The screen already reported this wipe incomplete at the deadline. If the
+   * wipe later completes and this press still owns its outcome, report it as an
+   * on-time wipe is reported. A late result with only library caches left is
+   * finished too (TASK-597), with the caches notice. Any other late failure
+   * shows no new notice.
+   */
+  const followLateWipe = (wipe: Promise<void>, isOwner: () => boolean) => {
     const finishLate = (cachesLeft?: WipeCachesIncompleteError) => {
-      if (resetAttemptRef.current !== attempt) return;
-      // Unmounted: the boot's join of this wipe left the notice to the screen
-      // that started it, and after the join failed closed nothing else
-      // re-checks, so the user would stay on the recovery screen. Navigation
-      // and local state belong to the mounted screen, so only the re-check and
-      // the notice run.
-      const finish = mountedRef.current
-        ? finishWipe(cachesLeft)
-        : recheckAndNotify(cachesLeft);
-      finish.catch((error: unknown) => {
+      reportFinishedWipe(isOwner, cachesLeft).catch((error: unknown) => {
         console.error('Late reset finish error:', redactError(error));
       });
     };
@@ -524,20 +533,23 @@ export default function LockScreen({
   };
 
   const performReset = async () => {
-    // Each press is one attempt. A second press while a wipe runs joins it
-    // (wipeAllLocalData returns the running one) and owns its outcome, so one
-    // outcome shows one notice.
-    resetAttemptRef.current += 1;
-    const attempt = resetAttemptRef.current;
+    // Several callers can wait on one wipe: wipeAllLocalData returns the running
+    // one to a second caller, and the recovery screen's Reset and the boot's join
+    // can be among them. Each press claims the outcome just before it calls the
+    // wipe, and reports it (a notice, the re-check, the navigation) only while
+    // no later press has claimed it, so one outcome is reported once. Whether
+    // this screen is still mounted does not decide who reports: it decides only
+    // whether the report navigates (reportFinishedWipe).
+    const isOwner = claimWipeOutcome();
     // TASK-469: one bounded, verified wipe. It resolves ONLY when everything is
     // erased; on any failure the user stays on this screen with a plain message
     // and the wipe request stays recorded, so the next launch finishes it.
-    // TASK-597: a result with only library caches left is the exception. Every
+    // TASK-597: a wipe that failed ONLY on library caches is finished: every
     // key and storage step is confirmed and the wipe cleared its request, so it
     // goes on to Onboarding as success does, with the caches notice instead
     // (as the boot resume in AuthContext does).
-    // TASK-593: a wipe still running at the deadline is reported incomplete and
-    // then followed (followLateWipe).
+    // TASK-593: a wipe still running at the deadline is reported incomplete
+    // and then followed (followLateWipe).
     let cachesLeft: WipeCachesIncompleteError | undefined;
     let wipe: Promise<void> | undefined;
     try {
@@ -546,20 +558,17 @@ export default function LockScreen({
     } catch (error) {
       console.error('Reset error:', redactError(error));
       if (!isCacheOnlyWipeFailure(error)) {
-        if (resetAttemptRef.current !== attempt) return;
-        // An unmounted screen has been replaced by the recovery screen, which
-        // reports the state itself.
-        if (mountedRef.current) showWipeIncompleteNotice(error);
+        if (!isOwner()) return;
+        showWipeIncompleteNotice(error);
         // Past the deadline the wipe is still running: keep following it.
         if (wipe && error instanceof StepTimeoutError)
-          followLateWipe(wipe, attempt);
+          followLateWipe(wipe, isOwner);
         return;
       }
       cachesLeft = error;
     }
-    if (resetAttemptRef.current !== attempt) return;
 
-    await finishWipe(cachesLeft);
+    await reportFinishedWipe(isOwner, cachesLeft);
   };
 
   const renderPinDots = () => {

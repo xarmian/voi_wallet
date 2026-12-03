@@ -18,6 +18,7 @@ import { render, fireEvent, act } from '@testing-library/react-native';
 
 import SecureStorageUnavailableScreen from '../SecureStorageUnavailableScreen';
 import { WIPE_SCREEN_DEADLINE_MS } from '@/services/wipe/deadline';
+import { claimWipeOutcome } from '@/services/wipe/outcomeOwner';
 import { AccountSecureStorage } from '@/services/secure';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { clearLibraryCaches, wipeAllLocalData } from '@/services/wipe';
@@ -606,6 +607,16 @@ describe('SecureStorageUnavailableScreen — reset escape hatch (TASK-213)', () 
       expect(count(WIPE_INCOMPLETE_NOTICE.title)).toBe(1);
       expect(mockClearAllWallets).toHaveBeenCalledTimes(1);
       expect(onRetry).toHaveBeenCalledTimes(1);
+      alertSpy.mockRestore();
+    });
+
+    it('a reset press claims the wipe outcome, so an earlier press elsewhere no longer owns it (TASK-593)', async () => {
+      // A press made earlier, as the lock screen's Delete Everything makes one.
+      const earlierPress = claimWipeOutcome();
+      expect(earlierPress()).toBe(true);
+      holdClearAll();
+      const { alertSpy } = await startReset();
+      expect(earlierPress()).toBe(false);
       alertSpy.mockRestore();
     });
   });
