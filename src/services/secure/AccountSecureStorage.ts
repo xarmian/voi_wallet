@@ -6064,6 +6064,8 @@ export class AccountSecureStorage {
    * key-bearing wallet this THROWS. The genuine "no PIN" escape hatch is the
    * explicit, mnemonic-required destructive Reset Wallet, never a silent
    * downgrade. Watch-only wallets (no key material) may still remove the PIN.
+   * A refused delete of the secure-store PIN throws, so it is never reported
+   * as removed.
    *
    * The enumerate-then-delete runs under the global key-mutation mutex so a
    * concurrent storeAccount can't add a key between the check and the delete
@@ -6088,8 +6090,17 @@ export class AccountSecureStorage {
         }
 
         // Watch-only (no key material) — safe to remove the credential.
+        // The secure-store copy is the primary PIN, so its delete is awaited
+        // and a refusal throws, so the caller never reports a PIN removed that
+        // may still be there. A still-readable PIN makes a retry run the
+        // whole cleanup again (on Android the adapter clears its presence
+        // sentinel even on a refusal, so an item that is also unreadable then
+        // reads as absent). It is not bounded: a delete abandoned at a
+        // timeout could land after a retry has set a new PIN. It runs after
+        // the AsyncStorage copy, so once it succeeds nothing below can throw.
+        // A leftover salt holds no secret and keeps no PIN in place.
         await storage.removeItem(this.PIN_KEY);
-        await secureStorage.deleteItem(this.PIN_KEY).catch(() => {});
+        await secureStorage.deleteItem(this.PIN_KEY);
         await storage.removeItem(this.SALT_KEY).catch(() => {});
         await secureStorage.deleteItem(this.SALT_KEY).catch(() => {});
         this.legacyCheckRequired = undefined;
