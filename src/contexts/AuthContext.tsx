@@ -172,6 +172,14 @@ export interface AuthContextType {
   /** Empty the session vault: the old-PIN restore calls it when the user leaves,
    *  cancels, finishes, backgrounds the app or the lock timeout fires. */
   clearRestoreVault: () => void;
+  /**
+   * TASK-590: set the one handler called when an auth check finishes a pending
+   * wipe (completely, or with only library caches left), before the verdict
+   * that follows lifts the lock cover. Not called when the wipe fails closed.
+   * Returns an unregister that clears the handler only if it is still this one.
+   * Stable identity.
+   */
+  registerWipeFinishedHandler: (handler: () => void) => () => void;
 }
 
 export type RestoreUnlockResult =
@@ -330,6 +338,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // so a boot where the reconcile could not run (strict reads failed) retries next boot.
   const bootReconcileDoneRef = useRef(false);
 
+  // TASK-590: the handler an auth check calls once it has finished a pending
+  // wipe, while the auth state is still the locked state the check started from.
+  const wipeFinishedHandlerRef = useRef<(() => void) | null>(null);
+  const registerWipeFinishedHandler = useCallback((handler: () => void) => {
+    wipeFinishedHandlerRef.current = handler;
+    return () => {
+      if (wipeFinishedHandlerRef.current === handler) {
+        wipeFinishedHandlerRef.current = null;
+      }
+    };
+  }, []);
+
   useEffect(() => {
     checkInitialAuthState();
     // Capture the subscription remover so the effect cleanup can tear the
@@ -446,6 +466,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // boot started and stopped waiting on at its 30 s bound is still followed:
       // when it finishes, the boot re-checks and shows the notice while it
       // still owns the outcome.
+      // A wipe that finished here (completely, or with only caches left) calls
+      // the registered wipe-finished handler (TASK-590) before any lock read,
+      // while the auth state is still locked, so the navigator under the cover
+      // is reset to Onboarding before the setup verdict below lifts the cover.
+      // A wipe that fails closed does not call it: the recovery screen replaces
+      // the navigator, and its Retry remounts it at its initial route.
       // Skipped on a LIVE unlocked session (a recheck after ChangePin etc.): unlock
       // refuses while a wipe is pending (below) and wipes start from the lock and
       // recovery screens, so an unlocked session cannot have one pending, and a
@@ -562,6 +588,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             if (startedHere && isOwner()) showWipeIncompleteNotice(error);
           }
           if (finished && startedHere && isOwner()) showWipeCompleteNotice();
+          try {
+            wipeFinishedHandlerRef.current?.();
+          } catch (error) {
+            console.error('Wipe-finished handler error:', redactError(error));
+          }
         }
       }
 
@@ -1074,9 +1105,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // TASK-469: a pending wipe request blocks EVERY unlock. Without this the user
   // could unlock the half-wiped wallet a failed Delete Everything leaves behind,
   // create or import new data, and have a later boot (which finishes the wipe)
-  // erase it. If a wipe is pending, run the same finish the boot does (it routes
-  // to onboarding on success or the recovery screen on failure) and refuse. An
-  // unreadable marker refuses too: fail closed.
+  // erase it. If a wipe is pending, run the same finish the boot does and
+  // refuse. On success the finish resets the navigator to Onboarding through
+  // the registered wipe-finished handler while the cover is still up
+  // (TASK-590), then lands on setup; on failure it lands on the recovery
+  // screen. An unreadable marker refuses too: fail closed.
   const unlockRefusalRef = useRef<'wipe_pending' | null>(null);
   const consumeUnlockRefusal = (): 'wipe_pending' | null => {
     const reason = unlockRefusalRef.current;
@@ -1477,6 +1510,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     canOfferBiometricForRestore,
     unlockForRestoreWithBiometrics,
     clearRestoreVault,
+    registerWipeFinishedHandler,
   };
 
   return (

@@ -76,7 +76,8 @@ async function run(state: { isLocked: boolean; isAuthenticated: boolean }) {
     );
     jest.mocked(useAuth).mockReturnValue({
       authState: { ...base, ...state },
-    } as ReturnType<typeof useAuth>);
+      registerWipeFinishedHandler: () => () => {},
+    } as unknown as ReturnType<typeof useAuth>);
     const view = await render(gate());
     const press = async (label: string) =>
       await fireEvent.press(
@@ -89,7 +90,8 @@ async function run(state: { isLocked: boolean; isAuthenticated: boolean }) {
 
     jest.mocked(useAuth).mockReturnValue({
       authState: base,
-    } as ReturnType<typeof useAuth>);
+      registerWipeFinishedHandler: () => () => {},
+    } as unknown as ReturnType<typeof useAuth>);
     await view.rerender(gate());
     await press('Reject');
     expect(onReject).toHaveBeenCalledTimes(1);

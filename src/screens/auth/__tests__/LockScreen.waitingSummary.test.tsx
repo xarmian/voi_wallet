@@ -21,6 +21,7 @@ jest.mock('@/contexts/AuthContext', () => ({
     unlockWithBiometrics: mockBiometric,
     recheckAuthState: jest.fn(),
     consumeUnlockRefusal: jest.fn(),
+    registerWipeFinishedHandler: () => () => {},
   }),
 }));
 jest.mock('@/services/secure', () => ({

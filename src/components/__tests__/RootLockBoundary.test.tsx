@@ -65,6 +65,8 @@ const unlocked: CoverInput = {
   securityUnavailable: false,
 };
 let auth: CoverInput;
+let registerWipeFinished: jest.Mock<() => void, [() => void]>;
+let unregisterWipeFinished: jest.Mock;
 let handlers: Set<Parameters<typeof BackHandler.addEventListener>[1]>;
 let removeBack: jest.Mock;
 function Child() {
@@ -126,11 +128,17 @@ function content(view: Awaited<ReturnType<typeof render>>) {
 beforeEach(() => {
   AppState.currentState = 'active';
   auth = { ...unlocked };
-  jest
-    .mocked(useAuth)
-    .mockImplementation(
-      () => ({ authState: auth }) as ReturnType<typeof useAuth>
-    );
+  unregisterWipeFinished = jest.fn();
+  registerWipeFinished = jest.fn(
+    (_handler: () => void) => unregisterWipeFinished
+  );
+  jest.mocked(useAuth).mockImplementation(
+    () =>
+      ({
+        authState: auth,
+        registerWipeFinishedHandler: registerWipeFinished,
+      }) as unknown as ReturnType<typeof useAuth>
+  );
   mockMounted = 0;
   mockMaximum = 0;
   mockMounts = 0;
@@ -476,4 +484,40 @@ it('DEFECT a complete Delete Everything on the lock screen resets the root to On
     index: 0,
     routes: [{ name: 'Onboarding' }],
   });
+});
+
+// TASK-590: an unlock that finishes a pending wipe calls this handler while the
+// cover is still up, so the navigator is on Onboarding before the cover lifts.
+it('DEFECT the wipe-finished handler resets the root to Onboarding only once the navigator is ready (TASK-590)', async () => {
+  const nav = navigation('Main');
+  auth = { ...unlocked, isLocked: true, isAuthenticated: false };
+  await render(tree(nav));
+  expect(registerWipeFinished).toHaveBeenCalled();
+  const handler = registerWipeFinished.mock.lastCall![0];
+  expect(nav.value.resetRoot).not.toHaveBeenCalled();
+  await act(async () => {
+    handler();
+  });
+  expect(nav.value.resetRoot).toHaveBeenCalledTimes(1);
+  expect(nav.value.resetRoot).toHaveBeenCalledWith({
+    index: 0,
+    routes: [{ name: 'Onboarding' }],
+  });
+
+  await nav.emit(null);
+  expect(nav.value.isReady()).toBe(false);
+  await act(async () => {
+    handler();
+  });
+  expect(nav.value.resetRoot).toHaveBeenCalledTimes(1);
+});
+it('DEFECT unmount unregisters the wipe-finished handler (TASK-590)', async () => {
+  const nav = navigation('Main');
+  const view = await render(tree(nav));
+  expect(registerWipeFinished).toHaveBeenCalled();
+  expect(unregisterWipeFinished).not.toHaveBeenCalled();
+  await view.unmount();
+  expect(unregisterWipeFinished).toHaveBeenCalledTimes(
+    registerWipeFinished.mock.calls.length
+  );
 });

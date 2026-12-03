@@ -69,7 +69,7 @@ export default function RootLockBoundary({
   navigationRef: { current: NavigationRefLike | null };
   children: React.ReactNode;
 }): React.JSX.Element {
-  const { authState } = useAuth();
+  const { authState, registerWipeFinishedHandler } = useAuth();
   const [focusedRoute, setFocusedRoute] = useState<string | null>(null);
   const subscribed = useRef<NavigationRefLike | null>(null);
   const unsubscribe = useRef<(() => void) | undefined>(undefined);
@@ -123,6 +123,16 @@ export default function RootLockBoundary({
       routes: [{ name: 'Onboarding' }],
     });
   }, [navigationRef]);
+  // TASK-590: an unlock that finishes a pending wipe resets the root here while
+  // the cover is still up, before the setup verdict lifts it. On boot no
+  // navigator is mounted yet, and its initial route is already Onboarding.
+  useEffect(
+    () =>
+      registerWipeFinishedHandler(() => {
+        if (navigationRef.current?.isReady()) toOnboarding();
+      }),
+    [registerWipeFinishedHandler, navigationRef, toOnboarding]
+  );
   useLayoutEffect(() => {
     setCovered(covered);
     return () => setCovered(false);
