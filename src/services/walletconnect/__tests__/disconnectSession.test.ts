@@ -99,7 +99,11 @@ jest.mock('@/services/walletconnect/v1', () => ({
   },
 }));
 
-import { WalletConnectService } from '../index';
+import {
+  WalletConnectRestartRequiredError,
+  WalletConnectService,
+} from '../index';
+import { runWipeResets } from '@/services/wipe/gate';
 
 const USER_DISCONNECTED = { code: 6000, message: 'User disconnected.' };
 
@@ -240,5 +244,22 @@ describe('WalletConnectService.disconnectSession (v2)', () => {
     expect(activeTopics()).toContain('topic-t4');
     expect(emit).not.toHaveBeenCalledWith('session_disconnected', 'topic-t4');
     expect(emit).not.toHaveBeenCalledWith('sessions_changed');
+  });
+
+  // Last: the wipe moves the epoch for every later case in this file.
+  it('reports nothing for a session when a wipe runs during the SDK disconnect', async () => {
+    await seed('topic-t5');
+    mockSignClientDisconnect.mockImplementationOnce(async () => {
+      runWipeResets();
+    });
+    spies.push(jest.spyOn(console, 'error').mockImplementation(() => {}));
+    spyEmit();
+
+    await expect(
+      service().disconnectSession('topic-t5')
+    ).rejects.toBeInstanceOf(WalletConnectRestartRequiredError);
+
+    expect(mockSignClientDisconnect).toHaveBeenCalledTimes(1);
+    expect(emit).not.toHaveBeenCalledWith('session_disconnected', 'topic-t5');
   });
 });

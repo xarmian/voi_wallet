@@ -1125,7 +1125,8 @@ export class WalletConnectService extends EventEmitter {
       }
 
       // Otherwise, disconnect v2 session
-      this.refuseAfterWipe(wipeEpoch());
+      const epoch = wipeEpoch();
+      this.refuseAfterWipe(epoch);
       const signClient = this.client.getProvider().client;
 
       // A topic the sign client no longer holds has no peer to notify: only
@@ -1141,10 +1142,19 @@ export class WalletConnectService extends EventEmitter {
       // provider's disconnect() takes no topic: it acts on the session the
       // provider picked at startup (and throws when it has none), not on this
       // one.
-      await signClient.disconnect({
-        topic,
-        reason: getSdkError('USER_DISCONNECTED'),
-      });
+      try {
+        await signClient.disconnect({
+          topic,
+          reason: getSdkError('USER_DISCONNECTED'),
+        });
+      } finally {
+        // A wipe that ran during the SDK call: the disconnect's publish may
+        // have reopened the relay the wipe closed, so close it again.
+        if (restartRequired) this.closeRelayForWipe();
+      }
+      // The wipe already cleared our bookkeeping and announced it; nothing is
+      // removed or reported for a session of the wiped wallet.
+      this.refuseAfterWipe(epoch);
 
       this.activeSessions.delete(topic);
       this.emit('session_disconnected', topic);
