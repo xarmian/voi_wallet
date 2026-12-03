@@ -432,9 +432,10 @@ export class AccountSecureStorage {
   // NEVER roll a failed rewrap back by writing a stale full-payload snapshot (it
   // could clobber a legitimate concurrent write) — roll back by dropping only the
   // specific unproven blob (dropBlob). The chain never rejects (outcomes are
-  // swallowed) so one failing task cannot poison later ones. verifyPin is called
-  // BEFORE acquiring this lock (it takes the SEPARATE throttle mutex), so the two
-  // mutexes never nest and cannot deadlock.
+  // swallowed) so one failing task cannot poison later ones. The lock order is
+  // the key mutex, then the throttle mutex (changePin calls verifyPin inside the
+  // key lock; verifyPin takes the SEPARATE throttle mutex). That cannot
+  // deadlock because nothing takes the key mutex inside the throttle path.
   // ───────────────────────────────────────────────────────────────────────────
   private static keyMutationChain: Promise<unknown> = Promise.resolve();
 
@@ -1696,12 +1697,33 @@ export class AccountSecureStorage {
     return `t${this.pendingCreateTokenCounter}`;
   }
 
+  /**
+   * A general-storage read, bounded only when the caller passes `timeoutMs`
+   * (TASK-593: the wipe does; every other caller reads as before, unbounded).
+   * A timeout throws like any read error; it never reads as "absent", and the
+   * abandoned read's late value is ignored.
+   */
+  private static readPlain(
+    key: string,
+    label: string,
+    opts?: { timeoutMs?: number }
+  ): Promise<string | null> {
+    const read = storage.getItem(key);
+    return opts?.timeoutMs === undefined
+      ? read
+      : this.withTimeout(read, opts.timeoutMs, label);
+  }
+
   /** Read the durable pending-creation journal. PLAIN storage op (no mutex) —
    *  callers hold the key-mutation mutex around any read-modify-write. */
-  private static async readPendingCreateJournal(): Promise<
-    Record<string, string>
-  > {
-    const raw = await storage.getItem(this.PENDING_CREATES_KEY);
+  private static async readPendingCreateJournal(opts?: {
+    timeoutMs?: number;
+  }): Promise<Record<string, string>> {
+    const raw = await this.readPlain(
+      this.PENDING_CREATES_KEY,
+      'Pending create journal read',
+      opts
+    );
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw) as unknown;
@@ -2627,8 +2649,14 @@ export class AccountSecureStorage {
   }
 
   /** Strict, id-only quarantine registry used by boot reconcile and full wipes. */
-  static async readQuarantinedIdsStrict(): Promise<string[]> {
-    const raw = await storage.getItem(this.QUARANTINED_IDS_KEY);
+  static async readQuarantinedIdsStrict(opts?: {
+    timeoutMs?: number;
+  }): Promise<string[]> {
+    const raw = await this.readPlain(
+      this.QUARANTINED_IDS_KEY,
+      'Quarantine registry read',
+      opts
+    );
     if (raw == null) return [];
     const parsed: unknown = JSON.parse(raw);
     if (
@@ -2644,12 +2672,20 @@ export class AccountSecureStorage {
    * (the keychain cannot list keys), so when it is corrupt recover every quoted
    * id from the raw text instead of dropping it. A storage read failure still
    * propagates. Ids only; nothing is logged but the fact of recovery.
+   * `opts.timeoutMs` bounds both reads (the wipe passes it, TASK-593); a
+   * timeout throws.
    */
-  static async readQuarantinedIdsSalvaged(): Promise<string[]> {
+  static async readQuarantinedIdsSalvaged(opts?: {
+    timeoutMs?: number;
+  }): Promise<string[]> {
     try {
-      return await this.readQuarantinedIdsStrict();
+      return await this.readQuarantinedIdsStrict(opts);
     } catch (error) {
-      const raw = await storage.getItem(this.QUARANTINED_IDS_KEY);
+      const raw = await this.readPlain(
+        this.QUARANTINED_IDS_KEY,
+        'Quarantine registry read',
+        opts
+      );
       if (raw == null) throw error;
       console.warn('[quarantine] registry unreadable; salvaging ids');
       const ids = [...raw.matchAll(/"([^"\\]+)"/g)].map((m) => m[1]);
@@ -4193,8 +4229,13 @@ export class AccountSecureStorage {
   }
 
   /** RAW deleteAccount (no mutex acquire) — for callers already holding it
-   *  (e.g. clearAll). */
-  private static async deleteAccountLocked(accountId: string): Promise<void> {
+   *  (e.g. clearAll). `opts.timeoutMs` bounds the account-list read of the
+   *  final list update (the wipe passes it, TASK-593); other callers pass
+   *  nothing. */
+  private static async deleteAccountLocked(
+    accountId: string,
+    opts?: { timeoutMs?: number }
+  ): Promise<void> {
     // A wallet account's found-key verdicts are cleared by deleteAccount
     // before this runs. The other callers (the bulk wipe, create rollbacks,
     // found-key deletes) delete ids no verdict is expected to name; a rare
@@ -4215,7 +4256,7 @@ export class AccountSecureStorage {
       await this.boundedStorageRemove(this.metadataKey(accountId));
 
       // Update account list
-      await this.removeFromAccountList(accountId);
+      await this.removeFromAccountList(accountId, opts);
     } catch (error) {
       if (
         error instanceof WriteOutcomeUnknownError ||
@@ -4256,9 +4297,21 @@ export class AccountSecureStorage {
     if (unresolved.size > 0) throw new WipeIncompleteError([...unresolved]);
   }
 
-  static async getAllAccountIds(): Promise<string[]> {
+  /**
+   * `opts.timeoutMs` bounds the primary list read (TASK-593; the wipe passes
+   * it). A timeout throws; it never reads as an empty list, which would make a
+   * caller skip ids and a later list rewrite drop them. The legacy fallback
+   * below is always bounded.
+   */
+  static async getAllAccountIds(opts?: {
+    timeoutMs?: number;
+  }): Promise<string[]> {
     try {
-      const stored = await storage.getItem(this.METADATA_LIST_KEY);
+      const stored = await this.readPlain(
+        this.METADATA_LIST_KEY,
+        'Account list read',
+        opts
+      );
       if (stored) {
         return JSON.parse(stored) as string[];
       }
@@ -4668,9 +4721,13 @@ export class AccountSecureStorage {
     }
   }
 
-  private static async removeFromAccountList(accountId: string): Promise<void> {
+  private static async removeFromAccountList(
+    accountId: string,
+    opts?: { timeoutMs?: number }
+  ): Promise<void> {
     try {
-      const accountIds = await this.getAllAccountIds();
+      // A failed or timed-out read throws here, before any list rewrite.
+      const accountIds = await this.getAllAccountIds(opts);
       const updatedIds = accountIds.filter((id) => id !== accountId);
       // A delete or wipe is never refused: this list rewrite skips the guard.
       await this.boundedStorageSet(
@@ -6532,11 +6589,35 @@ export class AccountSecureStorage {
         // list is written AFTER the secret), so deleting only listed ids would
         // leave that secret orphaned. Union the journaled ids with the account
         // list and delete every one, then clear the journal.
-        const journal = await this.readPendingCreateJournal();
+        //
+        // TASK-593: the three reads below, and the account-list read inside each
+        // id's delete, are bounded, so a read that never settles cannot hold the
+        // wipe and the key mutex for good. A head read that fails or times out
+        // is reported by its key before anything is deleted, and the tombstone
+        // stays set so the next boot finishes the wipe. An id whose list read
+        // fails is reported by its secret key in the loop below.
+        const readBound = { timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS };
+        const headRead = async <T>(
+          key: string,
+          read: () => Promise<T>
+        ): Promise<T> => {
+          try {
+            return await read();
+          } catch {
+            throw new WipeIncompleteError([key]);
+          }
+        };
+        const journal = await headRead(this.PENDING_CREATES_KEY, () =>
+          this.readPendingCreateJournal(readBound)
+        );
         // A corrupt quarantine registry must never block a user-requested wipe:
         // erase what the listed + journaled ids cover and still drop the registry.
-        const quarantinedIds = await this.readQuarantinedIdsSalvaged();
-        const listedIds = await this.getAllAccountIds();
+        const quarantinedIds = await headRead(this.QUARANTINED_IDS_KEY, () =>
+          this.readQuarantinedIdsSalvaged(readBound)
+        );
+        const listedIds = await headRead(this.METADATA_LIST_KEY, () =>
+          this.getAllAccountIds(readBound)
+        );
         const idsToDelete = new Set<string>([
           ...listedIds,
           ...Object.keys(journal),
@@ -6548,7 +6629,7 @@ export class AccountSecureStorage {
         const failedKeys = new Set<string>();
         for (const accountId of idsToDelete) {
           try {
-            await this.deleteAccountLocked(accountId);
+            await this.deleteAccountLocked(accountId, readBound);
           } catch {
             failedCount += 1;
             failedKeys.add(this.secretKey(accountId));

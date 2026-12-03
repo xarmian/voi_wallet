@@ -408,7 +408,11 @@ test('clearAll keeps quarantine registry and throws when a quarantined delete fa
     )
     .mockRejectedValue(new Error('delete failed'));
   await expect(AccountSecureStorage.clearAll()).rejects.toThrow('1 account(s)');
-  expect(deleteLocked).toHaveBeenCalledWith('hidden');
+  // clearAll passes its read bound to each delete (TASK-593).
+  expect(deleteLocked).toHaveBeenCalledWith(
+    'hidden',
+    expect.objectContaining({ timeoutMs: expect.any(Number) })
+  );
   expect(mockPlainValues.has('voi_reconcile_quarantined_ids')).toBe(true);
   deleteLocked.mockRestore();
 });
