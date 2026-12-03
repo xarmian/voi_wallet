@@ -1196,10 +1196,10 @@ export class AccountSecureStorage {
   // Format-A account, unwrapKeyForRewrap decrypts via the DEVICE key regardless of
   // `secret`, so phase-3 (which re-encrypts under `secret` then decrypts under the
   // SAME `secret`) is SELF-REFERENTIAL — it proves the new blob is well-formed, NOT
-  // that `secret` is the credential. A stale/wrong secret (e.g. a biometric-
-  // convenience item left stale by a crash between a changePin commit and its
-  // refresh, loaded into the vault on a biometric unlock) would pass phase-3 and
-  // strand the account. So the FIRST thing migrateAccountToV2Locked does is
+  // that `secret` is the credential. A stale/wrong secret in the vault (the
+  // biometric unlock checks its item against the current credential before it
+  // fills the vault, so this gate is the second line, not the only one) would
+  // pass phase-3 and strand the account. So the FIRST thing migrateAccountToV2Locked does is
   // checkPinHash(secret): finalize ONLY if `secret` verifies against the CURRENT
   // PIN credential. That gate — not a caller precondition — is what makes the drop
   // safe. Serialized against every other key writer by the GLOBAL key-mutation
@@ -1258,10 +1258,10 @@ export class AccountSecureStorage {
     // a Format-A account, unwrapKeyForRewrap decrypts via the DEVICE key
     // REGARDLESS of `secret`, and phase-3 verify only proves the new blob decrypts
     // under that SAME supplied secret — NEITHER proves `secret` is a secret the
-    // user can reproduce. A stale/wrong secret (e.g. a biometric-convenience item
-    // left stale by a crash between a changePin commit and its refresh, then
-    // loaded into the vault on a biometric unlock) would otherwise finalize an
-    // account under a secret the current PIN can't reproduce → PERMANENT STRAND.
+    // user can reproduce. A stale/wrong secret in the vault (the biometric
+    // unlock already refuses an item the current credential does not verify;
+    // this gate does not rely on that) would otherwise finalize an account
+    // under a secret the current PIN can't reproduce → PERMANENT STRAND.
     // So REFUSE to migrate unless `secret` verifies against the CURRENT PIN
     // credential. Pure hash compare — NO throttle side effect (background op with
     // an already-unlocked session, not a guess) and deadlock-safe inside the key

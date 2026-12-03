@@ -58,8 +58,9 @@ export type BiometricUnlockOutcome =
 
 /**
  * Read the biometric-convenience secret and, if it verifies against the
- * current PIN credential, populate the session vault. Returns a discriminated outcome; performs NO React state or
- * AppLockSignal side effects (the caller owns those).
+ * current PIN credential, populate the session vault. Returns a discriminated
+ * outcome; performs NO React state or AppLockSignal side effects (the caller
+ * owns those).
  */
 export async function unlockVaultWithBiometrics(
   prompt: string
