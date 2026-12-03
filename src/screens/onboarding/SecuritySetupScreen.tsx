@@ -141,6 +141,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     secret: string;
     mode: SecretSource;
   } | null>(null);
+  // Set once the existing secret was removed here; the screen then only sets
+  // a new one.
+  const secretRemovedRef = useRef(false);
 
   React.useEffect(() => {
     checkBiometricAvailability();
@@ -160,7 +163,12 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     (async () => {
       if (!(await foundAccountsNeedExistingPin())) return;
       const source = await readExistingSecretSource();
-      if (cancelled || submittingRef.current || committedSecretRef.current) {
+      if (
+        cancelled ||
+        submittingRef.current ||
+        committedSecretRef.current ||
+        secretRemovedRef.current
+      ) {
         return;
       }
       enterExistingSecretStep(source);
@@ -234,6 +242,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         );
         return;
       }
+      // A secret verified earlier in this session is gone with the credential.
+      committedSecretRef.current = null;
+      secretRemovedRef.current = true;
       if (mountedRef.current) {
         setExistingSecretSource(null);
         setPin('');

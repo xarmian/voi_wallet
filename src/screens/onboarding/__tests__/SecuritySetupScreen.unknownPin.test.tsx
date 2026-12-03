@@ -99,6 +99,7 @@ jest.mock('@/components/common/GlassButton', () => {
 
 import { Alert, type AlertButton } from 'react-native';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountType } from '@/types/wallet';
 import { storeMnemonicSecret } from '@/utils/accountQRParser';
@@ -264,6 +265,128 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const wallet = await MultiAccountWalletService.readWalletStrict();
     expect(wallet?.accounts.map((account) => account.id)).toEqual(['ledger-1']);
     expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+    await screen.unmount();
+  });
+
+  it('after the existing PIN was verified and the import failed, the exit leads to a new PIN', async () => {
+    const slot = await deviceWithFoundKey();
+    const { screen, navigation } = await renderAtStep({
+      mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+      source: 'create',
+    });
+    const importSpy = jest
+      .spyOn(MultiAccountWalletService, 'importStandardAccount')
+      .mockRejectedValueOnce(new Error('import failed'));
+    const setupSpy = jest.spyOn(AccountSecureStorage, 'setupPin');
+
+    await fireEvent.changeText(screen.getByPlaceholderText('Enter PIN'), PIN);
+    await fireEvent.press(screen.getByTestId('complete-setup'));
+    await waitFor(() =>
+      expect(alertSpy).toHaveBeenCalledWith(
+        'Error',
+        'Failed to setup wallet security: import failed'
+      )
+    );
+    expect(setupSpy).not.toHaveBeenCalled();
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+
+    alertSpy.mockClear();
+    const [, confirm] = await openExit(screen);
+    await act(async () => {
+      await confirm.onPress?.();
+    });
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+
+    alertSpy.mockClear();
+    await setNewPin(screen);
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    await waitFor(() =>
+      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+    );
+    expect(setupSpy).toHaveBeenCalledTimes(1);
+    expect(setupSpy).toHaveBeenCalledWith(NEW_PIN, 'pin');
+    expect(importSpy).toHaveBeenCalledTimes(2);
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(true);
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(false);
+
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    expect(wallet?.accounts.map((account) => account.type)).toEqual([
+      AccountType.STANDARD,
+    ]);
+    const [account] = wallet!.accounts;
+    // Stored with a PIN in place: its key opens only through the PIN gate.
+    const stored = JSON.parse(mockPlatform.__secure.get(SECRET(account.id))!);
+    expect(stored.authMethod).toBe('pin');
+    SessionKeyVault.clear();
+    AccountSecureStorage.clearPrivateKeyCache();
+    const inspect = async () =>
+      (
+        await AccountSecureStorage.inspectSecretSlot(
+          account.id,
+          account.address
+        )
+      ).state;
+    expect(await inspect()).toBe('occupied-unreadable');
+    SessionKeyVault.set(NEW_PIN, 'pin');
+    expect(await inspect()).toBe('key-matches');
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+    await screen.unmount();
+  });
+
+  it('a mount check still in flight does not bring the step back after the exit', async () => {
+    await deviceWithFoundKey();
+    let resolveMountRead: (source: 'pin') => void = () => {};
+    const sourceSpy = jest
+      .spyOn(AccountSecureStorage, 'getCredentialSource')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveMountRead = resolve;
+          })
+      );
+    const navigation = {
+      navigate: jest.fn(),
+      goBack: jest.fn(),
+      setOptions: jest.fn(),
+      reset: jest.fn(),
+      addListener: jest.fn(() => () => {}),
+    };
+    const screen = await render(
+      <SecuritySetupScreen
+        navigation={navigation as never}
+        route={
+          {
+            key: 'SecuritySetup',
+            name: 'SecuritySetup',
+            params: {
+              mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+              source: 'create',
+            },
+          } as never
+        }
+      />
+    );
+    await waitFor(() => expect(sourceSpy).toHaveBeenCalledTimes(1));
+
+    // A new-PIN submit meets the found key and switches to the step.
+    await setNewPin(screen);
+    await screen.findByText(STEP_COPY);
+
+    alertSpy.mockClear();
+    const [, confirm] = await openExit(screen);
+    await act(async () => {
+      await confirm.onPress?.();
+    });
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+
+    await act(async () => {
+      resolveMountRead('pin');
+    });
+
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+    expect(screen.getByPlaceholderText('Confirm PIN')).toBeTruthy();
     await screen.unmount();
   });
 });
