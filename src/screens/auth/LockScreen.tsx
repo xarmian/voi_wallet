@@ -21,7 +21,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { buildWaitingSummary } from '@/services/walletconnect/waitingSummary';
-import { useLockFocus } from '@/contexts/LockFocusContext';
+import {
+  useLockFocus,
+  type LockFocusSource,
+} from '@/contexts/LockFocusContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
@@ -90,6 +93,84 @@ function useAuthenticationGuard() {
   return useMemo(() => ({ tryBegin, end }), [tryBegin, end]);
 }
 
+// What a credential-kind read found: the stored kind, null when there is no
+// credential, 'unreadable' when the read threw or timed out, or 'unmounted'
+// when the screen was gone by the time it resolved (nothing was applied).
+type CredentialKindRead = SecretSource | null | 'unreadable' | 'unmounted';
+
+// The stored credential kind, which decides the input (keypad or passphrase
+// field). A read resolving makes the kind known: a kind switches the input
+// (clearEntry drops what was typed for the other one), null (no credential)
+// leaves it as it is. A read that throws or times out leaves the kind unknown
+// and the displayed kind as it was. The read runs on mount, again on focus and
+// on AppState 'active' while the kind is unknown (so one failed read cannot
+// leave the wrong input up until the app is relaunched), and on demand through
+// the returned readCredentialKind (a refused entry re-reads it). A read already
+// in flight is shared, and nothing is applied once the screen is gone. Kept
+// behind a hook, like useAuthenticationGuard, so its refs are only read from
+// event handlers and effects, never during render.
+function useCredentialKind(focus: LockFocusSource, clearEntry: () => void) {
+  const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
+  const [known, setKnown] = useState(false);
+  const displayed = useRef<SecretSource>('pin');
+  const inFlight = useRef<Promise<CredentialKindRead> | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const readCredentialKind = useCallback((): Promise<CredentialKindRead> => {
+    const current = inFlight.current;
+    if (current) return current;
+    const read = (async (): Promise<CredentialKindRead> => {
+      try {
+        const source = await AccountSecureStorage.getCredentialSource();
+        if (!mounted.current) return 'unmounted';
+        setKnown(true);
+        if (source && source !== displayed.current) {
+          displayed.current = source;
+          setCredentialSource(source);
+          clearEntry();
+        }
+        return source;
+      } catch {
+        return 'unreadable';
+      }
+    })();
+    inFlight.current = read;
+    void read.then(() => {
+      if (inFlight.current === read) inFlight.current = null;
+    });
+    return read;
+  }, [clearEntry]);
+
+  useEffect(() => {
+    void readCredentialKind();
+  }, [readCredentialKind]);
+
+  useEffect(() => {
+    if (known) return;
+    const removeFocus = focus.addListener('focus', () => {
+      void readCredentialKind();
+    });
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void readCredentialKind();
+    });
+    return () => {
+      removeFocus();
+      appState.remove();
+    };
+  }, [focus, known, readCredentialKind]);
+
+  return useMemo(
+    () => ({ credentialSource, readCredentialKind }),
+    [credentialSource, readCredentialKind]
+  );
+}
+
 // Format a remaining-lockout duration as M:SS for the live countdown.
 const formatCountdown = (ms: number): string => {
   const totalSeconds = Math.ceil(ms / 1000);
@@ -140,9 +221,15 @@ export default function LockScreen({
   );
   const [pin, setPin] = useState('');
   // The stored credential kind decides the input: numeric keypad for a PIN, a
-  // masked text field for a passphrase (PR7). Defaults to 'pin' until the read
-  // resolves so existing PIN wallets show the keypad immediately.
-  const [credentialSource, setCredentialSource] = useState<SecretSource>('pin');
+  // masked text field for a passphrase (PR7). Defaults to 'pin' until a read
+  // resolves so existing PIN wallets show the keypad immediately. A read that
+  // errors leaves the kind unknown and the default displayed; it is read again
+  // (TASK-629), see useCredentialKind.
+  const clearEntry = useCallback(() => setPin(''), []);
+  const { credentialSource, readCredentialKind } = useCredentialKind(
+    focus,
+    clearEntry
+  );
   const isPassphrase = credentialSource === 'passphrase';
   const secretNoun = isPassphrase ? 'passphrase' : 'PIN';
 
@@ -179,24 +266,6 @@ export default function LockScreen({
       // fails closed, and we don't want to strand input disabled forever.
       setHydrated(true);
     }
-  }, []);
-
-  // Read the stored credential kind once on mount so the correct input renders.
-  useEffect(() => {
-    let cancelled = false;
-    AccountSecureStorage.getCredentialSource()
-      .then((source) => {
-        if (!cancelled && source) {
-          setCredentialSource(source);
-        }
-      })
-      .catch(() => {
-        // Keep the default ('pin') — the keypad still works for a PIN wallet, and
-        // a passphrase wallet's verifyPin rejects a wrong-format entry safely.
-      });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   // Load persisted lockout on mount so a relaunch during a lockout stays locked.
@@ -362,6 +431,8 @@ export default function LockScreen({
       setPin('');
       return;
     }
+    // The kind on display when this entry was submitted.
+    const submittedKind = credentialSource;
     try {
       // unlock() -> AccountSecureStorage.verifyPin() applies the persistent
       // throttle internally (and returns a plain boolean). We read the resulting
@@ -386,6 +457,13 @@ export default function LockScreen({
       if (consumeUnlockRefusal() === 'wipe_pending') return;
 
       hapticNotify('error');
+      // TASK-629: a refusal that never reached the attempt counter (no credential
+      // read, or an entry in the wrong format for the stored kind) looks the same
+      // as a wrong entry here, so read the kind again before saying "incorrect".
+      // A kind that differs from the one on display switches the input (the read
+      // does it and clears the entry); one that cannot be read says so.
+      const storedKind = await readCredentialKind();
+      if (storedKind === 'unmounted') return;
       // getPinThrottleState() returns lockedUntil=null once a lockout has
       // elapsed, so a non-null value here means "currently locked".
       const state = await AccountSecureStorage.getPinThrottleState();
@@ -393,6 +471,20 @@ export default function LockScreen({
 
       if (state.lockedUntil !== null) {
         showAlert('Too Many Attempts', SECURITY_MESSAGES.PIN_ATTEMPTS_EXCEEDED);
+      } else if (storedKind === 'unreadable') {
+        showAlert(
+          "Couldn't Unlock",
+          "The wallet couldn't read its stored PIN or passphrase. Try again in a moment. If this keeps happening, close and reopen the app."
+        );
+      } else if (storedKind !== null && storedKind !== submittedKind) {
+        if (storedKind === 'passphrase') {
+          showAlert(
+            'Use Your Passphrase',
+            'This wallet unlocks with a passphrase.'
+          );
+        } else {
+          showAlert('Use Your PIN', 'This wallet unlocks with a 6-digit PIN.');
+        }
       } else if (state.attemptsRemaining > 0) {
         showAlert(
           `Incorrect ${secretNoun}`,
