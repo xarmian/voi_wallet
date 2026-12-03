@@ -4,7 +4,7 @@
 
 import React, { useEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
   FadeInDown,
   useAnimatedStyle,

@@ -24,7 +24,7 @@ import type {
   RootStackParamList,
 } from '@/navigation/AppNavigator';
 import QRCode from 'react-native-qrcode-svg';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';

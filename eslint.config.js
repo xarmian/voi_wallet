@@ -32,6 +32,20 @@ module.exports = [
               message:
                 "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
             },
+            // Icons go through the wrapper so the glyph stays hidden from screen readers.
+            {
+              name: '@expo/vector-icons',
+              message:
+                "Import Ionicons from '@/components/common/Ionicons', which hides the icon-font glyph from screen readers.",
+            },
+          ],
+          patterns: [
+            // Deep imports would bypass the wrapper the same way.
+            {
+              group: ['@expo/vector-icons/*'],
+              message:
+                "Import Ionicons from '@/components/common/Ionicons', which hides the icon-font glyph from screen readers.",
+            },
           ],
         },
       ],
@@ -240,6 +254,26 @@ module.exports = [
     ],
     rules: {
       '@typescript-eslint/no-require-imports': 'off',
+    },
+  },
+  {
+    // The Ionicons wrapper is the one file allowed to import @expo/vector-icons;
+    // flat config replaces the rule's options here, so the Image restriction is repeated.
+    files: ['src/components/common/Ionicons.tsx'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'react-native',
+              importNames: ['Image', 'ImageBackground'],
+              message:
+                "Use expo-image. React Native's Image caches through Fresco on Android, which the Delete Everything wipe does not clear; expo-image's caches are cleared.",
+            },
+          ],
+        },
+      ],
     },
   },
   {

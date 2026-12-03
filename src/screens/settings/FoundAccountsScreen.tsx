@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useTheme } from '@/contexts/ThemeContext';

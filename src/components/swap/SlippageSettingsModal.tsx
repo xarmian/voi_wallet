@@ -14,7 +14,7 @@ import {
   TouchableWithoutFeedback,
   Animated,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { Theme } from '../../constants/themes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';

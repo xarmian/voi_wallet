@@ -11,7 +11,7 @@ import {
   ActivityIndicator,
   type AccessibilityActionEvent,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
   FadeInDown,
   FadeOutUp,

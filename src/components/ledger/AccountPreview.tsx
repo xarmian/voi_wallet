@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 
 import { LedgerAccountDiscoveryResult } from '@/types/wallet';
 import { LedgerDeviceInfo } from '@/services/ledger/transport';

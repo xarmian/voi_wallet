@@ -33,7 +33,7 @@ import {
   useFocusEffect,
 } from '@react-navigation/native';
 import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { AccountType, backupVerifiedAtImport } from '@/types/wallet';
 import { useWalletStore } from '@/store/walletStore';

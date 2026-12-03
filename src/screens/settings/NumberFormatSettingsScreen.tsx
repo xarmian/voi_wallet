@@ -15,7 +15,7 @@ import {
   FlatList,
   Alert,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
 import {

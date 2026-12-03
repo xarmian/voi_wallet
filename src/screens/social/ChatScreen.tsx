@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { ImageBackground } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import {
   useNavigation,
   useRoute,

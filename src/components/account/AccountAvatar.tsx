@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, Text, StyleProp, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Circle, Rect, Polygon } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import EnvoiService from '@/services/envoi';
 import { AccountMetadata } from '@/types/wallet';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';

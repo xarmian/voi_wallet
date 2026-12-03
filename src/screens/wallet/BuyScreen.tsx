@@ -10,7 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import ThemedWebView, {
   ThemedWebViewRef,
 } from '@/components/common/ThemedWebView';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useRoute } from '@react-navigation/native';
 import { useWalletStore, useActiveAccount } from '@/store/walletStore';
 import UniversalHeader from '@/components/common/UniversalHeader';

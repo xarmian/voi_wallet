@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Image } from 'expo-image';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { TransactionInfo, AssetBalance, AssetParams } from '@/types/wallet';
 import { Arc200TokenMetadata } from '@/services/mimir';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';

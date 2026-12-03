@@ -12,7 +12,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 
 import LedgerConnectionModal from './ConnectionModal';
 import { useTheme } from '@/contexts/ThemeContext';

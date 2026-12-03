@@ -18,7 +18,7 @@ import {
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 import { URDecoder } from '@ngraveio/bc-ur';
 import { useTheme } from '@/contexts/ThemeContext';
 import {

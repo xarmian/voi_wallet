@@ -9,7 +9,7 @@ import {
   StyleProp,
   ViewStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@/components/common/Ionicons';
 
 import { LedgerAccountDiscoveryResult } from '@/types/wallet';
 import { Theme } from '@/constants/themes';
