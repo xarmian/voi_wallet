@@ -482,9 +482,7 @@ export class LedgerTransportService {
 
           if (isCancelled()) {
             // If cancelled after transport opened, close it immediately and abort
-            try {
-              await transport.close();
-            } catch {}
+            await this.closeCancelledOpen(transport, deviceId, usingBle);
             lastError = new Error('Connection cancelled');
             break;
           }
@@ -1047,9 +1045,7 @@ export class LedgerTransportService {
       // Prefer an up-to-date descriptor when available; fallback to deviceId
       const transport = await TransportBLE.open(descriptor ?? deviceId);
       if (isCancelled()) {
-        try {
-          (transport as any).close?.();
-        } catch {}
+        void this.closeCancelledOpen(transport, deviceId, true);
         throw new Error('Connection cancelled');
       }
       return transport;
@@ -1060,6 +1056,23 @@ export class LedgerTransportService {
       );
       throw error;
     }
+  }
+
+  // Close a transport a cancelled connect opened, unless it is the committed
+  // one or, over BLE, shares the committed device: BLE close() schedules a
+  // disconnect of the physical device, which would drop the committed link.
+  private async closeCancelledOpen(
+    transport: Transport,
+    deviceId: string,
+    ble: boolean
+  ): Promise<void> {
+    if (transport === this.currentTransport) return;
+    if (ble && this.currentTransport && this.currentDeviceId === deviceId) {
+      return;
+    }
+    try {
+      await transport.close();
+    } catch {}
   }
 
   private async openUsbTransport(

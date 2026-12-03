@@ -773,6 +773,22 @@ describe('connect claim is released on every exit', () => {
     expect(service.isHealthMonitoringActive()).toBe(true);
   });
 
+  /** BLE connects get permission and never discover the device (open by id). */
+  function stubBleConnect() {
+    jest
+      .spyOn(
+        service as unknown as {
+          ensureBlePermissions: () => Promise<boolean>;
+        },
+        'ensureBlePermissions'
+      )
+      .mockResolvedValue(true);
+    mockBleTransport.listen.mockImplementation(() => ({
+      unsubscribe: jest.fn(),
+    }));
+    jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
+  }
+
   /**
    * Two attempts that both claim the connection: the first is opening the
    * device, the second waits out the in-progress helpers (a short timeoutMs
@@ -787,18 +803,7 @@ describe('connect claim is released on every exit', () => {
     const deviceId = transportType === 'ble' ? BLE_OVERLAP_ID : USB_DEVICE_ID;
     const leaf = transportType === 'ble' ? mockBleTransport : mockHidTransport;
     if (transportType === 'ble') {
-      jest
-        .spyOn(
-          service as unknown as {
-            ensureBlePermissions: () => Promise<boolean>;
-          },
-          'ensureBlePermissions'
-        )
-        .mockResolvedValue(true);
-      mockBleTransport.listen.mockImplementation(() => ({
-        unsubscribe: jest.fn(),
-      }));
-      jest.spyOn(service, 'waitForDevice').mockResolvedValue(null);
+      stubBleConnect();
     } else {
       await initUsb();
     }
@@ -1035,6 +1040,158 @@ describe('connect claim is released on every exit', () => {
     expect(
       (service as unknown as { currentTransport: unknown }).currentTransport
     ).toBe(fakeA);
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  /**
+   * Abort `abort` once the nth BLE open has passed openBleTransport's own
+   * cancel check, so the cancel is first seen by connect's post-open check.
+   */
+  function abortAfterBleOpen(abort: AbortController, nth: number) {
+    const s = service as unknown as {
+      openBleTransport: (...args: unknown[]) => Promise<unknown>;
+    };
+    const original = s.openBleTransport.bind(service);
+    let calls = 0;
+    jest.spyOn(s, 'openBleTransport').mockImplementation(async (...args) => {
+      calls += 1;
+      const call = calls;
+      const transport = await original(...args);
+      if (call === nth) abort.abort();
+      return transport;
+    });
+  }
+
+  const currentTransport = () =>
+    (service as unknown as { currentTransport: unknown }).currentTransport;
+
+  // A cancelled connect must not close a transport another call committed on
+  // the same BLE device: BLE close() schedules a disconnect of the device.
+  it('bleCancelAfterOpenKeepsCommittedInstance', async () => {
+    const abortB = new AbortController();
+    abortAfterBleOpen(abortB, 2);
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.status).toBe('resolved');
+    expect(first.value).toBe(fakeA);
+
+    // The second open returns the committed instance, then its call is aborted.
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(abortB.signal.aborted).toBe(true);
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelAfterOpenKeepsCommittedDevice', async () => {
+    const abortB = new AbortController();
+    abortAfterBleOpen(abortB, 2);
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.value).toBe(fakeA);
+
+    // A distinct transport on the same peripheral lands, then its call aborts.
+    const fakeB = makeFakeTransport();
+    opens[1].resolve(fakeB);
+    await flushMicrotasks();
+
+    expect(abortB.signal.aborted).toBe(true);
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(fakeB.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelDuringOpenKeepsCommittedInstance', async () => {
+    const abortB = new AbortController();
+    const { first, second, opens } = await twoOverlappingClaims(
+      { second: abortB.signal },
+      'ble'
+    );
+
+    const fakeA = makeFakeTransport();
+    opens[0].resolve(fakeA);
+    await flushMicrotasks();
+    expect(first.value).toBe(fakeA);
+
+    // Aborted while its open is pending: openBleTransport sees the cancel.
+    abortB.abort();
+    opens[1].resolve(fakeA);
+    await flushMicrotasks();
+
+    expect(second.status).toBe('rejected');
+    expect((second.error as Error).message).toBe('Connection cancelled');
+    expect(fakeA.close).not.toHaveBeenCalled();
+    expect(currentTransport()).toBe(fakeA);
+  });
+
+  it('bleCancelAfterOpenWithNothingCommittedStillCloses', async () => {
+    stubBleConnect();
+    const abort = new AbortController();
+    abortAfterBleOpen(abort, 1);
+    const fake = makeFakeTransport();
+    mockBleTransport.open.mockResolvedValueOnce(fake);
+
+    const call = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        signal: abort.signal,
+      })
+    );
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(abort.signal.aborted).toBe(true);
+    expect(call.status).toBe('rejected');
+    expect((call.error as Error).message).toBe('Connection cancelled');
+    expect(fake.close).toHaveBeenCalled();
+    expect(currentTransport()).toBeNull();
+    expect(claim()).toEqual(RELEASED);
+  });
+
+  it('bleCancelDuringOpenWithNothingCommittedStillCloses', async () => {
+    stubBleConnect();
+    let resolveOpen!: (t: unknown) => void;
+    mockBleTransport.open.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOpen = resolve;
+        })
+    );
+    const abort = new AbortController();
+    const call = track(
+      service.connect(BLE_OVERLAP_ID, {
+        transportType: 'ble',
+        signal: abort.signal,
+      })
+    );
+    await flushMicrotasks();
+    expect(mockBleTransport.open).toHaveBeenCalledTimes(1);
+
+    abort.abort();
+    const fake = makeFakeTransport();
+    resolveOpen(fake);
+    await flushMicrotasks();
+
+    expect(call.status).toBe('rejected');
+    expect((call.error as Error).message).toBe('Connection cancelled');
+    expect(fake.close).toHaveBeenCalled();
+    expect(currentTransport()).toBeNull();
     expect(claim()).toEqual(RELEASED);
   });
 
