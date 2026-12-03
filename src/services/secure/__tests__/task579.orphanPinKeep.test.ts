@@ -254,6 +254,16 @@ describe('hasPinWrappedQuarantinedKeyStrict', () => {
     ).resolves.toBe(true);
   });
 
+  it('throws when a slot read rejects with no reason', async () => {
+    mockPlatform.__kv.set(REGISTRY_KEY, JSON.stringify(['a']));
+    jest
+      .spyOn(platform.secureStorage, 'getItem')
+      .mockReturnValue(Promise.reject(undefined));
+    await expect(
+      AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
+    ).rejects.toBeInstanceOf(Error);
+  });
+
   it('throws when a slot read fails', async () => {
     mockPlatform.__kv.set(REGISTRY_KEY, JSON.stringify(['a']));
     jest

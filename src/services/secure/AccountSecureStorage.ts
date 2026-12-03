@@ -2774,15 +2774,21 @@ export class AccountSecureStorage {
         )
       )
     );
+    let failed = false;
     let failure: unknown;
     for (const read of reads) {
       if (read.status === 'rejected') {
-        failure ??= read.reason;
+        if (!failed) failure = read.reason;
+        failed = true;
         continue;
       }
       if (this.isPinWrappedPayload(read.value)) return true;
     }
-    if (failure !== undefined) throw failure;
+    if (failed) {
+      throw failure instanceof Error
+        ? failure
+        : new Error('Quarantined key read failed');
+    }
     return false;
   }
 
