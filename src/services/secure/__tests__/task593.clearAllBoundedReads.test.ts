@@ -20,6 +20,8 @@ const mockGetCalls = new Map<string, number>();
 let mockHangGet: { key: string; nth: number } | undefined;
 // getItem / setItem order on the account-list key, for rewrite assertions.
 const mockListEvents: string[] = [];
+// Settles the reads the mock left hanging, so no test leaves one behind.
+const mockReleaseHungReads: (() => void)[] = [];
 
 jest.mock('@/platform', () => ({
   crypto: {
@@ -44,7 +46,12 @@ jest.mock('@/platform', () => ({
       const hang = mockHangGet?.key === key && mockHangGet.nth === nth;
       if (key === 'voi_account_list')
         mockListEvents.push(hang ? 'get-hang' : 'get');
-      if (hang) return new Promise<string | null>(() => {});
+      if (hang)
+        return new Promise<string | null>((resolve) => {
+          mockReleaseHungReads.push(() =>
+            resolve(mockPlainValues.get(key) ?? null)
+          );
+        });
       return Promise.resolve(mockPlainValues.get(key) ?? null);
     }),
     setItem: jest.fn(async (key: string, value: string) => {
@@ -124,7 +131,16 @@ beforeEach(() => {
   jest.useFakeTimers();
 });
 
-afterEach(() => {
+// Release every read a test left hanging (and the key mutex it holds), so test
+// order cannot matter.
+const releaseHungReads = async () => {
+  mockReleaseHungReads.splice(0).forEach((release) => release());
+  await jest.advanceTimersByTimeAsync(0);
+  await flush();
+};
+
+afterEach(async () => {
+  await releaseHungReads();
   jest.useRealTimers();
 });
 
@@ -301,7 +317,15 @@ describe('other callers stay unbounded', () => {
     mockPlainValues.set(service.METADATA_LIST_KEY, JSON.stringify(['one']));
     mockSecureValues.set(service.secretKey('one'), 'placeholder');
     mockHangGet = { key: service.METADATA_LIST_KEY, nth: 1 };
-    await stillPending(() => AccountSecureStorage.deleteAccount('one'));
+    let started: Promise<unknown> | undefined;
+    await stillPending(
+      () => (started = AccountSecureStorage.deleteAccount('one'))
+    );
     expect(mockListEvents).toEqual(['get-hang']);
+
+    // Settle the hung read: deleteAccount finishes and frees the static key
+    // mutation mutex it was holding.
+    await releaseHungReads();
+    await expect(started).resolves.toBeUndefined();
   });
 });

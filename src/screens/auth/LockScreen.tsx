@@ -240,6 +240,13 @@ export default function LockScreen({
     };
   }, []);
   const resetAttemptRef = useRef(0);
+  // The wipe can finish after this screen is gone, and recheckAuthState is
+  // recreated on every AuthContext render, so a late finish takes the latest
+  // one the screen was given.
+  const recheckAuthStateRef = useRef(recheckAuthState);
+  useEffect(() => {
+    recheckAuthStateRef.current = recheckAuthState;
+  });
 
   const authentication = useAuthenticationGuard();
   const focusGeneration = useRef(0);
@@ -451,23 +458,13 @@ export default function LockScreen({
     );
   };
 
-  // What follows a wipe that finished: everything is gone, so the routes under
-  // this overlay are the previous wallet's. Send the root to Onboarding while
-  // still covered, reset local state (the wipe also erased the persisted PIN
-  // throttle), re-check the auth state, then show the notice.
-  const finishWipe = async (cachesLeft?: WipeCachesIncompleteError) => {
-    // TASK-469: the root goes back to Onboarding first.
-    onEverythingDeleted?.();
-
-    setPin('');
-    setThrottle({
-      lockedUntil: null,
-      attemptsRemaining: SECURITY_CONFIG.PIN_ATTEMPT_LIMIT,
-    });
-
+  // The tail every finished wipe shares: re-check the auth state, then show the
+  // notice. It touches no local state, so a finish after the screen is gone can
+  // run it too.
+  const recheckAndNotify = async (cachesLeft?: WipeCachesIncompleteError) => {
     // Force the AuthContext to re-check the initial state
     try {
-      await recheckAuthState();
+      await recheckAuthStateRef.current();
     } catch (error) {
       console.error('Reset recheck error:', redactError(error));
     }
@@ -478,19 +475,43 @@ export default function LockScreen({
     else showWipeCompleteNotice();
   };
 
+  // What follows a wipe that finished: everything is gone, so the routes under
+  // this overlay are the previous wallet's. Send the root to Onboarding while
+  // still covered, reset local state (the wipe also erased the persisted PIN
+  // throttle), then re-check the auth state and show the notice.
+  const finishWipe = async (cachesLeft?: WipeCachesIncompleteError) => {
+    // TASK-469: the root goes back to Onboarding first.
+    onEverythingDeleted?.();
+
+    setPin('');
+    setThrottle({
+      lockedUntil: null,
+      attemptsRemaining: SECURITY_CONFIG.PIN_ATTEMPT_LIMIT,
+    });
+
+    await recheckAndNotify(cachesLeft);
+  };
+
   /**
-   * The screen already reported this wipe incomplete at the deadline. If it
-   * later completes while this screen is mounted and no later attempt took it
-   * over, finish as an on-time wipe does. A late result with only library
-   * caches left is finished too (TASK-597), with the caches notice. Any other
-   * late failure shows no new notice.
+   * The screen already reported this wipe incomplete at the deadline (or was
+   * unmounted before it). If the wipe later completes and no later attempt took
+   * it over, finish it: as an on-time wipe does while this screen is mounted,
+   * and with only the re-check and the notice once it is gone. A late result
+   * with only library caches left is finished too (TASK-597), with the caches
+   * notice. Any other late failure shows no new notice.
    */
   const followLateWipe = (wipe: Promise<void>, attempt: number) => {
-    const current = () =>
-      mountedRef.current && resetAttemptRef.current === attempt;
     const finishLate = (cachesLeft?: WipeCachesIncompleteError) => {
-      if (!current()) return;
-      finishWipe(cachesLeft).catch((error: unknown) => {
+      if (resetAttemptRef.current !== attempt) return;
+      // Unmounted: the boot's join of this wipe left the notice to the screen
+      // that started it, and after the join failed closed nothing else
+      // re-checks, so the user would stay on the recovery screen. Navigation
+      // and local state belong to the mounted screen, so only the re-check and
+      // the notice run.
+      const finish = mountedRef.current
+        ? finishWipe(cachesLeft)
+        : recheckAndNotify(cachesLeft);
+      finish.catch((error: unknown) => {
         console.error('Late reset finish error:', redactError(error));
       });
     };
@@ -526,7 +547,9 @@ export default function LockScreen({
       console.error('Reset error:', redactError(error));
       if (!isCacheOnlyWipeFailure(error)) {
         if (resetAttemptRef.current !== attempt) return;
-        showWipeIncompleteNotice(error);
+        // An unmounted screen has been replaced by the recovery screen, which
+        // reports the state itself.
+        if (mountedRef.current) showWipeIncompleteNotice(error);
         // Past the deadline the wipe is still running: keep following it.
         if (wipe && error instanceof StepTimeoutError)
           followLateWipe(wipe, attempt);
