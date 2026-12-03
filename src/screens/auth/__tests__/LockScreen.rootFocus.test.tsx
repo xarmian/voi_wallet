@@ -171,7 +171,9 @@ it('DEFECT rootPinResultAfterBackgroundClearsEntryAndIgnoresOtherEffects', async
   expect(mockUnlock.mock.calls[0][1]()).toBe(false);
   await act(async () => complete(false));
   expect(dots()).toHaveLength(0);
-  expect(AccountSecureStorage.getPinThrottleState).toHaveBeenCalledTimes(1);
+  // The mount hydration and the baseline taken before the entry; the result
+  // after the focus loss triggers no read.
+  expect(AccountSecureStorage.getPinThrottleState).toHaveBeenCalledTimes(2);
   expect(mockHaptic).not.toHaveBeenCalled();
 });
 

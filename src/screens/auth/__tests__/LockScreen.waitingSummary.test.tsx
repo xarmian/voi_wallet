@@ -30,6 +30,7 @@ jest.mock('@/services/secure', () => ({
       attemptsRemaining: 5,
     })),
     getCredentialSource: jest.fn(async () => 'pin'),
+    isSecretFormatValid: jest.fn(() => true),
   },
 }));
 jest.mock('@/store/walletStore', () => ({
