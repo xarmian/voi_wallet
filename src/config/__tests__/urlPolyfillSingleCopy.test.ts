@@ -18,9 +18,9 @@ const lock = JSON.parse(
   readFileSync(resolve(ROOT, 'package-lock.json'), 'utf8')
 ) as { packages: Record<string, unknown> };
 
-const pkg = JSON.parse(
-  readFileSync(resolve(ROOT, 'package.json'), 'utf8')
-) as { overrides?: Record<string, Record<string, string> | string> };
+const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
+  overrides?: Record<string, Record<string, string> | string>;
+};
 
 describe('react-native-url-polyfill single copy', () => {
   it('package-lock.json has only the root react-native-url-polyfill', () => {
