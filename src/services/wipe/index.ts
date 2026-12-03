@@ -1,4 +1,4 @@
-import { Directory, File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { Platform } from 'react-native';
 import { cache as imageColorsCache } from 'react-native-image-colors';
@@ -288,18 +288,44 @@ async function deleteBackupFiles(): Promise<string[]> {
   return unresolved;
 }
 
+/** Fresco's default disk cache directory name under the app cache (Fresco 3.7.0, React Native 0.88). */
+const FRESCO_DISK_CACHE_NAME = 'image_cache';
+
+/**
+ * Delete Fresco's disk cache. React Native's Image on Android fetches through
+ * Fresco, whose default disk cache is `image_cache` in the app cache directory
+ * (React Native sets no disk cache config); expo-image's clearDiskCache never
+ * touches it, and an older build may have left an image there. Fresco rebuilds
+ * a missing cache directory on its next access, so a live pipeline is safe.
+ * Android only; other platforms have nothing here. True when the directory is
+ * gone afterwards; never rejects.
+ */
+async function clearFrescoDiskCache(): Promise<boolean> {
+  if (Platform.OS !== 'android') return true;
+  try {
+    await deleteDirectory(
+      () => new Directory(Paths.cache, FRESCO_DISK_CACHE_NAME)
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Clear the expo-image disk and memory caches (NFT thumbnails, avatars, dApp
- * icons) and the image-colors memory cache (keyed by image URL). True only
- * when expo-image reports both cleared.
+ * icons), Fresco's disk cache directory on Android, and the image-colors
+ * memory cache (keyed by image URL). True only when expo-image reports both
+ * cleared and, on Android, Fresco's disk cache directory is gone.
  */
 async function clearImageCaches(): Promise<boolean> {
   imageColorsCache.clear();
-  const [disk, memory] = await Promise.all([
+  const [disk, memory, fresco] = await Promise.all([
     Image.clearDiskCache(),
     Image.clearMemoryCache(),
+    clearFrescoDiskCache(),
   ]);
-  return disk === true && memory === true;
+  return disk === true && memory === true && fresco;
 }
 
 /**

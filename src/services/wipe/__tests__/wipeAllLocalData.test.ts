@@ -1146,4 +1146,151 @@ describe('library caches (TASK-597)', () => {
     expect(mockEvents).not.toContain('remove:voi_wipe_intent');
     expect(mockPlain.get('voi_wipe_intent')).toBe('1');
   });
+
+  // React Native's Image on Android fetches through Fresco, whose default disk
+  // cache is the image_cache directory in the app cache. expo-image never
+  // clears it, so the wipe deletes the directory itself (Android only).
+  describe('Fresco disk cache (Android)', () => {
+    const FRESCO = `${MOCK_CACHE}/image_cache`;
+    let os: ReturnType<typeof jest.replaceProperty>;
+
+    afterEach(() => {
+      os.restore();
+    });
+
+    const seedFresco = () => {
+      mockDirs.add(FRESCO);
+      mockDirs.add(`${FRESCO}/v2.ols100.1`);
+      mockDirs.add(`${FRESCO}/v2.ols100.1/42`);
+      mockFiles.add(`${FRESCO}/v2.ols100.1/42/abc.cnt`);
+    };
+    const underFresco = () => [
+      ...[...mockDirs].filter((d) => d.startsWith(`${FRESCO}/`)),
+      ...[...mockFiles].filter((f) => f.startsWith(`${FRESCO}/`)),
+    ];
+
+    test('android: the Fresco directory and its contents are deleted and the wipe resolves', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      await expect(wipeAllLocalData()).resolves.toBeUndefined();
+      expect(mockDirs.has(FRESCO)).toBe(false);
+      expect(underFresco()).toEqual([]);
+      expect(mockEvents).toContain(`fs-delete:${FRESCO}`);
+      for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+      expectKeysAndStorageErased();
+    });
+
+    test('android: a Fresco directory delete that throws is reported as cache:images only', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      mockDeleteFailures.add(FRESCO);
+      const error = await failure();
+      expect(error).toBeInstanceOf(WipeCachesIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+      expect((error as WipeIncompleteError).keys.join(' ')).not.toContain(
+        'image_cache'
+      );
+      expectKeysAndStorageErased();
+      for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    });
+
+    test('android: a Fresco directory delete that is ignored (directory remains) is reported as cache:images only', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      mockDeleteIgnored.add(FRESCO);
+      const error = await failure();
+      expect(error).toBeInstanceOf(WipeCachesIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+      expect(mockDirs.has(FRESCO)).toBe(true);
+      expectKeysAndStorageErased();
+      for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    });
+
+    test('android: a Fresco delete that never settles is bounded to cache:images, and the other caches still run', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      mockDeleteHangs.add(FRESCO);
+      const endWipe = jest.spyOn(AccountSecureStorage, 'endWipe');
+      jest.useFakeTimers();
+      try {
+        const outcome = failure();
+        await jest.advanceTimersByTimeAsync(6000);
+        const error = await outcome;
+        expect(error).toBeInstanceOf(WipeCachesIncompleteError);
+        expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+        expect(endWipe).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+        endWipe.mockRestore();
+      }
+      expectKeysAndStorageErased();
+      for (const call of CACHE_CALLS) expect(mockEvents).toContain(call);
+    });
+
+    test('android: an expo-image failure with a Fresco delete that works reports cache:images and still deletes the directory', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      mockImageCacheResults = { disk: false, memory: true };
+      const error = await failure();
+      expect(error).toBeInstanceOf(WipeCachesIncompleteError);
+      expect((error as WipeIncompleteError).keys).toEqual(['cache:images']);
+      expect(mockDirs.has(FRESCO)).toBe(false);
+      expect(underFresco()).toEqual([]);
+    });
+
+    test('android: a Fresco failure and a key failure fold into one WipeIncompleteError naming both', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      seedFresco();
+      mockDeleteFailures.add(FRESCO);
+      mockStickyKeys.add('some_unknown_key');
+      const endWipe = jest.spyOn(AccountSecureStorage, 'endWipe');
+      try {
+        const error = await failure();
+        expect(error).toBeInstanceOf(WipeIncompleteError);
+        expect(error).not.toBeInstanceOf(WipeCachesIncompleteError);
+        expect((error as WipeIncompleteError).keys).toEqual(
+          expect.arrayContaining(['cache:images', 'some_unknown_key'])
+        );
+        expect(endWipe).not.toHaveBeenCalled();
+      } finally {
+        endWipe.mockRestore();
+      }
+      expect(mockPlain.get('voi_wipe_intent')).toBe('1');
+    });
+
+    test('android: no image_cache directory present resolves and calls no delete on it', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'android');
+      seedEverything();
+      expect(mockDirs.has(FRESCO)).toBe(false);
+      await expect(wipeAllLocalData()).resolves.toBeUndefined();
+      expect(mockEvents).not.toContain(`fs-delete:${FRESCO}`);
+      expect(mockDirs.has(FRESCO)).toBe(false);
+    });
+
+    test('ios: an image_cache directory in the app cache is never deleted', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'ios');
+      seedEverything();
+      seedFresco();
+      await expect(wipeAllLocalData()).resolves.toBeUndefined();
+      expect(mockDirs.has(FRESCO)).toBe(true);
+      expect(mockFiles.has(`${FRESCO}/v2.ols100.1/42/abc.cnt`)).toBe(true);
+      expect(mockEvents).not.toContain(`fs-delete:${FRESCO}`);
+    });
+
+    test('web: no image_cache delete and no file-system call', async () => {
+      os = jest.replaceProperty(Platform, 'OS', 'web');
+      seed(KEPT);
+      seed(WIPED);
+      seedFresco();
+      await expect(wipeAllLocalData()).resolves.toBeUndefined();
+      expect(mockDirs.has(FRESCO)).toBe(true);
+      expect(mockEvents.filter((e) => e.startsWith('fs-delete:'))).toEqual([]);
+    });
+  });
 });
