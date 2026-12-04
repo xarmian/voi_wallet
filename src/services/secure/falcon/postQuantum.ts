@@ -92,7 +92,16 @@ export const controllerCantSignCopy = (
   return `Account is rekeyed to ${short}, which is in this wallet but has no usable key on this device, so it can't sign.`;
 };
 
-/** Restoring a post-quantum key: why it stopped, and what it left. */
+/**
+ * A post-quantum key create or restore refused before it wrote anything; its
+ * message says why. A restore passes it on unchanged, while every other
+ * failure is reported from the wallet state read after it. Its name stays
+ * 'Error': the create's shared checks throw it on the upgrade path too, which
+ * reads it as before.
+ */
+export class PostQuantumRefusedError extends Error {}
+
+/** Restoring a post-quantum key: refused before anything was written. */
 export const POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY =
   "This wallet already holds a different post-quantum key for that address, or one it can't read, so it wasn't replaced. Nothing was changed. To sign for this account, restore its recovery phrase in a wallet that supports post-quantum keys.";
 export const POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY =
@@ -101,26 +110,34 @@ export const POST_QUANTUM_REPAIR_CHANGED_COPY =
   'The account at that post-quantum address changed. Nothing was changed. Try again.';
 export const POST_QUANTUM_REPAIR_SKIPPED_COPY =
   "The post-quantum key couldn't be restored right now. Nothing was changed. Try again.";
-export const POST_QUANTUM_REPAIR_UNCONFIRMED_COPY =
-  "Couldn't confirm the post-quantum key was saved. Close and reopen the app, then check this account again.";
 export const POST_QUANTUM_REPAIR_LOCKED_COPY =
   'The app locked while the post-quantum key was being checked. Nothing was changed. Unlock the app and try again.';
 export const POST_QUANTUM_REPAIR_BUSY_COPY =
   "This post-quantum key is being changed right now, so it wasn't restored. Nothing was changed. Try again in a moment.";
 export const POST_QUANTUM_REPAIR_TWO_RECORDS_COPY =
   "Two accounts in this wallet share that post-quantum address, so its key can't be restored there. Nothing was changed.";
-/** Replacing a watch account at the address: what state each failure left. */
 export const POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY =
   "The watch account at that address changed, or now holds its own key, so it wasn't replaced. Nothing was changed.";
-export const POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY =
-  "Couldn't confirm whether the watch account at that address was removed. The post-quantum key wasn't added. Close and reopen the app, then check this account again.";
-export const POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY =
-  "The watch account at that address was removed, but the post-quantum key wasn't added. Tap Restore post-quantum key again.";
-export const POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY =
-  "The watch account at that address was removed, but couldn't confirm the post-quantum key was saved. Close and reopen the app, then check this account again.";
 /** A record of another kind sits at the address the key would restore to. */
 export const postQuantumRepairTakenCopy = (type: AccountType): string =>
   `That post-quantum address is already in this wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}, so its key can't be restored there. Nothing was changed.`;
+// Restoring a post-quantum key: any other failure, worded from what the wallet
+// holds at the address when it is read again after the failure.
+/** A write whose outcome is unknown, or a state no read could settle. */
+export const POST_QUANTUM_REPAIR_UNCONFIRMED_COPY =
+  "Couldn't confirm what the restore changed in this wallet. Close and reopen the app, then check this account.";
+/** One post-quantum record there, its slot holding something. */
+export const POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY =
+  "A post-quantum key is saved for that address now, but the restore didn't finish checking it. Unlock the app if it's locked, then check this account.";
+/** One watch account there. */
+export const POST_QUANTUM_REPAIR_WATCH_KEPT_COPY =
+  "The watch account at that address is in this wallet, and the post-quantum key wasn't added. Try again.";
+/** Nothing there, after replacing a watch account started. */
+export const POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY =
+  "The watch account at that address was removed, but the post-quantum key wasn't added. Tap Restore post-quantum key again.";
+/** Nothing there otherwise, or one post-quantum record with an empty slot. */
+export const POST_QUANTUM_REPAIR_NOT_ADDED_COPY =
+  "The post-quantum key wasn't added. Try again.";
 
 /** Post-quantum support didn't finish its check in time; nothing was added. */
 export const PHRASE_FALCON_NOT_READY_COPY =

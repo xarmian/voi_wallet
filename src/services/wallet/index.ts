@@ -42,7 +42,11 @@ import {
   classifyKeyHolding,
   isBackupVerified,
 } from '@/types/wallet';
-import { AccountSecureStorage } from '../secure/AccountSecureStorage';
+import {
+  AccountSecureStorage,
+  type RepairResult,
+  VaultChangedDuringReadError,
+} from '../secure/AccountSecureStorage';
 import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
 import {
   FALCON_SIGNER_BUSY_COPY,
@@ -63,19 +67,17 @@ import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_NEEDS_PIN_COPY,
   POST_QUANTUM_REPAIR_CHANGED_COPY,
+  POST_QUANTUM_REPAIR_LOCKED_COPY,
   POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY,
   POST_QUANTUM_REPAIR_SKIPPED_COPY,
   POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
   POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
-  POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY,
-  POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
-  POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
+  PostQuantumRefusedError,
   postQuantumAddressTakenCopy,
   postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
-import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 
 /**
  * F-22 (TASK-179) — getCurrentWallet() memoization.
@@ -415,6 +417,10 @@ export class MultiAccountWalletService {
    * With `repair` (which needs `expectedAddress`), the record `recordId` must
    * be the one record at that address when it is read again after the key
    * check; see repairFalconSignerRecord for what is done to it.
+   *
+   * The checks made before any write throw PostQuantumRefusedError (same
+   * copy as before for the upgrade): a restore passes those on as they are and
+   * words every other failure from the wallet it reads afterwards.
    */
   static async createFalconSignerFor(
     accountId: string,
@@ -424,18 +430,20 @@ export class MultiAccountWalletService {
     // Captured before the first await (see createStandardAccount).
     const creationGen = AccountSecureStorage.getResetGeneration();
     if (options.repair && options.expectedAddress === undefined) {
-      throw new Error('A post-quantum key repair needs the address it repairs');
+      throw new PostQuantumRefusedError(
+        'A post-quantum key repair needs the address it repairs'
+      );
     }
     if (!(await AccountSecureStorage.hasPinStrict())) {
-      throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
+      throw new PostQuantumRefusedError(POST_QUANTUM_NEEDS_PIN_COPY);
     }
     if (!(await whenFalconReady())) {
-      throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+      throw new PostQuantumRefusedError(POST_QUANTUM_UNAVAILABLE_COPY);
     }
     const before = await this.readWalletStrict();
     const source = before?.accounts.find((acc) => acc.id === accountId);
     if (!source || !isOwnKeyType(source)) {
-      throw new Error(
+      throw new PostQuantumRefusedError(
         "This account can't be upgraded: it has no key of its own here"
       );
     }
@@ -445,7 +453,7 @@ export class MultiAccountWalletService {
     try {
       secretKey = await AccountSecureStorage.getPrivateKey(source.id, pin);
       if (!keyBelongsToAddress(secretKey, source.address)) {
-        throw new Error(
+        throw new PostQuantumRefusedError(
           "This account's stored key doesn't match its address. Nothing was changed."
         );
       }
@@ -455,7 +463,7 @@ export class MultiAccountWalletService {
         options.expectedAddress !== undefined &&
         address !== options.expectedAddress
       ) {
-        throw new Error(
+        throw new PostQuantumRefusedError(
           "This account's key doesn't derive that post-quantum address. Nothing was changed."
         );
       }
@@ -521,9 +529,11 @@ export class MultiAccountWalletService {
    *    created through the journaled create, keeping the watch account's
    *    label, colour and hidden setting, and made active if the watch account
    *    was. A crash or a failed create between the two leaves no record at
-   *    the address, which the repair handles; a failure in either step throws
-   *    copy saying what it left.
-   * Any other record is refused. `entropy` is the caller's to zero.
+   *    the address, which the repair handles.
+   * Any other record is refused. A refusal made before anything is written
+   * throws PostQuantumRefusedError; any other failure is passed on as it is,
+   * for the restore to word from the wallet it reads afterwards. `entropy` is
+   * the caller's to zero.
    */
   private static async repairFalconSignerRecord(
     source: AccountMetadata,
@@ -538,36 +548,45 @@ export class MultiAccountWalletService {
     );
     const record = atAddress[0];
     if (atAddress.length !== 1 || record.id !== recordId) {
-      throw new Error(POST_QUANTUM_REPAIR_CHANGED_COPY);
+      throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_CHANGED_COPY);
     }
 
     if (record.type === AccountType.FALCON) {
       if (record.derivedFrom && record.derivedFrom.address !== source.address) {
-        throw new AccountExistsError(
+        throw new PostQuantumRefusedError(
           'This post-quantum key is already in the wallet for another account.'
         );
       }
       // Whether the recheck below found the record changed: then a
       // 'not-eligible' answer means that, not an incomplete record.
       let changed = false;
-      const result = await AccountSecureStorage.repairMissingKeyForRestore(
-        record,
-        entropy,
-        creationGen,
-        async () => {
-          // Still the one record at this address, and still post-quantum.
-          const fresh = await this.readWalletStrict();
-          const now = (fresh?.accounts ?? []).filter(
-            (acc) => acc.address === address
-          );
-          const same =
-            now.length === 1 &&
-            now[0].id === record.id &&
-            now[0].type === AccountType.FALCON;
-          changed = !same;
-          return same;
+      let result: RepairResult;
+      try {
+        result = await AccountSecureStorage.repairMissingKeyForRestore(
+          record,
+          entropy,
+          creationGen,
+          async () => {
+            // Still the one record at this address, and still post-quantum.
+            const fresh = await this.readWalletStrict();
+            const now = (fresh?.accounts ?? []).filter(
+              (acc) => acc.address === address
+            );
+            const same =
+              now.length === 1 &&
+              now[0].id === record.id &&
+              now[0].type === AccountType.FALCON;
+            changed = !same;
+            return same;
+          }
+        );
+      } catch (error) {
+        // The repair throws this only before its write.
+        if (error instanceof VaultChangedDuringReadError) {
+          throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_LOCKED_COPY);
         }
-      );
+        throw error;
+      }
       switch (result.kind) {
         case 'repaired':
           return { account: record, created: false };
@@ -575,27 +594,32 @@ export class MultiAccountWalletService {
           if (result.state === 'key-matches') {
             return { account: record, created: false };
           }
-          throw new Error(POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY);
+          throw new PostQuantumRefusedError(
+            POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY
+          );
         case 'not-eligible':
-          throw new Error(
+          throw new PostQuantumRefusedError(
             changed
               ? POST_QUANTUM_REPAIR_CHANGED_COPY
               : POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY
           );
         case 'skipped':
-          throw new Error(POST_QUANTUM_REPAIR_SKIPPED_COPY);
+          // Nothing reached the slot: refused before the write, or a write
+          // that failed and read back empty.
+          throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_SKIPPED_COPY);
         case 'unconfirmed':
+          // Written, but not read back as this key: the restore reads the
+          // wallet to say what is there.
           throw new Error(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
       }
     }
 
     if (record.type !== AccountType.WATCH) {
-      throw new AccountExistsError(postQuantumRepairTakenCopy(record.type));
+      throw new PostQuantumRefusedError(
+        postQuantumRepairTakenCopy(record.type)
+      );
     }
     const wasActive = current?.activeAccountId === record.id;
-    // Each failure says what state it left: the watch account still there,
-    // its removal unconfirmed, or removed with no key yet (no record at the
-    // address, which a repair with nothing there handles).
     try {
       await this.deleteAccount(record.id, {
         address,
@@ -603,37 +627,28 @@ export class MultiAccountWalletService {
         keyless: true,
       });
     } catch (error) {
-      if (error instanceof WriteOutcomeUnknownError) {
-        throw new Error(POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY);
-      }
+      // Both checks that throw this run before anything is deleted.
       if (error instanceof AccountDeletionPreconditionError) {
-        throw new Error(POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY);
+        throw new PostQuantumRefusedError(
+          POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY
+        );
       }
       throw error;
     }
     const name = source.label?.trim() || this.shortAddress(source.address);
-    let account: FalconAccountMetadata;
-    try {
-      ({ account } = await this.persistFalconFromEntropy(
-        entropy,
-        {
-          label: record.label?.trim()
-            ? record.label
-            : `${name} · post-quantum key`,
-          ...(record.color ? { color: record.color } : {}),
-          isHidden: record.isHidden === true,
-          backupVerified: isBackupVerified(source),
-          derivedFrom: { accountId: source.id, address: source.address },
-        },
-        creationGen
-      ));
-    } catch (error) {
-      throw new Error(
-        error instanceof WriteOutcomeUnknownError
-          ? POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY
-          : POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY
-      );
-    }
+    const { account } = await this.persistFalconFromEntropy(
+      entropy,
+      {
+        label: record.label?.trim()
+          ? record.label
+          : `${name} · post-quantum key`,
+        ...(record.color ? { color: record.color } : {}),
+        isHidden: record.isHidden === true,
+        backupVerified: isBackupVerified(source),
+        derivedFrom: { accountId: source.id, address: source.address },
+      },
+      creationGen
+    );
     if (wasActive) {
       try {
         await this.setActiveAccount(account.id);

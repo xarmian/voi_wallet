@@ -63,7 +63,16 @@ jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {},
 }));
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
-jest.mock('@/services/network', () => ({ NetworkService: {} }));
+const mockRekeyInfo = jest.fn();
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: () => ({
+      getAccountRekeyInfo: (...args: unknown[]) => mockRekeyInfo(...args),
+    }),
+  },
+}));
+// The restore's module imports the transaction service for the upgrade only.
+jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 jest.mock('@/services/notifications/subscribePass', () => ({
   invalidateAccountSubscribePasses: jest.fn(),
 }));
@@ -82,16 +91,22 @@ import {
 } from '@/types/wallet';
 import { MultiAccountWalletService as Service } from '../index';
 import { falconSlotIsEmpty, holdsUsableFalconKey } from '../ownKeyCustody';
+import { restorePostQuantumSigner } from '../postQuantumUpgrade';
 import {
   POST_QUANTUM_REPAIR_CHANGED_COPY,
+  POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_NOT_ADDED_COPY,
   POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY,
+  POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY,
   POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
+  POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
-  POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY,
+  POST_QUANTUM_REPAIR_WATCH_KEPT_COPY,
   POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
-  POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY,
+  PostQuantumRefusedError,
 } from '@/services/secure/falcon/postQuantum';
 import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
+import { NetworkId } from '@/types/network';
 
 const WALLET_KEY = 'voi_wallet_metadata';
 const SECRET_PREFIX = 'voi_account_secret_';
@@ -128,6 +143,18 @@ async function standardAccount(
     backupVerified: overrides.backupVerified ?? false,
   });
   return { account, sk: kp.sk };
+}
+
+/** A refusal made before any write: its own type, with this copy. */
+async function refusedWith(attempt: Promise<unknown>, copy: string) {
+  const error = await attempt.then(
+    () => {
+      throw new Error('it was not refused');
+    },
+    (e: unknown) => e
+  );
+  expect(error).toBeInstanceOf(PostQuantumRefusedError);
+  expect((error as Error).message).toBe(copy);
 }
 
 function expectedFalcon(sk: Uint8Array) {
@@ -406,15 +433,14 @@ describe('createFalconSignerFor with a repair', () => {
     for (const raw of [otherPayload, 'not a payload']) {
       mockSecure.set(`${SECRET_PREFIX}${signer.id}`, raw);
       AccountSecureStorage.clearPrivateKeyCache();
-      await expect(
+      await refusedWith(
         Service.createFalconSignerFor(
           source.id,
           undefined,
           repairOf(signer.address, signer.id)
-        )
-      ).rejects.toMatchObject({
-        message: POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
-      });
+        ),
+        POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY
+      );
       expect(mockSecure.get(`${SECRET_PREFIX}${signer.id}`)).toBe(raw);
       expect(falconRecords().find((a) => a.id === signer.id)).toEqual(signer);
     }
@@ -552,13 +578,14 @@ describe('createFalconSignerFor with a repair', () => {
         return real(entry, key, gen, stillListed);
       });
 
-    await expect(
+    await refusedWith(
       Service.createFalconSignerFor(
         source.id,
         undefined,
         repairOf(signer.address, signer.id)
-      )
-    ).rejects.toMatchObject({ message: POST_QUANTUM_REPAIR_CHANGED_COPY });
+      ),
+      POST_QUANTUM_REPAIR_CHANGED_COPY
+    );
     expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
   });
 
@@ -566,15 +593,14 @@ describe('createFalconSignerFor with a repair', () => {
     const { source, signer } = await signerWithEmptySlot();
     mockKv.delete(internals.metadataKey(signer.id));
 
-    await expect(
+    await refusedWith(
       Service.createFalconSignerFor(
         source.id,
         undefined,
         repairOf(signer.address, signer.id)
-      )
-    ).rejects.toMatchObject({
-      message: POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY,
-    });
+      ),
+      POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY
+    );
     expect(POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY).not.toMatch(/remove/i);
     expect(POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY).toMatch(
       /restore its recovery phrase in a wallet that supports post-quantum keys/
@@ -623,48 +649,26 @@ describe('createFalconSignerFor with a repair', () => {
         'storeAccountForCreation'
       );
 
-      await expect(
+      await refusedWith(
         Service.createFalconSignerFor(
           source.id,
           undefined,
           repairOf(F, watch.id)
-        )
-      ).rejects.toMatchObject({
-        message: POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
-      });
+        ),
+        POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY
+      );
       expect(create).not.toHaveBeenCalled();
       expect(atF(F)).toEqual([
         expect.objectContaining({ id: watch.id, type: AccountType.WATCH }),
       ]);
     });
 
-    it("says the watch account's removal is unconfirmed when its delete's outcome is unknown", async () => {
+    it('passes on a failure after the delete as it is, for the restore to read the wallet', async () => {
       const { source, F, watch } = await watchAtF();
-      jest
-        .spyOn(AccountSecureStorage, 'deleteAccount')
-        .mockRejectedValue(new WriteOutcomeUnknownError(true));
-      const create = jest.spyOn(
-        AccountSecureStorage,
-        'storeAccountForCreation'
-      );
-
-      await expect(
-        Service.createFalconSignerFor(
-          source.id,
-          undefined,
-          repairOf(F, watch.id)
-        )
-      ).rejects.toMatchObject({
-        message: POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY,
-      });
-      expect(create).not.toHaveBeenCalled();
-    });
-
-    it('says the watch account was removed and the key not added when the create fails after the delete', async () => {
-      const { source, F, watch } = await watchAtF();
+      const failure = new Error('secure store refused');
       jest
         .spyOn(AccountSecureStorage, 'storeAccountForCreation')
-        .mockRejectedValue(new Error('secure store refused'));
+        .mockRejectedValue(failure);
 
       await expect(
         Service.createFalconSignerFor(
@@ -672,30 +676,34 @@ describe('createFalconSignerFor with a repair', () => {
           undefined,
           repairOf(F, watch.id)
         )
-      ).rejects.toMatchObject({
-        message: POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
-      });
+      ).rejects.toBe(failure);
       // The state left is the one a repair with no record there handles.
       expect(atF(F)).toEqual([]);
-      expect(wallet().accounts.some((a) => a.id === watch.id)).toBe(false);
     });
+  });
 
-    it("says the watch account was removed and the key's save unconfirmed when the create's outcome is unknown", async () => {
-      const { source, F, watch } = await watchAtF();
-      jest
-        .spyOn(AccountSecureStorage, 'storeAccountForCreation')
-        .mockRejectedValue(new WriteOutcomeUnknownError(true, 'create'));
-
-      await expect(
-        Service.createFalconSignerFor(
-          source.id,
-          undefined,
-          repairOf(F, watch.id)
-        )
-      ).rejects.toMatchObject({
-        message: POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY,
+  it('refuses, as a refusal, when the app locks before the key is put back', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    const real =
+      AccountSecureStorage.repairMissingKeyForRestore.bind(
+        AccountSecureStorage
+      );
+    jest
+      .spyOn(AccountSecureStorage, 'repairMissingKeyForRestore')
+      .mockImplementation(async (...args) => {
+        SessionKeyVault.clear();
+        return real(...args);
       });
-    });
+
+    await refusedWith(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(signer.address, signer.id)
+      ),
+      POST_QUANTUM_REPAIR_LOCKED_COPY
+    );
+    expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
   });
 
   it('zeroes the key it read, every entropy copy, and the key it put back', async () => {
@@ -727,6 +735,251 @@ describe('createFalconSignerFor with a repair', () => {
     for (const entropy of entropies) {
       expect(entropy.every((b) => b === 0)).toBe(true);
     }
+  });
+});
+
+describe('restorePostQuantumSigner: a failure is reported from the wallet read after it', () => {
+  const NET = NetworkId.VOI_MAINNET;
+  type Kind = 'missing' | 'falcon' | 'watch';
+  const walletInternals = Service as unknown as {
+    storeWallet: (...args: unknown[]) => Promise<unknown>;
+  };
+  const atF = (F: string) => wallet().accounts.filter((a) => a.address === F);
+  const secretAt = (id: string) => mockSecure.has(`${SECRET_PREFIX}${id}`);
+
+  /** An account rekeyed to F; at F nothing, a keyless FALCON record or a watch account. */
+  async function rekeyedWith(kind: Kind) {
+    const { account: source, sk } = await standardAccount();
+    const F = expectedFalcon(sk).address;
+    let recordId: string | undefined;
+    if (kind === 'falcon') {
+      const { account } = await Service.createFalconSignerFor(source.id);
+      mockSecure.delete(`${SECRET_PREFIX}${account.id}`);
+      AccountSecureStorage.clearPrivateKeyCache();
+      recordId = account.id;
+    } else if (kind === 'watch') {
+      recordId = (
+        await Service.addWatchAccount({
+          type: AccountType.WATCH,
+          address: F,
+          label: 'Watching it',
+        })
+      ).id;
+    }
+    mockRekeyInfo.mockReset();
+    mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+    return { source, F, recordId };
+  }
+
+  async function restoreFailsWith(sourceId: string, F: string, copy: string) {
+    const error = await restorePostQuantumSigner(sourceId, NET, F).then(
+      () => {
+        throw new Error('the restore succeeded');
+      },
+      (e: unknown) => e as Error
+    );
+    expect(error.message).toBe(copy);
+    expect(error.message).not.toMatch(/Nothing was sent/);
+  }
+
+  const KINDS: Kind[] = ['missing', 'falcon', 'watch'];
+
+  it('restores on each path when nothing fails', async () => {
+    for (const kind of KINDS) {
+      const { source, F } = await rekeyedWith(kind);
+      const account = await restorePostQuantumSigner(source.id, NET, F);
+      expect(atF(F)).toEqual([
+        expect.objectContaining({ id: account.id, type: AccountType.FALCON }),
+      ]);
+      await expect(holdsUsableFalconKey(account)).resolves.toBe(true);
+    }
+  });
+
+  it('a journal write failing after the record committed reads as saved, unchecked', async () => {
+    for (const kind of ['missing', 'watch'] as Kind[]) {
+      const { source, F } = await rekeyedWith(kind);
+      const commit = jest
+        .spyOn(AccountSecureStorage, 'commitPendingCreate')
+        .mockRejectedValueOnce(new Error('journal write failed'));
+
+      await restoreFailsWith(
+        source.id,
+        F,
+        POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY
+      );
+      expect(commit).toHaveBeenCalledTimes(1);
+      const held = atF(F);
+      expect(held).toEqual([
+        expect.objectContaining({ type: AccountType.FALCON }),
+      ]);
+      expect(secretAt(held[0].id)).toBe(true);
+      commit.mockRestore();
+    }
+  });
+
+  it('the app locking before the read-back reads as saved, unchecked', async () => {
+    const real = Service.createFalconSignerFor.bind(Service);
+    for (const kind of KINDS) {
+      const { source, F } = await rekeyedWith(kind);
+      const create = jest
+        .spyOn(Service, 'createFalconSignerFor')
+        .mockImplementation(async (...args) => {
+          const result = await real(...args);
+          SessionKeyVault.clear();
+          return result;
+        });
+
+      await restoreFailsWith(
+        source.id,
+        F,
+        POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY
+      );
+      const held = atF(F);
+      expect(held).toEqual([
+        expect.objectContaining({ type: AccountType.FALCON }),
+      ]);
+      expect(secretAt(held[0].id)).toBe(true);
+      create.mockRestore();
+      SessionKeyVault.set('123456', 'pin');
+    }
+  });
+
+  it('a watch delete failing before it removed anything reads as kept', async () => {
+    const { source, F, recordId } = await rekeyedWith('watch');
+    jest
+      .spyOn(AccountSecureStorage, 'deleteAccount')
+      .mockRejectedValueOnce(new Error('keychain busy'));
+
+    await restoreFailsWith(source.id, F, POST_QUANTUM_REPAIR_WATCH_KEPT_COPY);
+    expect(atF(F)).toEqual([expect.objectContaining({ id: recordId })]);
+  });
+
+  it('a watch delete whose wallet write fails after its stored items went reads as kept, as the wallet still lists it', async () => {
+    const { source, F, recordId } = await rekeyedWith('watch');
+    const realDelete =
+      AccountSecureStorage.deleteAccount.bind(AccountSecureStorage);
+    const store = jest.spyOn(walletInternals, 'storeWallet');
+    jest
+      .spyOn(AccountSecureStorage, 'deleteAccount')
+      .mockImplementation(async (...args) => {
+        await realDelete(...args);
+        store.mockRejectedValueOnce(new Error('wallet write failed'));
+      });
+
+    await restoreFailsWith(source.id, F, POST_QUANTUM_REPAIR_WATCH_KEPT_COPY);
+    expect(atF(F)).toEqual([
+      expect.objectContaining({ id: recordId, type: AccountType.WATCH }),
+    ]);
+    expect(mockKv.has(internals.metadataKey(recordId!))).toBe(false);
+  });
+
+  it('a watch delete whose wallet write landed and then threw reads as removed', async () => {
+    const { source, F } = await rekeyedWith('watch');
+    const realStore = walletInternals.storeWallet.bind(Service);
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+    jest
+      .spyOn(walletInternals, 'storeWallet')
+      .mockImplementationOnce(async (...args) => {
+        await realStore(...args);
+        throw new Error('failed after the write');
+      });
+
+    await restoreFailsWith(
+      source.id,
+      F,
+      POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY
+    );
+    expect(atF(F)).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('a create failing before it saved anything reads as removed after a watch account, not added otherwise', async () => {
+    for (const [kind, copy] of [
+      ['watch', POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY],
+      ['missing', POST_QUANTUM_REPAIR_NOT_ADDED_COPY],
+    ] as [Kind, string][]) {
+      const { source, F } = await rekeyedWith(kind);
+      const create = jest
+        .spyOn(AccountSecureStorage, 'storeAccountForCreation')
+        .mockRejectedValueOnce(new Error('secure store refused'));
+
+      await restoreFailsWith(source.id, F, copy);
+      expect(atF(F)).toEqual([]);
+      create.mockRestore();
+    }
+  });
+
+  it('a failure before the key is put back reads as not added, from the slot rather than the record', async () => {
+    const { source, F, recordId } = await rekeyedWith('falcon');
+    jest
+      .spyOn(AccountSecureStorage, 'getPrivateKey')
+      .mockRejectedValueOnce(new Error('key read failed'));
+
+    await restoreFailsWith(source.id, F, POST_QUANTUM_REPAIR_NOT_ADDED_COPY);
+    expect(atF(F)).toEqual([expect.objectContaining({ id: recordId })]);
+    expect(secretAt(recordId!)).toBe(false);
+  });
+
+  it('a write with an unknown outcome reads as unconfirmed, wherever it was', async () => {
+    const cases: [Kind, () => void][] = [
+      [
+        'watch',
+        () =>
+          jest
+            .spyOn(AccountSecureStorage, 'deleteAccount')
+            .mockRejectedValueOnce(new WriteOutcomeUnknownError(true)),
+      ],
+      [
+        'watch',
+        () =>
+          jest
+            .spyOn(AccountSecureStorage, 'storeAccountForCreation')
+            .mockRejectedValueOnce(
+              new WriteOutcomeUnknownError(true, 'create')
+            ),
+      ],
+      [
+        'missing',
+        () =>
+          jest
+            .spyOn(AccountSecureStorage, 'storeAccountForCreation')
+            .mockRejectedValueOnce(
+              new WriteOutcomeUnknownError(true, 'create')
+            ),
+      ],
+      [
+        'falcon',
+        () =>
+          jest
+            .spyOn(AccountSecureStorage, 'repairMissingKeyForRestore')
+            .mockRejectedValueOnce(
+              new WriteOutcomeUnknownError(true, 'restore')
+            ),
+      ],
+    ];
+    for (const [kind, fail] of cases) {
+      const { source, F } = await rekeyedWith(kind);
+      fail();
+      await restoreFailsWith(
+        source.id,
+        F,
+        POST_QUANTUM_REPAIR_UNCONFIRMED_COPY
+      );
+    }
+  });
+
+  it('a refusal made before any write passes through as it is', async () => {
+    const { source, F, recordId } = await rekeyedWith('watch');
+    mockSecure.set(`${SECRET_PREFIX}${recordId}`, 'a key arrived');
+
+    const error = await restorePostQuantumSigner(source.id, NET, F).catch(
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(PostQuantumRefusedError);
+    expect((error as Error).message).toBe(
+      POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY
+    );
+    expect(atF(F)).toEqual([expect.objectContaining({ id: recordId })]);
   });
 });
 

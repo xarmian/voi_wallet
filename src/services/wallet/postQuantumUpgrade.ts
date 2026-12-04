@@ -40,13 +40,17 @@ import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_REPAIR_BUSY_COPY,
-  POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_NOT_ADDED_COPY,
+  POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY,
   POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
   POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_KEPT_COPY,
+  POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
+  PostQuantumRefusedError,
   postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
-import { VaultChangedDuringReadError } from '@/services/secure/AccountSecureStorage';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import { redactError } from '@/utils/logRedaction';
 import {
@@ -337,19 +341,53 @@ export async function postQuantumRepairCandidate(
 }
 
 /**
- * A storage error from the repair, in words about the key, not the wallet.
- * An unknown write reaching here is the post-quantum key's own (its slot or
- * its record): a watch account's replacement reports its own failures in
- * words about the state they left, which pass through unchanged.
+ * What a restore that failed after its checks left, worded from the wallet
+ * read now rather than from the error: an error says where the restore
+ * stopped, not what storage holds. `from` is what was at the address before.
+ *  - a write whose outcome is unknown: unconfirmed, since no read settles it;
+ *  - one FALCON record there: saved but unchecked when its slot holds
+ *    anything (read from the items' presence alone), not added when empty;
+ *  - one WATCH record there: kept, and the key not added;
+ *  - nothing there: removed, after replacing a watch account; not added
+ *    otherwise;
+ *  - anything else, or a read that fails: unconfirmed.
  */
-function repairError(error: unknown): unknown {
+async function failureFromWalletState(
+  error: unknown,
+  authAddress: string,
+  from: 'missing' | 'falcon' | 'watch'
+): Promise<string> {
+  console.warn('Post-quantum key restore failed:', redactError(error));
   if (error instanceof WriteOutcomeUnknownError) {
-    return new Error(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    return POST_QUANTUM_REPAIR_UNCONFIRMED_COPY;
   }
-  if (error instanceof VaultChangedDuringReadError) {
-    return new Error(POST_QUANTUM_REPAIR_LOCKED_COPY);
+  try {
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    if (!wallet) return POST_QUANTUM_REPAIR_UNCONFIRMED_COPY;
+    const target = authAddress.toUpperCase();
+    const atTarget = wallet.accounts.filter(
+      (a) => a.address.toUpperCase() === target
+    );
+    if (atTarget.length === 0) {
+      return from === 'watch'
+        ? POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY
+        : POST_QUANTUM_REPAIR_NOT_ADDED_COPY;
+    }
+    if (atTarget.length === 1 && atTarget[0].type === AccountType.WATCH) {
+      return POST_QUANTUM_REPAIR_WATCH_KEPT_COPY;
+    }
+    if (atTarget.length === 1 && atTarget[0].type === AccountType.FALCON) {
+      return (await AccountSecureStorage.secretSlotItemsAbsent(atTarget[0].id))
+        ? POST_QUANTUM_REPAIR_NOT_ADDED_COPY
+        : POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY;
+    }
+  } catch (readError) {
+    console.warn(
+      'Post-quantum key restore: the wallet could not be read after it:',
+      redactError(readError)
+    );
   }
-  return error;
+  return POST_QUANTUM_REPAIR_UNCONFIRMED_COPY;
 }
 
 /**
@@ -362,6 +400,10 @@ function repairError(error: unknown): unknown {
  *  - a WATCH record: it is replaced by the FALCON record;
  *  - anything else, or more than one record: refused before any key read.
  * The key is read back under its lock before the record is returned.
+ *
+ * A refusal made before anything is written (PostQuantumRefusedError) is
+ * thrown as it is. Any other failure is reported from the wallet read after
+ * it (failureFromWalletState).
  */
 export async function restorePostQuantumSigner(
   accountId: string,
@@ -371,7 +413,9 @@ export async function restorePostQuantumSigner(
   const wallet = await MultiAccountWalletService.readWalletStrict();
   const account = wallet?.accounts.find((a) => a.id === accountId);
   if (!account) {
-    throw new Error('The account is no longer in this wallet.');
+    throw new PostQuantumRefusedError(
+      'The account is no longer in this wallet.'
+    );
   }
   const info = await NetworkService.getInstance(networkId).getAccountRekeyInfo(
     account.address,
@@ -379,7 +423,7 @@ export async function restorePostQuantumSigner(
     true
   );
   if (!info.isRekeyed || info.authAddress !== authAddress) {
-    throw new Error(
+    throw new PostQuantumRefusedError(
       "This account isn't rekeyed to that post-quantum key any more. Nothing was changed."
     );
   }
@@ -392,7 +436,7 @@ export async function restorePostQuantumSigner(
     (a) => a.address.toUpperCase() === target
   );
   if (atTarget.length > 1) {
-    throw new Error(POST_QUANTUM_REPAIR_TWO_RECORDS_COPY);
+    throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_TWO_RECORDS_COPY);
   }
   const existing = atTarget[0];
   if (
@@ -400,7 +444,9 @@ export async function restorePostQuantumSigner(
     existing.type !== AccountType.FALCON &&
     existing.type !== AccountType.WATCH
   ) {
-    throw new Error(postQuantumRepairTakenCopy(existing.type));
+    throw new PostQuantumRefusedError(
+      postQuantumRepairTakenCopy(existing.type)
+    );
   }
 
   // A FALCON record's lock is held from before its key is put back until it
@@ -411,7 +457,7 @@ export async function restorePostQuantumSigner(
   if (existing?.type === AccountType.FALCON) {
     release = tryLockFalconKey(existing.id);
     if (!release) {
-      throw new Error(POST_QUANTUM_REPAIR_BUSY_COPY);
+      throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_BUSY_COPY);
     }
     lockedId = existing.id;
   }
@@ -425,21 +471,34 @@ export async function restorePostQuantumSigner(
           ...(existing ? { repair: { recordId: existing.id } } : {}),
         }
       );
+    // These failures come after the create or the repair may have written:
+    // the catch words them from the wallet.
     if (lockedId === null) {
       release = tryLockFalconKey(created.id);
       if (!release) {
-        throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
+        throw new Error('The restored post-quantum key is locked elsewhere');
       }
     } else if (created.id !== lockedId) {
-      throw new Error(POST_QUANTUM_READ_BACK_COPY);
+      throw new Error('The restore named another post-quantum record');
     }
     const signer = await readBackFalconSigner(created.id);
     if (signer.address !== authAddress) {
-      throw new Error(POST_QUANTUM_READ_BACK_COPY);
+      throw new Error('The restored post-quantum key has another address');
     }
     return signer;
   } catch (error) {
-    throw repairError(error);
+    if (error instanceof PostQuantumRefusedError) throw error;
+    throw new Error(
+      await failureFromWalletState(
+        error,
+        authAddress,
+        existing?.type === AccountType.FALCON
+          ? 'falcon'
+          : existing?.type === AccountType.WATCH
+            ? 'watch'
+            : 'missing'
+      )
+    );
   } finally {
     release?.();
   }
