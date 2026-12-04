@@ -1,13 +1,27 @@
 /**
- * The copy-address actions outside Receive (the account list row, My
- * Profile) hand out a post-quantum address only after the same record check
- * Receive runs: this device's key for the account must derive the address.
- * An ed25519 address is copied unchecked, as before.
+ * The copy and share actions outside Receive (the account list row, My
+ * Profile's copy and share, the profile card's address) hand out a
+ * post-quantum address only after the same record check Receive runs: this
+ * device's key for the account must derive the address. An ed25519 address,
+ * or one this wallet doesn't hold, is handed out unchecked, as before.
  */
 import { AccountType } from '@/types/wallet';
 import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
 
 export const FALCON_COPY_BLOCKED_TITLE = "Can't copy this address";
+export const FALCON_SHARE_BLOCKED_TITLE = "Can't share this address";
+
+/**
+ * The account of `accounts` at `address`, for a surface that only knows the
+ * address (the profile card). Undefined for an address this wallet doesn't
+ * hold, which is copied unchecked like any other.
+ */
+export function walletAccountAt<T extends { address: string }>(
+  accounts: readonly T[] | null | undefined,
+  address: string
+): T | undefined {
+  return accounts?.find((account) => account.address === address);
+}
 
 /**
  * null when the address may be copied; otherwise the copy that says why not

@@ -27,6 +27,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
 import {
   FALCON_COPY_BLOCKED_TITLE,
+  FALCON_SHARE_BLOCKED_TITLE,
   falconAddressCopyRefusal,
 } from '@/services/wallet/falconAddressCopy';
 
@@ -108,6 +109,12 @@ export default function MyProfileScreen() {
       : `${activeAccount.label || 'My Voi address'}\n${activeAccount.address}`;
 
     try {
+      // A post-quantum address is shared only once its key check passes.
+      const refusal = await falconAddressCopyRefusal(activeAccount);
+      if (refusal) {
+        Alert.alert(FALCON_SHARE_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Share.share({
         message,
         title: 'Share Profile',

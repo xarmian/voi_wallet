@@ -109,3 +109,42 @@ it('an ed25519 address is copied without a check', async () => {
   expect(copy).toHaveBeenCalledWith('STD_ADDRESS');
   expect(check).not.toHaveBeenCalled();
 });
+
+describe('Share', () => {
+  let share: jest.SpyInstance;
+  beforeEach(() => {
+    const { Share } = require('react-native');
+    share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'x' });
+  });
+
+  it('shares a post-quantum address once its key check passes', async () => {
+    check.mockResolvedValue('ok');
+    const view = await render(<MyProfileScreen />);
+    await fireEvent.press(view.getByText('Share'));
+    expect(check).toHaveBeenCalledWith('pq');
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(share.mock.calls[0][0].message).toContain('PQ_ADDRESS');
+  });
+
+  it.each(['mismatch', 'missing', 'unreadable', 'unavailable'] as const)(
+    'a %s check shares nothing and says why',
+    async (result) => {
+      check.mockResolvedValue(result);
+      const view = await render(<MyProfileScreen />);
+      await fireEvent.press(view.getByText('Share'));
+      expect(share).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        "Can't share this address",
+        FALCON_RECORD_CHECK_COPY[result]
+      );
+    }
+  );
+
+  it('an ed25519 address is shared without a check', async () => {
+    mockActiveAccount = { id: 's', address: 'STD_ADDRESS', type: 'standard' };
+    const view = await render(<MyProfileScreen />);
+    await fireEvent.press(view.getByText('Share'));
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(check).not.toHaveBeenCalled();
+  });
+});
