@@ -20,9 +20,10 @@ import {
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import type { NonCanonicalPQAddress } from '@/services/secure/falcon/saltScan';
-import type {
-  AuthAccountDiscoveryResult,
-  NetworkAuthAccount,
+import {
+  InvalidMnemonicError,
+  type AuthAccountDiscoveryResult,
+  type NetworkAuthAccount,
 } from '@/types/wallet';
 import {
   CHAIN_NETWORKS,
@@ -69,7 +70,8 @@ export interface DecisionFacts {
 
 /** The Pera Wallet 7.1.0 address of the phrase, for a watch-only offer. */
 export interface LegacyProbe {
-  address: NonCanonicalPQAddress;
+  /** Null when it could not be derived; the status is then 'lookup-failed'. */
+  address: NonCanonicalPQAddress | null;
   status: LookupStatus;
   /** Accounts rekeyed to it. */
   controls: NetworkAuthAccount[];
@@ -222,9 +224,18 @@ async function checkAddress(
   };
 }
 
+/** Decodes the phrase, with the import's error and copy when it can't. */
+function decodeOrThrow<T>(decode: () => T): T {
+  try {
+    return decode();
+  } catch {
+    throw new InvalidMnemonicError('Invalid mnemonic phrase');
+  }
+}
+
 /** The phrase's ed25519 address; the 64-byte key is zeroed. */
 function standardAddressOf(mnemonic: string): string {
-  const account = algosdk.mnemonicToSecretKey(mnemonic);
+  const account = decodeOrThrow(() => algosdk.mnemonicToSecretKey(mnemonic));
   try {
     return account.addr.toString();
   } finally {
@@ -233,8 +244,23 @@ function standardAddressOf(mnemonic: string): string {
 }
 
 /**
+ * The Pera Wallet 7.1.0 address, best-effort: any failure reads as null (the
+ * notice then says it couldn't check), never as a failed resolve.
+ */
+function peraLegacyAddressOf(
+  entropy: Uint8Array
+): NonCanonicalPQAddress | null {
+  try {
+    return derivePeraLegacyAddress(entropy);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resolves which accounts `mnemonic` controls. Throws only for a phrase that
- * does not decode; failed lookups are part of the result.
+ * does not decode (InvalidMnemonicError, as the import); failed lookups are
+ * part of the result.
  */
 export async function resolvePhrase(
   mnemonic: string,
@@ -247,16 +273,16 @@ export async function resolvePhrase(
   let derived: {
     address: string;
     salt: number;
-    legacy: NonCanonicalPQAddress;
+    legacy: NonCanonicalPQAddress | null;
   } | null = null;
   if (await deps.falconReady()) {
-    const entropy = algosdk.seedFromMnemonic(clean);
+    const entropy = decodeOrThrow(() => algosdk.seedFromMnemonic(clean));
     try {
       const falcon = deriveFalcon(entropy);
       derived = {
         address: falcon.address,
         salt: falcon.salt,
-        legacy: derivePeraLegacyAddress(entropy),
+        legacy: peraLegacyAddressOf(entropy),
       };
     } catch (error) {
       if (!(error instanceof FalconUnavailableError)) throw error;
@@ -289,14 +315,17 @@ export async function resolvePhrase(
     };
   }
 
+  const legacyAddress = derived.legacy;
   const [postQuantumRekeyed, legacyRekeyed, standard] = await Promise.all([
     discoverSafely(deps, derived.address),
-    discoverSafely(deps, derived.legacy),
+    legacyAddress === null ? null : discoverSafely(deps, legacyAddress),
     checkAddress(deps, standardAddress),
   ]);
   const [postQuantum, legacyCheck, walletAddresses] = await Promise.all([
     checkAddress(deps, derived.address, postQuantumRekeyed.accounts),
-    checkAddress(deps, derived.legacy, legacyRekeyed.accounts),
+    legacyAddress === null || legacyRekeyed === null
+      ? null
+      : checkAddress(deps, legacyAddress, legacyRekeyed.accounts),
     deps.walletAddresses().catch(() => new Set<string>()),
   ]);
 
@@ -310,12 +339,14 @@ export async function resolvePhrase(
     return true;
   });
 
-  // F_legacy is outside the decision table: a failed read here says "couldn't
-  // check" in the notice and never forces the A/F choice.
-  const legacyStatuses = statuses(legacyCheck);
+  // F_legacy is outside the decision table: a failed read (or no address)
+  // says "couldn't check" in the notice and never forces the A/F choice.
+  const legacyStatuses = legacyCheck ? statuses(legacyCheck) : [];
   const legacyStatus: LookupStatus = legacyStatuses.includes('state')
     ? 'state'
-    : legacyRekeyed.failed || legacyStatuses.includes('lookup-failed')
+    : !legacyCheck ||
+        legacyRekeyed?.failed !== false ||
+        legacyStatuses.includes('lookup-failed')
       ? 'lookup-failed'
       : 'no-state';
 
@@ -326,9 +357,9 @@ export async function resolvePhrase(
     discoveryFailed: postQuantumRekeyed.failed,
     rekeyedOffers,
     legacy: {
-      address: derived.legacy,
+      address: legacyAddress,
       status: legacyStatus,
-      controls: legacyRekeyed.accounts,
+      controls: legacyRekeyed?.accounts ?? [],
     },
     decision: decidePhraseImport({
       standard,

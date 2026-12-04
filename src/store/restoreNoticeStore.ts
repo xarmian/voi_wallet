@@ -25,7 +25,8 @@ export interface RekeyedOffer {
 }
 
 export interface LegacyOffer {
-  address: NonCanonicalPQAddress;
+  /** Null when it could not be derived (then 'lookup-failed'). */
+  address: NonCanonicalPQAddress | null;
   /** 'state': offered as a watch account; 'lookup-failed': couldn't check. */
   status: 'state' | 'lookup-failed';
   controlsCount: number;

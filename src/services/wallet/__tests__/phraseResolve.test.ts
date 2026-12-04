@@ -22,6 +22,7 @@ import type {
   NetworkAuthAccount,
 } from '@/types/wallet';
 import type { AccountStateFacts } from '@/services/wallet/accountState';
+import { InvalidMnemonicError } from '@/types/wallet';
 import {
   derivePeraLegacyAddress,
   deriveFalcon,
@@ -344,5 +345,51 @@ describe('Falcon unavailable', () => {
     // The real one still derives F.
     jest.restoreAllMocks();
     expect(deriveFalcon(entropyOf(v)).address).toBe(F);
+  });
+});
+
+describe('a phrase that does not decode', () => {
+  it('a wrong checksum throws the import\'s InvalidMnemonicError', async () => {
+    const words = MNEMONIC.split(' ');
+    words[24] = words[24] === 'abandon' ? 'ability' : 'abandon';
+    const d = deps({});
+    const resolving = resolvePhrase(words.join(' '), d);
+    await expect(resolving).rejects.toBeInstanceOf(InvalidMnemonicError);
+    await expect(resolving).rejects.toThrow('Invalid mnemonic phrase');
+    expect(d.lookup).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Pera 7.1.0 probe is best-effort', () => {
+  it('a derivation that throws reads lookup-failed, never fails the resolve, and zeroes the entropy', async () => {
+    const keys = require('@/services/secure/falcon/falconKeys');
+    jest.spyOn(keys, 'derivePeraLegacyAddress').mockImplementation(() => {
+      throw new Error('KeygenError');
+    });
+    const issued: Uint8Array[] = [];
+    const real = algosdk.seedFromMnemonic;
+    jest.spyOn(algosdk, 'seedFromMnemonic').mockImplementation((m) => {
+      const seed = real(m);
+      issued.push(seed);
+      return seed;
+    });
+    const d = deps({ [A]: { [VOI]: FUNDED } });
+    const r = await resolvePhrase(MNEMONIC, d);
+    expect(r.legacy).toEqual({
+      address: null,
+      status: 'lookup-failed',
+      controls: [],
+    });
+    expect(r.postQuantum?.address).toBe(F);
+    expect(r.decision).toEqual({
+      kind: 'import',
+      plan: 'standard',
+      why: 'standard-only',
+    });
+    // Nothing is looked up for an address it doesn't have.
+    const looked = (d.lookup as jest.Mock).mock.calls.map(([a]) => a);
+    expect(new Set(looked)).toEqual(new Set([A, F]));
+    expect(issued.length).toBeGreaterThan(0);
+    for (const b of issued) expect(b.every((x) => x === 0)).toBe(true);
   });
 });

@@ -226,7 +226,8 @@ export async function addRekeyedOffer(
 /** Adds the Pera Wallet 7.1.0 address of the phrase as a watch account. */
 export async function addLegacyWatch(): Promise<boolean> {
   const legacy = useRestoreNoticeStore.getState().notice?.legacy;
-  if (!legacy || legacy.status !== 'state' || legacy.added) return false;
+  if (!legacy || legacy.status !== 'state' || !legacy.address || legacy.added)
+    return false;
   try {
     await addNonCanonicalWatchAccount(legacy.address, {
       origin: 'pera-7.1.0',
