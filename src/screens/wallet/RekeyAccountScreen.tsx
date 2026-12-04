@@ -242,10 +242,22 @@ export default function RekeyAccountScreen() {
     offer: boolean;
   } | null>(null);
   const [isRestoring, setIsRestoring] = useState(false);
+  // Keyed on primitives, not the account object: every wallet-store write
+  // makes a new one, and each run reads the key and runs a keygen.
+  const sourceId = sourceAccount?.id;
+  const sourceAddress = sourceAccount?.address;
   useEffect(() => {
-    if (!repairCheck || !sourceAccount || !networkAuthAddress) return;
+    if (!repairCheck || !sourceId || !sourceAddress || !networkAuthAddress) {
+      return;
+    }
+    const account = useWalletStore
+      .getState()
+      .wallet?.accounts.find(
+        (acc) => acc.id === sourceId && acc.address === sourceAddress
+      );
+    if (!account) return;
     let cancelled = false;
-    void postQuantumRepairCandidate(sourceAccount, networkAuthAddress).then(
+    void postQuantumRepairCandidate(account, networkAuthAddress).then(
       (offer) => {
         if (!cancelled) setRepairAnswer({ key: repairCheck, offer });
       }
@@ -253,7 +265,7 @@ export default function RekeyAccountScreen() {
     return () => {
       cancelled = true;
     };
-  }, [repairCheck, sourceAccount, networkAuthAddress]);
+  }, [repairCheck, sourceId, sourceAddress, networkAuthAddress]);
   const showRepair =
     !!repairCheck &&
     repairAnswer?.key === repairCheck &&

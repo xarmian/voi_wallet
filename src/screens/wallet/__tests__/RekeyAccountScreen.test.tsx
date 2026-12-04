@@ -1223,6 +1223,23 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     );
   });
 
+  it('is not checked again when a store write gives the same account a new object', async () => {
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+
+    // A write elsewhere in the wallet: same account, new objects.
+    mockWalletState.wallet = {
+      accounts: [{ ...mockSourceAccount }, { ...mockTargetAccount }],
+    };
+    await screen.rerender(<RekeyAccountScreen />);
+    await settle();
+
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(RESTORE)).toBeTruthy();
+  });
+
   it('is not offered when the key derives another address', async () => {
     mockRepairCandidate.mockResolvedValue(false);
     const screen = await render(<RekeyAccountScreen />);
