@@ -303,7 +303,7 @@ export async function resolvePhrase(
 async function derivePostQuantum(
   deps: PhraseResolveDeps,
   clean: string
-): Promise<Derived | null> {
+): Promise<DerivedPostQuantum | null> {
   if (!(await deps.falconReady())) return null;
   const entropy = decodeOrThrow(() => algosdk.seedFromMnemonic(clean));
   try {
@@ -348,7 +348,7 @@ function postQuantumUnavailable(standardAddress: string): PhraseResolution {
   };
 }
 
-interface Derived {
+interface DerivedPostQuantum {
   address: string;
   salt: number;
   legacy: NonCanonicalPQAddress | null;
@@ -357,7 +357,7 @@ interface Derived {
 /** Every read failed: what the deadline leaves, which asks. */
 function timedOutResolution(
   standardAddress: string,
-  derived: Derived
+  derived: DerivedPostQuantum
 ): PhraseResolution {
   const failed: NetworkLookup = { status: 'lookup-failed' };
   const byNetwork = () =>
@@ -386,7 +386,7 @@ function timedOutResolution(
 async function readChain(
   deps: PhraseResolveDeps,
   standardAddress: string,
-  derived: Derived
+  derived: DerivedPostQuantum
 ): Promise<PhraseResolution> {
   const legacyAddress = derived.legacy;
   const [postQuantumRekeyed, legacyRekeyed, standard] = await Promise.all([

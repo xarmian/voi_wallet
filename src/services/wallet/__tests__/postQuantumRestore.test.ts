@@ -47,6 +47,7 @@ import { runWipeResets } from '@/services/wipe/gate';
 import {
   addLegacyWatch,
   addRekeyedOffer,
+  addScanHitWatch,
   importResolvedPhrase,
   dropPhraseResolution,
   parkPhraseResolution,
@@ -519,6 +520,67 @@ describe('offers', () => {
       })
     );
     expect(useRestoreNoticeStore.getState().notice!.legacy?.added).toBe(true);
+  });
+});
+
+describe('branded addresses go to the watch helper only', () => {
+  it('scan hits and the Pera 7.1.0 address reach addNonCanonicalWatchAccount, and nothing else', async () => {
+    const watchHelper = jest.spyOn(
+      require('../nonCanonicalWatch'),
+      'addNonCanonicalWatchAccount'
+    );
+    const imp = importers();
+    await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: imp,
+    });
+    const hit = {
+      address: 'HIT_ADDRESS' as NonCanonicalPQAddress,
+      salt: 9,
+      networkId: VOI,
+    };
+    useRestoreNoticeStore.getState().update((notice) => ({
+      ...notice,
+      scans: [
+        {
+          accountId: 'f-id',
+          address: 'F_ADDRESS',
+          state: 'complete',
+          hits: [hit],
+          addedHits: [],
+        },
+      ],
+    }));
+    await addRekeyedOffer(OFFER);
+    await addLegacyWatch();
+    await addScanHitWatch('f-id', hit);
+
+    expect(watchHelper.mock.calls.map(([address]) => address)).toEqual([
+      'LEGACY_ADDRESS',
+      'HIT_ADDRESS',
+    ]);
+    expect(mockAddWatch.mock.calls.map(([req]) => req)).toEqual([
+      expect.objectContaining({ type: 'watch', address: 'LEGACY_ADDRESS' }),
+      expect.objectContaining({ type: 'watch', address: 'HIT_ADDRESS' }),
+    ]);
+    // The keyed and rekey paths never see a branded address.
+    expect(mockImportAuth.mock.calls).toEqual([
+      [
+        {
+          authAccount: OFFER,
+          label: expect.any(String),
+        },
+      ],
+    ]);
+    const keyed = JSON.stringify([
+      mockImportAuth.mock.calls,
+      (imp.importStandard as jest.Mock).mock.calls,
+      (imp.importPostQuantum as jest.Mock).mock.calls,
+    ]);
+    expect(keyed).not.toMatch(/LEGACY_ADDRESS|HIT_ADDRESS/);
   });
 });
 
