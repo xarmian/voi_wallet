@@ -428,6 +428,66 @@ describe('the overall deadline', () => {
     expect(r.standard.byNetwork[VOI].status).toBe('lookup-failed');
   });
 
+  it('covers the Falcon readiness wait: past it, the standard account only, saying it could not check', async () => {
+    let ready!: (ok: boolean) => void;
+    const d = deps(
+      { [A]: { [VOI]: FUNDED } },
+      {},
+      {
+        deadlineMs: 20,
+        falconReady: () =>
+          new Promise<boolean>((resolve) => {
+            ready = resolve;
+          }),
+      }
+    );
+    const r = await Promise.race([
+      resolvePhrase(MNEMONIC, d),
+      new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 500)),
+    ]);
+    expect(r).not.toBe('hung');
+    const resolution = r as Awaited<ReturnType<typeof resolvePhrase>>;
+    expect(resolution.postQuantumUnavailable).toBe(true);
+    expect(resolution.postQuantum).toBeNull();
+    expect(resolution.legacy).toBeNull();
+    expect(resolution.standard.address).toBe(A);
+    expect(resolution.decision).toEqual({
+      kind: 'import',
+      plan: 'standard',
+      why: 'post-quantum-unavailable',
+    });
+    expect(d.lookup).not.toHaveBeenCalled();
+    expect(d.discover).not.toHaveBeenCalled();
+    // A late readiness result changes nothing and starts no read.
+    ready(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(resolution.decision.kind).toBe('import');
+    expect(d.lookup).not.toHaveBeenCalled();
+    expect(d.discover).not.toHaveBeenCalled();
+  });
+
+  it('a deadline that passes during the derivation asks with couldNotCheck and reads nothing', async () => {
+    jest.useFakeTimers();
+    try {
+      const keys = require('@/services/secure/falcon/falconKeys');
+      const real = keys.deriveFalcon;
+      jest.spyOn(keys, 'deriveFalcon').mockImplementation((entropy) => {
+        const derived = real(entropy);
+        // The derivation outlasts the deadline.
+        jest.advanceTimersByTime(20);
+        return derived;
+      });
+      const d = deps({}, {}, { deadlineMs: 20 });
+      const r = await resolvePhrase(MNEMONIC, d);
+      expect(r.decision).toEqual({ kind: 'ask', couldNotCheck: true });
+      expect(r.postQuantum?.address).toBe(F);
+      expect(d.lookup).not.toHaveBeenCalled();
+      expect(d.discover).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('defaults to 45 s', () => {
     expect(PHRASE_RESOLVE_DEADLINE_MS).toBe(45_000);
   });

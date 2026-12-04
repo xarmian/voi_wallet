@@ -286,7 +286,15 @@ export async function resolvePhrase(
     }, deps.deadlineMs);
   });
   try {
-    const derived = await derivePostQuantum(deps, clean);
+    // The Falcon readiness wait counts toward the deadline. Past it, this
+    // device couldn't check for a post-quantum account: the standard one
+    // only, as when Falcon is unavailable. A late readiness is ignored.
+    const ready = await Promise.race([
+      deps.falconReady(),
+      deadline.then(() => false),
+    ]);
+    if (!ready) return postQuantumUnavailable(standardAddress);
+    const derived = derivePostQuantum(clean);
     if (!derived) return postQuantumUnavailable(standardAddress);
     // Past the deadline no read starts, and those still running are ignored.
     if (expired) return timedOutResolution(standardAddress, derived);
@@ -299,12 +307,11 @@ export async function resolvePhrase(
   }
 }
 
-/** F and F_legacy, or null when this device can't use Falcon. */
-async function derivePostQuantum(
-  deps: PhraseResolveDeps,
-  clean: string
-): Promise<DerivedPostQuantum | null> {
-  if (!(await deps.falconReady())) return null;
+/**
+ * F and F_legacy, or null when this device can't use Falcon. Call it once
+ * Falcon is ready.
+ */
+function derivePostQuantum(clean: string): DerivedPostQuantum | null {
   const entropy = decodeOrThrow(() => algosdk.seedFromMnemonic(clean));
   try {
     const falcon = deriveFalcon(entropy);
