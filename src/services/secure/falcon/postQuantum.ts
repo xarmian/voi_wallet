@@ -40,6 +40,19 @@ export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_
 export const phrasePartialImportCopy = (why: string): string =>
   `Your standard account was added, but the post-quantum account was not: ${why}`;
 
+const ACCOUNT_TYPE_NAME: Record<AccountType, string> = {
+  [AccountType.STANDARD]: 'a standard account',
+  [AccountType.WATCH]: 'a watch account',
+  [AccountType.REKEYED]: 'a rekeyed account',
+  [AccountType.LEDGER]: 'a Ledger account',
+  [AccountType.REMOTE_SIGNER]: 'a remote signer account',
+  [AccountType.FALCON]: 'a post-quantum account',
+};
+
+/** A phrase's post-quantum address is already here as another account. */
+export const postQuantumAddressTakenCopy = (type: AccountType): string =>
+  `This post-quantum address is already in the wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}. Remove that account, then import the phrase again.`;
+
 /** The Pera Wallet 7.1.0 address of a phrase (watch-only). */
 export const PERA_LEGACY_FOUND_COPY =
   "This phrase also controls a quantum account created by Pera Wallet 7.1.0. Voi Wallet can watch it but can't sign for it. Pera still signs for it: use Pera to move its funds to a new account.";

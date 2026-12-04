@@ -5,6 +5,7 @@
  * account, and carries out the notice's offers when the user taps them.
  */
 import { MultiAccountWalletService } from '@/services/wallet';
+import { postQuantumAddressTakenCopy } from '@/services/secure/falcon/postQuantum';
 import type { SaltScanHit } from '@/services/secure/falcon/saltScan';
 import { registerWipeReset } from '@/services/wipe/gate';
 import {
@@ -95,6 +96,28 @@ const reason = (error: unknown) =>
   error instanceof Error ? error.message : 'Unknown error';
 
 /**
+ * Why the post-quantum import found F's address taken: null when the record
+ * there is a post-quantum account (it is already present), else an error
+ * that names the account that holds the address. A failed read, or no F
+ * address to check, keeps the duplicate error.
+ */
+async function postQuantumTakenError(
+  address: string | undefined,
+  duplicate: AccountExistsError
+): Promise<Error | null> {
+  if (!address) return duplicate;
+  let type: AccountType | undefined;
+  try {
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    type = wallet?.accounts.find((a) => a.address === address)?.type;
+  } catch {
+    return duplicate;
+  }
+  if (type === AccountType.FALCON) return null;
+  return type ? new Error(postQuantumAddressTakenCopy(type)) : duplicate;
+}
+
+/**
  * Imports the accounts `plan` names. An account already in the wallet is
  * reported, not refused, unless every planned account is already here (then
  * AccountExistsError, the existing duplicate copy). A post-quantum failure
@@ -143,17 +166,24 @@ export async function importResolvedPhrase(
       postQuantumInWallet = true;
       added.push({ kind: 'post-quantum', address: falcon.account.address });
     } catch (error) {
-      if (error instanceof AccountExistsError) {
+      // Already present only when the record at F is a post-quantum one; a
+      // watch account (say) at F holds no key, so it is a failure.
+      const failure =
+        error instanceof AccountExistsError
+          ? await postQuantumTakenError(resolution?.postQuantum?.address, error)
+          : error;
+      if (failure === null) {
         postQuantumInWallet = true;
         alreadyPresent.push({
           kind: 'post-quantum',
           address: resolution?.postQuantum?.address ?? '',
         });
       } else if (added.length > 0) {
-        postQuantumFailed = reason(error);
-      } else {
-        throw error;
+        postQuantumFailed = reason(failure);
+      } else if (!(failure instanceof AccountExistsError)) {
+        throw failure;
       }
+      // Else nothing was added: refused below with the duplicate copy.
     }
   }
 

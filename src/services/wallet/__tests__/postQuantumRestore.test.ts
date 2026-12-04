@@ -20,10 +20,15 @@ jest.mock('@/services/auth-account-discovery', () => ({
   __esModule: true,
   default: {},
 }));
+// The wallet's record at F's address, when an import says it is there.
+const mockReadWallet = jest.fn(async () => ({
+  accounts: [{ address: 'F_ADDRESS', type: 'falcon' }],
+}));
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     importAuthAccount: (req: never) => mockImportAuth(req),
     addWatchAccount: (req: never) => mockAddWatch(req),
+    readWalletStrict: () => mockReadWallet(),
   },
 }));
 const mockStartScan = jest.fn(async (_t: unknown) => null);
@@ -305,6 +310,90 @@ describe('importResolvedPhrase', () => {
     expect(
       useRestoreNoticeStore.getState().notice?.postQuantumUnavailable
     ).toBe(true);
+  });
+});
+
+describe('F is already in the wallet, but not as a post-quantum account', () => {
+  const exists = () =>
+    jest.fn(async () => {
+      throw new AccountExistsError('Account already exists in wallet');
+    });
+  const watchAtF = () =>
+    mockReadWallet.mockResolvedValueOnce({
+      accounts: [{ address: 'F_ADDRESS', type: 'watch' }],
+    });
+  const WATCH_COPY =
+    'This post-quantum address is already in the wallet as a watch account. Remove that account, then import the phrase again.';
+
+  it('both: A is added; F is a failure with the copy, and nothing is offered', async () => {
+    watchAtF();
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({ importPostQuantum: exists() }),
+    });
+    expect(result.added).toEqual([{ kind: 'standard', address: 'A_ADDRESS' }]);
+    expect(result.alreadyPresent).toEqual([]);
+    expect(result.postQuantumFailed).toBe(WATCH_COPY);
+    const notice = useRestoreNoticeStore.getState().notice!;
+    expect(notice.alreadyPresent).toEqual([]);
+    expect(notice.postQuantumFailed).toBe(WATCH_COPY);
+    expect(notice.rekeyedOffers).toEqual([]);
+  });
+
+  it('nothing added: the copy is the error, not the duplicate copy', async () => {
+    watchAtF();
+    await expect(
+      importResolvedPhrase({
+        plan: 'both',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: importers({
+          importStandard: exists(),
+          importPostQuantum: exists(),
+        }),
+      })
+    ).rejects.toThrow(WATCH_COPY);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('post-quantum only: the copy names the type that is there', async () => {
+    mockReadWallet.mockResolvedValueOnce({
+      accounts: [{ address: 'F_ADDRESS', type: 'ledger' }],
+    });
+    await expect(
+      importResolvedPhrase({
+        plan: 'post-quantum',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: importers({ importPostQuantum: exists() }),
+      })
+    ).rejects.toThrow(
+      'This post-quantum address is already in the wallet as a Ledger account. Remove that account, then import the phrase again.'
+    );
+  });
+
+  it('a post-quantum record at F is "already present", with the offers, as before', async () => {
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({ importPostQuantum: exists() }),
+    });
+    expect(result.alreadyPresent).toEqual([
+      { kind: 'post-quantum', address: 'F_ADDRESS' },
+    ]);
+    expect(result.postQuantumFailed).toBeUndefined();
+    expect(
+      useRestoreNoticeStore
+        .getState()
+        .notice!.rekeyedOffers.map((o) => o.account.address)
+    ).toEqual(['REKEYED_ADDRESS']);
   });
 });
 
