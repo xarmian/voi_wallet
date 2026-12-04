@@ -20,6 +20,55 @@ const CACHE_TIMESTAMP_KEY = '@voi_wallet_token_mappings_timestamp';
 const CACHE_VERSION_KEY = '@voi_wallet_token_mappings_version';
 const CURRENT_CACHE_VERSION = '9'; // Increment this when token mappings structure changes
 
+// Algorand ASA 2320775407 no longer represents VOI: never map it to VOI.
+const EXCLUDED_TOKEN = {
+  networkId: NetworkId.ALGORAND_MAINNET,
+  assetId: 2320775407,
+};
+
+function normalizeMappings(mappings: TokenMapping[]): TokenMapping[] {
+  const nativeVoi: TokenMapping = {
+    mappingId: 'voi-voi',
+    name: 'VOI',
+    tokens: [
+      {
+        networkId: NetworkId.VOI_MAINNET,
+        assetId: 0,
+        symbol: 'VOI',
+        decimals: 6,
+      },
+    ],
+    verified: true,
+    metadata: { description: 'Native VOI on Voi' },
+  };
+  const normalized: TokenMapping[] = [];
+  let hasNativeVoi = false;
+
+  for (const mapping of mappings) {
+    if (mapping.mappingId === nativeVoi.mappingId) {
+      if (!hasNativeVoi) {
+        normalized.push(nativeVoi);
+        hasNativeVoi = true;
+      }
+      continue;
+    }
+
+    const tokens = mapping.tokens.filter(
+      (token) =>
+        !(
+          token.networkId === EXCLUDED_TOKEN.networkId &&
+          token.assetId === EXCLUDED_TOKEN.assetId
+        ) && !(token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0)
+    );
+    if (tokens.length > 0) {
+      normalized.push({ ...mapping, tokens });
+    }
+  }
+
+  if (!hasNativeVoi) normalized.push(nativeVoi);
+  return normalized;
+}
+
 /**
  * Convert ARAMID_TOKEN_MAPPINGS and VOI_ARC200_TOKEN_MAPPINGS to TokenMapping format
  */
@@ -145,7 +194,7 @@ function convertAramidMappingsToTokenMappings(): TokenMapping[] {
     }
   }
 
-  return mappings;
+  return normalizeMappings(mappings);
 }
 
 /**
@@ -455,7 +504,7 @@ export class TokenMappingService {
       return true;
     });
 
-    return validMappings;
+    return normalizeMappings(validMappings);
   }
 
   /**
@@ -506,7 +555,7 @@ export class TokenMappingService {
         return null;
       }
 
-      const mappings: TokenMapping[] = JSON.parse(cachedData);
+      const mappings = normalizeMappings(JSON.parse(cachedData));
       console.log(
         `[TokenMappingService] Loaded ${mappings.length} mappings from cache:`,
         mappings.map((m) => m.mappingId)

@@ -54,6 +54,8 @@ it('keeps Algorand aVOI out of the VOI balance and source group', () => {
     (asset) =>
       asset.assetId === 0 && asset.primaryNetwork === NetworkId.VOI_MAINNET
   )!;
+  expect(voi.isMapped).toBe(true);
+  expect(voi.mappingId).toBe('voi-voi');
   expect(voi.amount).toBe(5_000_000n);
   expect(voi.sourceBalances.map((source) => source.balance.assetId)).toEqual([
     0,

@@ -35,6 +35,15 @@ describe('VOI USD price from the Humble wVOI/aUSDC pool', () => {
     await expect(priceService.getVoiPrice()).resolves.toBe(pool.price);
   });
 
+  it('ignores a different wVOI/aUSDC pool before the configured pool', async () => {
+    fetchMock.mockResolvedValue(
+      respond({
+        marketData: [{ ...pool, trading_pair_id: 999999, price: 123 }, pool],
+      })
+    );
+    await expect(priceService.getVoiPrice()).resolves.toBe(pool.price);
+  });
+
   it('accepts case-insensitive exchange and network without aggregates', async () => {
     fetchMock.mockResolvedValue(
       respond({ marketData: [{ ...pool, exchange: 'HUMBLE', network: 'vOI' }] })

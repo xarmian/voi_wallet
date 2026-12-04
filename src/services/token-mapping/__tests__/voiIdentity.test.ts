@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import tokenMappingService from '@/services/token-mapping';
 import { ARAMID_TOKEN_MAPPINGS } from '@/constants/token-mappings';
+import type { TokenMapping } from '@/services/token-mapping/types';
 import { NetworkId } from '@/types/network';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -71,4 +72,124 @@ it('discards a version 8 cache containing the aVOI mapping on load', async () =>
       .some((token) => token.assetId === 2320775407)
   ).toBe(false);
   expect(await AsyncStorage.getItem(versionKey)).toBe('9');
+});
+
+const nativeVoi = {
+  networkId: NetworkId.VOI_MAINNET,
+  assetId: 0,
+  symbol: 'VOI',
+  decimals: 6,
+};
+const avoi = {
+  networkId: NetworkId.ALGORAND_MAINNET,
+  assetId: 2320775407,
+  symbol: 'VOI',
+  decimals: 6,
+};
+const oldVoi: TokenMapping = {
+  mappingId: 'voi-voi',
+  name: 'VOI',
+  verified: true,
+  tokens: [avoi, nativeVoi],
+  bridgeInfo: { bridgeProvider: 'Aramid' },
+};
+const other: TokenMapping = {
+  mappingId: 'other',
+  name: 'Other',
+  verified: false,
+  tokens: [
+    { ...nativeVoi, assetId: 123 },
+    { ...avoi, assetId: 456 },
+  ],
+};
+
+function expectNativeVoi(mappings: TokenMapping[]) {
+  const voi = mappings.filter((mapping) => mapping.mappingId === 'voi-voi');
+  expect(voi).toEqual([
+    {
+      mappingId: 'voi-voi',
+      name: 'VOI',
+      tokens: [nativeVoi],
+      verified: true,
+      metadata: { description: 'Native VOI on Voi' },
+    },
+  ]);
+  expect(
+    mappings
+      .flatMap((mapping) => mapping.tokens)
+      .filter(
+        (token) =>
+          token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0
+      )
+  ).toEqual([nativeVoi]);
+  expect(mappings.flatMap((mapping) => mapping.tokens)).not.toContainEqual(
+    avoi
+  );
+}
+
+it('always supplies the single-token native VOI mapping from bundled mappings', async () => {
+  expectNativeVoi(tokenMappingService.getCachedMappings());
+  expectNativeVoi(await tokenMappingService.getTokenMappings());
+});
+
+it('normalises an API VOI bridge group while preserving the other mapping', async () => {
+  tokenMappingService.updateConfig({
+    apiUrl: 'https://mappings.example.test',
+    retryAttempts: 1,
+  });
+  const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ mappings: [oldVoi, other] }),
+  } as Response);
+  const mappings = await tokenMappingService.getTokenMappings();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expectNativeVoi(mappings);
+  expect(mappings.filter((mapping) => mapping.mappingId !== 'voi-voi')).toEqual(
+    [other]
+  );
+  expect(JSON.parse((await AsyncStorage.getItem(cacheKey))!)).toEqual(mappings);
+});
+
+it('normalises a version 9 cache containing the old VOI bridge group', async () => {
+  await AsyncStorage.setItem(cacheKey, JSON.stringify([other, oldVoi]));
+  await AsyncStorage.setItem(`${cacheKey}_timestamp`, String(Date.now()));
+  await AsyncStorage.setItem(versionKey, '9');
+  const fetchMock = jest.spyOn(global, 'fetch');
+  const mappings = await tokenMappingService.getTokenMappings();
+  expectNativeVoi(mappings);
+  expect(mappings.filter((mapping) => mapping.mappingId !== 'voi-voi')).toEqual(
+    [other]
+  );
+  expect(tokenMappingService.getCachedMappings()).toEqual(mappings);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('removes duplicate native references and excluded-only groups without reordering other tokens', async () => {
+  tokenMappingService.updateConfig({
+    apiUrl: 'https://mappings.example.test',
+    retryAttempts: 1,
+  });
+  jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        mappings: [
+          {
+            ...other,
+            tokens: [other.tokens[0], nativeVoi, avoi, other.tokens[1]],
+          },
+          { ...oldVoi, mappingId: 'excluded', tokens: [avoi, avoi] },
+          oldVoi,
+          { ...oldVoi, mappingId: 'duplicate' },
+          { ...other, mappingId: 'last' },
+        ],
+      }),
+  } as Response);
+  const mappings = await tokenMappingService.getTokenMappings();
+  expectNativeVoi(mappings);
+  expect(mappings.filter((mapping) => mapping.mappingId !== 'voi-voi')).toEqual(
+    [other, { ...other, mappingId: 'last' }]
+  );
 });

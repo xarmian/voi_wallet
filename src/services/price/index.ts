@@ -4,6 +4,8 @@ import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 // Humble wVOI/aUSDC on Voi quotes USD per VOI with aUSDC valued at $1.
 const HUMBLE_WVOI_TOKEN_ID = 390001;
 const HUMBLE_AUSDC_TOKEN_ID = 395614;
+// Pool ID for the Humble wVOI/aUSDC USD price source.
+const HUMBLE_WVOI_AUSDC_POOL_ID = 395553;
 
 export interface VoiMarketData {
   trading_pair_id: number;
@@ -129,6 +131,7 @@ export class VoiPriceService {
           (row) =>
             row.exchange?.toLowerCase() === 'humble' &&
             row.network?.toLowerCase() === 'voi' &&
+            row.trading_pair_id === HUMBLE_WVOI_AUSDC_POOL_ID &&
             row.base_token_id === HUMBLE_WVOI_TOKEN_ID &&
             row.quote_token_id === HUMBLE_AUSDC_TOKEN_ID
         );
