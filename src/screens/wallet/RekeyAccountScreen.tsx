@@ -694,6 +694,12 @@ export default function RekeyAccountScreen() {
               );
             })
             .catch((error: unknown) => {
+              // A failure can leave the wallet changed (a watch account
+              // removed before the key was added): show what is there now.
+              void useWalletStore
+                .getState()
+                .refresh()
+                .catch(() => {});
               Alert.alert(
                 'Restore Failed',
                 error instanceof Error

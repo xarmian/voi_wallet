@@ -107,8 +107,11 @@ import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import {
   POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REPAIR_BUSY_COPY,
   POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
   POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import { VaultChangedDuringReadError } from '@/services/secure/AccountSecureStorage';
@@ -733,14 +736,27 @@ describe('repair', () => {
       expect(mockGetPrivateKey).not.toHaveBeenCalled();
     });
 
-    it('refuses while a delete holds the key, creating nothing', async () => {
+    it('refuses two records at that address, saying so, before reading a key', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(watchRecord(), falconRecord());
+
+      await expect(
+        restorePostQuantumSigner('src', NET, F)
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
+      });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses while a delete holds the key, saying nothing was changed', async () => {
       mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
       mockWallet.accounts.push(falconRecord());
       const release = tryLockFalconKey('pq')!;
       try {
-        await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
-          FALCON_SIGNER_BEING_CHANGED_COPY
-        );
+        await expect(
+          restorePostQuantumSigner('src', NET, F)
+        ).rejects.toMatchObject({ message: POST_QUANTUM_REPAIR_BUSY_COPY });
         expect(mockCreate).not.toHaveBeenCalled();
       } finally {
         release();
@@ -769,6 +785,20 @@ describe('repair', () => {
       const after = tryLockFalconKey('pq');
       expect(after).not.toBeNull();
       after?.();
+    });
+
+    it("passes on the watch replacement's own account of what it left", async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(watchRecord());
+      mockCreate.mockRejectedValue(
+        new Error(POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY)
+      );
+
+      await expect(
+        restorePostQuantumSigner('src', NET, F)
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
+      });
     });
   });
 });

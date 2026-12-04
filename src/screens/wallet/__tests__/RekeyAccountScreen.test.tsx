@@ -292,6 +292,7 @@ import { Alert } from 'react-native';
 import RekeyAccountScreen from '../RekeyAccountScreen';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY } from '@/services/secure/falcon/postQuantum';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1368,11 +1369,43 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     expect(screen.queryByText(RESTORE)).toBeNull();
   });
 
-  it('a failed restore says so', async () => {
+  it('a watch replacement that stopped after removing the watch account says so, and reloads the wallet', async () => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        {
+          id: 'w',
+          address: 'MISSING_PQ_ADDR',
+          label: 'Watching',
+          type: AccountType.WATCH,
+        },
+      ],
+    };
+    mockRepairCandidate.mockResolvedValue(true);
+    mockRestoreSigner.mockRejectedValue(
+      new Error(POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY)
+    );
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    mockRefresh.mockClear();
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    await settle();
+
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Restore Failed',
+      POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY
+    );
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed restore says so, and reloads the wallet it may have changed', async () => {
     mockRepairCandidate.mockResolvedValue(true);
     mockRestoreSigner.mockRejectedValue(new Error('Nothing was changed.'));
     const screen = await render(<RekeyAccountScreen />);
     await settle();
+    mockRefresh.mockClear();
     await fireEvent.press(screen.getByText(RESTORE));
     await pressAlertButton('Restore');
     await settle();
@@ -1380,5 +1413,6 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
       'Restore Failed',
       'Nothing was changed.'
     );
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 });

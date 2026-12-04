@@ -39,7 +39,9 @@ import { NetworkService } from '@/services/network';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REPAIR_BUSY_COPY,
   POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
   POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   postQuantumRepairTakenCopy,
@@ -334,7 +336,12 @@ export async function postQuantumRepairCandidate(
   }
 }
 
-/** A storage error from the repair, in words about the key, not the wallet. */
+/**
+ * A storage error from the repair, in words about the key, not the wallet.
+ * An unknown write reaching here is the post-quantum key's own (its slot or
+ * its record): a watch account's replacement reports its own failures in
+ * words about the state they left, which pass through unchanged.
+ */
 function repairError(error: unknown): unknown {
   if (error instanceof WriteOutcomeUnknownError) {
     return new Error(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
@@ -384,16 +391,16 @@ export async function restorePostQuantumSigner(
   const atTarget = (fresh?.accounts ?? []).filter(
     (a) => a.address.toUpperCase() === target
   );
+  if (atTarget.length > 1) {
+    throw new Error(POST_QUANTUM_REPAIR_TWO_RECORDS_COPY);
+  }
   const existing = atTarget[0];
   if (
-    atTarget.length > 1 ||
-    (existing &&
-      existing.type !== AccountType.FALCON &&
-      existing.type !== AccountType.WATCH)
+    existing &&
+    existing.type !== AccountType.FALCON &&
+    existing.type !== AccountType.WATCH
   ) {
-    throw new Error(
-      postQuantumRepairTakenCopy(existing?.type ?? AccountType.FALCON)
-    );
+    throw new Error(postQuantumRepairTakenCopy(existing.type));
   }
 
   // A FALCON record's lock is held from before its key is put back until it
@@ -404,7 +411,7 @@ export async function restorePostQuantumSigner(
   if (existing?.type === AccountType.FALCON) {
     release = tryLockFalconKey(existing.id);
     if (!release) {
-      throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
+      throw new Error(POST_QUANTUM_REPAIR_BUSY_COPY);
     }
     lockedId = existing.id;
   }

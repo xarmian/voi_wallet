@@ -81,15 +81,26 @@ import {
   Wallet,
 } from '@/types/wallet';
 import { MultiAccountWalletService as Service } from '../index';
-import { holdsUsableFalconKey } from '../ownKeyCustody';
-import { POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY } from '@/services/secure/falcon/postQuantum';
+import { falconSlotIsEmpty, holdsUsableFalconKey } from '../ownKeyCustody';
+import {
+  POST_QUANTUM_REPAIR_CHANGED_COPY,
+  POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY,
+  POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY,
+  POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY,
+} from '@/services/secure/falcon/postQuantum';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 
 const WALLET_KEY = 'voi_wallet_metadata';
 const SECRET_PREFIX = 'voi_account_secret_';
 
 const internals = AccountSecureStorage as unknown as {
   decryptPrivateKey(encrypted: string): Promise<Uint8Array>;
+  tryDecryptV2Blobs(...args: unknown[]): Promise<Uint8Array | undefined>;
   scheduleV2UpgradeAfterStore(ids: string[]): void;
+  metadataKey(accountId: string): string;
 };
 
 const wallet = (): Wallet => JSON.parse(mockKv.get(WALLET_KEY)!) as Wallet;
@@ -525,6 +536,168 @@ describe('createFalconSignerFor with a repair', () => {
     expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
   });
 
+  it('says the record changed when it stops being the one record there while the key is put back', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    const real =
+      AccountSecureStorage.repairMissingKeyForRestore.bind(
+        AccountSecureStorage
+      );
+    jest
+      .spyOn(AccountSecureStorage, 'repairMissingKeyForRestore')
+      .mockImplementation(async (entry, key, gen, stillListed) => {
+        // Another record arrives at the address before the recheck.
+        const w = wallet();
+        w.accounts.push({ ...signer, id: 'second' });
+        mockKv.set(WALLET_KEY, JSON.stringify(w));
+        return real(entry, key, gen, stillListed);
+      });
+
+    await expect(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(signer.address, signer.id)
+      )
+    ).rejects.toMatchObject({ message: POST_QUANTUM_REPAIR_CHANGED_COPY });
+    expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
+  });
+
+  it('says a record without its saved details is incomplete, with no advice to remove it', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    mockKv.delete(internals.metadataKey(signer.id));
+
+    await expect(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(signer.address, signer.id)
+      )
+    ).rejects.toMatchObject({
+      message: POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY,
+    });
+    expect(POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY).not.toMatch(/remove/i);
+    expect(POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY).toMatch(
+      /restore its recovery phrase in a wallet that supports post-quantum keys/
+    );
+    expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
+  });
+
+  describe('replacing a watch account', () => {
+    async function watchAtF(label = 'Watching it') {
+      const { account: source, sk } = await standardAccount();
+      const F = expectedFalcon(sk).address;
+      const watch = await Service.addWatchAccount({
+        type: AccountType.WATCH,
+        address: F,
+        label,
+      });
+      return { source, F, watch };
+    }
+    const atF = (F: string) => wallet().accounts.filter((a) => a.address === F);
+
+    it('keeps a hidden watch account hidden', async () => {
+      const { source, F, watch } = await watchAtF();
+      const w = wallet();
+      w.accounts = w.accounts.map((a) =>
+        a.id === watch.id ? { ...a, isHidden: true } : a
+      );
+      mockKv.set(WALLET_KEY, JSON.stringify(w));
+
+      const { account } = await Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(F, watch.id)
+      );
+
+      expect(account.isHidden).toBe(true);
+      expect(atF(F)).toEqual([
+        expect.objectContaining({ id: account.id, isHidden: true }),
+      ]);
+    });
+
+    it('says the watch account was not replaced when it now holds a key, creating nothing', async () => {
+      const { source, F, watch } = await watchAtF();
+      mockSecure.set(`${SECRET_PREFIX}${watch.id}`, 'a key arrived');
+      const create = jest.spyOn(
+        AccountSecureStorage,
+        'storeAccountForCreation'
+      );
+
+      await expect(
+        Service.createFalconSignerFor(
+          source.id,
+          undefined,
+          repairOf(F, watch.id)
+        )
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
+      });
+      expect(create).not.toHaveBeenCalled();
+      expect(atF(F)).toEqual([
+        expect.objectContaining({ id: watch.id, type: AccountType.WATCH }),
+      ]);
+    });
+
+    it("says the watch account's removal is unconfirmed when its delete's outcome is unknown", async () => {
+      const { source, F, watch } = await watchAtF();
+      jest
+        .spyOn(AccountSecureStorage, 'deleteAccount')
+        .mockRejectedValue(new WriteOutcomeUnknownError(true));
+      const create = jest.spyOn(
+        AccountSecureStorage,
+        'storeAccountForCreation'
+      );
+
+      await expect(
+        Service.createFalconSignerFor(
+          source.id,
+          undefined,
+          repairOf(F, watch.id)
+        )
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_WATCH_DELETE_UNKNOWN_COPY,
+      });
+      expect(create).not.toHaveBeenCalled();
+    });
+
+    it('says the watch account was removed and the key not added when the create fails after the delete', async () => {
+      const { source, F, watch } = await watchAtF();
+      jest
+        .spyOn(AccountSecureStorage, 'storeAccountForCreation')
+        .mockRejectedValue(new Error('secure store refused'));
+
+      await expect(
+        Service.createFalconSignerFor(
+          source.id,
+          undefined,
+          repairOf(F, watch.id)
+        )
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
+      });
+      // The state left is the one a repair with no record there handles.
+      expect(atF(F)).toEqual([]);
+      expect(wallet().accounts.some((a) => a.id === watch.id)).toBe(false);
+    });
+
+    it("says the watch account was removed and the key's save unconfirmed when the create's outcome is unknown", async () => {
+      const { source, F, watch } = await watchAtF();
+      jest
+        .spyOn(AccountSecureStorage, 'storeAccountForCreation')
+        .mockRejectedValue(new WriteOutcomeUnknownError(true, 'create'));
+
+      await expect(
+        Service.createFalconSignerFor(
+          source.id,
+          undefined,
+          repairOf(F, watch.id)
+        )
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_WATCH_REMOVED_UNCONFIRMED_COPY,
+      });
+    });
+  });
+
   it('zeroes the key it read, every entropy copy, and the key it put back', async () => {
     const { source, signer } = await signerWithEmptySlot();
     const read = jest.spyOn(AccountSecureStorage, 'getPrivateKey');
@@ -554,6 +727,57 @@ describe('createFalconSignerFor with a repair', () => {
     for (const entropy of entropies) {
       expect(entropy.every((b) => b === 0)).toBe(true);
     }
+  });
+});
+
+describe('falconSlotIsEmpty', () => {
+  it('reads an occupied slot as not empty without decrypting it or deriving a key', async () => {
+    const { account: source } = await standardAccount();
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    AccountSecureStorage.clearPrivateKeyCache();
+    const decrypt = jest.spyOn(internals, 'decryptPrivateKey');
+    const decryptV2 = jest.spyOn(internals, 'tryDecryptV2Blobs');
+    const read = jest.spyOn(AccountSecureStorage, 'getPrivateKey');
+    const derive = jest.spyOn(falconKeys, 'deriveFalcon');
+
+    await expect(falconSlotIsEmpty(signer)).resolves.toBe(false);
+
+    expect(decrypt).not.toHaveBeenCalled();
+    expect(decryptV2).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(derive).not.toHaveBeenCalled();
+  });
+
+  it('reads a slot with only a legacy blob as not empty', async () => {
+    const { account: source } = await standardAccount();
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    const payload = mockSecure.get(`${SECRET_PREFIX}${signer.id}`)!;
+    mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
+    mockSecure.set(`voi_account_${signer.id}`, payload);
+
+    await expect(falconSlotIsEmpty(signer)).resolves.toBe(false);
+  });
+
+  it('reads an emptied slot as empty', async () => {
+    const { account: source } = await standardAccount();
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
+
+    await expect(falconSlotIsEmpty(signer)).resolves.toBe(true);
+  });
+
+  it('reads a failed slot read as not empty', async () => {
+    const { account: source } = await standardAccount();
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
+    const platform = jest.requireMock('@/platform') as {
+      secureStorage: { getItem: jest.Mock };
+    };
+    platform.secureStorage.getItem.mockRejectedValueOnce(
+      new Error('keychain read failed')
+    );
+
+    await expect(falconSlotIsEmpty(signer)).resolves.toBe(false);
   });
 });
 
