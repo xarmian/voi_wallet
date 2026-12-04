@@ -248,18 +248,27 @@ describe('the service deletion guard under the lock', () => {
     expectFree();
   });
 
-  it('runs the chain lookup while the key is held', async () => {
+  it('runs both chain lookups while the key is held', async () => {
     const heldDuringCheck: boolean[] = [];
-    mockGetAccountRekeyInfo.mockImplementation(async () => {
+    const probeHeld = () => {
       const probe = tryLockFalconKey('pq');
       heldDuringCheck.push(probe === null);
       probe?.();
+    };
+    mockGetAccountRekeyInfo.mockImplementation(async () => {
+      probeHeld();
       return { isRekeyed: false };
+    });
+    mockDiscoverAuthAccounts.mockImplementation(async () => {
+      probeHeld();
+      return { authAccounts: [], errors: [] };
     });
 
     await deletePq();
 
-    expect(heldDuringCheck).toEqual([true, true]);
+    // Two rekey lookups (one per network for the other account), then the
+    // discovery lookup.
+    expect(heldDuringCheck).toEqual([true, true, true]);
     expectFree();
   });
 

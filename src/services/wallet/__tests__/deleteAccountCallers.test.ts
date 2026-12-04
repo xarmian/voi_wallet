@@ -17,26 +17,38 @@ function sources(dir: string): string[] {
 }
 
 // Every caller gets the FALCON chain check from the service itself. Pin the
-// population so a new service delete caller must be a reviewed addition.
-it('keeps service delete callers within the reviewed population', () => {
-  const callers = sources(root)
-    .filter((file) => {
-      const receiver =
-        path.relative(root, file) === 'services/wallet/index.ts'
-          ? '(?:MultiAccountWalletService|this)'
-          : 'MultiAccountWalletService';
-      // Fresh regex per file avoids carrying lastIndex across source files.
-      const pattern = new RegExp(
-        `\\b${receiver}\\s*\\.\\s*deleteAccount\\s*\\(`
-      );
-      return pattern.test(fs.readFileSync(file, 'utf8'));
-    })
-    .map((file) => path.relative(root, file))
-    .sort();
-  expect(callers).toEqual([
-    'screens/account/AccountImportPreviewScreen.tsx',
-    'screens/onboarding/SecuritySetupScreen.tsx',
-    'services/wallet/index.ts',
-    'store/walletStore.ts',
-  ]);
+// population, call site by call site, so a new service delete caller (or a
+// second call in a file already listed) must be a reviewed addition.
+it('keeps service delete call sites within the reviewed population', () => {
+  const counts: Record<string, number> = {};
+  for (const file of sources(root)) {
+    const rel = path.relative(root, file);
+    const receiver =
+      rel === 'services/wallet/index.ts'
+        ? '(?:MultiAccountWalletService|this)'
+        : 'MultiAccountWalletService';
+    const matches = fs
+      .readFileSync(file, 'utf8')
+      .match(new RegExp(`\\b${receiver}\\s*\\.\\s*deleteAccount\\s*\\(`, 'g'));
+    if (matches) counts[rel] = matches.length;
+  }
+  expect(counts).toEqual({
+    'screens/account/AccountImportPreviewScreen.tsx': 1,
+    'screens/onboarding/SecuritySetupScreen.tsx': 1,
+    'services/wallet/index.ts': 1,
+    'store/walletStore.ts': 1,
+  });
+});
+
+// The scan above matches the service by name, so an aliased import would hide
+// its calls. Keep the service imported under its own name.
+it('imports the wallet service only under its own name', () => {
+  const aliased = sources(root)
+    .filter((file) =>
+      /\bMultiAccountWalletService\s+as\s+\w/.test(
+        fs.readFileSync(file, 'utf8')
+      )
+    )
+    .map((file) => path.relative(root, file));
+  expect(aliased).toEqual([]);
 });
