@@ -28,6 +28,7 @@ import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import tokenMappingService from '@/services/token-mapping';
 import type { TokenMapping } from '@/services/token-mapping/types';
+import { findMappingForRouteAsset } from '@/utils/routeAssetMapping';
 import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
 import {
   formatNativeBalance,
@@ -85,26 +86,6 @@ interface SendScreenRouteParams {
   asset?: string;
   fee?: string; // Transaction fee in microunits from URI
   isXnote?: boolean; // Whether the note is non-modifiable (xnote)
-}
-
-/**
- * The mapping holding a route's asset id. Asset ids repeat across networks,
- * so the route's network is tried first. A nonzero id with no match there
- * (a payment request for another network, say) falls back to the id on any
- * network; the native id 0 never does, since that would pick another
- * network's native token.
- */
-export function findMappingForRouteAsset(
-  mappings: TokenMapping[],
-  assetId: number | undefined,
-  networkId: NetworkId
-): TokenMapping | undefined {
-  if (assetId === undefined) return undefined;
-  const onNetwork = mappings.find((m) =>
-    m.tokens.some((t) => t.assetId === assetId && t.networkId === networkId)
-  );
-  if (onNetwork || assetId === 0) return onNetwork;
-  return mappings.find((m) => m.tokens.some((t) => t.assetId === assetId));
 }
 
 export default function SendScreen() {
@@ -171,6 +152,7 @@ export default function SendScreen() {
   // The network an asset id from the route belongs to. Asset ids repeat
   // across networks (0 is the native token everywhere), so a mapping lookup
   // by id alone must also match this network.
+  const routeNamesNetwork = !!routeParams?.networkId;
   const contextNetworkId =
     (routeParams?.networkId as NetworkId | undefined) || currentNetwork;
 
@@ -199,7 +181,8 @@ export default function SendScreen() {
       const mapping = findMappingForRouteAsset(
         mappings,
         initialAssetId,
-        contextNetworkId
+        contextNetworkId,
+        routeNamesNetwork
       );
 
       if (mapping) {
@@ -224,6 +207,7 @@ export default function SendScreen() {
     routeParams?.assetId,
     routeParams?.asset,
     contextNetworkId,
+    routeNamesNetwork,
   ]);
 
   const contextAssetId = networkSpecificAssetId;
@@ -536,7 +520,8 @@ export default function SendScreen() {
               : findMappingForRouteAsset(
                   mappings,
                   initialAssetId,
-                  contextNetworkId
+                  contextNetworkId,
+                  routeNamesNetwork
                 );
             return mapping
               ? assets.filter(
@@ -564,6 +549,7 @@ export default function SendScreen() {
     initialAssetId,
     contextMappingId,
     contextNetworkId,
+    routeNamesNetwork,
     tokenMappings,
   ]);
 
@@ -632,7 +618,8 @@ export default function SendScreen() {
             : findMappingForRouteAsset(
                 mappings,
                 initialAssetId,
-                contextNetworkId
+                contextNetworkId,
+                routeNamesNetwork
               );
 
           if (mapping) {

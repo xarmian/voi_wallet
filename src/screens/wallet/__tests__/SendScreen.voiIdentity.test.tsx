@@ -322,5 +322,8 @@ it('a payment request for an Algorand asset opened on Voi still offers its mappe
   const screen = await render(<SendScreen />);
   await act(async () => {});
   expect(screen.getByTestId(`asset-option-${ALGO}-31566704`)).toBeTruthy();
+  expect(screen.getByTestId('selected-asset').props.children).toBe(
+    `${ALGO}:31566704`
+  );
   await screen.unmount();
 });
