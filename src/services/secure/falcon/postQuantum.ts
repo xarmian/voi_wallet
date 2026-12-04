@@ -73,6 +73,42 @@ const ACCOUNT_TYPE_NAME: Record<AccountType, string> = {
 export const postQuantumAddressTakenCopy = (type: AccountType): string =>
   `This post-quantum address is already in the wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}. Remove that account, then import the phrase again.`;
 
+/**
+ * Validation of a rekey on an account rekeyed to `authAddress`, when a record
+ * at that address is in the wallet but can't sign: a post-quantum key whose
+ * key isn't usable, a watch account, or any other record without a usable key.
+ */
+export const controllerCantSignCopy = (
+  authAddress: string,
+  type: AccountType
+): string => {
+  const short = `${authAddress.slice(0, 8)}...`;
+  if (type === AccountType.FALCON) {
+    return `Account is rekeyed to ${short}, a post-quantum key in this wallet, but its key is missing on this device or doesn't match, so it can't sign.`;
+  }
+  if (type === AccountType.WATCH) {
+    return `Account is rekeyed to ${short}, which is in this wallet only as a watch account, so it can't sign.`;
+  }
+  return `Account is rekeyed to ${short}, which is in this wallet but has no usable key on this device, so it can't sign.`;
+};
+
+/** Restoring a post-quantum key: why it stopped. Each says nothing changed. */
+export const POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY =
+  "This wallet already holds a different post-quantum key for that address, or one it can't read, so it wasn't replaced. Nothing was changed. To sign for this account, restore its recovery phrase in a wallet that supports post-quantum keys.";
+export const POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY =
+  "The post-quantum account at that address isn't fully saved in this wallet, so its key can't be put back. Nothing was changed. Remove that account, then restore the key again.";
+export const POST_QUANTUM_REPAIR_CHANGED_COPY =
+  'The account at that post-quantum address changed. Nothing was changed. Try again.';
+export const POST_QUANTUM_REPAIR_SKIPPED_COPY =
+  "The post-quantum key couldn't be restored right now. Nothing was changed. Try again.";
+export const POST_QUANTUM_REPAIR_UNCONFIRMED_COPY =
+  "Couldn't confirm the post-quantum key was saved. Close and reopen the app, then check this account again.";
+export const POST_QUANTUM_REPAIR_LOCKED_COPY =
+  'The app locked while the post-quantum key was being checked. Nothing was changed. Unlock the app and try again.';
+/** A record of another kind sits at the address the key would restore to. */
+export const postQuantumRepairTakenCopy = (type: AccountType): string =>
+  `That post-quantum address is already in this wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}, so its key can't be restored there. Nothing was changed.`;
+
 /** Post-quantum support didn't finish its check in time; nothing was added. */
 export const PHRASE_FALCON_NOT_READY_COPY =
   'Post-quantum support on this device is still getting ready, so this phrase could not be checked. Nothing was added. Try importing it again in a moment.';

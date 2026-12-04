@@ -39,10 +39,16 @@ import { NetworkService } from '@/services/network';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
+  postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
+import { VaultChangedDuringReadError } from '@/services/secure/AccountSecureStorage';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import { redactError } from '@/utils/logRedaction';
 import {
+  falconSlotIsEmpty,
   holdsUsableFalconKey,
   holdsUsableOwnKey,
   isOwnKeyType,
@@ -286,11 +292,13 @@ async function clearMarker(
 }
 
 /**
- * Whether `account` can get back the post-quantum record for `authAddress`:
- * no record in the wallet holds that address, the account's own key reads and
- * is its own, and the key derived from it is exactly `authAddress`. Runs one
- * Falcon keygen, only after the cheaper checks pass. The key is zeroed; any
- * failure reads as false.
+ * Whether `account` can get back the post-quantum key for `authAddress`. At
+ * most one record may hold that address: none; a FALCON record at exactly that
+ * address, naming this account or no source, whose slot is empty; or a WATCH
+ * record. Any other record, or more than one, is not a candidate. Then the
+ * account's own key must read and be its own, and the key derived from it must
+ * be exactly `authAddress`. Runs one Falcon keygen, only after the cheaper
+ * checks pass. The key is zeroed; any failure reads as false.
  */
 export async function postQuantumRepairCandidate(
   account: AccountMetadata,
@@ -299,11 +307,23 @@ export async function postQuantumRepairCandidate(
   try {
     if (!isOwnKeyType(account)) return false;
     const wallet = await MultiAccountWalletService.readWalletStrict();
+    if (!wallet) return false;
     const target = authAddress.toUpperCase();
-    if (
-      !wallet ||
-      wallet.accounts.some((a) => a.address.toUpperCase() === target)
-    ) {
+    const atTarget = wallet.accounts.filter(
+      (a) => a.address.toUpperCase() === target
+    );
+    if (atTarget.length > 1) return false;
+    const record = atTarget[0];
+    if (record && record.type === AccountType.FALCON) {
+      if (
+        record.address !== authAddress ||
+        (record.derivedFrom &&
+          record.derivedFrom.address !== account.address) ||
+        !(await falconSlotIsEmpty(record))
+      ) {
+        return false;
+      }
+    } else if (record && record.type !== AccountType.WATCH) {
       return false;
     }
     if (!(await holdsUsableOwnKey(account))) return false;
@@ -313,11 +333,27 @@ export async function postQuantumRepairCandidate(
   }
 }
 
+/** A storage error from the repair, in words about the key, not the wallet. */
+function repairError(error: unknown): unknown {
+  if (error instanceof WriteOutcomeUnknownError) {
+    return new Error(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+  }
+  if (error instanceof VaultChangedDuringReadError) {
+    return new Error(POST_QUANTUM_REPAIR_LOCKED_COPY);
+  }
+  return error;
+}
+
 /**
- * Restore the missing post-quantum record of an account rekeyed to the key
- * its own phrase derives. The auth address is read fresh and must be
- * `authAddress`; the record is created only for that address, and its key is
- * read back before it is returned.
+ * Restore the post-quantum key of an account rekeyed to the key its own
+ * phrase derives. The auth address is read fresh and must be `authAddress`.
+ * What is at that address decides the rest:
+ *  - nothing: the record is created for that address;
+ *  - a FALCON record: its key is put back into its empty slot, under its
+ *    per-key lock, taken before the key read so a delete can't interleave;
+ *  - a WATCH record: it is replaced by the FALCON record;
+ *  - anything else, or more than one record: refused before any key read.
+ * The key is read back under its lock before the record is returned.
  */
 export async function restorePostQuantumSigner(
   accountId: string,
@@ -339,24 +375,64 @@ export async function restorePostQuantumSigner(
       "This account isn't rekeyed to that post-quantum key any more. Nothing was changed."
     );
   }
-  const { account: created } =
-    await MultiAccountWalletService.createFalconSignerFor(
-      accountId,
-      undefined,
-      { expectedAddress: authAddress }
+
+  // Read again after the network call. createFalconSignerFor checks the
+  // record named here once more after the key read.
+  const fresh = await MultiAccountWalletService.readWalletStrict();
+  const target = authAddress.toUpperCase();
+  const atTarget = (fresh?.accounts ?? []).filter(
+    (a) => a.address.toUpperCase() === target
+  );
+  const existing = atTarget[0];
+  if (
+    atTarget.length > 1 ||
+    (existing &&
+      existing.type !== AccountType.FALCON &&
+      existing.type !== AccountType.WATCH)
+  ) {
+    throw new Error(
+      postQuantumRepairTakenCopy(existing?.type ?? AccountType.FALCON)
     );
-  // The read-back runs under the key's lock, as the upgrade's does.
-  const release = tryLockFalconKey(created.id);
-  if (!release) {
-    throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
+  }
+
+  // A FALCON record's lock is held from before its key is put back until it
+  // is read back. A created record (none here, or one replacing a watch
+  // account) is locked from its read-back on, as the upgrade does.
+  let lockedId: string | null = null;
+  let release: (() => void) | null = null;
+  if (existing?.type === AccountType.FALCON) {
+    release = tryLockFalconKey(existing.id);
+    if (!release) {
+      throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
+    }
+    lockedId = existing.id;
   }
   try {
+    const { account: created } =
+      await MultiAccountWalletService.createFalconSignerFor(
+        accountId,
+        undefined,
+        {
+          expectedAddress: authAddress,
+          ...(existing ? { repair: { recordId: existing.id } } : {}),
+        }
+      );
+    if (lockedId === null) {
+      release = tryLockFalconKey(created.id);
+      if (!release) {
+        throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
+      }
+    } else if (created.id !== lockedId) {
+      throw new Error(POST_QUANTUM_READ_BACK_COPY);
+    }
     const signer = await readBackFalconSigner(created.id);
     if (signer.address !== authAddress) {
       throw new Error(POST_QUANTUM_READ_BACK_COPY);
     }
     return signer;
+  } catch (error) {
+    throw repairError(error);
   } finally {
-    release();
+    release?.();
   }
 }

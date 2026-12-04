@@ -126,6 +126,29 @@ export async function holdsUsableFalconKey(
 }
 
 /**
+ * Whether a post-quantum record's slot is empty, read now (uncached, with no
+ * side effects): the only state its key can be put back into. Any failure, a
+ * device that can't use post-quantum keys, or a record of another type reads
+ * as false.
+ */
+export async function falconSlotIsEmpty(
+  account: AccountMetadata
+): Promise<boolean> {
+  if (account.type !== AccountType.FALCON) return false;
+  try {
+    if (!(await whenFalconReady())) return false;
+    const slot = await AccountSecureStorage.inspectSecretSlot(
+      account.id,
+      account.address,
+      'falcon'
+    );
+    return slot.state === 'empty';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether the post-quantum key derived from this account's own key (the
  * entropy its 25-word phrase encodes) has exactly `address`. The key is read
  * as holdsUsableOwnKey reads it (behind the unlocked vault), must belong to

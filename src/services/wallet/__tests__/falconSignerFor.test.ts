@@ -82,6 +82,7 @@ import {
 } from '@/types/wallet';
 import { MultiAccountWalletService as Service } from '../index';
 import { holdsUsableFalconKey } from '../ownKeyCustody';
+import { POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY } from '@/services/secure/falcon/postQuantum';
 
 const WALLET_KEY = 'voi_wallet_metadata';
 const SECRET_PREFIX = 'voi_account_secret_';
@@ -330,6 +331,229 @@ describe('createFalconSignerFor', () => {
     const { account: pq } = await Service.createFalconSignerFor(source.id);
     await expect(Service.createFalconSignerFor(pq.id)).rejects.toThrow();
     expect(falconRecords()).toHaveLength(1);
+  });
+});
+
+describe('createFalconSignerFor with a repair', () => {
+  /** A post-quantum record for the account's key whose slot was emptied. */
+  async function signerWithEmptySlot() {
+    const { account: source, sk } = await standardAccount({
+      backupVerified: true,
+    });
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
+    AccountSecureStorage.clearPrivateKeyCache();
+    const record = falconRecords()[0];
+    return { source, sk, signer: record };
+  }
+
+  const repairOf = (address: string, recordId: string) => ({
+    expectedAddress: address,
+    repair: { recordId },
+  });
+
+  it("puts the account's entropy back in the emptied slot, under the same record", async () => {
+    const { source, sk, signer } = await signerWithEmptySlot();
+    await expect(holdsUsableFalconKey(signer)).resolves.toBe(false);
+
+    const { account, created } = await Service.createFalconSignerFor(
+      source.id,
+      undefined,
+      repairOf(signer.address, signer.id)
+    );
+
+    await expect(holdsUsableFalconKey(signer)).resolves.toBe(true);
+    expect(created).toBe(false);
+    expect(account).toEqual(signer);
+    expect(falconRecords()).toEqual([signer]);
+    const key = await storedKey(signer.id);
+    try {
+      expect(Buffer.from(key).equals(Buffer.from(sk.slice(0, 32)))).toBe(true);
+    } finally {
+      key.fill(0);
+    }
+  });
+
+  it('without a repair, reuses a record with an empty slot unchanged, still unusable', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+
+    const { account, created } = await Service.createFalconSignerFor(source.id);
+
+    expect(created).toBe(false);
+    expect(account).toEqual(signer);
+    expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
+    await expect(holdsUsableFalconKey(signer)).resolves.toBe(false);
+  });
+
+  it("never overwrites a slot that holds another key, or one that doesn't open", async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    const { account: other } = await Service.createFalconAccount({
+      label: 'Other',
+    });
+    const otherPayload = mockSecure.get(`${SECRET_PREFIX}${other.id}`)!;
+
+    for (const raw of [otherPayload, 'not a payload']) {
+      mockSecure.set(`${SECRET_PREFIX}${signer.id}`, raw);
+      AccountSecureStorage.clearPrivateKeyCache();
+      await expect(
+        Service.createFalconSignerFor(
+          source.id,
+          undefined,
+          repairOf(signer.address, signer.id)
+        )
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
+      });
+      expect(mockSecure.get(`${SECRET_PREFIX}${signer.id}`)).toBe(raw);
+      expect(falconRecords().find((a) => a.id === signer.id)).toEqual(signer);
+    }
+  });
+
+  it('replaces a watch account at that address, keeping its label and colour', async () => {
+    const { account: source, sk } = await standardAccount({
+      backupVerified: true,
+    });
+    const F = expectedFalcon(sk).address;
+    const watch = await Service.addWatchAccount({
+      type: AccountType.WATCH,
+      address: F,
+      label: 'My old key',
+    });
+    await Service.setActiveAccount(watch.id);
+
+    const { account, created } = await Service.createFalconSignerFor(
+      source.id,
+      undefined,
+      repairOf(F, watch.id)
+    );
+
+    expect(created).toBe(true);
+    expect(account).toMatchObject({
+      type: AccountType.FALCON,
+      address: F,
+      label: 'My old key',
+      color: watch.color,
+      backupVerified: true,
+      derivedFrom: { accountId: source.id, address: source.address },
+    });
+    expect(wallet().accounts.filter((a) => a.address === F)).toEqual([
+      expect.objectContaining({ id: account.id, type: AccountType.FALCON }),
+    ]);
+    expect(wallet().activeAccountId).toBe(account.id);
+    await expect(holdsUsableFalconKey(account)).resolves.toBe(true);
+  });
+
+  it('names the replacement after the account when the watch account has no label', async () => {
+    const { account: source, sk } = await standardAccount({ label: 'Savings' });
+    const F = expectedFalcon(sk).address;
+    const watch = await Service.addWatchAccount({
+      type: AccountType.WATCH,
+      address: F,
+      label: 'x',
+    });
+    await Service.updateAccountMetadata({ id: watch.id, label: '' });
+    const activeBefore = wallet().activeAccountId;
+    expect(activeBefore).not.toBe(watch.id);
+
+    const { account } = await Service.createFalconSignerFor(
+      source.id,
+      undefined,
+      repairOf(F, watch.id)
+    );
+
+    expect(account.label).toBe('Savings · post-quantum key');
+    // The watch account was not active, so the active account is unchanged.
+    expect(wallet().activeAccountId).toBe(activeBefore);
+  });
+
+  it('deletes and writes nothing when the derived address or the record is not the one named', async () => {
+    const { account: source, sk } = await standardAccount();
+    const F = expectedFalcon(sk).address;
+    const watch = await Service.addWatchAccount({
+      type: AccountType.WATCH,
+      address: F,
+      label: 'Watching it',
+    });
+    const remove = jest.spyOn(Service, 'deleteAccount');
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+    const repair = jest.spyOn(
+      AccountSecureStorage,
+      'repairMissingKeyForRestore'
+    );
+
+    // The key derives F, not this address.
+    await expect(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(algosdk.generateAccount().addr.toString(), watch.id)
+      )
+    ).rejects.toThrow();
+    // F holds a record, but not the one named.
+    await expect(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(F, 'someone-else')
+      )
+    ).rejects.toThrow();
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+    expect(wallet().accounts.filter((a) => a.address === F)).toEqual([
+      expect.objectContaining({ id: watch.id, type: AccountType.WATCH }),
+    ]);
+
+    // An emptied post-quantum record, named by another id.
+    await Service.deleteAccount(watch.id, {
+      address: F,
+      type: AccountType.WATCH,
+      keyless: true,
+    });
+    remove.mockClear();
+    const { account: signer } = await Service.createFalconSignerFor(source.id);
+    mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
+    await expect(
+      Service.createFalconSignerFor(
+        source.id,
+        undefined,
+        repairOf(F, 'someone-else')
+      )
+    ).rejects.toThrow();
+    expect(repair).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
+  });
+
+  it('zeroes the key it read, every entropy copy, and the key it put back', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    const read = jest.spyOn(AccountSecureStorage, 'getPrivateKey');
+    const repair = jest.spyOn(
+      AccountSecureStorage,
+      'repairMissingKeyForRestore'
+    );
+    const real = falconKeys.deriveFalcon;
+    const entropies: Uint8Array[] = [];
+    jest.spyOn(falconKeys, 'deriveFalcon').mockImplementation((entropy) => {
+      entropies.push(entropy);
+      return real(entropy);
+    });
+
+    await Service.createFalconSignerFor(
+      source.id,
+      undefined,
+      repairOf(signer.address, signer.id)
+    );
+
+    expect(repair).toHaveBeenCalledTimes(1);
+    const given = repair.mock.calls[0][1];
+    expect(given).toHaveLength(32);
+    expect(given.every((b) => b === 0)).toBe(true);
+    const key = await read.mock.results[0].value;
+    expect(key.every((b: number) => b === 0)).toBe(true);
+    for (const entropy of entropies) {
+      expect(entropy.every((b) => b === 0)).toBe(true);
+    }
   });
 });
 

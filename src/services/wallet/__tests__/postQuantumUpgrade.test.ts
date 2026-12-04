@@ -94,6 +94,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
     probeSecretPresenceStrict: (id: string) => mockProbe(id),
     getPrivateKey: (...args: unknown[]) => mockGetPrivateKey(...args),
   },
+  VaultChangedDuringReadError: class VaultChangedDuringReadError extends Error {},
 }));
 const mockReady = jest.fn(async () => true);
 jest.mock('@/services/secure/falcon/falconReady', () => ({
@@ -102,7 +103,13 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
 
 import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
-import { POST_QUANTUM_REKEY_COPY } from '@/services/secure/falcon/postQuantum';
+import {
+  POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REPAIR_LOCKED_COPY,
+  POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
+} from '@/services/secure/falcon/postQuantum';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
+import { VaultChangedDuringReadError } from '@/services/secure/AccountSecureStorage';
 import {
   POST_QUANTUM_UPGRADE_PENDING_COPY,
   postQuantumRepairCandidate,
@@ -581,5 +588,182 @@ describe('repair', () => {
     });
     await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow();
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  describe('a record already at that address', () => {
+    const watchRecord = (): AccountMetadata =>
+      ({
+        id: 'w',
+        address: F,
+        type: AccountType.WATCH,
+        label: 'Watching',
+      }) as AccountMetadata;
+
+    it('is offered for a post-quantum record whose key slot is empty', async () => {
+      mockWallet.accounts.push(falconRecord());
+      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+    });
+
+    it('is offered for one with no recorded source', async () => {
+      const { derivedFrom: _drop, ...noSource } = falconRecord();
+      mockWallet.accounts.push(noSource as AccountMetadata);
+      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+    });
+
+    it('is not offered when its slot holds a usable key, another key, or one that does not open', async () => {
+      mockWallet.accounts.push(falconRecord());
+      for (const state of ['key-matches', 'key-other', 'occupied-unreadable']) {
+        mockInspect.mockResolvedValue({ state, vault: 'unlocked' });
+        await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+          false
+        );
+      }
+      mockInspect.mockRejectedValue(new Error('read failed'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+    });
+
+    it('is not offered for a record made for another account', async () => {
+      mockWallet.accounts.push({
+        ...falconRecord(),
+        derivedFrom: { accountId: 'other', address: 'OTHER' },
+      } as FalconAccountMetadata);
+      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+    });
+
+    it('is offered for a watch account at that address', async () => {
+      mockWallet.accounts.push(watchRecord());
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+    });
+
+    it('is not offered for any other kind of record, or for two records', async () => {
+      for (const type of [
+        AccountType.STANDARD,
+        AccountType.LEDGER,
+        AccountType.REMOTE_SIGNER,
+        AccountType.REKEYED,
+      ]) {
+        mockWallet = {
+          accounts: [source(), { ...watchRecord(), type } as AccountMetadata],
+        };
+        await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+          false
+        );
+      }
+      mockWallet = { accounts: [source(), watchRecord(), falconRecord()] };
+      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('restores the key of a post-quantum record under its lock, then reads it back', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+      let lockedDuringCreate = false;
+      mockCreate.mockImplementation(async () => {
+        const probe = tryLockFalconKey('pq');
+        lockedDuringCreate = probe === null;
+        probe?.();
+        return { account: falconRecord(), created: false };
+      });
+
+      const account = await restorePostQuantumSigner('src', NET, F);
+
+      expect(mockCreate).toHaveBeenCalledWith('src', undefined, {
+        expectedAddress: F,
+        repair: { recordId: 'pq' },
+      });
+      expect(lockedDuringCreate).toBe(true);
+      expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+      expect(account.id).toBe('pq');
+      // Released afterwards.
+      const after = tryLockFalconKey('pq');
+      expect(after).not.toBeNull();
+      after?.();
+    });
+
+    it('replaces a watch account at that address', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(watchRecord());
+      mockCreate.mockImplementation(async () => {
+        const record = falconRecord();
+        mockWallet.accounts = [
+          ...mockWallet.accounts.filter((a) => a.id !== 'w'),
+          record,
+        ];
+        return { account: record, created: true };
+      });
+
+      const account = await restorePostQuantumSigner('src', NET, F);
+
+      expect(mockCreate).toHaveBeenCalledWith('src', undefined, {
+        expectedAddress: F,
+        repair: { recordId: 'w' },
+      });
+      expect(account).toEqual(
+        expect.objectContaining({ id: 'pq', type: AccountType.FALCON })
+      );
+    });
+
+    it('refuses any other kind of record there, before reading a key', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push({
+        ...watchRecord(),
+        type: AccountType.LEDGER,
+      } as AccountMetadata);
+
+      await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
+        'already in this wallet as a Ledger account'
+      );
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses while a delete holds the key, creating nothing', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+      const release = tryLockFalconKey('pq')!;
+      try {
+        await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
+          FALCON_SIGNER_BEING_CHANGED_COPY
+        );
+        expect(mockCreate).not.toHaveBeenCalled();
+      } finally {
+        release();
+      }
+    });
+
+    it('says what an unknown write or a locked app means for the key, not the wallet', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+
+      mockCreate.mockRejectedValue(
+        new WriteOutcomeUnknownError(true, 'restore')
+      );
+      await expect(
+        restorePostQuantumSigner('src', NET, F)
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
+      });
+
+      mockCreate.mockRejectedValue(new VaultChangedDuringReadError());
+      await expect(
+        restorePostQuantumSigner('src', NET, F)
+      ).rejects.toMatchObject({ message: POST_QUANTUM_REPAIR_LOCKED_COPY });
+
+      // The lock is released on failure.
+      const after = tryLockFalconKey('pq');
+      expect(after).not.toBeNull();
+      after?.();
+    });
   });
 });
