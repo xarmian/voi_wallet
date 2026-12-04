@@ -16,6 +16,7 @@ import {
   WalletSettings,
   CreateAccountRequest,
   CreateFalconAccountRequest,
+  ImportFalconAccountRequest,
   ImportAccountRequest,
   AddWatchAccountRequest,
   DetectRekeyedAccountRequest,
@@ -339,6 +340,13 @@ interface WalletState {
   createFalconAccount: (
     request: CreateFalconAccountRequest
   ) => Promise<{ account: FalconAccountMetadata; mnemonic: string }>;
+  /**
+   * Import a post-quantum account from its phrase. Resolves the record and
+   * its Falcon public key (for the restore's salt scan).
+   */
+  importFalconAccount: (
+    request: ImportFalconAccountRequest
+  ) => Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }>;
   addWatchAccount: (
     request: AddWatchAccountRequest
   ) => Promise<WatchAccountMetadata>;
@@ -1061,6 +1069,52 @@ export const useWalletStore = create<WalletState>()(
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Failed to create account';
+        set({ lastError: errorMessage });
+        throw error;
+      } finally {
+        set({ isLoading: false });
+      }
+    },
+
+    importFalconAccount: async (request: ImportFalconAccountRequest) => {
+      try {
+        set({ isLoading: true, lastError: null });
+
+        const imported =
+          await MultiAccountWalletService.importFalconAccountFromMnemonic(
+            request
+          );
+        const wallet = await MultiAccountWalletService.getCurrentWallet();
+
+        const { accountStates } = get();
+        accountStates[imported.account.id] = createInitialAccountState();
+
+        set({
+          wallet,
+          accountStates: { ...accountStates },
+        });
+
+        // As createFalconAccount: no messaging key derives from a
+        // post-quantum account.
+        if (notificationService.getDeviceId()) {
+          notificationService
+            .subscribeAccount(imported.account.address, {
+              ...DEFAULT_NOTIFICATION_PREFERENCES,
+              messages: false,
+            })
+            .catch((err) =>
+              console.warn(
+                'Failed to subscribe imported account to notifications:',
+                redactError(err)
+              )
+            );
+          realtimeService.addAddress(imported.account.address);
+        }
+
+        return imported;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'Failed to import account';
         set({ lastError: errorMessage });
         throw error;
       } finally {

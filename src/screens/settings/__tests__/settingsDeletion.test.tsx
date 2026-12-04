@@ -399,13 +399,17 @@ it.each([AccountType.WATCH, AccountType.STANDARD, AccountType.REKEYED])(
   }
 );
 
-// This app can't restore a post-quantum account from its phrase yet, so the
-// delete warning for one has its own title and body, asks only about a file
-// backup and offers no phrase. Deletion is still allowed. A standard account
-// keeps its warning exactly.
-it.each([undefined, false, true])(
-  'the delete warning of a post-quantum account asks for a file backup (backupVerified %s)',
-  async (backupVerified) => {
+// A post-quantum account's phrase restores it in this app, so its delete
+// warning is the standard phrase warning (title, buttons and body) plus one
+// sentence: other wallets that restore the phrase show a different account.
+// Deletion is still allowed. A standard account keeps its warning exactly.
+it.each([
+  [true, ''],
+  [false, " You haven't confirmed a backup of this phrase yet."],
+  [undefined, " You haven't confirmed a backup of this phrase yet."],
+])(
+  'the delete warning of a post-quantum account is the phrase warning (backupVerified %s)',
+  async (backupVerified, unverified) => {
     mockActive = account({
       type: AccountType.FALCON,
       label: 'Alice',
@@ -416,16 +420,18 @@ it.each([undefined, false, true])(
     const { view, alert } = await open();
     expect(alert).toHaveBeenCalledTimes(1);
     const [title, body, buttons] = alert.mock.calls[0];
-    expect(title).toBe('Back up this account to a file first');
+    expect(title).toBe('Back up your recovery phrase first');
     expect(body).toBe(
-      "Deleting Alice removes its post-quantum key from this device. For now this app can restore a post-quantum account only from a file backup (Settings > Backup Wallet); its recovery phrase alone isn't enough yet."
+      "Deleting Alice removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account. Its phrase restores it in Voi Wallet. On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase. Other wallets that restore this phrase will show a different, empty account." +
+        unverified
     );
     expect(buttons?.map((b) => b.text)).toEqual([
       'Cancel',
-      'I have a file backup',
+      'Show recovery phrase',
+      'I have my phrase',
     ]);
 
-    await pressAlert(alert, 'I have a file backup');
+    await pressAlert(alert, 'I have my phrase');
     expect(mockDelete).not.toHaveBeenCalled();
     await typeDelete(view);
     await fireEvent.press(view.getByLabelText('Delete account'));

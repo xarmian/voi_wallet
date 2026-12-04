@@ -11,9 +11,9 @@
  *    `pq25WordMnemonicToSeed(mnemonicFromSeed(entropy), FALCON_1024_SCHEME)`;
  *    it is computed here directly so no mnemonic string and no library-held
  *    copy of the entropy is created.
- *  - address = SHA512_256("PQA" || "f1" || salt || pk) with the canonical salt:
- *    the lowest 0..255 whose address is off the ed25519 curve
- *    (algosdk `addressFromPQKey`).
+ *  - address = the salted post-quantum address hash of "f1" || salt || pk with
+ *    the canonical salt: the lowest 0..255 whose address is off the ed25519
+ *    curve (algosdk `addressFromPQKey`; saltScan.ts computes the other salts).
  *  - a signature covers "TX" || msgpack(txn); `sgnr` is set only when the
  *    sender is not the Falcon address.
  *
@@ -32,6 +32,7 @@
  */
 import algosdk from 'algosdk';
 import { sha512_256 } from '@noble/hashes/sha512';
+import type { NonCanonicalPQAddress } from './saltScan';
 
 type FalconModule = typeof import('@algorandfoundation/react-native-falcon');
 
@@ -324,6 +325,31 @@ export async function signWithEntropy(
   assertEntropy(entropy);
   requireAvailable();
   return (await signCore(entropy, txn)).stxn;
+}
+
+/**
+ * The address Pera Wallet 7.1.0 gave these 32 bytes of entropy: that release
+ * fed Falcon keygen the raw entropy, skipping the PQK step, which gives a
+ * different (valid) key and so a different address. For a read-only lookup
+ * only: the result carries the watch-only brand and never becomes a
+ * post-quantum record, a rekey target or a signer. Only the address leaves
+ * this module; the secret key is zeroed.
+ * @throws FalconEntropyLengthError, FalconUnavailableError
+ */
+export function derivePeraLegacyAddress(
+  entropy: Uint8Array
+): NonCanonicalPQAddress {
+  assertEntropy(entropy);
+  requireAvailable();
+  const mod = requireNative();
+  const { publicKey, privateKey } = mod.falcon1024.generateKey(entropy);
+  try {
+    return algosdk
+      .addressFromPQKey(F1, publicKey)
+      .address.toString() as NonCanonicalPQAddress;
+  } finally {
+    privateKey.fill(0);
+  }
 }
 
 /**

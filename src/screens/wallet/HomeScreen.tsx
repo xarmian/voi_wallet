@@ -81,6 +81,7 @@ import OnboardingOptionsModal from '@/components/onboarding/OnboardingOptionsMod
 import SignerModeBanner from '@/components/remoteSigner/SignerModeBanner';
 import { useHomeBackupReminder } from '@/store/useHomeBackupReminder';
 import BackupWarningBanner from '@/components/wallet/BackupWarningBanner';
+import RestoreResultNotice from '@/components/wallet/RestoreResultNotice';
 import NotificationsOfferBanner from '@/components/notifications/NotificationsOfferBanner';
 import { useNotificationsOffer } from '@/hooks/useNotificationsOffer';
 import ControlledByNotice from '@/components/wallet/ControlledByNotice';
@@ -1749,6 +1750,9 @@ export default function HomeScreen() {
               {showBackupWarning && (
                 <BackupWarningBanner onPress={handleBackupBannerPress} />
               )}
+
+              {/* What a post-quantum restore added and found */}
+              <RestoreResultNotice />
 
               <ControlledByNotice />
 

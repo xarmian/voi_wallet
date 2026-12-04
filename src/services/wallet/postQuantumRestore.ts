@@ -1,0 +1,319 @@
+/**
+ * Imports what a phrase resolved to (phraseResolve.ts): the standard account,
+ * the post-quantum account, or both, in that order. Publishes the
+ * restore-result notice, starts the background salt scan for a post-quantum
+ * account, and carries out the notice's offers when the user taps them.
+ */
+import { MultiAccountWalletService } from '@/services/wallet';
+import {
+  POST_QUANTUM_WALLET_READ_FAILED_COPY,
+  postQuantumAddressTakenCopy,
+} from '@/services/secure/falcon/postQuantum';
+import type { SaltScanHit } from '@/services/secure/falcon/saltScan';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  AccountExistsError,
+  AccountType,
+  type FalconAccountMetadata,
+  type ImportAccountRequest,
+  type ImportFalconAccountRequest,
+  type NetworkAuthAccount,
+} from '@/types/wallet';
+import {
+  useRestoreNoticeStore,
+  type LegacyOffer,
+  type OfferState,
+  type RestoreNotice,
+  type RestoreNoticeAccount,
+} from '@/store/restoreNoticeStore';
+import { redactError } from '@/utils/logRedaction';
+import { addNonCanonicalWatchAccount } from './nonCanonicalWatch';
+import type { PhraseImportPlan, PhraseResolution } from './phraseResolve';
+import {
+  cancelBackgroundSaltScans,
+  startBackgroundSaltScan,
+} from './postQuantumScan';
+
+export interface PhraseImporters {
+  importStandard: (
+    request: ImportAccountRequest
+  ) => Promise<{ id: string; address: string }>;
+  importPostQuantum: (
+    request: ImportFalconAccountRequest
+  ) => Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }>;
+}
+
+export interface ImportResolvedPhraseInput {
+  plan: PhraseImportPlan;
+  mnemonic: string;
+  /** The user's name for the account; with both, it names the standard one. */
+  label?: string;
+  backupVerified: boolean;
+  resolution?: PhraseResolution;
+  importers: PhraseImporters;
+}
+
+export interface ImportResolvedPhraseResult {
+  added: RestoreNoticeAccount[];
+  alreadyPresent: RestoreNoticeAccount[];
+  /** Why the post-quantum account wasn't added after the standard one was. */
+  postQuantumFailed?: string;
+}
+
+/**
+ * The resolve runs on the phrase screen; when the PIN is set on the next
+ * screen, the import there reads the facts parked under the phrase's
+ * in-memory secret id, and drops them when it releases the phrase. In memory
+ * only.
+ */
+const parked = new Map<string, PhraseResolution>();
+
+export function parkPhraseResolution(
+  token: string,
+  resolution: PhraseResolution
+): void {
+  parked.set(token, resolution);
+}
+
+export function peekPhraseResolution(
+  token: string | undefined
+): PhraseResolution | undefined {
+  return token === undefined ? undefined : parked.get(token);
+}
+
+export function dropPhraseResolution(token: string | undefined): void {
+  if (token !== undefined) parked.delete(token);
+}
+
+registerWipeReset('phrase-resolutions', () => parked.clear());
+
+function legacyOffer(resolution?: PhraseResolution): LegacyOffer | null {
+  const legacy = resolution?.legacy;
+  if (!legacy || legacy.status === 'no-state') return null;
+  return {
+    address: legacy.address,
+    status: legacy.status,
+    controlsCount: legacy.controls.length,
+    added: false,
+  };
+}
+
+const reason = (error: unknown) =>
+  error instanceof Error ? error.message : 'Unknown error';
+
+/**
+ * Why the post-quantum import found F's address taken: null when the record
+ * there is a post-quantum account (it is already present), else an error
+ * that names the account that holds the address. A failed read is an error
+ * that says the check couldn't finish; no F address to check keeps the
+ * duplicate error. Either way it fails closed: nothing is offered.
+ */
+async function postQuantumTakenError(
+  address: string | undefined,
+  duplicate: AccountExistsError
+): Promise<Error | null> {
+  if (!address) return duplicate;
+  let type: AccountType | undefined;
+  try {
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    type = wallet?.accounts.find((a) => a.address === address)?.type;
+  } catch {
+    return new Error(POST_QUANTUM_WALLET_READ_FAILED_COPY);
+  }
+  if (type === AccountType.FALCON) return null;
+  return type ? new Error(postQuantumAddressTakenCopy(type)) : duplicate;
+}
+
+/**
+ * Imports the accounts `plan` names. An account already in the wallet is
+ * reported, not refused, unless every planned account is already here (then
+ * AccountExistsError, the existing duplicate copy). A post-quantum failure
+ * after the standard account was added is a partial success. Any other
+ * failure is thrown.
+ */
+export async function importResolvedPhrase(
+  input: ImportResolvedPhraseInput
+): Promise<ImportResolvedPhraseResult> {
+  const { plan, mnemonic, label, backupVerified, resolution, importers } =
+    input;
+  const epoch = wipeEpoch();
+  const added: RestoreNoticeAccount[] = [];
+  const alreadyPresent: RestoreNoticeAccount[] = [];
+  let postQuantumFailed: string | undefined;
+  let falcon:
+    { account: FalconAccountMetadata; publicKey: Uint8Array } | undefined;
+  let postQuantumInWallet = false;
+
+  if (plan !== 'post-quantum') {
+    try {
+      const account = await importers.importStandard({
+        type: AccountType.STANDARD,
+        mnemonic,
+        label,
+        backupVerified,
+      });
+      added.push({ kind: 'standard', address: account.address });
+    } catch (error) {
+      if (!(error instanceof AccountExistsError)) throw error;
+      alreadyPresent.push({
+        kind: 'standard',
+        address: resolution?.standard.address ?? '',
+      });
+    }
+  }
+
+  if (plan !== 'standard') {
+    try {
+      falcon = await importers.importPostQuantum({
+        mnemonic,
+        // With both, the name goes to the standard account; this one gets
+        // the numbered post-quantum default.
+        label: plan === 'both' ? undefined : label,
+        backupVerified,
+      });
+      postQuantumInWallet = true;
+      added.push({ kind: 'post-quantum', address: falcon.account.address });
+    } catch (error) {
+      // Already present only when the record at F is a post-quantum one; a
+      // watch account (say) at F holds no key, so it is a failure.
+      const failure =
+        error instanceof AccountExistsError
+          ? await postQuantumTakenError(resolution?.postQuantum?.address, error)
+          : error;
+      if (failure === null) {
+        postQuantumInWallet = true;
+        alreadyPresent.push({
+          kind: 'post-quantum',
+          address: resolution?.postQuantum?.address ?? '',
+        });
+      } else if (added.length > 0) {
+        postQuantumFailed = reason(failure);
+      } else if (!(failure instanceof AccountExistsError)) {
+        throw failure;
+      }
+      // Else nothing was added: refused below with the duplicate copy.
+    }
+  }
+
+  if (added.length === 0) {
+    throw new AccountExistsError('Account already exists in wallet');
+  }
+
+  const notice: RestoreNotice = {
+    source: 'phrase',
+    added,
+    alreadyPresent,
+    postQuantumFailed,
+    postQuantumUnavailable: resolution?.postQuantumUnavailable ?? false,
+    // Offered once the account they're rekeyed to is in the wallet, so the
+    // import can sign for them.
+    rekeyedOffers: postQuantumInWallet
+      ? (resolution?.rekeyedOffers ?? []).map((account) => ({
+          account,
+          state: 'offered' as OfferState,
+        }))
+      : [],
+    legacy: legacyOffer(resolution),
+    scans: [],
+  };
+  // A wipe removed what was added: nothing to show or scan.
+  if (wipedSince(epoch)) return { added, alreadyPresent, postQuantumFailed };
+  const store = useRestoreNoticeStore.getState();
+  // The notice this replaces stops its scans; they'd have nowhere to report.
+  if (store.notice) cancelBackgroundSaltScans();
+  store.publish(notice);
+
+  if (falcon) {
+    void startBackgroundSaltScan({
+      accountId: falcon.account.id,
+      address: falcon.account.address,
+      salt: falcon.account.salt,
+      publicKey: falcon.publicKey,
+      source: 'phrase',
+    }).catch(() => {});
+  }
+
+  return { added, alreadyPresent, postQuantumFailed };
+}
+
+function setOfferState(address: string, state: OfferState): void {
+  useRestoreNoticeStore.getState().update((notice) => ({
+    ...notice,
+    rekeyedOffers: notice.rekeyedOffers.map((o) =>
+      o.account.address === address ? { ...o, state } : o
+    ),
+  }));
+}
+
+/** Imports an account rekeyed to the restored post-quantum account. */
+export async function addRekeyedOffer(
+  offer: NetworkAuthAccount
+): Promise<boolean> {
+  setOfferState(offer.address, 'adding');
+  try {
+    await MultiAccountWalletService.importAuthAccount({
+      authAccount: offer,
+      label: `Auth Account (${offer.networkName})`,
+    });
+  } catch (error) {
+    if (!(error instanceof AccountExistsError)) {
+      console.warn('Could not add the rekeyed account:', redactError(error));
+      setOfferState(offer.address, 'failed');
+      return false;
+    }
+  }
+  setOfferState(offer.address, 'added');
+  return true;
+}
+
+/** Adds the Pera Wallet 7.1.0 address of the phrase as a watch account. */
+export async function addLegacyWatch(): Promise<boolean> {
+  const legacy = useRestoreNoticeStore.getState().notice?.legacy;
+  if (!legacy || legacy.status !== 'state' || !legacy.address || legacy.added)
+    return false;
+  try {
+    await addNonCanonicalWatchAccount(legacy.address, {
+      origin: 'pera-7.1.0',
+    });
+  } catch (error) {
+    if (!(error instanceof AccountExistsError)) {
+      console.warn('Could not add the watch account:', redactError(error));
+      return false;
+    }
+  }
+  useRestoreNoticeStore
+    .getState()
+    .update((notice) =>
+      notice.legacy
+        ? { ...notice, legacy: { ...notice.legacy, added: true } }
+        : notice
+    );
+  return true;
+}
+
+/** Adds a salt-scan hit as a watch account. */
+export async function addScanHitWatch(
+  accountId: string,
+  hit: SaltScanHit
+): Promise<boolean> {
+  try {
+    await addNonCanonicalWatchAccount(hit.address, {
+      origin: 'salt-scan',
+      salt: hit.salt,
+    });
+  } catch (error) {
+    if (!(error instanceof AccountExistsError)) {
+      console.warn('Could not add the watch account:', redactError(error));
+      return false;
+    }
+  }
+  useRestoreNoticeStore.getState().update((notice) => ({
+    ...notice,
+    scans: notice.scans.map((s) =>
+      s.accountId === accountId && !s.addedHits.includes(hit.address)
+        ? { ...s, addedHits: [...s.addedHits, hit.address] }
+        : s
+    ),
+  }));
+  return true;
+}

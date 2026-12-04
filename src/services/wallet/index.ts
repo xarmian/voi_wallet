@@ -15,6 +15,7 @@ import {
   FalconAccountMetadata,
   CreateAccountRequest,
   CreateFalconAccountRequest,
+  ImportFalconAccountRequest,
   ImportAccountRequest,
   ImportAuthAccountRequest,
   ImportLedgerAccountRequest,
@@ -226,40 +227,20 @@ export class MultiAccountWalletService {
         } finally {
           generated.sk.fill(0);
         }
-        const first = deriveFalcon(entropy);
-        const second = deriveFalcon(entropy);
-        if (
-          first.address !== second.address ||
-          first.salt !== second.salt ||
-          first.publicKey.length !== second.publicKey.length ||
-          first.publicKey.some((byte, i) => byte !== second.publicKey[i])
-        ) {
-          throw new Error('The post-quantum key did not derive consistently');
-        }
+        // Before the persist, which zeroes `entropy`.
         const mnemonic = algosdk.mnemonicFromSeed(entropy);
-        const now = new Date().toISOString();
-        const account: FalconAccountMetadata = {
-          id: this.generateAccountId(),
-          address: first.address,
-          publicKey: Buffer.from(
-            algosdk.decodeAddress(first.address).publicKey
-          ).toString('hex'),
-          type: AccountType.FALCON,
-          scheme: 'f1',
-          salt: first.salt,
-          label:
-            request.label ||
-            `Post-quantum Account ${(await this.getAccountCount()) + 1}`,
-          color: request.color || this.generateAccountColor(),
-          isHidden: false,
-          createdAt: now,
-          lastUsed: now,
-          hasBackup: false,
-          // Only the verification quiz may flip this to true.
-          backupVerified: false,
-        };
-        // Zeroes `entropy` on every path.
-        await this.persistNewKeyedAccount(account, entropy, creationGen);
+        const { account } = await this.persistFalconFromEntropy(
+          entropy,
+          {
+            label:
+              request.label ||
+              `Post-quantum Account ${(await this.getAccountCount()) + 1}`,
+            color: request.color,
+            // Only the verification quiz may flip this to true.
+            backupVerified: false,
+          },
+          creationGen
+        );
         return { account, mnemonic };
       } finally {
         entropy?.fill(0);
@@ -271,6 +252,125 @@ export class MultiAccountWalletService {
       throw new Error(
         `Failed to create account: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    }
+  }
+
+  /**
+   * Import a post-quantum account from the 25-word phrase that encodes its 32
+   * bytes of entropy. The same guarantees as createFalconAccount (a PIN, a
+   * device that passed the self-test, two derivations that agree, the
+   * journaled create), plus the import's strict duplicate check on the
+   * derived address. The entropy decoded from the phrase is zeroed on every
+   * path.
+   *
+   * Returns the record and the Falcon public key (public; the restore's salt
+   * scan needs it, and it is never stored).
+   */
+  static async importFalconAccountFromMnemonic(
+    request: ImportFalconAccountRequest
+  ): Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }> {
+    // Captured before the first await (see createStandardAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
+    try {
+      // Decoding checks the words and the checksum; no 64-byte key is made.
+      let entropy: Uint8Array;
+      try {
+        entropy = algosdk.seedFromMnemonic(
+          this.cleanMnemonic(request.mnemonic)
+        );
+      } catch {
+        throw new InvalidMnemonicError('Invalid mnemonic phrase');
+      }
+      try {
+        if (!(await AccountSecureStorage.hasPinStrict())) {
+          throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
+        }
+        if (!(await whenFalconReady())) {
+          throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+        }
+        const { address } = deriveFalcon(entropy);
+        // Strict and bounded, as importStandardAccount's check.
+        const currentWallet =
+          await this.readWalletWithoutAddressStrict(address);
+        return await this.persistFalconFromEntropy(
+          entropy,
+          {
+            label:
+              request.label ||
+              `Post-quantum Account ${(currentWallet?.accounts.length ?? 0) + 1}`,
+            color: request.color,
+            importedAt: new Date().toISOString(),
+            backupVerified: request.backupVerified === true,
+          },
+          creationGen
+        );
+      } finally {
+        entropy.fill(0);
+      }
+    } catch (error) {
+      if (
+        error instanceof InvalidMnemonicError ||
+        error instanceof AccountExistsError ||
+        error instanceof ResetRacedError
+      ) {
+        throw error;
+      }
+      throw new Error(
+        `Failed to import account: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  /**
+   * The journaled create of a post-quantum record for 32 bytes of entropy,
+   * shared by create and phrase import. The key is derived twice, and the two
+   * derivations must agree on address, salt and public key, or nothing is
+   * stored. `entropy` is zeroed on every path (persistNewKeyedAccount).
+   */
+  private static async persistFalconFromEntropy(
+    entropy: Uint8Array,
+    fields: {
+      label: string;
+      color?: string;
+      importedAt?: string;
+      backupVerified: boolean;
+    },
+    creationGen: number
+  ): Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }> {
+    try {
+      const first = deriveFalcon(entropy);
+      const second = deriveFalcon(entropy);
+      if (
+        first.address !== second.address ||
+        first.salt !== second.salt ||
+        first.publicKey.length !== second.publicKey.length ||
+        first.publicKey.some((byte, i) => byte !== second.publicKey[i])
+      ) {
+        throw new Error('The post-quantum key did not derive consistently');
+      }
+      const now = new Date().toISOString();
+      const account: FalconAccountMetadata = {
+        id: this.generateAccountId(),
+        address: first.address,
+        publicKey: Buffer.from(
+          algosdk.decodeAddress(first.address).publicKey
+        ).toString('hex'),
+        type: AccountType.FALCON,
+        scheme: 'f1',
+        salt: first.salt,
+        label: fields.label,
+        color: fields.color || this.generateAccountColor(),
+        isHidden: false,
+        createdAt: now,
+        ...(fields.importedAt ? { importedAt: fields.importedAt } : {}),
+        lastUsed: now,
+        hasBackup: false,
+        backupVerified: fields.backupVerified,
+      };
+      await this.persistNewKeyedAccount(account, entropy, creationGen);
+      return { account, publicKey: first.publicKey };
+    } finally {
+      entropy.fill(0);
     }
   }
 
@@ -394,6 +494,24 @@ export class MultiAccountWalletService {
       account.sk.fill(0);
     }
     await this.readWalletWithoutAddressStrict(address);
+  }
+
+  /**
+   * The duplicate check for an import that adds several accounts from one
+   * phrase (a standard and a post-quantum account): the addresses not yet in
+   * the wallet. Refused with AccountExistsError only when every address is
+   * already there. The same strict read as the import (fails closed).
+   */
+  static async importableAddressesStrict(
+    addresses: string[]
+  ): Promise<string[]> {
+    const wallet = await this.readWalletStrict();
+    const present = new Set((wallet?.accounts ?? []).map((a) => a.address));
+    const missing = addresses.filter((a) => !present.has(a));
+    if (addresses.length > 0 && missing.length === 0) {
+      throw new AccountExistsError('Account already exists in wallet');
+    }
+    return missing;
   }
 
   /** The import's derivation of an account from a recovery phrase. */

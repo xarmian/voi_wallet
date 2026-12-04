@@ -1,0 +1,115 @@
+/**
+ * The restore-result notice's offer buttons: each is disabled while its add
+ * runs, so a second tap never adds twice.
+ *
+ * SECURITY NOTE: placeholder addresses only; nothing is added for real.
+ */
+import React from 'react';
+import { act, fireEvent, render } from '@testing-library/react-native';
+
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
+  virtual: true,
+});
+jest.mock('@/components/common/GlassCard', () => ({
+  GlassCard: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: { getState: () => ({ refresh: jest.fn(async () => {}) }) },
+}));
+const mockAddRekeyed = jest.fn();
+const mockAddLegacy = jest.fn();
+const mockAddHit = jest.fn();
+jest.mock('@/services/wallet/postQuantumRestore', () => ({
+  addRekeyedOffer: (o: unknown) => mockAddRekeyed(o),
+  addLegacyWatch: () => mockAddLegacy(),
+  addScanHitWatch: (id: string, hit: unknown) => mockAddHit(id, hit),
+}));
+jest.mock('@/services/wallet/postQuantumScan', () => ({
+  cancelBackgroundSaltScans: jest.fn(),
+}));
+
+import RestoreResultNotice from '../RestoreResultNotice';
+import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import type { NonCanonicalPQAddress } from '@/services/secure/falcon/saltScan';
+import { NetworkId } from '@/types/network';
+
+const branded = (a: string) => a as NonCanonicalPQAddress;
+
+function publish() {
+  useRestoreNoticeStore.getState().publish({
+    source: 'phrase',
+    added: [{ kind: 'post-quantum', address: 'F_ADDRESS' }],
+    alreadyPresent: [],
+    postQuantumUnavailable: false,
+    rekeyedOffers: [
+      {
+        account: {
+          address: 'REKEYED_ADDRESS',
+          authAddress: 'F_ADDRESS',
+          networkId: NetworkId.ALGORAND_MAINNET,
+          networkName: 'Algorand',
+          existsInWallet: false,
+        },
+        state: 'offered',
+      },
+    ],
+    legacy: {
+      address: branded('LEGACY_ADDRESS'),
+      status: 'state',
+      controlsCount: 0,
+      added: false,
+    },
+    scans: [
+      {
+        accountId: 'f-id',
+        address: 'F_ADDRESS',
+        state: 'complete',
+        hits: [
+          {
+            address: branded('HIT_ADDRESS'),
+            salt: 7,
+            networkId: NetworkId.VOI_MAINNET,
+          },
+        ],
+        addedHits: [],
+      },
+    ],
+  });
+}
+
+function deferred() {
+  let resolve!: (ok: boolean) => void;
+  const promise = new Promise<boolean>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+beforeEach(() => publish());
+afterEach(() => useRestoreNoticeStore.getState().dismiss());
+
+describe.each([
+  ['a rekeyed account', 'Add account', 0, mockAddRekeyed],
+  ['the Pera 7.1.0 account', 'Add as watch account', 0, mockAddLegacy],
+  ['a scan hit', 'Add as watch account', 1, mockAddHit],
+])('%s', (_name, label, index, add) => {
+  it('is disabled while its add runs; a second tap adds nothing', async () => {
+    const pending = deferred();
+    add.mockReturnValue(pending.promise);
+    const view = await render(<RestoreResultNotice />);
+    const button = () => view.getAllByLabelText(label)[index];
+    await fireEvent.press(button());
+    expect(button().props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(button());
+    expect(add).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(false);
+      await pending.promise;
+    });
+    // A failed add can be tried again.
+    expect(button().props.accessibilityState?.disabled).toBe(false);
+  });
+});

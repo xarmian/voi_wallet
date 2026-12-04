@@ -67,6 +67,15 @@ jest.mock('@/services/secure/AccountSecureStorage', () =>
   jest.requireMock('@/services/secure')
 );
 
+const mockImportResolved = jest.fn();
+const mockPeekResolution = jest.fn();
+const mockDropResolution = jest.fn();
+jest.mock('@/services/wallet/postQuantumRestore', () => ({
+  importResolvedPhrase: (input: unknown) => mockImportResolved(input),
+  peekPhraseResolution: (token: unknown) => mockPeekResolution(token),
+  dropPhraseResolution: (token: unknown) => mockDropResolution(token),
+}));
+
 jest.mock('@/services/wallet/crossStoreReconcile', () => ({
   reconcileCrossStoreHalfState: jest.fn(),
 }));
@@ -1750,6 +1759,135 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     ).not.toHaveBeenCalled();
     expect(screen.queryByText(STEP_COPY)).toBeNull();
     expect(screen.getByPlaceholderText('Confirm PIN')).toBeTruthy();
+    await screen.unmount();
+  });
+});
+
+describe('SecuritySetupScreen: a phrase whose accounts were resolved', () => {
+  const RESOLUTION = { decision: { kind: 'ask', couldNotCheck: false } };
+
+  beforeEach(() => {
+    mockPeekResolution.mockReturnValue(RESOLUTION);
+    mockImportResolved.mockResolvedValue({
+      added: [
+        { kind: 'standard', address: 'A' },
+        { kind: 'post-quantum', address: 'F' },
+      ],
+      alreadyPresent: [],
+    });
+  });
+
+  it('onboarding: imports the chosen plan after the PIN is set, through the service', async () => {
+    const order: string[] = [];
+    mockAuthSetupPin.mockImplementation(async () => {
+      order.push('setup');
+    });
+    mockImportResolved.mockImplementation(async () => {
+      order.push('import');
+      return {
+        added: [{ kind: 'standard', address: 'A' }],
+        alreadyPresent: [],
+      };
+    });
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { navigation, screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      phraseTyped: true,
+      postQuantumPlan: 'both',
+    });
+
+    await submitPin(screen);
+
+    expect(order).toEqual(['setup', 'import']);
+    expect(mockPeekResolution).toHaveBeenCalledWith(id);
+    const input = mockImportResolved.mock.calls[0][0];
+    expect(input).toMatchObject({
+      plan: 'both',
+      mnemonic: FAKE_MNEMONIC,
+      label: 'Main Account',
+      backupVerified: true,
+      resolution: RESOLUTION,
+    });
+    expect(mockImportStandardAccount).not.toHaveBeenCalled();
+    await input.importers.importStandard({ mnemonic: 'x' });
+    expect(mockImportStandardAccount).toHaveBeenCalledWith({ mnemonic: 'x' });
+    expect(getAccountSecret(id)).toBeUndefined();
+    expect(mockDropResolution).toHaveBeenCalledWith(id);
+    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a failed import keeps the resolved facts for a retry', async () => {
+    mockImportResolved.mockRejectedValueOnce(new Error('import boom'));
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      postQuantumPlan: 'both',
+    });
+    await submitPin(screen);
+    expect(mockDropResolution).not.toHaveBeenCalled();
+    expect(getAccountSecret(id)).toBeDefined();
+    await screen.unmount();
+    expect(mockDropResolution).toHaveBeenCalledWith(id);
+  });
+
+  it('adding an account: imports through the wallet store', async () => {
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      addingAccount: true,
+      postQuantumPlan: 'post-quantum',
+    });
+
+    await submitPin(screen);
+
+    const input = mockImportResolved.mock.calls[0][0];
+    expect(input.plan).toBe('post-quantum');
+    expect(input.backupVerified).toBe(false);
+    await input.importers.importStandard({ mnemonic: 'x' });
+    expect(mockStoreImportAccount).toHaveBeenCalledWith({ mnemonic: 'x' });
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Success',
+      'Account imported successfully!'
+    );
+    await screen.unmount();
+  });
+
+  it('a partial import says the post-quantum account was not added', async () => {
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A' }],
+      alreadyPresent: [],
+      postQuantumFailed: 'no support',
+    });
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+      addingAccount: true,
+      postQuantumPlan: 'both',
+    });
+
+    await submitPin(screen);
+
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Account partly added',
+      'Your standard account was added, but the post-quantum account was not: no support'
+    );
+    await screen.unmount();
+  });
+
+  it('without a plan the phrase is imported as today', async () => {
+    const id = storeMnemonicSecret(FAKE_MNEMONIC);
+    const { screen } = await renderScreen({
+      mnemonicSecretId: id,
+      source: 'mnemonic',
+    });
+    await submitPin(screen);
+    expect(mockImportResolved).not.toHaveBeenCalled();
+    expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     await screen.unmount();
   });
 });

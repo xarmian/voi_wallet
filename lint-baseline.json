@@ -2,14 +2,14 @@
   "$comment": "Committed ESLint baseline for the `npm run lint` ratchet (PLAN-229 DR-2). Regenerate with `npm run lint:baseline`; verify with `npm run lint:baseline:check`. The `lint` script's --max-warnings MUST equal totals.warnings. Lower it in the same PR that clears the warnings. It never goes up.",
   "totals": {
     "errors": 0,
-    "warnings": 145,
-    "filesLinted": 958,
-    "filesWithFindings": 57
+    "warnings": 144,
+    "filesLinted": 980,
+    "filesWithFindings": 56
   },
   "rules": {
     "react-hooks/exhaustive-deps": 1,
     "react-hooks/immutability": 87,
-    "react-hooks/preserve-manual-memoization": 21,
+    "react-hooks/preserve-manual-memoization": 20,
     "react-hooks/set-state-in-effect": 36
   },
   "files": {
@@ -155,13 +155,6 @@
       "warnings": 3,
       "rules": {
         "react-hooks/set-state-in-effect": 3
-      }
-    },
-    "src/screens/account/MnemonicImportScreen.tsx": {
-      "errors": 0,
-      "warnings": 1,
-      "rules": {
-        "react-hooks/preserve-manual-memoization": 1
       }
     },
     "src/screens/app/AppInfoModal.tsx": {

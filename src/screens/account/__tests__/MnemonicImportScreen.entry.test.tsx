@@ -68,6 +68,15 @@ jest.mock('react-native-safe-area-context', () => {
 });
 
 jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: () => {} }));
+// The post-quantum preview flag is off here (its flow has its own suite), and
+// both stores load native storage, which jest does not have.
+jest.mock('@/store/experimentalStore', () => ({
+  useExperimentalStore: (selector: (s: unknown) => unknown) =>
+    selector({ postQuantumEnabled: false }),
+}));
+jest.mock('@/store/remoteSignerStore', () => ({
+  useIsSignerMode: () => false,
+}));
 
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),

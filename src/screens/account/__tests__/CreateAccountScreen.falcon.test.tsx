@@ -154,7 +154,7 @@ function deferred<T>() {
 }
 
 const PHRASE_ONLY_NOTE =
-  /This app can't restore a post-quantum account from its phrase yet\. Keep a file backup too \(Settings > Backup Wallet\)\./;
+  /This phrase restores a post-quantum account in Voi Wallet\. On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase\. Other wallets that restore it will show a different, empty account\./;
 
 async function renderReady() {
   mockReadyState = 'ready';
@@ -300,8 +300,8 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
   });
 });
 
-describe('CreateAccountScreen: the phrase is not enough to restore here yet', () => {
-  it('the backup step of a post-quantum account says a file backup is needed', async () => {
+describe('CreateAccountScreen: what the phrase of a post-quantum account restores', () => {
+  it('the backup step of a post-quantum account says other wallets restore a different account', async () => {
     const view = await renderReady();
     await fireEvent.press(option(view));
     await view.findByTestId('mnemonic-display');

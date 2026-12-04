@@ -115,6 +115,19 @@ export interface FalconAccountMetadata
   salt: number;
   /** The account whose phrase this key was derived from, when it was. */
   derivedFrom?: { accountId: string; address: string };
+  /** The last restore-time scan of this key's non-canonical salts. */
+  saltScan?: FalconSaltScanSummary;
+}
+
+/**
+ * The outcome of a restore-time scan of a post-quantum key's non-canonical
+ * salts. `completedAt` (epoch ms) is set only for a complete scan.
+ */
+export interface FalconSaltScanSummary {
+  completedAt?: number;
+  status: 'complete' | 'incomplete' | 'cancelled';
+  hitCount: number;
+  durationMs: number;
 }
 
 // Ledger Account (hardware-controlled)
@@ -397,6 +410,15 @@ export interface CreateAccountRequest {
 export interface CreateFalconAccountRequest {
   label?: string;
   color?: string;
+}
+
+/** Import a post-quantum account from the 25-word phrase that encodes it. */
+export interface ImportFalconAccountRequest {
+  mnemonic: string;
+  label?: string;
+  color?: string;
+  /** As ImportAccountRequest.backupVerified: only a literal true counts. */
+  backupVerified?: boolean;
 }
 
 export interface ImportAccountRequest {
@@ -806,6 +828,11 @@ export interface AuthAccountDiscoveryRequest {
   ledgerAddresses: string[]; // Addresses of imported Ledger accounts to search for
   networks?: NetworkId[]; // Which networks to search (defaults to all supported)
   includeExisting?: boolean; // Whether to include accounts already in wallet
+  /**
+   * Report an indexer failure in `errors` instead of reading it as "no
+   * accounts". Off by default (existing callers keep the old behaviour).
+   */
+  strict?: boolean;
 }
 
 export interface NetworkAuthAccount {

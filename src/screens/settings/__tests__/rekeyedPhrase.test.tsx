@@ -357,7 +357,23 @@ it('pins the target for the screen lifetime', async () => {
 });
 
 const postQuantumNote =
-  "This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account. This app can't restore a post-quantum account from its phrase yet. Keep a file backup too (Settings > Backup Wallet).";
+  'This phrase restores a post-quantum account in Voi Wallet. On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase. Other wallets that restore it will show a different, empty account.';
+
+it('the note names the real toggle and the screen it is on', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const read = (file: string) =>
+    fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  expect(read('ExperimentalFeaturesScreen.tsx')).toContain(
+    'label="Post-quantum accounts"'
+  );
+  expect(read('SettingsScreen.tsx')).toMatch(
+    /label="Experimental Features"\s+onPress=\{\(\) => navigation\.navigate\('ExperimentalFeatures'\)\}/
+  );
+  expect(postQuantumNote).toContain(
+    'Post-quantum accounts in Settings > Experimental Features'
+  );
+});
 
 it('Settings offers the recovery phrase of a post-quantum account without a key probe', async () => {
   mockActive = account({ type: AccountType.FALCON, authAddress: undefined });

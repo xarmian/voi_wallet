@@ -126,6 +126,19 @@ import { BackupService } from '../index';
 import { decryptBackup, encryptBackup } from '../encryption';
 import { BackupError } from '../types';
 import { performFullRestore, planRestore, restoreAccounts } from '../restorers';
+import * as postQuantumScan from '@/services/wallet/postQuantumScan';
+import {
+  runSaltScan,
+  type SaltScanOptions,
+  type SaltScanResult,
+} from '@/services/secure/falcon/saltScan';
+import { EMPTY_ACCOUNT_STATE } from '@/services/wallet/accountState';
+import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 import type {
   BackupAccountData,
   EncryptedBackupFile,
@@ -629,5 +642,297 @@ describe('an account of a type this version does not know', () => {
     expect((error as Error).message).toContain('Mystery');
     expect((error as Error).message).toMatch(/can't back up/);
     expect([...mockFiles.keys()]).toEqual([]);
+  });
+});
+
+describe('the salt scan after a file restore', () => {
+  function stubScan() {
+    return jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockResolvedValue(null);
+  }
+
+  it('starts once for each post-quantum account the restore added, after the restore', async () => {
+    const scan = stubScan();
+    const f = falconRecord('pq');
+    const g = falconRecord('pq2');
+    const result = await performFullRestore(
+      [standardRecord('std'), f.record, g.record],
+      {} as never,
+      [],
+      {} as never
+    );
+    expect(result.postQuantumAccountCount).toBe(2);
+    // One after another: the second starts once the first settles.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(scan).toHaveBeenCalledTimes(2);
+    for (const x of [f, g]) {
+      const call = scan.mock.calls.find(([t]) => t.address === x.address)!;
+      expect(call[0]).toMatchObject({
+        accountId: x.record.id,
+        address: x.address,
+        salt: x.salt,
+        source: 'file',
+      });
+      expect(
+        Buffer.from(call[0].publicKey).equals(
+          Buffer.from(deriveFalcon(x.entropy).publicKey)
+        )
+      ).toBe(true);
+    }
+  });
+
+  it('scans the restored accounts one after another: at most 4 lookups in flight per network', async () => {
+    const inFlight = new Map<string, number>();
+    const peak = new Map<string, number>();
+    const lookup = async (_address: string, networkId: string) => {
+      const now = (inFlight.get(networkId) ?? 0) + 1;
+      inFlight.set(networkId, now);
+      peak.set(networkId, Math.max(peak.get(networkId) ?? 0, now));
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight.set(networkId, inFlight.get(networkId)! - 1);
+      return EMPTY_ACCOUNT_STATE;
+    };
+    const runs: Promise<{ status: string }>[] = [];
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation(async (target) => {
+        const run = runSaltScan({
+          publicKey: target.publicKey,
+          canonicalSalt: target.salt,
+          lookup,
+          timeoutMs: 60_000,
+        });
+        runs.push(run);
+        return run;
+      });
+    await performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+    for (let i = 0; i < 10_000 && runs.length < 2; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(runs).toHaveLength(2);
+    const results = await Promise.all(runs);
+    expect(results.map((r) => r.status)).toEqual(['complete', 'complete']);
+    expect(peak.size).toBe(2);
+    for (const most of peak.values()) expect(most).toBeLessThanOrEqual(4);
+  });
+
+  it('starts none for a post-quantum account already on the device', async () => {
+    const f = falconRecord('pq');
+    await restoreAccounts([f.record]);
+    const scan = stubScan();
+    const result = await performFullRestore(
+      [f.record],
+      {} as never,
+      [],
+      {} as never
+    );
+    expect(result.records.map((r) => r.outcome)).toEqual(['already-present']);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it('a scan that fails does not stop the next one', async () => {
+    const scan = jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockRejectedValueOnce(new Error('scan broke'))
+      .mockResolvedValue(null);
+    await performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('a scan that fails to start never fails the restore', async () => {
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockRejectedValue(new Error('scan broke'));
+    const f = falconRecord('pq');
+    await expect(
+      performFullRestore([f.record], {} as never, [], {} as never)
+    ).resolves.toMatchObject({ postQuantumAccountCount: 1 });
+  });
+});
+
+describe('the file-restore scan queue stops and drains', () => {
+  const realStartScan = postQuantumScan.startBackgroundSaltScan;
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = async () => {
+    for (let i = 0; i < 50; i++) await tick();
+  };
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 10_000 && !done(); i++) await tick();
+    expect(done()).toBe(true);
+  };
+
+  /** The real background scan, with the flag on and `run` as the scan. */
+  function scanWith(
+    run: (options: SaltScanOptions) => Promise<SaltScanResult>
+  ) {
+    return jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation((target) =>
+        realStartScan(target, {
+          enabled: () => true,
+          available: () => true,
+          run,
+        })
+      );
+  }
+
+  /** A time box no other timer uses, which holdTimeBox holds. */
+  const TIME_BOX_MS = 987_654;
+
+  /**
+   * Holds the first scan's time box until `fire()`, so the test ends it with
+   * the lookups in flight however slow the machine; other timers run.
+   */
+  function holdTimeBox() {
+    const realSetTimeout = global.setTimeout;
+    let held: (() => void) | undefined;
+    jest.spyOn(global, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      delay?: number
+    ) => {
+      if (delay === TIME_BOX_MS) {
+        held = callback;
+        return realSetTimeout(() => {}, 0);
+      }
+      return realSetTimeout(callback, delay);
+    }) as never);
+    return { fire: () => held!() };
+  }
+
+  /** A scan that runs until it is cancelled. */
+  const untilCancelled = () =>
+    jest.fn(
+      (options: SaltScanOptions) =>
+        new Promise<SaltScanResult>((resolve) => {
+          options.signal!.addEventListener('abort', () =>
+            resolve({
+              status: 'cancelled',
+              hits: [],
+              durationMs: 1,
+              candidateCount: 0,
+            })
+          );
+        })
+    );
+
+  const twoAccounts = () =>
+    performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+
+  beforeEach(() => {
+    useRestoreNoticeStore.getState().dismiss();
+  });
+  afterEach(() => {
+    closeWipeWindow();
+    useRestoreNoticeStore.getState().dismiss();
+  });
+
+  it('dismissing the notice during scan 1 of 2: scan 2 never starts and nothing is published', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    expect(useRestoreNoticeStore.getState().notice?.scans).toHaveLength(1);
+    // What the notice's dismiss does: cancel the scans, then clear it.
+    postQuantumScan.cancelBackgroundSaltScans();
+    useRestoreNoticeStore.getState().dismiss();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('a cancel during scan 1 of 2: scan 2 never starts', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    postQuantumScan.cancelBackgroundSaltScans();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(
+      useRestoreNoticeStore.getState().notice?.scans.map((s) => s.state)
+    ).toEqual(['cancelled']);
+  });
+
+  it('a wipe during scan 1 of 2: scan 2 never starts, during the wipe or after it', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    openWipeWindow();
+    runWipeResets();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    closeWipeWindow();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('after scan 1 times out, scan 2 starts only once its lookups settle: never more than 4 in flight per network', async () => {
+    const inFlight = new Map<string, number>();
+    const peak = new Map<string, number>();
+    const held: (() => void)[] = [];
+    let hold = true;
+    const lookup = async (_address: string, networkId: string) => {
+      const now = (inFlight.get(networkId) ?? 0) + 1;
+      inFlight.set(networkId, now);
+      peak.set(networkId, Math.max(peak.get(networkId) ?? 0, now));
+      if (hold) {
+        await new Promise<void>((resolve) => held.push(resolve));
+      } else {
+        await tick();
+      }
+      inFlight.set(networkId, inFlight.get(networkId)! - 1);
+      return EMPTY_ACCOUNT_STATE;
+    };
+    const runs: Promise<SaltScanResult>[] = [];
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation(async (target) => {
+        const run = runSaltScan({
+          publicKey: target.publicKey,
+          canonicalSalt: target.salt,
+          lookup,
+          // The first scan's time box is ended by hand, with its lookups
+          // still pending.
+          timeoutMs: runs.length === 0 ? TIME_BOX_MS : 60_000,
+        });
+        runs.push(run);
+        return run;
+      });
+    const timeBox = holdTimeBox();
+    await twoAccounts();
+    await until(() => runs.length === 1);
+    await until(() => held.length === 8);
+    timeBox.fire();
+    expect((await runs[0]).status).toBe('incomplete');
+    await flush();
+    // Scan 1's lookups are still in flight: scan 2 waits.
+    expect(runs).toHaveLength(1);
+    expect([...inFlight.values()]).toEqual([4, 4]);
+    hold = false;
+    held.forEach((release) => release());
+    await until(() => runs.length === 2);
+    expect((await runs[1]).status).toBe('complete');
+    expect(peak.size).toBe(2);
+    for (const most of peak.values()) expect(most).toBeLessThanOrEqual(4);
   });
 });

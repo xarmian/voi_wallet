@@ -238,6 +238,13 @@ export type RootStackParamList = {
      * exists, and resets to Home when done. A BOOLEAN, not key material.
      */
     addingAccount?: true;
+    /**
+     * For `source: 'mnemonic'` with the post-quantum preview on: which of
+     * the phrase's accounts to import, as MnemonicImport resolved it (the
+     * facts behind it stay in memory). Absent: the standard account only, as
+     * before. Not key material.
+     */
+    postQuantumPlan?: 'standard' | 'post-quantum' | 'both';
   };
   MnemonicImport: { isOnboarding?: boolean } | undefined;
   AddWatchAccount: { isOnboarding?: boolean };
