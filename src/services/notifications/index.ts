@@ -553,10 +553,13 @@ class NotificationService {
       );
       if (!address) continue;
 
+      // A post-quantum account has no messaging key (none derives from its
+      // Falcon entropy), so it never subscribes to message notifications.
       const canDecryptMessages =
         account.type === AccountType.REKEYED
           ? rekeyedKey.get(account.id) === 'present'
-          : account.type !== AccountType.WATCH;
+          : account.type !== AccountType.WATCH &&
+            account.type !== AccountType.FALCON;
       const existing = pending.get(address);
       if (existing) {
         existing.messages = existing.messages || canDecryptMessages;

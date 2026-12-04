@@ -12,7 +12,9 @@ import {
   RekeyedAccountMetadata,
   LedgerAccountMetadata,
   RemoteSignerAccountMetadata,
+  FalconAccountMetadata,
   CreateAccountRequest,
+  CreateFalconAccountRequest,
   ImportAccountRequest,
   ImportAuthAccountRequest,
   ImportLedgerAccountRequest,
@@ -48,6 +50,12 @@ import type { LedgerAccountDerivation } from '@/services/ledger/algorand';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyBelongsToAddress, seedDerivedAddress } from '@/utils/keyIdentity';
+import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import {
+  POST_QUANTUM_NEEDS_PIN_COPY,
+  POST_QUANTUM_UNAVAILABLE_COPY,
+} from '@/services/secure/falcon/postQuantum';
 
 /**
  * F-22 (TASK-179) — getCurrentWallet() memoization.
@@ -177,6 +185,86 @@ export class MultiAccountWalletService {
     } catch (error) {
       // Preserve ResetRacedError so the UI can show "wallet was reset — creation
       // cancelled" instead of a generic failure.
+      if (error instanceof ResetRacedError) {
+        throw error;
+      }
+      throw new Error(
+        `Failed to create account: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }
+
+  /**
+   * Create a post-quantum (Falcon-1024) account. Its secret slot holds the 32
+   * bytes of entropy its 25-word phrase encodes, taken from a fresh algosdk
+   * account (the 64-byte key is zeroed). The Falcon key is derived twice and
+   * the two derivations must agree on address, salt and public key, or
+   * nothing is stored. It needs a PIN (no key is stored before one) and a
+   * device that passed the Falcon self-test. Storage is the journaled create
+   * shared with standard accounts, so a raced wipe rolls it back.
+   *
+   * Returns the record and its phrase, for the backup step that follows.
+   */
+  static async createFalconAccount(
+    request: CreateFalconAccountRequest
+  ): Promise<{ account: FalconAccountMetadata; mnemonic: string }> {
+    // Captured before the first await (see createStandardAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
+    try {
+      if (!(await AccountSecureStorage.hasPinStrict())) {
+        throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
+      }
+      if (!(await whenFalconReady())) {
+        throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+      }
+
+      let entropy: Uint8Array | undefined;
+      try {
+        const generated = algosdk.generateAccount();
+        try {
+          entropy = generated.sk.slice(0, 32);
+        } finally {
+          generated.sk.fill(0);
+        }
+        const first = deriveFalcon(entropy);
+        const second = deriveFalcon(entropy);
+        if (
+          first.address !== second.address ||
+          first.salt !== second.salt ||
+          first.publicKey.length !== second.publicKey.length ||
+          first.publicKey.some((byte, i) => byte !== second.publicKey[i])
+        ) {
+          throw new Error('The post-quantum key did not derive consistently');
+        }
+        const mnemonic = algosdk.mnemonicFromSeed(entropy);
+        const now = new Date().toISOString();
+        const account: FalconAccountMetadata = {
+          id: this.generateAccountId(),
+          address: first.address,
+          publicKey: Buffer.from(
+            algosdk.decodeAddress(first.address).publicKey
+          ).toString('hex'),
+          type: AccountType.FALCON,
+          scheme: 'f1',
+          salt: first.salt,
+          label:
+            request.label ||
+            `Post-quantum Account ${(await this.getAccountCount()) + 1}`,
+          color: request.color || this.generateAccountColor(),
+          isHidden: false,
+          createdAt: now,
+          lastUsed: now,
+          hasBackup: false,
+          // Only the verification quiz may flip this to true.
+          backupVerified: false,
+        };
+        // Zeroes `entropy` on every path.
+        await this.persistNewKeyedAccount(account, entropy, creationGen);
+        return { account, mnemonic };
+      } finally {
+        entropy?.fill(0);
+      }
+    } catch (error) {
       if (error instanceof ResetRacedError) {
         throw error;
       }
@@ -342,7 +430,7 @@ export class MultiAccountWalletService {
    * leave a keyless record. `secretKey` is zeroed on every path.
    */
   private static async persistNewKeyedAccount(
-    accountMetadata: StandardAccountMetadata,
+    accountMetadata: StandardAccountMetadata | FalconAccountMetadata,
     secretKey: Uint8Array,
     // AccountSecureStorage.getResetGeneration(), captured by the public entry
     // point before its first await (for a found-key restore, before the key
@@ -1156,6 +1244,7 @@ export class MultiAccountWalletService {
     let modified = false;
 
     // TASK-45 / TASK-421 U4a — normalize STANDARD and REKEYED verification.
+    // Post-quantum (FALCON) records carry the field and are normalized too.
     // Preserve literal booleans; missing/invalid values become false, never
     // inferred from hasBackup or an auth account. No other flags are invented.
     // Idempotent and persisted through the existing epoch-guarded read-repair
@@ -1163,7 +1252,8 @@ export class MultiAccountWalletService {
     wallet.accounts = wallet.accounts.map((acc) => {
       if (
         acc.type !== AccountType.STANDARD &&
-        acc.type !== AccountType.REKEYED
+        acc.type !== AccountType.REKEYED &&
+        acc.type !== AccountType.FALCON
       ) {
         return acc;
       }
@@ -1382,9 +1472,19 @@ export class MultiAccountWalletService {
   private static async eligibleBackupVerificationTarget(
     account: AccountMetadata,
     expectedAddress: string
-  ): Promise<StandardAccountMetadata | RekeyedAccountMetadata | null> {
+  ): Promise<
+    | StandardAccountMetadata
+    | RekeyedAccountMetadata
+    | FalconAccountMetadata
+    | null
+  > {
     if (account.address !== expectedAddress) return null;
-    if (account.type === AccountType.STANDARD) return account;
+    // A standard or post-quantum record IS its key, like STANDARD always was.
+    if (
+      account.type === AccountType.STANDARD ||
+      account.type === AccountType.FALCON
+    )
+      return account;
     if (account.type !== AccountType.REKEYED) return null;
     try {
       return (await AccountSecureStorage.probeSecretPresenceStrict(
@@ -1411,7 +1511,9 @@ export class MultiAccountWalletService {
   static async markBackupVerified(
     accountId: string,
     expectedAddress: string
-  ): Promise<StandardAccountMetadata | RekeyedAccountMetadata> {
+  ): Promise<
+    StandardAccountMetadata | RekeyedAccountMetadata | FalconAccountMetadata
+  > {
     // TASK-212: guard the write against a reset racing this read.
     const readEpoch = walletResetEpoch;
     const wallet = await this.getCurrentWallet();
@@ -1454,7 +1556,10 @@ export class MultiAccountWalletService {
     // conversion (TASK-421 U4d review).
     const committed = await this.enqueueWalletWrite(
       async (): Promise<
-        StandardAccountMetadata | RekeyedAccountMetadata | null
+        | StandardAccountMetadata
+        | RekeyedAccountMetadata
+        | FalconAccountMetadata
+        | null
       > => {
         // TASK-212: a wipe/reset raced this read — do not resurrect the wallet.
         if (readEpoch !== walletResetEpoch) return null;

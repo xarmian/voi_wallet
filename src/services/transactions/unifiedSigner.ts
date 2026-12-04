@@ -17,6 +17,7 @@ import { NetworkId, TransactionPendingError } from '@/types/network';
 import type { NetworkService } from '@/services/network';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
+import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
   evaluateBatchEntryEligibility,
@@ -1481,6 +1482,11 @@ export class UnifiedTransactionSigner {
     }
 
     if (error instanceof LedgerAccountError) {
+      return error;
+    }
+
+    // A refusal by account type, not a device problem: keep it as it is.
+    if (error instanceof PostQuantumUnsupportedError) {
       return error;
     }
 

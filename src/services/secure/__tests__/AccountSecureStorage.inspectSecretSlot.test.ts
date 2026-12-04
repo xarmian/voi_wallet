@@ -77,12 +77,9 @@ const LEGACY = (id: string) => `voi_account_${id}`;
 const TOMBSTONE = 'voi_secure_wiped';
 
 type Slot = { state: string; vault: 'locked' | 'unlocked' };
+// Every record here is a standard one: its slot holds an ed25519 key.
 const inspect = (id: string, address: string): Promise<Slot> =>
-  (
-    AccountSecureStorage as unknown as {
-      inspectSecretSlot: (id: string, address: string) => Promise<Slot>;
-    }
-  ).inspectSecretSlot(id, address);
+  AccountSecureStorage.inspectSecretSlot(id, address, 'ed25519');
 
 function makeAccount(id: string) {
   const kp = algosdk.generateAccount();

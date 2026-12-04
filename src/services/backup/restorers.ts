@@ -42,6 +42,7 @@ import {
   RestoreRecordResult,
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
+import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 // Storage keys for various settings
@@ -318,7 +319,8 @@ async function reportOutcomeForDeviceRecord(
     try {
       const slot = await AccountSecureStorage.inspectSlotForRestoreReport(
         entry.id,
-        address
+        address,
+        keyKindOf(entry.type)
       );
       if (!slot.counts) {
         uncounted = true;

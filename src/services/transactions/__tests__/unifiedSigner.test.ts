@@ -554,6 +554,38 @@ describe('signTransaction — rekey routing', () => {
 // Routing: WalletConnect / batch — local (parallel) vs Ledger (sequential)
 // ===========================================================================
 
+describe('signTransaction — a post-quantum account', () => {
+  it('a unified-signer request from a post-quantum account rejects with PostQuantumUnsupportedError', async () => {
+    // Validation admits the account, so every path ends at the key manager,
+    // which refuses a post-quantum signer before any key is read.
+    const { PostQuantumUnsupportedError } = jest.requireActual(
+      '@/services/secure/falcon/postQuantum'
+    ) as typeof import('@/services/secure/falcon/postQuantum');
+    const account = accountOf('batch-pq', AccountType.FALCON);
+    const refusal = new PostQuantumUnsupportedError();
+    mockSignTransaction.mockRejectedValue(refusal);
+
+    const result = await signer.signTransaction({
+      type: 'batch_transaction',
+      account,
+      walletConnectParams: {
+        transactions: [
+          { txn: unsignedB64(paymentTxn(account.address, { amount: 1 })) },
+        ],
+        reviewedSigners: [account.address],
+        sessionBinding: null,
+      },
+    });
+
+    expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(false);
+    expect(result.error).toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(result.error?.message).toBe(
+      "Sending from post-quantum accounts isn't enabled yet"
+    );
+  });
+});
+
 describe('signTransaction — batch routing (local vs ledger)', () => {
   it('signs a standard-account batch in parallel with REAL signatures', async () => {
     const account = accountOf('batch-std', AccountType.STANDARD);

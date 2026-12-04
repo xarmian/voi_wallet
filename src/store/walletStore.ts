@@ -11,9 +11,11 @@ import {
   RekeyedAccountMetadata,
   LedgerAccountMetadata,
   RemoteSignerAccountMetadata,
+  FalconAccountMetadata,
   Wallet,
   WalletSettings,
   CreateAccountRequest,
+  CreateFalconAccountRequest,
   ImportAccountRequest,
   AddWatchAccountRequest,
   DetectRekeyedAccountRequest,
@@ -330,6 +332,13 @@ interface WalletState {
   importAccount: (
     request: ImportAccountRequest
   ) => Promise<StandardAccountMetadata>;
+  /**
+   * Create a post-quantum account. Resolves the record and its recovery
+   * phrase, for the backup step that follows creation.
+   */
+  createFalconAccount: (
+    request: CreateFalconAccountRequest
+  ) => Promise<{ account: FalconAccountMetadata; mnemonic: string }>;
   addWatchAccount: (
     request: AddWatchAccountRequest
   ) => Promise<WatchAccountMetadata>;
@@ -1014,6 +1023,51 @@ export const useWalletStore = create<WalletState>()(
       }
     },
 
+    createFalconAccount: async (request: CreateFalconAccountRequest) => {
+      try {
+        set({ isLoading: true, lastError: null });
+
+        const created =
+          await MultiAccountWalletService.createFalconAccount(request);
+        // Already persisted by the service; re-read the authoritative wallet.
+        const wallet = await MultiAccountWalletService.getCurrentWallet();
+
+        const { accountStates } = get();
+        accountStates[created.account.id] = createInitialAccountState();
+
+        set({
+          wallet,
+          accountStates: { ...accountStates },
+        });
+
+        // No messaging key derives from a post-quantum account, so it is
+        // subscribed without message notifications.
+        if (notificationService.getDeviceId()) {
+          notificationService
+            .subscribeAccount(created.account.address, {
+              ...DEFAULT_NOTIFICATION_PREFERENCES,
+              messages: false,
+            })
+            .catch((err) =>
+              console.warn(
+                'Failed to subscribe new account to notifications:',
+                redactError(err)
+              )
+            );
+          realtimeService.addAddress(created.account.address);
+        }
+
+        return created;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'Failed to create account';
+        set({ lastError: errorMessage });
+        throw error;
+      } finally {
+        set({ isLoading: false });
+      }
+    },
+
     importAccount: async (request: ImportAccountRequest) => {
       try {
         set({ isLoading: true, lastError: null });
@@ -1298,7 +1352,8 @@ export const useWalletStore = create<WalletState>()(
               account.id === persistedAccount.id &&
               account.address === persistedAccount.address &&
               (account.type === AccountType.STANDARD ||
-                account.type === AccountType.REKEYED)
+                account.type === AccountType.REKEYED ||
+                account.type === AccountType.FALCON)
                 ? {
                     ...account,
                     backupVerified: persistedAccount.backupVerified,

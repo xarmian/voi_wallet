@@ -14,6 +14,7 @@ import {
 } from '@/services/secure/freshAuth';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import { keyKindOf } from '@/utils/keyIdentity';
 import {
   AccountType,
   StandardAccountMetadata,
@@ -125,7 +126,7 @@ function mnemonicDerivesTo(mnemonic: string, address: string): boolean {
  * key problem: it stops the whole backup.
  */
 async function collectKeyForRecord(
-  account: { id: string; address: string },
+  account: { id: string; address: string; type: AccountType },
   expectsKey: boolean,
   cap: FreshAuthCapability
 ): Promise<KeyOutcome | { kind: 'none' }> {
@@ -133,7 +134,8 @@ async function collectKeyForRecord(
   try {
     slot = await AccountSecureStorage.inspectSecretSlot(
       account.id,
-      account.address
+      account.address,
+      keyKindOf(account.type)
     );
   } catch {
     // A read that failed is a key the wallet cannot read, not an empty slot.

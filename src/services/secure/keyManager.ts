@@ -13,7 +13,7 @@ import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import type { LedgerDeviceInfo } from '@/services/ledger/transport';
 import algosdk, { Transaction } from 'algosdk';
-import { keyBelongsToAddress } from '@/utils/keyIdentity';
+import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import { NetworkService } from '@/services/network';
 import { findOwnKeySigner } from '@/services/wallet/ownKeyCustody';
 import { redactError } from '@/utils/logRedaction';
@@ -24,6 +24,14 @@ import {
   FreshAuthCapability,
   FreshAuthReason,
 } from './freshAuth';
+import {
+  isPostQuantumRecord,
+  POST_QUANTUM_KEY_EXPORT_COPY,
+  POST_QUANTUM_SEND_COPY,
+  POST_QUANTUM_UNAVAILABLE_COPY,
+  PostQuantumUnsupportedError,
+} from './falcon/postQuantum';
+import { whenFalconReady } from './falcon/falconReady';
 
 /**
  * Secure Key Manager - Simplified version using AccountSecureStorage
@@ -62,6 +70,12 @@ export type SigningRoute =
       kind: 'unavailable';
       /** Message `signTransaction` throws for this address. */
       reason: string;
+      /**
+       * Set when the account, or the account it is rekeyed to, is a
+       * post-quantum record: `signTransaction` throws
+       * PostQuantumUnsupportedError, and no ed25519 code ever gets its key.
+       */
+      postQuantum?: true;
       rekeyedTo?: string;
     };
 
@@ -107,10 +121,18 @@ export class SecureKeyManager {
       if (!account) {
         throw new Error('Account not found');
       }
+      // A post-quantum record's slot holds Falcon entropy, which every caller
+      // of this method would use as an ed25519 key.
+      if (isPostQuantumRecord(account)) {
+        throw new PostQuantumUnsupportedError();
+      }
 
       // Get private key using AccountSecureStorage (handles authentication and caching internally)
       return await AccountSecureStorage.getPrivateKey(account.id, pin);
     } catch (error) {
+      if (error instanceof PostQuantumUnsupportedError) {
+        throw error;
+      }
       // Preserve auth-required failures (PIN required / invalid PIN) as-is so the
       // upstream recovery wrapper and the auth controller can recognize them and
       // route to PIN entry — NOT retry them as a "recoverable Ledger error" and
@@ -148,6 +170,16 @@ export class SecureKeyManager {
       return { kind: 'unavailable', reason: 'Account not found' };
     }
 
+    // Post-quantum signing isn't enabled: refused by type, rekeyed or not,
+    // before any network lookup.
+    if (isPostQuantumRecord(account)) {
+      return {
+        kind: 'unavailable',
+        reason: POST_QUANTUM_SEND_COPY,
+        postQuantum: true,
+      };
+    }
+
     // Determine which address to use for signing
     let signingAddress = address;
 
@@ -160,6 +192,23 @@ export class SecureKeyManager {
     // If account is rekeyed on this network, use the auth address for signing
     if (rekeyInfo.isRekeyed && rekeyInfo.authAddress) {
       signingAddress = rekeyInfo.authAddress;
+
+      // Rekeyed to a post-quantum record: the same refusal, checked before the
+      // Ledger and own-key lookups so its entropy never reaches ed25519 code.
+      if (
+        wallet.accounts.some(
+          (acc) =>
+            acc.address.toUpperCase() === signingAddress.toUpperCase() &&
+            isPostQuantumRecord(acc)
+        )
+      ) {
+        return {
+          kind: 'unavailable',
+          reason: POST_QUANTUM_SEND_COPY,
+          postQuantum: true,
+          rekeyedTo,
+        };
+      }
 
       // Find the signing account in our wallet: a Ledger, or a record whose own
       // key we hold, a retained REKEYED key included (TASK-425 U3).
@@ -262,6 +311,9 @@ export class SecureKeyManager {
       const route = await this.resolveSigningRoute(address, networkId);
 
       if (route.kind === 'unavailable') {
+        if (route.postQuantum) {
+          throw new PostQuantumUnsupportedError(route.reason);
+        }
         throw new Error(route.reason);
       }
 
@@ -385,6 +437,17 @@ export class SecureKeyManager {
           canSign: false,
           signingAddress: address,
           isRekeyed: false,
+        };
+      }
+
+      // Post-quantum signing isn't enabled: never eligible to sign.
+      if (isPostQuantumRecord(account)) {
+        return {
+          canSign: false,
+          signingAddress: rekey.authAddress ?? address,
+          signingAccountId: rekey.isRekeyed ? undefined : account.id,
+          isRekeyed: rekey.isRekeyed,
+          authAddress: rekey.authAddress,
         };
       }
 
@@ -672,19 +735,40 @@ export class SecureKeyManager {
    * that throws.
    */
   static async revealMnemonicForRecord(
-    account: { id: string; address: string },
+    account: { id: string; address: string; type: AccountType },
     cap: FreshAuthCapability,
     reason: FreshAuthReason = 'export_backup'
   ): Promise<string> {
     consumeFreshAuth(cap, reason);
+    return this.phraseFromStoredKey(account);
+  }
+
+  /**
+   * The phrase for the key under `account.id`, read the way the record's TYPE
+   * says it is stored (never decided by the key's length): a 64-byte ed25519
+   * key gives its 25 words, a post-quantum record's 32 bytes of entropy give
+   * theirs. Only a key that derives the record's own address gives a phrase;
+   * a mismatched key would show a plausible but WRONG phrase. The key is
+   * zeroed on every path.
+   */
+  private static async phraseFromStoredKey(account: {
+    id: string;
+    address: string;
+    type: AccountType;
+  }): Promise<string> {
+    const kind = keyKindOf(account.type);
+    if (kind === 'falcon' && !(await whenFalconReady())) {
+      throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+    }
     let privateKey: Uint8Array | null = null;
     try {
       privateKey = await AccountSecureStorage.getPrivateKey(account.id);
-      // Never export a phrase for a key that isn't this record's own.
-      if (!keyBelongsToAddress(privateKey, account.address)) {
+      if (storedKeyVerdict(kind, privateKey, account.address) !== 'match') {
         throw new Error('The stored key does not match this account');
       }
-      return algosdk.secretKeyToMnemonic(privateKey);
+      return kind === 'falcon'
+        ? algosdk.mnemonicFromSeed(privateKey)
+        : algosdk.secretKeyToMnemonic(privateKey);
     } finally {
       if (privateKey) privateKey.fill(0);
     }
@@ -695,6 +779,13 @@ export class SecureKeyManager {
     cap: FreshAuthCapability
   ): Promise<Uint8Array> {
     consumeFreshAuth(cap, 'export_private_key');
+    // A post-quantum key exported as a raw private key would import elsewhere
+    // as a different ed25519 account, so it is never exported this way.
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    const record = wallet?.accounts.find((acc) => acc.id === accountId);
+    if (isPostQuantumRecord(record)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_KEY_EXPORT_COPY);
+    }
     return AccountSecureStorage.getPrivateKey(accountId);
   }
 
@@ -715,9 +806,16 @@ export class SecureKeyManager {
       if (
         account.type !== 'standard' &&
         account.type !== 'watch' &&
-        account.type !== 'rekeyed'
+        account.type !== 'rekeyed' &&
+        account.type !== 'falcon'
       ) {
         throw new Error('This account type does not have a recovery phrase');
+      }
+
+      // A post-quantum record carries no stored phrase: it is always derived
+      // from the 32 bytes in its slot.
+      if (account.type === AccountType.FALCON) {
+        return await this.phraseFromStoredKey(account);
       }
 
       const standardAccount =
@@ -728,23 +826,8 @@ export class SecureKeyManager {
         return storedMnemonic;
       }
 
-      let privateKey: Uint8Array | null = null;
-      try {
-        privateKey = await AccountSecureStorage.getPrivateKey(account.id);
-        // Never show a phrase for a key that isn't this account's own: a
-        // mismatched key would display a plausible but WRONG recovery phrase.
-        if (!keyBelongsToAddress(privateKey, account.address)) {
-          throw new Error('The stored key does not match this account');
-        }
-        const derivedMnemonic = algosdk.secretKeyToMnemonic(privateKey);
-        return derivedMnemonic;
-      } catch (privateKeyError) {
-        throw privateKeyError;
-      } finally {
-        if (privateKey) {
-          privateKey.fill(0);
-        }
-      }
+      // Never show a phrase for a key that isn't this account's own.
+      return await this.phraseFromStoredKey(account);
     } catch (error) {
       throw new Error(
         `Failed to retrieve recovery phrase: ${error instanceof Error ? error.message : 'Unknown error'}`

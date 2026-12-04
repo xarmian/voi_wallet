@@ -176,7 +176,8 @@ export function readRegistry(): string[] {
 }
 
 export async function slotState(id: string, address: string) {
-  return (await AccountSecureStorage.inspectSecretSlot(id, address)).state;
+  return (await AccountSecureStorage.inspectSecretSlot(id, address, 'ed25519'))
+    .state;
 }
 
 export function resetAll() {

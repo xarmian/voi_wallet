@@ -266,7 +266,9 @@ describe("TASK-478 the wallet account's own key: one post-auth verdict", () => {
     const { v2, formatA, account } = await canaryInWallet();
     const inspect = spyInspect();
     await scanAll();
-    expect(inspect.mock.calls).toEqual([[account.id, CANARY_ADDRESS]]);
+    expect(inspect.mock.calls).toEqual([
+      [account.id, CANARY_ADDRESS, 'ed25519'],
+    ]);
     expect(readScanMap()).toEqual({
       [v2.id]: { address: v2.address },
       [formatA.id]: {

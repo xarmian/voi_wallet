@@ -295,7 +295,7 @@ describe('TASK-505 repairMissingKeyForRestore: the repair', () => {
       JSON.parse(mockPlatform.__secure.get(SECRET(a.id))!).authMethod
     ).toBe('pin');
     await expect(
-      AccountSecureStorage.inspectSecretSlot(a.id, a.address)
+      AccountSecureStorage.inspectSecretSlot(a.id, a.address, 'ed25519')
     ).resolves.toMatchObject({ state: 'key-matches' });
   });
 
@@ -661,7 +661,7 @@ describe('TASK-505 repairMissingKeyForRestore: the write and its read-back', () 
     await expect(repair(a)).resolves.toEqual({ kind: 'unconfirmed' });
     expect(mockPlatform.__secure.get(SECRET(a.id))).toBe(othersKey);
     await expect(
-      AccountSecureStorage.inspectSecretSlot(a.id, a.address)
+      AccountSecureStorage.inspectSecretSlot(a.id, a.address, 'ed25519')
     ).resolves.toMatchObject({ state: 'key-other' });
   });
 
