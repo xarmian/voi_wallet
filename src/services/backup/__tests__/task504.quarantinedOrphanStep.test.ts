@@ -119,6 +119,7 @@ async function removedLastAccountDevice() {
     id: 'orphan-1',
     priorListed: false,
     priorMetadata: null,
+    resetGeneration: 0,
   });
   mockPlatform.__kv.clear();
 
@@ -139,6 +140,7 @@ async function dropIndexOfGone() {
     id: 'gone-1',
     priorListed: false,
     priorMetadata: null,
+    resetGeneration: 0,
   });
 }
 

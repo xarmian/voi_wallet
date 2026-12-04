@@ -256,4 +256,30 @@ describe('restore undo keeps an id that was listed before the attempt', () => {
 
     expect(await slotState(v2.id, v2.address)).toBe('key-matches');
   });
+
+  it('(g) a reset runs before the rollback: nothing is written back, so the wipe wins', async () => {
+    const { v2 } = await pinDeviceWithTwoOrphans();
+    expect(listed()).toContain(v2.id);
+    const real =
+      AccountSecureStorage.storeAccountForRestore.bind(AccountSecureStorage);
+    jest
+      .spyOn(AccountSecureStorage, 'storeAccountForRestore')
+      .mockImplementation(async (account, key, gen, ctx) => {
+        if (account.id === 'later') {
+          // A full reset lands between the in-place write and the rollback.
+          await AccountSecureStorage.clearAll();
+          throw new Error('later record failed');
+        }
+        return real(account, key, gen, ctx);
+      });
+    const undo = jest.spyOn(AccountSecureStorage, 'removeAccountMetadataOnly');
+
+    await expect(
+      restoreAccounts([standardRecord(v2), laterRecord()])
+    ).rejects.toBeDefined();
+
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(mockPlatform.__kv.has(META(v2.id))).toBe(false);
+    expect(listed()).not.toContain(v2.id);
+  });
 });

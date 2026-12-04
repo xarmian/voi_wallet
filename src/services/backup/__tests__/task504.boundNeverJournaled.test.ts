@@ -227,6 +227,7 @@ describe.each(ADDS)(
         id: ORPHAN_ID,
         priorListed: false,
         priorMetadata: null,
+        resetGeneration: expect.any(Number),
       });
       expect(await ids()).toEqual([]);
       expect(metadataKeysFor(ORPHAN_ID)).toEqual([]);

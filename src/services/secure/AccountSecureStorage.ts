@@ -152,13 +152,15 @@ export type RepairResult =
 /**
  * What a metadata-only restore write found for its id, read in the same
  * key-mutation task immediately before it wrote: whether the id was in the
- * account list, and the raw stored metadata (null when absent).
- * removeAccountMetadataOnly takes it to put that state back.
+ * account list, the raw stored metadata (null when absent), and the reset
+ * generation at that read. removeAccountMetadataOnly takes it to put that
+ * state back, unless a reset has run since.
  */
 export type MetadataOnlyUndo = {
   id: string;
   priorListed: boolean;
   priorMetadata: string | null;
+  resetGeneration: number;
 };
 
 /**
@@ -2365,7 +2367,12 @@ export class AccountSecureStorage {
       this.KEYCHAIN_READ_TIMEOUT_MS,
       'restore metadata read'
     );
-    return { id, priorListed, priorMetadata };
+    return {
+      id,
+      priorListed,
+      priorMetadata,
+      resetGeneration: this.secureResetGeneration,
+    };
   }
 
   /**
@@ -2380,14 +2387,22 @@ export class AccountSecureStorage {
    *    back byte for byte (the same raw string, or removed when there was
    *    none). If that write fails the list entry still stays; the failure is
    *    logged and thrown to the caller.
+   *  - A reset has run since the snapshot (the generation moved, or a wipe is
+   *    in progress): nothing is written back, so the wipe wins (TASK-220). The
+   *    metadata and list entry are removed, as for an id this attempt added.
    */
   static async removeAccountMetadataOnly(
     undo: MetadataOnlyUndo
   ): Promise<void> {
     await this.runKeyMutationExclusive(async () => {
       const key = this.metadataKey(undo.id);
-      // An id this attempt added had nothing to put back.
-      const prior = undo.priorListed ? undo.priorMetadata : null;
+      const resetSince =
+        isWipeWindowOpen() ||
+        this.secureResetGeneration !== undo.resetGeneration;
+      const keepListed = undo.priorListed && !resetSince;
+      // An id this attempt added, or any id after a reset, has nothing to put
+      // back.
+      const prior = keepListed ? undo.priorMetadata : null;
       try {
         if (prior === null) {
           await this.boundedStorageRemove(key);
@@ -2395,7 +2410,7 @@ export class AccountSecureStorage {
           await this.boundedStorageSet(key, prior);
         }
       } catch (error) {
-        if (undo.priorListed) {
+        if (keepListed) {
           console.warn(
             '[restore] prior account metadata not written back; the account stays listed',
             redactError(error)
@@ -2403,8 +2418,8 @@ export class AccountSecureStorage {
         }
         throw error;
       }
-      // Only an id this attempt added leaves the list.
-      if (!undo.priorListed) {
+      // Only an id this attempt added (or any id after a reset) leaves the list.
+      if (!keepListed) {
         await this.removeFromAccountList(undo.id);
       }
     });
