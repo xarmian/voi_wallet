@@ -1361,11 +1361,63 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     mockRepairCandidate.mockResolvedValue(true);
     const screen = await render(<RekeyAccountScreen />);
     await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+    // With the key back, a check now says no.
+    mockRepairCandidate.mockResolvedValue(false);
 
     await fireEvent.press(screen.getByText(RESTORE));
     await pressAlertButton('Restore');
     await settle();
 
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
+  it('drops an offer a check made while a watch replacement was under way, once it succeeds', async () => {
+    const watchAt = {
+      id: 'w',
+      address: 'MISSING_PQ_ADDR',
+      label: 'Watching',
+      type: AccountType.WATCH,
+    };
+    mockWalletState.wallet = { accounts: [mockSourceAccount, watchAt] };
+    mockRepairCandidate.mockResolvedValue(true);
+    let finish: () => void = () => {};
+    mockRestoreSigner.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({});
+        })
+    );
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    // A store refresh lands between the watch delete and the create: nothing
+    // is at the address, and the check it starts says yes, after the restore
+    // has finished.
+    let answerLate: () => void = () => {};
+    mockRepairCandidate.mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          answerLate = () => resolve(true);
+        })
+    );
+    mockWalletState.wallet = { accounts: [mockSourceAccount] };
+    await screen.rerender(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(2);
+    // The restore then succeeds, and a check now says no.
+    mockRepairCandidate.mockResolvedValue(false);
+    await act(async () => finish());
+    await settle();
+    await act(async () => answerLate());
+    await settle();
+
+    expect(jest.mocked(Alert.alert).mock.calls.at(-1)![0]).toBe(
+      'Post-quantum Key Restored'
+    );
     expect(screen.queryByText(RESTORE)).toBeNull();
   });
 

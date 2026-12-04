@@ -228,8 +228,9 @@ export default function RekeyAccountScreen() {
   // post-quantum record (whose key may be missing) or one watch account
   // holds. One Falcon keygen, run only once the cheaper checks pass. The
   // answer belongs to the address, network and record kind it was checked for,
-  // and to the restore attempt it came before: a failed restore can leave the
-  // wallet changed in ways the kind doesn't show, so it is checked again.
+  // and to the restore attempt it came before: a restore, failed or not, can
+  // leave the wallet changed in ways the kind doesn't show, so it is checked
+  // again.
   const [repairRound, setRepairRound] = useState(0);
   const recordsAtAuth = networkAuthAddress
     ? accounts.filter(
@@ -669,7 +670,6 @@ export default function RekeyAccountScreen() {
     const sourceId = sourceAccount.id;
     const networkId = selectedNetworkId;
     const authAddress = networkAuthAddress;
-    const checkKey = repairCheck;
     const intro = `This account is rekeyed to ${formatAddress(authAddress)}, the post-quantum key made from its own recovery phrase`;
     const message =
       repairKind === 'falcon'
@@ -685,8 +685,10 @@ export default function RekeyAccountScreen() {
           setIsRestoring(true);
           void restorePostQuantumSigner(sourceId, networkId, authAddress)
             .then(() => {
-              // The key is back: this check's offer is spent.
-              setRepairAnswer({ key: checkKey, offer: false });
+              // The key is back: this check's offer is spent, as is any a
+              // refresh during the restore started, so it is checked again.
+              setRepairAnswer(null);
+              setRepairRound((round) => round + 1);
               void useWalletStore
                 .getState()
                 .refresh()
