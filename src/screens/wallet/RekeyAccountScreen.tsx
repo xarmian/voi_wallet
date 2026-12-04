@@ -223,19 +223,33 @@ export default function RekeyAccountScreen() {
     networkRekeyInfo.unavailable !== true &&
     !isSourceRekeyed;
 
-  // Repair: rekeyed here to an address no wallet record holds, which may be
-  // the post-quantum key this account's own phrase derives. One Falcon keygen,
-  // run only once the cheaper checks pass. The answer belongs to the address
-  // and network it was checked for.
+  // Repair: rekeyed here to an address that may be the post-quantum key this
+  // account's own phrase derives, and that no record holds, or that one
+  // post-quantum record (whose key may be missing) or one watch account
+  // holds. One Falcon keygen, run only once the cheaper checks pass. The
+  // answer belongs to the address, network and record kind it was checked for.
+  const recordsAtAuth = networkAuthAddress
+    ? accounts.filter(
+        (acc) => acc.address.toUpperCase() === networkAuthAddress.toUpperCase()
+      )
+    : [];
+  const repairKind: 'missing' | 'falcon' | 'watch' | null =
+    recordsAtAuth.length === 0
+      ? 'missing'
+      : recordsAtAuth.length > 1
+        ? null
+        : recordsAtAuth[0].type === AccountType.FALCON
+          ? 'falcon'
+          : recordsAtAuth[0].type === AccountType.WATCH
+            ? 'watch'
+            : null;
   const repairCheck =
     postQuantumOffered &&
     sourceKeyUsable &&
     isSourceRekeyed &&
     !!networkAuthAddress &&
-    !accounts.some(
-      (acc) => acc.address.toUpperCase() === networkAuthAddress.toUpperCase()
-    )
-      ? `${selectedNetworkId}:${networkAuthAddress}`
+    repairKind !== null
+      ? `${selectedNetworkId}:${networkAuthAddress}:${repairKind}`
       : null;
   const [repairAnswer, setRepairAnswer] = useState<{
     key: string;
@@ -607,7 +621,11 @@ export default function RekeyAccountScreen() {
     if (custodyLoading) return;
 
     if (!authSignerAccount) {
-      errors.push('You do not have signing authority for this rekeyed account');
+      errors.push(
+        repairKind === 'watch'
+          ? "The account that controls this one is in this wallet only as a watch account, so it can't sign."
+          : 'You do not have signing authority for this rekeyed account'
+      );
     } else if (!sourceSignsAfterwards) {
       errors.push(
         "Removing the rekey returns control to this account's own key, which is not in your wallet."
@@ -642,43 +660,51 @@ export default function RekeyAccountScreen() {
   };
 
   const handleRestorePostQuantum = () => {
-    if (!sourceAccount || !showRepair || !networkAuthAddress) return;
+    if (!sourceAccount || !showRepair || !networkAuthAddress || !repairCheck) {
+      return;
+    }
     const sourceId = sourceAccount.id;
     const networkId = selectedNetworkId;
     const authAddress = networkAuthAddress;
-    Alert.alert(
-      'Restore post-quantum key',
-      `This account is rekeyed to ${formatAddress(authAddress)}, the post-quantum key made from its own recovery phrase, but that key isn't in this wallet. Add it back from this account's key?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Restore',
-          onPress: () => {
-            setIsRestoring(true);
-            void restorePostQuantumSigner(sourceId, networkId, authAddress)
-              .then(() => {
-                void useWalletStore
-                  .getState()
-                  .refresh()
-                  .catch(() => {});
-                Alert.alert(
-                  'Post-quantum Key Restored',
-                  'The post-quantum key that signs for this account is back in this wallet.'
-                );
-              })
-              .catch((error: unknown) => {
-                Alert.alert(
-                  'Restore Failed',
-                  error instanceof Error
-                    ? error.message
-                    : "The post-quantum key couldn't be restored."
-                );
-              })
-              .finally(() => setIsRestoring(false));
-          },
+    const checkKey = repairCheck;
+    const intro = `This account is rekeyed to ${formatAddress(authAddress)}, the post-quantum key made from its own recovery phrase`;
+    const message =
+      repairKind === 'falcon'
+        ? `${intro}. That post-quantum account is in this wallet, but its key is missing on this device. Put the key back from this account's key?`
+        : repairKind === 'watch'
+          ? `${intro}, but that address is in this wallet only as a watch account. Replace it with the post-quantum key, made from this account's key?`
+          : `${intro}, but that key isn't in this wallet. Add it back from this account's key?`;
+    Alert.alert('Restore post-quantum key', message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Restore',
+        onPress: () => {
+          setIsRestoring(true);
+          void restorePostQuantumSigner(sourceId, networkId, authAddress)
+            .then(() => {
+              // The key is back: this check's offer is spent.
+              setRepairAnswer({ key: checkKey, offer: false });
+              void useWalletStore
+                .getState()
+                .refresh()
+                .catch(() => {});
+              Alert.alert(
+                'Post-quantum Key Restored',
+                'The post-quantum key that signs for this account is back in this wallet.'
+              );
+            })
+            .catch((error: unknown) => {
+              Alert.alert(
+                'Restore Failed',
+                error instanceof Error
+                  ? error.message
+                  : "The post-quantum key couldn't be restored."
+              );
+            })
+            .finally(() => setIsRestoring(false));
         },
-      ]
-    );
+      },
+    ]);
   };
 
   const handleAirgapRekey = () => {

@@ -1265,6 +1265,109 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     expect(screen.queryByText(RESTORE)).toBeNull();
   });
 
+  it('is checked and offered for a post-quantum record there whose key is missing, saying so', async () => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        {
+          id: 'pq',
+          address: 'MISSING_PQ_ADDR',
+          label: 'Savings key',
+          type: AccountType.FALCON,
+        },
+      ],
+    };
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'src' }),
+      'MISSING_PQ_ADDR'
+    );
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    const confirm = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(confirm[0]).toBe('Restore post-quantum key');
+    expect(confirm[1]).toMatch(
+      /is in this wallet, but its key is missing on this device/
+    );
+    await pressAlertButton('Restore');
+    await settle();
+    expect(mockRestoreSigner).toHaveBeenCalledWith(
+      'src',
+      'voi-mainnet',
+      'MISSING_PQ_ADDR'
+    );
+  });
+
+  it('is checked and offered for a watch account there, saying it will be replaced', async () => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        {
+          id: 'w',
+          address: 'MISSING_PQ_ADDR',
+          label: 'Watching',
+          type: AccountType.WATCH,
+        },
+      ],
+    };
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    const confirm = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(confirm[1]).toMatch(/only as a watch account/);
+    expect(confirm[1]).toMatch(/Replace it/);
+  });
+
+  it('refuses to remove the rekey, saying why, when the controller is here only as a watch account', async () => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        {
+          id: 'w',
+          address: 'MISSING_PQ_ADDR',
+          label: 'Watching',
+          type: AccountType.WATCH,
+        },
+      ],
+    };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText('Remove Rekey (Return to Self)'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Cannot Remove Rekey',
+      "The account that controls this one is in this wallet only as a watch account, so it can't sign."
+    );
+  });
+
+  it('is not offered again once a restore has put the key back', async () => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        {
+          id: 'pq',
+          address: 'MISSING_PQ_ADDR',
+          label: 'Savings key',
+          type: AccountType.FALCON,
+        },
+      ],
+    };
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    await settle();
+
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
   it('a failed restore says so', async () => {
     mockRepairCandidate.mockResolvedValue(true);
     mockRestoreSigner.mockRejectedValue(new Error('Nothing was changed.'));
