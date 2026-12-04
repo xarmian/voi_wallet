@@ -126,6 +126,7 @@ import { BackupService } from '../index';
 import { decryptBackup, encryptBackup } from '../encryption';
 import { BackupError } from '../types';
 import { performFullRestore, planRestore, restoreAccounts } from '../restorers';
+import * as postQuantumScan from '@/services/wallet/postQuantumScan';
 import type {
   BackupAccountData,
   EncryptedBackupFile,
@@ -629,5 +630,65 @@ describe('an account of a type this version does not know', () => {
     expect((error as Error).message).toContain('Mystery');
     expect((error as Error).message).toMatch(/can't back up/);
     expect([...mockFiles.keys()]).toEqual([]);
+  });
+});
+
+describe('the salt scan after a file restore', () => {
+  function stubScan() {
+    return jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockResolvedValue(null);
+  }
+
+  it('starts once for each post-quantum account the restore added, after the restore', async () => {
+    const scan = stubScan();
+    const f = falconRecord('pq');
+    const g = falconRecord('pq2');
+    const result = await performFullRestore(
+      [standardRecord('std'), f.record, g.record],
+      {} as never,
+      [],
+      {} as never
+    );
+    expect(result.postQuantumAccountCount).toBe(2);
+    expect(scan).toHaveBeenCalledTimes(2);
+    for (const x of [f, g]) {
+      const call = scan.mock.calls.find(([t]) => t.address === x.address)!;
+      expect(call[0]).toMatchObject({
+        accountId: x.record.id,
+        address: x.address,
+        salt: x.salt,
+        source: 'file',
+      });
+      expect(
+        Buffer.from(call[0].publicKey).equals(
+          Buffer.from(deriveFalcon(x.entropy).publicKey)
+        )
+      ).toBe(true);
+    }
+  });
+
+  it('starts none for a post-quantum account already on the device', async () => {
+    const f = falconRecord('pq');
+    await restoreAccounts([f.record]);
+    const scan = stubScan();
+    const result = await performFullRestore(
+      [f.record],
+      {} as never,
+      [],
+      {} as never
+    );
+    expect(result.records.map((r) => r.outcome)).toEqual(['already-present']);
+    expect(scan).not.toHaveBeenCalled();
+  });
+
+  it('a scan that fails to start never fails the restore', async () => {
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockRejectedValue(new Error('scan broke'));
+    const f = falconRecord('pq');
+    await expect(
+      performFullRestore([f.record], {} as never, [], {} as never)
+    ).resolves.toMatchObject({ postQuantumAccountCount: 1 });
   });
 });

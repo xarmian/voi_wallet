@@ -52,6 +52,10 @@ import {
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
+  startBackgroundSaltScan,
+  type SaltScanTarget,
+} from '@/services/wallet/postQuantumScan';
+import {
   POST_QUANTUM_RECORD_MISMATCH,
   postQuantumUnavailableMessage,
 } from './postQuantumCopy';
@@ -627,6 +631,8 @@ async function restoreAccountsNow(
   records: RestoreRecordResult[];
   /** The wallet blob re-read inside the commit task already held accounts. */
   deviceHadAccountsAtCommit: boolean;
+  /** Post-quantum accounts this restore added, for the salt scan. */
+  falconLanded: Omit<SaltScanTarget, 'source'>[];
 }> {
   // Defensive: the full-restore entry points validate first, but a direct call
   // must not bypass the duplicate-id and key-identity checks.
@@ -643,6 +649,7 @@ async function restoreAccountsNow(
     postQuantum: 0,
     records: [] as RestoreRecordResult[],
     deviceHadAccountsAtCommit: false,
+    falconLanded: [] as Omit<SaltScanTarget, 'source'>[],
   };
 
   if (accounts.length === 0) {
@@ -686,6 +693,9 @@ async function restoreAccountsNow(
     }
 
     const restoredAccounts: AccountMetadata[] = [];
+    // The Falcon public key of each post-quantum record written, by stored id
+    // (public; the salt scan needs it and it is never stored).
+    const falconKeyByStoredId = new Map<string, Uint8Array>();
     const resultByStoredId = new Map<string, RestoreRecordResult>();
     const tokenByStoredId = new Map<string, string>();
 
@@ -1124,6 +1134,7 @@ async function restoreAccountsNow(
               reassigned: written.kind === 'written' && written.reassigned,
               inPlace: written.kind === 'in-place',
             };
+            falconKeyByStoredId.set(written.id, derived.publicKey);
             if (written.kind === 'written') {
               pendingCreates.push({ id: written.id, token: written.token });
               tokenByStoredId.set(written.id, written.token);
@@ -1273,9 +1284,21 @@ async function restoreAccountsNow(
         case AccountType.REMOTE_SIGNER:
           counts.remoteSigner++;
           break;
-        case AccountType.FALCON:
+        case AccountType.FALCON: {
           counts.postQuantum++;
+          const storedId = record.storedId ?? record.id;
+          const publicKey = falconKeyByStoredId.get(storedId);
+          const landed = restoredAccounts.find((a) => a.id === storedId);
+          if (publicKey && landed?.type === AccountType.FALCON) {
+            counts.falconLanded.push({
+              accountId: storedId,
+              address: landed.address,
+              salt: landed.salt,
+              publicKey,
+            });
+          }
           break;
+        }
       }
     }
     return counts;
@@ -1635,6 +1658,17 @@ export async function performFullRestore(
   }
   // After the last write: a wipe that started during it reports no success.
   stopIfWiped();
+
+  // In the background, never part of the restore's outcome: look for funds
+  // at the other salts of each post-quantum key the restore added (it runs
+  // only with the post-quantum flag on and Falcon ready).
+  for (const landed of accountCounts.falconLanded) {
+    void Promise.resolve()
+      .then(() => startBackgroundSaltScan({ ...landed, source: 'file' }))
+      .catch((error) =>
+        console.warn('Post-quantum salt scan failed:', redactError(error))
+      );
+  }
 
   return {
     records: accountCounts.records,

@@ -39,6 +39,7 @@ export class AuthAccountDiscoveryService {
       ledgerAddresses,
       networks = AVAILABLE_NETWORKS,
       includeExisting = true,
+      strict = false,
     } = request;
 
     if (!ledgerAddresses.length) {
@@ -65,7 +66,8 @@ export class AuthAccountDiscoveryService {
           const networkAccounts = await this.searchNetworkForAuthAccounts(
             networkId,
             ledgerAddresses,
-            includeExisting
+            includeExisting,
+            strict
           );
           return networkAccounts;
         } catch (error) {
@@ -127,12 +129,14 @@ export class AuthAccountDiscoveryService {
 
   /**
    * Search a specific network for accounts where the given Ledger addresses
-   * are used as auth accounts
+   * are used as auth accounts. With `strict`, a failed search throws (the
+   * caller records it in `errors`) instead of reading as no accounts.
    */
   private async searchNetworkForAuthAccounts(
     networkId: NetworkId,
     ledgerAddresses: string[],
-    includeExisting: boolean
+    includeExisting: boolean,
+    strict = false
   ): Promise<NetworkAuthAccount[]> {
     const networkService = NetworkService.getInstance(networkId);
     const indexerClient = networkService.getIndexerClient();
@@ -147,7 +151,8 @@ export class AuthAccountDiscoveryService {
           indexerClient,
           authAddress,
           networkId,
-          networkName
+          networkName,
+          strict
         );
 
         // Filter existing accounts if needed
@@ -183,6 +188,7 @@ export class AuthAccountDiscoveryService {
           `Failed to search for auth accounts with address ${redactAddress(authAddress)} on ${networkName}:`,
           redactError(error)
         );
+        if (strict) throw error;
         return [];
       }
     });
@@ -204,7 +210,8 @@ export class AuthAccountDiscoveryService {
     indexerClient: algosdk.Indexer,
     authAddress: string,
     networkId: NetworkId,
-    networkName: string
+    networkName: string,
+    strict = false
   ): Promise<NetworkAuthAccount[]> {
     const authAccounts: NetworkAuthAccount[] = [];
     let nextToken: string | undefined;
@@ -280,6 +287,8 @@ export class AuthAccountDiscoveryService {
         console.error(
           `Failed to query indexer for auth accounts: ${redactError(error)}`
         );
+        // Strict: a partial result must not read as the whole answer.
+        if (strict) throw error;
         break; // Stop pagination on error
       }
     } while (nextToken);

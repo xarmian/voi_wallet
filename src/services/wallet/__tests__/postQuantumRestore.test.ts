@@ -1,0 +1,375 @@
+/**
+ * Importing what a phrase resolved to: A and/or F in order, the duplicate
+ * rule (refuse only when every planned address is already here), a partial
+ * success when F fails after A, the background scan for F, and the offers
+ * (accounts rekeyed to F through importAuthAccount, after F is imported).
+ */
+const mockCalls: string[] = [];
+const mockImportAuth = jest.fn(
+  async (req: { authAccount: { address: string } }) => {
+    mockCalls.push(`importAuthAccount:${req.authAccount.address}`);
+    return { id: 'auth', address: req.authAccount.address };
+  }
+);
+const mockAddWatch = jest.fn(async (req: { address: string }) => ({
+  id: 'watch',
+  address: req.address,
+}));
+jest.mock('@/services/network', () => ({ NetworkService: {} }));
+jest.mock('@/services/auth-account-discovery', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    importAuthAccount: (req: never) => mockImportAuth(req),
+    addWatchAccount: (req: never) => mockAddWatch(req),
+  },
+}));
+const mockStartScan = jest.fn(async (_t: unknown) => null);
+jest.mock('@/services/wallet/postQuantumScan', () => ({
+  startBackgroundSaltScan: (t: unknown) => mockStartScan(t),
+}));
+
+import { NetworkId } from '@/types/network';
+import { AccountExistsError, type NetworkAuthAccount } from '@/types/wallet';
+import type { NonCanonicalPQAddress } from '@/services/secure/falcon/saltScan';
+import type { PhraseResolution } from '../phraseResolve';
+import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import {
+  addLegacyWatch,
+  addRekeyedOffer,
+  importResolvedPhrase,
+  dropPhraseResolution,
+  parkPhraseResolution,
+  peekPhraseResolution,
+  type PhraseImporters,
+} from '../postQuantumRestore';
+
+const VOI = NetworkId.VOI_MAINNET;
+const ALGO = NetworkId.ALGORAND_MAINNET;
+const PK = new Uint8Array([9, 9, 9]);
+const OFFER: NetworkAuthAccount = {
+  address: 'REKEYED_ADDRESS',
+  authAddress: 'F_ADDRESS',
+  networkId: ALGO,
+  networkName: 'Algorand',
+  existsInWallet: false,
+};
+
+function resolution(extra: Partial<PhraseResolution> = {}): PhraseResolution {
+  const none = { status: 'no-state' as const };
+  return {
+    standard: {
+      address: 'A_ADDRESS',
+      byNetwork: { [VOI]: none, [ALGO]: none },
+    },
+    postQuantum: {
+      address: 'F_ADDRESS',
+      salt: 5,
+      byNetwork: { [VOI]: none, [ALGO]: none },
+    },
+    postQuantumUnavailable: false,
+    discoveryFailed: false,
+    rekeyedOffers: [OFFER],
+    legacy: {
+      address: 'LEGACY_ADDRESS' as NonCanonicalPQAddress,
+      status: 'state',
+      controls: [],
+    },
+    decision: { kind: 'import', plan: 'both', why: 'both-have-state' },
+    ...extra,
+  };
+}
+
+function importers(
+  over: Partial<PhraseImporters> = {}
+): PhraseImporters & { [k: string]: jest.Mock } {
+  return {
+    importStandard: jest.fn(async (req: { label?: string }) => {
+      mockCalls.push(`standard:${req.label ?? ''}`);
+      return { id: 'a-id', address: 'A_ADDRESS' };
+    }),
+    importPostQuantum: jest.fn(async (req: { label?: string }) => {
+      mockCalls.push(`post-quantum:${req.label ?? ''}`);
+      return {
+        account: { id: 'f-id', address: 'F_ADDRESS', salt: 5 } as never,
+        publicKey: PK,
+      };
+    }),
+    ...over,
+  } as never;
+}
+
+const MNEMONIC = 'phrase words';
+
+beforeEach(() => {
+  mockCalls.length = 0;
+  useRestoreNoticeStore.getState().dismiss();
+});
+
+describe('importResolvedPhrase', () => {
+  it('both: A first with the label, then F with its default label; F is scanned', async () => {
+    const imp = importers();
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      label: 'Savings',
+      backupVerified: true,
+      resolution: resolution(),
+      importers: imp,
+    });
+    expect(mockCalls).toEqual(['standard:Savings', 'post-quantum:']);
+    expect(imp.importStandard).toHaveBeenCalledWith(
+      expect.objectContaining({ mnemonic: MNEMONIC, backupVerified: true })
+    );
+    expect(imp.importPostQuantum).toHaveBeenCalledWith(
+      expect.objectContaining({ mnemonic: MNEMONIC, backupVerified: true })
+    );
+    expect(result.added).toEqual([
+      { kind: 'standard', address: 'A_ADDRESS' },
+      { kind: 'post-quantum', address: 'F_ADDRESS' },
+    ]);
+    expect(mockStartScan).toHaveBeenCalledWith({
+      accountId: 'f-id',
+      address: 'F_ADDRESS',
+      salt: 5,
+      publicKey: PK,
+      source: 'phrase',
+    });
+    const notice = useRestoreNoticeStore.getState().notice!;
+    expect(notice.added).toEqual(result.added);
+    expect(notice.rekeyedOffers.map((o) => o.account.address)).toEqual([
+      'REKEYED_ADDRESS',
+    ]);
+    expect(notice.legacy?.address).toBe('LEGACY_ADDRESS');
+  });
+
+  it('standard: only A, no scan', async () => {
+    const imp = importers();
+    await importResolvedPhrase({
+      plan: 'standard',
+      mnemonic: MNEMONIC,
+      label: 'Mine',
+      backupVerified: false,
+      resolution: resolution({ rekeyedOffers: [] }),
+      importers: imp,
+    });
+    expect(mockCalls).toEqual(['standard:Mine']);
+    expect(mockStartScan).not.toHaveBeenCalled();
+  });
+
+  it('post-quantum: only F, which takes the label', async () => {
+    await importResolvedPhrase({
+      plan: 'post-quantum',
+      mnemonic: MNEMONIC,
+      label: 'Quantum',
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    expect(mockCalls).toEqual(['post-quantum:Quantum']);
+  });
+
+  it('both, with F already here: adds A and says F was already there', async () => {
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({
+        importPostQuantum: jest.fn(async () => {
+          throw new AccountExistsError('Account already exists in wallet');
+        }),
+      }),
+    });
+    expect(result.added).toEqual([{ kind: 'standard', address: 'A_ADDRESS' }]);
+    expect(result.alreadyPresent).toEqual([
+      { kind: 'post-quantum', address: 'F_ADDRESS' },
+    ]);
+    expect(mockStartScan).not.toHaveBeenCalled();
+  });
+
+  it('both, with A already here: adds F', async () => {
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({
+        importStandard: jest.fn(async () => {
+          throw new AccountExistsError('Account already exists in wallet');
+        }),
+      }),
+    });
+    expect(result.added).toEqual([
+      { kind: 'post-quantum', address: 'F_ADDRESS' },
+    ]);
+    expect(result.alreadyPresent).toEqual([
+      { kind: 'standard', address: 'A_ADDRESS' },
+    ]);
+  });
+
+  it('every planned account already here: refused with the duplicate copy', async () => {
+    const exists = jest.fn(async () => {
+      throw new AccountExistsError('Account already exists in wallet');
+    });
+    await expect(
+      importResolvedPhrase({
+        plan: 'both',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: importers({
+          importStandard: exists,
+          importPostQuantum: exists,
+        }),
+      })
+    ).rejects.toThrow('Account already exists in wallet');
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('F fails after A was added: a partial success, not an error', async () => {
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({
+        importPostQuantum: jest.fn(async () => {
+          throw new Error("This device can't use post-quantum accounts.");
+        }),
+      }),
+    });
+    expect(result.added).toEqual([{ kind: 'standard', address: 'A_ADDRESS' }]);
+    expect(result.postQuantumFailed).toBe(
+      "This device can't use post-quantum accounts."
+    );
+    expect(useRestoreNoticeStore.getState().notice?.postQuantumFailed).toBe(
+      "This device can't use post-quantum accounts."
+    );
+  });
+
+  it('a failed A import stops before F', async () => {
+    const imp = importers({
+      importStandard: jest.fn(async () => {
+        throw new Error('storage failed');
+      }),
+    });
+    await expect(
+      importResolvedPhrase({
+        plan: 'both',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: imp,
+      })
+    ).rejects.toThrow('storage failed');
+    expect(imp.importPostQuantum).not.toHaveBeenCalled();
+  });
+
+  it('only F planned, and it fails: the error is thrown', async () => {
+    await expect(
+      importResolvedPhrase({
+        plan: 'post-quantum',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: importers({
+          importPostQuantum: jest.fn(async () => {
+            throw new Error('no');
+          }),
+        }),
+      })
+    ).rejects.toThrow('no');
+  });
+
+  it('the Falcon-unavailable notice is published with the standard account', async () => {
+    await importResolvedPhrase({
+      plan: 'standard',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution({
+        postQuantum: null,
+        legacy: null,
+        rekeyedOffers: [],
+        postQuantumUnavailable: true,
+        decision: {
+          kind: 'import',
+          plan: 'standard',
+          why: 'post-quantum-unavailable',
+        },
+      }),
+      importers: importers(),
+    });
+    expect(
+      useRestoreNoticeStore.getState().notice?.postQuantumUnavailable
+    ).toBe(true);
+  });
+});
+
+describe('offers', () => {
+  it('a rekeyed account is imported through importAuthAccount, after F', async () => {
+    await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    await addRekeyedOffer(OFFER);
+    expect(mockCalls).toEqual([
+      'standard:',
+      'post-quantum:',
+      'importAuthAccount:REKEYED_ADDRESS',
+    ]);
+    expect(mockImportAuth).toHaveBeenCalledWith(
+      expect.objectContaining({ authAccount: OFFER })
+    );
+    expect(
+      useRestoreNoticeStore.getState().notice!.rekeyedOffers[0].state
+    ).toBe('added');
+  });
+
+  it('no offers are published when F was not imported', async () => {
+    await importResolvedPhrase({
+      plan: 'standard',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    expect(useRestoreNoticeStore.getState().notice!.rekeyedOffers).toEqual([]);
+  });
+
+  it('the Pera 7.1.0 account is added as a watch account only', async () => {
+    await importResolvedPhrase({
+      plan: 'standard',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    await addLegacyWatch();
+    expect(mockAddWatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'watch',
+        address: 'LEGACY_ADDRESS',
+        label: 'Pera 7.1.0 quantum account',
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice!.legacy?.added).toBe(true);
+  });
+});
+
+describe('parked resolutions', () => {
+  it('are read until dropped', () => {
+    const r = resolution();
+    parkPhraseResolution('token', r);
+    expect(peekPhraseResolution('token')).toBe(r);
+    expect(peekPhraseResolution('token')).toBe(r);
+    dropPhraseResolution('token');
+    expect(peekPhraseResolution('token')).toBeUndefined();
+    expect(peekPhraseResolution(undefined)).toBeUndefined();
+  });
+});

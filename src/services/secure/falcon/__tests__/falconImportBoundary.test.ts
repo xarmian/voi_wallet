@@ -2,6 +2,11 @@
  * Only falconKeys.ts touches the Falcon native module and the algosdk
  * post-quantum key and address primitives. Every other caller goes through
  * its gated API, so the self-test and zeroing cannot be bypassed.
+ *
+ * Only saltScan.ts computes the salted-address hash ("PQA" domain) itself,
+ * and only saltScan.ts and falconKeys.ts mint the watch-only
+ * NonCanonicalPQAddress brand. The only module that turns a branded address
+ * into an account is the watch helper, and it calls addWatchAccount only.
  */
 import fs from 'fs';
 import path from 'path';
@@ -10,6 +15,8 @@ const root = path.resolve(__dirname, '../../../..');
 const FALCON_KEYS = 'services/secure/falcon/falconKeys.ts';
 const SELF_TEST = 'services/secure/falcon/selfTest.ts';
 const CRYPTO_SELF_TEST = 'dev/cryptoSelfTest.ts';
+const SALT_SCAN = 'services/secure/falcon/saltScan.ts';
+const WATCH_HELPER = 'services/wallet/nonCanonicalWatch.ts';
 
 function sources(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -77,5 +84,31 @@ describe('Falcon import boundary', () => {
 
   it('nothing imports falcon-wasm', () => {
     expect(hits(/@algorandfoundation\/falcon-wasm/)).toEqual([]);
+  });
+
+  it('only saltScan.ts computes the salted-address hash', () => {
+    expect(hits(/['"`]PQA['"`]|0x50,\s*0x51,\s*0x41\b/)).toEqual([SALT_SCAN]);
+  });
+
+  it('only saltScan.ts and falconKeys.ts mint the non-canonical brand', () => {
+    expect(hits(/\bas\s+NonCanonicalPQAddress\b/)).toEqual(
+      [FALCON_KEYS, SALT_SCAN].sort()
+    );
+  });
+
+  it('of the modules that handle the brand, only the watch helper adds an account, and only a watch account', () => {
+    const handlesBrand = hits(/\bNonCanonicalPQAddress\b/);
+    expect(handlesBrand).toContain(WATCH_HELPER);
+    const addsAccounts = handlesBrand.filter((file) =>
+      /\b(addWatchAccount|importAuthAccount|createFalconAccount|importFalconAccount\w*|importStandardAccount|persistNewKeyedAccount)\s*\(/.test(
+        fs.readFileSync(path.join(root, file), 'utf8')
+      )
+    );
+    expect(addsAccounts).toEqual([WATCH_HELPER]);
+    const helper = fs.readFileSync(path.join(root, WATCH_HELPER), 'utf8');
+    expect(helper).toMatch(/\baddWatchAccount\s*\(/);
+    expect(helper).not.toMatch(
+      /\b(importAuthAccount|createFalconAccount|importFalconAccount\w*|importStandardAccount|buildRekeyTransaction|assertSignsAfterRekey|resolveSigningRoute|signTransaction)\b/
+    );
   });
 });

@@ -2157,6 +2157,23 @@ export class NetworkService {
   }
 
   /**
+   * The account's balance, holding counts and auth address only
+   * (`exclude=all`), for "does this address have any state" checks. Throws on
+   * any failure; logs nothing, since a restore scan reads many addresses.
+   */
+  async getAccountStateSummary(
+    address: string
+  ): Promise<algosdk.modelsv2.Account> {
+    if (!algosdk.isValidAddress(address)) {
+      throw new Error('Invalid Algorand address');
+    }
+    return this.withTimeout(
+      this.algodClient.accountInformation(address).exclude('all').do(),
+      'account state'
+    );
+  }
+
+  /**
    * Get current transaction parameters
    */
   async getTransactionParams(): Promise<algosdk.SuggestedParams> {

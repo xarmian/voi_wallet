@@ -1,0 +1,76 @@
+/**
+ * The restore-result notice shown on Home after a phrase or file restore that
+ * involved post-quantum accounts: what was added, the accounts offered, and
+ * the background salt scan. In memory only (the scan's summary persists on
+ * the account record); cleared by dismissing it and by Delete Everything.
+ */
+import { create } from 'zustand';
+import { registerWipeReset } from '@/services/wipe/gate';
+import type {
+  NonCanonicalPQAddress,
+  SaltScanHit,
+} from '@/services/secure/falcon/saltScan';
+import type { NetworkAuthAccount } from '@/types/wallet';
+
+export interface RestoreNoticeAccount {
+  kind: 'standard' | 'post-quantum';
+  address: string;
+}
+
+export type OfferState = 'offered' | 'adding' | 'added' | 'failed';
+
+export interface RekeyedOffer {
+  account: NetworkAuthAccount;
+  state: OfferState;
+}
+
+export interface LegacyOffer {
+  address: NonCanonicalPQAddress;
+  /** 'state': offered as a watch account; 'lookup-failed': couldn't check. */
+  status: 'state' | 'lookup-failed';
+  controlsCount: number;
+  added: boolean;
+}
+
+export interface RestoreNoticeScan {
+  accountId: string;
+  address: string;
+  state: 'running' | 'complete' | 'incomplete' | 'cancelled';
+  hits: SaltScanHit[];
+  durationMs?: number;
+  /** Hit addresses the user added as watch accounts. */
+  addedHits: string[];
+}
+
+export interface RestoreNotice {
+  source: 'phrase' | 'file';
+  added: RestoreNoticeAccount[];
+  alreadyPresent: RestoreNoticeAccount[];
+  /** Set when the standard account was added but the post-quantum one not. */
+  postQuantumFailed?: string;
+  /** This device couldn't check the phrase for a post-quantum account. */
+  postQuantumUnavailable: boolean;
+  rekeyedOffers: RekeyedOffer[];
+  legacy: LegacyOffer | null;
+  scans: RestoreNoticeScan[];
+}
+
+interface RestoreNoticeState {
+  notice: RestoreNotice | null;
+  publish: (notice: RestoreNotice) => void;
+  /** Applies `change` to the current notice; no-op when there is none. */
+  update: (change: (notice: RestoreNotice) => RestoreNotice) => void;
+  dismiss: () => void;
+}
+
+export const useRestoreNoticeStore = create<RestoreNoticeState>()((set) => ({
+  notice: null,
+  publish: (notice) => set({ notice }),
+  update: (change) =>
+    set((state) => (state.notice ? { notice: change(state.notice) } : state)),
+  dismiss: () => set({ notice: null }),
+}));
+
+registerWipeReset('restore-notice', () => {
+  useRestoreNoticeStore.getState().dismiss();
+});
