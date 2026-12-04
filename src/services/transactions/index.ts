@@ -4,7 +4,7 @@ import {
   networkService as defaultNetworkService,
   NetworkService,
 } from '@/services/network';
-import { NetworkId } from '@/types/network';
+import { NetworkId, TransactionRejectedError } from '@/types/network';
 import {
   WalletAccount,
   LedgerSigningInfo,
@@ -2162,6 +2162,7 @@ export class TransactionService {
   }
 
   private static isLedgerUserRejected(error: unknown): boolean {
+    if (error instanceof TransactionRejectedError) return false;
     if (!error) return false;
     if (error instanceof LedgerUserRejectedError) {
       return true;
@@ -2169,11 +2170,13 @@ export class TransactionService {
     if (error instanceof Error) {
       const lower = (error.message || '').toLowerCase();
       return (
-        lower.includes('ledger device rejected') ||
-        lower.includes('action rejected') ||
-        lower.includes('transaction cancelled by user') ||
-        lower.includes('user rejected') ||
-        lower.includes('user denied')
+        /\bledger device rejected\b/.test(lower) ||
+        /\btransaction rejected on ledger device\b/.test(lower) ||
+        /\btransaction rejected by user\b/.test(lower) ||
+        /\baction rejected\b/.test(lower) ||
+        /\btransaction cancelled by user\b/.test(lower) ||
+        /\buser rejected\b/.test(lower) ||
+        /\buser denied\b/.test(lower)
       );
     }
     return false;

@@ -45,7 +45,7 @@ import {
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { verifyRemoteSignerResponse } from '@/utils/signatureVerification';
-import { NetworkId } from '@/types/network';
+import { NetworkId, TransactionRejectedError } from '@/types/network';
 import { NetworkService } from '@/services/network';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import { getRekeyStateStrict } from '@/store/walletStore';
@@ -2810,6 +2810,7 @@ export class TransactionAuthController {
    * Sanitize Ledger connection errors to prevent BLE crashes
    */
   private sanitizeLedgerError(error: unknown): string {
+    if (error instanceof TransactionRejectedError) return error.message;
     if (!error) {
       return 'Unknown connection error occurred';
     }
@@ -2823,10 +2824,11 @@ export class TransactionAuthController {
       const lower = message.toLowerCase();
 
       if (
-        lower.includes('transaction rejected') ||
-        lower.includes('action rejected') ||
-        lower.includes('user rejected') ||
-        lower.includes('user denied')
+        /\btransaction rejected on ledger device\b/.test(lower) ||
+        /\btransaction rejected by user\b/.test(lower) ||
+        /\baction rejected\b/.test(lower) ||
+        /\buser rejected\b/.test(lower) ||
+        /\buser denied\b/.test(lower)
       ) {
         return 'Transaction cancelled by user';
       }

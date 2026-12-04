@@ -94,7 +94,7 @@ import {
 } from '@/services/ledger/algorand';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
-import { NetworkId } from '@/types/network';
+import { NetworkId, TransactionRejectedError } from '@/types/network';
 import {
   TransactionAuthController,
   TransactionAuthState_Interface,
@@ -209,7 +209,8 @@ async function runFlow(
  */
 function signerReportsError(
   controller: TransactionAuthController,
-  error: Error
+  error: Error,
+  submitted = false
 ): () => TransactionAuthState_Interface | null {
   let afterOnError: TransactionAuthState_Interface | null = null;
   signer.mockImplementationOnce(
@@ -217,6 +218,7 @@ function signerReportsError(
       _request: UnifiedTransactionRequest,
       callbacks: UnifiedSigningCallbacks
     ) => {
+      if (submitted) callbacks.onNetworkSubmit?.();
       callbacks.onError?.(error);
       afterOnError = { ...controller.getState() };
       callbacks.onComplete?.({ success: false, error });
@@ -416,4 +418,57 @@ describe('a real user rejection still stops the flow', () => {
     expect(controller.getState().state).toBe('authenticating');
     expect(controller.getState().error).toBeNull();
   });
+});
+
+describe.each([AccountType.STANDARD, AccountType.LEDGER])(
+  '%s network rejection',
+  (accountType) => {
+    describe.each(['onError', 'thrown'] as const)('%s', (delivery) => {
+      it.each([
+        ['network error', new TransactionRejectedError('TXID', 'overspend')],
+        [
+          'network message without its type',
+          new Error(new TransactionRejectedError('TXID', 'overspend').message),
+        ],
+        [
+          'network reason containing rejection words',
+          new TransactionRejectedError('TXID', 'user rejected: overspend'),
+        ],
+      ])(
+        '%s ends as an error, not a user rejection',
+        async (_label, failure) => {
+          const { controller, errorMessages } = newController();
+          if (delivery === 'onError') {
+            signerReportsError(controller, failure, true);
+          } else {
+            signerThrows(failure);
+          }
+
+          await runFlow(accountType, controller);
+
+          expect(controller.getState().state).toBe('error');
+          expect(controller.getState().error?.message).toBe(failure.message);
+          expect(errorMessages).not.toContain(CANCELLED_BY_USER);
+          expect(controller.wasUserCancelled).toBe(false);
+          expect(controller['isUserRejectedOutcome'](failure)).toBe(false);
+        }
+      );
+    });
+  }
+);
+
+it.each([
+  'action rejected',
+  'user rejected',
+  'user denied',
+  'Transaction rejected on Ledger device',
+  'Transaction rejected by user',
+])('Ledger rejection text still cancels: %s', async (message) => {
+  const { controller } = newController();
+  signerReportsError(controller, new Error(message));
+
+  await runFlow(AccountType.LEDGER, controller);
+
+  expect(controller.getState().state).toBe('error');
+  expect(controller.getState().error?.message).toBe(CANCELLED_BY_USER);
 });
