@@ -30,6 +30,7 @@ import {
   POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
+  controllerCantSignCopy,
 } from '@/services/secure/falcon/postQuantum';
 import {
   FalconEntropyLengthError,
@@ -1768,8 +1769,15 @@ export class TransactionService {
           ));
 
         if (!authSigner) {
+          // A record at that address that can't sign is named for what it is.
+          const held = wallet.accounts.find(
+            (acc: { address: string; type: AccountType }) =>
+              acc.address === authAddress
+          ) as { type: AccountType } | undefined;
           errors.push(
-            `Account is rekeyed to ${authAddress.slice(0, 8)}... You need this controlling account in your wallet to perform any rekey operations.`
+            held
+              ? controllerCantSignCopy(authAddress, held.type)
+              : `Account is rekeyed to ${authAddress.slice(0, 8)}... You need this controlling account in your wallet to perform any rekey operations.`
           );
         } else if (
           authSigner.type === AccountType.LEDGER ||
