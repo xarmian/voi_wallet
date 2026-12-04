@@ -84,7 +84,7 @@ export const controllerCantSignCopy = (
 ): string => {
   const short = `${authAddress.slice(0, 8)}...`;
   if (type === AccountType.FALCON) {
-    return `Account is rekeyed to ${short}, a post-quantum key in this wallet, but its key is missing on this device or doesn't match, so it can't sign.`;
+    return `Account is rekeyed to ${short}, a post-quantum key in this wallet, but it can't sign on this device right now. Its key may be missing or not match, or post-quantum keys may not be available on this device.`;
   }
   if (type === AccountType.WATCH) {
     return `Account is rekeyed to ${short}, which is in this wallet only as a watch account, so it can't sign.`;

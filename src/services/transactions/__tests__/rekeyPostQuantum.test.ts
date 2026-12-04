@@ -397,7 +397,7 @@ describe('removing a rekey to a post-quantum key', () => {
       NetworkId.VOI_MAINNET
     );
     expect(errors).toContain(
-      `Account is rekeyed to ${F.slice(0, 8)}..., a post-quantum key in this wallet, but its key is missing on this device or doesn't match, so it can't sign.`
+      `Account is rekeyed to ${F.slice(0, 8)}..., a post-quantum key in this wallet, but it can't sign on this device right now. Its key may be missing or not match, or post-quantum keys may not be available on this device.`
     );
     expect(errors.join('\n')).not.toMatch(
       /You need this controlling account in your wallet/
