@@ -8,8 +8,6 @@
 import { NetworkId } from '@/types/network';
 import type { MimirAccountInfoResponse } from '@/services/mimir';
 
-export const POST_QUANTUM_KEY_TYPE_LABEL = 'Key type: post-quantum (Falcon)';
-
 export function accountKeyTypeLabel(
   data: MimirAccountInfoResponse | null | undefined,
   networkId: NetworkId
@@ -18,5 +16,7 @@ export function accountKeyTypeLabel(
   if (!data || typeof data !== 'object') return null;
   const account = data.account;
   if (!account || typeof account !== 'object') return null;
-  return account.key_type === 'pqsig' ? POST_QUANTUM_KEY_TYPE_LABEL : null;
+  return account.key_type === 'pqsig'
+    ? 'Key type: post-quantum (Falcon)'
+    : null;
 }

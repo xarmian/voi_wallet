@@ -3,7 +3,7 @@
  * network regardless of the active one. Used by the phrase restore (which
  * account a phrase controls) and the post-quantum salt scan.
  */
-import { NetworkService } from '@/services/network';
+import type { NetworkService } from '@/services/network';
 import { NetworkId } from '@/types/network';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 
@@ -68,10 +68,11 @@ export async function readAccountState(
 ): Promise<AccountStateFacts> {
   let info: Awaited<ReturnType<NetworkService['getAccountStateSummary']>>;
   try {
-    info =
-      await NetworkService.getInstance(networkId).getAccountStateSummary(
-        address
-      );
+    // Loaded on the first read: the network module builds its default
+    // instance at import, which the backup restore path (it starts the salt
+    // scan) must not do just by importing this.
+    const { NetworkService: Network } = await import('@/services/network');
+    info = await Network.getInstance(networkId).getAccountStateSummary(address);
   } catch (error) {
     if (isAccountNotFoundError(error)) return EMPTY_ACCOUNT_STATE;
     throw error;
