@@ -357,7 +357,7 @@ it('pins the target for the screen lifetime', async () => {
 });
 
 const postQuantumNote =
-  "This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account. This app can't restore a post-quantum account from its phrase yet. Keep a file backup too (Settings > Backup Wallet).";
+  'This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account.';
 
 it('Settings offers the recovery phrase of a post-quantum account without a key probe', async () => {
   mockActive = account({ type: AccountType.FALCON, authAddress: undefined });

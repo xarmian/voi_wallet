@@ -18,16 +18,44 @@ export const POST_QUANTUM_REKEY_COPY =
 export const POST_QUANTUM_UNAVAILABLE_COPY =
   "This device can't use post-quantum accounts.";
 export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
-/** This build can't restore a post-quantum account from its phrase. */
-export const POST_QUANTUM_PHRASE_RESTORE_COPY =
-  "This app can't restore a post-quantum account from its phrase yet. Keep a file backup too (Settings > Backup Wallet).";
 /**
- * The delete warning for a post-quantum account. Its phrase can't restore it
- * here yet, so the warning asks about a file backup, not the phrase.
+ * What a post-quantum account's phrase restores: this app restores the
+ * post-quantum account from it; other wallets restore the ed25519 account of
+ * the same phrase, which is a different, empty account.
  */
-export const POST_QUANTUM_DELETE_TITLE = 'Back up this account to a file first';
-export const postQuantumDeleteBody = (accountName: string): string =>
-  `Deleting ${accountName} removes its post-quantum key from this device. For now this app can restore a post-quantum account only from a file backup (Settings > Backup Wallet); its recovery phrase alone isn't enough yet.`;
+export const POST_QUANTUM_PHRASE_RESTORE_COPY =
+  'This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account.';
+/** Added to the standard phrase delete warning for a post-quantum account. */
+export const POST_QUANTUM_DELETE_NOTE =
+  'Other wallets that restore this phrase will show a different, empty account.';
+
+/** Phrase restore: the resolve step and its choice. */
+export const PHRASE_RESOLVING_COPY =
+  'Checking which accounts this phrase controls\u2026';
+export const PHRASE_ASK_COULD_NOT_CHECK_COPY =
+  "We couldn't check the network, so we can't tell which account this phrase was used for. Choose which to add.";
+export const PHRASE_ASK_NO_ACTIVITY_COPY =
+  "Neither account this phrase controls has any activity yet, so we can't tell which one you use. Choose which to add.";
+export const PHRASE_POST_QUANTUM_UNAVAILABLE_COPY = `${POST_QUANTUM_UNAVAILABLE_COPY} It couldn't check whether this phrase also controls a post-quantum account, so only the standard account was added.`;
+export const phrasePartialImportCopy = (why: string): string =>
+  `Your standard account was added, but the post-quantum account was not: ${why}`;
+
+/** The Pera Wallet 7.1.0 address of a phrase (watch-only). */
+export const PERA_LEGACY_FOUND_COPY =
+  "This phrase also controls a quantum account created by Pera Wallet 7.1.0. Voi Wallet can watch it but can't sign for it. Pera still signs for it: use Pera to move its funds to a new account.";
+export const PERA_LEGACY_COULD_NOT_CHECK_COPY =
+  "Couldn't check whether this phrase also controls a quantum account created by Pera Wallet 7.1.0.";
+export const PERA_LEGACY_WATCH_LABEL = 'Pera 7.1.0 quantum account';
+export const PERA_LEGACY_WATCH_NOTES =
+  "Created by Pera Wallet 7.1.0. Pera still signs for it; Voi Wallet can watch it but can't sign for it.";
+
+/** Funds found at a non-canonical salt of a restored post-quantum key. */
+export const saltScanWatchLabel = (salt: number): string =>
+  `Post-quantum watch (salt ${salt})`;
+export const SALT_SCAN_WATCH_NOTES =
+  "Found by the restore scan at another salt of a post-quantum key. Voi Wallet can watch it but can't sign for it.";
+export const SALT_SCAN_RUNNING_COPY =
+  'Checking other post-quantum addresses\u2026';
 
 /** Receive is blocked with this copy for each failed record check. */
 export const FALCON_RECORD_CHECK_COPY = {
