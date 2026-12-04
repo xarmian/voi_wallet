@@ -399,6 +399,40 @@ describe('F is already in the wallet, but not as a post-quantum account', () => 
         .notice!.rekeyedOffers.map((o) => o.account.address)
     ).toEqual(['REKEYED_ADDRESS']);
   });
+
+  const READ_FAILED_COPY =
+    "Couldn't read this wallet to check the post-quantum address. Try importing the phrase again.";
+
+  it('a failed wallet read: A is added; F fails saying the check could not finish, and nothing is offered', async () => {
+    mockReadWallet.mockRejectedValueOnce(new Error('storage unavailable'));
+    const result = await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({ importPostQuantum: exists() }),
+    });
+    expect(result.added).toEqual([{ kind: 'standard', address: 'A_ADDRESS' }]);
+    expect(result.alreadyPresent).toEqual([]);
+    expect(result.postQuantumFailed).toBe(READ_FAILED_COPY);
+    const notice = useRestoreNoticeStore.getState().notice!;
+    expect(notice.postQuantumFailed).toBe(READ_FAILED_COPY);
+    expect(notice.alreadyPresent).toEqual([]);
+    expect(notice.rekeyedOffers).toEqual([]);
+  });
+
+  it('a failed wallet read with nothing added: that copy is the error, not the duplicate copy', async () => {
+    mockReadWallet.mockRejectedValueOnce(new Error('storage unavailable'));
+    await expect(
+      importResolvedPhrase({
+        plan: 'post-quantum',
+        mnemonic: MNEMONIC,
+        backupVerified: false,
+        resolution: resolution(),
+        importers: importers({ importPostQuantum: exists() }),
+      })
+    ).rejects.toThrow(READ_FAILED_COPY);
+  });
 });
 
 describe('the notice it publishes', () => {

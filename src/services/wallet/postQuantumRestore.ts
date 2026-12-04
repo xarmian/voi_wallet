@@ -5,7 +5,10 @@
  * account, and carries out the notice's offers when the user taps them.
  */
 import { MultiAccountWalletService } from '@/services/wallet';
-import { postQuantumAddressTakenCopy } from '@/services/secure/falcon/postQuantum';
+import {
+  POST_QUANTUM_WALLET_READ_FAILED_COPY,
+  postQuantumAddressTakenCopy,
+} from '@/services/secure/falcon/postQuantum';
 import type { SaltScanHit } from '@/services/secure/falcon/saltScan';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
@@ -101,8 +104,9 @@ const reason = (error: unknown) =>
 /**
  * Why the post-quantum import found F's address taken: null when the record
  * there is a post-quantum account (it is already present), else an error
- * that names the account that holds the address. A failed read, or no F
- * address to check, keeps the duplicate error.
+ * that names the account that holds the address. A failed read is an error
+ * that says the check couldn't finish; no F address to check keeps the
+ * duplicate error. Either way it fails closed: nothing is offered.
  */
 async function postQuantumTakenError(
   address: string | undefined,
@@ -114,7 +118,7 @@ async function postQuantumTakenError(
     const wallet = await MultiAccountWalletService.readWalletStrict();
     type = wallet?.accounts.find((a) => a.address === address)?.type;
   } catch {
-    return duplicate;
+    return new Error(POST_QUANTUM_WALLET_READ_FAILED_COPY);
   }
   if (type === AccountType.FALCON) return null;
   return type ? new Error(postQuantumAddressTakenCopy(type)) : duplicate;

@@ -58,6 +58,10 @@ const ACCOUNT_TYPE_NAME: Record<AccountType, string> = {
 export const postQuantumAddressTakenCopy = (type: AccountType): string =>
   `This post-quantum address is already in the wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}. Remove that account, then import the phrase again.`;
 
+/** The wallet couldn't be read to tell which account holds that address. */
+export const POST_QUANTUM_WALLET_READ_FAILED_COPY =
+  "Couldn't read this wallet to check the post-quantum address. Try importing the phrase again.";
+
 /** The Pera Wallet 7.1.0 address of a phrase (watch-only). */
 export const PERA_LEGACY_FOUND_COPY =
   "This phrase also controls a quantum account created by Pera Wallet 7.1.0. Voi Wallet can watch it but can't sign for it. Pera still signs for it: use Pera to move its funds to a new account.";
