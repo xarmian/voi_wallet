@@ -294,7 +294,8 @@ async function clearMarker(
 /**
  * Whether `account` can get back the post-quantum key for `authAddress`. At
  * most one record may hold that address: none; a FALCON record at exactly that
- * address, naming this account or no source, whose slot is empty; or a WATCH
+ * address, naming this account or no source, whose slot holds nothing (read
+ * from the stored items' presence alone, nothing decrypted); or a WATCH
  * record. Any other record, or more than one, is not a candidate. Then the
  * account's own key must read and be its own, and the key derived from it must
  * be exactly `authAddress`. Runs one Falcon keygen, only after the cheaper

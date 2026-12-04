@@ -2477,6 +2477,39 @@ export class AccountSecureStorage {
   }
 
   /**
+   * READ-ONLY: whether neither a primary secret nor a legacy blob is stored
+   * under this id, which is the "empty" of inspectSecretSlot's no-primary branch
+   * (a legacy blob counts as occupied whether or not a wipe tombstone is set).
+   * It reads the two items' presence only: it decrypts nothing, derives
+   * nothing, caches nothing, writes nothing and takes no lock. An answer for a
+   * UI offer only; a write must decide on inspectSecretSlot. Any read failure
+   * or timeout THROWS.
+   */
+  static async secretSlotItemsAbsent(
+    accountId: string,
+    timeoutMs: number = 1500
+  ): Promise<boolean> {
+    // Only presence is kept: the fetched (encrypted) payloads are not held past
+    // these expressions, logged, or returned.
+    const primaryPresent = Boolean(
+      await this.withTimeout(
+        secureStorage.getItem(this.secretKey(accountId)),
+        timeoutMs,
+        'secret slot primary presence read'
+      )
+    );
+    if (primaryPresent) return false;
+    const legacyPresent = Boolean(
+      await this.withTimeout(
+        secureStorage.getItem(`${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`),
+        timeoutMs,
+        'secret slot legacy presence read'
+      )
+    );
+    return !legacyPresent;
+  }
+
+  /**
    * TASK-504: READ-ONLY check of what an account id's secret slot holds, for a
    * restore deciding per record whether to write a key, add the record only, or
    * skip. It writes nothing, migrates nothing and takes no lock.

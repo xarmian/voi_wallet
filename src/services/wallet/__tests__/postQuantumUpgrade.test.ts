@@ -86,11 +86,13 @@ jest.mock('@/services/network', () => ({
 }));
 
 const mockInspect = jest.fn();
+const mockSlotAbsent = jest.fn(async (_id: string) => false);
 const mockProbe = jest.fn(async (_id: string) => false);
 const mockGetPrivateKey = jest.fn();
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
     inspectSecretSlot: (...args: unknown[]) => mockInspect(...args),
+    secretSlotItemsAbsent: (id: string) => mockSlotAbsent(id),
     probeSecretPresenceStrict: (id: string) => mockProbe(id),
     getPrivateKey: (...args: unknown[]) => mockGetPrivateKey(...args),
   },
@@ -193,6 +195,8 @@ beforeEach(() => {
   mockRound.mockResolvedValue(1000n);
   mockInspect.mockReset();
   mockInspect.mockResolvedValue({ state: 'key-matches', vault: 'unlocked' });
+  mockSlotAbsent.mockReset();
+  mockSlotAbsent.mockResolvedValue(false);
   mockProbe.mockReset();
   mockProbe.mockResolvedValue(false);
   mockGetPrivateKey.mockReset();
@@ -599,32 +603,33 @@ describe('repair', () => {
         label: 'Watching',
       }) as AccountMetadata;
 
-    it('is offered for a post-quantum record whose key slot is empty', async () => {
+    it('is offered for a post-quantum record whose key slot is empty, read without opening it', async () => {
       mockWallet.accounts.push(falconRecord());
-      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      mockSlotAbsent.mockResolvedValue(true);
       await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
-      expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+      expect(mockSlotAbsent).toHaveBeenCalledWith('pq');
+      expect(mockInspect).not.toHaveBeenCalled();
     });
 
     it('is offered for one with no recorded source', async () => {
       const { derivedFrom: _drop, ...noSource } = falconRecord();
       mockWallet.accounts.push(noSource as AccountMetadata);
-      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      mockSlotAbsent.mockResolvedValue(true);
       await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
     });
 
-    it('is not offered when its slot holds a usable key, another key, or one that does not open', async () => {
+    it('is not offered when its slot holds anything, or its read fails, and opens nothing to check', async () => {
       mockWallet.accounts.push(falconRecord());
-      for (const state of ['key-matches', 'key-other', 'occupied-unreadable']) {
-        mockInspect.mockResolvedValue({ state, vault: 'unlocked' });
-        await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
-          false
-        );
-      }
-      mockInspect.mockRejectedValue(new Error('read failed'));
+      mockSlotAbsent.mockResolvedValue(false);
       await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
         false
       );
+      mockSlotAbsent.mockRejectedValue(new Error('read failed'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      expect(mockInspect).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
     });
 
     it('is not offered for a record made for another account', async () => {
@@ -632,7 +637,7 @@ describe('repair', () => {
         ...falconRecord(),
         derivedFrom: { accountId: 'other', address: 'OTHER' },
       } as FalconAccountMetadata);
-      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      mockSlotAbsent.mockResolvedValue(true);
       await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
         false
       );
@@ -658,7 +663,7 @@ describe('repair', () => {
         );
       }
       mockWallet = { accounts: [source(), watchRecord(), falconRecord()] };
-      mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+      mockSlotAbsent.mockResolvedValue(true);
       await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
         false
       );

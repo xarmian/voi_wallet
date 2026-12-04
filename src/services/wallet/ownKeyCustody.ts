@@ -126,10 +126,12 @@ export async function holdsUsableFalconKey(
 }
 
 /**
- * Whether a post-quantum record's slot is empty, read now (uncached, with no
- * side effects): the only state its key can be put back into. Any failure, a
- * device that can't use post-quantum keys, or a record of another type reads
- * as false.
+ * Whether a post-quantum record's slot holds nothing, read now (uncached, with
+ * no side effects) from the presence of its stored items alone: nothing is
+ * decrypted and no key is derived. Empty is the only state its key can be put
+ * back into; the repair itself checks the slot fully before writing. Any
+ * failure, a device that can't use post-quantum keys, or a record of another
+ * type reads as false.
  */
 export async function falconSlotIsEmpty(
   account: AccountMetadata
@@ -137,12 +139,7 @@ export async function falconSlotIsEmpty(
   if (account.type !== AccountType.FALCON) return false;
   try {
     if (!(await whenFalconReady())) return false;
-    const slot = await AccountSecureStorage.inspectSecretSlot(
-      account.id,
-      account.address,
-      'falcon'
-    );
-    return slot.state === 'empty';
+    return await AccountSecureStorage.secretSlotItemsAbsent(account.id);
   } catch {
     return false;
   }
