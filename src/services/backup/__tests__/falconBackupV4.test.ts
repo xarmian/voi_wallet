@@ -158,6 +158,10 @@ const now = () => new Date().toISOString();
 const hexOfAddress = (address: string) =>
   Buffer.from(algosdk.decodeAddress(address).publicKey).toString('hex');
 
+/** The hex of the Falcon public key `entropy` derives. */
+const falconKeyHex = (entropy: Uint8Array) =>
+  Buffer.from(deriveFalcon(entropy).publicKey).toString('hex');
+
 function standardRecord(id: string): BackupAccountData {
   const kp = algosdk.generateAccount();
   const address = kp.addr.toString();
@@ -361,6 +365,12 @@ describe('round trip', () => {
     const f = falconRecord('pq', 'Quantum');
     const s = standardRecord('std');
     await restoreAccounts([s, f.record]);
+    // The device record keeps the derived Falcon public key; the file never
+    // carries it.
+    const device = await MultiAccountWalletService.getCurrentWallet();
+    expect(device!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+      falconPublicKey: falconKeyHex(f.entropy),
+    });
     const made = await BackupService.createBackup(PASSWORD, CAP);
     const inner = await innerOf(made.fileContent);
     const out = inner.accounts.find((a) => a.id === 'pq')!;
@@ -372,6 +382,9 @@ describe('round trip', () => {
       mnemonic: algosdk.mnemonicFromSeed(f.entropy),
     });
     expect(out).not.toHaveProperty('backupVerified');
+    expect(out).not.toHaveProperty('falconPublicKey');
+    expect(made.fileContent).not.toContain(falconKeyHex(f.entropy));
+    expect(JSON.stringify(inner)).not.toContain(falconKeyHex(f.entropy));
 
     freshDevice();
     const result = await BackupService.restoreBackup(made.fileUri, PASSWORD);
@@ -389,10 +402,45 @@ describe('round trip', () => {
       label: 'Quantum',
       publicKey: hexOfAddress(f.address),
       backupVerified: false,
+      falconPublicKey: falconKeyHex(f.entropy),
     });
     const key = await AccountSecureStorage.getPrivateKey('pq');
     expect(key).toHaveLength(32);
     expect(Buffer.from(key).equals(Buffer.from(f.entropy))).toBe(true);
+  });
+
+  it.each([
+    ['another account', () => falconKeyHex(falconRecord('other').entropy)],
+    ['garbage', () => 'deadbeef'],
+    ['not a string', () => 42],
+  ])(
+    "a file record carrying a Falcon public key (%s) never puts it on the device: the restore stores the key it derives",
+    async (_label, value) => {
+      const f = falconRecord('pq');
+      await restoreAccounts([
+        { ...f.record, falconPublicKey: value() } as BackupAccountData,
+      ]);
+      const wallet = await MultiAccountWalletService.getCurrentWallet();
+      expect(wallet!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+        address: f.address,
+        falconPublicKey: falconKeyHex(f.entropy),
+      });
+    }
+  );
+
+  it('a record added in place over a slot that holds its key stores the key it derives, not the file one', async () => {
+    const f = falconRecord('pq');
+    await restoreAccounts([f.record]);
+    // The wallet blob and metadata go; the slot keeps the key.
+    mockPlatform.__kv.clear();
+    const result = await restoreAccounts([
+      { ...f.record, falconPublicKey: 'ab' } as BackupAccountData,
+    ]);
+    expect(result.records.map((r) => r.outcome)).toEqual(['added-in-place']);
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    expect(wallet!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+      falconPublicKey: falconKeyHex(f.entropy),
+    });
   });
 
   it('an upgrade marker stays on the device: it is never written to the file, and a restore brings none', async () => {

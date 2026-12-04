@@ -349,3 +349,287 @@ describe('startBackgroundSaltScan', () => {
     expect(saltScanGeneration()).not.toBe(afterCancel);
   });
 });
+
+describe('the scan restore-time runs leave unchanged', () => {
+  it.each(['phrase', 'file'] as const)(
+    'a %s scan persists no re-run count and shows its row while it runs',
+    async (source) => {
+      let finish!: (r: SaltScanResult) => void;
+      const running = startBackgroundSaltScan(
+        { ...TARGET, source },
+        deps(
+          { status: 'complete', hits: [], durationMs: 0, candidateCount: 0 },
+          {
+            run: () =>
+              new Promise<SaltScanResult>((resolve) => {
+                finish = resolve;
+              }),
+          }
+        )
+      );
+      await Promise.resolve();
+      const notice = useRestoreNoticeStore.getState().notice!;
+      expect(notice.source).toBe(source);
+      expect(notice.scans[0].state).toBe('running');
+      finish({
+        status: 'incomplete',
+        hits: [],
+        durationMs: 7,
+        candidateCount: 1,
+      });
+      await running;
+      const update = mockUpdate.mock.calls[0][0] as {
+        saltScan: Record<string, unknown>;
+      };
+      expect(update.saltScan).not.toHaveProperty('rescans');
+      expect(useRestoreNoticeStore.getState().notice!.scans[0].state).toBe(
+        'incomplete'
+      );
+    }
+  );
+});
+
+describe('a background re-run (source rescan)', () => {
+  const RESCAN = {
+    ...TARGET,
+    source: 'rescan' as const,
+    rescans: 2,
+  };
+  const HIT2 = { ...HIT, address: 'HIT_2' as NonCanonicalPQAddress };
+
+  function phraseNotice() {
+    useRestoreNoticeStore.getState().publish({
+      source: 'phrase',
+      added: [{ kind: 'post-quantum', address: 'OTHER' }],
+      alreadyPresent: [],
+      postQuantumUnavailable: false,
+      rekeyedOffers: [],
+      legacy: null,
+      scans: [
+        {
+          accountId: 'other',
+          address: 'OTHER',
+          state: 'complete',
+          hits: [],
+          addedHits: [],
+        },
+      ],
+    });
+  }
+
+  it('records the summary with its re-run count', async () => {
+    await startBackgroundSaltScan(
+      RESCAN,
+      deps({
+        status: 'incomplete',
+        hits: [],
+        durationMs: 60000,
+        candidateCount: 118,
+      })
+    );
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        status: 'incomplete',
+        hitCount: 0,
+        durationMs: 60000,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('a complete re-run records completedAt and its count', async () => {
+    await startBackgroundSaltScan(
+      RESCAN,
+      deps({ status: 'complete', hits: [], durationMs: 9, candidateCount: 1 })
+    );
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        completedAt: 4242,
+        status: 'complete',
+        hitCount: 0,
+        durationMs: 9,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('shows nothing while it runs, even with a notice up', async () => {
+    let finish!: (r: SaltScanResult) => void;
+    const d = deps(
+      { status: 'complete', hits: [], durationMs: 0, candidateCount: 0 },
+      {
+        run: () =>
+          new Promise<SaltScanResult>((resolve) => {
+            finish = resolve;
+          }),
+      }
+    );
+    const running = startBackgroundSaltScan(RESCAN, d);
+    await Promise.resolve();
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    finish({ status: 'complete', hits: [], durationMs: 5, candidateCount: 1 });
+    await running;
+
+    phraseNotice();
+    const before = useRestoreNoticeStore.getState().notice;
+    const again = startBackgroundSaltScan(RESCAN, d);
+    await Promise.resolve();
+    expect(useRestoreNoticeStore.getState().notice).toBe(before);
+    finish({ status: 'complete', hits: [], durationMs: 5, candidateCount: 1 });
+    await again;
+    expect(useRestoreNoticeStore.getState().notice).toBe(before);
+    expect(
+      useRestoreNoticeStore
+        .getState()
+        .notice!.scans.some((s) => s.state === 'running')
+    ).toBe(false);
+  });
+
+  it('with no hits it publishes nothing', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 2 },
+      deps({ status: 'complete', hits: [], durationMs: 1, candidateCount: 1 })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('with the same hit count as before it publishes nothing', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 1 },
+      deps({
+        status: 'incomplete',
+        hits: [HIT],
+        durationMs: 1,
+        candidateCount: 1,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('with a changed hit count it publishes a rescan notice with its one row', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 1 },
+      deps({
+        status: 'complete',
+        hits: [HIT, HIT2],
+        durationMs: 321,
+        candidateCount: 118,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toEqual({
+      source: 'rescan',
+      added: [],
+      alreadyPresent: [],
+      postQuantumUnavailable: false,
+      rekeyedOffers: [],
+      legacy: null,
+      scans: [
+        {
+          accountId: 'pq-1',
+          address: 'F_ADDRESS',
+          state: 'complete',
+          hits: [HIT, HIT2],
+          durationMs: 321,
+          addedHits: [],
+        },
+      ],
+    });
+  });
+
+  it('hits with no previous summary count as changed', async () => {
+    await startBackgroundSaltScan(
+      RESCAN,
+      deps({
+        status: 'incomplete',
+        hits: [HIT],
+        durationMs: 3,
+        candidateCount: 118,
+      })
+    );
+    const notice = useRestoreNoticeStore.getState().notice!;
+    expect(notice.source).toBe('rescan');
+    expect(notice.scans).toEqual([
+      expect.objectContaining({ state: 'incomplete', hits: [HIT] }),
+    ]);
+  });
+
+  it('appends its row to a notice already up, keeping that notice', async () => {
+    phraseNotice();
+    await startBackgroundSaltScan(
+      RESCAN,
+      deps({
+        status: 'complete',
+        hits: [HIT],
+        durationMs: 3,
+        candidateCount: 118,
+      })
+    );
+    const notice = useRestoreNoticeStore.getState().notice!;
+    expect(notice.source).toBe('phrase');
+    expect(notice.added).toEqual([{ kind: 'post-quantum', address: 'OTHER' }]);
+    expect(notice.scans.map((s) => [s.accountId, s.state])).toEqual([
+      ['other', 'complete'],
+      ['pq-1', 'complete'],
+    ]);
+  });
+
+  it('replaces a row for the same account in a notice already up', async () => {
+    phraseNotice();
+    useRestoreNoticeStore.getState().update((n) => ({
+      ...n,
+      scans: [
+        ...n.scans,
+        {
+          accountId: 'pq-1',
+          address: 'F_ADDRESS',
+          state: 'incomplete',
+          hits: [],
+          addedHits: [],
+        },
+      ],
+    }));
+    await startBackgroundSaltScan(
+      RESCAN,
+      deps({
+        status: 'complete',
+        hits: [HIT],
+        durationMs: 3,
+        candidateCount: 118,
+      })
+    );
+    const scans = useRestoreNoticeStore.getState().notice!.scans;
+    expect(scans.filter((s) => s.accountId === 'pq-1')).toEqual([
+      expect.objectContaining({ state: 'complete', hits: [HIT] }),
+    ]);
+  });
+
+  it('a wipe during the run records and shows nothing', async () => {
+    let finish!: (r: SaltScanResult) => void;
+    const running = startBackgroundSaltScan(
+      RESCAN,
+      deps(
+        { status: 'complete', hits: [], durationMs: 0, candidateCount: 0 },
+        {
+          run: () =>
+            new Promise<SaltScanResult>((resolve) => {
+              finish = resolve;
+            }),
+        }
+      )
+    );
+    await Promise.resolve();
+    openWipeWindow();
+    runWipeResets();
+    finish({
+      status: 'complete',
+      hits: [HIT],
+      durationMs: 5,
+      candidateCount: 1,
+    });
+    await running;
+    expect(mockUpdate).not.toHaveBeenCalled();
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+});

@@ -186,11 +186,17 @@ describe('importFalconAccountFromMnemonic', () => {
       );
       expect(account.importedAt).toEqual(expect.any(String));
       expect(Buffer.from(publicKey).toString('hex')).toBe(v.falconPublicKey);
+      // The record keeps the derived Falcon public key.
+      expect(account.falconPublicKey).toBe(v.falconPublicKey);
     } finally {
       key.fill(0);
     }
     expect(wallet()?.accounts).toEqual([
-      expect.objectContaining({ id: account.id, address: v.falconAddress }),
+      expect.objectContaining({
+        id: account.id,
+        address: v.falconAddress,
+        falconPublicKey: v.falconPublicKey,
+      }),
     ]);
     expect(journal()).toEqual({});
   });

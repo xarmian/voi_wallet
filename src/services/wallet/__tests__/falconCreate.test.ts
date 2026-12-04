@@ -79,7 +79,12 @@ import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import * as falconKeys from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
-import { AccountType, ResetRacedError, Wallet } from '@/types/wallet';
+import {
+  AccountType,
+  FalconAccountMetadata,
+  ResetRacedError,
+  Wallet,
+} from '@/types/wallet';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -182,6 +187,39 @@ describe('createFalconAccount', () => {
       }),
     ]);
     expect(journal()).toEqual({});
+  });
+
+  it('stores the Falcon public key the key derives, and a metadata update never changes it', async () => {
+    const { account } = await Service.createFalconAccount({ label: 'PQ' });
+    const key = await storedKey(account.id);
+    let expected: string;
+    try {
+      expected = Buffer.from(falconKeys.deriveFalcon(key).publicKey).toString(
+        'hex'
+      );
+    } finally {
+      key.fill(0);
+    }
+    expect(account.falconPublicKey).toBe(expected);
+    const stored = () =>
+      wallet()!.accounts.find(
+        (a) => a.id === account.id
+      ) as FalconAccountMetadata;
+    expect(stored().falconPublicKey).toBe(expected);
+    expect(falconKeys.storedFalconPublicKey(stored())).not.toBeNull();
+
+    await Service.updateAccountMetadata({
+      id: account.id,
+      label: 'Renamed',
+      falconPublicKey: '00',
+    });
+    expect(stored().label).toBe('Renamed');
+    expect(stored().falconPublicKey).toBe(expected);
+    await Service.updateAccountMetadata({
+      id: account.id,
+      falconPublicKey: undefined,
+    });
+    expect(stored().falconPublicKey).toBe(expected);
   });
 
   it('zeroes the generated 64-byte key', async () => {
