@@ -220,6 +220,11 @@ export interface UnifiedTransactionRequest {
     rekeyToAddress?: string; // undefined for reverse rekey
     note?: string;
     networkId?: NetworkId;
+    /**
+     * Upgrade the account to its own post-quantum key ('rekey' only). The
+     * upgrade derives its target itself, so a request carrying one is refused.
+     */
+    postQuantumUpgrade?: { sourceAccountId: string };
   };
 
   // For WalletConnect batch signing
@@ -468,7 +473,29 @@ export class UnifiedTransactionSigner {
       let txId: string;
       let confirmed: boolean;
 
-      if (request.type === 'rekey_reverse') {
+      if (request.type === 'rekey' && request.rekeyParams.postQuantumUpgrade) {
+        // The upgrade creates and reads back its own target; the account's
+        // own ed25519 key signs the rekey. Loaded on demand, as the auth
+        // controller loads the transaction service: it pulls in the wallet
+        // service.
+        const { upgradeToPostQuantum } =
+          await import('@/services/wallet/postQuantumUpgrade');
+        ({ txId, confirmed } = await upgradeToPostQuantum({
+          sourceAccountId:
+            request.rekeyParams.postQuantumUpgrade.sourceAccountId,
+          expectedSourceAddress: request.rekeyParams.fromAddress,
+          networkId: this.upgradeNetworkId(request),
+          pin: request.pin,
+          signal,
+          callbacks: {
+            onLedgerPrompt: callbacks?.onLedgerPrompt,
+            onLedgerSigned: callbacks?.onLedgerSigned,
+            onLedgerRejected: callbacks?.onLedgerRejected,
+            onNetworkSubmit: callbacks?.onNetworkSubmit,
+            onNetworkConfirmed: callbacks?.onNetworkConfirmed,
+          },
+        }));
+      } else if (request.type === 'rekey_reverse') {
         // Reverse rekey - return authority to original account
         ({ txId, confirmed } =
           await TransactionService.sendRekeyReverseTransaction(
@@ -522,6 +549,15 @@ export class UnifiedTransactionSigner {
     } catch (error) {
       throw error;
     }
+  }
+
+  /** The network a post-quantum upgrade runs on; it is never defaulted. */
+  private upgradeNetworkId(request: UnifiedTransactionRequest): NetworkId {
+    const networkId = request.rekeyParams?.networkId || request.networkId;
+    if (!networkId) {
+      throw new Error('A post-quantum upgrade needs its network');
+    }
+    return networkId;
   }
 
   /**
@@ -1183,6 +1219,20 @@ export class UnifiedTransactionSigner {
       case 'rekey_reverse':
         if (!request.rekeyParams) {
           throw new Error('Rekey parameters required for rekey transactions');
+        }
+        if (request.rekeyParams.postQuantumUpgrade) {
+          if (request.type !== 'rekey') {
+            throw new Error('A post-quantum upgrade is a rekey');
+          }
+          if (request.rekeyParams.rekeyToAddress !== undefined) {
+            throw new Error(
+              'A post-quantum upgrade derives its own target; none may be given'
+            );
+          }
+          if (request.rekeyParams.fromAddress !== request.account.address) {
+            throw new Error('Rekey source does not match the signing account');
+          }
+          break;
         }
         if (request.type === 'rekey' && !request.rekeyParams.rekeyToAddress) {
           throw new Error('Target rekey address required for standard rekey');

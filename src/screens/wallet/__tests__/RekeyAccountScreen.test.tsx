@@ -42,20 +42,35 @@ const mockTargetAccount = {
 };
 
 const mockLoadAccountBalance = jest.fn(async () => {});
+const mockRefresh = jest.fn(async () => {});
 const mockWalletState: {
   wallet: {
     accounts: {
       id: string;
       address: string;
       type: AccountType;
+      label?: string;
       originalOwner?: boolean;
     }[];
   };
   loadAccountBalance: typeof mockLoadAccountBalance;
+  refresh: typeof mockRefresh;
 } = {
   wallet: { accounts: [mockSourceAccount, mockTargetAccount] },
   loadAccountBalance: mockLoadAccountBalance,
+  refresh: mockRefresh,
 };
+// The post-quantum flag and the Falcon self-test state.
+let mockPostQuantumEnabled = false;
+let mockFalconState = 'idle';
+const mockRepairCandidate = jest.fn(
+  async (_account: unknown, _address: string) => false
+);
+const mockRestoreSigner = jest.fn(
+  async (_id: string, _networkId: string, _address: string) => ({})
+);
+// The request the auth modal was last opened with.
+let mockLastRequest: Record<string, any> | null = null;
 let mockRekeyInfo: { isRekeyed: boolean; authAddress?: string } = {
   isRekeyed: false,
   authAddress: undefined,
@@ -79,6 +94,22 @@ mockUseWalletStore.setState = jest.fn();
 // ---------------------------------------------------------------------------
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: mockUseWalletStore,
+}));
+
+jest.mock('@/store/experimentalStore', () => ({
+  useExperimentalStore: (selector: (state: unknown) => unknown) =>
+    selector({ postQuantumEnabled: mockPostQuantumEnabled }),
+}));
+
+jest.mock('@/hooks/useFalconReadyState', () => ({
+  useFalconReadyState: () => mockFalconState,
+}));
+
+jest.mock('@/services/wallet/postQuantumUpgrade', () => ({
+  postQuantumRepairCandidate: (account: unknown, address: string) =>
+    mockRepairCandidate(account, address),
+  restorePostQuantumSigner: (id: string, networkId: string, address: string) =>
+    mockRestoreSigner(id, networkId, address),
 }));
 
 jest.mock('@/services/network', () => ({
@@ -199,14 +230,17 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => {
     __esModule: true,
     default: ({
       visible,
+      request,
       onComplete,
       onCancel,
     }: {
       visible: boolean;
+      request: Record<string, any> | null;
       onComplete: (success: boolean, result?: unknown) => void;
       onCancel: () => void;
-    }) =>
-      visible ? (
+    }) => {
+      if (visible) mockLastRequest = request;
+      return visible ? (
         <View>
           <Text testID="auth-modal-open">open</Text>
           <Pressable
@@ -249,7 +283,8 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => {
             <Text>cancel</Text>
           </Pressable>
         </View>
-      ) : null,
+      ) : null;
+    },
   };
 });
 
@@ -312,6 +347,14 @@ beforeEach(() => {
   mockFocused = true;
   mockAuthState = { isAuthenticated: true, isLocked: false };
   mockAuthError = new Error('TransactionPool.Remember: overspend');
+  mockPostQuantumEnabled = false;
+  mockFalconState = 'idle';
+  mockRepairCandidate.mockReset();
+  mockRepairCandidate.mockResolvedValue(false);
+  mockRestoreSigner.mockReset();
+  mockRestoreSigner.mockResolvedValue({});
+  mockRefresh.mockClear();
+  mockLastRequest = null;
 });
 
 afterEach(() => {
@@ -898,5 +941,341 @@ describe('RekeyAccountScreen — a post-quantum source', () => {
       screen.queryByText("Post-quantum accounts can't be rekeyed yet")
     ).toBeNull();
     expect(screen.getByText('Target Account')).toBeTruthy();
+  });
+});
+
+describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
+  const UPGRADE = 'Upgrade to Post-quantum Key';
+  const pqSigner = {
+    id: 'pq',
+    address: 'PQ_SIGNER_ADDR',
+    label: 'Old post-quantum key',
+    type: AccountType.FALCON,
+  };
+
+  const offerIt = () => {
+    mockPostQuantumEnabled = true;
+    mockFalconState = 'ready';
+  };
+
+  async function completeWith(
+    screen: Awaited<ReturnType<typeof render>>,
+    testID: string
+  ) {
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        await fireEvent.press(screen.getByTestId(testID));
+      });
+      jest.clearAllTimers();
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+
+  async function upgradeToAuthModal(
+    screen: Awaited<ReturnType<typeof render>>
+  ) {
+    await fireEvent.press(screen.getByText(UPGRADE));
+    await settle();
+    const proceed = () => screen.getAllByText('Upgrade Account').at(-1)!;
+    await waitFor(() => expect(proceed()).toBeEnabled());
+    await fireEvent.press(proceed());
+    await pressAlertButton('Upgrade');
+    expect(screen.getByTestId('auth-modal-open')).toBeTruthy();
+  }
+
+  it('is offered for a standard account that is not rekeyed, with the flag on and Falcon ready', async () => {
+    offerIt();
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByText(UPGRADE)).toBeTruthy();
+  });
+
+  it.each([
+    ['the flag is off', () => (mockFalconState = 'ready')],
+    [
+      'Falcon is not ready',
+      () => {
+        mockPostQuantumEnabled = true;
+        mockFalconState = 'unavailable';
+      },
+    ],
+    [
+      'the account is rekeyed on this network',
+      () => {
+        offerIt();
+        mockRekeyInfo = { isRekeyed: true, authAddress: 'TARGET_ADDR' };
+      },
+    ],
+    [
+      'the account is rekeyed without its own key',
+      () => {
+        offerIt();
+        mockWalletState.wallet = {
+          accounts: [
+            { ...mockSourceAccount, type: AccountType.REKEYED },
+            mockTargetAccount,
+          ],
+        };
+      },
+    ],
+  ])('is not offered when %s', async (_label, arrange) => {
+    arrange();
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByText(UPGRADE)).toBeNull();
+  });
+
+  it('confirms with what the upgrade means, then asks the auth modal for the upgrade with no target', async () => {
+    offerIt();
+    const { TransactionService } = jest.requireMock(
+      '@/services/transactions'
+    ) as { TransactionService: { validateRekeyTransaction: jest.Mock } };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    TransactionService.validateRekeyTransaction.mockClear();
+
+    await fireEvent.press(screen.getByText(UPGRADE));
+    await settle();
+    // Nothing to validate: the target is made by the upgrade.
+    expect(TransactionService.validateRekeyTransaction).not.toHaveBeenCalled();
+    const proceed = () => screen.getAllByText('Upgrade Account').at(-1)!;
+    await waitFor(() => expect(proceed()).toBeEnabled());
+    await fireEvent.press(proceed());
+
+    const [title, body] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(title).toBe('Upgrade to a post-quantum key?');
+    for (const point of [
+      'same recovery phrase',
+      'existing backup',
+      'Older Voi Wallet versions',
+      "can't send from it",
+      '3x the network fee',
+      'WalletConnect, swaps, claims and the airgap signer',
+      "don't upgrade",
+      'new account',
+    ]) {
+      expect(body).toContain(point);
+    }
+    await pressAlertButton('Upgrade');
+
+    expect(mockLastRequest).toEqual(
+      expect.objectContaining({
+        type: 'rekey',
+        networkId: 'voi-mainnet',
+        rekeyParams: expect.objectContaining({
+          fromAddress: 'SOURCE_ADDR',
+          networkId: 'voi-mainnet',
+          postQuantumUpgrade: { sourceAccountId: 'src' },
+        }),
+      })
+    );
+    expect(mockLastRequest?.rekeyParams).not.toHaveProperty('rekeyToAddress');
+  });
+
+  it.each([
+    ['auth-complete-confirmed', 'Upgrade Complete'],
+    ['auth-complete-pending', PENDING_TRANSACTION_ALERT.title],
+    ['auth-complete-error', 'Upgrade Failed'],
+  ])('after %s it shows %s and re-reads the wallet', async (testID, title) => {
+    offerIt();
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    await upgradeToAuthModal(screen);
+    await completeWith(screen, testID);
+    expect(jest.mocked(Alert.alert).mock.calls.at(-1)![0]).toBe(title);
+    expect(mockRefresh).toHaveBeenCalled();
+    expect(
+      jest.mocked(MultiAccountWalletService.updateAccountMetadata)
+    ).not.toHaveBeenCalled();
+  });
+
+  it('enables Upgrade Account when entered while a validation is still running, and a late result changes nothing', async () => {
+    offerIt();
+    const { TransactionService } = jest.requireMock(
+      '@/services/transactions'
+    ) as { TransactionService: { validateRekeyTransaction: jest.Mock } };
+    // Every standard-flow validation hangs until the test finishes it.
+    const pending: ((errors: string[]) => void)[] = [];
+    TransactionService.validateRekeyTransaction.mockImplementation(
+      () =>
+        new Promise<string[]>((resolve) => {
+          pending.push(resolve);
+        })
+    );
+    try {
+      const screen = await render(<RekeyAccountScreen />);
+      await settle();
+      await fireEvent.press(screen.getByText('Target Account'));
+      await settle();
+      expect(pending.length).toBeGreaterThan(0);
+
+      await fireEvent.press(screen.getByText(UPGRADE));
+      await settle();
+      const proceed = () => screen.getAllByText('Upgrade Account').at(-1)!;
+      await waitFor(() => expect(proceed()).toBeEnabled());
+
+      // The earlier validation answers late, with an error.
+      await act(async () => {
+        pending.forEach((finish) => finish(['A late validation error']));
+      });
+      await settle();
+      expect(proceed()).toBeEnabled();
+      expect(screen.queryByText('A late validation error')).toBeNull();
+    } finally {
+      TransactionService.validateRekeyTransaction.mockImplementation(
+        async () => []
+      );
+    }
+  });
+
+  it('never lists a post-quantum record as a wallet-account target', async () => {
+    offerIt();
+    mockWalletState.wallet = {
+      accounts: [mockSourceAccount, mockTargetAccount, pqSigner],
+    };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByText('Target Account')).toBeTruthy();
+    expect(screen.queryByText('Old post-quantum key')).toBeNull();
+  });
+});
+
+describe('RekeyAccountScreen — removing a rekey to a post-quantum key', () => {
+  const pqSigner = {
+    id: 'pq',
+    address: 'PQ_SIGNER_ADDR',
+    label: 'Savings key',
+    type: AccountType.FALCON,
+  };
+
+  it('accepts the post-quantum key as the signer when the account has its own key', async () => {
+    mockWalletState.wallet = { accounts: [mockSourceAccount, pqSigner] };
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'PQ_SIGNER_ADDR' };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText('Remove Rekey (Return to Self)'));
+    await settle();
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Cannot Remove Rekey',
+      expect.anything()
+    );
+    const proceed = () => screen.getAllByText('Remove Rekey').at(-1)!;
+    await waitFor(() => expect(proceed()).toBeEnabled());
+    await fireEvent.press(proceed());
+    await pressAlertButton('Remove Rekey');
+    expect(mockLastRequest).toEqual(
+      expect.objectContaining({
+        type: 'rekey_reverse',
+        rekeyParams: expect.objectContaining({ fromAddress: 'SOURCE_ADDR' }),
+      })
+    );
+  });
+
+  it("refuses when the account's own key isn't usable", async () => {
+    mockWalletState.wallet = {
+      accounts: [{ ...mockSourceAccount, type: AccountType.REKEYED }, pqSigner],
+    };
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'PQ_SIGNER_ADDR' };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    await fireEvent.press(screen.getByText('Remove Rekey (Return to Self)'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Cannot Remove Rekey',
+      "Removing the rekey returns control to this account's own key, which is not in your wallet."
+    );
+  });
+});
+
+describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
+  const RESTORE = 'Restore post-quantum key';
+
+  beforeEach(() => {
+    mockPostQuantumEnabled = true;
+    mockFalconState = 'ready';
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'MISSING_PQ_ADDR' };
+  });
+
+  it("is offered when the account is rekeyed to its own phrase's key and no record holds it, and restores it", async () => {
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'src' }),
+      'MISSING_PQ_ADDR'
+    );
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    await settle();
+
+    expect(mockRestoreSigner).toHaveBeenCalledWith(
+      'src',
+      'voi-mainnet',
+      'MISSING_PQ_ADDR'
+    );
+    expect(mockRefresh).toHaveBeenCalled();
+    expect(jest.mocked(Alert.alert).mock.calls.at(-1)![0]).toBe(
+      'Post-quantum Key Restored'
+    );
+  });
+
+  it('is not checked again when a store write gives the same account a new object', async () => {
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+
+    // A write elsewhere in the wallet: same account, new objects.
+    mockWalletState.wallet = {
+      accounts: [{ ...mockSourceAccount }, { ...mockTargetAccount }],
+    };
+    await screen.rerender(<RekeyAccountScreen />);
+    await settle();
+
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(RESTORE)).toBeTruthy();
+  });
+
+  it('is not offered when the key derives another address', async () => {
+    mockRepairCandidate.mockResolvedValue(false);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
+  it('is not checked with the flag off', async () => {
+    mockPostQuantumEnabled = false;
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).not.toHaveBeenCalled();
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
+  it('is not checked when a wallet record holds the auth address', async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'TARGET_ADDR' };
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).not.toHaveBeenCalled();
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
+  it('a failed restore says so', async () => {
+    mockRepairCandidate.mockResolvedValue(true);
+    mockRestoreSigner.mockRejectedValue(new Error('Nothing was changed.'));
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    await settle();
+    expect(Alert.alert).toHaveBeenLastCalledWith(
+      'Restore Failed',
+      'Nothing was changed.'
+    );
   });
 });

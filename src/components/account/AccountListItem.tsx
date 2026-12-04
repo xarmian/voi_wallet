@@ -40,6 +40,8 @@ import {
 // TASK-458: rekeyed, custody not yet confirmed by chain state.
 const REKEYED_CHECKING = 'Rekeyed (Checking)';
 const POST_QUANTUM_LABEL = 'Post-quantum';
+// An account rekeyed to a post-quantum key in this wallet (per network).
+const POST_QUANTUM_REKEYED_LABEL = 'Post-quantum (rekeyed)';
 
 interface AccountListItemProps {
   account: AccountMetadata;
@@ -128,7 +130,7 @@ export default function AccountListItem({
     );
     if (signer?.type === AccountType.LEDGER) return 'Ledger';
     if (signer?.type === AccountType.REMOTE_SIGNER) return 'Airgap';
-    if (signer?.type === AccountType.FALCON) return POST_QUANTUM_LABEL;
+    if (signer?.type === AccountType.FALCON) return POST_QUANTUM_REKEYED_LABEL;
     return null;
   };
 

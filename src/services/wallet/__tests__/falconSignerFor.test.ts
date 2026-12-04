@@ -1,0 +1,367 @@
+// The post-quantum signer an account upgrades to: a FALCON record derived from
+// the first 32 bytes of the account's own ed25519 key (its phrase's entropy),
+// created through the journaled create with the account it came from, a
+// label that names it, and the account's backup verification. A key that
+// isn't the account's refuses before anything is written, every copy of the
+// key and the entropy is zeroed, and a retried upgrade reuses the record it
+// made.
+//
+// SECURITY NOTE: throwaway keys only; storage is an in-memory Map.
+
+const mockSecure = new Map<string, string>();
+const mockKv = new Map<string, string>();
+
+jest.mock('@/platform', () => {
+  const nodeCrypto = require('crypto');
+  return {
+    crypto: {
+      getRandomBytes: async (n: number): Promise<Uint8Array> =>
+        Uint8Array.from(nodeCrypto.randomBytes(n)),
+      sha256: async (input: string): Promise<string> =>
+        nodeCrypto.createHash('sha256').update(input).digest('hex'),
+      randomUUID: () => nodeCrypto.randomUUID(),
+    },
+    secureStorage: {
+      getItem: jest.fn(async (k: string) =>
+        mockSecure.has(k) ? mockSecure.get(k)! : null
+      ),
+      setItem: jest.fn(async (k: string, v: string) => {
+        mockSecure.set(k, v);
+      }),
+      deleteItem: jest.fn(async (k: string) => {
+        mockSecure.delete(k);
+      }),
+      getItemWithAuth: jest.fn(async (k: string) =>
+        mockSecure.has(k) ? mockSecure.get(k)! : null
+      ),
+      setItemWithAuth: jest.fn(async (k: string, v: string) => {
+        mockSecure.set(k, v);
+      }),
+    },
+    storage: {
+      getItem: jest.fn(async (k: string) =>
+        mockKv.has(k) ? mockKv.get(k)! : null
+      ),
+      setItem: jest.fn(async (k: string, v: string) => {
+        mockKv.set(k, v);
+      }),
+      removeItem: jest.fn(async (k: string) => {
+        mockKv.delete(k);
+      }),
+      multiRemove: jest.fn(async (keys: string[]) => {
+        keys.forEach((k) => mockKv.delete(k));
+      }),
+    },
+    biometrics: {
+      isAvailable: async () => false,
+      isEnrolled: async () => false,
+    },
+    deviceId: { getDeviceId: async () => 'falcon-signer-for-device' },
+  };
+});
+jest.mock('@/services/ledger/transport', () => ({
+  ledgerTransportService: {},
+}));
+jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
+jest.mock('@/services/network', () => ({ NetworkService: {} }));
+jest.mock('@/services/notifications/subscribePass', () => ({
+  invalidateAccountSubscribePasses: jest.fn(),
+}));
+
+import algosdk from 'algosdk';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import { clearSessionSecurity } from '@/services/secure/sessionTeardown';
+import * as falconKeys from '@/services/secure/falcon/falconKeys';
+import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
+import {
+  AccountType,
+  FalconAccountMetadata,
+  StandardAccountMetadata,
+  Wallet,
+} from '@/types/wallet';
+import { MultiAccountWalletService as Service } from '../index';
+import { holdsUsableFalconKey } from '../ownKeyCustody';
+
+const WALLET_KEY = 'voi_wallet_metadata';
+const SECRET_PREFIX = 'voi_account_secret_';
+
+const internals = AccountSecureStorage as unknown as {
+  decryptPrivateKey(encrypted: string): Promise<Uint8Array>;
+  scheduleV2UpgradeAfterStore(ids: string[]): void;
+};
+
+const wallet = (): Wallet => JSON.parse(mockKv.get(WALLET_KEY)!) as Wallet;
+const falconRecords = () =>
+  wallet().accounts.filter(
+    (a): a is FalconAccountMetadata => a.type === AccountType.FALCON
+  );
+
+async function storedKey(id: string): Promise<Uint8Array> {
+  const payload = JSON.parse(mockSecure.get(`${SECRET_PREFIX}${id}`)!) as {
+    encryptedPrivateKey: string;
+  };
+  return internals.decryptPrivateKey(payload.encryptedPrivateKey);
+}
+
+/** A standard account with a known key, imported through the real path. */
+async function standardAccount(
+  overrides: { label?: string; backupVerified?: boolean } = {}
+): Promise<{ account: StandardAccountMetadata; sk: Uint8Array }> {
+  const kp = algosdk.generateAccount();
+  const account = await Service.importStandardAccount({
+    type: AccountType.STANDARD,
+    mnemonic: algosdk.secretKeyToMnemonic(kp.sk),
+    label: overrides.label ?? 'Savings',
+    backupVerified: overrides.backupVerified ?? false,
+  });
+  return { account, sk: kp.sk };
+}
+
+function expectedFalcon(sk: Uint8Array) {
+  return falconKeys.deriveFalcon(sk.slice(0, 32));
+}
+
+beforeAll(async () => {
+  expect((await runFalconSelfTest()).ok).toBe(true);
+});
+
+beforeEach(() => {
+  mockSecure.clear();
+  mockKv.clear();
+  clearSessionSecurity();
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(AccountSecureStorage, 'hasPinStrict').mockResolvedValue(true);
+  jest
+    .spyOn(internals, 'scheduleV2UpgradeAfterStore')
+    .mockImplementation(() => {});
+  jest
+    .spyOn(AccountSecureStorage, 'migrateAccountToV2')
+    .mockResolvedValue(undefined as never);
+  SessionKeyVault.set('123456', 'pin');
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  falconKeys.falconSelfTestHooks.record(true);
+  SessionKeyVault.clear();
+  AccountSecureStorage.clearPrivateKeyCache();
+});
+
+describe('createFalconSignerFor', () => {
+  it("creates the record for the key derived from the account's own entropy", async () => {
+    const { account: source, sk } = await standardAccount({
+      label: 'Savings',
+      backupVerified: true,
+    });
+    const derived = expectedFalcon(sk);
+
+    const { account, created } = await Service.createFalconSignerFor(source.id);
+
+    expect(created).toBe(true);
+    expect(account).toMatchObject({
+      type: AccountType.FALCON,
+      address: derived.address,
+      salt: derived.salt,
+      scheme: 'f1',
+      derivedFrom: { accountId: source.id, address: source.address },
+      label: 'Savings · post-quantum key',
+      backupVerified: true,
+    });
+    expect(falconRecords()).toEqual([
+      expect.objectContaining({ id: account.id, address: derived.address }),
+    ]);
+    // The slot holds exactly the account's 32 bytes of entropy.
+    const key = await storedKey(account.id);
+    try {
+      expect(key).toHaveLength(32);
+      expect(Buffer.from(key).equals(Buffer.from(sk.slice(0, 32)))).toBe(true);
+    } finally {
+      key.fill(0);
+    }
+    await expect(holdsUsableFalconKey(account)).resolves.toBe(true);
+  });
+
+  it('copies an unverified backup as unverified, and names an unlabelled account by its address', async () => {
+    const { account: source } = await standardAccount({
+      backupVerified: false,
+    });
+    await Service.updateAccountMetadata({ id: source.id, label: '' });
+
+    const { account } = await Service.createFalconSignerFor(source.id);
+
+    expect(account.backupVerified).toBe(false);
+    expect(account.label).toBe(
+      `${source.address.slice(0, 6)}...${source.address.slice(-4)} · post-quantum key`
+    );
+  });
+
+  it('zeroes the key it read and every entropy copy', async () => {
+    const { account: source } = await standardAccount();
+    const read = jest.spyOn(AccountSecureStorage, 'getPrivateKey');
+    const real = falconKeys.deriveFalcon;
+    const entropies: Uint8Array[] = [];
+    jest.spyOn(falconKeys, 'deriveFalcon').mockImplementation((entropy) => {
+      entropies.push(entropy);
+      return real(entropy);
+    });
+
+    await Service.createFalconSignerFor(source.id);
+
+    expect(read).toHaveBeenCalledWith(source.id, undefined);
+    const key = await read.mock.results[0].value;
+    expect(key).toHaveLength(64);
+    expect(key.every((b: number) => b === 0)).toBe(true);
+    expect(entropies.length).toBeGreaterThan(0);
+    for (const entropy of entropies) {
+      expect(entropy.every((b) => b === 0)).toBe(true);
+    }
+  });
+
+  it("refuses a key that isn't the account's before anything is written", async () => {
+    const { account: source } = await standardAccount();
+    const other = algosdk.generateAccount();
+    jest
+      .spyOn(AccountSecureStorage, 'getPrivateKey')
+      .mockResolvedValue(other.sk.slice());
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+
+    await expect(Service.createFalconSignerFor(source.id)).rejects.toThrow();
+
+    expect(create).not.toHaveBeenCalled();
+    expect(falconRecords()).toEqual([]);
+  });
+
+  it('a retried upgrade reuses the record it made', async () => {
+    const { account: source } = await standardAccount();
+    const first = await Service.createFalconSignerFor(source.id);
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+
+    const second = await Service.createFalconSignerFor(source.id);
+
+    expect(second.created).toBe(false);
+    expect(second.account.id).toBe(first.account.id);
+    expect(create).not.toHaveBeenCalled();
+    expect(falconRecords()).toHaveLength(1);
+  });
+
+  it('reuses a record for that key with no recorded source, unchanged', async () => {
+    const { account: source, sk } = await standardAccount();
+    // The same key, imported from its phrase without a source.
+    const { account: imported } = await Service.importFalconAccountFromMnemonic(
+      {
+        mnemonic: algosdk.mnemonicFromSeed(sk.slice(0, 32)),
+        label: 'Imported',
+      }
+    );
+
+    const { account, created } = await Service.createFalconSignerFor(source.id);
+
+    expect(created).toBe(false);
+    expect(account.id).toBe(imported.id);
+    expect(falconRecords()).toEqual([
+      expect.objectContaining({ id: imported.id, label: 'Imported' }),
+    ]);
+    expect(falconRecords()[0].derivedFrom).toBeUndefined();
+  });
+
+  it('refuses a record for that key that names another source', async () => {
+    const { account: source } = await standardAccount();
+    const first = await Service.createFalconSignerFor(source.id);
+    await Service.updateAccountMetadata({
+      id: first.account.id,
+      derivedFrom: { accountId: 'elsewhere', address: 'ELSEWHERE' },
+    } as never);
+
+    await expect(Service.createFalconSignerFor(source.id)).rejects.toThrow();
+    expect(falconRecords()).toHaveLength(1);
+  });
+
+  it('refuses when another kind of account sits at that address', async () => {
+    const { account: source, sk } = await standardAccount();
+    await Service.addWatchAccount({
+      type: AccountType.WATCH,
+      address: expectedFalcon(sk).address,
+      label: 'Watching it',
+    });
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+
+    await expect(Service.createFalconSignerFor(source.id)).rejects.toThrow(
+      'already in the wallet as a watch account'
+    );
+    expect(create).not.toHaveBeenCalled();
+    expect(falconRecords()).toEqual([]);
+  });
+
+  it('refuses, before any write, a derived address other than the one expected', async () => {
+    const { account: source } = await standardAccount();
+    const create = jest.spyOn(AccountSecureStorage, 'storeAccountForCreation');
+
+    await expect(
+      Service.createFalconSignerFor(source.id, undefined, {
+        expectedAddress: algosdk.generateAccount().addr.toString(),
+      })
+    ).rejects.toThrow();
+    expect(create).not.toHaveBeenCalled();
+    expect(falconRecords()).toEqual([]);
+  });
+
+  it('refuses without post-quantum support, and without a PIN, writing nothing', async () => {
+    const { account: source } = await standardAccount();
+    const read = jest.spyOn(AccountSecureStorage, 'getPrivateKey');
+
+    falconKeys.falconSelfTestHooks.record(false);
+    await expect(Service.createFalconSignerFor(source.id)).rejects.toThrow(
+      "This device can't use post-quantum accounts."
+    );
+    falconKeys.falconSelfTestHooks.record(true);
+
+    jest.spyOn(AccountSecureStorage, 'hasPinStrict').mockResolvedValue(false);
+    await expect(Service.createFalconSignerFor(source.id)).rejects.toThrow(
+      'Set a PIN first'
+    );
+    expect(read).not.toHaveBeenCalled();
+    expect(falconRecords()).toEqual([]);
+  });
+
+  it('refuses a source that is not an own-key account', async () => {
+    const { account: source } = await standardAccount();
+    const { account: pq } = await Service.createFalconSignerFor(source.id);
+    await expect(Service.createFalconSignerFor(pq.id)).rejects.toThrow();
+    expect(falconRecords()).toHaveLength(1);
+  });
+});
+
+describe('pending upgrade markers', () => {
+  const marker = (txId: string) => ({
+    sourceAddress: 'SOURCE',
+    networkId: 'voi-mainnet' as never,
+    txId,
+    lastValid: '1100',
+  });
+
+  it('adds and clears a marker on the signer record', async () => {
+    const { account: source } = await standardAccount();
+    const { account } = await Service.createFalconSignerFor(source.id);
+
+    await Service.addPendingUpgrade(account.id, marker('T1'));
+    await Service.addPendingUpgrade(account.id, marker('T2'));
+    expect(falconRecords()[0].pendingUpgrades).toEqual([
+      marker('T1'),
+      marker('T2'),
+    ]);
+
+    await Service.clearPendingUpgrade(account.id, marker('T1'));
+    expect(falconRecords()[0].pendingUpgrades).toEqual([marker('T2')]);
+    await Service.clearPendingUpgrade(account.id, marker('T2'));
+    expect(falconRecords()[0].pendingUpgrades).toBeUndefined();
+  });
+
+  it('refuses a marker on a record that is not post-quantum', async () => {
+    const { account: source } = await standardAccount();
+    await expect(
+      Service.addPendingUpgrade(source.id, marker('T1'))
+    ).rejects.toThrow();
+  });
+});

@@ -9,6 +9,10 @@ const allowedPrivateReads = new Set([
   'services/remoteSigner/index.ts',
   'services/messaging/index.ts',
   'services/wallet/ownKeyCustody.ts',
+  // createFalconSignerFor: derives an account's post-quantum signer from its
+  // own key, read with the PIN the auth modal collected (the upgrade) or behind
+  // the unlocked vault after a confirmation (restoring a missing signer).
+  'services/wallet/index.ts',
 ]);
 
 function sources(dir: string): string[] {

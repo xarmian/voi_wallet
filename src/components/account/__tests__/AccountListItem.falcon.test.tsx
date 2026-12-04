@@ -1,6 +1,6 @@
 // A post-quantum account in the account list: it holds its own key, so the
-// list never offers to delete it, and its type label reads "Post-quantum",
-// both on its own row and on an account whose signer it is. Its address is
+// list never offers to delete it, and its type label reads "Post-quantum";
+// an account whose signer it is reads "Post-quantum (rekeyed)". Its address is
 // copied only after this device's key for it is checked to derive it.
 import React from 'react';
 import { Alert } from 'react-native';
@@ -29,6 +29,11 @@ jest.mock('@expo/vector-icons', () => {
   return { Ionicons: ({ name }: { name: string }) => <Text>{name}</Text> };
 });
 jest.mock('../AccountAvatar', () => () => null);
+let mockDisplayRekey: object | undefined;
+jest.mock('@/store/rekeyDisplayStatus', () => ({
+  ...jest.requireActual('@/store/rekeyDisplayStatus'),
+  useRekeyDisplayStatus: () => mockDisplayRekey,
+}));
 let mockRekeyState: object = { status: 'loading' };
 let mockStoreAccounts: AccountMetadata[] = [];
 jest.mock('@/store/walletStore', () => ({
@@ -66,6 +71,7 @@ const row = (metadata: AccountMetadata) => (
 );
 
 beforeEach(() => {
+  mockDisplayRekey = undefined;
   mockRekeyState = { status: 'loading' };
   mockStoreAccounts = [postQuantum];
   probe.mockReset();
@@ -94,7 +100,7 @@ it('labels it Post-quantum once its chain state loads as not rekeyed', async () 
   expect(view.getByText('Post-quantum')).toBeTruthy();
 });
 
-it('labels an account whose signer is a post-quantum account Post-quantum', async () => {
+it('labels an account whose signer is a post-quantum account Post-quantum (rekeyed)', async () => {
   const watched = {
     id: 'watched',
     address: 'WATCHED_ADDRESS',
@@ -109,8 +115,23 @@ it('labels an account whose signer is a post-quantum account Post-quantum', asyn
     canSign: false,
   };
   const view = await render(row(watched));
-  expect(view.getByText('Post-quantum')).toBeTruthy();
+  expect(view.getByText('Post-quantum (rekeyed)')).toBeTruthy();
+  expect(view.queryByText('Post-quantum')).toBeNull();
   expect(view.queryByText('Rekeyed (No Key)')).toBeNull();
+});
+
+it('labels it Post-quantum (rekeyed) while chain state is re-checked too', async () => {
+  const watched = {
+    id: 'watched',
+    address: 'WATCHED_ADDRESS',
+    type: AccountType.WATCH,
+    label: 'Watched',
+  } as AccountMetadata;
+  mockStoreAccounts = [postQuantum, watched];
+  mockRekeyState = { status: 'loading' } as never;
+  mockDisplayRekey = { status: 'delegated', authAddress: postQuantum.address };
+  const view = await render(row(watched));
+  expect(view.getByText('Post-quantum (rekeyed)')).toBeTruthy();
 });
 
 describe('copying the address', () => {

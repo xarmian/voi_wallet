@@ -9,11 +9,21 @@ import { makeAccount } from '@/__tests__/fixtures/algorand';
 
 const mockProbe = jest.fn<Promise<boolean>, [string]>();
 const mockGetPrivateKey = jest.fn<Promise<Uint8Array>, [string]>();
+const mockInspect = jest.fn<
+  Promise<{ state: string; vault: string }>,
+  [string, string, string]
+>();
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
     probeSecretPresenceStrict: (id: string) => mockProbe(id),
     getPrivateKey: (id: string) => mockGetPrivateKey(id),
+    inspectSecretSlot: (id: string, address: string, kind: string) =>
+      mockInspect(id, address, kind),
   },
+}));
+const mockFalconReady = jest.fn<Promise<boolean>, []>();
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  whenFalconReady: () => mockFalconReady(),
 }));
 
 const mockRekeyInfo = jest.fn<
@@ -36,6 +46,7 @@ import {
   findOwnKeySigner,
   findUsableOwnKey,
   holdsOwnKey,
+  holdsUsableFalconKey,
   holdsUsableOwnKey,
   probeOwnKey,
 } from '../ownKeyCustody';
@@ -322,4 +333,53 @@ describe('holdsUsableOwnKey (TASK-425 U3 hunter review)', () => {
       findUsableOwnKey(OWN.addr, [rekeyed()])
     ).resolves.toBeUndefined();
   });
+});
+
+describe('holdsUsableFalconKey', () => {
+  const falcon = () => acc('pq', AccountType.FALCON);
+
+  beforeEach(() => {
+    mockInspect.mockReset();
+    mockFalconReady.mockReset();
+    mockFalconReady.mockResolvedValue(true);
+  });
+
+  it('holds a post-quantum key whose slot re-derives its address', async () => {
+    mockInspect.mockResolvedValue({ state: 'key-matches', vault: 'unlocked' });
+    await expect(holdsUsableFalconKey(falcon())).resolves.toBe(true);
+    expect(mockInspect).toHaveBeenCalledWith('pq', 'ADDR_pq', 'falcon');
+    // The uncached slot read, never the cached key read.
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+  });
+
+  it.each(['key-other', 'empty', 'occupied-unreadable'])(
+    'refuses a slot that reads %s',
+    async (state) => {
+      mockInspect.mockResolvedValue({ state, vault: 'unlocked' });
+      await expect(holdsUsableFalconKey(falcon())).resolves.toBe(false);
+    }
+  );
+
+  it('refuses when the slot read fails', async () => {
+    mockInspect.mockRejectedValue(new Error('keychain timeout'));
+    await expect(holdsUsableFalconKey(falcon())).resolves.toBe(false);
+  });
+
+  it('refuses, reading no slot, when this device cannot use post-quantum keys', async () => {
+    mockFalconReady.mockResolvedValue(false);
+    await expect(holdsUsableFalconKey(falcon())).resolves.toBe(false);
+    expect(mockInspect).not.toHaveBeenCalled();
+  });
+
+  it.each([AccountType.STANDARD, AccountType.REKEYED, AccountType.WATCH])(
+    'refuses a %s record, reading no slot',
+    async (type) => {
+      mockInspect.mockResolvedValue({
+        state: 'key-matches',
+        vault: 'unlocked',
+      });
+      await expect(holdsUsableFalconKey(acc('x', type))).resolves.toBe(false);
+      expect(mockInspect).not.toHaveBeenCalled();
+    }
+  );
 });

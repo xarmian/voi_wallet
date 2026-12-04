@@ -395,6 +395,34 @@ describe('round trip', () => {
     expect(Buffer.from(key).equals(Buffer.from(f.entropy))).toBe(true);
   });
 
+  it('an upgrade marker stays on the device: it is never written to the file, and a restore brings none', async () => {
+    const f = falconRecord('pq', 'Quantum');
+    await restoreAccounts([f.record]);
+    await MultiAccountWalletService.addPendingUpgrade('pq', {
+      sourceAddress: algosdk.generateAccount().addr.toString(),
+      networkId: 'voi-mainnet' as never,
+      txId: 'PENDING_TX',
+      lastValid: '1100',
+    });
+    const before = await MultiAccountWalletService.getCurrentWallet();
+    expect(before!.accounts.find((a) => a.id === 'pq')).toHaveProperty(
+      'pendingUpgrades'
+    );
+
+    const made = await BackupService.createBackup(PASSWORD, CAP);
+    const inner = await innerOf(made.fileContent);
+    const out = inner.accounts.find((a) => a.id === 'pq')!;
+    expect(out).not.toHaveProperty('pendingUpgrades');
+    expect(JSON.stringify(inner)).not.toContain('PENDING_TX');
+
+    freshDevice();
+    await BackupService.restoreBackup(made.fileUri, PASSWORD);
+    const after = await MultiAccountWalletService.getCurrentWallet();
+    expect(after!.accounts.find((a) => a.id === 'pq')).not.toHaveProperty(
+      'pendingUpgrades'
+    );
+  });
+
   it('the preview and the forgotten-PIN plan count a post-quantum account as one with a key', async () => {
     const f = falconRecord('pq');
     const uri = await fileOf([f.record], { postQuantum: true } as never);

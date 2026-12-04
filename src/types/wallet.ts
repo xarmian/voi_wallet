@@ -115,8 +115,27 @@ export interface FalconAccountMetadata
   salt: number;
   /** The account whose phrase this key was derived from, when it was. */
   derivedFrom?: { accountId: string; address: string };
+  /**
+   * Rekeys to this key that were signed and may have been sent, but are not
+   * known to have settled. While one is here the record can't be deleted.
+   * Device state only: never written to a backup file.
+   */
+  pendingUpgrades?: PendingUpgrade[];
   /** The last restore-time scan of this key's non-canonical salts. */
   saltScan?: FalconSaltScanSummary;
+}
+
+/**
+ * A rekey of `sourceAddress` to a post-quantum key, written before it is
+ * submitted and cleared once it has landed or can no longer land.
+ * `lastValid` is the transaction's last valid round, a bigint as a decimal
+ * string.
+ */
+export interface PendingUpgrade {
+  sourceAddress: string;
+  networkId: NetworkId;
+  txId: string;
+  lastValid: string;
 }
 
 /**

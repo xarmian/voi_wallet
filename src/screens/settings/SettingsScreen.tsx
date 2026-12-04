@@ -535,6 +535,19 @@ export default function SettingsScreen() {
     const target = { ...activeAccount };
     const accountName = target.label?.trim() || formatAddress(target.address);
     const phraseAvailable = canShowPhrase;
+    // A post-quantum key that may still sign for an account is not deleted.
+    // Loaded on demand: the guard pulls in the wallet service and the
+    // indexer search, which this screen needs only for this.
+    if (target.type === AccountType.FALCON) {
+      const { falconDeletionRefusal } =
+        await import('@/services/wallet/falconDeletionGuard');
+      const refusal = await falconDeletionRefusal(target);
+      if (refusal) {
+        cancelDeletion();
+        Alert.alert(refusal.title, refusal.message);
+        return;
+      }
+    }
     const keyHolding = await isListDeletionProtected(target);
     if (keyHolding) {
       // A post-quantum account's phrase restores it here too, so it gets the

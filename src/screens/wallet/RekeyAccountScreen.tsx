@@ -32,6 +32,9 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import RekeyToLedger from '@/components/ledger/RekeyToLedger';
 import AirgapVerificationFlow from '@/components/rekey/AirgapVerificationFlow';
+import RekeyToPostQuantum, {
+  POST_QUANTUM_UPGRADE_CONFIRM_COPY,
+} from '@/components/rekey/RekeyToPostQuantum';
 import { useTheme } from '@/contexts/ThemeContext';
 import { NetworkId } from '@/types/network';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
@@ -46,8 +49,16 @@ import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
 import {
   filterOwnKeyAccounts,
   filterUsableOwnKeyAccounts,
+  findFalconSigner,
+  isOwnKeyType,
   OwnKeyAccount,
 } from '@/services/wallet/ownKeyCustody';
+import {
+  postQuantumRepairCandidate,
+  restorePostQuantumSigner,
+} from '@/services/wallet/postQuantumUpgrade';
+import { useExperimentalStore } from '@/store/experimentalStore';
+import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   isPostQuantumRecord,
@@ -67,7 +78,7 @@ interface RekeyAccountParams {
   accountId: string;
 }
 
-type RekeyFlow = 'standard' | 'ledger' | 'reverse' | 'airgap';
+type RekeyFlow = 'standard' | 'ledger' | 'reverse' | 'airgap' | 'postquantum';
 
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
@@ -175,7 +186,10 @@ export default function RekeyAccountScreen() {
         ownKeyAccounts?.find(
           (acc) =>
             acc.address.toUpperCase() === networkAuthAddress.toUpperCase()
-        ))
+        ) ??
+        // A post-quantum key signs the removal (with its 3x fee); the
+        // account's own key must still be usable (sourceSignsAfterwards).
+        findFalconSigner(networkAuthAddress, accounts))
       : undefined;
 
   // Removing the rekey hands authority back to the source's own key, so the
@@ -189,9 +203,80 @@ export default function RekeyAccountScreen() {
   // We can reverse rekey if we hold the auth signer AND the source's own key
   const canReverseRekey = !!authSignerAccount && sourceSignsAfterwards;
 
+  // The post-quantum upgrade and the repair are behind the experimental flag
+  // and need a device that passed the Falcon self-test. The upgrade is for an
+  // account whose own key is usable and that isn't rekeyed on this network.
+  const postQuantumEnabled = useExperimentalStore(
+    (state) => state.postQuantumEnabled
+  );
+  const falconState = useFalconReadyState();
+  const postQuantumOffered = postQuantumEnabled && falconState === 'ready';
+  const sourceKeyUsable =
+    !!sourceAccount &&
+    isOwnKeyType(sourceAccount) &&
+    !!usableOwnKeyAccounts?.some((acc) => acc.id === sourceAccount.id);
+  const canUpgrade =
+    postQuantumOffered &&
+    sourceKeyUsable &&
+    !loadingRekeyInfo &&
+    !!networkRekeyInfo &&
+    networkRekeyInfo.unavailable !== true &&
+    !isSourceRekeyed;
+
+  // Repair: rekeyed here to an address no wallet record holds, which may be
+  // the post-quantum key this account's own phrase derives. One Falcon keygen,
+  // run only once the cheaper checks pass. The answer belongs to the address
+  // and network it was checked for.
+  const repairCheck =
+    postQuantumOffered &&
+    sourceKeyUsable &&
+    isSourceRekeyed &&
+    !!networkAuthAddress &&
+    !accounts.some(
+      (acc) => acc.address.toUpperCase() === networkAuthAddress.toUpperCase()
+    )
+      ? `${selectedNetworkId}:${networkAuthAddress}`
+      : null;
+  const [repairAnswer, setRepairAnswer] = useState<{
+    key: string;
+    offer: boolean;
+  } | null>(null);
+  const [isRestoring, setIsRestoring] = useState(false);
+  // Keyed on primitives, not the account object: every wallet-store write
+  // makes a new one, and each run reads the key and runs a keygen.
+  const sourceId = sourceAccount?.id;
+  const sourceAddress = sourceAccount?.address;
+  useEffect(() => {
+    if (!repairCheck || !sourceId || !sourceAddress || !networkAuthAddress) {
+      return;
+    }
+    const account = useWalletStore
+      .getState()
+      .wallet?.accounts.find(
+        (acc) => acc.id === sourceId && acc.address === sourceAddress
+      );
+    if (!account) return;
+    let cancelled = false;
+    void postQuantumRepairCandidate(account, networkAuthAddress).then(
+      (offer) => {
+        if (!cancelled) setRepairAnswer({ key: repairCheck, offer });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [repairCheck, sourceId, sourceAddress, networkAuthAddress]);
+  const showRepair =
+    !!repairCheck &&
+    repairAnswer?.key === repairCheck &&
+    repairAnswer.offer &&
+    !!networkAuthAddress;
+
   const isReverseFlow = rekeyFlow === 'reverse';
   const isLedgerFlow = rekeyFlow === 'ledger';
   const isAirgapFlow = rekeyFlow === 'airgap';
+  const isPostQuantumFlow = rekeyFlow === 'postquantum';
+  // The upgrade has no target to pick: it makes its own.
   const hasTargetSelection =
     rekeyFlow === 'standard'
       ? !!selectedStandardAccount
@@ -199,7 +284,9 @@ export default function RekeyAccountScreen() {
         ? !!selectedLedgerAccount
         : rekeyFlow === 'airgap'
           ? !!selectedAirgapAccount
-          : true;
+          : rekeyFlow === 'postquantum'
+            ? canUpgrade
+            : true;
   const isProceedDisabled =
     (rekeyFlow !== 'reverse' && !hasTargetSelection) ||
     // Custody can drop after the reverse flow was entered (TASK-425 U3).
@@ -215,7 +302,9 @@ export default function RekeyAccountScreen() {
         ? airgapVerified
           ? 'Rekey to Airgap Signer'
           : 'Verify Airgap Signer'
-        : 'Rekey Account';
+        : isPostQuantumFlow
+          ? 'Upgrade Account'
+          : 'Rekey Account';
 
   useEffect(() => {
     return () => {
@@ -247,13 +336,17 @@ export default function RekeyAccountScreen() {
           if (rekeyFlow === 'reverse' && !rekeyInfo.isRekeyed) {
             setRekeyFlow('standard');
           }
+          // The upgrade is only for an account not rekeyed on this network.
+          if (rekeyFlow === 'postquantum' && rekeyInfo.isRekeyed) {
+            setRekeyFlow('standard');
+          }
         }
       } catch (error) {
         console.error('Failed to fetch rekey info:', redactError(error));
         if (!isCancelled) {
           setNetworkRekeyInfo(null);
           // Reset to standard flow on error
-          if (rekeyFlow === 'reverse') {
+          if (rekeyFlow === 'reverse' || rekeyFlow === 'postquantum') {
             setRekeyFlow('standard');
           }
         }
@@ -273,6 +366,17 @@ export default function RekeyAccountScreen() {
 
   useEffect(() => {
     if (!sourceAccount || !wallet) {
+      return;
+    }
+
+    // The upgrade's target doesn't exist yet: the upgrade service checks it
+    // when it has made it. A validation still running from the flow before
+    // was cancelled by this effect's cleanup, so its late result can't land
+    // here; its isValidating is cleared, or Upgrade Account stays disabled.
+    // (Entering the flow clears them too.)
+    if (rekeyFlow === 'postquantum') {
+      setIsValidating(false);
+      setValidationErrors([]);
       return;
     }
 
@@ -431,6 +535,19 @@ export default function RekeyAccountScreen() {
       return;
     }
 
+    if (rekeyFlow === 'postquantum') {
+      if (!canUpgrade) return;
+      Alert.alert(
+        'Upgrade to a post-quantum key?',
+        POST_QUANTUM_UPGRADE_CONFIRM_COPY,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Upgrade', onPress: () => handleStartRekey() },
+        ]
+      );
+      return;
+    }
+
     const targetAccount =
       rekeyFlow === 'ledger'
         ? selectedLedgerAccount
@@ -514,6 +631,54 @@ export default function RekeyAccountScreen() {
   const handleLedgerRekey = () => {
     setRekeyFlow('ledger');
     setValidationErrors([]);
+  };
+
+  const handlePostQuantumRekey = () => {
+    setRekeyFlow('postquantum');
+    setValidationErrors([]);
+    // A standard-flow validation may still be running; the flow change
+    // cancels it, so nothing else would clear this.
+    setIsValidating(false);
+  };
+
+  const handleRestorePostQuantum = () => {
+    if (!sourceAccount || !showRepair || !networkAuthAddress) return;
+    const sourceId = sourceAccount.id;
+    const networkId = selectedNetworkId;
+    const authAddress = networkAuthAddress;
+    Alert.alert(
+      'Restore post-quantum key',
+      `This account is rekeyed to ${formatAddress(authAddress)}, the post-quantum key made from its own recovery phrase, but that key isn't in this wallet. Add it back from this account's key?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Restore',
+          onPress: () => {
+            setIsRestoring(true);
+            void restorePostQuantumSigner(sourceId, networkId, authAddress)
+              .then(() => {
+                void useWalletStore
+                  .getState()
+                  .refresh()
+                  .catch(() => {});
+                Alert.alert(
+                  'Post-quantum Key Restored',
+                  'The post-quantum key that signs for this account is back in this wallet.'
+                );
+              })
+              .catch((error: unknown) => {
+                Alert.alert(
+                  'Restore Failed',
+                  error instanceof Error
+                    ? error.message
+                    : "The post-quantum key couldn't be restored."
+                );
+              })
+              .finally(() => setIsRestoring(false));
+          },
+        },
+      ]
+    );
   };
 
   const handleAirgapRekey = () => {
@@ -613,6 +778,25 @@ export default function RekeyAccountScreen() {
           ? selectedAirgapAccount
           : selectedStandardAccount;
 
+    // The upgrade names no target: the upgrade service makes and reads back
+    // its own.
+    if (rekeyFlow === 'postquantum') {
+      setCurrentRequest({
+        type: 'rekey',
+        account: sourceAccount,
+        networkId: selectedNetworkId,
+        rekeyParams: {
+          fromAddress: sourceAccount.address,
+          note: 'Upgrade to a post-quantum key',
+          networkId: selectedNetworkId,
+          postQuantumUpgrade: { sourceAccountId: sourceAccount.id },
+        },
+      });
+      setIsProcessing(true);
+      setShowAuthModal(true);
+      return;
+    }
+
     // Create unified transaction request
     const request: UnifiedTransactionRequest = {
       type: rekeyFlow === 'reverse' ? 'rekey_reverse' : 'rekey',
@@ -647,6 +831,15 @@ export default function RekeyAccountScreen() {
     try {
       setShowAuthModal(false);
       setCurrentRequest(null);
+
+      // The upgrade may have added the post-quantum key's account whatever
+      // the outcome: re-read the wallet.
+      if (rekeyFlow === 'postquantum') {
+        void useWalletStore
+          .getState()
+          .refresh()
+          .catch(() => {});
+      }
 
       if (success && result?.transactionId) {
         // TASK-452: custody metadata is written only for a CONFIRMED rekey. A
@@ -727,16 +920,20 @@ export default function RekeyAccountScreen() {
               ? 'Ledger Rekey Successful'
               : rekeyFlow === 'airgap'
                 ? 'Airgap Rekey Successful'
-                : 'Rekey Successful';
+                : rekeyFlow === 'postquantum'
+                  ? 'Upgrade Complete'
+                  : 'Rekey Successful';
 
         const message =
-          rekeyFlow === 'reverse'
-            ? `Account rekey has been removed successfully!\n\nYou now have full control of this account again.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
-            : rekeyFlow === 'ledger'
-              ? `Account has been rekeyed to your Ledger device successfully!\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
-              : rekeyFlow === 'airgap'
-                ? `Account has been rekeyed to your airgap signer successfully!\n\nFuture transactions will require signing via QR code.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
-                : `Account has been rekeyed successfully!\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`;
+          rekeyFlow === 'postquantum'
+            ? `This account now signs with its post-quantum key on ${NETWORK_CONFIGURATIONS[selectedNetworkId].name}. Each send costs 3x the network fee.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
+            : rekeyFlow === 'reverse'
+              ? `Account rekey has been removed successfully!\n\nYou now have full control of this account again.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
+              : rekeyFlow === 'ledger'
+                ? `Account has been rekeyed to your Ledger device successfully!\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
+                : rekeyFlow === 'airgap'
+                  ? `Account has been rekeyed to your airgap signer successfully!\n\nFuture transactions will require signing via QR code.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
+                  : `Account has been rekeyed successfully!\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`;
 
         Alert.alert(title, message, [
           {
@@ -773,7 +970,11 @@ export default function RekeyAccountScreen() {
         }
 
         Alert.alert(
-          rekeyFlow === 'reverse' ? 'Remove Rekey Failed' : 'Rekey Failed',
+          rekeyFlow === 'reverse'
+            ? 'Remove Rekey Failed'
+            : rekeyFlow === 'postquantum'
+              ? 'Upgrade Failed'
+              : 'Rekey Failed',
           errorMessage
         );
       }
@@ -860,7 +1061,9 @@ export default function RekeyAccountScreen() {
             ? 'Remove rekey and return control to account'
             : isLedgerFlow
               ? 'Transfer signing authority to a Ledger account'
-              : 'Transfer signing authority to another account'
+              : isPostQuantumFlow
+                ? "Sign with a post-quantum key from this account's phrase"
+                : 'Transfer signing authority to another account'
         }
         showBackButton
         onBackPress={() => navigation.goBack()}
@@ -934,6 +1137,35 @@ export default function RekeyAccountScreen() {
                     Currently rekeyed to: {formatAddress(networkAuthAddress)}
                   </Text>
                 </View>
+              ) : null}
+              {showRepair && !loadingRekeyInfo ? (
+                <TouchableOpacity
+                  style={[
+                    styles.repairButton,
+                    {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                    isRestoring && { opacity: 0.6 },
+                  ]}
+                  onPress={handleRestorePostQuantum}
+                  disabled={isRestoring || isProcessing}
+                  accessibilityRole="button"
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={16}
+                    color={theme.colors.primary}
+                  />
+                  <Text
+                    style={[
+                      styles.repairButtonText,
+                      { color: theme.colors.primary },
+                    ]}
+                  >
+                    Restore post-quantum key
+                  </Text>
+                </TouchableOpacity>
               ) : null}
             </View>
           </View>
@@ -1123,6 +1355,46 @@ export default function RekeyAccountScreen() {
               </TouchableOpacity>
             )}
 
+            {canUpgrade ? (
+              <TouchableOpacity
+                style={[
+                  styles.rekeyTypeOption,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                  },
+                  rekeyFlow === 'postquantum' && {
+                    borderColor: theme.colors.primary,
+                    backgroundColor: theme.colors.primaryLight,
+                  },
+                ]}
+                onPress={handlePostQuantumRekey}
+              >
+                <Ionicons
+                  name="shield-checkmark-outline"
+                  size={20}
+                  color={
+                    rekeyFlow === 'postquantum'
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.rekeyTypeText,
+                    {
+                      color:
+                        rekeyFlow === 'postquantum'
+                          ? theme.colors.primary
+                          : theme.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  Upgrade to Post-quantum Key
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             {isSourceRekeyed ? (
               <TouchableOpacity
                 style={[
@@ -1266,6 +1538,14 @@ export default function RekeyAccountScreen() {
                 navigation.getParent()?.navigate('LedgerAccountImport' as never)
               }
               isBusy={isProcessing}
+            />
+          </View>
+        )}
+
+        {isPostQuantumFlow && (
+          <View style={styles.section}>
+            <RekeyToPostQuantum
+              networkName={NETWORK_CONFIGURATIONS[selectedNetworkId].name}
             />
           </View>
         )}
@@ -1421,8 +1701,8 @@ export default function RekeyAccountScreen() {
           </View>
         )}
 
-        {/* Validation Results */}
-        {hasTargetSelection && (
+        {/* Validation Results (the upgrade's target doesn't exist yet) */}
+        {hasTargetSelection && !isPostQuantumFlow && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
               Validation
@@ -1516,9 +1796,11 @@ export default function RekeyAccountScreen() {
           <Text style={[styles.warningText, { color: theme.colors.warning }]}>
             {isReverseFlow
               ? '• This will remove the current rekey and return control to the original account\n• You will regain full signing authority\n• The account address will remain the same\n• This action can be undone by rekeying again later'
-              : isLedgerFlow
-                ? '• This will transfer signing authority to your Ledger device\n• Keep the Ledger account available to sign future transactions\n• The account address remains the same\n• You can rekey back to a wallet account later if needed'
-                : '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality'}
+              : isPostQuantumFlow
+                ? "• The account address and its recovery phrase stay the same\n• Its post-quantum key is added to this wallet as its own account; it can't be deleted while it signs for this one\n• You can remove the rekey later with Remove Rekey"
+                : isLedgerFlow
+                  ? '• This will transfer signing authority to your Ledger device\n• Keep the Ledger account available to sign future transactions\n• The account address remains the same\n• You can rekey back to a wallet account later if needed'
+                  : '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality'}
           </Text>
         </View>
       </ScrollView>
@@ -1815,6 +2097,21 @@ const styles = StyleSheet.create({
   },
   verificationBadge: {
     marginLeft: 8,
+  },
+  repairButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  repairButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
   verificationNeeded: {
     fontSize: 12,
