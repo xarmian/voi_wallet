@@ -14,17 +14,12 @@ import {
   VOI_ARC200_TOKEN_MAPPINGS,
 } from '@/constants/token-mappings';
 import { fetchBuffered } from '@/utils/fetchBuffered';
+import { isExcludedMappingToken } from './excludedTokens';
 
 const CACHE_KEY = '@voi_wallet_token_mappings';
 const CACHE_TIMESTAMP_KEY = '@voi_wallet_token_mappings_timestamp';
 const CACHE_VERSION_KEY = '@voi_wallet_token_mappings_version';
 const CURRENT_CACHE_VERSION = '9'; // Increment this when token mappings structure changes
-
-// Algorand ASA 2320775407 no longer represents VOI: never map it to VOI.
-const EXCLUDED_TOKEN = {
-  networkId: NetworkId.ALGORAND_MAINNET,
-  assetId: 2320775407,
-};
 
 function normalizeMappings(mappings: TokenMapping[]): TokenMapping[] {
   const nativeVoi: TokenMapping = {
@@ -55,10 +50,8 @@ function normalizeMappings(mappings: TokenMapping[]): TokenMapping[] {
 
     const tokens = mapping.tokens.filter(
       (token) =>
-        !(
-          token.networkId === EXCLUDED_TOKEN.networkId &&
-          token.assetId === EXCLUDED_TOKEN.assetId
-        ) && !(token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0)
+        !isExcludedMappingToken(token.networkId, token.assetId) &&
+        !(token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0)
     );
     if (tokens.length > 0) {
       normalized.push({ ...mapping, tokens });

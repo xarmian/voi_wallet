@@ -282,6 +282,8 @@ afterEach(() => jest.restoreAllMocks());
 it.each([
   ['Home send without route params', undefined],
   ['VOI asset screen send', { assetId: 0, mappingId: 'voi-voi' }],
+  // Single-network asset detail: the route names the network but no mapping.
+  ['asset detail send without a mapping id', { assetId: 0, networkId: VOI }],
 ])(
   '%s offers and selects Voi native VOI with real mappings',
   async (_name, params) => {
