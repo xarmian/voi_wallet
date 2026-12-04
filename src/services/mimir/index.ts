@@ -105,6 +105,20 @@ export interface Arc200BatchBalancesResult {
   failed: Set<string>;
 }
 
+/**
+ * Mimir's account info. Only the fields the app reads are typed, all
+ * optional: the body is outside this app's control.
+ */
+export interface MimirAccountInfoResponse {
+  account?: {
+    created_round?: number;
+    /** The indexer's key type, e.g. "sig", "msig", "lsig", "pqsig". */
+    key_type?: string | null;
+    [field: string]: unknown;
+  } | null;
+  [field: string]: unknown;
+}
+
 export interface MimirApiConfig {
   baseUrl: string;
   timeout: number;
@@ -478,7 +492,8 @@ export class MimirApiService {
     return { ...this.config };
   }
 
-  async getAccountInfo(address: string): Promise<any> {
+  /** GET {baseUrl}/account/info?accountId={address} (Voi Mimir). */
+  async getAccountInfo(address: string): Promise<MimirAccountInfoResponse> {
     try {
       const url = new URL(`${this.config.baseUrl}/account/info`);
       url.searchParams.append('accountId', address);
@@ -492,7 +507,7 @@ export class MimirApiService {
         );
       }
 
-      const data = await response.json();
+      const data: MimirAccountInfoResponse = await response.json();
       return data;
     } catch (error) {
       if (error instanceof MimirApiError) {

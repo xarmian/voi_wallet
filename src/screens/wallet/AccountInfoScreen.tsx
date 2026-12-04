@@ -30,6 +30,7 @@ import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { NetworkService } from '@/services/network';
 import { MimirApiService } from '@/services/mimir';
 import { NetworkId } from '@/types/network';
+import { accountKeyTypeLabel } from '@/utils/accountKeyType';
 import { MappedAsset } from '@/services/token-mapping/types';
 import EnvoiService from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -139,6 +140,8 @@ export default function AccountInfoScreen() {
   const [voiAccountInfo, setVoiAccountInfo] = useState<any>(null);
   const [algoAccountInfo, setAlgoAccountInfo] = useState<any>(null);
   const [accountAge, setAccountAge] = useState<string>('Loading...');
+  // Display only: from Voi's Mimir, which reports the indexer's key type.
+  const [keyTypeLabel, setKeyTypeLabel] = useState<string | null>(null);
   const route = useRoute<AccountInfoScreenRouteProp>();
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
@@ -210,7 +213,10 @@ export default function AccountInfoScreen() {
     try {
       // Get account creation round from MimirAPI
       const mimirService = MimirApiService.getInstance();
+      setKeyTypeLabel(null);
       const accountData = await mimirService.getAccountInfo(address);
+      // Mimir serves Voi only.
+      setKeyTypeLabel(accountKeyTypeLabel(accountData, NetworkId.VOI_MAINNET));
 
       if (!accountData?.account?.created_round) {
         setAccountAge('Unable to determine');
@@ -645,6 +651,16 @@ export default function AccountInfoScreen() {
             title={isOwnAccount ? 'Account Information' : 'User Profile'}
             showVerifiedBadge={false}
           />
+
+          {keyTypeLabel && (
+            <BlurredContainer
+              style={styles.card}
+              borderRadius={theme.borderRadius.lg}
+            >
+              <Text style={styles.statLabel}>Voi Network</Text>
+              <Text style={styles.statValue}>{keyTypeLabel}</Text>
+            </BlurredContainer>
+          )}
 
           {/* Account Stats */}
           <View style={styles.statsContainer}>
