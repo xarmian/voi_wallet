@@ -35,6 +35,7 @@ import {
   FalconSigningCheckError,
   isPostQuantumRecord,
   POST_QUANTUM_KEY_EXPORT_COPY,
+  POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_REKEYED_ON_CHAIN_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
@@ -481,7 +482,8 @@ export class SecureKeyManager {
 
   /**
    * Signs on a falcon route. In order, each refusal before any key is read:
-   * the opt-in, a decoded transaction, the network (the transaction's genesis
+   * the opt-in, a decoded transaction, a rekey of the record itself (refused
+   * before any network lookup), the network (the transaction's genesis
    * hash must be the queried network's), and the fee floor against that
    * network's minimum fee. Then the record's entropy is read through
    * AccountSecureStorage (this.getPrivateKey refuses a post-quantum record: it
@@ -504,6 +506,17 @@ export class SecureKeyManager {
       throw new FalconSigningCheckError(
         'A post-quantum signature needs a decoded transaction'
       );
+    }
+    // This version never rekeys a post-quantum record: once one is rekeyed on
+    // chain its route reads unavailable, so nothing here could sign for it
+    // again, undo included. The record's own transaction with any rekeyTo is
+    // refused, whatever the caller. (An account rekeyed TO the record is a
+    // different sender and keeps its path.)
+    if (
+      transaction.rekeyTo !== undefined &&
+      transaction.sender.toString() === route.signingAddress
+    ) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_REKEY_COPY);
     }
 
     const networkService = NetworkService.getInstance(networkId);

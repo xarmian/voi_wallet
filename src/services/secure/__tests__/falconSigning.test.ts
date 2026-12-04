@@ -11,6 +11,7 @@ const mockGetCurrentWallet = jest.fn();
 const mockGetPrivateKey = jest.fn();
 const mockGetAccountRekeyInfo = jest.fn();
 const mockGetSuggestedParams = jest.fn();
+const mockSubmit = jest.fn();
 
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
@@ -29,6 +30,7 @@ jest.mock('@/services/network', () => {
       mockGetAccountRekeyInfo(...args),
     getSuggestedParams: () => mockGetSuggestedParams(networkId),
     getCurrentNetworkId: () => networkId ?? 'voi-mainnet',
+    submitTransaction: (...args: unknown[]) => mockSubmit(...args),
   });
   return {
     NetworkService: { getInstance: instance },
@@ -58,7 +60,7 @@ jest.mock('@/services/ledger/transport', () => ({
   },
 }));
 jest.mock('@/services/security/transactionTracker', () => ({
-  TransactionTracker: {},
+  TransactionTracker: { recordTransaction: async () => {} },
 }));
 
 import algosdk from 'algosdk';
@@ -68,6 +70,7 @@ import { TransactionService } from '@/services/transactions';
 import {
   FalconFeeTooLowError,
   FalconSigningCheckError,
+  POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_UNSUPPORTED_COPY,
   PostQuantumUnsupportedError,
 } from '../falcon/postQuantum';
@@ -169,6 +172,8 @@ beforeEach(() => {
   mockGetAccountRekeyInfo.mockImplementation(async (addr: string) =>
     addr === A ? { isRekeyed: true, authAddress: F } : { isRekeyed: false }
   );
+  mockSubmit.mockReset();
+  mockSubmit.mockResolvedValue({ txId: 'TXID', confirmed: true });
   mockGetSuggestedParams.mockReset();
   mockGetSuggestedParams.mockResolvedValue({
     flatFee: false,
@@ -428,4 +433,161 @@ describe('the transaction service and Falcon refusals', () => {
     );
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
   });
+});
+
+// This version never rekeys a post-quantum record: once F is rekeyed on chain
+// its route reads unavailable, so the app could never sign for F again, undo
+// included. The signer refuses F's own rekey whatever the caller or the UI.
+describe('a post-quantum record never signs its own rekey', () => {
+  const T = v1.ed25519Address; // a standard account the rekey would target
+  const standardT = { ...standardA, id: 'std-t', address: T };
+
+  function rekeyTxnFrom(
+    sender: string,
+    rekeyTo: string,
+    fee = 3000
+  ): algosdk.Transaction {
+    return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender,
+      receiver: sender,
+      amount: 0,
+      rekeyTo,
+      suggestedParams: {
+        flatFee: true,
+        fee,
+        minFee: 1000,
+        firstValid: 1000,
+        lastValid: 2000,
+        genesisID: 'voimain-v1.0',
+        genesisHash: new Uint8Array(Buffer.from(VOI_GH, 'base64')),
+      },
+    });
+  }
+
+  beforeEach(() => {
+    mockGetCurrentWallet.mockResolvedValue({
+      accounts: [falconRecord(), standardA, standardT],
+    });
+    // The real network's parameters, so a rekey that isn't refused would
+    // build, sign and submit.
+    mockGetSuggestedParams.mockResolvedValue({
+      flatFee: false,
+      fee: 0n,
+      minFee: 1000n,
+      firstValid: 1000n,
+      lastValid: 2000n,
+      genesisID: 'voimain-v1.0',
+      genesisHash: new Uint8Array(Buffer.from(VOI_GH, 'base64')),
+    });
+  });
+
+  it.each([
+    ['to another account', () => T],
+    ['back to itself', () => F],
+  ])(
+    "F's rekey %s, opted in: refused with the rekey copy before the fee lookup and any key read",
+    async (_label, target) => {
+      const error = await sign(rekeyTxnFrom(F, target()), F, OPT_IN).catch(
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(PostQuantumUnsupportedError);
+      expect((error as Error).message).toBe(POST_QUANTUM_REKEY_COPY);
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(mockGetSuggestedParams).not.toHaveBeenCalled();
+    }
+  );
+
+  it("F's ordinary payment still signs", async () => {
+    const stxn = algosdk.decodeSignedTransaction(
+      await sign(txnFrom(F, 3000), F, OPT_IN)
+    );
+    expect(stxn.pqsig).toBeDefined();
+    expect(stxn.txn.rekeyTo).toBeUndefined();
+  });
+
+  it('an account rekeyed to F still signs its own rekey through F (unchanged)', async () => {
+    const stxn = algosdk.decodeSignedTransaction(
+      await sign(rekeyTxnFrom(A, A), A, OPT_IN)
+    );
+    expect(stxn.txn.sender.toString()).toBe(A);
+    expect(stxn.txn.rekeyTo?.toString()).toBe(A);
+    expect(stxn.sgnr?.toString()).toBe(F);
+    expect(stxn.pqsig!.slt).toBe(5);
+    expect(mockGetPrivateKey).toHaveBeenCalledWith('pq-1', '1234');
+  });
+
+  it("the service's rekey for F, opted in as the unified signer does: refused, no key read, nothing submitted, not retried", async () => {
+    const signer = jest.spyOn(SecureKeyManager, 'signTransaction');
+    try {
+      const error = await TransactionService.sendRekeyTransaction(
+        {
+          fromAddress: F,
+          rekeyToAddress: T,
+          networkId: NetworkId.VOI_MAINNET,
+        },
+        { address: F },
+        '1234',
+        undefined,
+        { allowPostQuantum: true }
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain(POST_QUANTUM_REKEY_COPY);
+      expect((error as Error).message).not.toMatch(/Attempt/);
+      expect(signer).toHaveBeenCalledTimes(1);
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(mockSubmit).not.toHaveBeenCalled();
+    } finally {
+      signer.mockRestore();
+    }
+  });
+
+  it("the service's reverse rekey for F, opted in: refused, no key read, nothing submitted, not retried", async () => {
+    const signer = jest.spyOn(SecureKeyManager, 'signTransaction');
+    try {
+      const error = await TransactionService.sendRekeyReverseTransaction(
+        { fromAddress: F, networkId: NetworkId.VOI_MAINNET },
+        { address: F },
+        '1234',
+        undefined,
+        { allowPostQuantum: true }
+      ).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toMatch(/Attempt/);
+      // The builder refuses first (F holds no ed25519 key to take authority
+      // back); the signer's refusal above is the backstop if it ever doesn't.
+      expect(signer).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(mockSubmit).not.toHaveBeenCalled();
+    } finally {
+      signer.mockRestore();
+    }
+  });
+
+  it('an account rekeyed to F still undoes its rekey through the service (unchanged)', async () => {
+    // The balance refresh it schedules isn't under test.
+    jest
+      .spyOn(
+        TransactionService as unknown as {
+          notifyTransactionSuccess: () => void;
+        },
+        'notifyTransactionSuccess'
+      )
+      .mockImplementation(() => {});
+    const result = await TransactionService.sendRekeyReverseTransaction(
+      { fromAddress: A, networkId: NetworkId.VOI_MAINNET },
+      { address: A },
+      '1234',
+      undefined,
+      { allowPostQuantum: true }
+    );
+    expect(result).toEqual({ txId: 'TXID', confirmed: true });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    const stxn = algosdk.decodeSignedTransaction(mockSubmit.mock.calls[0][0]);
+    expect(stxn.txn.sender.toString()).toBe(A);
+    expect(stxn.txn.rekeyTo?.toString()).toBe(A);
+    expect(stxn.sgnr?.toString()).toBe(F);
+    expect(reads.every(allZero)).toBe(true);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
 });
