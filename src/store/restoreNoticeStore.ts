@@ -1,8 +1,9 @@
 /**
  * The restore-result notice shown on Home after a phrase or file restore that
  * involved post-quantum accounts: what was added, the accounts offered, and
- * the background salt scan (also a background re-run's changed result). In memory only (the scan's summary persists on
- * the account record); cleared by dismissing it and by Delete Everything.
+ * the background salt scan (also a background re-run's changed result). In
+ * memory only (the scan's summary persists on the account record); cleared by
+ * dismissing it and by Delete Everything.
  */
 import { create } from 'zustand';
 import { registerWipeReset } from '@/services/wipe/gate';
