@@ -65,6 +65,8 @@ import { registerNavigationCallbacks } from '@/services/navigation/callbackRegis
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { ARC200_RECONFIRM_MESSAGE } from '@/services/transactions/arc200MbrRace';
 import { useArc200Confirmation } from '@/hooks/useArc200Confirmation';
+import { usePostQuantumSigner } from '@/hooks/usePostQuantumSigner';
+import { POST_QUANTUM_CLAIM_COPY } from '@/services/secure/falcon/postQuantum';
 import {
   FLOW_LAPSE_TITLE,
   FLOW_WITHHELD_BEFORE_SEND_MESSAGE,
@@ -283,9 +285,18 @@ export default function ClaimTokenScreen() {
     []
   );
 
+  // Claims sign with activeAccount on CLAIM_NETWORK_ID. A post-quantum signer
+  // can't claim in this version, so no group is built for it; 'loading' holds
+  // the build back until the signer is known.
+  const postQuantumSigner = usePostQuantumSigner(
+    activeAccount?.address,
+    CLAIM_NETWORK_ID
+  );
+
   const buildClaim = useCallback(
     (forceMbrPayment = false) => {
       if (
+        postQuantumSigner !== false ||
         !activeAccount?.address ||
         !algosdk.isValidAddress(finalRecipientAddress)
       )
@@ -301,7 +312,7 @@ export default function ClaimTokenScreen() {
         forceMbrPayment,
       });
     },
-    [activeAccount, finalRecipientAddress, claimableItem]
+    [activeAccount, finalRecipientAddress, claimableItem, postQuantumSigner]
   );
   const {
     group: txnGroup,
@@ -457,6 +468,7 @@ export default function ClaimTokenScreen() {
   ]);
 
   const canClaim =
+    postQuantumSigner === false &&
     activeAccount?.address &&
     finalRecipientAddress &&
     algosdk.isValidAddress(finalRecipientAddress) &&
@@ -667,6 +679,11 @@ export default function ClaimTokenScreen() {
             )}
           </GlassCard>
 
+          {postQuantumSigner === true && (
+            <Text style={[styles.errorText, styles.postQuantumNotice]}>
+              {POST_QUANTUM_CLAIM_COPY}
+            </Text>
+          )}
           {!!buildError && (
             <ErrorStateView
               error={buildError}
@@ -856,6 +873,10 @@ const createStyles = (theme: Theme) =>
       fontSize: 12,
       color: theme.colors.error,
       marginTop: 6,
+    },
+    postQuantumNotice: {
+      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
     },
     resolvedText: {
       fontSize: 12,
