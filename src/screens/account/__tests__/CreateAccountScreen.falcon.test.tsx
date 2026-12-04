@@ -149,7 +149,7 @@ function deferred<T>() {
 }
 
 const PHRASE_ONLY_NOTE =
-  /This phrase restores a post-quantum account in Voi Wallet\. Other wallets that restore it will show a different, empty account\./;
+  /This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts\. Other wallets that restore it will show a different, empty account\./;
 
 async function renderReady() {
   mockReadyState = 'ready';

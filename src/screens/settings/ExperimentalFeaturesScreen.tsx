@@ -17,6 +17,7 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import { useIsSignerMode } from '@/store/remoteSignerStore';
 import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 import {
   falconSelfTestResult,
@@ -116,8 +117,8 @@ function falconSelfTestText(
 }
 
 /**
- * Read-only status row: whether this device passes the Falcon self-test, with
- * its keygen and sign timings. It joins the one shared self-test run, started
+ * Read-only status row, off a signer device: whether this device passes the
+ * Falcon self-test, with its keygen and sign timings. It joins the one shared self-test run, started
  * when the app is idle, and never runs the self-test on this screen's
  * interaction path.
  */
@@ -231,6 +232,8 @@ export default function ExperimentalFeaturesScreen() {
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
+  // A signer (airgap) device holds no post-quantum account: no self-test row.
+  const isSignerMode = useIsSignerMode();
 
   return (
     <NFTBackground>
@@ -284,7 +287,7 @@ export default function ExperimentalFeaturesScreen() {
               value={allowUnsupportedNetworks}
               onValueChange={setAllowUnsupportedNetworks}
             />
-            <FalconSelfTestRow />
+            {!isSignerMode && <FalconSelfTestRow />}
           </GlassCard>
 
           {/* Info Card */}

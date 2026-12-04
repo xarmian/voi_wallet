@@ -357,7 +357,7 @@ it('pins the target for the screen lifetime', async () => {
 });
 
 const postQuantumNote =
-  'This phrase restores a post-quantum account in Voi Wallet. Other wallets that restore it will show a different, empty account.';
+  'This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore it will show a different, empty account.';
 
 it('Settings offers the recovery phrase of a post-quantum account without a key probe', async () => {
   mockActive = account({ type: AccountType.FALCON, authAddress: undefined });

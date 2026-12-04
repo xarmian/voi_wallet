@@ -1,6 +1,6 @@
 /**
  * The read-only Falcon self-test row. Post-quantum accounts have no toggle;
- * the row is always shown, joins the shared, idle-scheduled self-test run on
+ * the row is shown on every device but a signer (airgap) device, joins the shared, idle-scheduled self-test run on
  * mount, and never runs the self-test itself.
  */
 
@@ -13,6 +13,10 @@ import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
+let mockSignerMode = false;
+jest.mock('@/store/remoteSignerStore', () => ({
+  useIsSignerMode: () => mockSignerMode,
+}));
 jest.mock('@/services/secure/falcon/selfTest', () => ({
   runFalconSelfTest: jest.fn(),
 }));
@@ -83,6 +87,16 @@ beforeEach(() => {
   mockResult = undefined;
   mockState = 'idle';
   mockListeners.clear();
+  mockSignerMode = false;
+});
+
+it('shows no self-test row on a signer device, and starts no self-test', async () => {
+  settleWith('never');
+  mockSignerMode = true;
+  const view = await render(<ExperimentalFeaturesScreen />);
+
+  expect(view.queryByText(/Falcon self-test/)).toBeNull();
+  expect(mockStart).not.toHaveBeenCalled();
 });
 
 it('has no post-quantum toggle; the self-test row shows on mount', async () => {

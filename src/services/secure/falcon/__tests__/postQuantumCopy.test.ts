@@ -10,13 +10,13 @@ import {
 
 it('the phrase restore copy reads exactly', () => {
   expect(POST_QUANTUM_PHRASE_RESTORE_COPY).toBe(
-    'This phrase restores a post-quantum account in Voi Wallet. Other wallets that restore it will show a different, empty account.'
+    'This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore it will show a different, empty account.'
   );
 });
 
 it('the delete note reads exactly', () => {
   expect(POST_QUANTUM_DELETE_NOTE).toBe(
-    'Its phrase restores it in Voi Wallet. Other wallets that restore this phrase will show a different, empty account.'
+    'Its phrase restores it in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore this phrase will show a different, empty account.'
   );
 });
 

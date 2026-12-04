@@ -63,6 +63,8 @@ const mockWalletState: {
 // The Falcon self-test state, and the shared run the screen starts on mount.
 let mockFalconState = 'idle';
 const mockStartSelfTest = jest.fn(async () => true);
+// A signer (airgap) device: no post-quantum upgrade or repair, no self-test.
+let mockSignerMode = false;
 const mockRepairCandidate = jest.fn(
   async (_account: unknown, _address: string) => false
 );
@@ -98,6 +100,10 @@ jest.mock('@/store/walletStore', () => ({
 
 jest.mock('@/services/secure/falcon/falconReady', () => ({
   startFalconSelfTest: () => mockStartSelfTest(),
+}));
+
+jest.mock('@/store/remoteSignerStore', () => ({
+  useIsSignerMode: () => mockSignerMode,
 }));
 
 jest.mock('@/hooks/useFalconReadyState', () => ({
@@ -348,6 +354,8 @@ beforeEach(() => {
   mockAuthState = { isAuthenticated: true, isLocked: false };
   mockAuthError = new Error('TransactionPool.Remember: overspend');
   mockFalconState = 'idle';
+  mockSignerMode = false;
+  mockStartSelfTest.mockClear();
   mockRepairCandidate.mockReset();
   mockRepairCandidate.mockResolvedValue(false);
   mockRestoreSigner.mockReset();
@@ -996,6 +1004,15 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
     expect(screen.getByText(UPGRADE)).toBeTruthy();
   });
 
+  it('is never offered on a signer device, which starts no self-test', async () => {
+    offerIt();
+    mockSignerMode = true;
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockStartSelfTest).not.toHaveBeenCalled();
+    expect(screen.queryByText(UPGRADE)).toBeNull();
+  });
+
   it('is offered for a standard account that is not rekeyed, with Falcon ready', async () => {
     offerIt();
     const screen = await render(<RekeyAccountScreen />);
@@ -1248,6 +1265,15 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     mockRepairCandidate.mockResolvedValue(false);
     const screen = await render(<RekeyAccountScreen />);
     await settle();
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
+  it('is not checked on a signer device', async () => {
+    mockSignerMode = true;
+    mockRepairCandidate.mockResolvedValue(true);
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).not.toHaveBeenCalled();
     expect(screen.queryByText(RESTORE)).toBeNull();
   });
 

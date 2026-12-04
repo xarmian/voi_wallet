@@ -335,6 +335,48 @@ describe('any other device', () => {
     );
   });
 
+  it('with a PIN: a pasted phrase imports with backupVerified false', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
+    );
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A_ADDR' }],
+      alreadyPresent: [],
+    });
+    const { screen } = await open({});
+    // Several words in one onChangeText: a paste or autofill.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Word 1'),
+      MOCK_MNEMONIC
+    );
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockImportResolved).toHaveBeenCalled());
+    expect(mockImportResolved.mock.calls[0][0]).toMatchObject({
+      plan: 'standard',
+      backupVerified: false,
+    });
+  });
+
+  it('onboarding: a pasted phrase hands SecuritySetup phraseTyped false', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
+    );
+    const { navigation, screen } = await open();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Word 1'),
+      MOCK_MNEMONIC
+    );
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalled());
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      'SecuritySetup',
+      expect.objectContaining({
+        phraseTyped: false,
+        postQuantumPlan: 'standard',
+      })
+    );
+  });
+
   it('with a PIN: a partial import says the post-quantum account was not added', async () => {
     mockResolve.mockResolvedValue(
       resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })

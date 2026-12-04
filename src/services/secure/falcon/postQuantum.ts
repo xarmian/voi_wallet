@@ -38,10 +38,10 @@ export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
  * ed25519 account of the same phrase, which is a different, empty account.
  */
 export const POST_QUANTUM_PHRASE_RESTORE_COPY =
-  'This phrase restores a post-quantum account in Voi Wallet. Other wallets that restore it will show a different, empty account.';
+  'This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore it will show a different, empty account.';
 /** Added to the standard phrase delete warning for a post-quantum account. */
 export const POST_QUANTUM_DELETE_NOTE =
-  'Its phrase restores it in Voi Wallet. Other wallets that restore this phrase will show a different, empty account.';
+  'Its phrase restores it in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore this phrase will show a different, empty account.';
 
 /** Phrase restore: the resolve step and its choice. */
 export const PHRASE_RESOLVING_COPY =
