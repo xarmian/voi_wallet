@@ -142,6 +142,19 @@ export class FalconFeeTooLowError extends Error {
   }
 }
 
+/**
+ * A Falcon signing check that refused before any key was read, other than the
+ * fee floor: a transaction that isn't decoded or isn't for the queried
+ * network, a network fee that couldn't be read, or a signing record that is
+ * gone. The message is for the user; nothing about keys is in it.
+ */
+export class FalconSigningCheckError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FalconSigningCheckError';
+  }
+}
+
 /** True only for a post-quantum record (a positive check). */
 export function isPostQuantumRecord(
   account: { type?: AccountType | string } | null | undefined

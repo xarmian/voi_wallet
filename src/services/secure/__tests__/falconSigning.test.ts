@@ -67,6 +67,7 @@ import { SecureKeyManager } from '../keyManager';
 import { TransactionService } from '@/services/transactions';
 import {
   FalconFeeTooLowError,
+  FalconSigningCheckError,
   POST_QUANTUM_UNSUPPORTED_COPY,
   PostQuantumUnsupportedError,
 } from '../falcon/postQuantum';
@@ -371,5 +372,60 @@ describe('the transaction service and Falcon refusals', () => {
     expect(error).toBeInstanceOf(FalconFeeTooLowError);
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
     expect(mockGetSuggestedParams).toHaveBeenCalledTimes(1);
+  });
+
+  const recover = (txn: algosdk.Transaction, networkId: NetworkId) =>
+    (
+      TransactionService as unknown as {
+        signTransactionWithRecovery: (...args: unknown[]) => Promise<unknown>;
+      }
+    )
+      .signTransactionWithRecovery(
+        { txn, txnBytes: algosdk.encodeUnsignedTransaction(txn) },
+        { address: F },
+        '1234',
+        2,
+        undefined,
+        networkId,
+        undefined,
+        OPT_IN
+      )
+      .catch((e: unknown) => e);
+
+  it('a failed fee lookup is not retried or relabelled', async () => {
+    mockGetSuggestedParams.mockRejectedValue(new Error('node down'));
+    const error = await recover(txnFrom(F, 3000), NetworkId.VOI_MAINNET);
+    expect(error).toBeInstanceOf(FalconSigningCheckError);
+    expect((error as Error).message).toBe(
+      "Couldn't check the network fee. Try again."
+    );
+    expect(mockGetSuggestedParams).toHaveBeenCalledTimes(1);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+  });
+
+  it('a transaction for another network is not retried or relabelled', async () => {
+    const error = await recover(txnFrom(F, 3000), NetworkId.ALGORAND_MAINNET);
+    expect(error).toBeInstanceOf(FalconSigningCheckError);
+    expect((error as Error).message).not.toMatch(/Attempt/);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+  });
+
+  it('a signing account gone from the wallet is not retried or relabelled', async () => {
+    // The route resolved to the record; the signer's re-read finds it gone.
+    const route = jest
+      .spyOn(SecureKeyManager, 'resolveSigningRoute')
+      .mockResolvedValue({
+        kind: 'falcon',
+        signingAccountId: falconRecord().id,
+        signingAddress: F,
+      });
+    mockGetCurrentWallet.mockResolvedValue({ accounts: [] });
+    const error = await recover(txnFrom(F, 3000), NetworkId.VOI_MAINNET);
+    route.mockRestore();
+    expect(error).toBeInstanceOf(FalconSigningCheckError);
+    expect((error as Error).message).toBe(
+      'The post-quantum signing account is no longer here'
+    );
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
   });
 });

@@ -26,6 +26,7 @@ import {
 } from '@/services/secure/keyManager';
 import {
   FalconFeeTooLowError,
+  FalconSigningCheckError,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
@@ -60,14 +61,15 @@ import {
 
 /**
  * A post-quantum refusal from the signer: a path without the opt-in, a fee
- * below the Falcon floor, a failed self-check, or Falcon unusable here. None
- * is a device problem, so none is relabelled or retried (a retry would only
- * read the key again).
+ * below the Falcon floor, a failed network or fee check, a failed self-check,
+ * or Falcon unusable here. None is a device problem, so none is relabelled or
+ * retried (a retry would only read the key again).
  */
 function isPostQuantumRefusal(error: unknown): boolean {
   return (
     error instanceof PostQuantumUnsupportedError ||
     error instanceof FalconFeeTooLowError ||
+    error instanceof FalconSigningCheckError ||
     error instanceof FalconSelfCheckError ||
     error instanceof FalconUnavailableError ||
     error instanceof FalconEntropyLengthError

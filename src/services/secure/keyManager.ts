@@ -32,6 +32,7 @@ import {
 import {
   FALCON_FEE_MULTIPLIER,
   FalconFeeTooLowError,
+  FalconSigningCheckError,
   isPostQuantumRecord,
   POST_QUANTUM_KEY_EXPORT_COPY,
   POST_QUANTUM_REKEYED_ON_CHAIN_COPY,
@@ -500,7 +501,9 @@ export class SecureKeyManager {
       throw new PostQuantumUnsupportedError();
     }
     if (!(transaction instanceof algosdk.Transaction)) {
-      throw new Error('A post-quantum signature needs a decoded transaction');
+      throw new FalconSigningCheckError(
+        'A post-quantum signature needs a decoded transaction'
+      );
     }
 
     const networkService = NetworkService.getInstance(networkId);
@@ -510,7 +513,7 @@ export class SecureKeyManager {
       ? Buffer.from(transaction.genesisHash).toString('base64')
       : undefined;
     if (!expectedGenesis || genesis !== expectedGenesis) {
-      throw new Error(
+      throw new FalconSigningCheckError(
         'This transaction is for a different network than the one it is being signed on.'
       );
     }
@@ -519,10 +522,10 @@ export class SecureKeyManager {
     try {
       minFee = BigInt((await networkService.getSuggestedParams()).minFee);
     } catch {
-      throw new Error(FEE_CHECK_FAILED_COPY);
+      throw new FalconSigningCheckError(FEE_CHECK_FAILED_COPY);
     }
     if (minFee <= 0n) {
-      throw new Error(FEE_CHECK_FAILED_COPY);
+      throw new FalconSigningCheckError(FEE_CHECK_FAILED_COPY);
     }
     const required = FALCON_FEE_MULTIPLIER * minFee;
     if (transaction.fee < required) {
@@ -538,7 +541,9 @@ export class SecureKeyManager {
       record.type !== AccountType.FALCON ||
       record.address !== route.signingAddress
     ) {
-      throw new Error('The post-quantum signing account is no longer here');
+      throw new FalconSigningCheckError(
+        'The post-quantum signing account is no longer here'
+      );
     }
 
     let entropy: Uint8Array | null = null;
