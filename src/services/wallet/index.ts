@@ -75,6 +75,7 @@ import {
   POST_QUANTUM_REPAIR_WATCH_CHANGED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
   postQuantumAddressTakenCopy,
   postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
@@ -529,11 +530,13 @@ export class MultiAccountWalletService {
    *    created through the journaled create, keeping the watch account's
    *    label, colour and hidden setting, and made active if the watch account
    *    was. A crash or a failed create between the two leaves no record at
-   *    the address, which the repair handles.
+   *    the address, which the repair handles, and loses those: the record it
+   *    then makes is named after the account.
    * Any other record is refused. A refusal made before anything is written
-   * throws PostQuantumRefusedError; any other failure is passed on as it is,
-   * for the restore to word from the wallet it reads afterwards. `entropy` is
-   * the caller's to zero.
+   * throws PostQuantumRefusedError. A key put back that then reads back as
+   * another key, or can't be read back, throws PostQuantumRepairUnconfirmedError.
+   * Any other failure is passed on as it is, for the restore to word from the
+   * wallet it reads afterwards. `entropy` is the caller's to zero.
    */
   private static async repairFalconSignerRecord(
     source: AccountMetadata,
@@ -608,9 +611,11 @@ export class MultiAccountWalletService {
           // that failed and read back empty.
           throw new PostQuantumRefusedError(POST_QUANTUM_REPAIR_SKIPPED_COPY);
         case 'unconfirmed':
-          // Written, but not read back as this key: the restore reads the
-          // wallet to say what is there.
-          throw new Error(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+          // Written, then read back as another key or not at all: the slot is
+          // filled, but not known to hold this key.
+          throw new PostQuantumRepairUnconfirmedError(
+            POST_QUANTUM_REPAIR_UNCONFIRMED_COPY
+          );
       }
     }
 

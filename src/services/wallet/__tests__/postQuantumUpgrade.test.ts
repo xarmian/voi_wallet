@@ -114,11 +114,13 @@ import {
   POST_QUANTUM_REPAIR_BUSY_COPY,
   POST_QUANTUM_REPAIR_NOT_ADDED_COPY,
   POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY,
+  POST_QUANTUM_REPAIR_SKIPPED_COPY,
   POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
   POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   POST_QUANTUM_REPAIR_WATCH_KEPT_COPY,
   POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
   PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
   postQuantumAddressTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
 import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
@@ -982,6 +984,39 @@ describe('repair', () => {
       mockCreate.mockRejectedValue(new Error('create failed'));
       mockSlotAbsent.mockRejectedValue(new Error('slot read failed'));
       await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    });
+
+    it('a key put back that read back as not this key reads as unconfirmed, not from the filled slot', async () => {
+      startFrom('falcon');
+      mockCreate.mockImplementation(async () => {
+        throw new PostQuantumRepairUnconfirmedError('read back as another key');
+      });
+      mockSlotAbsent.mockResolvedValue(false);
+      mockSlotAbsent.mockClear();
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+      expect(mockSlotAbsent).not.toHaveBeenCalled();
+    });
+
+    it('the filled-slot copy says what is known, never that the restore saved the key', () => {
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /no longer empty/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /couldn't check what it holds/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /Unlock the app if it's locked, then check this account/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).not.toMatch(
+        /saved|added|restored|is back/i
+      );
+    });
+
+    it('the skipped copy says to reopen the app if it keeps happening', () => {
+      expect(POST_QUANTUM_REPAIR_SKIPPED_COPY).toMatch(/Try again\./);
+      expect(POST_QUANTUM_REPAIR_SKIPPED_COPY).toMatch(
+        /If this keeps happening, close and reopen the app\./
+      );
     });
 
     it('a plain error carrying refusal copy is still read from the wallet', async () => {

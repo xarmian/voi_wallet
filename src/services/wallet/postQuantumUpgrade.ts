@@ -48,6 +48,7 @@ import {
   POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
   postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -345,8 +346,11 @@ export async function postQuantumRepairCandidate(
  * read now rather than from the error: an error says where the restore
  * stopped, not what storage holds. `from` is what was at the address before.
  *  - a write whose outcome is unknown: unconfirmed, since no read settles it;
- *  - one FALCON record there: saved but unchecked when its slot holds
- *    anything (read from the items' presence alone), not added when empty;
+ *  - a key put back that read back as another key or not at all: unconfirmed,
+ *    since the slot's presence would say only that it is filled;
+ *  - one FALCON record there: its slot no longer empty and not checked when
+ *    it holds anything (read from the items' presence alone; which key, and
+ *    who wrote it, is not known), not added when empty;
  *  - one WATCH record there: kept, and the key not added;
  *  - nothing there: removed, after replacing a watch account; not added
  *    otherwise;
@@ -358,7 +362,10 @@ async function failureFromWalletState(
   from: 'missing' | 'falcon' | 'watch'
 ): Promise<string> {
   console.warn('Post-quantum key restore failed:', redactError(error));
-  if (error instanceof WriteOutcomeUnknownError) {
+  if (
+    error instanceof WriteOutcomeUnknownError ||
+    error instanceof PostQuantumRepairUnconfirmedError
+  ) {
     return POST_QUANTUM_REPAIR_UNCONFIRMED_COPY;
   }
   try {

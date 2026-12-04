@@ -101,6 +101,14 @@ export const controllerCantSignCopy = (
  */
 export class PostQuantumRefusedError extends Error {}
 
+/**
+ * A post-quantum key restore wrote the key into its slot, then read the slot
+ * back as not this key, or couldn't read it: what the slot holds is not known
+ * to be this key. A restore reports it as unconfirmed, never from the slot's
+ * presence.
+ */
+export class PostQuantumRepairUnconfirmedError extends Error {}
+
 /** Restoring a post-quantum key: refused before anything was written. */
 export const POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY =
   "This wallet already holds a different post-quantum key for that address, or one it can't read, so it wasn't replaced. Nothing was changed. To sign for this account, restore its recovery phrase in a wallet that supports post-quantum keys.";
@@ -109,7 +117,7 @@ export const POST_QUANTUM_REPAIR_RECORD_INCOMPLETE_COPY =
 export const POST_QUANTUM_REPAIR_CHANGED_COPY =
   'The account at that post-quantum address changed. Nothing was changed. Try again.';
 export const POST_QUANTUM_REPAIR_SKIPPED_COPY =
-  "The post-quantum key couldn't be restored right now. Nothing was changed. Try again.";
+  "The post-quantum key couldn't be restored right now. Nothing was changed. Try again. If this keeps happening, close and reopen the app.";
 export const POST_QUANTUM_REPAIR_LOCKED_COPY =
   'The app locked while the post-quantum key was being checked. Nothing was changed. Unlock the app and try again.';
 export const POST_QUANTUM_REPAIR_BUSY_COPY =
@@ -126,9 +134,12 @@ export const postQuantumRepairTakenCopy = (type: AccountType): string =>
 /** A write whose outcome is unknown, or a state no read could settle. */
 export const POST_QUANTUM_REPAIR_UNCONFIRMED_COPY =
   "Couldn't confirm what the restore changed in this wallet. Close and reopen the app, then check this account.";
-/** One post-quantum record there, its slot holding something. */
+/**
+ * One post-quantum record there, its slot holding something: which key, or
+ * whether this restore wrote it, is not known.
+ */
 export const POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY =
-  "A post-quantum key is saved for that address now, but the restore didn't finish checking it. Unlock the app if it's locked, then check this account.";
+  "The key slot for that post-quantum address is no longer empty, but the restore couldn't check what it holds. Unlock the app if it's locked, then check this account.";
 /** One watch account there. */
 export const POST_QUANTUM_REPAIR_WATCH_KEPT_COPY =
   "The watch account at that address is in this wallet, and the post-quantum key wasn't added. Try again.";

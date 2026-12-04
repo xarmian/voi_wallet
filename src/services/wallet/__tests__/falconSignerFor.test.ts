@@ -104,6 +104,7 @@ import {
   POST_QUANTUM_REPAIR_WATCH_KEPT_COPY,
   POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
   PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
 } from '@/services/secure/falcon/postQuantum';
 import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import { NetworkId } from '@/types/network';
@@ -116,7 +117,22 @@ const internals = AccountSecureStorage as unknown as {
   tryDecryptV2Blobs(...args: unknown[]): Promise<Uint8Array | undefined>;
   scheduleV2UpgradeAfterStore(ids: string[]): void;
   metadataKey(accountId: string): string;
+  saveSecret(accountId: string, ...rest: unknown[]): Promise<void>;
 };
+
+/**
+ * The key-slot write for `id` lands something that isn't a key payload, as a
+ * slot taken by another writer would read; every other write is the real one.
+ */
+function slotWriteLandsOther(id: string) {
+  const real = internals.saveSecret.bind(AccountSecureStorage);
+  return jest
+    .spyOn(internals, 'saveSecret')
+    .mockImplementation(async (accountId, ...rest) => {
+      if (accountId !== id) return real(accountId, ...rest);
+      mockSecure.set(`${SECRET_PREFIX}${accountId}`, 'not this key');
+    });
+}
 
 const wallet = (): Wallet => JSON.parse(mockKv.get(WALLET_KEY)!) as Wallet;
 const falconRecords = () =>
@@ -519,21 +535,23 @@ describe('createFalconSignerFor with a repair', () => {
     );
 
     // The key derives F, not this address.
-    await expect(
+    await refusedWith(
       Service.createFalconSignerFor(
         source.id,
         undefined,
         repairOf(algosdk.generateAccount().addr.toString(), watch.id)
-      )
-    ).rejects.toThrow();
+      ),
+      "This account's key doesn't derive that post-quantum address. Nothing was changed."
+    );
     // F holds a record, but not the one named.
-    await expect(
+    await refusedWith(
       Service.createFalconSignerFor(
         source.id,
         undefined,
         repairOf(F, 'someone-else')
-      )
-    ).rejects.toThrow();
+      ),
+      POST_QUANTUM_REPAIR_CHANGED_COPY
+    );
 
     expect(remove).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
@@ -550,13 +568,14 @@ describe('createFalconSignerFor with a repair', () => {
     remove.mockClear();
     const { account: signer } = await Service.createFalconSignerFor(source.id);
     mockSecure.delete(`${SECRET_PREFIX}${signer.id}`);
-    await expect(
+    await refusedWith(
       Service.createFalconSignerFor(
         source.id,
         undefined,
         repairOf(F, 'someone-else')
-      )
-    ).rejects.toThrow();
+      ),
+      POST_QUANTUM_REPAIR_CHANGED_COPY
+    );
     expect(repair).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
     expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
@@ -704,6 +723,21 @@ describe('createFalconSignerFor with a repair', () => {
       POST_QUANTUM_REPAIR_LOCKED_COPY
     );
     expect(mockSecure.has(`${SECRET_PREFIX}${signer.id}`)).toBe(false);
+  });
+
+  it('says the key put back is unconfirmed, never a refusal, when the slot reads back as not this key', async () => {
+    const { source, signer } = await signerWithEmptySlot();
+    slotWriteLandsOther(signer.id);
+
+    const error = await Service.createFalconSignerFor(
+      source.id,
+      undefined,
+      repairOf(signer.address, signer.id)
+    ).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PostQuantumRepairUnconfirmedError);
+    expect(error).not.toBeInstanceOf(PostQuantumRefusedError);
+    expect(mockSecure.get(`${SECRET_PREFIX}${signer.id}`)).toBe('not this key');
   });
 
   it('zeroes the key it read, every entropy copy, and the key it put back', async () => {
@@ -966,6 +1000,15 @@ describe('restorePostQuantumSigner: a failure is reported from the wallet read a
         POST_QUANTUM_REPAIR_UNCONFIRMED_COPY
       );
     }
+  });
+
+  it('a key put back that reads back as not this key reads as unconfirmed, not from the filled slot', async () => {
+    const { source, F, recordId } = await rekeyedWith('falcon');
+    slotWriteLandsOther(recordId!);
+
+    await restoreFailsWith(source.id, F, POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    expect(atF(F)).toEqual([expect.objectContaining({ id: recordId })]);
+    expect(secretAt(recordId!)).toBe(true);
   });
 
   it('a refusal made before any write passes through as it is', async () => {
