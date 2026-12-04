@@ -1745,7 +1745,11 @@ export class TransactionService {
                 acc.type === AccountType.REMOTE_SIGNER ||
                 acc.type === 'ledger' ||
                 acc.type === 'remote_signer')
-          ) ?? (await findOwnKeySigner(authAddress, wallet.accounts));
+          ) ??
+          (await findOwnKeySigner(authAddress, wallet.accounts)) ??
+          // A post-quantum key in this wallet signs the rekey (removing it
+          // included); signing checks its readiness, opt-in and fee.
+          findFalconSigner(authAddress, wallet.accounts);
 
         if (!authSigner) {
           errors.push(

@@ -23,6 +23,9 @@ import {
 } from '@/types/network';
 
 const mockMinFee = { value: 1000n };
+let mockRekeyInfo: { isRekeyed: boolean; authAddress?: string } = {
+  isRekeyed: false,
+};
 const mockFalconSenders = new Set<string>();
 const mockSubmit = jest.fn();
 const mockInspect = jest.fn();
@@ -45,7 +48,9 @@ jest.mock('@/services/network', () => {
       ),
     }),
     getAccountBalance: async () => ({
-      rekeyInfo: { isRekeyed: false },
+      amount: 10_000_000n,
+      minBalance: 100_000n,
+      rekeyInfo: mockRekeyInfo,
     }),
     submitTransaction: (...args: unknown[]) => mockSubmit(...args),
     getCurrentNetworkId: () => networkId ?? 'voi-mainnet',
@@ -139,6 +144,7 @@ beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   mockFalconSenders.clear();
+  mockRekeyInfo = { isRekeyed: false };
   mockSubmit.mockReset();
   mockSubmit.mockResolvedValue({ txId: 'TXID', confirmed: true });
   mockInspect.mockReset();
@@ -353,6 +359,30 @@ describe('removing a rekey to a post-quantum key', () => {
     expect((txn as algosdk.Transaction).rekeyTo?.toString()).toBe(A.addr);
     expect((txn as algosdk.Transaction).fee).toBeGreaterThanOrEqual(
       3n * mockMinFee.value
+    );
+  });
+
+  it('passes the screen validation: the post-quantum key in this wallet controls the account', async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: F };
+    const errors = await TransactionService.validateRekeyTransaction(
+      A.addr,
+      A.addr,
+      { accounts: mockWalletAccounts },
+      NetworkId.VOI_MAINNET
+    );
+    expect(errors.join('\n')).not.toMatch(/controlling account/);
+  });
+
+  it('still fails the screen validation when the controlling key is not in this wallet', async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: OTHER.addr };
+    const errors = await TransactionService.validateRekeyTransaction(
+      A.addr,
+      A.addr,
+      { accounts: mockWalletAccounts },
+      NetworkId.VOI_MAINNET
+    );
+    expect(errors.join('\n')).toMatch(
+      /You need this controlling account in your wallet/
     );
   });
 
