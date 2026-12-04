@@ -1400,6 +1400,23 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it('checks the offer again after a failed restore, and drops it when the check now says no', async () => {
+    mockRepairCandidate.mockResolvedValue(true);
+    mockRestoreSigner.mockRejectedValue(new Error('Nothing was changed.'));
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(1);
+    // What the failed restore left no longer offers one.
+    mockRepairCandidate.mockResolvedValue(false);
+
+    await fireEvent.press(screen.getByText(RESTORE));
+    await pressAlertButton('Restore');
+    await settle();
+
+    expect(mockRepairCandidate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(RESTORE)).toBeNull();
+  });
+
   it('a failed restore says so, and reloads the wallet it may have changed', async () => {
     mockRepairCandidate.mockResolvedValue(true);
     mockRestoreSigner.mockRejectedValue(new Error('Nothing was changed.'));

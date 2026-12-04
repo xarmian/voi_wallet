@@ -227,7 +227,10 @@ export default function RekeyAccountScreen() {
   // account's own phrase derives, and that no record holds, or that one
   // post-quantum record (whose key may be missing) or one watch account
   // holds. One Falcon keygen, run only once the cheaper checks pass. The
-  // answer belongs to the address, network and record kind it was checked for.
+  // answer belongs to the address, network and record kind it was checked for,
+  // and to the restore attempt it came before: a failed restore can leave the
+  // wallet changed in ways the kind doesn't show, so it is checked again.
+  const [repairRound, setRepairRound] = useState(0);
   const recordsAtAuth = networkAuthAddress
     ? accounts.filter(
         (acc) => acc.address.toUpperCase() === networkAuthAddress.toUpperCase()
@@ -249,7 +252,7 @@ export default function RekeyAccountScreen() {
     isSourceRekeyed &&
     !!networkAuthAddress &&
     repairKind !== null
-      ? `${selectedNetworkId}:${networkAuthAddress}:${repairKind}`
+      ? `${selectedNetworkId}:${networkAuthAddress}:${repairKind}:${repairRound}`
       : null;
   const [repairAnswer, setRepairAnswer] = useState<{
     key: string;
@@ -695,11 +698,13 @@ export default function RekeyAccountScreen() {
             })
             .catch((error: unknown) => {
               // A failure can leave the wallet changed (a watch account
-              // removed before the key was added): show what is there now.
+              // removed before the key was added): show what is there now,
+              // and check the offer again against it.
               void useWalletStore
                 .getState()
                 .refresh()
                 .catch(() => {});
+              setRepairRound((round) => round + 1);
               Alert.alert(
                 'Restore Failed',
                 error instanceof Error
