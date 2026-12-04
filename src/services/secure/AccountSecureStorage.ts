@@ -150,6 +150,20 @@ export type RepairResult =
   | { kind: 'unconfirmed' };
 
 /**
+ * What a metadata-only restore write found for its id, read in the same
+ * key-mutation task immediately before it wrote: whether the id was in the
+ * account list, the raw stored metadata (null when absent), and the reset
+ * generation at that read. removeAccountMetadataOnly takes it to put that
+ * state back, unless a reset has run since.
+ */
+export type MetadataOnlyUndo = {
+  id: string;
+  priorListed: boolean;
+  priorMetadata: string | null;
+  resetGeneration: number;
+};
+
+/**
  * TASK-504: the session vault was locked, unlocked or replaced while a restore's
  * slot check was reading. A result taken across that change was not taken under
  * ONE vault state (a healthy PIN-wrapped key reads occupied-unreadable once the
@@ -1898,7 +1912,9 @@ export class AccountSecureStorage {
    *  - empty: the key is written under the file id, journaled, as for any new
    *    account (`written`, with the ownership token);
    *  - holds the key for this address: nothing is written and nothing is
-   *    journaled, only the account metadata is added (`in-place`);
+   *    journaled, only the account metadata is added (`in-place`). The result
+   *    carries `undo`: whether the id was listed and its raw metadata, read in
+   *    this task just before the write, for removeAccountMetadataOnly;
    *  - holds a DIFFERENT key that reads and derives to another address: nothing
    *    is written and the record is not added (`occupied-other`). The caller
    *    reports it. An id in a file proves nothing about what this device's slot
@@ -1909,7 +1925,8 @@ export class AccountSecureStorage {
    *    stored under a fresh id whose own slot reads empty first (`written`,
    *    `reassigned`), and the occupied slot is not touched. This is the only
    *    state that takes the new-id route.
-   * A slot read that cannot complete throws and writes nothing.
+   * A slot read, list read or metadata read that cannot complete throws and
+   * writes nothing.
    */
   static async storeAccountForRestore(
     account: AccountMetadata,
@@ -1918,7 +1935,7 @@ export class AccountSecureStorage {
     context: WriteContext = 'restore'
   ): Promise<
     | { kind: 'written'; id: string; token: string; reassigned: boolean }
-    | { kind: 'in-place'; id: string }
+    | { kind: 'in-place'; id: string; undo: MetadataOnlyUndo }
     | { kind: 'occupied-other'; id: string }
   > {
     return this.runKeyMutationExclusive(async () => {
@@ -1946,6 +1963,10 @@ export class AccountSecureStorage {
         };
       }
       if (own.state === 'key-matches') {
+        const undo = await this.readMetadataOnlyUndoLocked(
+          account.id,
+          creationGen
+        );
         await this.storeAccountLocked(
           account,
           undefined,
@@ -1953,7 +1974,7 @@ export class AccountSecureStorage {
           context,
           true
         );
-        return { kind: 'in-place' as const, id: account.id };
+        return { kind: 'in-place' as const, id: account.id, undo };
       }
       if (own.state === 'key-other') {
         return { kind: 'occupied-other' as const, id: account.id };
@@ -2245,7 +2266,10 @@ export class AccountSecureStorage {
    * whose own slot reads empty first. Nothing here writes or deletes a secret
    * slot: the slot read and the metadata write share one mutex task, and the
    * writer is metadata-only (TASK-504). Returns the id the record was stored
-   * under. A slot read that cannot complete throws and writes nothing.
+   * under and `undo`: whether that id was listed and its raw metadata, read in
+   * this task just before the write, for removeAccountMetadataOnly. A slot
+   * read, list read or metadata read that cannot complete throws and writes
+   * nothing.
    */
   static async storeKeylessAccountForRestore(
     account: AccountMetadata,
@@ -2253,7 +2277,12 @@ export class AccountSecureStorage {
     context: WriteContext = 'restore',
     bind?: { epoch: number },
     unboundAs?: AccountMetadata
-  ): Promise<{ id: string; reassigned: boolean; bound?: boolean }> {
+  ): Promise<{
+    id: string;
+    reassigned: boolean;
+    bound?: boolean;
+    undo: MetadataOnlyUndo;
+  }> {
     return this.runKeyMutationExclusive(async () => {
       if (this.secureResetGeneration !== creationGen) {
         throw new ResetRacedError();
@@ -2304,6 +2333,7 @@ export class AccountSecureStorage {
       // gave one (a flagged standard record is stored as Watch Only), never as
       // its real type: a standard record without a key is a phantom.
       const written = bound ? account : (unboundAs ?? account);
+      const undo = await this.readMetadataOnlyUndoLocked(id, creationGen);
       await this.storeAccountLocked(
         reassigned ? ({ ...written, id } as AccountMetadata) : written,
         undefined,
@@ -2311,7 +2341,7 @@ export class AccountSecureStorage {
         context,
         true
       );
-      return { id, reassigned, ...(bound ? { bound: true } : {}) };
+      return { id, reassigned, ...(bound ? { bound: true } : {}), undo };
     }).catch((error: unknown) => {
       if (error instanceof WriteOutcomeUnknownError) {
         throw new WriteOutcomeUnknownError(error.journaled, context);
@@ -2321,15 +2351,84 @@ export class AccountSecureStorage {
   }
 
   /**
-   * Undo a metadata-only restore write (a key-less record, or a key added
-   * against a key already on the device): removes the account's metadata and
-   * its account-list entry and NEVER touches the secret slot, because this
-   * attempt did not write one (TASK-504).
+   * The state a metadata-only restore write is about to change, read with the
+   * key-mutation mutex HELD, immediately before that write. Both reads are
+   * strict and bounded: a failure throws, so the caller writes nothing. The
+   * undo carries the attempt's own generation (`creationGen`, checked at the
+   * writer's entry), never the current one: a reset requested at any point
+   * after that check has moved the generation, so the undo sees it.
    */
-  static async removeAccountMetadataOnly(accountId: string): Promise<void> {
+  private static async readMetadataOnlyUndoLocked(
+    id: string,
+    creationGen: number
+  ): Promise<MetadataOnlyUndo> {
+    const priorListed = (
+      await this.withTimeout(
+        this.readAccountListStrict(),
+        this.KEYCHAIN_READ_TIMEOUT_MS,
+        'restore account list read'
+      )
+    ).includes(id);
+    const priorMetadata = await this.withTimeout(
+      storage.getItem(this.metadataKey(id)),
+      this.KEYCHAIN_READ_TIMEOUT_MS,
+      'restore metadata read'
+    );
+    return {
+      id,
+      priorListed,
+      priorMetadata,
+      resetGeneration: creationGen,
+    };
+  }
+
+  /**
+   * Undo a metadata-only restore write (a key-less record, or a key added
+   * against a key already on the device) from the state its writer read just
+   * before writing. It changes only the metadata and the account-list entry and
+   * NEVER touches the secret slot, because this attempt did not write one
+   * (TASK-504).
+   *  - The id was not listed before: its metadata and its list entry are
+   *    removed.
+   *  - The id was listed before: the list entry stays, and the metadata is put
+   *    back byte for byte (the same raw string, or removed when there was
+   *    none). If that write fails the list entry still stays; the failure is
+   *    logged and thrown to the caller.
+   *  - A reset has run since the snapshot (the generation moved, or a wipe is
+   *    in progress): nothing is written back, so the wipe wins (TASK-220). The
+   *    metadata and list entry are removed, as for an id this attempt added.
+   */
+  static async removeAccountMetadataOnly(
+    undo: MetadataOnlyUndo
+  ): Promise<void> {
     await this.runKeyMutationExclusive(async () => {
-      await this.boundedStorageRemove(this.metadataKey(accountId));
-      await this.removeFromAccountList(accountId);
+      const key = this.metadataKey(undo.id);
+      const resetSince =
+        isWipeWindowOpen() ||
+        this.secureResetGeneration !== undo.resetGeneration;
+      const keepListed = undo.priorListed && !resetSince;
+      // An id this attempt added, or any id after a reset, has nothing to put
+      // back.
+      const prior = keepListed ? undo.priorMetadata : null;
+      try {
+        if (prior === null) {
+          await this.boundedStorageRemove(key);
+        } else {
+          await this.boundedStorageSet(key, prior);
+        }
+      } catch (error) {
+        if (keepListed) {
+          console.warn(
+            '[restore] prior account metadata not written back; the account stays listed',
+            redactError(error)
+          );
+        }
+        throw error;
+      }
+      // Only an id this attempt added (or any id after a reset) leaves the list.
+      if (!keepListed) {
+        await this.removeFromAccountList(undo.id);
+      }
     });
   }
 

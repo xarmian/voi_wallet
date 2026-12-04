@@ -115,7 +115,12 @@ async function removedLastAccountDevice() {
   await restoreAccounts([standard('orphan-1')]);
   await AccountSecureStorage.setupPin(OLD_PIN, 'pin');
   // The orphan loses its index (a reinstall); only its slot remains.
-  await AccountSecureStorage.removeAccountMetadataOnly('orphan-1');
+  await AccountSecureStorage.removeAccountMetadataOnly({
+    id: 'orphan-1',
+    priorListed: false,
+    priorMetadata: null,
+    resetGeneration: 0,
+  });
   mockPlatform.__kv.clear();
 
   await restoreAccounts([standard('gone-1')]);
@@ -131,7 +136,12 @@ async function removedLastAccountDevice() {
 /** The removal also dropped the key's index (account list entry and metadata);
  *  the registry written by the earlier boot reconcile still names the slot. */
 async function dropIndexOfGone() {
-  await AccountSecureStorage.removeAccountMetadataOnly('gone-1');
+  await AccountSecureStorage.removeAccountMetadataOnly({
+    id: 'gone-1',
+    priorListed: false,
+    priorMetadata: null,
+    resetGeneration: 0,
+  });
 }
 
 const snapshot = () => new Map(mockPlatform.__secure);

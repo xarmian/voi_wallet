@@ -13,7 +13,10 @@ import {
   AccountSecureStorage,
   VaultChangedDuringReadError,
 } from '@/services/secure/AccountSecureStorage';
-import type { RepairResult } from '@/services/secure/AccountSecureStorage';
+import type {
+  MetadataOnlyUndo,
+  RepairResult,
+} from '@/services/secure/AccountSecureStorage';
 import { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT } from './forgottenPinTexts';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { markPinSetupPending } from '@/services/secure/pinSetupPending';
@@ -667,8 +670,13 @@ async function restoreAccountsNow(
     options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
   // Slots this attempt wrote (journaled, with the ownership token).
   const pendingCreates: { id: string; token: string }[] = [];
-  // Metadata this attempt added without writing a slot.
-  const metadataOnly = new Set<string>();
+  // Metadata this attempt wrote without writing a slot, by stored id, with
+  // what the id had before (its list entry and raw metadata), so the undo puts
+  // that back. The first write of an id holds the state before the attempt.
+  const metadataOnly = new Map<string, MetadataOnlyUndo>();
+  const noteMetadataOnly = (undo: MetadataOnlyUndo) => {
+    if (!metadataOnly.has(undo.id)) metadataOnly.set(undo.id, undo);
+  };
   // Once the wallet blob MAY reference the restored accounts, their secrets
   // must never be rolled back: deleting them would leave persisted accounts
   // keyless. storeWallet writes the blob and THEN clears the wipe tombstone, so
@@ -825,7 +833,7 @@ async function restoreAccountsNow(
                 asWatch
               );
             stored = { ...keyless, inPlace: keyless.bound === true };
-            metadataOnly.add(stored.id);
+            noteMetadataOnly(keyless.undo);
             account = keyless.bound === true ? asStandard : asWatch;
             if (keyless.bound !== true) record.withoutKey = 'watch-only';
             break;
@@ -889,7 +897,7 @@ async function restoreAccountsNow(
               pendingCreates.push({ id: written.id, token: written.token });
               tokenByStoredId.set(written.id, written.token);
             } else {
-              metadataOnly.add(written.id);
+              noteMetadataOnly(written.undo);
             }
           } finally {
             // Clear secret key from memory regardless of outcome.
@@ -915,11 +923,13 @@ async function restoreAccountsNow(
             notes: backupAccount.notes,
           };
 
-          stored = await AccountSecureStorage.storeKeylessAccountForRestore(
-            watchAccount,
-            creationGen
-          );
-          metadataOnly.add(stored.id);
+          const keyless =
+            await AccountSecureStorage.storeKeylessAccountForRestore(
+              watchAccount,
+              creationGen
+            );
+          stored = keyless;
+          noteMetadataOnly(keyless.undo);
           account = watchAccount;
           break;
         }
@@ -970,7 +980,7 @@ async function restoreAccountsNow(
                 pendingCreates.push({ id: written.id, token: written.token });
                 tokenByStoredId.set(written.id, written.token);
               } else {
-                metadataOnly.add(written.id);
+                noteMetadataOnly(written.undo);
               }
             } finally {
               derived.sk.fill(0);
@@ -986,7 +996,7 @@ async function restoreAccountsNow(
             // A bound record is listed under its own id over a key already on
             // the device: reported like any key already in place.
             stored = { ...keyless, inPlace: keyless.bound === true };
-            metadataOnly.add(stored.id);
+            noteMetadataOnly(keyless.undo);
             if (backupAccount.withoutKey === true && keyless.bound !== true) {
               record.withoutKey = 'rekeyed';
             }
@@ -1015,11 +1025,13 @@ async function restoreAccountsNow(
             deviceName: backupAccount.deviceName,
           };
 
-          stored = await AccountSecureStorage.storeKeylessAccountForRestore(
-            ledgerAccount,
-            creationGen
-          );
-          metadataOnly.add(stored.id);
+          const keyless =
+            await AccountSecureStorage.storeKeylessAccountForRestore(
+              ledgerAccount,
+              creationGen
+            );
+          stored = keyless;
+          noteMetadataOnly(keyless.undo);
           account = ledgerAccount;
           break;
         }
@@ -1046,11 +1058,13 @@ async function restoreAccountsNow(
             authLevel: withDefaultAuthLevel(backupAccount.authLevel),
           };
 
-          stored = await AccountSecureStorage.storeKeylessAccountForRestore(
-            remoteSignerAccount,
-            creationGen
-          );
-          metadataOnly.add(stored.id);
+          const keyless =
+            await AccountSecureStorage.storeKeylessAccountForRestore(
+              remoteSignerAccount,
+              creationGen
+            );
+          stored = keyless;
+          noteMetadataOnly(keyless.undo);
           account = remoteSignerAccount;
           break;
         }
@@ -1073,11 +1087,13 @@ async function restoreAccountsNow(
               publicKey: backupAccount.publicKey,
               type: AccountType.WATCH,
             };
-            stored = await AccountSecureStorage.storeKeylessAccountForRestore(
-              asWatch,
-              creationGen
-            );
-            metadataOnly.add(stored.id);
+            const keyless =
+              await AccountSecureStorage.storeKeylessAccountForRestore(
+                asWatch,
+                creationGen
+              );
+            stored = keyless;
+            noteMetadataOnly(keyless.undo);
             account = asWatch;
             record.withoutKey = 'watch-only';
             break;
@@ -1140,7 +1156,7 @@ async function restoreAccountsNow(
               pendingCreates.push({ id: written.id, token: written.token });
               tokenByStoredId.set(written.id, written.token);
             } else {
-              metadataOnly.add(written.id);
+              noteMetadataOnly(written.undo);
             }
           } finally {
             entropy.fill(0);
@@ -1219,8 +1235,11 @@ async function restoreAccountsNow(
               token
             );
             tokenByStoredId.delete(skip.id);
-          } else if (metadataOnly.has(skip.id)) {
-            await AccountSecureStorage.removeAccountMetadataOnly(skip.id);
+          } else {
+            const undo = metadataOnly.get(skip.id);
+            if (undo !== undefined) {
+              await AccountSecureStorage.removeAccountMetadataOnly(undo);
+            }
           }
         } catch (undoError) {
           console.warn('Restore undo failed:', redactError(undoError));
@@ -1318,10 +1337,11 @@ async function restoreAccountsNow(
         console.warn('Restore rollback failed:', redactError(rollbackError));
       }
     }
-    // Metadata added without a slot is undone by id; the slot is never touched.
-    for (const id of rollback ? metadataOnly : []) {
+    // Metadata written without a slot is put back to what its id had before
+    // (an id this attempt added is removed); the slot is never touched.
+    for (const undo of rollback ? metadataOnly.values() : []) {
       try {
-        await AccountSecureStorage.removeAccountMetadataOnly(id);
+        await AccountSecureStorage.removeAccountMetadataOnly(undo);
       } catch (rollbackError) {
         console.warn('Restore rollback failed:', redactError(rollbackError));
       }

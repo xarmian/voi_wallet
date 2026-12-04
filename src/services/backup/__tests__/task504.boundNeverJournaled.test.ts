@@ -223,7 +223,12 @@ describe.each(ADDS)(
       expect(journalIds()).toEqual([]);
       expect(mockPlatform.__secure.get(SLOT)).toBe(slotBefore);
       expect(deleteByToken).not.toHaveBeenCalled();
-      expect(metadataOnly).toHaveBeenCalledWith(ORPHAN_ID);
+      expect(metadataOnly).toHaveBeenCalledWith({
+        id: ORPHAN_ID,
+        priorListed: false,
+        priorMetadata: null,
+        resetGeneration: expect.any(Number),
+      });
       expect(await ids()).toEqual([]);
       expect(metadataKeysFor(ORPHAN_ID)).toEqual([]);
       // The surviving key still opens with the vault filled.
