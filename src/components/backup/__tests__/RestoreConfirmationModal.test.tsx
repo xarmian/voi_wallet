@@ -95,3 +95,37 @@ it.each([
     else expect(view.queryByText(/This backup doesn't have/)).toBeNull();
   }
 );
+
+describe('RestoreConfirmationModal: post-quantum accounts', () => {
+  it('lists the post-quantum accounts the file adds with their keys', async () => {
+    const view = await render(
+      <RestoreConfirmationModal
+        visible
+        backupInfo={
+          {
+            ...info,
+            accountCount: 3,
+            accountTypes: {
+              standard: 1,
+              watch: 0,
+              rekeyed: 0,
+              ledger: 0,
+              remoteSigner: 0,
+              postQuantum: 2,
+            },
+          } as BackupInfo
+        }
+        deviceHasAccounts={false}
+        onCancel={() => {}}
+        onConfirm={() => {}}
+      />
+    );
+    expect(view.getByText('Post-quantum Accounts')).toBeTruthy();
+    expect(view.getByText('2')).toBeTruthy();
+  });
+
+  it('shows no post-quantum row for a file without one', async () => {
+    const view = await show(false);
+    expect(view.queryByText('Post-quantum Accounts')).toBeNull();
+  });
+});

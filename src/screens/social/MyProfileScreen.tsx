@@ -25,6 +25,11 @@ import { BlurredContainer } from '@/components/common/BlurredContainer';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
+import {
+  FALCON_COPY_BLOCKED_TITLE,
+  FALCON_SHARE_BLOCKED_TITLE,
+  falconAddressCopyRefusal,
+} from '@/services/wallet/falconAddressCopy';
 
 const ENVOI_WEBSITE = 'https://envoi.sh/';
 
@@ -62,13 +67,19 @@ export default function MyProfileScreen() {
     }
 
     try {
+      // A post-quantum address is copied only once its key check passes.
+      const refusal = await falconAddressCopyRefusal(activeAccount);
+      if (refusal) {
+        Alert.alert(FALCON_COPY_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Clipboard.setStringAsync(activeAccount.address);
       Alert.alert('Copied', 'Address copied to clipboard');
     } catch (error) {
       console.error('Failed to copy address:', error);
       Alert.alert('Error', 'Failed to copy address');
     }
-  }, [activeAccount?.address]);
+  }, [activeAccount]);
 
   const handleOpenExplorer = useCallback(() => {
     if (!activeAccount?.address) {
@@ -98,6 +109,12 @@ export default function MyProfileScreen() {
       : `${activeAccount.label || 'My Voi address'}\n${activeAccount.address}`;
 
     try {
+      // A post-quantum address is shared only once its key check passes.
+      const refusal = await falconAddressCopyRefusal(activeAccount);
+      if (refusal) {
+        Alert.alert(FALCON_SHARE_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Share.share({
         message,
         title: 'Share Profile',

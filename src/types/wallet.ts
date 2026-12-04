@@ -7,6 +7,7 @@ export enum AccountType {
   REKEYED = 'rekeyed', // Delegated signing authority
   LEDGER = 'ledger', // Controlled by Ledger hardware device
   REMOTE_SIGNER = 'remote_signer', // Air-gapped signing via QR codes
+  FALCON = 'falcon', // Post-quantum (Falcon-1024) key held on this device
 }
 
 /**
@@ -39,7 +40,7 @@ export interface BaseAccountMetadata {
   avatarUpdatedAt?: string; // Last time avatarUrl was refreshed
 }
 
-/** Per-account backup metadata shared by STANDARD and REKEYED records. */
+/** Per-account backup metadata shared by STANDARD, REKEYED and FALCON records. */
 export interface BackupMetadata {
   /**
    * LEGACY. Despite the historical name this means "a mnemonic was supplied for
@@ -98,6 +99,22 @@ export interface RekeyedAccountMetadata
   canSign: boolean; // Whether we have the signing key for the auth address
   rekeyedFrom?: string; // Original account address if we rekeyed it
   notes?: string; // User notes about this account
+}
+
+/**
+ * A post-quantum account: its key is a Falcon-1024 key derived from 32 bytes
+ * of entropy (the same entropy a 25-word phrase encodes), and its secret slot
+ * holds exactly those 32 bytes. `publicKey` is the hex of the 32 address bytes,
+ * as for watch accounts; the Falcon public key itself is never stored.
+ * `salt` is the canonical salt the address was derived with.
+ */
+export interface FalconAccountMetadata
+  extends BaseAccountMetadata, BackupMetadata {
+  type: AccountType.FALCON;
+  scheme: 'f1';
+  salt: number;
+  /** The account whose phrase this key was derived from, when it was. */
+  derivedFrom?: { accountId: string; address: string };
 }
 
 // Ledger Account (hardware-controlled)
@@ -164,7 +181,11 @@ export function classifyKeyHolding(
   secretPresence: KeyHolding = 'unresolved'
 ): KeyHolding {
   if (!account) return 'absent';
-  if (account.type === AccountType.STANDARD) return 'present';
+  if (
+    account.type === AccountType.STANDARD ||
+    account.type === AccountType.FALCON
+  )
+    return 'present';
   if (account.type !== AccountType.REKEYED) return 'absent';
   return account.originalOwner === true ? 'present' : secretPresence;
 }
@@ -176,7 +197,8 @@ export function isBackupVerified(
   if (
     !account ||
     (account.type !== AccountType.STANDARD &&
-      account.type !== AccountType.REKEYED)
+      account.type !== AccountType.REKEYED &&
+      account.type !== AccountType.FALCON)
   )
     return false;
   return account.backupVerified === true;
@@ -253,7 +275,8 @@ export type AccountMetadata =
   | WatchAccountMetadata
   | RekeyedAccountMetadata
   | LedgerAccountMetadata
-  | RemoteSignerAccountMetadata;
+  | RemoteSignerAccountMetadata
+  | FalconAccountMetadata;
 
 // Wallet Container
 export interface Wallet {
@@ -367,6 +390,11 @@ export interface TransactionInfo {
 // Account Creation and Management Types
 export interface CreateAccountRequest {
   type: AccountType.STANDARD;
+  label?: string;
+  color?: string;
+}
+
+export interface CreateFalconAccountRequest {
   label?: string;
   color?: string;
 }

@@ -269,6 +269,19 @@ it("What's Included counts airgap accounts, so the rows add up to the wallet", a
   ).toBeTruthy();
 });
 
+it("What's Included counts post-quantum accounts when the wallet holds them", async () => {
+  mockAccounts = [{ type: 'standard' }, { type: 'falcon' }, { type: 'falcon' }];
+  const view = await render(<BackupWalletScreen />);
+  expect(view.getByText('Post-quantum Accounts')).toBeTruthy();
+  expect(view.getByText('2')).toBeTruthy();
+});
+
+it("What's Included has no post-quantum row for a wallet without one", async () => {
+  mockAccounts = [{ type: 'standard' }];
+  const view = await render(<BackupWalletScreen />);
+  expect(view.queryByText('Post-quantum Accounts')).toBeNull();
+});
+
 jest.mock('expo-file-system/legacy', () => ({
   StorageAccessFramework: {
     requestDirectoryPermissionsAsync: jest.fn(async () => ({

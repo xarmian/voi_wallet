@@ -15,6 +15,10 @@ import {
 import algosdk, { Transaction } from 'algosdk';
 import { redactError } from '@/utils/logRedaction';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
+import {
+  isPostQuantumRecord,
+  PostQuantumUnsupportedError,
+} from './falcon/postQuantum';
 
 /**
  * Simplified Key Manager
@@ -52,9 +56,14 @@ export class SimplifiedKeyManager {
       if (account.type === AccountType.LEDGER) {
         throw new Error('Cannot retrieve private key for Ledger accounts');
       }
+      // A post-quantum record's slot holds Falcon entropy, not an ed25519 key.
+      if (isPostQuantumRecord(account)) {
+        throw new PostQuantumUnsupportedError();
+      }
 
       return await AccountSecureStorage.getPrivateKey(account.id, pin);
     } catch (error) {
+      if (error instanceof PostQuantumUnsupportedError) throw error;
       throw new Error(
         `Failed to retrieve private key: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
@@ -84,6 +93,9 @@ export class SimplifiedKeyManager {
       const account = wallet.accounts.find((acc) => acc.address === address);
       if (!account) {
         throw new Error('Account not found');
+      }
+      if (isPostQuantumRecord(account)) {
+        throw new PostQuantumUnsupportedError();
       }
 
       // Determine signing approach based on account type

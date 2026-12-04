@@ -38,11 +38,13 @@ import { BACKUP_FILE_EXTENSION, backupDirectory } from './files';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import {
+  assertFalconRecordsRestorable,
   performFullRestore,
   planRestore,
   removeOldPinForRestore,
   validateRetainedKeys,
 } from './restorers';
+import { POST_QUANTUM_ENVELOPE_MISMATCH } from './postQuantumCopy';
 
 /**
  * Format date for filename
@@ -73,8 +75,8 @@ const INVALID_FILE =
  * by hand or altered. Checked on export as well, so this app can never write a
  * file its own import refuses.
  *
- *  - `withoutKey` is only ever `true`, only on a standard or rekeyed record, and
- *    a flagged record carries no phrase;
+ *  - `withoutKey` is only ever `true`, only on a standard, rekeyed or
+ *    post-quantum record, and a flagged record carries no phrase;
  *  - every flagged record has exactly one list entry at its address, and every
  *    entry has one flagged record, except `other-key-on-device`, whose account's
  *    own key IS in the file: that entry needs a keyed (unflagged, phrase-
@@ -98,7 +100,8 @@ export function assertFlagsMatchList(backup: VoiBackupFile): void {
     if (
       flag !== true ||
       (account.type !== AccountType.STANDARD &&
-        account.type !== AccountType.REKEYED) ||
+        account.type !== AccountType.REKEYED &&
+        account.type !== AccountType.FALCON) ||
       account.mnemonic !== undefined
     ) {
       refuse();
@@ -127,16 +130,24 @@ export function assertFlagsMatchList(backup: VoiBackupFile): void {
 }
 
 /**
- * The envelope and the encrypted payload must agree on whether the file is
- * incomplete (TASK-504). The envelope version is authenticated and the list sits
- * inside the encryption; a file where they differ was altered or built by hand,
- * and is refused before anything is read from it.
+ * The envelope and the encrypted payload must agree. The envelope version is
+ * authenticated and the payload sits inside the encryption; a file where they
+ * differ was altered or built by hand, and is refused before anything is read
+ * from it.
+ *
+ *  | envelope | payload incomplete | post-quantum record | verdict |
+ *  | 1 or 2   | no                 | no                  | ok      |
+ *  | 3        | yes                | no                  | ok      |
+ *  | 4        | yes or no          | yes                 | ok      |
+ *  anything else is refused. v4 does not echo the incomplete marker: the
+ *  payload's list alone says whether a v4 file is incomplete. A post-quantum
+ *  record under v1 to v3 is refused (an app that predates those accounts
+ *  writes none), and so is a v4 file without one.
  */
 export function assertEnvelopeMatchesPayload(
   encrypted: EncryptedBackupFile,
   backup: VoiBackupFile
 ): void {
-  const envelopeIncomplete = encrypted.version === 3;
   const payload = backup.incomplete;
   const payloadIncomplete =
     payload !== undefined &&
@@ -145,8 +156,20 @@ export function assertEnvelopeMatchesPayload(
   if (payload !== undefined && !payloadIncomplete) {
     throw new BackupError('Invalid backup structure', 'INVALID_FILE_FORMAT');
   }
-  if (envelopeIncomplete !== payloadIncomplete) {
-    throw new BackupError(INVALID_FILE, 'INVALID_FILE_FORMAT');
+  const postQuantum =
+    Array.isArray(backup.accounts) &&
+    backup.accounts.some((account) => account?.type === AccountType.FALCON);
+  if ((encrypted.version === 4) !== postQuantum) {
+    throw new BackupError(
+      POST_QUANTUM_ENVELOPE_MISMATCH,
+      'INVALID_FILE_FORMAT'
+    );
+  }
+  if (encrypted.version !== 4) {
+    const envelopeIncomplete = encrypted.version === 3;
+    if (envelopeIncomplete !== payloadIncomplete) {
+      throw new BackupError(INVALID_FILE, 'INVALID_FILE_FORMAT');
+    }
   }
   assertFlagsMatchList(backup);
 }
@@ -299,9 +322,12 @@ export class BackupService {
         message: 'Encrypting backup...',
       });
 
-      // Step 6: Encrypt backup
+      // Step 6: Encrypt backup (v4 whenever a post-quantum account is in it)
       const encrypted = await encryptBackup(JSON.stringify(backup), password, {
         incomplete: incomplete !== undefined,
+        postQuantum: accounts.some(
+          (account) => account.type === AccountType.FALCON
+        ),
       });
 
       this.reportProgress({
@@ -443,6 +469,10 @@ export class BackupService {
       }
 
       assertEnvelopeMatchesPayload(encrypted, backup);
+      // Before the old PIN is removed and before any write: a device that
+      // can't use the file's post-quantum accounts, or a post-quantum record
+      // that doesn't derive its address and salt, refuses the whole file.
+      await assertFalconRecordsRestorable(backup.accounts);
       validateRetainedKeys(backup.accounts);
 
       // The forgotten-PIN step (DOC-507 5.4): B first. performFullRestore then
@@ -539,6 +569,8 @@ export class BackupService {
       }
 
       assertEnvelopeMatchesPayload(encrypted, backup);
+      // The preview refuses what the restore would refuse, first.
+      await assertFalconRecordsRestorable(backup.accounts);
 
       // Count account types
       const accountTypes = {
@@ -547,6 +579,7 @@ export class BackupService {
         rekeyed: 0,
         ledger: 0,
         remoteSigner: 0,
+        postQuantum: 0,
       };
 
       for (const account of backup.accounts) {
@@ -567,6 +600,11 @@ export class BackupService {
             break;
           case 'remote_signer':
             accountTypes.remoteSigner++;
+            break;
+          case 'falcon':
+            // Without its key it is added as Watch Only, as for standard.
+            if (account.withoutKey === true) accountTypes.watch++;
+            else accountTypes.postQuantum++;
             break;
         }
       }

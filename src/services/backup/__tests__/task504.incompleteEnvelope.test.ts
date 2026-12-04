@@ -70,6 +70,7 @@ jest.mock('../restorers', () => ({
     notAdded: [],
   }),
   validateRetainedKeys: jest.fn(),
+  assertFalconRecordsRestorable: jest.fn(async () => {}),
 }));
 
 import { BackupService, assertEnvelopeMatchesPayload } from '../index';

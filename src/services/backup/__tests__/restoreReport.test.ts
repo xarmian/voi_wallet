@@ -38,6 +38,7 @@ function result(
     watchAccountCount: 0,
     rekeyedAccountCount: 0,
     remoteSignerAccountCount: 0,
+    postQuantumAccountCount: 0,
     duplicateAccountsDropped: 0,
     settingsRestored: true,
     friendsCount: 0,
@@ -339,5 +340,27 @@ describe('TASK-505: a key put back onto an account already on this device', () =
     expect(RESTORE_ADDS_TEXT).toBe(
       'This adds the accounts in this backup to this wallet, and puts back a missing key for an account already here. Nothing on this device is removed or replaced.'
     );
+  });
+});
+
+describe('restore report: post-quantum accounts', () => {
+  it('names how many post-quantum accounts came back with their keys, before the closing line', () => {
+    const r = buildRestoreReport(
+      result([rec('added'), rec('added', 'B')], {
+        postQuantumAccountCount: 2,
+        settingsRestored: false,
+      })
+    );
+    expect(r.notes).toContain(
+      "2 post-quantum account(s) restored. Sending from post-quantum accounts isn't enabled yet."
+    );
+    expect(r.notes[r.notes.length - 1]).toBe(NOT_FRESH_LINE);
+  });
+
+  it('says nothing about post-quantum accounts when there are none', () => {
+    const text = formatRestoreReport(
+      buildRestoreReport(result([rec('added')]))
+    );
+    expect(text).not.toMatch(/post-quantum/);
   });
 });

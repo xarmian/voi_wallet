@@ -357,6 +357,22 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
     expect(writtenRow(LEDGER_A)?.notify_messages).toBe(true);
   });
 
+  it('a post-quantum account never subscribes to message notifications', async () => {
+    const PQ_A = address(9);
+    await notificationService.subscribeAllAccounts([
+      account(PQ_A, AccountType.FALCON),
+      account(STANDARD_A, AccountType.STANDARD),
+    ]);
+
+    expect(writtenRow(PQ_A)).toMatchObject({
+      account_address: PQ_A,
+      notify_messages: false,
+      notify_voi_payments: DEFAULT_NOTIFICATION_PREFERENCES.voiPayments,
+    });
+    expect(writtenRow(STANDARD_A)?.notify_messages).toBe(true);
+    expect(mockProbeOwnKey).not.toHaveBeenCalled();
+  });
+
   it('produces exactly the right payload for a mixed batch (existing + new + watch + non-watch)', async () => {
     seedExisting(EXISTING_A);
 

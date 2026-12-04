@@ -29,8 +29,9 @@ export interface VoiBackupFile {
   /**
    * Present only on an INCOMPLETE backup (TASK-504): the accounts whose keys
    * the file does not hold. Address, label and reason only, never key material.
-   * Its presence and the v3 envelope must agree; a new app refuses a file where
-   * they do not.
+   * Without post-quantum records its presence and the v3 envelope must agree; a
+   * new app refuses a file where they do not. A file with post-quantum records
+   * is always v4, and this list alone says whether it is incomplete.
    */
   incomplete?: BackupIncomplete;
 }
@@ -93,7 +94,7 @@ export interface BackupAccountData {
   /** Whether account is hidden in UI */
   isHidden: boolean;
 
-  // Standard account fields (type === 'standard')
+  // Standard account fields (type === 'standard'); also post-quantum
   /** 25-word recovery phrase - SENSITIVE */
   mnemonic?: string;
   /**
@@ -158,6 +159,17 @@ export interface BackupAccountData {
   lastSigningActivity?: string;
   /** Pairing authentication level (defaults to 'v1-unsigned' when absent) */
   authLevel?: RemoteSignerAuthLevel;
+
+  // Post-quantum account fields (type === 'falcon'). The phrase in `mnemonic`
+  // encodes the 32 bytes of entropy the Falcon key is derived from; restore
+  // derives the account again and refuses the whole file unless the address
+  // and the salt both match.
+  /** Signature scheme of the key */
+  scheme?: 'f1';
+  /** Canonical salt the address was derived with (0..255) */
+  salt?: number;
+  /** The account whose phrase this key was derived from, when it was */
+  derivedFrom?: { accountId: string; address: string };
 }
 
 /**
@@ -368,12 +380,32 @@ export interface EncryptedBackupFileV3 extends Omit<
 }
 
 /**
+ * v4 encrypted backup envelope: the v2 construction under version 4, written
+ * whenever the payload holds a post-quantum account (complete or not). An app
+ * that predates post-quantum accounts accepts only v1 to v3, so it refuses the
+ * file at the envelope (VERSION_MISMATCH, before any decrypt) instead of
+ * dropping those accounts. The version is authenticated, so editing it fails
+ * the integrity check. Whether the file is incomplete is read from the
+ * encrypted payload alone.
+ */
+export interface EncryptedBackupFileV4 extends Omit<
+  EncryptedBackupFileV2,
+  'version'
+> {
+  version: 4;
+}
+
+/**
  * Encrypted backup file structure (written to .voibackup file).
  *
- * Discriminated union on `version`: v1 = legacy PBKDF2, v2 = scrypt.
+ * Discriminated union on `version`: v1 = legacy PBKDF2, v2 = scrypt, v3 = v2
+ * marking an incomplete backup, v4 = v2 for a file with post-quantum accounts.
  */
 export type EncryptedBackupFile =
-  EncryptedBackupFileV1 | EncryptedBackupFileV2 | EncryptedBackupFileV3;
+  | EncryptedBackupFileV1
+  | EncryptedBackupFileV2
+  | EncryptedBackupFileV3
+  | EncryptedBackupFileV4;
 
 /**
  * Result of creating a backup
@@ -531,6 +563,8 @@ export interface RestoreResult {
   rekeyedAccountCount: number;
   /** Number of remote signer accounts */
   remoteSignerAccountCount: number;
+  /** Number of post-quantum accounts with keys */
+  postQuantumAccountCount: number;
   /** Records dropped because another record had the same address (TASK-423) */
   duplicateAccountsDropped: number;
   /** Whether settings were restored */
@@ -562,6 +596,8 @@ export interface BackupInfo {
     rekeyed: number;
     ledger: number;
     remoteSigner: number;
+    /** Post-quantum accounts with keys (one without its key is Watch Only) */
+    postQuantum: number;
   };
   /** Whether backup contains friends */
   hasFriends: boolean;
@@ -629,4 +665,6 @@ export type BackupErrorCode =
   | 'FILE_WRITE_FAILED'
   | 'FILE_READ_FAILED'
   | 'RESTORE_FAILED'
-  | 'AUTHENTICATION_REQUIRED';
+  | 'AUTHENTICATION_REQUIRED'
+  /** The file is intact but holds post-quantum accounts this device can't use */
+  | 'POST_QUANTUM_UNAVAILABLE';

@@ -163,14 +163,22 @@ describe('TASK-504 section 5: orphan blob and the old PIN', () => {
     SessionKeyVault.clear();
     expect(await AccountSecureStorage.hasPinStrict()).toBe(true);
     expect(
-      await AccountSecureStorage.inspectSecretSlot('acct-devkey', addrB)
+      await AccountSecureStorage.inspectSecretSlot(
+        'acct-devkey',
+        addrB,
+        'ed25519'
+      )
     ).toEqual({ state: 'occupied-unreadable', vault: 'locked' });
 
     // The removal step's effect: the PIN credential item is gone.
     mockPlatform.__secure.delete('voi_wallet_pin');
     expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
     expect(
-      await AccountSecureStorage.inspectSecretSlot('acct-devkey', addrB)
+      await AccountSecureStorage.inspectSecretSlot(
+        'acct-devkey',
+        addrB,
+        'ed25519'
+      )
     ).toEqual({ state: 'key-matches', vault: 'locked' });
     // The check wrote nothing.
     expect(mockPlatform.__secure.get(slot)).toBe(before);

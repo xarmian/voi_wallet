@@ -32,6 +32,7 @@ import {
   EncryptedBackupFileV1,
   EncryptedBackupFileV2,
   EncryptedBackupFileV3,
+  EncryptedBackupFileV4,
   ScryptKdfParams,
   BackupError,
 } from './types';
@@ -153,7 +154,7 @@ async function generateRandomHex(byteLength: number): Promise<string> {
  * authenticated and cannot be tampered without failing verification.
  */
 function canonicalV2Aad(params: {
-  version: 2 | 3;
+  version: 2 | 3 | 4;
   kdf: 'scrypt';
   kdfParams: ScryptKdfParams;
   salt: string;
@@ -256,10 +257,11 @@ export function validateEncryptedBackupFile(
   }
 
   // v3 is the v2 construction under a different version number (TASK-504): the
-  // marker of an incomplete backup. It takes every v2 check, including the KDF
-  // caps, before any scrypt work.
-  if (obj.version === 2 || obj.version === 3) {
-    const version: 2 | 3 = obj.version;
+  // marker of an incomplete backup. v4 is the same construction for a file
+  // that holds post-quantum accounts. Both take every v2 check, including the
+  // KDF caps, before any scrypt work.
+  if (obj.version === 2 || obj.version === 3 || obj.version === 4) {
+    const version: 2 | 3 | 4 = obj.version;
     if (obj.kdf !== 'scrypt') {
       throw new BackupError('Unsupported backup KDF', 'VERSION_MISMATCH');
     }
@@ -324,7 +326,7 @@ export function validateEncryptedBackupFile(
       );
     }
 
-    const v2or3 = {
+    const scryptEnvelope = {
       format: 'voibackup' as const,
       version,
       kdf: 'scrypt' as const,
@@ -334,7 +336,8 @@ export function validateEncryptedBackupFile(
       ciphertext: obj.ciphertext,
       hmac: obj.hmac,
     };
-    return v2or3 as EncryptedBackupFileV2 | EncryptedBackupFileV3;
+    return scryptEnvelope as
+      EncryptedBackupFileV2 | EncryptedBackupFileV3 | EncryptedBackupFileV4;
   }
 
   throw new BackupError(
@@ -346,21 +349,31 @@ export function validateEncryptedBackupFile(
 /**
  * Encrypt backup data with a user-provided password.
  *
- * New backups are written as v2 (scrypt + AES-256-CTR + encrypt-then-MAC).
+ * New backups are written with the v2 construction (scrypt + AES-256-CTR +
+ * encrypt-then-MAC) under version 2, 3 or 4.
  *
  * @param data - JSON string of backup data to encrypt
  * @param password - User's chosen password
- * @returns Encrypted backup file structure (v2)
+ * @param options.incomplete - a key was left out of the payload
+ * @param options.postQuantum - the payload holds a post-quantum account
+ * @returns Encrypted backup file structure
  */
 export async function encryptBackup(
   data: string,
   password: string,
-  options: { incomplete?: boolean } = {}
+  options: { incomplete?: boolean; postQuantum?: boolean } = {}
 ): Promise<EncryptedBackupFile> {
-  // An incomplete backup (a key was left out) takes envelope v3, so an app that
-  // predates it refuses the file instead of restoring it with a wipe. A complete
-  // backup keeps v2 and restores on every build that could before.
-  const version: 2 | 3 = options.incomplete ? 3 : 2;
+  // A file with a post-quantum account takes envelope v4, complete or not, so
+  // an app that predates those accounts refuses it instead of dropping them.
+  // Otherwise an incomplete backup (a key was left out) takes envelope v3, so
+  // an app that predates it refuses the file instead of restoring it with a
+  // wipe. A complete backup keeps v2 and restores on every build that could
+  // before.
+  const version: 2 | 3 | 4 = options.postQuantum
+    ? 4
+    : options.incomplete
+      ? 3
+      : 2;
   let keyWordArray: CryptoJS.lib.WordArray | null = null;
   let hmacKeyWordArray: CryptoJS.lib.WordArray | null = null;
 
@@ -419,7 +432,7 @@ export async function encryptBackup(
       iv,
       ciphertext,
       hmac,
-    } as EncryptedBackupFileV2 | EncryptedBackupFileV3;
+    } as EncryptedBackupFileV2 | EncryptedBackupFileV3 | EncryptedBackupFileV4;
   } catch (error) {
     throw new BackupError(
       `Encryption failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -493,7 +506,8 @@ async function decryptBackupV1(
  * Decrypt a v2 (scrypt) backup envelope.
  */
 async function decryptBackupV2(
-  encrypted: EncryptedBackupFileV2 | EncryptedBackupFileV3,
+  encrypted:
+    EncryptedBackupFileV2 | EncryptedBackupFileV3 | EncryptedBackupFileV4,
   password: string
 ): Promise<string> {
   let keyWordArray: CryptoJS.lib.WordArray | null = null;
@@ -553,7 +567,7 @@ async function decryptBackupV2(
 /**
  * Decrypt backup data with a user-provided password.
  *
- * Dispatches on the envelope `version`: v1 -> legacy PBKDF2, v2 and v3 -> scrypt.
+ * Dispatches on the envelope `version`: v1 -> legacy PBKDF2, v2 to v4 -> scrypt.
  * Validates + caps the (untrusted) envelope first, so v2 parameter caps are
  * enforced before scrypt runs even when called directly.
  *

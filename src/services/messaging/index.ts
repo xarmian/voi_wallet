@@ -20,6 +20,11 @@ import { NetworkId } from '@/types/network';
 import { withMessagingDeadline } from './requestDeadline';
 import { WalletAccount } from '@/types/wallet';
 import {
+  isPostQuantumRecord,
+  POST_QUANTUM_MESSAGING_COPY,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
+import {
   Message,
   MessageDirection,
   SendMessageRequest,
@@ -120,6 +125,10 @@ export class MessagingService {
     );
     if (!account) {
       throw new Error('Sender account not found');
+    }
+    // No messaging key derives from a post-quantum account's Falcon entropy.
+    if (isPostQuantumRecord(account)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
     }
 
     // Verify sender has registered their messaging key (defense in depth)
@@ -819,6 +828,10 @@ export class MessagingService {
     );
     if (!account) {
       throw new Error('Account not found');
+    }
+    // No messaging key derives from a post-quantum account's Falcon entropy.
+    if (isPostQuantumRecord(account)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
     }
 
     // Get the private key and derive messaging keypair

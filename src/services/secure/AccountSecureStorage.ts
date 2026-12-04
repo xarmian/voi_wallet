@@ -11,7 +11,14 @@ import {
 // Buffer polyfill for extension compatibility
 import { Buffer } from 'buffer';
 import algosdk from 'algosdk';
-import { keyBelongsToAddress, seedDerivedAddress } from '@/utils/keyIdentity';
+import {
+  keyBelongsToAddress,
+  keyKindOf,
+  seedDerivedAddress,
+  storedKeyVerdict,
+  type StoredKeyKind,
+} from '@/utils/keyIdentity';
+import { FALCON_ENTROPY_BYTES } from './falcon/falconKeys';
 
 // Use crypto-js (pure JS, works in RN/Expo and browser) with explicit side-effect imports
 import CryptoJS from 'crypto-js';
@@ -31,6 +38,7 @@ import {
   StandardAccountMetadata,
   WatchAccountMetadata,
   RekeyedAccountMetadata,
+  FalconAccountMetadata,
   SecureAccountStorage,
   AccountStorageError,
   PinChangeOutcomeUnknownError,
@@ -1917,9 +1925,11 @@ export class AccountSecureStorage {
       if (this.secureResetGeneration !== creationGen) {
         throw new ResetRacedError();
       }
+      const kind = keyKindOf(account.type);
       const own = await this.inspectSlotUnderOneVaultState(
         account.id,
-        account.address
+        account.address,
+        kind
       );
       if (own.state === 'empty') {
         const token = await this.storeAccountForCreationLocked(
@@ -1952,7 +1962,8 @@ export class AccountSecureStorage {
       const id = await this.freshAccountId();
       const fresh = await this.inspectSlotUnderOneVaultState(
         id,
-        account.address
+        account.address,
+        kind
       );
       if (fresh.state !== 'empty') {
         throw new AccountStorageError(
@@ -1987,7 +1998,10 @@ export class AccountSecureStorage {
    *  - `not-eligible`: a record that holds no key of its own (watch, Ledger,
    *    remote signer, a rekeyed record that does not hold its original key);
    *    nothing is read;
-   *  - `skipped`: the key does not derive to the record's own address;
+   *  - `skipped`: the key is not the record type's kind of key for the
+   *    record's own address (a 64-byte ed25519 key for a standard or rekeyed
+   *    record, 32 bytes of Falcon entropy for a post-quantum one, checked
+   *    while Falcon is available);
    *  - a PIN set with the vault locked throws VaultChangedDuringReadError;
    *  - `not-eligible`: `stillListed` is false, or the secure metadata or the
    *    account-list entry is missing or names another account;
@@ -2026,9 +2040,12 @@ export class AccountSecureStorage {
       const id = entry.id;
       const ownsKey =
         entry.type === AccountType.STANDARD ||
+        entry.type === AccountType.FALCON ||
         (entry.type === AccountType.REKEYED && entry.originalOwner === true);
       if (!ownsKey) return { kind: 'not-eligible' };
-      if (!keyBelongsToAddress(privateKey, entry.address)) {
+      // The record's type decides the key's kind, never its length.
+      const keyKind = keyKindOf(entry.type);
+      if (storedKeyVerdict(keyKind, privateKey, entry.address) !== 'match') {
         return skipped('key check');
       }
 
@@ -2089,7 +2106,7 @@ export class AccountSecureStorage {
           return skipped('unresolved write');
         }
         slot = await bound(
-          this.inspectSecretSlot(id, entry.address),
+          this.inspectSecretSlot(id, entry.address, keyKind),
           'repair slot read'
         );
       } catch (error) {
@@ -2130,7 +2147,7 @@ export class AccountSecureStorage {
       try {
         after = (
           await bound(
-            this.inspectSecretSlot(id, entry.address),
+            this.inspectSecretSlot(id, entry.address, keyKind),
             'repair read-back'
           )
         ).state;
@@ -2245,7 +2262,12 @@ export class AccountSecureStorage {
       let reassigned = false;
       let bound = false;
       const startEpoch = SessionKeyVault.currentEpoch();
-      const own = await this.inspectSlotUnderOneVaultState(id, account.address);
+      const kind = keyKindOf(account.type);
+      const own = await this.inspectSlotUnderOneVaultState(
+        id,
+        account.address,
+        kind
+      );
       // DOC-507 4.1 item 9, the one exception to "a key-less record never binds
       // to an occupied slot". All of it holds at THIS write, each read now:
       // the old-PIN screen's session (the caller passes the epoch recorded at the
@@ -2268,7 +2290,8 @@ export class AccountSecureStorage {
         id = await this.freshAccountId();
         const fresh = await this.inspectSlotUnderOneVaultState(
           id,
-          account.address
+          account.address,
+          kind
         );
         if (fresh.state !== 'empty') {
           throw new AccountStorageError(
@@ -2460,15 +2483,22 @@ export class AccountSecureStorage {
    *
    *   empty               primary secret, legacy blob and wipe tombstone each
    *                       read SUCCESSFULLY and the slot holds nothing.
-   *   key-matches         a key reads under this id and derives to
-   *                       `expectedAddress` (seed AND public half).
-   *   key-other           a key reads under this id and derives to another
-   *                       address.
+   *   key-matches         a key of `kind` reads under this id and derives to
+   *                       `expectedAddress` (ed25519: seed AND public half;
+   *                       falcon: the 32 bytes of entropy).
+   *   key-other           a key of `kind` reads under this id and derives to
+   *                       another address.
    *   occupied-unreadable something is there that does not open: a payload no
    *                       reader accepts, a user-secret-wrapped key with the
-   *                       vault locked, or a surviving legacy blob (counted as
+   *                       vault locked, a surviving legacy blob (counted as
    *                       occupied whether or not a wipe tombstone is set; this
-   *                       check never decides a legacy blob is dead).
+   *                       check never decides a legacy blob is dead), a key of
+   *                       the wrong length for `kind`, or a Falcon key while
+   *                       Falcon is unavailable (callers that need an answer
+   *                       await whenFalconReady() first).
+   *
+   * `kind` comes from the RECORD'S type (keyKindOf), never from the key's
+   * length.
    *
    * Any READ failure (or timeout) THROWS. A failed read is never "empty" and
    * never "occupied": the caller stops. probeOwnKey is deliberately not used
@@ -2478,6 +2508,7 @@ export class AccountSecureStorage {
   static async inspectSecretSlot(
     accountId: string,
     expectedAddress: string,
+    kind: StoredKeyKind,
     timeoutMs: number = 1500
   ): Promise<SecretSlotInspection> {
     // The vault state this result is taken under. A caller that classifies
@@ -2566,10 +2597,14 @@ export class AccountSecureStorage {
       return { state: 'occupied-unreadable', vault };
     }
     try {
+      const verdict = storedKeyVerdict(kind, key, expectedAddress);
       return {
-        state: keyBelongsToAddress(key, expectedAddress)
-          ? 'key-matches'
-          : 'key-other',
+        state:
+          verdict === 'match'
+            ? 'key-matches'
+            : verdict === 'other'
+              ? 'key-other'
+              : 'occupied-unreadable',
         vault,
       };
     } finally {
@@ -2586,12 +2621,13 @@ export class AccountSecureStorage {
    */
   private static async inspectSlotUnderOneVaultState(
     accountId: string,
-    expectedAddress: string
+    expectedAddress: string,
+    kind: StoredKeyKind
   ): Promise<SecretSlotInspection> {
     // Every set, rotate and clear bumps the epoch, so the epoch alone sees a
     // lock, an unlock and a replacement alike.
     const epochBefore = SessionKeyVault.currentEpoch();
-    const slot = await this.inspectSecretSlot(accountId, expectedAddress);
+    const slot = await this.inspectSecretSlot(accountId, expectedAddress, kind);
     if (SessionKeyVault.currentEpoch() !== epochBefore) {
       throw new VaultChangedDuringReadError();
     }
@@ -2617,6 +2653,7 @@ export class AccountSecureStorage {
   static async inspectSlotForRestoreReport(
     accountId: string,
     expectedAddress: string,
+    kind: StoredKeyKind,
     timeoutMs?: number
   ): Promise<
     { counts: true; state: SecretSlotInspection['state'] } | { counts: false }
@@ -2628,6 +2665,7 @@ export class AccountSecureStorage {
       const slot = await this.inspectSecretSlot(
         accountId,
         expectedAddress,
+        kind,
         timeoutMs
       );
       if (hasPin) {
@@ -3216,7 +3254,11 @@ export class AccountSecureStorage {
     address: string
   ): Promise<boolean | undefined> {
     if (!accountTypeHoldsOwnKey(owner.type)) return false;
-    const slot = await this.inspectSlotUnderOneVaultState(owner.id, address);
+    const slot = await this.inspectSlotUnderOneVaultState(
+      owner.id,
+      address,
+      keyKindOf(owner.type)
+    );
     if (slot.state === 'key-matches') return true;
     if (slot.state === 'occupied-unreadable' && slot.vault === 'locked')
       return undefined;
@@ -3388,7 +3430,12 @@ export class AccountSecureStorage {
       try {
         if (!(await this.readQuarantinedIdsSalvaged()).includes(oldId))
           return 'kept' as const;
-        const slot = await this.inspectSlotUnderOneVaultState(newId, address);
+        // The new record is a standard account made from the found ed25519 key.
+        const slot = await this.inspectSlotUnderOneVaultState(
+          newId,
+          address,
+          'ed25519'
+        );
         if (!(slot.state === 'occupied-unreadable' && slot.vault === 'locked'))
           verdict = slot.state === 'key-matches';
         if (slot.state !== 'key-matches') return await kept();
@@ -3447,7 +3494,8 @@ export class AccountSecureStorage {
           throw new FoundAccountOnlyCopyError();
         const slot = await this.inspectSlotUnderOneVaultState(
           owner.id,
-          address
+          address,
+          keyKindOf(owner.type)
         );
         // Only a locked vault is worth an "unlock and retry": a corrupt,
         // legacy-only or undecryptable slot stays that way after unlocking.
@@ -3603,7 +3651,20 @@ export class AccountSecureStorage {
         }
       }
 
-      // Encrypt and store explicitly supplied keys for STANDARD or REKEYED accounts.
+      // A post-quantum record's slot holds exactly the 32 bytes of Falcon
+      // entropy; any other length would read back as something else.
+      if (
+        account.type === AccountType.FALCON &&
+        privateKey &&
+        privateKey.length !== FALCON_ENTROPY_BYTES
+      ) {
+        throw new AccountStorageError(
+          'A post-quantum key must be 32 bytes of entropy'
+        );
+      }
+
+      // Encrypt and store explicitly supplied keys for STANDARD, REKEYED and
+      // FALCON accounts.
       //
       // ALWAYS write the legacy device-key (Format A) envelope — NEVER v2 here
       // (Codex P1-2). A device-key blob is PIN-independent and can be read back
@@ -3619,7 +3680,8 @@ export class AccountSecureStorage {
       // enumerate). Either way the key is readable — never lost (P1-B).
       if (
         (account.type === AccountType.STANDARD ||
-          account.type === AccountType.REKEYED) &&
+          account.type === AccountType.REKEYED ||
+          account.type === AccountType.FALCON) &&
         privateKey
       ) {
         const encryptedPrivateKey = await this.encryptPrivateKey(privateKey);
@@ -3706,6 +3768,18 @@ export class AccountSecureStorage {
             authAddress: '', // Will be loaded from metadata
             originalOwner: false,
           } as RekeyedAccountMetadata;
+
+        case AccountType.FALCON:
+          return {
+            ...baseMetadata,
+            type: AccountType.FALCON,
+            scheme: 'f1',
+            // Not in this per-account record: the wallet metadata blob is
+            // authoritative for the salt. -1 matches no real salt (0..255), so
+            // nothing can sign or verify against this placeholder.
+            salt: -1,
+            backupVerified: false,
+          } as FalconAccountMetadata;
 
         default:
           throw new AccountStorageError('Unknown account type');

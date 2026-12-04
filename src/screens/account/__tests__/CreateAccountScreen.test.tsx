@@ -16,6 +16,11 @@
 import React from 'react';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 
+// The experimental and signer-mode stores persist through AsyncStorage.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
 const MOCK_MNEMONIC =
   'abandon ability able abandon absent absorb abandon abstract';
 

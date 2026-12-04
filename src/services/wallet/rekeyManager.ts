@@ -10,6 +10,11 @@ import {
   LedgerAccountError,
 } from '@/types/wallet';
 import { ledgerTransportService } from '@/services/ledger/transport';
+import {
+  isPostQuantumRecord,
+  POST_QUANTUM_REKEY_COPY,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
 
 // Conversions preserve only the source account's own backup history.
 function sourceBackupMetadata(account: AccountMetadata): BackupMetadata {
@@ -47,6 +52,11 @@ export class RekeyManager {
     ledgerAccount: LedgerAccountMetadata,
     wallet: Wallet
   ): Promise<RekeyedAccountMetadata> {
+    // A converted post-quantum record would keep its 32-byte slot under a
+    // type whose key is read as ed25519.
+    if (isPostQuantumRecord(sourceAccount)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_REKEY_COPY);
+    }
     if (sourceAccount.type === AccountType.LEDGER) {
       throw new LedgerAccountError(
         'Cannot rekey a Ledger account to another Ledger account',
@@ -116,6 +126,9 @@ export class RekeyManager {
     airgapAccount: RemoteSignerAccountMetadata,
     wallet: Wallet
   ): Promise<RekeyedAccountMetadata> {
+    if (isPostQuantumRecord(sourceAccount)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_REKEY_COPY);
+    }
     if (sourceAccount.type === AccountType.REMOTE_SIGNER) {
       throw new Error(
         'Cannot rekey a remote signer account to another remote signer'

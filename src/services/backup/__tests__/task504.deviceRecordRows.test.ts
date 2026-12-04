@@ -223,7 +223,7 @@ describe('TASK-504: rows for a record the device already has, the file holds its
     expect(row.deviceEntries).toBeUndefined();
     expect(OUTCOME_TEXT['device-key-unreadable']).toBe(KEY_UNREADABLE_TEXT);
     await expect(
-      AccountSecureStorage.inspectSecretSlot('dev-1', dev.address)
+      AccountSecureStorage.inspectSecretSlot('dev-1', dev.address, 'ed25519')
     ).resolves.toMatchObject({ state: 'key-matches' });
   });
 
@@ -297,7 +297,7 @@ describe('TASK-504: rows for a record the device already has, the file holds its
     mockPlatform.__flags.failKeysContaining = `${SECRET}dev-1`;
 
     await expect(
-      AccountSecureStorage.inspectSecretSlot('dev-1', dev.address)
+      AccountSecureStorage.inspectSecretSlot('dev-1', dev.address, 'ed25519')
     ).rejects.toThrow('keychain read failed');
   });
 
@@ -458,6 +458,7 @@ describe('TASK-504: the report text', () => {
       watchAccountCount: 0,
       rekeyedAccountCount: 0,
       remoteSignerAccountCount: 0,
+      postQuantumAccountCount: 0,
       duplicateAccountsDropped: 0,
       settingsRestored: true,
       friendsCount: 0,

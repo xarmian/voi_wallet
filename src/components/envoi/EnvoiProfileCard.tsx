@@ -16,6 +16,12 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassCard } from '@/components/common/GlassCard';
+import { useWalletStore } from '@/store/walletStore';
+import {
+  FALCON_COPY_BLOCKED_TITLE,
+  falconAddressCopyRefusal,
+  walletAccountAt,
+} from '@/services/wallet/falconAddressCopy';
 
 interface EnvoiProfileCardProps {
   address: string;
@@ -211,6 +217,7 @@ export default function EnvoiProfileCard({
 }: EnvoiProfileCardProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
+  const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
   const displayName = envoiProfile?.name || name;
   const bio = envoiProfile?.bio;
   const socialLinks = envoiProfile?.socialLinks;
@@ -277,6 +284,14 @@ export default function EnvoiProfileCard({
 
   const copyAddressToClipboard = async () => {
     try {
+      // One of this wallet's post-quantum addresses is copied only once its
+      // key check passes; any other address is copied as before.
+      const own = walletAccountAt(walletAccounts, address);
+      const refusal = own ? await falconAddressCopyRefusal(own) : null;
+      if (refusal) {
+        Alert.alert(FALCON_COPY_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Clipboard.setStringAsync(address);
       Alert.alert('Copied', 'Address copied to clipboard');
     } catch (error) {

@@ -43,6 +43,10 @@ import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { springConfigs } from '@/utils/animations';
+import {
+  POST_QUANTUM_DELETE_TITLE,
+  postQuantumDeleteBody,
+} from '@/services/secure/falcon/postQuantum';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -257,8 +261,10 @@ export default function SettingsScreen() {
       cancelled = true;
     };
   }, [activeAccount]);
+  // A post-quantum account is its key, like a standard one: no probe.
   const canShowPhrase =
     activeAccount?.type === AccountType.STANDARD ||
+    activeAccount?.type === AccountType.FALCON ||
     (activeAccount?.type === AccountType.REKEYED &&
       phraseAccess?.account === activeAccount &&
       phraseAccess.available);
@@ -522,7 +528,24 @@ export default function SettingsScreen() {
     const accountName = target.label?.trim() || formatAddress(target.address);
     const phraseAvailable = canShowPhrase;
     const keyHolding = await isListDeletionProtected(target);
-    if (keyHolding) {
+    // This app can't restore a post-quantum account from its phrase yet, only
+    // from a file backup: its warning asks about a file backup and offers no
+    // phrase (the backup quiz checks the phrase, not a file, so it says
+    // nothing here).
+    if (keyHolding && target.type === AccountType.FALCON) {
+      Alert.alert(
+        POST_QUANTUM_DELETE_TITLE,
+        postQuantumDeleteBody(accountName),
+        [
+          { text: 'Cancel', style: 'cancel', onPress: cancelDeletion },
+          {
+            text: 'I have a file backup',
+            onPress: () => setDeletionTarget(target),
+          },
+        ],
+        { cancelable: true, onDismiss: cancelDeletion }
+      );
+    } else if (keyHolding) {
       Alert.alert(
         'Back up your recovery phrase first',
         `Deleting ${accountName} removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account.` +

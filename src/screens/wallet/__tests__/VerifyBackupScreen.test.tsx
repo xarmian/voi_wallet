@@ -377,3 +377,33 @@ describe('VerifyBackupScreen', () => {
     expect(mockNavigation.goBack).toHaveBeenCalled();
   });
 });
+
+describe('VerifyBackupScreen: post-quantum accounts', () => {
+  it('a post-quantum account at the routed address is quizzed and marked verified', async () => {
+    mockAccounts![0].type = 'falcon';
+    const screen = await renderLoaded();
+    expect(mockGetMnemonic).toHaveBeenCalledWith(
+      'ADDRESS_A',
+      expect.anything(),
+      'verify_backup'
+    );
+
+    await completeQuiz(screen, 'verify-backup', MOCK_WORDS);
+    await act(async () => {});
+
+    await waitFor(() =>
+      expect(mockMarkBackupVerified).toHaveBeenCalledWith('acc-a', 'ADDRESS_A')
+    );
+  });
+
+  it('the active post-quantum account is the entry default', async () => {
+    mockAccounts![0].type = 'falcon';
+    mockRouteParams = undefined;
+    await renderLoaded();
+    expect(mockGetMnemonic).toHaveBeenCalledWith(
+      'ADDRESS_A',
+      expect.anything(),
+      'verify_backup'
+    );
+  });
+});

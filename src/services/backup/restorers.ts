@@ -20,6 +20,7 @@ import { markPinSetupPending } from '@/services/secure/pinSetupPending';
 import {
   AccountMetadata,
   AccountType,
+  FalconAccountMetadata,
   StandardAccountMetadata,
   WatchAccountMetadata,
   RekeyedAccountMetadata,
@@ -42,7 +43,18 @@ import {
   RestoreRecordResult,
 } from './types';
 import { redactAddress, redactError } from '@/utils/logRedaction';
+import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  deriveFalcon,
+  FalconUnavailableError,
+  isFalconAvailable,
+} from '@/services/secure/falcon/falconKeys';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import {
+  POST_QUANTUM_RECORD_MISMATCH,
+  postQuantumUnavailableMessage,
+} from './postQuantumCopy';
 
 // Storage keys for various settings
 const STORAGE_KEYS = {
@@ -132,12 +144,14 @@ export function validateRetainedKeys(accounts: BackupAccountData[]): void {
   for (const account of accounts) {
     if (account.withoutKey !== undefined) {
       // A record the file carries WITHOUT its key (TASK-504): it needs no phrase,
-      // and it must not carry one. Only a standard or rekeyed record can be one.
+      // and it must not carry one. Only a standard, rekeyed or post-quantum
+      // record can be one.
       if (
         account.withoutKey !== true ||
         account.mnemonic !== undefined ||
         (account.type !== AccountType.STANDARD &&
-          account.type !== AccountType.REKEYED)
+          account.type !== AccountType.REKEYED &&
+          account.type !== AccountType.FALCON)
       ) {
         throw new BackupError(
           'A record in the backup is marked as having no key but is not valid',
@@ -146,6 +160,8 @@ export function validateRetainedKeys(accounts: BackupAccountData[]): void {
       }
       continue;
     }
+    // Post-quantum records are checked together, below.
+    if (account.type === AccountType.FALCON) continue;
     const standard = account.type === AccountType.STANDARD;
     if (
       !standard &&
@@ -181,6 +197,100 @@ export function validateRetainedKeys(accounts: BackupAccountData[]): void {
       derived.sk.fill(0);
     }
   }
+  assertFalconRecordsMatch(accounts);
+}
+
+/** A post-quantum record that carries its key (its phrase). */
+function isKeyedFalconRecord(account: BackupAccountData): boolean {
+  return account.type === AccountType.FALCON && account.withoutKey !== true;
+}
+
+/** The refusal for a device that can't use the file's post-quantum accounts. */
+function postQuantumUnavailableError(
+  accounts: BackupAccountData[]
+): BackupError {
+  return new BackupError(
+    postQuantumUnavailableMessage(accounts.filter(isKeyedFalconRecord)),
+    'POST_QUANTUM_UNAVAILABLE'
+  );
+}
+
+/**
+ * Every post-quantum record carrying a key must derive, from its phrase, the
+ * address and the salt the file gives it; one that doesn't refuses the WHOLE
+ * file, before anything is written. Needs Falcon: on a device that can't use
+ * it (self-test failed, module missing) the file is refused with the
+ * post-quantum copy instead. The derived entropy is zeroed.
+ */
+function assertFalconRecordsMatch(accounts: BackupAccountData[]): void {
+  const keyed = accounts.filter(isKeyedFalconRecord);
+  if (keyed.length === 0) return;
+  if (!isFalconAvailable()) throw postQuantumUnavailableError(accounts);
+  for (const account of keyed) {
+    if (
+      account.scheme !== 'f1' ||
+      typeof account.salt !== 'number' ||
+      !Number.isInteger(account.salt) ||
+      account.salt < 0 ||
+      account.salt > 255
+    ) {
+      throw new BackupError(
+        POST_QUANTUM_RECORD_MISMATCH,
+        'INVALID_FILE_FORMAT'
+      );
+    }
+    let entropy: Uint8Array;
+    try {
+      if (typeof account.mnemonic !== 'string') throw new Error('not a string');
+      entropy = algosdk.seedFromMnemonic(account.mnemonic);
+    } catch {
+      throw new BackupError(
+        'Post-quantum account in the backup is missing a valid recovery phrase',
+        'INVALID_FILE_FORMAT'
+      );
+    }
+    try {
+      const derived = deriveFalcon(entropy);
+      if (
+        derived.address !== account.address ||
+        derived.salt !== account.salt
+      ) {
+        throw new BackupError(
+          POST_QUANTUM_RECORD_MISMATCH,
+          'INVALID_FILE_FORMAT'
+        );
+      }
+    } catch (error) {
+      if (error instanceof FalconUnavailableError) {
+        throw postQuantumUnavailableError(accounts);
+      }
+      throw error;
+    } finally {
+      entropy.fill(0);
+    }
+  }
+}
+
+/**
+ * Whether this device can restore the file's post-quantum accounts, decided
+ * before the old PIN is removed and before anything is written. A file with no
+ * post-quantum record carrying a key passes at once (one without its key is
+ * added as Watch Only and needs no Falcon). Otherwise it waits for the shared
+ * Falcon self-test: a device that can't use Falcon refuses the file with the
+ * post-quantum copy (the file is intact; nothing was changed), and every record
+ * must derive its address and salt.
+ */
+export async function assertFalconRecordsRestorable(
+  accounts: BackupAccountData[]
+): Promise<void> {
+  if (!accounts.some(isKeyedFalconRecord)) return;
+  if (!(await whenFalconReady())) throw postQuantumUnavailableError(accounts);
+  assertFalconRecordsMatch(accounts);
+}
+
+/** Hex of an address's 32 bytes, the stored public key of a post-quantum record. */
+function addressBytesHex(address: string): string {
+  return Buffer.from(algosdk.decodeAddress(address).publicKey).toString('hex');
 }
 
 /**
@@ -209,11 +319,7 @@ function restoredAddress(account: BackupAccountData): string | null {
 function dedupeRank(account: BackupAccountData): number {
   // A flagged record offers no key whatever else it carries (TASK-504), as in
   // fileHoldsKey and restoredAddress.
-  const keyBearing =
-    account.withoutKey !== true &&
-    ((account.type === AccountType.STANDARD && !!account.mnemonic) ||
-      (account.type === AccountType.REKEYED && account.mnemonic !== undefined));
-  if (keyBearing) return 0;
+  if (fileHoldsKey(account)) return 0;
   if (
     account.type === AccountType.LEDGER ||
     account.type === AccountType.REMOTE_SIGNER
@@ -318,7 +424,8 @@ async function reportOutcomeForDeviceRecord(
     try {
       const slot = await AccountSecureStorage.inspectSlotForRestoreReport(
         entry.id,
-        address
+        address,
+        keyKindOf(entry.type)
       );
       if (!slot.counts) {
         uncounted = true;
@@ -357,12 +464,20 @@ async function repairDeviceRecordKey(
   conflict: RestoreRecordOutcome,
   creationGen: number
 ): Promise<RestoreRecordOutcome> {
-  const derived = algosdk.mnemonicToSecretKey(backupAccount.mnemonic!);
+  // The key is the kind the device record's TYPE stores: 32 bytes of entropy
+  // for a post-quantum record, a 64-byte ed25519 key otherwise. A file record
+  // of the other kind has no key for it.
+  const kind = keyKindOf(entry.type);
+  if (kind !== keyKindOf(backupAccount.type)) return 'device-key-unreadable';
+  const key =
+    kind === 'falcon'
+      ? algosdk.seedFromMnemonic(backupAccount.mnemonic!)
+      : algosdk.mnemonicToSecretKey(backupAccount.mnemonic!).sk;
   let result: RepairResult;
   try {
     result = await AccountSecureStorage.repairMissingKeyForRestore(
       entry,
-      derived.sk,
+      key,
       creationGen,
       async () => {
         // The device record must still be the one entry at this address.
@@ -374,7 +489,7 @@ async function repairDeviceRecordKey(
       }
     );
   } finally {
-    derived.sk.fill(0);
+    key.fill(0);
   }
   switch (result.kind) {
     case 'repaired':
@@ -480,7 +595,9 @@ function fileHoldsKey(account: BackupAccountData): boolean {
   // A flagged record offers no key whatever else it carries (TASK-504).
   if (account.withoutKey === true) return false;
   return (
-    (account.type === AccountType.STANDARD && !!account.mnemonic) ||
+    ((account.type === AccountType.STANDARD ||
+      account.type === AccountType.FALCON) &&
+      !!account.mnemonic) ||
     (account.type === AccountType.REKEYED && account.mnemonic !== undefined)
   );
 }
@@ -505,6 +622,7 @@ async function restoreAccountsNow(
   rekeyed: number;
   ledger: number;
   remoteSigner: number;
+  postQuantum: number;
   duplicatesDropped: number;
   records: RestoreRecordResult[];
   /** The wallet blob re-read inside the commit task already held accounts. */
@@ -522,6 +640,7 @@ async function restoreAccountsNow(
     rekeyed: 0,
     ledger: 0,
     remoteSigner: 0,
+    postQuantum: 0,
     records: [] as RestoreRecordResult[],
     deviceHadAccountsAtCommit: false,
   };
@@ -566,13 +685,7 @@ async function restoreAccountsNow(
       );
     }
 
-    const restoredAccounts: (
-      | StandardAccountMetadata
-      | WatchAccountMetadata
-      | RekeyedAccountMetadata
-      | LedgerAccountMetadata
-      | RemoteSignerAccountMetadata
-    )[] = [];
+    const restoredAccounts: AccountMetadata[] = [];
     const resultByStoredId = new Map<string, RestoreRecordResult>();
     const tokenByStoredId = new Map<string, string>();
 
@@ -659,12 +772,7 @@ async function restoreAccountsNow(
       }
 
       let stored: { id: string; reassigned: boolean; inPlace?: boolean };
-      let account:
-        | StandardAccountMetadata
-        | WatchAccountMetadata
-        | RekeyedAccountMetadata
-        | LedgerAccountMetadata
-        | RemoteSignerAccountMetadata;
+      let account: AccountMetadata;
 
       switch (backupAccount.type) {
         case AccountType.STANDARD: {
@@ -936,6 +1044,99 @@ async function restoreAccountsNow(
           break;
         }
 
+        case AccountType.FALCON: {
+          const base = {
+            id: backupAccount.id,
+            address: backupAccount.address,
+            label: backupAccount.label,
+            color: backupAccount.color,
+            isHidden: backupAccount.isHidden,
+            createdAt: backupAccount.createdAt,
+            lastUsed: new Date().toISOString(),
+            avatarUrl: backupAccount.avatarUrl,
+          };
+          if (backupAccount.withoutKey === true) {
+            // The file does not hold this account's key: added as Watch Only.
+            const asWatch: WatchAccountMetadata = {
+              ...base,
+              publicKey: backupAccount.publicKey,
+              type: AccountType.WATCH,
+            };
+            stored = await AccountSecureStorage.storeKeylessAccountForRestore(
+              asWatch,
+              creationGen
+            );
+            metadataOnly.add(stored.id);
+            account = asWatch;
+            record.withoutKey = 'watch-only';
+            break;
+          }
+          // The slot holds the 32 bytes of entropy the phrase encodes. The
+          // account is derived again here: the file was checked before any
+          // write, and the record is stored only under what its key derives.
+          const entropy = algosdk.seedFromMnemonic(backupAccount.mnemonic!);
+          let falconAccount: FalconAccountMetadata;
+          try {
+            const derived = deriveFalcon(entropy);
+            if (
+              derived.address !== backupAccount.address ||
+              derived.salt !== backupAccount.salt
+            ) {
+              throw new BackupError(
+                POST_QUANTUM_RECORD_MISMATCH,
+                'INVALID_FILE_FORMAT'
+              );
+            }
+            const derivedFrom = backupAccount.derivedFrom;
+            falconAccount = {
+              ...base,
+              address: derived.address,
+              publicKey: addressBytesHex(derived.address),
+              type: AccountType.FALCON,
+              scheme: 'f1',
+              salt: derived.salt,
+              importedAt: backupAccount.importedAt,
+              ...(typeof derivedFrom?.accountId === 'string' &&
+              typeof derivedFrom.address === 'string'
+                ? {
+                    derivedFrom: {
+                      accountId: derivedFrom.accountId,
+                      address: derivedFrom.address,
+                    },
+                  }
+                : {}),
+              hasBackup: backupAccount.hasBackup ?? false,
+              // Verification belongs to this device's user, never to a file.
+              backupVerified: false,
+            };
+            const written = await AccountSecureStorage.storeAccountForRestore(
+              falconAccount,
+              entropy,
+              creationGen
+            );
+            if (written.kind === 'occupied-other') {
+              record.outcome = 'rejected-slot-occupied';
+              counts.records.push(record);
+              continue;
+            }
+            stored = {
+              id: written.id,
+              reassigned: written.kind === 'written' && written.reassigned,
+              inPlace: written.kind === 'in-place',
+            };
+            if (written.kind === 'written') {
+              pendingCreates.push({ id: written.id, token: written.token });
+              tokenByStoredId.set(written.id, written.token);
+            } else {
+              metadataOnly.add(written.id);
+            }
+          } finally {
+            entropy.fill(0);
+          }
+          account = falconAccount;
+          break;
+        }
+
         default:
           console.warn(`Unknown account type: ${backupAccount.type}`);
           record.outcome = 'rejected-invalid';
@@ -1071,6 +1272,9 @@ async function restoreAccountsNow(
           break;
         case AccountType.REMOTE_SIGNER:
           counts.remoteSigner++;
+          break;
+        case AccountType.FALCON:
+          counts.postQuantum++;
           break;
       }
     }
@@ -1343,6 +1547,9 @@ export async function performFullRestore(
   // Stage a private copy so callers cannot change validated phrases while
   // the storage operations below are awaiting completion.
   const stagedAccounts = accounts.map((account) => ({ ...account }));
+  // A device that can't use the file's post-quantum accounts, or a record
+  // that doesn't derive its address, refuses the file before any write.
+  await assertFalconRecordsRestorable(stagedAccounts);
   validateRetainedKeys(stagedAccounts);
   // TASK-492: a restore that straddles a wipe writes none of the file's
   // settings, friends or flags after it, and reports no success. The check
@@ -1437,6 +1644,7 @@ export async function performFullRestore(
     watchAccountCount: accountCounts.watch,
     rekeyedAccountCount: accountCounts.rekeyed,
     remoteSignerAccountCount: accountCounts.remoteSigner,
+    postQuantumAccountCount: accountCounts.postQuantum,
     duplicateAccountsDropped: accountCounts.duplicatesDropped,
     settingsRestored: fresh,
     friendsCount,

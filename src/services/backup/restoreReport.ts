@@ -9,6 +9,7 @@
  */
 import { formatAddress } from '@/utils/address';
 import { AccountType } from '@/types/wallet';
+import { POST_QUANTUM_SEND_COPY } from '@/services/secure/falcon/postQuantum';
 import type {
   RestoreRecordOutcome,
   RestoreRecordResult,
@@ -150,6 +151,11 @@ function rowFor(record: RestoreRecordResult): RestoreReportRow {
   };
 }
 
+/** The note for post-quantum accounts restored with their keys. */
+export function postQuantumRestoredLine(count: number): string {
+  return `${count} post-quantum account(s) restored. ${POST_QUANTUM_SEND_COPY}.`;
+}
+
 export function buildRestoreReport(result: RestoreResult): RestoreReport {
   const records = result.records;
   const added = records.filter((r) => ADDED.has(r.outcome)).length;
@@ -195,6 +201,9 @@ export function buildRestoreReport(result: RestoreResult): RestoreReport {
     notes.push(
       `${result.ledgerAccountCount} Ledger account(s) will need to be re-paired with your device.`
     );
+  }
+  if (result.postQuantumAccountCount > 0) {
+    notes.push(postQuantumRestoredLine(result.postQuantumAccountCount));
   }
   if (result.duplicateAccountsDropped > 0) {
     notes.push(

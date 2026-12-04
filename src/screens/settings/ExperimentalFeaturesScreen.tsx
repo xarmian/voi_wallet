@@ -5,7 +5,7 @@
  * All features default to OFF and persist across app restarts.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -17,10 +17,13 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 import {
-  runFalconSelfTest,
-  type FalconSelfTestResult,
-} from '@/services/secure/falcon/selfTest';
+  falconSelfTestResult,
+  startFalconSelfTest,
+  type FalconReadyState,
+} from '@/services/secure/falcon/falconReady';
+import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 
 interface SettingToggleProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -100,28 +103,30 @@ function SettingToggle({
   );
 }
 
-function falconSelfTestText(result: FalconSelfTestResult | null): string {
-  if (!result) return 'Falcon self-test: running…';
-  if (!result.ok) return 'Falcon self-test: unavailable on this device';
+function falconSelfTestText(
+  state: FalconReadyState,
+  result: FalconSelfTestResult | undefined
+): string {
+  if (state === 'unavailable')
+    return 'Falcon self-test: unavailable on this device';
+  if (state !== 'ready' || !result?.ok) return 'Falcon self-test: running…';
   const keygen = Math.round(result.keygenMs ?? 0);
   const sign = Math.round(result.signMs ?? 0);
   return `Falcon self-test: passed, keygen ${keygen} ms, sign ${sign} ms`;
 }
 
-/** Read-only status row; mounted only while the post-quantum toggle is on. */
+/**
+ * Read-only status row; mounted only while the post-quantum toggle is on. It
+ * joins the one shared self-test run, started when the app is idle, and never
+ * runs the self-test on this screen's interaction path.
+ */
 function FalconSelfTestRow() {
   const { theme } = useTheme();
   const themeColors = useThemeColors();
-  const [result, setResult] = useState<FalconSelfTestResult | null>(null);
+  const state = useFalconReadyState();
 
   useEffect(() => {
-    let live = true;
-    runFalconSelfTest().then((r) => {
-      if (live) setResult(r);
-    });
-    return () => {
-      live = false;
-    };
+    void startFalconSelfTest();
   }, []);
 
   return (
@@ -155,7 +160,7 @@ function FalconSelfTestRow() {
             color: themeColors.textMuted,
           }}
         >
-          {falconSelfTestText(result)}
+          {falconSelfTestText(state, falconSelfTestResult())}
         </Text>
       </View>
     </View>
@@ -287,7 +292,7 @@ export default function ExperimentalFeaturesScreen() {
             <SettingToggle
               icon="shield-checkmark-outline"
               label="Post-quantum accounts"
-              description="Preview of post-quantum (Falcon) accounts. Shows whether this device can run them."
+              description="Preview of post-quantum (Falcon) accounts. Adds a post-quantum option to Create Account, and shows whether this device can run them."
               value={postQuantumEnabled}
               onValueChange={setPostQuantumEnabled}
             />

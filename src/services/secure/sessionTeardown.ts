@@ -15,6 +15,9 @@
  *                                           X25519 messaging keypair cache so a
  *                                           locked device stops decrypting
  *                                           messages (P1-E).
+ *   4. clearFalconRecordChecks()          — forget which post-quantum records
+ *                                           passed their key check this
+ *                                           session (no key material).
  *
  * Idempotent and safe to call when already locked. This module never logs any
  * secret or key material.
@@ -24,6 +27,7 @@ import { AccountSecureStorage } from './AccountSecureStorage';
 import { SessionKeyVault } from './SessionKeyVault';
 import { AppLockSignal } from './appLockState';
 import { clearMessagingKeyCache } from '../messaging/keyDerivation';
+import { clearFalconRecordChecks } from '../wallet/falconRecordCheckCache';
 import { registerWipeReset } from '../wipe/gate';
 
 /**
@@ -48,12 +52,16 @@ function runAllThenRethrow(steps: (() => void)[]): void {
   if (failed) throw firstError;
 }
 
-/** Clear the session vault, the 60 s key cache, and the messaging key cache. */
+/**
+ * Clear the session vault, the 60 s key cache, the messaging key cache and
+ * the post-quantum record checks.
+ */
 export function clearSessionSecurity(): void {
   runAllThenRethrow([
     () => SessionKeyVault.clear(),
     () => AccountSecureStorage.clearPrivateKeyCache(),
     () => clearMessagingKeyCache(),
+    () => clearFalconRecordChecks(),
   ]);
 }
 

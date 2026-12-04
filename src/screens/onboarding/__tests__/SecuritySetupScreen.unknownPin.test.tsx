@@ -325,7 +325,8 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
       (
         await AccountSecureStorage.inspectSecretSlot(
           account.id,
-          account.address
+          account.address,
+          'ed25519'
         )
       ).state;
     expect(await inspect()).toBe('occupied-unreadable');

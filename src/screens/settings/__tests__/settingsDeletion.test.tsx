@@ -398,3 +398,62 @@ it.each([AccountType.WATCH, AccountType.STANDARD, AccountType.REKEYED])(
     expect(alert).not.toHaveBeenCalled();
   }
 );
+
+// This app can't restore a post-quantum account from its phrase yet, so the
+// delete warning for one has its own title and body, asks only about a file
+// backup and offers no phrase. Deletion is still allowed. A standard account
+// keeps its warning exactly.
+it.each([undefined, false, true])(
+  'the delete warning of a post-quantum account asks for a file backup (backupVerified %s)',
+  async (backupVerified) => {
+    mockActive = account({
+      type: AccountType.FALCON,
+      label: 'Alice',
+      authAddress: undefined,
+      backupVerified,
+    });
+    mockAccounts = [mockActive];
+    const { view, alert } = await open();
+    expect(alert).toHaveBeenCalledTimes(1);
+    const [title, body, buttons] = alert.mock.calls[0];
+    expect(title).toBe('Back up this account to a file first');
+    expect(body).toBe(
+      "Deleting Alice removes its post-quantum key from this device. For now this app can restore a post-quantum account only from a file backup (Settings > Backup Wallet); its recovery phrase alone isn't enough yet."
+    );
+    expect(buttons?.map((b) => b.text)).toEqual([
+      'Cancel',
+      'I have a file backup',
+    ]);
+
+    await pressAlert(alert, 'I have a file backup');
+    expect(mockDelete).not.toHaveBeenCalled();
+    await typeDelete(view);
+    await fireEvent.press(view.getByLabelText('Delete account'));
+    expect(mockDelete).toHaveBeenCalledWith('original', {
+      address: 'ORIGINAL_ADDRESS',
+      type: AccountType.FALCON,
+      keyless: false,
+    });
+  }
+);
+
+it('the delete warning of a standard account is unchanged', async () => {
+  mockActive = account({
+    type: AccountType.STANDARD,
+    label: 'Alice',
+    authAddress: undefined,
+    backupVerified: true,
+  });
+  mockAccounts = [mockActive];
+  const { alert } = await open();
+  const [title, body, buttons] = alert.mock.calls[0];
+  expect(title).toBe('Back up your recovery phrase first');
+  expect(body).toBe(
+    "Deleting Alice removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account."
+  );
+  expect(buttons?.map((b) => b.text)).toEqual([
+    'Cancel',
+    'Show recovery phrase',
+    'I have my phrase',
+  ]);
+});

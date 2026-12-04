@@ -87,6 +87,16 @@ it.each([
   ['absent', AccountType.REKEYED, {}, 'absent', false],
   ['error', AccountType.REKEYED, {}, 'error', false],
   ['pending', AccountType.REKEYED, {}, 'pending', false],
+  // A post-quantum controller holds its key without a probe; an unverified
+  // one is named like a standard one.
+  ['post-quantum unverified', AccountType.FALCON, {}, 'absent', true],
+  [
+    'post-quantum verified',
+    AccountType.FALCON,
+    { backupVerified: true },
+    'present',
+    false,
+  ],
 ] as const)(
   '%s auth custody and its OWN verification',
   async (_n, type, extra, presence, expected) => {

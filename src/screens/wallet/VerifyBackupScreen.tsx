@@ -70,17 +70,20 @@ export default function VerifyBackupScreen() {
   // dynamically-resolved target would let us mark account B as verified using
   // account A's phrase. The address param is preferred; the active account is
   // only the entry default.
+  // A post-quantum account has a phrase too (it encodes its 32 bytes of
+  // entropy), so it is verified the same way.
   const targetRef = useRef<{ id: string; address: string } | null>(null);
   if (targetRef.current === null) {
+    const hasPhrase = (type: AccountType | undefined) =>
+      type === AccountType.STANDARD ||
+      type === AccountType.REKEYED ||
+      type === AccountType.FALCON;
     const resolved = accountAddress
       ? accounts?.find(
           (account) =>
-            account.address === accountAddress &&
-            (account.type === AccountType.STANDARD ||
-              account.type === AccountType.REKEYED)
+            account.address === accountAddress && hasPhrase(account.type)
         )
-      : activeAccount?.type === AccountType.STANDARD ||
-          activeAccount?.type === AccountType.REKEYED
+      : hasPhrase(activeAccount?.type)
         ? activeAccount
         : undefined;
     if (resolved) {

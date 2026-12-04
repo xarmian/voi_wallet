@@ -113,6 +113,16 @@ it.each([
   ['ledger', AccountType.LEDGER, {}, 'present', 'self', false],
   ['watch', AccountType.WATCH, {}, 'present', 'self', false],
   ['remote signer', AccountType.REMOTE_SIGNER, {}, 'present', 'self', false],
+  // A post-quantum account holds its key: it reminds until its quiz passes.
+  ['post-quantum unverified', AccountType.FALCON, {}, 'absent', 'self', true],
+  [
+    'post-quantum verified',
+    AccountType.FALCON,
+    { backupVerified: true },
+    'present',
+    'self',
+    false,
+  ],
 ] as const)('%s', async (_name, type, extra, presence, network, expected) => {
   select(account('ACTIVE', type, extra), [account('INACTIVE')]);
   if (presence === 'error')

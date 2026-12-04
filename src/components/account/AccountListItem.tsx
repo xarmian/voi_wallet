@@ -29,12 +29,17 @@ import {
 } from '@/store/networkStore';
 import { isListDeletionProtected } from '@/services/wallet/listDeletionProtection';
 import {
+  FALCON_COPY_BLOCKED_TITLE,
+  falconAddressCopyRefusal,
+} from '@/services/wallet/falconAddressCopy';
+import {
   displayOverridesLoaded,
   useRekeyDisplayStatus,
 } from '@/store/rekeyDisplayStatus';
 
 // TASK-458: rekeyed, custody not yet confirmed by chain state.
 const REKEYED_CHECKING = 'Rekeyed (Checking)';
+const POST_QUANTUM_LABEL = 'Post-quantum';
 
 interface AccountListItemProps {
   account: AccountMetadata;
@@ -88,8 +93,10 @@ export default function AccountListItem({
   }, [account]);
 
   // A result belongs only to the metadata it checked; pending stays hidden.
+  // A post-quantum account holds its own key, like a standard one.
   const canDelete =
     account.type !== AccountType.STANDARD &&
+    account.type !== AccountType.FALCON &&
     (account.type !== AccountType.REKEYED ||
       (deletionProtection?.account === account &&
         !deletionProtection.protected));
@@ -121,6 +128,7 @@ export default function AccountListItem({
     );
     if (signer?.type === AccountType.LEDGER) return 'Ledger';
     if (signer?.type === AccountType.REMOTE_SIGNER) return 'Airgap';
+    if (signer?.type === AccountType.FALCON) return POST_QUANTUM_LABEL;
     return null;
   };
 
@@ -152,6 +160,8 @@ export default function AccountListItem({
         return 'Ledger';
       case AccountType.REMOTE_SIGNER:
         return 'Airgap';
+      case AccountType.FALCON:
+        return POST_QUANTUM_LABEL;
       default:
         return '';
     }
@@ -171,6 +181,12 @@ export default function AccountListItem({
 
   const handleCopyAddress = async () => {
     try {
+      // A post-quantum address is copied only once its key check passes.
+      const refusal = await falconAddressCopyRefusal(account);
+      if (refusal) {
+        Alert.alert(FALCON_COPY_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Clipboard.setStringAsync(account.address);
       Alert.alert('Copied', 'Address copied to clipboard');
     } catch (error) {
