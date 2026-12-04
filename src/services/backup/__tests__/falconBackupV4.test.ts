@@ -127,6 +127,8 @@ import { decryptBackup, encryptBackup } from '../encryption';
 import { BackupError } from '../types';
 import { performFullRestore, planRestore, restoreAccounts } from '../restorers';
 import * as postQuantumScan from '@/services/wallet/postQuantumScan';
+import { runSaltScan } from '@/services/secure/falcon/saltScan';
+import { EMPTY_ACCOUNT_STATE } from '@/services/wallet/accountState';
 import type {
   BackupAccountData,
   EncryptedBackupFile,
@@ -651,6 +653,8 @@ describe('the salt scan after a file restore', () => {
       {} as never
     );
     expect(result.postQuantumAccountCount).toBe(2);
+    // One after another: the second starts once the first settles.
+    await new Promise((resolve) => setImmediate(resolve));
     expect(scan).toHaveBeenCalledTimes(2);
     for (const x of [f, g]) {
       const call = scan.mock.calls.find(([t]) => t.address === x.address)!;
@@ -668,6 +672,46 @@ describe('the salt scan after a file restore', () => {
     }
   });
 
+  it('scans the restored accounts one after another: at most 4 lookups in flight per network', async () => {
+    const inFlight = new Map<string, number>();
+    const peak = new Map<string, number>();
+    const lookup = async (_address: string, networkId: string) => {
+      const now = (inFlight.get(networkId) ?? 0) + 1;
+      inFlight.set(networkId, now);
+      peak.set(networkId, Math.max(peak.get(networkId) ?? 0, now));
+      await new Promise((resolve) => setImmediate(resolve));
+      inFlight.set(networkId, inFlight.get(networkId)! - 1);
+      return EMPTY_ACCOUNT_STATE;
+    };
+    const runs: Promise<{ status: string }>[] = [];
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation(async (target) => {
+        const run = runSaltScan({
+          publicKey: target.publicKey,
+          canonicalSalt: target.salt,
+          lookup,
+          timeoutMs: 60_000,
+        });
+        runs.push(run);
+        return run;
+      });
+    await performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+    for (let i = 0; i < 10_000 && runs.length < 2; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(runs).toHaveLength(2);
+    const results = await Promise.all(runs);
+    expect(results.map((r) => r.status)).toEqual(['complete', 'complete']);
+    expect(peak.size).toBe(2);
+    for (const most of peak.values()) expect(most).toBeLessThanOrEqual(4);
+  });
+
   it('starts none for a post-quantum account already on the device', async () => {
     const f = falconRecord('pq');
     await restoreAccounts([f.record]);
@@ -680,6 +724,21 @@ describe('the salt scan after a file restore', () => {
     );
     expect(result.records.map((r) => r.outcome)).toEqual(['already-present']);
     expect(scan).not.toHaveBeenCalled();
+  });
+
+  it('a scan that fails does not stop the next one', async () => {
+    const scan = jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockRejectedValueOnce(new Error('scan broke'))
+      .mockResolvedValue(null);
+    await performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(scan).toHaveBeenCalledTimes(2);
   });
 
   it('a scan that fails to start never fails the restore', async () => {

@@ -1661,14 +1661,19 @@ export async function performFullRestore(
 
   // In the background, never part of the restore's outcome: look for funds
   // at the other salts of each post-quantum key the restore added (it runs
-  // only with the post-quantum flag on and Falcon ready).
+  // only with the post-quantum flag on and Falcon ready). One scan at a time,
+  // so the per-network request limit holds across them.
+  let scans = Promise.resolve();
   for (const landed of accountCounts.falconLanded) {
-    void Promise.resolve()
+    scans = scans
       .then(() => startBackgroundSaltScan({ ...landed, source: 'file' }))
-      .catch((error) =>
-        console.warn('Post-quantum salt scan failed:', redactError(error))
+      .then(
+        () => {},
+        (error) =>
+          console.warn('Post-quantum salt scan failed:', redactError(error))
       );
   }
+  void scans;
 
   return {
     records: accountCounts.records,
