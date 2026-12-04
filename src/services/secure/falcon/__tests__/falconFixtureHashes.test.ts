@@ -21,7 +21,9 @@ const PINNED: Record<string, string> = {
 
 describe('Falcon fixture integrity', () => {
   it('pins every file in fixtures/', () => {
-    expect(readdirSync(FIXTURES).sort()).toEqual(Object.keys(PINNED).sort());
+    // Dotfiles (a local .DS_Store) are not fixtures.
+    const files = readdirSync(FIXTURES).filter((f) => !f.startsWith('.'));
+    expect(files.sort()).toEqual(Object.keys(PINNED).sort());
   });
 
   it.each(Object.entries(PINNED))('%s has its pinned sha256', (name, want) => {

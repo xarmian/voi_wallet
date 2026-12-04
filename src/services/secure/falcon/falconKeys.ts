@@ -45,10 +45,18 @@ export class FalconUnavailableError extends Error {
   }
 }
 
+/** The entropy is not a Uint8Array of FALCON_ENTROPY_BYTES bytes. */
 export class FalconEntropyLengthError extends RangeError {
-  constructor(length: number) {
+  /** Names only the length or the type, never the value. */
+  constructor(entropy: unknown) {
+    const got =
+      entropy instanceof Uint8Array
+        ? `${entropy.length} bytes`
+        : entropy === null
+          ? 'null'
+          : typeof entropy;
     super(
-      `Falcon entropy must be ${FALCON_ENTROPY_BYTES} bytes, got ${length}`
+      `Falcon entropy must be a ${FALCON_ENTROPY_BYTES}-byte Uint8Array, got ${got}`
     );
     this.name = 'FalconEntropyLengthError';
   }
@@ -125,7 +133,7 @@ function hasEntropyLength(entropy: Uint8Array): boolean {
 
 function assertEntropy(entropy: Uint8Array): void {
   if (!hasEntropyLength(entropy)) {
-    throw new FalconEntropyLengthError(entropy?.length ?? 0);
+    throw new FalconEntropyLengthError(entropy);
   }
 }
 
@@ -274,7 +282,7 @@ async function signCore(
 
 /**
  * Derives the Falcon account for 32 bytes of entropy.
- * @throws FalconEntropyLengthError for any other length
+ * @throws FalconEntropyLengthError for anything but a 32-byte Uint8Array
  * @throws FalconUnavailableError until the self-test has passed
  */
 export function deriveFalcon(entropy: Uint8Array): {
@@ -289,8 +297,8 @@ export function deriveFalcon(entropy: Uint8Array): {
 }
 
 /**
- * Whether `entropy` derives the Falcon account `address`. False for a
- * wrong-length input or a different address.
+ * Whether `entropy` derives the Falcon account `address`. False for anything
+ * but a 32-byte Uint8Array, or for a different address.
  * @throws FalconUnavailableError until the self-test has passed: an unknown
  *   must never read as "does not control".
  */

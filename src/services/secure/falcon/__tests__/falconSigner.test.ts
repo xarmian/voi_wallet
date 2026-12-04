@@ -157,6 +157,7 @@ describe('entropy length', () => {
       const keys = captureKeygen();
       const e = new Uint8Array(n).fill(7);
       expect(() => deriveFalcon(e)).toThrow(FalconEntropyLengthError);
+      expect(() => deriveFalcon(e)).toThrow(`got ${n} bytes`);
       await expect(signWithEntropy(e, vectorTxn(v2))).rejects.toBeInstanceOf(
         FalconEntropyLengthError
       );
@@ -168,12 +169,19 @@ describe('entropy length', () => {
 
 describe('entropy type', () => {
   it.each([
-    ['a 32-character string', 'x'.repeat(32)],
-    ['a 32-element number[]', Array.from({ length: 32 }, (_, i) => i + 1)],
-  ])('rejects %s before keygen', async (_label, input) => {
+    ['a 32-character string', 'x'.repeat(32), 'got string'],
+    [
+      'a 32-element number[]',
+      Array.from({ length: 32 }, (_, i) => i + 1),
+      'got object',
+    ],
+  ])('rejects %s before keygen', async (_label, input, got) => {
     const keys = captureKeygen();
     const e = input as unknown as Uint8Array;
     expect(() => deriveFalcon(e)).toThrow(FalconEntropyLengthError);
+    expect(() => deriveFalcon(e)).toThrow(
+      `must be a 32-byte Uint8Array, ${got}`
+    );
     await expect(signWithEntropy(e, vectorTxn(v2))).rejects.toBeInstanceOf(
       FalconEntropyLengthError
     );
