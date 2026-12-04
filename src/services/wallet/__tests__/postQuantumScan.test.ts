@@ -127,6 +127,45 @@ describe('startBackgroundSaltScan', () => {
     });
   });
 
+  it("passes the real scan's settled through, so a queue waits for its lookups", async () => {
+    // The real runSaltScan with lookups that hang until released: a cancel
+    // ends the scan first, and settled follows only once they settle.
+    const { runSaltScan } = jest.requireActual(
+      '@/services/secure/falcon/saltScan'
+    ) as typeof import('@/services/secure/falcon/saltScan');
+    const releases: (() => void)[] = [];
+    let firstLookup!: () => void;
+    const started = new Promise<void>((resolve) => {
+      firstLookup = resolve;
+    });
+    const lookup = () =>
+      new Promise<never>((_resolve, reject) => {
+        releases.push(() => reject(new Error('released')));
+        firstLookup();
+      });
+    const pending = startBackgroundSaltScan(TARGET, {
+      available: () => true,
+      now: () => 4242,
+      run: (opts) => runSaltScan({ ...opts, lookup }),
+    });
+    await started;
+    cancelBackgroundSaltScans();
+    const result = await pending;
+    expect(result?.status).toBe('cancelled');
+    expect(result?.settled).toBeInstanceOf(Promise);
+    expect(releases.length).toBeGreaterThan(0);
+    let settled = false;
+    void result!.settled!.then(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    releases.forEach((release) => release());
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(true);
+  });
+
   it('an incomplete scan persists no completedAt', async () => {
     await startBackgroundSaltScan(
       TARGET,
