@@ -30,7 +30,6 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import RenameAccountModal from '@/components/account/RenameAccountModal';
 import DeleteAccountModal from '@/components/account/DeleteAccountModal';
 import { isListDeletionProtected } from '@/services/wallet/listDeletionProtection';
-import { falconDeletionRefusal } from '@/services/wallet/falconDeletionGuard';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { formatAddress } from '@/utils/address';
 import { useFoundAccountsSummary } from '@/hooks/useFoundAccountsSummary';
@@ -537,7 +536,11 @@ export default function SettingsScreen() {
     const accountName = target.label?.trim() || formatAddress(target.address);
     const phraseAvailable = canShowPhrase;
     // A post-quantum key that may still sign for an account is not deleted.
+    // Loaded on demand: the guard pulls in the wallet service and the
+    // indexer search, which this screen needs only for this.
     if (target.type === AccountType.FALCON) {
+      const { falconDeletionRefusal } =
+        await import('@/services/wallet/falconDeletionGuard');
       const refusal = await falconDeletionRefusal(target);
       if (refusal) {
         cancelDeletion();

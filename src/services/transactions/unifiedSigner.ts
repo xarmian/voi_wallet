@@ -24,7 +24,6 @@ import {
   type WalletConnectSessionBinding,
 } from './batchEligibility';
 import { applyFalconPerByteFee, senderFeeParams, surchargeOf } from './pqFees';
-import { upgradeToPostQuantum } from '@/services/wallet/postQuantumUpgrade';
 
 /**
  * Error thrown when attempting to sign with a remote signer account directly.
@@ -476,7 +475,11 @@ export class UnifiedTransactionSigner {
 
       if (request.type === 'rekey' && request.rekeyParams.postQuantumUpgrade) {
         // The upgrade creates and reads back its own target; the account's
-        // own ed25519 key signs the rekey.
+        // own ed25519 key signs the rekey. Loaded on demand, as the auth
+        // controller loads the transaction service: it pulls in the wallet
+        // service.
+        const { upgradeToPostQuantum } =
+          await import('@/services/wallet/postQuantumUpgrade');
         ({ txId, confirmed } = await upgradeToPostQuantum({
           sourceAccountId:
             request.rekeyParams.postQuantumUpgrade.sourceAccountId,
