@@ -8,8 +8,9 @@
  * NonCanonicalPQAddress brand. The only module that turns a branded address
  * into an account is the watch helper, and it calls addWatchAccount only.
  * The brand also rides inside other types (a scan hit, the Pera 7.1.0 offer,
- * the restore notice); every module naming one of them is on a reviewed list,
- * and only the watch helper calls addWatchAccount.
+ * the restore notice); every module naming one of them, or reading one from
+ * the notice store or a parked resolution, is on a reviewed list, and only
+ * the watch helper calls addWatchAccount.
  */
 import fs from 'fs';
 import path from 'path';
@@ -127,12 +128,18 @@ describe('Falcon import boundary', () => {
     expect(namingCarriers()).toEqual(Object.keys(CARRIER_ALLOW_LIST).sort());
   });
 
-  it('of those, only the watch helper calls addWatchAccount', () => {
+  it('a module that reads the notice store or a parked resolution is on the allow list, naming no type', () => {
+    const readers = hits(new RegExp(`\\b(${CARRIER_SOURCES.join('|')})\\b`));
+    expect(readers).toContain('screens/onboarding/SecuritySetupScreen.tsx');
+    expect(subsetOf(readers, Object.keys(CARRIER_ALLOW_LIST))).toEqual([]);
+  });
+
+  it('of those, only the watch helper and the reviewed ones call addWatchAccount', () => {
     expect(
       namingCarriers().filter((file) =>
         /\baddWatchAccount\s*\(/.test(read(file))
       )
-    ).toEqual([WATCH_HELPER]);
+    ).toEqual([WATCH_HELPER, ...Object.keys(OTHER_WATCH_ADDERS)].sort());
   });
 
   it('of those, the others that add accounts are the reviewed ones', () => {
@@ -188,8 +195,15 @@ function brandCarriers(): Set<string> {
   return carriers;
 }
 
+/**
+ * What hands a module a carrier without it naming the type: the notice store
+ * and the parked resolutions (the type is inferred from the return).
+ */
+const CARRIER_SOURCES = ['useRestoreNoticeStore', 'peekPhraseResolution'];
+
+/** Modules that name a brand-carrying type or read one from a source. */
 function namingCarriers(): string[] {
-  const names = [...brandCarriers()].join('|');
+  const names = [...brandCarriers(), ...CARRIER_SOURCES].join('|');
   return hits(new RegExp(`\\b(${names})\\b`));
 }
 
@@ -230,6 +244,8 @@ const CARRIER_ALLOW_LIST: Record<string, string> = {
     'shows the hits and the offer; adds them through postQuantumRestore.ts only',
   'screens/account/MnemonicImportScreen.tsx':
     'passes the resolution, whole, to importResolvedPhrase',
+  'screens/onboarding/SecuritySetupScreen.tsx':
+    'reads the parked resolution (peekPhraseResolution) and passes it, whole, to importResolvedPhrase',
 };
 
 /** Modules that name a carrier and add accounts, and why that's safe. */
@@ -238,4 +254,15 @@ const ADDS_ACCOUNTS_ALLOWED: Record<string, string> = {
     'importAuthAccount takes the accounts rekeyed to F (canonical, from discovery), never a hit or the Pera address',
   'screens/account/MnemonicImportScreen.tsx':
     "importFalconAccount takes the phrase, which derives the canonical F; it never reads the resolution's Pera address",
+  'screens/onboarding/SecuritySetupScreen.tsx':
+    "importStandardAccount and importFalconAccountFromMnemonic take the phrase (the canonical A and F); addWatchAccount takes a scanned QR's or the watch flow's addresses from the route; none reads the resolution",
+};
+
+/**
+ * Modules holding a carrier that also call addWatchAccount, besides the watch
+ * helper, and why none passes it a branded address.
+ */
+const OTHER_WATCH_ADDERS: Record<string, string> = {
+  'screens/onboarding/SecuritySetupScreen.tsx':
+    'adds the watch accounts of a scanned QR or the watch flow, from the route params; the resolution it holds goes whole to importResolvedPhrase',
 };
