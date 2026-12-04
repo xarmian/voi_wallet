@@ -15,6 +15,10 @@ import { sweepWalletConnectMessageStore } from './messagesRetention';
 import { markWipeResidue, sweepWipeResidue } from './wipeResidue';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  POST_QUANTUM_WALLETCONNECT_COPY,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import {
   WalletConnectSession,
@@ -1350,6 +1354,11 @@ export class WalletConnectService extends EventEmitter {
       // Redact any full address (e.g. the rekey auth-address) from the log; the
       // re-thrown error below preserves the full message for the caller/UX.
       console.error('Failed to sign transactions:', redactError(error));
+      // This path passes no post-quantum opt-in, so a post-quantum signer is
+      // refused before any key read; say so in WalletConnect's words.
+      if (error instanceof PostQuantumUnsupportedError) {
+        throw new PostQuantumUnsupportedError(POST_QUANTUM_WALLETCONNECT_COPY);
+      }
       throw new Error(
         `Transaction signing failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );

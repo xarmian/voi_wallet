@@ -339,11 +339,15 @@ beforeEach(() => {
   mockRouteParams = undefined;
   mockBalances = {};
   mockTokenMappings = [];
-  jest.mocked(SecureKeyManager.getSigningInfo).mockReset().mockResolvedValue({
-    canSign: false,
-    signingAddress: 'WATCH',
-    isRekeyed: true,
-  });
+  jest
+    .mocked(SecureKeyManager.getSigningInfo)
+    .mockReset()
+    .mockResolvedValue({
+      canSign: false,
+      signingAddress: 'WATCH',
+      isRekeyed: true,
+      scheme: 'ed25519' as const,
+    });
   jest
     .mocked(SecureKeyManager.getLedgerSigningInfo)
     .mockReset()
@@ -769,7 +773,20 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
   });
 });
 
-describe('post-quantum accounts cannot send yet', () => {
+describe('post-quantum send', () => {
+  const PQ = { id: 'pq', address: 'PQ_ADDR', type: 'falcon' };
+  const OLD_U1_COPY = "Sending from post-quantum accounts isn't enabled yet";
+
+  beforeEach(() => {
+    // The service estimate follows the signer: 3x the minimum fee for a
+    // post-quantum sender (pqFees.estimate.test.ts pins the service side).
+    mockEstimateTransactionCost.mockImplementation(
+      async (params: { from: string }) => ({
+        fee: params.from === PQ.address ? 3000 : 1000,
+      })
+    );
+  });
+
   /** Render Send for the account and fill a valid recipient and amount. */
   async function filledSend(account: {
     id: string;
@@ -806,7 +823,7 @@ describe('post-quantum accounts cannot send yet', () => {
     return screen;
   }
 
-  /** Run the send handler as a press would, even past a disabled button. */
+  /** Run the send handler as a press would. */
   async function runSend() {
     const send = mockButtonPress.get('Send Transaction');
     expect(send).toBeDefined();
@@ -815,50 +832,18 @@ describe('post-quantum accounts cannot send yet', () => {
     });
   }
 
-  it('send is disabled with the post-quantum copy and no signing route is read', async () => {
-    const screen = await filledSend({
-      id: 'pq',
-      address: 'PQ_ADDR',
-      type: 'falcon',
-    });
-
-    expect(
-      screen.getByText("Sending from post-quantum accounts isn't enabled yet")
-    ).toBeTruthy();
+  it('a post-quantum account can send: no disabled notice, the button is enabled', async () => {
+    const screen = await filledSend(PQ);
+    expect(screen.queryByText(OLD_U1_COPY)).toBeNull();
     expect(
       screen.getByRole('button', { name: 'Send Transaction' })
-    ).toBeDisabled();
+    ).not.toBeDisabled();
     expect(screen.queryByText(/This is a watch-only account/)).toBeNull();
-    expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
   });
 
-  it('the send handler itself starts nothing for a post-quantum account', async () => {
+  it('the send handler validates and reaches the confirmation for a post-quantum account', async () => {
     const { TransactionService } = require('@/services/transactions');
-    const alert = jest
-      .spyOn(require('react-native').Alert, 'alert')
-      .mockImplementation(() => {});
-    const screen = await filledSend({
-      id: 'pq',
-      address: 'PQ_ADDR',
-      type: 'falcon',
-    });
-    jest.mocked(TransactionService.validateTransaction).mockClear();
-
-    await runSend();
-
-    expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
-    expect(mockNavigate).not.toHaveBeenCalled();
-    expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
-    expect(alert).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("Sending from post-quantum accounts isn't enabled yet")
-    ).toBeTruthy();
-    alert.mockRestore();
-  });
-
-  it('the same handler run for an ed25519 account reaches the confirmation', async () => {
-    const { TransactionService } = require('@/services/transactions');
-    await filledSend({ id: 'a1', address: 'ADDR_VOI', type: 'standard' });
+    await filledSend(PQ);
     jest.mocked(TransactionService.validateTransaction).mockClear();
 
     await runSend();
@@ -870,14 +855,35 @@ describe('post-quantum accounts cannot send yet', () => {
     );
   });
 
-  it('an ed25519 account shows no post-quantum notice', async () => {
-    await render(<SendScreen />).then(async (screen) => {
-      await settle();
-      expect(
-        screen.queryByText(
-          "Sending from post-quantum accounts isn't enabled yet"
-        )
-      ).toBeNull();
+  it('shows the Falcon fee (0.003 at a minimum fee of 0.001)', async () => {
+    const screen = await filledSend(PQ);
+    expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+      expect.objectContaining({ from: PQ.address })
+    );
+    expect(screen.getByText(/Estimated Fee: 0\.003/)).toBeTruthy();
+  });
+
+  it('Max, once the fee is estimated, leaves exactly the minimum balance', async () => {
+    const screen = await filledSend(PQ);
+    await fireEvent.press(await screen.findByLabelText(MAX_LABEL));
+    // 5_000_000 - 3000 (Falcon fee) - 900_000 (minimum balance).
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '4.097'
+    );
+    await settle();
+  });
+
+  it('an ed25519 account: the fee and Max are unchanged', async () => {
+    const screen = await filledSend({
+      id: 'a1',
+      address: 'ADDR_VOI',
+      type: 'standard',
     });
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+    await fireEvent.press(await screen.findByLabelText(MAX_LABEL));
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '4.099'
+    );
+    await settle();
   });
 });

@@ -40,6 +40,9 @@ jest.mock('@/store/walletStore', () => ({
     return deriveRekeyState(address, info, wallet?.accounts ?? []);
   },
 }));
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  whenFalconReady: async () => true,
+}));
 jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
   simpleLedgerSigner: {},
 }));
@@ -56,7 +59,7 @@ import { SecureKeyManager } from '../keyManager';
 import { SimplifiedKeyManager } from '../simplifiedKeyManager';
 import { registerFreshAuthPrompter, withFreshAuth } from '../freshAuth';
 import {
-  POST_QUANTUM_SEND_COPY,
+  POST_QUANTUM_UNSUPPORTED_COPY,
   PostQuantumUnsupportedError,
 } from '../falcon/postQuantum';
 import { signPairingMessage } from '@/services/remoteSigner';
@@ -170,21 +173,21 @@ beforeEach(() => {
 });
 
 describe('the signing route', () => {
-  it("a post-quantum account's route is unavailable", async () => {
+  it("a post-quantum account's route is the falcon route, found before any key probe", async () => {
     await expect(SecureKeyManager.resolveSigningRoute(PQ)).resolves.toEqual({
-      kind: 'unavailable',
-      reason: POST_QUANTUM_SEND_COPY,
-      postQuantum: true,
+      kind: 'falcon',
+      signingAccountId: 'pq-1',
+      signingAddress: PQ,
     });
-    expect(mockGetAccountRekeyInfo).not.toHaveBeenCalled();
+    expect(mockProbeSecretPresence).not.toHaveBeenCalled();
   });
 
-  it('an account rekeyed to a post-quantum record resolves unavailable with the post-quantum copy', async () => {
+  it('an account rekeyed to a post-quantum record resolves to the falcon route', async () => {
     await expect(SecureKeyManager.resolveSigningRoute(SOURCE)).resolves.toEqual(
       {
-        kind: 'unavailable',
-        reason: POST_QUANTUM_SEND_COPY,
-        postQuantum: true,
+        kind: 'falcon',
+        signingAccountId: 'pq-1',
+        signingAddress: PQ,
         rekeyedTo: PQ,
       }
     );
@@ -195,27 +198,30 @@ describe('the signing route', () => {
     ['a post-quantum account', PQ],
     ['an account rekeyed to one', SOURCE],
   ])(
-    'signTransaction throws PostQuantumUnsupportedError for %s and reads no key',
+    'signTransaction without the opt-in throws PostQuantumUnsupportedError for %s and reads no key',
     async (_label, sender) => {
       const error = await SecureKeyManager.signTransaction(
         txn(sender),
         sender
       ).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(PostQuantumUnsupportedError);
-      expect((error as Error).message).toBe(
-        "Sending from post-quantum accounts isn't enabled yet"
-      );
+      expect((error as Error).message).toBe(POST_QUANTUM_UNSUPPORTED_COPY);
       expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
     }
   );
 
-  it('getSigningInfo never says a post-quantum account can sign', async () => {
+  it('getSigningInfo names the post-quantum signer and its scheme', async () => {
     await expect(
       SecureKeyManager.getSigningInfo(PQ, NetworkId.VOI_MAINNET)
-    ).resolves.toMatchObject({ canSign: false });
+    ).resolves.toMatchObject({ scheme: 'falcon', signingAccountId: 'pq-1' });
     await expect(
       SecureKeyManager.getSigningInfo(SOURCE, NetworkId.VOI_MAINNET)
-    ).resolves.toMatchObject({ canSign: false, authAddress: PQ });
+    ).resolves.toMatchObject({
+      scheme: 'falcon',
+      signingAccountId: 'pq-1',
+      authAddress: PQ,
+    });
+    expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
 
   it('WalletConnect eligibility excludes a post-quantum account and one rekeyed to it', async () => {

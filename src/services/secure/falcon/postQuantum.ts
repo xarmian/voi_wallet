@@ -7,8 +7,21 @@
  */
 import { AccountType } from '@/types/wallet';
 
-export const POST_QUANTUM_SEND_COPY =
-  "Sending from post-quantum accounts isn't enabled yet";
+/** The default refusal: a path that doesn't opt in to post-quantum signing. */
+export const POST_QUANTUM_UNSUPPORTED_COPY =
+  "This action isn't available for post-quantum accounts";
+export const POST_QUANTUM_WALLETCONNECT_COPY =
+  "WalletConnect signing isn't available for post-quantum accounts yet.";
+export const POST_QUANTUM_SWAP_COPY =
+  "Swaps aren't available for post-quantum accounts yet.";
+export const POST_QUANTUM_CLAIM_COPY =
+  "Claims aren't available for post-quantum accounts yet.";
+/**
+ * A post-quantum record that is itself rekeyed on chain: this version never
+ * rekeys one, so the chain state wasn't made here and isn't signed for.
+ */
+export const POST_QUANTUM_REKEYED_ON_CHAIN_COPY =
+  "This post-quantum account is rekeyed on chain to another account, and this version can't sign for it";
 export const POST_QUANTUM_KEY_EXPORT_COPY =
   "Post-quantum accounts can't export a private key";
 export const POST_QUANTUM_MESSAGING_COPY =
@@ -97,9 +110,35 @@ export const FALCON_RECORD_CHECK_COPY = {
 
 /** A post-quantum account can't take this path (yet). */
 export class PostQuantumUnsupportedError extends Error {
-  constructor(message: string = POST_QUANTUM_SEND_COPY) {
+  constructor(message: string = POST_QUANTUM_UNSUPPORTED_COPY) {
     super(message);
     this.name = 'PostQuantumUnsupportedError';
+  }
+}
+
+/**
+ * A Falcon signature costs this many times the network minimum fee: the
+ * signed transaction is about 3.3 KB, and the extra minimum fees pay for it.
+ * The one place the multiplier lives (a later fee-rule change edits only this).
+ */
+export const FALCON_FEE_MULTIPLIER = 3n;
+
+/**
+ * The transaction's fee is below what a Falcon-signed transaction needs
+ * (FALCON_FEE_MULTIPLIER x the network minimum fee). Refused before any key is
+ * read; the message names fees only.
+ */
+export class FalconFeeTooLowError extends Error {
+  readonly fee: bigint;
+  readonly required: bigint;
+
+  constructor(fee: bigint, required: bigint) {
+    super(
+      "This transaction's fee is too low for a post-quantum signature. Try again."
+    );
+    this.name = 'FalconFeeTooLowError';
+    this.fee = fee;
+    this.required = required;
   }
 }
 

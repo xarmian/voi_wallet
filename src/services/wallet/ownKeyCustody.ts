@@ -1,6 +1,7 @@
 import {
   AccountMetadata,
   AccountType,
+  FalconAccountMetadata,
   LedgerAccountMetadata,
   RekeyedAccountMetadata,
   StandardAccountMetadata,
@@ -78,6 +79,24 @@ export async function findOwnKeySigner(
     }
   }
   return undefined;
+}
+
+/**
+ * The post-quantum record that signs AS `address`: a FALCON record at that
+ * address (a positive type check, case-insensitive). No key is probed: a
+ * Falcon slot holds entropy, which no ed25519 helper here may read, and the
+ * signer checks the entropy against the record when it signs.
+ */
+export function findFalconSigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): FalconAccountMetadata | undefined {
+  const target = address.toUpperCase();
+  return accounts.find(
+    (account): account is FalconAccountMetadata =>
+      account.type === AccountType.FALCON &&
+      account.address.toUpperCase() === target
+  );
 }
 
 /**

@@ -228,6 +228,7 @@ it('disables approval while probing, shows partial eligibility and errors, and r
       canSign: true,
       signingAddress: address,
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     }))
     .mockImplementationOnce(
       () =>
@@ -239,6 +240,7 @@ it('disables approval while probing, shows partial eligibility and errors, and r
       canSign: true,
       signingAddress: 'STD',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     }))
     .mockRejectedValueOnce(new Error('offline'));
   const screen = await render(
@@ -249,7 +251,12 @@ it('disables approval while probing, shows partial eligibility and errors, and r
   );
   expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
   await act(async () => {
-    release({ signingAddress: 'RK', canSign: true, isRekeyed: true });
+    release({
+      signingAddress: 'RK',
+      canSign: true,
+      isRekeyed: true,
+      scheme: 'ed25519',
+    });
   });
   expect(screen.getByText('Only on Voi Network')).toBeTruthy();
   expect(
@@ -262,6 +269,7 @@ it('disables approval while probing, shows partial eligibility and errors, and r
     signingAddress: 'RK',
     canSign: true,
     isRekeyed: true,
+    scheme: 'ed25519' as const,
   });
   await fireEvent.press(screen.getByText('Retry'));
   await waitFor(() => expect(screen.queryByText('Retry')).toBeNull());
@@ -283,6 +291,7 @@ it('U6 pops its own Connect route before the success alert, B untouched', async 
     canSign: true,
     signingAddress: 'STD',
     isRekeyed: false,
+    scheme: 'ed25519' as const,
   } as never);
   mockApprove.mockResolvedValue(undefined);
   const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -334,6 +343,7 @@ const signingInfo = (canSign: boolean) => ({
   canSign,
   signingAddress: 'RK',
   isRekeyed: false,
+  scheme: 'ed25519' as const,
 });
 it.each([true, false])(
   'keeps latest probe authoritative (older first: %s)',
@@ -407,6 +417,7 @@ describe('locked wallet (TASK-438)', () => {
       canSign: true,
       signingAddress: 'STD',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     } as never);
   });
   afterEach(() => {
@@ -590,11 +601,15 @@ beforeEach(async () => {
   jest
     .mocked(MultiAccountWalletService.getAllAccounts)
     .mockResolvedValue([standard]);
-  jest.mocked(Keys.getSigningInfo).mockReset().mockResolvedValue({
-    canSign: true,
-    signingAddress: 'STD',
-    isRekeyed: false,
-  });
+  jest
+    .mocked(Keys.getSigningInfo)
+    .mockReset()
+    .mockResolvedValue({
+      canSign: true,
+      signingAddress: 'STD',
+      isRekeyed: false,
+      scheme: 'ed25519' as const,
+    });
 });
 afterEach(async () => {
   await cleanup();

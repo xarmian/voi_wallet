@@ -272,10 +272,13 @@ export async function resolveProposalEligibility(
         const network = getNetworkByChainId(chain);
         if (network) {
           try {
-            if (
-              (await SecureKeyManager.getSigningInfo(account.address, network))
-                .canSign
-            )
+            const info = await SecureKeyManager.getSigningInfo(
+              account.address,
+              network
+            );
+            // A post-quantum signer signs in-app only; no WalletConnect path
+            // opts in to post-quantum signing.
+            if (info.canSign && info.scheme !== 'falcon')
               eligibleChains.push(chain);
           } catch {
             errorChains.push(chain);

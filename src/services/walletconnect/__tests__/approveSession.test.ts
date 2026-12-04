@@ -144,6 +144,7 @@ describe('WalletConnectService.approveSession — config-gated chain policy', ()
       canSign: true,
       signingAddress: 'AAAA',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     });
     service = WalletConnectService.getInstance();
   });
@@ -249,6 +250,7 @@ describe('proposal signing authority', () => {
         .mockImplementation(async (_, network) => ({
           signingAddress: 'RK',
           isRekeyed: true,
+          scheme: 'ed25519' as const,
           canSign: network === 'voi-mainnet',
         }));
       const selected = [{ ...rekeyed, canSign } as AccountMetadata];
@@ -273,7 +275,12 @@ describe('proposal signing authority', () => {
     jest.mocked(Keys.getSigningInfo).mockRejectedValue(new Error('offline'));
     jest.mocked(Keys.getSigningInfo).mockImplementation(async (_, network) => {
       if (network === 'algorand-mainnet') throw new Error('offline');
-      return { signingAddress: 'RK', isRekeyed: true, canSign: true };
+      return {
+        signingAddress: 'RK',
+        isRekeyed: true,
+        canSign: true,
+        scheme: 'ed25519' as const,
+      };
     });
     expect(await resolveProposalEligibility([rekeyed], [VOI, ALGO])).toEqual([
       { account: rekeyed, eligibleChains: [VOI], errorChains: [ALGO] },
@@ -311,6 +318,7 @@ it('approves only covered Voi using the real SDK namespace builder', async () =>
     canSign: network === 'voi-mainnet',
     signingAddress: 'RK',
     isRekeyed: true,
+    scheme: 'ed25519' as const,
   }));
   const { buildApprovedNamespaces } = require('@walletconnect/utils');
   buildApprovedNamespaces.mockImplementationOnce(
@@ -344,6 +352,7 @@ describe('chain-keyed required namespace (real SDK namespace builder)', () => {
       canSign: networks.includes(network as string),
       signingAddress: 'RK',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     }));
 
   beforeEach(() => {
@@ -426,6 +435,7 @@ describe('advertised methods (real SDK namespace builder)', () => {
       canSign: true,
       signingAddress: 'AAAA',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     });
     const { buildApprovedNamespaces } = require('@walletconnect/utils');
     buildApprovedNamespaces.mockImplementationOnce(

@@ -14,7 +14,7 @@ export type RekeyState =
 
 /**
  * Signing authority from chain state (TASK-425 U5 removed the rekeyManager copy):
- * STANDARD membership suffices; LEDGER requires a connected/available device;
+ * STANDARD or FALCON membership suffices; LEDGER requires a connected/available device;
  * REMOTE_SIGNER signs via QR. No persisted authAddress/canSign is consulted.
  * `ownKeyIds` names the REKEYED records whose own secret was probed present;
  * the sync display path can't probe and passes none, so it reads a retained
@@ -30,9 +30,12 @@ export function deriveRekeyState(
   const authAddress = info.isRekeyed ? info.authAddress : undefined;
   const signingAddress = info.isRekeyed ? authAddress : address;
   const matches = accounts.filter((a) => a.address === signingAddress);
+  // A post-quantum record signs for itself and for accounts rekeyed to it.
+  // Falcon readiness can't be read here (sync); the signing route gates it.
   let canSign = matches.some(
     (a) =>
       a.type === AccountType.STANDARD ||
+      a.type === AccountType.FALCON ||
       (a.type === AccountType.REKEYED && ownKeyIds.has(a.id))
   );
   if (!canSign) {

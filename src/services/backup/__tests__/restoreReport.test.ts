@@ -351,9 +351,7 @@ describe('restore report: post-quantum accounts', () => {
         settingsRestored: false,
       })
     );
-    expect(r.notes).toContain(
-      "2 post-quantum account(s) restored. Sending from post-quantum accounts isn't enabled yet."
-    );
+    expect(r.notes).toContain('2 post-quantum account(s) restored.');
     expect(r.notes[r.notes.length - 1]).toBe(NOT_FRESH_LINE);
   });
 

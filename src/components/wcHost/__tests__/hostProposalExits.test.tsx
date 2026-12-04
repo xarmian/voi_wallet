@@ -185,6 +185,7 @@ beforeEach(async () => {
     canSign: true,
     signingAddress: account.address,
     isRekeyed: false,
+    scheme: 'ed25519' as const,
   });
   jest
     .spyOn(AppState, 'addEventListener')
