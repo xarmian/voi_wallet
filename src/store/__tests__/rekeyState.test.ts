@@ -436,7 +436,9 @@ describe('balance stamp commit paths', () => {
     await useWalletStore.getState().setViewMode('multi-network');
     const states = useWalletStore.getState().accountStates;
     expect(states.source?.multiNetworkBalance).toBeUndefined();
-    expect(states.signer?.multiNetworkBalance?.assets[0].sourceBalances).toHaveLength(1);
+    expect(
+      states.signer?.multiNetworkBalance?.assets[0].sourceBalances
+    ).toHaveLength(1);
   });
   it.each(['account', 'network-switch', 'all'])(
     '%s clear clears the stamp',
