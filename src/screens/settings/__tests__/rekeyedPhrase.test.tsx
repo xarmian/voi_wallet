@@ -357,7 +357,7 @@ it('pins the target for the screen lifetime', async () => {
 });
 
 const postQuantumNote =
-  'This phrase restores a post-quantum account in Voi Wallet: turn on Post-quantum accounts in Settings > Experimental Features before you import it. Other wallets that restore it will show a different, empty account.';
+  'This phrase restores a post-quantum account in Voi Wallet. On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase. Other wallets that restore it will show a different, empty account.';
 
 it('the note names the real toggle and the screen it is on', () => {
   const fs = require('fs');
