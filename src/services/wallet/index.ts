@@ -44,6 +44,11 @@ import {
 } from '@/types/wallet';
 import { AccountSecureStorage } from '../secure/AccountSecureStorage';
 import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
+import {
+  FALCON_KEY_UPGRADE_IN_PROGRESS_COPY,
+  FALCON_KEY_UPGRADE_PENDING_COPY,
+  tryLockFalconKey,
+} from './falconKeyLock';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import type { LedgerDeviceInfo } from '@/services/ledger/transport';
@@ -1922,39 +1927,78 @@ export class MultiAccountWalletService {
     // without going through the store. Inert when no pass is in flight.
     invalidateAccountSubscribePasses();
 
-    // TASK-212: guard the write against a reset racing this read.
-    const readEpoch = walletResetEpoch;
-    const wallet = await this.getCurrentWallet();
-    if (!wallet) {
-      throw new Error('No wallet found');
+    // A post-quantum record (the precondition below holds its stored type to
+    // `expected.type`) is deleted under its per-key lock, taken before
+    // anything else, so an upgrade rekeying to it can't interleave. An
+    // upgrade holds the same lock from reading back the key until its pending
+    // marker is written:
+    //   - a delete that takes the lock first removes the slot and the record
+    //     before the upgrade's read-back, so the read-back refuses;
+    //   - an upgrade that takes it first writes its marker before the delete
+    //     can recheck it below, so the delete refuses.
+    const release =
+      expected.type === AccountType.FALCON
+        ? tryLockFalconKey(accountId)
+        : undefined;
+    if (release === null) {
+      throw new Error(FALCON_KEY_UPGRADE_IN_PROGRESS_COPY);
     }
-
-    const stored = wallet.accounts.find((acc) => acc.id === accountId);
-    if (
-      !stored ||
-      stored.address !== expected.address ||
-      stored.type !== expected.type
-    ) {
-      throw new AccountDeletionPreconditionError();
-    }
-
-    // Remove from secure storage
-    await AccountSecureStorage.deleteAccount(accountId, {
-      requireNoSecret: expected.keyless,
-      walletAccount: true,
-    });
-
-    await this.storeWallet((current) => {
-      if (!current) throw new Error('No wallet found');
-      current.accounts = current.accounts.filter((acc) => acc.id !== accountId);
-      if (
-        current.activeAccountId === accountId &&
-        current.accounts.length > 0
-      ) {
-        current.activeAccountId = current.accounts[0].id;
+    try {
+      // TASK-212: guard the write against a reset racing this read.
+      const readEpoch = walletResetEpoch;
+      const wallet = await this.getCurrentWallet();
+      if (!wallet) {
+        throw new Error('No wallet found');
       }
-      return current;
-    }, readEpoch);
+
+      const stored = wallet.accounts.find((acc) => acc.id === accountId);
+      if (
+        !stored ||
+        stored.address !== expected.address ||
+        stored.type !== expected.type
+      ) {
+        throw new AccountDeletionPreconditionError();
+      }
+
+      if (stored.type === AccountType.FALCON) {
+        // Re-read under the lock: a marker written after the store's
+        // deletion guard ran is seen here.
+        const fresh = await this.readWalletStrict();
+        const record = fresh?.accounts.find((acc) => acc.id === accountId);
+        if (
+          !record ||
+          record.address !== expected.address ||
+          record.type !== AccountType.FALCON
+        ) {
+          throw new AccountDeletionPreconditionError();
+        }
+        if ((record.pendingUpgrades ?? []).length > 0) {
+          throw new Error(FALCON_KEY_UPGRADE_PENDING_COPY);
+        }
+      }
+
+      // Remove from secure storage
+      await AccountSecureStorage.deleteAccount(accountId, {
+        requireNoSecret: expected.keyless,
+        walletAccount: true,
+      });
+
+      await this.storeWallet((current) => {
+        if (!current) throw new Error('No wallet found');
+        current.accounts = current.accounts.filter(
+          (acc) => acc.id !== accountId
+        );
+        if (
+          current.activeAccountId === accountId &&
+          current.accounts.length > 0
+        ) {
+          current.activeAccountId = current.accounts[0].id;
+        }
+        return current;
+      }, readEpoch);
+    } finally {
+      release?.();
+    }
   }
 
   static async clearAllWallets(): Promise<void> {
