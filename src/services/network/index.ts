@@ -1748,6 +1748,19 @@ export class NetworkService {
   }
 
   /**
+   * The node's last committed round, read now (bounded). Throws on any
+   * failure: callers deciding whether a transaction can still land must not
+   * guess.
+   */
+  async getLastRound(): Promise<bigint> {
+    const status = await this.withTimeout(
+      this.algodClient.status().do(),
+      'algod status'
+    );
+    return BigInt(status.lastRound);
+  }
+
+  /**
    * Check if an account has been rekeyed and return rekey information
    * @param skipTimestamp - Skip fetching the rekey timestamp (faster, for signing operations)
    */

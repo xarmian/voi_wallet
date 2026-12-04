@@ -1,0 +1,453 @@
+/**
+ * Upgrading an account to its post-quantum key by rekey, at the service:
+ *
+ * - the source is checked fresh (not rekeyed on the network, no live upgrade
+ *   pending), Falcon must be ready, then the signer is created and read back,
+ *   and the rekey targets the read-back address;
+ * - the marker is on the signer before the rekey is submitted; a landed rekey
+ *   clears it, a rejected or expired one clears it, a pending or unknown one
+ *   keeps it;
+ * - repair: an account rekeyed to the key its own phrase derives, with no
+ *   record for that key, gets the record back, and never one for another
+ *   address.
+ *
+ * The wallet service, the transaction service and the network are faked; the
+ * Falcon derivation is real.
+ */
+import algosdk from 'algosdk';
+import { makeAccount } from '@/__tests__/fixtures/algorand';
+import {
+  AccountMetadata,
+  AccountType,
+  FalconAccountMetadata,
+  PendingUpgrade,
+} from '@/types/wallet';
+import {
+  NetworkId,
+  TransactionExpiredError,
+  TransactionMaybeSubmittedError,
+  TransactionRejectedError,
+} from '@/types/network';
+
+interface FakeWallet {
+  accounts: AccountMetadata[];
+}
+let mockWallet: FakeWallet = { accounts: [] };
+const mockCreate = jest.fn();
+const mockAdd = jest.fn(
+  async (falconId: string, marker: PendingUpgrade): Promise<void> => {
+    const record = mockWallet.accounts.find(
+      (a) => a.id === falconId
+    ) as FalconAccountMetadata;
+    record.pendingUpgrades = [...(record.pendingUpgrades ?? []), marker];
+  }
+);
+const mockClear = jest.fn(
+  async (
+    falconId: string,
+    marker: Pick<PendingUpgrade, 'txId' | 'networkId' | 'sourceAddress'>
+  ): Promise<void> => {
+    const record = mockWallet.accounts.find(
+      (a) => a.id === falconId
+    ) as FalconAccountMetadata;
+    record.pendingUpgrades = (record.pendingUpgrades ?? []).filter(
+      (m) => m.txId !== marker.txId
+    );
+    if (record.pendingUpgrades.length === 0) delete record.pendingUpgrades;
+  }
+);
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    readWalletStrict: async () => JSON.parse(JSON.stringify(mockWallet)),
+    createFalconSignerFor: (...args: unknown[]) => mockCreate(...args),
+    addPendingUpgrade: (...args: [string, PendingUpgrade]) => mockAdd(...args),
+    clearPendingUpgrade: (...args: [string, PendingUpgrade]) =>
+      mockClear(...args),
+  },
+}));
+
+const mockSend = jest.fn();
+jest.mock('@/services/transactions', () => ({
+  TransactionService: {
+    sendRekeyTransaction: (...args: unknown[]) => mockSend(...args),
+  },
+}));
+
+const mockRekeyInfo = jest.fn();
+const mockRound = jest.fn();
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: (networkId: string) => ({
+      getAccountRekeyInfo: (...args: unknown[]) =>
+        mockRekeyInfo(networkId, ...args),
+      getLastRound: () => mockRound(networkId),
+    }),
+  },
+}));
+
+const mockInspect = jest.fn();
+const mockProbe = jest.fn(async (_id: string) => false);
+const mockGetPrivateKey = jest.fn();
+jest.mock('@/services/secure/AccountSecureStorage', () => ({
+  AccountSecureStorage: {
+    inspectSecretSlot: (...args: unknown[]) => mockInspect(...args),
+    probeSecretPresenceStrict: (id: string) => mockProbe(id),
+    getPrivateKey: (...args: unknown[]) => mockGetPrivateKey(...args),
+  },
+}));
+const mockReady = jest.fn(async () => true);
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  whenFalconReady: () => mockReady(),
+}));
+
+import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
+import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
+import { POST_QUANTUM_REKEY_COPY } from '@/services/secure/falcon/postQuantum';
+import {
+  POST_QUANTUM_UPGRADE_PENDING_COPY,
+  postQuantumRepairCandidate,
+  restorePostQuantumSigner,
+  upgradeToPostQuantum,
+} from '../postQuantumUpgrade';
+
+const A = makeAccount('pq-upgrade:source');
+const NET = NetworkId.VOI_MAINNET;
+let F: string;
+
+const source = (): AccountMetadata =>
+  ({
+    id: 'src',
+    address: A.addr,
+    type: AccountType.STANDARD,
+    label: 'Savings',
+  }) as AccountMetadata;
+const falconRecord = (address = F): FalconAccountMetadata =>
+  ({
+    id: 'pq',
+    address,
+    type: AccountType.FALCON,
+    scheme: 'f1',
+    salt: 0,
+    derivedFrom: { accountId: 'src', address: A.addr },
+  }) as FalconAccountMetadata;
+const markersOnSigner = () =>
+  (mockWallet.accounts.find((a) => a.id === 'pq') as FalconAccountMetadata)
+    ?.pendingUpgrades;
+
+/** The send: signs (the hook runs), then the outcome. */
+function sendResolving(outcome: { txId: string; confirmed: boolean }) {
+  mockSend.mockImplementation(async (_params, _account, _pin, _cb, options) => {
+    await options.beforeSubmit({ txId: outcome.txId, lastValid: 1100n });
+    return outcome;
+  });
+}
+function sendFailingAfterHook(cause: unknown) {
+  mockSend.mockImplementation(async (_params, _account, _pin, _cb, options) => {
+    await options.beforeSubmit({ txId: 'T1', lastValid: 1100n });
+    const wrapped = new Error('Rekey transaction failed: something');
+    wrapped.cause = cause;
+    throw wrapped;
+  });
+}
+
+const run = () =>
+  upgradeToPostQuantum({
+    sourceAccountId: 'src',
+    expectedSourceAddress: A.addr,
+    networkId: NET,
+    pin: '123456',
+  });
+
+beforeAll(async () => {
+  expect((await runFalconSelfTest()).ok).toBe(true);
+  F = deriveFalcon(A.sk.slice(0, 32)).address;
+});
+
+beforeEach(() => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockWallet = { accounts: [source()] };
+  mockCreate.mockReset();
+  mockCreate.mockImplementation(async () => {
+    const record = falconRecord();
+    mockWallet.accounts.push(record);
+    return { account: record, created: true };
+  });
+  mockAdd.mockClear();
+  mockClear.mockClear();
+  mockSend.mockReset();
+  sendResolving({ txId: 'T1', confirmed: true });
+  mockRekeyInfo.mockReset();
+  mockRekeyInfo.mockResolvedValue({ isRekeyed: false });
+  mockRound.mockReset();
+  mockRound.mockResolvedValue(1000n);
+  mockInspect.mockReset();
+  mockInspect.mockResolvedValue({ state: 'key-matches', vault: 'unlocked' });
+  mockProbe.mockReset();
+  mockProbe.mockResolvedValue(false);
+  mockGetPrivateKey.mockReset();
+  mockGetPrivateKey.mockImplementation(async () => A.sk.slice());
+  mockReady.mockReset();
+  mockReady.mockResolvedValue(true);
+});
+
+afterEach(() => jest.restoreAllMocks());
+
+describe('the upgrade, in order', () => {
+  it('writes the marker before submitting, and a landed rekey clears it', async () => {
+    let atSubmit: PendingUpgrade[] | undefined;
+    mockSend.mockImplementation(
+      async (_params, _account, _pin, _cb, options) => {
+        await options.beforeSubmit({ txId: 'T1', lastValid: 1100n });
+        atSubmit = markersOnSigner();
+        return { txId: 'T1', confirmed: true };
+      }
+    );
+
+    const result = await run();
+
+    expect(atSubmit).toEqual([
+      { sourceAddress: A.addr, networkId: NET, txId: 'T1', lastValid: '1100' },
+    ]);
+    expect(result).toEqual({
+      txId: 'T1',
+      confirmed: true,
+      falconAccountId: 'pq',
+    });
+    expect(markersOnSigner()).toBeUndefined();
+  });
+
+  it('checks fresh, waits for Falcon, creates the signer, then sends A-signed to the read-back address', async () => {
+    await run();
+
+    expect(mockRekeyInfo).toHaveBeenCalledWith(NET, A.addr, true, true);
+    expect(mockCreate).toHaveBeenCalledWith('src', '123456');
+    expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+    const [params, account, pin, , options] = mockSend.mock.calls[0];
+    expect(params).toEqual(
+      expect.objectContaining({
+        fromAddress: A.addr,
+        rekeyToAddress: F,
+        networkId: NET,
+        postQuantumTarget: true,
+      })
+    );
+    expect(account).toEqual({ address: A.addr });
+    expect(pin).toBe('123456');
+    // A's own ed25519 key signs: no post-quantum opt-in.
+    expect(options).not.toHaveProperty('allowPostQuantum');
+    expect(mockRekeyInfo.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreate.mock.invocationCallOrder[0]
+    );
+    expect(mockReady.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('targets the address read back from storage, not the one held from creation', async () => {
+    mockCreate.mockImplementation(async () => {
+      mockWallet.accounts.push(falconRecord());
+      // What creation hands back says another address.
+      return {
+        account: { ...falconRecord(), address: A.addr },
+        created: true,
+      };
+    });
+
+    await run();
+
+    expect(mockSend.mock.calls[0][0].rekeyToAddress).toBe(F);
+  });
+
+  it('refuses, sending nothing, when the read-back key does not derive the record', async () => {
+    mockInspect.mockResolvedValue({ state: 'key-other', vault: 'unlocked' });
+    await expect(run()).rejects.toThrow();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('a rejected rekey clears the marker and reports the rejection', async () => {
+    const rejected = new TransactionRejectedError('T1', 'overspend');
+    sendFailingAfterHook(rejected);
+    await expect(run()).rejects.toBe(rejected);
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+    expect(markersOnSigner()).toBeUndefined();
+  });
+
+  it('an expired rekey clears the marker', async () => {
+    sendFailingAfterHook(new TransactionExpiredError('T1', 1100n));
+    await expect(run()).rejects.toThrow();
+    expect(markersOnSigner()).toBeUndefined();
+  });
+
+  it('a pending rekey keeps the marker', async () => {
+    sendResolving({ txId: 'T1', confirmed: false });
+    const result = await run();
+    expect(result.confirmed).toBe(false);
+    expect(markersOnSigner()).toEqual([
+      expect.objectContaining({ txId: 'T1', lastValid: '1100' }),
+    ]);
+  });
+
+  it('an outcome it cannot tell keeps the marker', async () => {
+    sendFailingAfterHook(new TransactionMaybeSubmittedError());
+    await expect(run()).rejects.toThrow();
+    expect(markersOnSigner()).toHaveLength(1);
+    expect(mockClear).not.toHaveBeenCalled();
+  });
+
+  it('a failure before signing writes no marker', async () => {
+    mockSend.mockRejectedValue(new Error('Rekey transaction failed: build'));
+    await expect(run()).rejects.toThrow();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe('the upgrade refuses before creating anything', () => {
+  it('when the source is rekeyed on this network, read fresh', async () => {
+    mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+    await expect(run()).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('when its rekey state cannot be read', async () => {
+    mockRekeyInfo.mockRejectedValue(new Error('timeout'));
+    await expect(run()).rejects.toThrow();
+    mockRekeyInfo.mockResolvedValue({ isRekeyed: false, unavailable: true });
+    await expect(run()).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('while an earlier upgrade of it on this network is still live', async () => {
+    mockWallet.accounts.push({
+      ...falconRecord(),
+      pendingUpgrades: [
+        {
+          sourceAddress: A.addr,
+          networkId: NET,
+          txId: 'OLD',
+          lastValid: '1100',
+        },
+      ],
+    } as FalconAccountMetadata);
+    mockRound.mockResolvedValue(1100n);
+    await expect(run()).rejects.toThrow(POST_QUANTUM_UPGRADE_PENDING_COPY);
+
+    mockRound.mockRejectedValue(new Error('timeout'));
+    await expect(run()).rejects.toThrow(POST_QUANTUM_UPGRADE_PENDING_COPY);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('but not once that earlier upgrade can no longer land, or is on another network', async () => {
+    mockWallet.accounts.push({
+      ...falconRecord(),
+      pendingUpgrades: [
+        {
+          sourceAddress: A.addr,
+          networkId: NET,
+          txId: 'OLD',
+          lastValid: '1100',
+        },
+        {
+          sourceAddress: A.addr,
+          networkId: NetworkId.ALGORAND_MAINNET,
+          txId: 'ELSEWHERE',
+          lastValid: '99999',
+        },
+      ],
+    } as FalconAccountMetadata);
+    mockCreate.mockImplementation(async () => ({
+      account: falconRecord(),
+      created: false,
+    }));
+    mockRound.mockResolvedValue(1101n);
+    await expect(run()).resolves.toEqual(
+      expect.objectContaining({ confirmed: true })
+    );
+  });
+
+  it("when this device can't use post-quantum keys", async () => {
+    mockReady.mockResolvedValue(false);
+    await expect(run()).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('for a post-quantum source', async () => {
+    mockWallet = {
+      accounts: [{ ...source(), type: AccountType.FALCON } as AccountMetadata],
+    };
+    await expect(run()).rejects.toThrow(POST_QUANTUM_REKEY_COPY);
+    expect(mockRekeyInfo).not.toHaveBeenCalled();
+  });
+
+  it('for a rekeyed source whose own key is not usable', async () => {
+    mockWallet = {
+      accounts: [{ ...source(), type: AccountType.REKEYED } as AccountMetadata],
+    };
+    mockProbe.mockResolvedValue(true);
+    mockGetPrivateKey.mockRejectedValue(new Error('no key'));
+    await expect(run()).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it('for a source other than the one the request names', async () => {
+    await expect(
+      upgradeToPostQuantum({
+        sourceAccountId: 'src',
+        expectedSourceAddress: 'SOMEONE_ELSE',
+        networkId: NET,
+      })
+    ).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('repair', () => {
+  it("is offered when the account is rekeyed to its own phrase's post-quantum key and no record holds it", async () => {
+    await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+    // The key it read is zeroed.
+    const key = await mockGetPrivateKey.mock.results[0].value;
+    expect(key.every((b: number) => b === 0)).toBe(true);
+  });
+
+  it('is not offered when a record already sits at that address', async () => {
+    mockWallet.accounts.push(falconRecord());
+    await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(false);
+  });
+
+  it('is not offered when the key derives another address', async () => {
+    const other = algosdk.generateAccount().addr.toString();
+    await expect(postQuantumRepairCandidate(source(), other)).resolves.toBe(
+      false
+    );
+  });
+
+  it("is not offered when the account's own key is not usable", async () => {
+    const rekeyed = { ...source(), type: AccountType.REKEYED };
+    mockWallet = { accounts: [rekeyed as AccountMetadata] };
+    mockProbe.mockResolvedValue(true);
+    mockGetPrivateKey.mockRejectedValue(new Error('no key'));
+    await expect(
+      postQuantumRepairCandidate(rekeyed as AccountMetadata, F)
+    ).resolves.toBe(false);
+  });
+
+  it('restores the record for the auth address, checked fresh', async () => {
+    mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+    const account = await restorePostQuantumSigner('src', NET, F);
+    expect(mockRekeyInfo).toHaveBeenCalledWith(NET, A.addr, true, true);
+    expect(mockCreate).toHaveBeenCalledWith('src', undefined, {
+      expectedAddress: F,
+    });
+    expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+    expect(account.address).toBe(F);
+  });
+
+  it('never creates a record when the fresh auth address is another one', async () => {
+    mockRekeyInfo.mockResolvedValue({
+      isRekeyed: true,
+      authAddress: algosdk.generateAccount().addr.toString(),
+    });
+    await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow();
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});

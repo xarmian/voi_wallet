@@ -110,6 +110,7 @@ async function standardAccount(
 ): Promise<{ account: StandardAccountMetadata; sk: Uint8Array }> {
   const kp = algosdk.generateAccount();
   const account = await Service.importStandardAccount({
+    type: AccountType.STANDARD,
     mnemonic: algosdk.secretKeyToMnemonic(kp.sk),
     label: overrides.label ?? 'Savings',
     backupVerified: overrides.backupVerified ?? false,
@@ -280,6 +281,7 @@ describe('createFalconSignerFor', () => {
   it('refuses when another kind of account sits at that address', async () => {
     const { account: source, sk } = await standardAccount();
     await Service.addWatchAccount({
+      type: AccountType.WATCH,
       address: expectedFalcon(sk).address,
       label: 'Watching it',
     });
