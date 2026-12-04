@@ -124,6 +124,14 @@ export interface SaltScanResult {
   hits: SaltScanHit[];
   durationMs: number;
   candidateCount: number;
+  /**
+   * Resolves once every lookup the scan started has settled; never rejects.
+   * A cancel or the time box resolves the result first, while up to
+   * SALT_SCAN_CONCURRENCY lookups per network may still be in flight; a
+   * caller that queues another scan waits for this so the limit holds across
+   * them. Absent when nothing was started.
+   */
+  settled?: Promise<void>;
 }
 
 export interface SaltScanOptions {
@@ -146,7 +154,10 @@ const defaultNow = (): number => globalThis.performance?.now?.() ?? Date.now();
  * Looks every candidate up on each network (algod, `exclude=all`), at most
  * SALT_SCAN_CONCURRENCY requests in flight per network, within the time box.
  * A cancel stops new requests and reads "cancelled"; the time box, any failed
- * request or an unfinished run reads "incomplete".
+ * request or an unfinished run reads "incomplete". Neither waits for the
+ * lookups in flight: `settled` does. Each default lookup is bounded by the
+ * network service's own request timeout (NetworkService.REQUEST_TIMEOUT_MS,
+ * 15 s, on getAccountStateSummary), so `settled` follows within it.
  */
 export async function runSaltScan(
   options: SaltScanOptions
@@ -250,6 +261,7 @@ export async function runSaltScan(
     hits: [...hits],
     durationMs: Math.max(0, Math.round(now() - started)),
     candidateCount,
+    settled: work,
   };
 }
 

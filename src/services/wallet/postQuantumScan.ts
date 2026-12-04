@@ -30,6 +30,11 @@ export interface SaltScanTarget {
   /** The Falcon public key; public, never stored. */
   publicKey: Uint8Array;
   source: 'phrase' | 'file';
+  /**
+   * The wipe epoch when a queue (a file restore's) queued this scan: it does
+   * not start if a wipe has run since.
+   */
+  queuedEpoch?: number;
 }
 
 export interface BackgroundScanDeps {
@@ -47,9 +52,23 @@ const defaultDeps: BackgroundScanDeps = {
 };
 
 const running = new Set<AbortController>();
+let generation = 0;
 
-/** Cancels every running scan (each then reads "cancelled"). */
+/**
+ * Moves on each cancel, including a wipe's. A queue of scans (a file
+ * restore's) captures it when built and starts no further scan once it has
+ * moved.
+ */
+export function saltScanGeneration(): number {
+  return generation;
+}
+
+/**
+ * Cancels every running scan (each then reads "cancelled"), and stops the
+ * queued ones from starting.
+ */
 export function cancelBackgroundSaltScans(): void {
+  generation += 1;
   for (const controller of running) controller.abort();
 }
 
@@ -79,7 +98,8 @@ function setScan(
 
 /**
  * Runs the scan for `target` and resolves its result, or null when it did not
- * run (flag off, Falcon not ready). Never rejects.
+ * run (flag off, Falcon not ready, a wipe). Never rejects. The result's
+ * `settled` resolves once the scan's lookups have all settled.
  */
 export async function startBackgroundSaltScan(
   target: SaltScanTarget,
@@ -89,6 +109,15 @@ export async function startBackgroundSaltScan(
   if (!deps.enabled() || !deps.available()) return null;
 
   const epoch = wipeEpoch();
+  // A wipe is running (a capture during one reads -1, which wipedSince
+  // counts as wiped), or one ran since the scan was queued: its account is
+  // gone. Nothing to scan or show.
+  if (
+    wipedSince(epoch) ||
+    (target.queuedEpoch !== undefined && wipedSince(target.queuedEpoch))
+  ) {
+    return null;
+  }
   const store = useRestoreNoticeStore.getState();
   if (!store.notice) store.publish(emptyNotice(target.source));
   store.update((notice) => ({

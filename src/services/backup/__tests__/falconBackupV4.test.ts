@@ -127,8 +127,18 @@ import { decryptBackup, encryptBackup } from '../encryption';
 import { BackupError } from '../types';
 import { performFullRestore, planRestore, restoreAccounts } from '../restorers';
 import * as postQuantumScan from '@/services/wallet/postQuantumScan';
-import { runSaltScan } from '@/services/secure/falcon/saltScan';
+import {
+  runSaltScan,
+  type SaltScanOptions,
+  type SaltScanResult,
+} from '@/services/secure/falcon/saltScan';
 import { EMPTY_ACCOUNT_STATE } from '@/services/wallet/accountState';
+import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 import type {
   BackupAccountData,
   EncryptedBackupFile,
@@ -749,5 +759,154 @@ describe('the salt scan after a file restore', () => {
     await expect(
       performFullRestore([f.record], {} as never, [], {} as never)
     ).resolves.toMatchObject({ postQuantumAccountCount: 1 });
+  });
+});
+
+describe('the file-restore scan queue stops and drains', () => {
+  const realStartScan = postQuantumScan.startBackgroundSaltScan;
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const flush = async () => {
+    for (let i = 0; i < 50; i++) await tick();
+  };
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 10_000 && !done(); i++) await tick();
+    expect(done()).toBe(true);
+  };
+
+  /** The real background scan, with the flag on and `run` as the scan. */
+  function scanWith(
+    run: (options: SaltScanOptions) => Promise<SaltScanResult>
+  ) {
+    return jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation((target) =>
+        realStartScan(target, {
+          enabled: () => true,
+          available: () => true,
+          run,
+        })
+      );
+  }
+
+  /** A scan that runs until it is cancelled. */
+  const untilCancelled = () =>
+    jest.fn(
+      (options: SaltScanOptions) =>
+        new Promise<SaltScanResult>((resolve) => {
+          options.signal!.addEventListener('abort', () =>
+            resolve({
+              status: 'cancelled',
+              hits: [],
+              durationMs: 1,
+              candidateCount: 0,
+            })
+          );
+        })
+    );
+
+  const twoAccounts = () =>
+    performFullRestore(
+      [falconRecord('pq').record, falconRecord('pq2').record],
+      {} as never,
+      [],
+      {} as never
+    );
+
+  beforeEach(() => {
+    useRestoreNoticeStore.getState().dismiss();
+  });
+  afterEach(() => {
+    closeWipeWindow();
+    useRestoreNoticeStore.getState().dismiss();
+  });
+
+  it('dismissing the notice during scan 1 of 2: scan 2 never starts and nothing is published', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    expect(useRestoreNoticeStore.getState().notice?.scans).toHaveLength(1);
+    // What the notice's dismiss does: cancel the scans, then clear it.
+    postQuantumScan.cancelBackgroundSaltScans();
+    useRestoreNoticeStore.getState().dismiss();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('a cancel during scan 1 of 2: scan 2 never starts', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    postQuantumScan.cancelBackgroundSaltScans();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(
+      useRestoreNoticeStore.getState().notice?.scans.map((s) => s.state)
+    ).toEqual(['cancelled']);
+  });
+
+  it('a wipe during scan 1 of 2: scan 2 never starts, during the wipe or after it', async () => {
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    await until(() => run.mock.calls.length === 1);
+    openWipeWindow();
+    runWipeResets();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    closeWipeWindow();
+    await flush();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('after scan 1 times out, scan 2 starts only once its lookups settle: never more than 4 in flight per network', async () => {
+    const inFlight = new Map<string, number>();
+    const peak = new Map<string, number>();
+    const held: (() => void)[] = [];
+    let hold = true;
+    const lookup = async (_address: string, networkId: string) => {
+      const now = (inFlight.get(networkId) ?? 0) + 1;
+      inFlight.set(networkId, now);
+      peak.set(networkId, Math.max(peak.get(networkId) ?? 0, now));
+      if (hold) {
+        await new Promise<void>((resolve) => held.push(resolve));
+      } else {
+        await tick();
+      }
+      inFlight.set(networkId, inFlight.get(networkId)! - 1);
+      return EMPTY_ACCOUNT_STATE;
+    };
+    const runs: Promise<SaltScanResult>[] = [];
+    jest
+      .spyOn(postQuantumScan, 'startBackgroundSaltScan')
+      .mockImplementation(async (target) => {
+        const run = runSaltScan({
+          publicKey: target.publicKey,
+          canonicalSalt: target.salt,
+          lookup,
+          // The first scan's time box ends with its lookups still pending.
+          timeoutMs: runs.length === 0 ? 300 : 60_000,
+        });
+        runs.push(run);
+        return run;
+      });
+    await twoAccounts();
+    await until(() => runs.length === 1);
+    await until(() => held.length === 8);
+    expect((await runs[0]).status).toBe('incomplete');
+    await flush();
+    // Scan 1's lookups are still in flight: scan 2 waits.
+    expect(runs).toHaveLength(1);
+    expect([...inFlight.values()]).toEqual([4, 4]);
+    hold = false;
+    held.forEach((release) => release());
+    await until(() => runs.length === 2);
+    expect((await runs[1]).status).toBe('complete');
+    expect(peak.size).toBe(2);
+    for (const most of peak.values()) expect(most).toBeLessThanOrEqual(4);
   });
 });

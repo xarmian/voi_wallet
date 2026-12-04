@@ -281,6 +281,31 @@ describe('runSaltScan', () => {
     expect(result.hits).toEqual([]);
   });
 
+  it('settled resolves only once the lookups in flight at the time box have settled', async () => {
+    const release: (() => void)[] = [];
+    const lookup = jest.fn(
+      () =>
+        new Promise<AccountStateFacts>((resolve) => {
+          release.push(() => resolve(EMPTY));
+        })
+    );
+    const result = await scan({ timeoutMs: 200, lookup });
+    expect(result.status).toBe('incomplete');
+    // 4 per network, still pending.
+    expect(release).toHaveLength(8);
+    let settled = false;
+    void result.settled!.then(() => {
+      settled = true;
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(settled).toBe(false);
+    release.forEach((r) => r());
+    await result.settled;
+    expect(settled).toBe(true);
+    // Nothing started after the time box.
+    expect(lookup).toHaveBeenCalledTimes(8);
+  });
+
   it('hits are typed with the non-canonical brand', async () => {
     const candidates = await saltScanCandidates(PK, CANONICAL);
     const result = await scan({

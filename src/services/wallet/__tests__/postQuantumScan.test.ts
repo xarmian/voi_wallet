@@ -29,10 +29,12 @@ import {
   runWipeResets,
   closeWipeWindow,
   openWipeWindow,
+  wipeEpoch,
 } from '@/services/wipe/gate';
 import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
 import {
   cancelBackgroundSaltScans,
+  saltScanGeneration,
   startBackgroundSaltScan,
   type BackgroundScanDeps,
 } from '../postQuantumScan';
@@ -251,5 +253,48 @@ describe('startBackgroundSaltScan', () => {
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
     // A cancelled scan after a wipe persists nothing.
     expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not start while a wipe is running, and shows nothing', async () => {
+    openWipeWindow();
+    runWipeResets();
+    const d = deps({
+      status: 'complete',
+      hits: [],
+      durationMs: 1,
+      candidateCount: 1,
+    });
+    await expect(startBackgroundSaltScan(TARGET, d)).resolves.toBeNull();
+    expect(d.run).not.toHaveBeenCalled();
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not start when a wipe ran after it was queued, and shows nothing', async () => {
+    const queuedEpoch = wipeEpoch();
+    openWipeWindow();
+    runWipeResets();
+    closeWipeWindow();
+    const d = deps({
+      status: 'complete',
+      hits: [],
+      durationMs: 1,
+      candidateCount: 1,
+    });
+    await expect(
+      startBackgroundSaltScan({ ...TARGET, queuedEpoch }, d)
+    ).resolves.toBeNull();
+    expect(d.run).not.toHaveBeenCalled();
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('a cancel and a wipe each move the scan generation', () => {
+    const before = saltScanGeneration();
+    cancelBackgroundSaltScans();
+    const afterCancel = saltScanGeneration();
+    expect(afterCancel).not.toBe(before);
+    openWipeWindow();
+    runWipeResets();
+    expect(saltScanGeneration()).not.toBe(afterCancel);
   });
 });

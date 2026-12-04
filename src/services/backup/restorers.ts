@@ -52,6 +52,7 @@ import {
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
+  saltScanGeneration,
   startBackgroundSaltScan,
   type SaltScanTarget,
 } from '@/services/wallet/postQuantumScan';
@@ -1662,16 +1663,28 @@ export async function performFullRestore(
   // In the background, never part of the restore's outcome: look for funds
   // at the other salts of each post-quantum key the restore added (it runs
   // only with the post-quantum flag on and Falcon ready). One scan at a time,
-  // so the per-network request limit holds across them.
+  // each after the last one's lookups have settled (not just its result,
+  // which a cancel or the time box resolves early), so the per-network
+  // request limit holds across them. A cancel (dismissing the notice, a new
+  // notice) or a wipe stops the queue: no further scan starts.
+  const scanGeneration = saltScanGeneration();
+  const scansStopped = () =>
+    saltScanGeneration() !== scanGeneration || wipedSince(epoch);
   let scans = Promise.resolve();
   for (const landed of accountCounts.falconLanded) {
-    scans = scans
-      .then(() => startBackgroundSaltScan({ ...landed, source: 'file' }))
-      .then(
-        () => {},
-        (error) =>
-          console.warn('Post-quantum salt scan failed:', redactError(error))
-      );
+    scans = scans.then(async () => {
+      if (scansStopped()) return;
+      try {
+        const result = await startBackgroundSaltScan({
+          ...landed,
+          source: 'file',
+          queuedEpoch: epoch,
+        });
+        await result?.settled;
+      } catch (error) {
+        console.warn('Post-quantum salt scan failed:', redactError(error));
+      }
+    });
   }
   void scans;
 
