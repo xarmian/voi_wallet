@@ -88,19 +88,42 @@ jest.mock('@/components/common/GlassCard', () => ({
 }));
 jest.mock('@/components/backup/BackupProgressModal', () => () => null);
 jest.mock('@/components/backup/PasswordInputModal', () => {
-  const { Button } = require('react-native');
+  const { Button, Text, View } = require('react-native');
   return function Password({
     visible,
     onConfirm,
+    subtitle,
   }: {
     visible: boolean;
     onConfirm: (value: string) => void;
+    subtitle?: string;
   }) {
     return visible ? (
-      <Button title="Confirm password" onPress={() => onConfirm('pw')} />
+      <View>
+        <Text testID="password-subtitle">{subtitle}</Text>
+        <Button title="Confirm password" onPress={() => onConfirm('pw')} />
+        {/* Starts the check without waiting for it, to observe it running. */}
+        <Button
+          title="Start password check"
+          onPress={() => {
+            onConfirm('pw');
+          }}
+        />
+      </View>
     ) : null;
   };
 });
+// The shared Falcon self-test run, as the screen follows it while a file is
+// checked. Idle unless a test says otherwise.
+let mockFalconState = 'idle';
+const mockFalconListeners = new Set<() => void>();
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  falconReadyState: () => mockFalconState,
+  subscribeFalconReadyState: (listener: () => void) => {
+    mockFalconListeners.add(listener);
+    return () => mockFalconListeners.delete(listener);
+  },
+}));
 jest.mock('@/components/backup/RestoreConfirmationModal', () => {
   const { Button } = require('react-native');
   return function Confirm({
@@ -200,6 +223,8 @@ beforeEach(() => {
   mockUnlockWithBiometrics.mockReset();
   mockHasPinAfterRestore.mockReset().mockResolvedValue(true);
   mockKeyBearing.mockReset().mockResolvedValue(true);
+  mockFalconState = 'idle';
+  mockFalconListeners.clear();
   jest.restoreAllMocks();
 });
 
@@ -1002,5 +1027,103 @@ describe('a failed restore goes back to the password step for the same file', ()
   it('the stale file card is gone after the failure', async () => {
     const { view } = await failOnce();
     expect(view.queryByText(/account\(s\)/)).toBeNull();
+  });
+});
+
+describe('post-quantum accounts in a backup file', () => {
+  const R3_MESSAGE =
+    "This backup is intact and nothing on this device was changed. It contains post-quantum accounts this device can't use: Quantum. Restore it on a device with post-quantum support.";
+  // The mocked BackupError keeps the message only; the code is set on it.
+  const unavailable = () =>
+    Object.assign(new BackupError(R3_MESSAGE, 'POST_QUANTUM_UNAVAILABLE'), {
+      code: 'POST_QUANTUM_UNAVAILABLE',
+    });
+
+  it('a file this device can\'t use is refused at the preview with "Can\'t restore on this device" and the message unchanged', async () => {
+    jest
+      .mocked(BackupService.validateBackupFile)
+      .mockRejectedValue(unavailable());
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent.press(await view.findByText('Select Backup File'));
+    await fireEvent.press(await view.findByText('Confirm password'));
+
+    await waitFor(() =>
+      expect(alert).toHaveBeenCalledWith(
+        "Can't restore on this device",
+        R3_MESSAGE,
+        [expect.objectContaining({ text: 'OK' })]
+      )
+    );
+    expect(view.queryByText('Confirm password')).toBeNull();
+    expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+  });
+
+  it('a refusal during the restore itself has the same title and message, never "Restore Failed"', async () => {
+    jest
+      .mocked(BackupService.validateBackupFile)
+      .mockResolvedValue({ accountCount: 1 } as never);
+    jest.mocked(BackupService.restoreBackup).mockRejectedValue(unavailable());
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent.press(await view.findByText('Select Backup File'));
+    await fireEvent.press(await view.findByText('Confirm password'));
+    await fireEvent.press(await view.findByText('Confirm restore'));
+
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+    expect(alert.mock.calls[0][0]).toBe("Can't restore on this device");
+    expect(alert.mock.calls[0][1]).toBe(R3_MESSAGE);
+  });
+
+  it('shows progress while the file check waits for the self-test', async () => {
+    let finish!: (value: unknown) => void;
+    jest
+      .mocked(BackupService.validateBackupFile)
+      .mockReturnValue(new Promise((resolve) => (finish = resolve)) as never);
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent.press(await view.findByText('Select Backup File'));
+    expect(view.getByTestId('password-subtitle')).not.toHaveTextContent(
+      /post-quantum/
+    );
+    await fireEvent.press(await view.findByText('Start password check'));
+    expect(view.getByTestId('password-subtitle')).not.toHaveTextContent(
+      /post-quantum/
+    );
+
+    mockFalconState = 'pending';
+    await act(async () => mockFalconListeners.forEach((l) => l()));
+    expect(view.getByTestId('password-subtitle')).toHaveTextContent(
+      'Checking that this device can use post-quantum accounts…'
+    );
+
+    mockFalconState = 'ready';
+    await act(async () => mockFalconListeners.forEach((l) => l()));
+    await act(async () => finish({ accountCount: 1 }));
+    expect(view.queryByTestId('password-subtitle')).toBeNull();
+  });
+
+  it('the file card counts the post-quantum accounts it adds with their keys', async () => {
+    jest.mocked(BackupService.validateBackupFile).mockResolvedValue({
+      accountCount: 3,
+      accountTypes: {
+        standard: 1,
+        watch: 0,
+        rekeyed: 0,
+        ledger: 0,
+        remoteSigner: 0,
+        postQuantum: 2,
+      },
+    } as never);
+    const view = await render(<RestoreWalletScreen />);
+    await fireEvent.press(await view.findByText('Select Backup File'));
+    await fireEvent.press(await view.findByText('Confirm password'));
+    expect(await view.findByText('3 account(s), 2 post-quantum')).toBeTruthy();
+  });
+
+  it('the report after a restore names the post-quantum accounts restored', async () => {
+    const { message } = await restoreThroughScreen(
+      restoreResult(false, [record('added')], { postQuantumAccountCount: 1 })
+    );
+    expect(message).toContain('1 post-quantum account(s) restored.');
   });
 });

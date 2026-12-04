@@ -318,6 +318,16 @@ export default function ShowRecoveryPhraseScreen() {
           </Text>
         </View>
 
+        {targetAccount?.type === AccountType.FALCON && (
+          <View style={styles.warningContainer}>
+            <Text style={styles.warningText}>
+              {
+                'This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account.'
+              }
+            </Text>
+          </View>
+        )}
+
         {rekeyedSomewhere && (
           <View style={styles.warningContainer}>
             <Text style={styles.warningText}>

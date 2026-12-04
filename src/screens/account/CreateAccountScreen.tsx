@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   Alert,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -25,6 +26,27 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
+import { useExperimentalStore } from '@/store/experimentalStore';
+import { useIsSignerMode } from '@/store/remoteSignerStore';
+import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
+import { useFalconReadyState } from '@/hooks/useFalconReadyState';
+import {
+  POST_QUANTUM_NEEDS_PIN_COPY,
+  POST_QUANTUM_UNAVAILABLE_COPY,
+} from '@/services/secure/falcon/postQuantum';
+import { redactError } from '@/utils/logRedaction';
+
+/** The create error the user can act on, or the generic one. */
+function falconCreateErrorCopy(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes(POST_QUANTUM_NEEDS_PIN_COPY)) {
+    return POST_QUANTUM_NEEDS_PIN_COPY;
+  }
+  if (message.includes(POST_QUANTUM_UNAVAILABLE_COPY)) {
+    return POST_QUANTUM_UNAVAILABLE_COPY;
+  }
+  return 'Failed to create new account';
+}
 
 export default function CreateAccountScreen() {
   const styles = useThemedStyles(createStyles);
@@ -42,6 +64,58 @@ export default function CreateAccountScreen() {
   const importAccount = useWalletStore((state) => state.importAccount);
   const setActiveAccount = useWalletStore((state) => state.setActiveAccount);
   const accounts = useWalletStore((state) => state.wallet?.accounts);
+  const createFalconAccount = useWalletStore(
+    (state) => state.createFalconAccount
+  );
+  const markBackupVerified = useWalletStore(
+    (state) => state.markBackupVerified
+  );
+
+  // The post-quantum option: behind the experimental flag, and never on a
+  // signer (airgap) device. It needs a PIN and a device that passed the
+  // shared Falcon self-test, which starts when the app is idle, never in a
+  // tap handler.
+  const postQuantumEnabled = useExperimentalStore(
+    (state) => state.postQuantumEnabled
+  );
+  const isSignerMode = useIsSignerMode();
+  const showPostQuantum = postQuantumEnabled && !isSignerMode;
+  const falconState = useFalconReadyState();
+  const [pinSet, setPinSet] = useState<boolean | null>(null);
+  const [creatingFalcon, setCreatingFalcon] = useState(false);
+  // Set once a post-quantum account exists: the backup step then shows its
+  // phrase, and the quiz result marks this account.
+  const [falconAccount, setFalconAccount] = useState<{
+    id: string;
+    address: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!showPostQuantum) return;
+    void startFalconSelfTest();
+    let live = true;
+    AccountSecureStorage.hasPin().then(
+      (has) => {
+        if (live) setPinSet(has);
+      },
+      () => {
+        if (live) setPinSet(false);
+      }
+    );
+    return () => {
+      live = false;
+    };
+  }, [showPostQuantum]);
+
+  const falconOption: 'checking' | 'needs-pin' | 'unavailable' | 'ready' =
+    falconState === 'unavailable'
+      ? 'unavailable'
+      : pinSet === false
+        ? 'needs-pin'
+        : pinSet === null || falconState !== 'ready'
+          ? 'checking'
+          : 'ready';
+  const falconOptionDisabled = falconOption !== 'ready' || creatingFalcon;
 
   useFocusEffect(
     useCallback(() => {
@@ -144,8 +218,91 @@ export default function CreateAccountScreen() {
     }
   };
 
+  const nextLabel = () =>
+    accountLabel.trim() ||
+    nextNumberedAccountLabel((accounts ?? []).map((a) => a.label));
+
+  // The account is created first (the service generates and stores its key),
+  // then its phrase goes through the same backup step as a standard account.
+  const createPostQuantumAccount = async () => {
+    if (falconOptionDisabled) return;
+    setCreatingFalcon(true);
+    try {
+      const created = await createFalconAccount({ label: nextLabel() });
+      setFalconAccount({
+        id: created.account.id,
+        address: created.account.address,
+      });
+      setMnemonic(created.mnemonic);
+      setStep('backup');
+    } catch (error) {
+      console.error(
+        'Failed to create post-quantum account:',
+        redactError(error)
+      );
+      Alert.alert('Error', falconCreateErrorCopy(error));
+    } finally {
+      setCreatingFalcon(false);
+    }
+  };
+
+  const goHome = () => {
+    navigation.reset({
+      index: 0,
+      routes: [{ name: 'Main' as never, params: { screen: 'Home' } as any }],
+    });
+  };
+
+  const handleFalconBackupConfirmed = async (
+    created: { id: string; address: string },
+    result: MnemonicBackupResult
+  ) => {
+    // The account already exists; only the quiz result is recorded here.
+    let verificationSaved = true;
+    if (result.verified) {
+      try {
+        await markBackupVerified(created.id, created.address);
+      } catch (error) {
+        verificationSaved = false;
+        console.error(
+          'Failed to record the backup verification:',
+          redactError(error)
+        );
+      }
+    }
+    setMnemonic('');
+    try {
+      await setActiveAccount(created.id);
+    } catch (error) {
+      console.error('Failed to switch account:', redactError(error));
+    }
+    Alert.alert(
+      'Success',
+      verificationSaved
+        ? 'New account created successfully!'
+        : "New account created. Its backup couldn't be marked as verified; you can verify it later in Settings.",
+      [{ text: 'OK', onPress: goHome }]
+    );
+  };
+
   const handleBack = () => {
-    if (step === 'backup') {
+    if (step === 'backup' && falconAccount) {
+      // Going back can't undo the account: say where the phrase is.
+      Alert.alert(
+        'Your account is saved',
+        'Your post-quantum account was created. You can view its recovery phrase later in Settings.',
+        [
+          { text: 'Stay', style: 'cancel' },
+          {
+            text: 'Leave',
+            onPress: () => {
+              setMnemonic('');
+              navigation.goBack();
+            },
+          },
+        ]
+      );
+    } else if (step === 'backup') {
       Alert.alert(
         'Warning',
         'If you go back now, you will lose this recovery phrase. Are you sure?',
@@ -167,7 +324,13 @@ export default function CreateAccountScreen() {
     return (
       <MnemonicBackupFlow
         mnemonic={mnemonic}
-        onBackupConfirmed={handleBackupConfirmed}
+        onBackupConfirmed={(result) => {
+          if (falconAccount) {
+            void handleFalconBackupConfirmed(falconAccount, result);
+          } else {
+            void handleBackupConfirmed(result);
+          }
+        }}
         title="Backup New Account"
         subtitle="This is the recovery phrase for your new account. Write it down and store it safely."
         showCopyOption={true}
@@ -269,6 +432,56 @@ export default function CreateAccountScreen() {
         >
           <Text style={styles.generateButtonText}>Generate New Account</Text>
         </TouchableOpacity>
+
+        {showPostQuantum && (
+          <TouchableOpacity
+            style={[
+              styles.infoContainer,
+              styles.optionCard,
+              falconOptionDisabled && styles.optionCardDisabled,
+            ]}
+            onPress={createPostQuantumAccount}
+            disabled={falconOptionDisabled}
+            accessibilityRole="button"
+            accessibilityLabel="Post-quantum account"
+            accessibilityState={{
+              disabled: falconOptionDisabled,
+              busy: falconOption === 'checking' || creatingFalcon,
+            }}
+            testID="post-quantum-option"
+          >
+            <View style={[styles.infoItem, styles.optionRow]}>
+              <Ionicons
+                name="shield-half"
+                size={24}
+                color={themeColors.primary}
+              />
+              <View style={styles.infoTextContainer}>
+                <Text style={styles.infoTitle}>Post-quantum account</Text>
+                <Text style={styles.infoText}>
+                  Signs with Falcon, a post-quantum scheme. Sending from it
+                  isn&apos;t available yet.
+                </Text>
+                {falconOption === 'needs-pin' && (
+                  <Text style={styles.optionStatus}>
+                    {POST_QUANTUM_NEEDS_PIN_COPY}
+                  </Text>
+                )}
+                {falconOption === 'unavailable' && (
+                  <Text style={styles.optionStatus}>
+                    {POST_QUANTUM_UNAVAILABLE_COPY}
+                  </Text>
+                )}
+              </View>
+              {(falconOption === 'checking' || creatingFalcon) && (
+                <ActivityIndicator
+                  testID="post-quantum-checking"
+                  color={themeColors.primary}
+                />
+              )}
+            </View>
+          </TouchableOpacity>
+        )}
 
         <View style={styles.warningContainer}>
           <Ionicons
@@ -399,6 +612,21 @@ const createStyles = (theme: Theme) =>
       fontSize: 18,
       fontWeight: '600',
       textAlign: 'center',
+    },
+    optionCard: {
+      marginBottom: theme.spacing.lg,
+    },
+    optionCardDisabled: {
+      opacity: 0.6,
+    },
+    optionRow: {
+      alignItems: 'center',
+      marginBottom: 0,
+    },
+    optionStatus: {
+      fontSize: 14,
+      color: theme.colors.warning,
+      marginTop: theme.spacing.xs,
     },
     warningContainer: {
       flexDirection: 'row',

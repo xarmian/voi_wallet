@@ -173,3 +173,71 @@ describe('falconReady triggers', () => {
     uninstall();
   });
 });
+
+describe('falconReady state for the UI', () => {
+  it('tells subscribers when the run starts and when it settles', async () => {
+    const { ready } = load();
+    const listener = jest.fn();
+    const unsubscribe = ready.subscribeFalconReadyState(listener);
+    const run = ready.startFalconSelfTest();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(ready.falconReadyState()).toBe('pending');
+    runIdle();
+    await run;
+    await flush();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(ready.falconReadyState()).toBe('ready');
+    unsubscribe();
+  });
+
+  it('an unsubscribed listener hears nothing', async () => {
+    const { ready } = load();
+    const listener = jest.fn();
+    ready.subscribeFalconReadyState(listener)();
+    const run = ready.startFalconSelfTest();
+    runIdle();
+    await run;
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('keeps the settled result, with its timings, for display', async () => {
+    mockRunSelfTest.mockResolvedValue({ ok: true, keygenMs: 5, signMs: 2 });
+    const { ready } = load();
+    const run = ready.startFalconSelfTest();
+    expect(ready.falconSelfTestResult()).toBeUndefined();
+    runIdle();
+    await run;
+    expect(ready.falconSelfTestResult()).toEqual({
+      ok: true,
+      keygenMs: 5,
+      signMs: 2,
+    });
+  });
+});
+
+describe('a wallet that holds a post-quantum account', () => {
+  it('starts the run when one of its accounts is post-quantum', async () => {
+    const { ready, triggers } = load();
+    expect(
+      triggers.startFalconSelfTestIfHeld([
+        { type: 'standard' },
+        { type: 'falcon' },
+      ])
+    ).toBe(true);
+    expect(ready.falconReadyState()).toBe('pending');
+    runIdle();
+    await flush();
+    expect(mockRunSelfTest).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['no wallet', undefined],
+    ['no accounts', []],
+    ['only ed25519 accounts', [{ type: 'standard' }, { type: 'watch' }]],
+  ])('starts nothing for %s', (_name, accounts) => {
+    const { ready, triggers } = load();
+    expect(triggers.startFalconSelfTestIfHeld(accounts)).toBe(false);
+    expect(ready.falconReadyState()).toBe('idle');
+    expect(globalWithIdle.requestIdleCallback).not.toHaveBeenCalled();
+  });
+});

@@ -36,6 +36,8 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
+import { useFalconRecordCheck } from '@/hooks/useFalconRecordCheck';
+import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
 
 interface ReceiveScreenRouteParams {
   assetName?: string;
@@ -67,6 +69,17 @@ export default function ReceiveScreen() {
 
   const activeAccount = useActiveAccount();
   const activeAccountBalance = useActiveAccountBalance();
+  // A post-quantum address is shown, copied or shared only once this device's
+  // key for the record is checked to derive it; anything else blocks Receive.
+  const receiveGate = useFalconRecordCheck(activeAccount);
+  const addressShown =
+    receiveGate === 'not-post-quantum' || receiveGate === 'ok';
+  const blockedCopy =
+    receiveGate === 'not-post-quantum' ||
+    receiveGate === 'ok' ||
+    receiveGate === 'checking'
+      ? null
+      : FALCON_RECORD_CHECK_COPY[receiveGate];
 
   // Extract values without destructuring to avoid infinite loops
   const accountBalance = activeAccountBalance.balance;
@@ -75,7 +88,7 @@ export default function ReceiveScreen() {
   // Removed problematic useEffect that was causing infinite balance reloading
 
   const copyAddress = async () => {
-    if (activeAccount) {
+    if (activeAccount && addressShown) {
       try {
         await Clipboard.setStringAsync(activeAccount.address);
         Alert.alert('Copied!', 'Address copied to clipboard');
@@ -87,7 +100,7 @@ export default function ReceiveScreen() {
   };
 
   const shareAddress = async () => {
-    if (activeAccount) {
+    if (activeAccount && addressShown) {
       try {
         await Share.share({
           message: `My Voi wallet address: ${activeAccount.address}`,
@@ -166,7 +179,42 @@ export default function ReceiveScreen() {
             </GlassCard>
           )}
 
-          {activeAccount && (
+          {activeAccount && !addressShown && (
+            <GlassCard variant="light" style={styles.checkCard}>
+              {receiveGate === 'checking' ? (
+                <>
+                  <ActivityIndicator color={theme.colors.primary} />
+                  <Text
+                    style={[
+                      styles.checkText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    Checking this account&apos;s key…
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Ionicons
+                    name="warning"
+                    size={28}
+                    color={
+                      receiveGate === 'mismatch'
+                        ? theme.colors.error
+                        : theme.colors.warning
+                    }
+                  />
+                  <Text
+                    style={[styles.checkText, { color: theme.colors.text }]}
+                  >
+                    {blockedCopy}
+                  </Text>
+                </>
+              )}
+            </GlassCard>
+          )}
+
+          {activeAccount && addressShown && (
             <>
               <GlassCard variant="medium" style={styles.qrContainer} borderGlow>
                 <QRCode
@@ -326,6 +374,19 @@ const createStyles = (theme: Theme) =>
     balanceAmount: {
       fontSize: theme.typography.heading2.fontSize,
       fontWeight: '700',
+    },
+    checkCard: {
+      width: '100%',
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.xl,
+      alignItems: 'center',
+      gap: theme.spacing.md,
+      marginBottom: theme.spacing.xl,
+    },
+    checkText: {
+      fontSize: theme.typography.body.fontSize,
+      textAlign: 'center',
+      lineHeight: 22,
     },
     qrContainer: {
       borderRadius: theme.borderRadius.xxl,

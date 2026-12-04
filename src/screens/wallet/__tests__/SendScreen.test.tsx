@@ -757,3 +757,55 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
     expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
   });
 });
+
+describe('post-quantum accounts cannot send yet', () => {
+  it('send is disabled with the post-quantum copy and no signing route is read', async () => {
+    mockActiveAccount = { id: 'pq', address: 'PQ_ADDR', type: 'falcon' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    const recipient = require('algosdk').generateAccount().addr.toString();
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockResolvedValue(recipient);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Enter address'),
+      recipient
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '0.1'
+    );
+    await settle();
+
+    expect(
+      screen.getByText("Sending from post-quantum accounts isn't enabled yet")
+    ).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Send Transaction' })
+    ).toBeDisabled();
+    expect(screen.queryByText(/This is a watch-only account/)).toBeNull();
+    expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
+  });
+
+  it('an ed25519 account shows no post-quantum notice', async () => {
+    await render(<SendScreen />).then(async (screen) => {
+      await settle();
+      expect(
+        screen.queryByText(
+          "Sending from post-quantum accounts isn't enabled yet"
+        )
+      ).toBeNull();
+    });
+  });
+});

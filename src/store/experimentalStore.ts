@@ -18,8 +18,9 @@ interface ExperimentalState {
   // the strict per-chain approval policy. TASK-240 (session approval) and
   // TASK-251 (signing-time genesis binding, PLAN-10) both read THIS flag.
   allowUnsupportedNetworks: boolean;
-  // Post-quantum (Falcon) accounts preview. For now it only shows whether
-  // this device passes the Falcon self-test; it gates nothing else.
+  // Post-quantum (Falcon) accounts preview. It shows whether this device
+  // passes the Falcon self-test and offers the post-quantum option on Create
+  // Account. Accounts already created, and backups, never depend on it.
   postQuantumEnabled: boolean;
 
   // Actions

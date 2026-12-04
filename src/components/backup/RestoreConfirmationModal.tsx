@@ -125,6 +125,19 @@ export default function RestoreConfirmationModal({
                   </Text>
                 </View>
               )}
+              {backupInfo.accountTypes.postQuantum > 0 && (
+                <View style={styles.accountRow}>
+                  <Ionicons
+                    name="shield-half"
+                    size={18}
+                    color={colors.primary}
+                  />
+                  <Text style={styles.accountLabel}>Post-quantum Accounts</Text>
+                  <Text style={styles.accountCount}>
+                    {backupInfo.accountTypes.postQuantum}
+                  </Text>
+                </View>
+              )}
               {backupInfo.hasFriends && !deviceHasAccounts && (
                 <View style={styles.accountRow}>
                   <Ionicons name="people" size={18} color={colors.primary} />

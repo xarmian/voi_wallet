@@ -86,6 +86,21 @@ describe('useRemovedAccountNotices', () => {
     );
     expect(values.at(-1)?.notices).toEqual([records[1]]);
   });
+  it('a post-quantum account clears only the notice at its own address', async () => {
+    (MultiAccountWalletService.getAllAccounts as jest.Mock).mockResolvedValue([
+      { address: 'ADDRONE', type: 'falcon' },
+      { address: 'PQ_OTHER', type: 'falcon' },
+    ]);
+    const values: ReturnType<typeof useRemovedAccountNotices>[] = [];
+    await render(<Harness onValue={(v) => values.push(v)} />);
+    expect(AccountSecureStorage.clearUnexplainedRemoval).toHaveBeenCalledTimes(
+      1
+    );
+    expect(AccountSecureStorage.clearUnexplainedRemoval).toHaveBeenCalledWith(
+      'one'
+    );
+    expect(values.at(-1)?.notices).toEqual([records[1]]);
+  });
   it('a run that lost focus while the wallet was being read clears nothing', async () => {
     let release: (accounts: unknown[]) => void = () => {};
     (MultiAccountWalletService.getAllAccounts as jest.Mock).mockReturnValue(

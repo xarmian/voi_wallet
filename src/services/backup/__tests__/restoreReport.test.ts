@@ -342,3 +342,25 @@ describe('TASK-505: a key put back onto an account already on this device', () =
     );
   });
 });
+
+describe('restore report: post-quantum accounts', () => {
+  it('names how many post-quantum accounts came back with their keys, before the closing line', () => {
+    const r = buildRestoreReport(
+      result([rec('added'), rec('added', 'B')], {
+        postQuantumAccountCount: 2,
+        settingsRestored: false,
+      })
+    );
+    expect(r.notes).toContain(
+      "2 post-quantum account(s) restored. Sending from post-quantum accounts isn't enabled yet."
+    );
+    expect(r.notes[r.notes.length - 1]).toBe(NOT_FRESH_LINE);
+  });
+
+  it('says nothing about post-quantum accounts when there are none', () => {
+    const text = formatRestoreReport(
+      buildRestoreReport(result([rec('added')]))
+    );
+    expect(text).not.toMatch(/post-quantum/);
+  });
+});

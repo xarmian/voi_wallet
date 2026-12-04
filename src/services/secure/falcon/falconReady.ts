@@ -10,7 +10,7 @@
  * started or starts it the same way.
  */
 import { isFalconAvailable } from './falconKeys';
-import { runFalconSelfTest } from './selfTest';
+import { runFalconSelfTest, type FalconSelfTestResult } from './selfTest';
 
 export type FalconReadyState = 'idle' | 'pending' | 'ready' | 'unavailable';
 
@@ -24,6 +24,12 @@ const IDLE_TIMEOUT_MS = 2000;
 
 let started: Promise<void> | undefined;
 let settled = false;
+let result: FalconSelfTestResult | undefined;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of [...listeners]) listener();
+}
 
 function whenIdle(callback: () => void): void {
   const idle = (globalThis as { requestIdleCallback?: IdleCallback })
@@ -40,17 +46,24 @@ function whenIdle(callback: () => void): void {
  * Falcon is usable on this device. Never rejects.
  */
 export function startFalconSelfTest(): Promise<boolean> {
-  started ??= new Promise<void>((resolve) => {
-    whenIdle(() => {
-      // runFalconSelfTest never rejects; the catch is defensive.
-      runFalconSelfTest().then(
-        () => resolve(),
-        () => resolve()
-      );
+  if (!started) {
+    started = new Promise<void>((resolve) => {
+      whenIdle(() => {
+        // runFalconSelfTest never rejects; the catch is defensive.
+        runFalconSelfTest().then(
+          (outcome) => {
+            result = outcome;
+            resolve();
+          },
+          () => resolve()
+        );
+      });
+    }).then(() => {
+      settled = true;
+      notify();
     });
-  }).then(() => {
-    settled = true;
-  });
+    notify();
+  }
   return started.then(() => isFalconAvailable());
 }
 
@@ -64,4 +77,20 @@ export function falconReadyState(): FalconReadyState {
   if (!started) return 'idle';
   if (!settled) return 'pending';
   return isFalconAvailable() ? 'ready' : 'unavailable';
+}
+
+/**
+ * Calls the listener when the shared run starts and when it settles, so UI
+ * can follow falconReadyState(). Returns the unsubscriber.
+ */
+export function subscribeFalconReadyState(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** The settled run's result (pass or fail, with timings), for display. */
+export function falconSelfTestResult(): FalconSelfTestResult | undefined {
+  return settled ? result : undefined;
 }

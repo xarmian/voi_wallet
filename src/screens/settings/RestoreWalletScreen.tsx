@@ -31,6 +31,7 @@ import ForgottenPinConsent from '@/components/backup/ForgottenPinConsent';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { ENTER_PIN_INSTEAD_TEXT } from '@/services/backup/forgottenPinCopy';
 import { ORPHAN_PIN_UNVERIFIABLE_MESSAGE } from '@/services/secure/orphanPin';
+import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
   BackupService,
@@ -47,6 +48,22 @@ import {
 
 // How long a verified old PIN keeps the session vault filled on this screen.
 const OLD_PIN_SESSION_MS = 5 * 60 * 1000;
+
+const PASSWORD_SUBTITLE =
+  'Enter the password you used when creating this backup.';
+// Shown while the file check waits for the Falcon self-test, which a file
+// holding post-quantum accounts needs before anything is read from it.
+const FALCON_CHECK_SUBTITLE =
+  'Checking that this device can use post-quantum accounts…';
+const POST_QUANTUM_REFUSED_TITLE = "Can't restore on this device";
+
+/** Post-quantum accounts the file adds with their keys (absent: none). */
+const postQuantumCount = (info: BackupInfo): number =>
+  info.accountTypes?.postQuantum ?? 0;
+
+const isPostQuantumRefusal = (error: unknown): error is BackupError =>
+  error instanceof BackupError &&
+  (error as { code?: string }).code === 'POST_QUANTUM_UNAVAILABLE';
 
 export default function RestoreWalletScreen() {
   const covered = useCoverPaused();
@@ -66,6 +83,7 @@ export default function RestoreWalletScreen() {
     (state) => state.wallet?.accounts.length ?? 0
   );
   const { reloadTheme } = useTheme();
+  const falconState = useFalconReadyState();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
 
@@ -274,7 +292,16 @@ export default function RestoreWalletScreen() {
         else setShowConfirmationModal(true);
       } catch (err) {
         if (generation !== validationGeneration.current) return;
-        if (err instanceof BackupError) {
+        if (isPostQuantumRefusal(err)) {
+          // Not a password problem: the file is intact, this device can't
+          // use its post-quantum accounts. Nothing was changed.
+          setShowPasswordModal(false);
+          setSelectedFile(null);
+          setPassword('');
+          Alert.alert(POST_QUANTUM_REFUSED_TITLE, err.message, [
+            { text: 'OK' },
+          ]);
+        } else if (err instanceof BackupError) {
           if (err.code === 'INTEGRITY_CHECK_FAILED') {
             setError('Incorrect password or corrupted file');
           } else {
@@ -408,18 +435,26 @@ export default function RestoreWalletScreen() {
           ? err.message
           : 'Failed to restore backup. Please try again.';
       const failedFile = selectedFile;
-      Alert.alert('Restore Failed', message, [
-        {
-          text: 'OK',
-          onPress: () => {
-            // Back to the password step for the same file, unless the file was
-            // dropped while the alert was up (the old-PIN session ended).
-            if (selectedFileRef.current !== failedFile) return;
-            setError(undefined);
-            setShowPasswordModal(true);
+      // A file this device can't use would fail the same way again: drop it
+      // rather than reopen its password step.
+      const refused = isPostQuantumRefusal(err);
+      if (refused) setSelectedFile(null);
+      Alert.alert(
+        refused ? POST_QUANTUM_REFUSED_TITLE : 'Restore Failed',
+        message,
+        [
+          {
+            text: 'OK',
+            onPress: () => {
+              // Back to the password step for the same file, unless the file was
+              // dropped while the alert was up (the old-PIN session ended).
+              if (refused || selectedFileRef.current !== failedFile) return;
+              setError(undefined);
+              setShowPasswordModal(true);
+            },
           },
-        },
-      ]);
+        ]
+      );
       if (oldPin === 'forgotten') {
         // The step may have removed the PIN before it failed: show what is true.
         AccountSecureStorage.hasPinStrict()
@@ -518,7 +553,9 @@ export default function RestoreWalletScreen() {
               <View style={styles.fileDetails}>
                 <Text style={styles.fileName}>{selectedFile.name}</Text>
                 <Text style={styles.fileAccounts}>
-                  {backupInfo.accountCount} account(s)
+                  {postQuantumCount(backupInfo) > 0
+                    ? `${backupInfo.accountCount} account(s), ${postQuantumCount(backupInfo)} post-quantum`
+                    : `${backupInfo.accountCount} account(s)`}
                 </Text>
               </View>
               <TouchableOpacity
@@ -638,7 +675,11 @@ export default function RestoreWalletScreen() {
         visible={showPasswordModal}
         mode="enter"
         title="Enter Backup Password"
-        subtitle="Enter the password you used when creating this backup."
+        subtitle={
+          isValidating && falconState === 'pending'
+            ? FALCON_CHECK_SUBTITLE
+            : PASSWORD_SUBTITLE
+        }
         onCancel={handleCancelPassword}
         onConfirm={handlePasswordConfirm}
         isSubmitting={isValidating}

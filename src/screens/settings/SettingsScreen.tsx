@@ -257,8 +257,10 @@ export default function SettingsScreen() {
       cancelled = true;
     };
   }, [activeAccount]);
+  // A post-quantum account is its key, like a standard one: no probe.
   const canShowPhrase =
     activeAccount?.type === AccountType.STANDARD ||
+    activeAccount?.type === AccountType.FALCON ||
     (activeAccount?.type === AccountType.REKEYED &&
       phraseAccess?.account === activeAccount &&
       phraseAccess.available);

@@ -68,6 +68,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import { redactError } from '@/utils/logRedaction';
+import { POST_QUANTUM_SEND_COPY } from '@/services/secure/falcon/postQuantum';
 
 interface SendScreenRouteParams {
   assetName?: string;
@@ -318,6 +319,9 @@ export default function SendScreen() {
   }, [routeParams, currentNetwork]);
 
   const activeAccount = useActiveAccount();
+  // Sending from a post-quantum account is not built yet: the screen says so
+  // and never starts a send for it.
+  const isPostQuantum = activeAccount?.type === AccountType.FALCON;
 
   // State for all available versions of this asset across networks
   const [assetOptions, setAssetOptions] = useState<
@@ -1425,6 +1429,8 @@ export default function SendScreen() {
       return;
     }
 
+    if (activeAccount.type === AccountType.FALCON) return;
+
     if (
       activeAccount.type === AccountType.WATCH &&
       (signingLoading || signingError)
@@ -2054,9 +2060,18 @@ export default function SendScreen() {
               </View>
             )}
 
+            {isPostQuantum && (
+              <View style={styles.watchAccountWarning}>
+                <Text style={styles.watchAccountWarningText}>
+                  {POST_QUANTUM_SEND_COPY}
+                </Text>
+              </View>
+            )}
+
             <GlassButton
               variant={
-                activeAccount?.type === AccountType.WATCH && !watchCanSign
+                isPostQuantum ||
+                (activeAccount?.type === AccountType.WATCH && !watchCanSign)
                   ? 'secondary'
                   : 'primary'
               }
@@ -2068,6 +2083,7 @@ export default function SendScreen() {
                 (!contextNftToken && !amount) ||
                 !!amountError ||
                 isSending ||
+                isPostQuantum ||
                 (activeAccount?.type === AccountType.WATCH &&
                   (signingLoading || signingError || !watchCanSign))
               }

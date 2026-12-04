@@ -355,3 +355,36 @@ it('pins the target for the screen lifetime', async () => {
     expect.anything()
   );
 });
+
+const postQuantumNote =
+  'This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account.';
+
+it('Settings offers the recovery phrase of a post-quantum account without a key probe', async () => {
+  mockActive = account({ type: AccountType.FALCON, authAddress: undefined });
+  const alert = jest.spyOn(Alert, 'alert');
+  const view = await render(<SettingsScreen />);
+  await fireEvent.press(view.getByText('Show Recovery Phrase'));
+  expect(alert).toHaveBeenCalledTimes(1);
+  await act(async () => alert.mock.calls[0][2]?.[1].onPress?.());
+  expect(mockNavigate).toHaveBeenCalledWith('ShowRecoveryPhrase', {
+    accountAddress: mockActive.address,
+  });
+  expect(probe).not.toHaveBeenCalled();
+});
+
+it.each([
+  [AccountType.FALCON, true],
+  [AccountType.STANDARD, false],
+])(
+  'the recovery-phrase screen of a %s account shows the post-quantum note: %s',
+  async (type, shown) => {
+    mockActive = account({ type, authAddress: undefined });
+    mockAccounts = [mockActive];
+    const view = await render(<ShowRecoveryPhraseScreen />);
+    expect(Boolean(view.queryByText(postQuantumNote))).toBe(shown);
+    expect(SecureKeyManager.revealMnemonic).toHaveBeenCalledWith(
+      'ORIGINAL_ADDRESS',
+      expect.anything()
+    );
+  }
+);

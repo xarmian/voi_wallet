@@ -1,5 +1,7 @@
 /**
  * The post-quantum experimental toggle and its read-only Falcon self-test row.
+ * The row joins the shared, idle-scheduled self-test run; it never runs the
+ * self-test itself.
  */
 
 import React from 'react';
@@ -7,12 +9,30 @@ import { act, fireEvent, render } from '@testing-library/react-native';
 import ExperimentalFeaturesScreen from '../ExperimentalFeaturesScreen';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
+import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 jest.mock('@/services/secure/falcon/selfTest', () => ({
   runFalconSelfTest: jest.fn(),
+}));
+// The shared run: startFalconSelfTest settles it with the test's result.
+let mockResult: FalconSelfTestResult | undefined;
+let mockState = 'idle';
+const mockListeners = new Set<() => void>();
+const mockStart = jest.fn();
+function mockNotify() {
+  mockListeners.forEach((listener) => listener());
+}
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  startFalconSelfTest: () => mockStart(),
+  falconReadyState: () => mockState,
+  falconSelfTestResult: () => mockResult,
+  subscribeFalconReadyState: (listener: () => void) => {
+    mockListeners.add(listener);
+    return () => mockListeners.delete(listener);
+  },
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
@@ -40,8 +60,30 @@ const mockSelfTest = runFalconSelfTest as jest.MockedFunction<
   typeof runFalconSelfTest
 >;
 
+/** The shared run settles with this result, after the current tick. */
+function settleWith(result: FalconSelfTestResult | 'never') {
+  mockStart.mockImplementation(() => {
+    if (mockState === 'idle') {
+      mockState = 'pending';
+      mockNotify();
+      if (result !== 'never') {
+        setTimeout(() => {
+          mockResult = result;
+          mockState = result.ok ? 'ready' : 'unavailable';
+          mockNotify();
+        }, 0);
+      }
+    }
+    return Promise.resolve(result !== 'never' && result.ok);
+  });
+}
+
 beforeEach(() => {
   mockSelfTest.mockReset();
+  mockStart.mockReset();
+  mockResult = undefined;
+  mockState = 'idle';
+  mockListeners.clear();
   useExperimentalStore.setState({ postQuantumEnabled: false });
 });
 
@@ -50,11 +92,12 @@ it('shows the toggle and no self-test row while it is off', async () => {
 
   expect(view.getByText('Post-quantum accounts')).toBeTruthy();
   expect(view.queryByText(/Falcon self-test/)).toBeNull();
+  expect(mockStart).not.toHaveBeenCalled();
   expect(mockSelfTest).not.toHaveBeenCalled();
 });
 
 it('shows the passed state with rounded timings when on', async () => {
-  mockSelfTest.mockResolvedValue({ ok: true, keygenMs: 41.6, signMs: 7.2 });
+  settleWith({ ok: true, keygenMs: 41.6, signMs: 7.2 });
   useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
@@ -62,11 +105,13 @@ it('shows the passed state with rounded timings when on', async () => {
   expect(
     await view.findByText('Falcon self-test: passed, keygen 42 ms, sign 7 ms')
   ).toBeTruthy();
-  expect(mockSelfTest).toHaveBeenCalledTimes(1);
+  expect(mockStart).toHaveBeenCalledTimes(1);
+  // The row joins the shared run; it never runs the self-test itself.
+  expect(mockSelfTest).not.toHaveBeenCalled();
 });
 
 it('shows the unavailable state when the self-test fails', async () => {
-  mockSelfTest.mockResolvedValue({ ok: false });
+  settleWith({ ok: false });
   useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
@@ -77,7 +122,7 @@ it('shows the unavailable state when the self-test fails', async () => {
 });
 
 it('shows the running state while the self-test is pending', async () => {
-  mockSelfTest.mockReturnValue(new Promise(() => {}));
+  settleWith('never');
   useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
@@ -85,8 +130,8 @@ it('shows the running state while the self-test is pending', async () => {
   expect(view.getByText('Falcon self-test: running…')).toBeTruthy();
 });
 
-it('the switch turns the flag on and runs the self-test', async () => {
-  mockSelfTest.mockResolvedValue({ ok: false });
+it('the switch turns the flag on and joins the self-test run', async () => {
+  settleWith({ ok: false });
   const view = await render(<ExperimentalFeaturesScreen />);
 
   // Fourth row: swap, messaging, unsupported networks, post-quantum.

@@ -88,6 +88,9 @@ export default function BackupWalletScreen() {
   const airgapAccounts = accounts.filter(
     (a) => a.type === AccountType.REMOTE_SIGNER
   );
+  const postQuantumAccounts = accounts.filter(
+    (a) => a.type === AccountType.FALCON
+  );
 
   // Set up progress callback
   useEffect(() => {
@@ -568,6 +571,23 @@ export default function BackupWalletScreen() {
             <Text style={styles.includeNote}>
               Metadata only - the keys stay on the signer device
             </Text>
+          )}
+
+          {postQuantumAccounts.length > 0 && (
+            <>
+              <View style={styles.divider} />
+
+              <View style={styles.includeRow}>
+                <Ionicons name="shield-half" size={20} color={colors.primary} />
+                <Text style={styles.includeLabel}>Post-quantum Accounts</Text>
+                <Text style={styles.includeValue}>
+                  {postQuantumAccounts.length}
+                </Text>
+              </View>
+              <Text style={styles.includeNote}>
+                Recovery phrases will be encrypted
+              </Text>
+            </>
           )}
 
           <View style={styles.divider} />

@@ -18,6 +18,10 @@ import {
 } from '@/services/notifications/subscribePass';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { ledgerTransportService } from '@/services/ledger/transport';
+import {
+  installFalconReadyTriggers,
+  startFalconSelfTestIfHeld,
+} from '@/services/secure/falcon/falconReadyTriggers';
 import { settleLegacyQueue } from '@/services/walletconnect/legacyQueueMigration';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import { createCoordinatorTransport } from '@/services/walletconnect/coordinatorTransport';
@@ -105,7 +109,17 @@ export const initializeServices = async ({
     // reads the ACTIVE network to key the balance cache, matching where the
     // Home mount effect ran it (always post-network-init). Its initialize()
     // coalescer dedupes the later Home mount-effect call. Fire-and-forget.
-    void useWalletStore.getState().initialize();
+    const walletLoaded = useWalletStore.getState().initialize();
+
+    // The Falcon self-test runs on the JS thread, so it is never run inline
+    // here: these start the one shared run when the app is idle. The flag
+    // triggers start it when the post-quantum flag is on (at load or later);
+    // a wallet holding a post-quantum account starts it whatever the flag
+    // says. initialize() resolves even when the load fails.
+    const uninstallFalconTriggers = installFalconReadyTriggers();
+    void walletLoaded.then(() => {
+      startFalconSelfTestIfHeld(useWalletStore.getState().wallet?.accounts);
+    });
 
     // Variables for cleanup - only defined if services are initialized
     let wcService: WalletConnectService | null = null;
@@ -405,6 +419,7 @@ export const initializeServices = async ({
         // would otherwise still perform its batched write. Done ahead of the
         // unregister calls so a throw there cannot skip it.
         invalidateAccountSubscribePasses();
+        uninstallFalconTriggers();
         if (wcService && onProposal) {
           wcService.off?.('session_proposal', onProposal);
         }
