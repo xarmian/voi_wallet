@@ -236,8 +236,11 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     useCallback(
       () => () => {
         blurCountRef.current += 1;
+        // The choice is a modal, which would stay over the next screen:
+        // losing focus with it open closes it, as a cancel.
+        if (choiceResolverRef.current) finishChoice(null);
       },
-      []
+      [finishChoice]
     )
   );
 
@@ -681,6 +684,8 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           ...handOff(mnemonicSecretId),
         });
       } else {
+        // Left while the PIN was read: nothing imported, as on the paths above.
+        if (left()) return;
         // For adding additional accounts, import directly. TASK-556: a phrase
         // the user typed in counts as backed up; a pasted one does not.
         const backupVerified = backupVerifiedAtImport(

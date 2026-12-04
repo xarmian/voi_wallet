@@ -9,7 +9,7 @@
  */
 import React from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const MOCK_MNEMONIC = Array(25).fill('fake').join(' ');
 
@@ -74,10 +74,31 @@ jest.mock('@/services/wallet/postQuantumRestore', () => ({
   parkPhraseResolution: (token: string, r: unknown) => mockPark(token, r),
 }));
 
-jest.mock('@react-navigation/native', () => ({
-  CommonActions: { reset: jest.fn(), navigate: jest.fn((x) => x) },
-  useFocusEffect: () => {},
-}));
+// Focus as React Navigation runs it: the effect runs when the screen is
+// focused (here, on mount); its cleanup runs on blur, which `blur()` fires on
+// demand, or on unmount.
+const mockBlurs = new Set<() => void>();
+jest.mock('@react-navigation/native', () => {
+  const { useEffect } = require('react');
+  return {
+    CommonActions: { reset: jest.fn(), navigate: jest.fn((x) => x) },
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      useEffect(() => {
+        const cleanup = effect();
+        if (typeof cleanup !== 'function') return undefined;
+        mockBlurs.add(cleanup);
+        return () => {
+          if (mockBlurs.delete(cleanup)) cleanup();
+        };
+      }, [effect]);
+    },
+  };
+});
+function blur() {
+  const cleanups = [...mockBlurs];
+  mockBlurs.clear();
+  cleanups.forEach((cleanup) => cleanup());
+}
 jest.mock('@react-navigation/bottom-tabs', () => ({
   BottomTabBarHeightContext: require('react').createContext(undefined),
 }));
@@ -385,6 +406,85 @@ describe('flag on', () => {
       expect(Alert.alert).not.toHaveBeenCalled();
     }
   );
+
+  it.each([
+    ['onboarding', { isOnboarding: true }, true],
+    ['with a PIN', {}, true],
+    ['without a PIN', {}, false],
+  ])(
+    '%s: losing focus during the check imports nothing and goes nowhere',
+    async (_name, params, hasPin) => {
+      mockHasPin.mockResolvedValue(hasPin);
+      const secrets = jest.spyOn(
+        require('@/utils/accountQRParser'),
+        'storeMnemonicSecret'
+      );
+      let finish!: (r: unknown) => void;
+      mockResolve.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      const { navigation, screen } = await open(params);
+      const pressed = fireEvent.press(screen.getByText('Import'));
+      await screen.findByText(PHRASE_RESOLVING_COPY);
+      await act(async () => blur());
+      finish(
+        resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+      );
+      await pressed;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(mockImportResolved).not.toHaveBeenCalled();
+      expect(mockImportable).not.toHaveBeenCalled();
+      expect(mockPark).not.toHaveBeenCalled();
+      expect(secrets).not.toHaveBeenCalled();
+      expect(navigation.navigate).not.toHaveBeenCalled();
+      expect(navigation.getParent).not.toHaveBeenCalled();
+      expect(Alert.alert).not.toHaveBeenCalled();
+    }
+  );
+
+  it('losing focus with the choice open closes it and imports nothing', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'ask', couldNotCheck: false })
+    );
+    const { navigation, screen } = await open({});
+    const pressed = fireEvent.press(screen.getByText('Import'));
+    await screen.findByText(PHRASE_ASK_NO_ACTIVITY_COPY);
+    await act(async () => blur());
+    await waitFor(() =>
+      expect(screen.queryByText(PHRASE_ASK_NO_ACTIVITY_COPY)).toBeNull()
+    );
+    await pressed;
+    expect(mockImportResolved).not.toHaveBeenCalled();
+    expect(mockImportAccount).not.toHaveBeenCalled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(navigation.getParent).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('with a PIN: losing focus while the PIN is read imports nothing', async () => {
+    let pinRead!: (set: boolean) => void;
+    mockHasPin.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        pinRead = resolve;
+      })
+    );
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+    );
+    const { navigation, screen } = await open({});
+    const pressed = fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockHasPin).toHaveBeenCalled());
+    await act(async () => blur());
+    pinRead(true);
+    await pressed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(mockImportResolved).not.toHaveBeenCalled();
+    expect(mockImportAccount).not.toHaveBeenCalled();
+    expect(navigation.getParent).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
 
   it('a resolve that throws shows Import Failed and imports nothing', async () => {
     mockResolve.mockRejectedValue(new Error('Invalid mnemonic phrase'));
