@@ -60,6 +60,10 @@ const ACCOUNT_TYPE_NAME: Record<AccountType, string> = {
 export const postQuantumAddressTakenCopy = (type: AccountType): string =>
   `This post-quantum address is already in the wallet as ${ACCOUNT_TYPE_NAME[type] ?? 'another account'}. Remove that account, then import the phrase again.`;
 
+/** Post-quantum support didn't finish its check in time; nothing was added. */
+export const PHRASE_FALCON_NOT_READY_COPY =
+  'Post-quantum support on this device is still getting ready, so this phrase could not be checked. Nothing was added. Try importing it again in a moment.';
+
 /** The wallet couldn't be read to tell which account holds that address. */
 export const POST_QUANTUM_WALLET_READ_FAILED_COPY =
   "Couldn't read this wallet to check the post-quantum address. Try importing the phrase again.";

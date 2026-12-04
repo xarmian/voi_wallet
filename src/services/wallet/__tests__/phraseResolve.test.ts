@@ -36,7 +36,9 @@ import {
   PHRASE_RESOLVE_DEADLINE_MS,
   resolvePhrase,
   type PhraseResolveDeps,
+  PhraseCheckNotReadyError,
 } from '../phraseResolve';
+import { PHRASE_FALCON_NOT_READY_COPY } from '@/services/secure/falcon/postQuantum';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -428,7 +430,7 @@ describe('the overall deadline', () => {
     expect(r.standard.byNetwork[VOI].status).toBe('lookup-failed');
   });
 
-  it('covers the Falcon readiness wait: past it, the standard account only, saying it could not check', async () => {
+  it('covers the Falcon readiness wait: past it, nothing is chosen and the user is told to try again', async () => {
     let ready!: (ok: boolean) => void;
     const d = deps(
       { [A]: { [VOI]: FUNDED } },
@@ -441,29 +443,43 @@ describe('the overall deadline', () => {
           }),
       }
     );
-    const r = await Promise.race([
-      resolvePhrase(MNEMONIC, d),
+    const outcome = await Promise.race([
+      resolvePhrase(MNEMONIC, d).then(
+        (resolution) => ({ resolution }),
+        (error: unknown) => ({ error })
+      ),
       new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 500)),
     ]);
-    expect(r).not.toBe('hung');
-    const resolution = r as Awaited<ReturnType<typeof resolvePhrase>>;
+    expect(outcome).not.toBe('hung');
+    // Not an automatic standard-only import, and not "this device can't use
+    // post-quantum accounts": the check was only slow.
+    expect(outcome).not.toHaveProperty('resolution');
+    const { error } = outcome as { error: unknown };
+    expect(error).toBeInstanceOf(PhraseCheckNotReadyError);
+    expect((error as Error).message).toBe(PHRASE_FALCON_NOT_READY_COPY);
+    expect((error as Error).message).not.toMatch(/can't use/);
+    expect(d.lookup).not.toHaveBeenCalled();
+    expect(d.discover).not.toHaveBeenCalled();
+    // A late readiness result starts no read.
+    ready(true);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(d.lookup).not.toHaveBeenCalled();
+    expect(d.discover).not.toHaveBeenCalled();
+  });
+
+  it('Falcon that reports unavailable in time still gives the standard account with the unavailable notice', async () => {
+    const d = deps(
+      { [A]: { [VOI]: FUNDED } },
+      {},
+      { falconReady: () => Promise.resolve(false) }
+    );
+    const resolution = await resolvePhrase(MNEMONIC, d);
     expect(resolution.postQuantumUnavailable).toBe(true);
-    expect(resolution.postQuantum).toBeNull();
-    expect(resolution.legacy).toBeNull();
-    expect(resolution.standard.address).toBe(A);
     expect(resolution.decision).toEqual({
       kind: 'import',
       plan: 'standard',
       why: 'post-quantum-unavailable',
     });
-    expect(d.lookup).not.toHaveBeenCalled();
-    expect(d.discover).not.toHaveBeenCalled();
-    // A late readiness result changes nothing and starts no read.
-    ready(true);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(resolution.decision.kind).toBe('import');
-    expect(d.lookup).not.toHaveBeenCalled();
-    expect(d.discover).not.toHaveBeenCalled();
   });
 
   it('a deadline that passes during the derivation asks with couldNotCheck and reads nothing', async () => {

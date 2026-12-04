@@ -19,6 +19,7 @@ import {
   FalconUnavailableError,
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import { PHRASE_FALCON_NOT_READY_COPY } from '@/services/secure/falcon/postQuantum';
 import type { NonCanonicalPQAddress } from '@/services/secure/falcon/saltScan';
 import {
   InvalidMnemonicError,
@@ -264,9 +265,21 @@ function peraLegacyAddressOf(
 }
 
 /**
- * Resolves which accounts `mnemonic` controls. Throws only for a phrase that
- * does not decode (InvalidMnemonicError, as the import); failed lookups are
- * part of the result.
+ * Post-quantum support on this device didn't finish its check within the
+ * deadline. Nothing was chosen or added; the user tries again.
+ */
+export class PhraseCheckNotReadyError extends Error {
+  constructor() {
+    super(PHRASE_FALCON_NOT_READY_COPY);
+    this.name = 'PhraseCheckNotReadyError';
+  }
+}
+
+/**
+ * Resolves which accounts `mnemonic` controls. Throws for a phrase that does
+ * not decode (InvalidMnemonicError, as the import) and when post-quantum
+ * support isn't ready by the deadline (PhraseCheckNotReadyError); failed
+ * lookups are part of the result.
  */
 export async function resolvePhrase(
   mnemonic: string,
@@ -286,13 +299,16 @@ export async function resolvePhrase(
     }, deps.deadlineMs);
   });
   try {
-    // The Falcon readiness wait counts toward the deadline. Past it, this
-    // device couldn't check for a post-quantum account: the standard one
-    // only, as when Falcon is unavailable. A late readiness is ignored.
+    // The Falcon readiness wait counts toward the deadline. Past it nothing
+    // is chosen: the check was only slow (the device may well use
+    // post-quantum accounts), so the user tries again. A late readiness is
+    // ignored. Falcon that reports unavailable in time is the standard
+    // account only, with the unavailable notice.
     const ready = await Promise.race([
       deps.falconReady(),
-      deadline.then(() => false),
+      deadline.then(() => 'timed-out' as const),
     ]);
+    if (ready === 'timed-out') throw new PhraseCheckNotReadyError();
     if (!ready) return postQuantumUnavailable(standardAddress);
     const derived = derivePostQuantum(clean);
     if (!derived) return postQuantumUnavailable(standardAddress);
