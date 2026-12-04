@@ -16,6 +16,7 @@ import {
   GO_ALGORAND_ADDRESS,
   GO_ALGORAND_ENTROPY,
   entropyOf,
+  fromHex,
   hex,
   kat,
   rekeyTxn,
@@ -163,6 +164,104 @@ describe('entropy length', () => {
       expect(keys.spy).not.toHaveBeenCalled();
     }
   );
+});
+
+describe('entropy type', () => {
+  it.each([
+    ['a 32-character string', 'x'.repeat(32)],
+    ['a 32-element number[]', Array.from({ length: 32 }, (_, i) => i + 1)],
+  ])('rejects %s before keygen', async (_label, input) => {
+    const keys = captureKeygen();
+    const e = input as unknown as Uint8Array;
+    expect(() => deriveFalcon(e)).toThrow(FalconEntropyLengthError);
+    await expect(signWithEntropy(e, vectorTxn(v2))).rejects.toBeInstanceOf(
+      FalconEntropyLengthError
+    );
+    expect(falconEntropyControls(e, GO_ALGORAND_ADDRESS)).toBe(false);
+    expect(keys.spy).not.toHaveBeenCalled();
+  });
+
+  it('accepts a Buffer, which is a Uint8Array', () => {
+    const e = Buffer.from(GO_ALGORAND_ENTROPY);
+    expect(deriveFalcon(e).address).toBe(GO_ALGORAND_ADDRESS);
+  });
+});
+
+describe('output self-check branches', () => {
+  type Decoded = algosdk.SignedTransaction;
+
+  /** Lets the real decode run, then hands selfCheck `tweak(decoded)`. */
+  function tamperDecoded(tweak: (d: Decoded) => unknown) {
+    const orig = algosdk.decodeSignedTransaction;
+    jest
+      .spyOn(algosdk, 'decodeSignedTransaction')
+      .mockImplementation((b: Uint8Array) => tweak(orig(b)) as Decoded);
+  }
+
+  async function failedCheck(txn = vectorTxn(v2)) {
+    const keys = captureKeygen();
+    const err = await signWithEntropy(entropyOf(v2), txn).catch(
+      (e: unknown) => e
+    );
+    expect(err).toBeInstanceOf(FalconSelfCheckError);
+    expect(isZero(keys.secrets[0])).toBe(true);
+    return (err as FalconSelfCheckError).check;
+  }
+
+  it('decode: the output does not decode', async () => {
+    jest.spyOn(algosdk, 'decodeSignedTransaction').mockImplementation(() => {
+      throw new Error('bad msgpack');
+    });
+    expect(await failedCheck()).toBe('decode');
+  });
+
+  it('decode: the output carries no pqsig', async () => {
+    tamperDecoded((d) => ({ ...d, pqsig: undefined }));
+    expect(await failedCheck()).toBe('decode');
+  });
+
+  it('scheme: the pqsig scheme is not Falcon-1024', async () => {
+    tamperDecoded((d) => ({
+      ...d,
+      pqsig: { ...d.pqsig!, sch: new Uint8Array([0x66, 0x32]) },
+    }));
+    expect(await failedCheck()).toBe('scheme');
+  });
+
+  it('salt: the pqsig salt is not the canonical salt', async () => {
+    tamperDecoded((d) => ({
+      ...d,
+      pqsig: { ...d.pqsig!, slt: d.pqsig!.slt + 1 },
+    }));
+    expect(await failedCheck()).toBe('salt');
+  });
+
+  it('address: the pqsig public key derives another address', async () => {
+    // The salt stays v2's canonical one, so only the address check can fail.
+    const otherPk = fromHex(v3.falconPublicKey);
+    tamperDecoded((d) => ({ ...d, pqsig: { ...d.pqsig!, pk: otherPk } }));
+    expect(await failedCheck()).toBe('address');
+  });
+
+  it('sgnr: sgnr is set although the sender is the Falcon address', async () => {
+    tamperDecoded((d) => ({ ...d, sgnr: d.txn.sender }));
+    expect(await failedCheck()).toBe('sgnr');
+  });
+
+  it('sgnr: sgnr is missing for a rekeyed sender', async () => {
+    tamperDecoded((d) => ({ ...d, sgnr: undefined }));
+    expect(await failedCheck(rekeyTxn(v2))).toBe('sgnr');
+  });
+
+  it('txid: the decoded transaction is not the one signed', async () => {
+    const changed = vectorTxn({
+      ...v2,
+      txn: { ...v2.txn, amount: v2.txn.amount + 1 },
+    });
+    expect(changed.txID()).not.toBe(vectorTxn(v2).txID());
+    tamperDecoded((d) => ({ ...d, txn: changed }));
+    expect(await failedCheck()).toBe('txid');
+  });
 });
 
 describe('zeroing', () => {

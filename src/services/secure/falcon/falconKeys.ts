@@ -26,8 +26,9 @@
  * collector.
  *
  * Availability: the public API throws FalconUnavailableError until
- * runFalconSelfTest() (selfTest.ts) has passed in this process. The native
- * module is loaded lazily, and there is no JS fallback.
+ * runFalconSelfTest() (selfTest.ts) has passed in this process. Nothing runs
+ * it at app start, so a caller awaits runFalconSelfTest() before calling in.
+ * The native module is loaded lazily, and there is no JS fallback.
  */
 import algosdk from 'algosdk';
 import { sha512_256 } from '@noble/hashes/sha512';
@@ -113,8 +114,13 @@ export function isFalconAvailable(): boolean {
   return selfTestPassed && loadNative() !== null;
 }
 
+// The instanceof check matters: a 32-character string or number[] that slips
+// past the types would otherwise pass, and Uint8Array.set would silently coerce
+// it into key entropy (a non-numeric character becomes 0).
 function hasEntropyLength(entropy: Uint8Array): boolean {
-  return entropy != null && entropy.length === FALCON_ENTROPY_BYTES;
+  return (
+    entropy instanceof Uint8Array && entropy.length === FALCON_ENTROPY_BYTES
+  );
 }
 
 function assertEntropy(entropy: Uint8Array): void {

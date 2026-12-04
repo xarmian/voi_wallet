@@ -1,6 +1,8 @@
 /**
- * Falcon-1024 startup self-test. Falcon is available only after this has
- * passed in the current process (falconKeys.isFalconAvailable).
+ * Falcon-1024 self-test. Falcon is available only after this has passed in
+ * the current process (falconKeys.isFalconAvailable). Nothing runs it at app
+ * start: every caller of the Falcon API must await runFalconSelfTest() first,
+ * or it gets FalconUnavailableError even on a capable device.
  *
  * It runs once per process and checks the native module against go-algorand's
  * published vector (entropy 0x01..0x20; cmd/algokey/salted_test.go:110-127)
