@@ -944,8 +944,11 @@ describe('validateRekeyTransaction own-key custody (TASK-425 U3)', () => {
       { id: 'ctl', address: CONTROLLER, type: AccountType.REKEYED },
       { id: 'tgt', address: RECIPIENT, type: AccountType.STANDARD },
     ]);
+    // The controller is in the wallet, so the message says it has no key.
     expect(errors).toEqual([
-      expect.stringContaining('You need this controlling account'),
+      expect.stringContaining(
+        'which is in this wallet but has no usable key on this device'
+      ),
     ]);
   });
 

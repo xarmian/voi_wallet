@@ -387,7 +387,7 @@ describe('removing a rekey to a post-quantum key', () => {
     );
   });
 
-  it("fails the screen validation when the post-quantum key's slot doesn't re-derive it", async () => {
+  it("fails the screen validation, saying the key is missing, when the post-quantum key's slot doesn't re-derive it", async () => {
     mockRekeyInfo = { isRekeyed: true, authAddress: F };
     mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
     const errors = await TransactionService.validateRekeyTransaction(
@@ -396,8 +396,28 @@ describe('removing a rekey to a post-quantum key', () => {
       { accounts: mockWalletAccounts },
       NetworkId.VOI_MAINNET
     );
-    expect(errors.join('\n')).toMatch(
+    expect(errors).toContain(
+      `Account is rekeyed to ${F.slice(0, 8)}..., a post-quantum key in this wallet, but it can't sign on this device right now. Its key may be missing or not match, or post-quantum keys may not be available on this device.`
+    );
+    expect(errors.join('\n')).not.toMatch(
       /You need this controlling account in your wallet/
+    );
+  });
+
+  it('fails the screen validation, saying so, when the controller is here only as a watch account', async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: F };
+    mockWalletAccounts = [
+      source,
+      { id: 'w', address: F, type: AccountType.WATCH },
+    ];
+    const errors = await TransactionService.validateRekeyTransaction(
+      A.addr,
+      A.addr,
+      { accounts: mockWalletAccounts },
+      NetworkId.VOI_MAINNET
+    );
+    expect(errors).toContain(
+      `Account is rekeyed to ${F.slice(0, 8)}..., which is in this wallet only as a watch account, so it can't sign.`
     );
   });
 

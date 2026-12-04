@@ -33,6 +33,8 @@ interface FakeWallet {
   accounts: AccountMetadata[];
 }
 let mockWallet: FakeWallet = { accounts: [] };
+// Set to make every wallet read from then on fail.
+let mockWalletReadFails = false;
 const mockCreate = jest.fn();
 const mockAdd = jest.fn(
   async (falconId: string, marker: PendingUpgrade): Promise<void> => {
@@ -58,7 +60,10 @@ const mockClear = jest.fn(
 );
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    readWalletStrict: async () => JSON.parse(JSON.stringify(mockWallet)),
+    readWalletStrict: async () => {
+      if (mockWalletReadFails) throw new Error('wallet read failed');
+      return JSON.parse(JSON.stringify(mockWallet));
+    },
     createFalconSignerFor: (...args: unknown[]) => mockCreate(...args),
     addPendingUpgrade: (...args: [string, PendingUpgrade]) => mockAdd(...args),
     clearPendingUpgrade: (...args: [string, PendingUpgrade]) =>
@@ -86,11 +91,16 @@ jest.mock('@/services/network', () => ({
 }));
 
 const mockInspect = jest.fn();
+const mockSlotAbsent = jest.fn(async (_id: string) => false);
 const mockProbe = jest.fn(async (_id: string) => false);
 const mockGetPrivateKey = jest.fn();
+// The secure reset generation; a wipe moves it, and NaN is the wipe window.
+let mockResetGen = 0;
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
+    getResetGeneration: () => mockResetGen,
     inspectSecretSlot: (...args: unknown[]) => mockInspect(...args),
+    secretSlotItemsAbsent: (id: string) => mockSlotAbsent(id),
     probeSecretPresenceStrict: (id: string) => mockProbe(id),
     getPrivateKey: (...args: unknown[]) => mockGetPrivateKey(...args),
   },
@@ -100,9 +110,24 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
   whenFalconReady: () => mockReady(),
 }));
 
+import * as falconKeys from '@/services/secure/falcon/falconKeys';
 import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
-import { POST_QUANTUM_REKEY_COPY } from '@/services/secure/falcon/postQuantum';
+import {
+  POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REPAIR_BUSY_COPY,
+  POST_QUANTUM_REPAIR_NOT_ADDED_COPY,
+  POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY,
+  POST_QUANTUM_REPAIR_SKIPPED_COPY,
+  POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
+  POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
+  POST_QUANTUM_REPAIR_WATCH_KEPT_COPY,
+  POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY,
+  PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
+  postQuantumAddressTakenCopy,
+} from '@/services/secure/falcon/postQuantum';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import {
   POST_QUANTUM_UPGRADE_PENDING_COPY,
   postQuantumRepairCandidate,
@@ -169,7 +194,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
+  // Each test starts as after a wipe: nothing is remembered from another.
+  mockResetGen += 1;
   mockWallet = { accounts: [source()] };
+  mockWalletReadFails = false;
   mockCreate.mockReset();
   mockCreate.mockImplementation(async () => {
     const record = falconRecord();
@@ -186,6 +214,8 @@ beforeEach(() => {
   mockRound.mockResolvedValue(1000n);
   mockInspect.mockReset();
   mockInspect.mockResolvedValue({ state: 'key-matches', vault: 'unlocked' });
+  mockSlotAbsent.mockReset();
+  mockSlotAbsent.mockResolvedValue(false);
   mockProbe.mockReset();
   mockProbe.mockResolvedValue(false);
   mockGetPrivateKey.mockReset();
@@ -405,12 +435,13 @@ describe('the per-key lock against a delete of the signer', () => {
     );
   });
 
-  it('the restore refuses while a delete holds the key, and frees it after', async () => {
+  it('the restore stops while a delete holds the key, and frees it after', async () => {
     mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
     const release = tryLockFalconKey('pq')!;
     try {
+      // The record was created before the lock was tried: the wallet says so.
       await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
-        FALCON_SIGNER_BEING_CHANGED_COPY
+        POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY
       );
     } finally {
       release();
@@ -563,6 +594,112 @@ describe('repair', () => {
     ).resolves.toBe(false);
   });
 
+  describe('the answer to whether the key derives that address', () => {
+    const other = () => algosdk.generateAccount().addr.toString();
+    const watching = (address: string): AccountMetadata =>
+      ({
+        id: 'w',
+        address,
+        type: AccountType.WATCH,
+        label: 'My Ledger',
+      }) as AccountMetadata;
+
+    it('is remembered when it is no: the next check reads no key and runs no keygen', async () => {
+      // A watched controller that is not this account's post-quantum key.
+      const B = other();
+      mockWallet.accounts.push(watching(B));
+      const derive = jest.spyOn(falconKeys, 'deriveFalcon');
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+      expect(derive).toHaveBeenCalledTimes(1);
+
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+      expect(derive).toHaveBeenCalledTimes(1);
+
+      // A rekeyed source is not even probed for its key.
+      const rekeyed = { ...source(), type: AccountType.REKEYED };
+      mockProbe.mockResolvedValue(true);
+      await expect(
+        postQuantumRepairCandidate(rekeyed as AccountMetadata, B)
+      ).resolves.toBe(false);
+      expect(mockProbe).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not remembered when the key could not be read, or post-quantum keys were not ready', async () => {
+      // The vault is locked: the key read fails.
+      mockGetPrivateKey.mockRejectedValueOnce(new Error('vault locked'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+
+      const B = other();
+      mockReady.mockResolvedValueOnce(false);
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(3);
+    });
+
+    it('when it is yes, still needs the key to read, and runs no second keygen', async () => {
+      const derive = jest.spyOn(falconKeys, 'deriveFalcon');
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+      expect(derive).toHaveBeenCalledTimes(1);
+      // Every key it read is zeroed.
+      for (const result of mockGetPrivateKey.mock.results) {
+        const key = await result.value;
+        expect(key.every((b: number) => b === 0)).toBe(true);
+      }
+
+      mockGetPrivateKey.mockRejectedValueOnce(new Error('vault locked'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+    });
+
+    it('is forgotten by a wipe, and neither used nor kept while one runs', async () => {
+      const B = other();
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+
+      mockResetGen += 1;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+
+      const gen = mockResetGen;
+      mockResetGen = NaN;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(4);
+      mockResetGen = gen;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(5);
+    });
+  });
+
   it('restores the record for the auth address, checked fresh', async () => {
     mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
     const account = await restorePostQuantumSigner('src', NET, F);
@@ -581,5 +718,426 @@ describe('repair', () => {
     });
     await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow();
     expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  describe('a record already at that address', () => {
+    const watchRecord = (): AccountMetadata =>
+      ({
+        id: 'w',
+        address: F,
+        type: AccountType.WATCH,
+        label: 'Watching',
+      }) as AccountMetadata;
+
+    it('is offered for a post-quantum record whose key slot is empty, read without opening it', async () => {
+      mockWallet.accounts.push(falconRecord());
+      mockSlotAbsent.mockResolvedValue(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockSlotAbsent).toHaveBeenCalledWith('pq');
+      expect(mockInspect).not.toHaveBeenCalled();
+    });
+
+    it('is offered for one with no recorded source', async () => {
+      const { derivedFrom: _drop, ...noSource } = falconRecord();
+      mockWallet.accounts.push(noSource as AccountMetadata);
+      mockSlotAbsent.mockResolvedValue(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+    });
+
+    it('is not offered when its slot holds anything, or its read fails, and opens nothing to check', async () => {
+      mockWallet.accounts.push(falconRecord());
+      mockSlotAbsent.mockResolvedValue(false);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      mockSlotAbsent.mockRejectedValue(new Error('read failed'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      expect(mockInspect).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('is not offered for a record made for another account', async () => {
+      mockWallet.accounts.push({
+        ...falconRecord(),
+        derivedFrom: { accountId: 'other', address: 'OTHER' },
+      } as FalconAccountMetadata);
+      mockSlotAbsent.mockResolvedValue(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+    });
+
+    it('is offered for a watch account at that address', async () => {
+      mockWallet.accounts.push(watchRecord());
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+    });
+
+    it('is not offered for any other kind of record, or for two records', async () => {
+      for (const type of [
+        AccountType.STANDARD,
+        AccountType.LEDGER,
+        AccountType.REMOTE_SIGNER,
+        AccountType.REKEYED,
+      ]) {
+        mockWallet = {
+          accounts: [source(), { ...watchRecord(), type } as AccountMetadata],
+        };
+        await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+          false
+        );
+      }
+      mockWallet = { accounts: [source(), watchRecord(), falconRecord()] };
+      mockSlotAbsent.mockResolvedValue(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('restores the key of a post-quantum record under its lock, then reads it back', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+      let lockedDuringCreate = false;
+      mockCreate.mockImplementation(async () => {
+        const probe = tryLockFalconKey('pq');
+        lockedDuringCreate = probe === null;
+        probe?.();
+        return { account: falconRecord(), created: false };
+      });
+
+      const account = await restorePostQuantumSigner('src', NET, F);
+
+      expect(mockCreate).toHaveBeenCalledWith('src', undefined, {
+        expectedAddress: F,
+        repair: { recordId: 'pq' },
+      });
+      expect(lockedDuringCreate).toBe(true);
+      expect(mockInspect).toHaveBeenCalledWith('pq', F, 'falcon');
+      expect(account.id).toBe('pq');
+      // Released afterwards.
+      const after = tryLockFalconKey('pq');
+      expect(after).not.toBeNull();
+      after?.();
+    });
+
+    it('replaces a watch account at that address', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(watchRecord());
+      mockCreate.mockImplementation(async () => {
+        const record = falconRecord();
+        mockWallet.accounts = [
+          ...mockWallet.accounts.filter((a) => a.id !== 'w'),
+          record,
+        ];
+        return { account: record, created: true };
+      });
+
+      const account = await restorePostQuantumSigner('src', NET, F);
+
+      expect(mockCreate).toHaveBeenCalledWith('src', undefined, {
+        expectedAddress: F,
+        repair: { recordId: 'w' },
+      });
+      expect(account).toEqual(
+        expect.objectContaining({ id: 'pq', type: AccountType.FALCON })
+      );
+    });
+
+    it('refuses any other kind of record there, before reading a key', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push({
+        ...watchRecord(),
+        type: AccountType.LEDGER,
+      } as AccountMetadata);
+
+      await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
+        'already in this wallet as a Ledger account'
+      );
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses two records at that address, saying so, before reading a key', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(watchRecord(), falconRecord());
+
+      await expect(
+        restorePostQuantumSigner('src', NET, F)
+      ).rejects.toMatchObject({
+        message: POST_QUANTUM_REPAIR_TWO_RECORDS_COPY,
+      });
+      expect(mockCreate).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses while a delete holds the key, saying nothing was changed', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+      const release = tryLockFalconKey('pq')!;
+      try {
+        await expect(
+          restorePostQuantumSigner('src', NET, F)
+        ).rejects.toMatchObject({ message: POST_QUANTUM_REPAIR_BUSY_COPY });
+        expect(mockCreate).not.toHaveBeenCalled();
+      } finally {
+        release();
+      }
+    });
+
+    it('passes a refusal made before any write on unchanged, reading nothing more', async () => {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet.accounts.push(falconRecord());
+      const refusal = new PostQuantumRefusedError(
+        'Refused. Nothing was changed.'
+      );
+      mockCreate.mockRejectedValue(refusal);
+
+      await expect(restorePostQuantumSigner('src', NET, F)).rejects.toBe(
+        refusal
+      );
+      expect(mockSlotAbsent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a failed restore, reported from the wallet read after it', () => {
+    type Path = 'missing' | 'falcon' | 'watch';
+    const PATHS: Path[] = ['missing', 'falcon', 'watch'];
+    const watchRecord = (): AccountMetadata =>
+      ({ id: 'w', address: F, type: AccountType.WATCH }) as AccountMetadata;
+    /** The wallet before the restore, for each path. */
+    function startFrom(path: Path) {
+      mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+      mockWallet = { accounts: [source()] };
+      if (path === 'falcon') mockWallet.accounts.push(falconRecord());
+      if (path === 'watch') mockWallet.accounts.push(watchRecord());
+    }
+    /** What the restore's create leaves at F, before it throws or returns. */
+    function leaveAtF(...records: AccountMetadata[]) {
+      mockWallet.accounts = [
+        ...mockWallet.accounts.filter((a) => a.address !== F),
+        ...records,
+      ];
+    }
+    async function failsWith(copy: string) {
+      const error = await restorePostQuantumSigner('src', NET, F).then(
+        () => {
+          throw new Error('the restore succeeded');
+        },
+        (e: unknown) => e as Error
+      );
+      expect(error.message).toBe(copy);
+      expect(error.message).not.toMatch(/Nothing was sent/);
+      // The key's lock is released whatever the failure.
+      const after = tryLockFalconKey('pq');
+      expect(after).not.toBeNull();
+      after?.();
+    }
+
+    it('a write with an unknown outcome reads as unconfirmed, whatever the wallet shows', async () => {
+      for (const path of PATHS) {
+        startFrom(path);
+        mockSlotAbsent.mockClear();
+        mockCreate.mockImplementation(async () => {
+          leaveAtF(falconRecord());
+          throw new WriteOutcomeUnknownError(true, 'create');
+        });
+        await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+        expect(mockSlotAbsent).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a failure that leaves one post-quantum record there with its slot filled reads as saved, unchecked', async () => {
+      for (const path of PATHS) {
+        startFrom(path);
+        // As a journal write failing after the record's metadata committed.
+        mockCreate.mockImplementation(async () => {
+          leaveAtF(falconRecord());
+          throw new Error('journal write failed');
+        });
+        mockSlotAbsent.mockResolvedValue(false);
+        await failsWith(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY);
+        expect(mockSlotAbsent).toHaveBeenLastCalledWith('pq');
+      }
+    });
+
+    it('a read-back that fails after the key was written reads as saved, unchecked', async () => {
+      for (const path of PATHS) {
+        startFrom(path);
+        mockCreate.mockImplementation(async () => {
+          leaveAtF(falconRecord());
+          return { account: falconRecord(), created: path !== 'falcon' };
+        });
+        // The app locked during the restore: the slot reads, but won't open.
+        mockInspect.mockResolvedValue({
+          state: 'occupied-unreadable',
+          vault: 'locked',
+        });
+        mockSlotAbsent.mockResolvedValue(false);
+        await failsWith(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY);
+      }
+    });
+
+    it('a read-back that reads a key of another address reads from the wallet too', async () => {
+      startFrom('missing');
+      const other = algosdk.generateAccount().addr.toString();
+      mockWallet.accounts.push({ ...falconRecord(other), id: 'pq2' });
+      mockCreate.mockImplementation(async () => {
+        leaveAtF(falconRecord());
+        return {
+          account: { ...falconRecord(other), id: 'pq2' },
+          created: true,
+        };
+      });
+      await failsWith(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY);
+    });
+
+    it('a create that names another record than the one locked reads from the wallet', async () => {
+      startFrom('falcon');
+      mockCreate.mockResolvedValue({
+        account: { ...falconRecord(), id: 'pq2' },
+        created: false,
+      });
+      mockSlotAbsent.mockResolvedValue(true);
+      await failsWith(POST_QUANTUM_REPAIR_NOT_ADDED_COPY);
+    });
+
+    it('a read-back lock held elsewhere after the create reads as saved, unchecked', async () => {
+      startFrom('missing');
+      let held: (() => void) | null = null;
+      mockCreate.mockImplementation(async () => {
+        leaveAtF(falconRecord());
+        held = tryLockFalconKey('pq');
+        return { account: falconRecord(), created: true };
+      });
+      const error = await restorePostQuantumSigner('src', NET, F).catch(
+        (e: Error) => e
+      );
+      expect((error as Error).message).toBe(
+        POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY
+      );
+      expect(held).not.toBeNull();
+      held!();
+    });
+
+    it('a post-quantum record there whose slot is still empty reads as not added', async () => {
+      for (const path of ['missing', 'falcon'] as Path[]) {
+        startFrom(path);
+        mockCreate.mockImplementation(async () => {
+          // A record that came in a race, or the one there all along.
+          leaveAtF(falconRecord());
+          throw new Error('key read failed');
+        });
+        mockSlotAbsent.mockResolvedValue(true);
+        await failsWith(POST_QUANTUM_REPAIR_NOT_ADDED_COPY);
+      }
+    });
+
+    it('a watch account there reads as kept, never with import advice', async () => {
+      startFrom('watch');
+      mockCreate.mockRejectedValue(new Error('delete failed'));
+      await failsWith(POST_QUANTUM_REPAIR_WATCH_KEPT_COPY);
+
+      // One that arrived between the restore's read and the create's.
+      startFrom('missing');
+      mockCreate.mockImplementation(async () => {
+        leaveAtF(watchRecord());
+        throw new Error(postQuantumAddressTakenCopy(AccountType.WATCH));
+      });
+      await failsWith(POST_QUANTUM_REPAIR_WATCH_KEPT_COPY);
+    });
+
+    it('nothing there reads as removed after replacing a watch account, and as not added otherwise', async () => {
+      startFrom('watch');
+      mockCreate.mockImplementation(async () => {
+        leaveAtF();
+        throw new Error('create failed');
+      });
+      await failsWith(POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY);
+
+      for (const path of ['missing', 'falcon'] as Path[]) {
+        startFrom(path);
+        mockCreate.mockImplementation(async () => {
+          leaveAtF();
+          throw new Error('create failed');
+        });
+        await failsWith(POST_QUANTUM_REPAIR_NOT_ADDED_COPY);
+      }
+    });
+
+    it('anything else there, or a read that fails, reads as unconfirmed', async () => {
+      startFrom('watch');
+      mockCreate.mockImplementation(async () => {
+        leaveAtF(watchRecord(), falconRecord());
+        throw new Error('create failed');
+      });
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+
+      startFrom('missing');
+      mockCreate.mockImplementation(async () => {
+        leaveAtF({
+          ...watchRecord(),
+          type: AccountType.LEDGER,
+        } as AccountMetadata);
+        throw new Error('create failed');
+      });
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+
+      startFrom('missing');
+      mockCreate.mockImplementation(async () => {
+        mockWalletReadFails = true;
+        throw new Error('create failed');
+      });
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+      mockWalletReadFails = false;
+
+      startFrom('falcon');
+      mockCreate.mockRejectedValue(new Error('create failed'));
+      mockSlotAbsent.mockRejectedValue(new Error('slot read failed'));
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    });
+
+    it('a key put back that read back as not this key reads as unconfirmed, not from the filled slot', async () => {
+      startFrom('falcon');
+      mockCreate.mockImplementation(async () => {
+        throw new PostQuantumRepairUnconfirmedError('read back as another key');
+      });
+      mockSlotAbsent.mockResolvedValue(false);
+      mockSlotAbsent.mockClear();
+      await failsWith(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+      expect(mockSlotAbsent).not.toHaveBeenCalled();
+    });
+
+    it('the filled-slot copy says what is known, never that the restore saved the key', () => {
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /no longer empty/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /couldn't check what it holds/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).toMatch(
+        /Unlock the app if it's locked, then check this account/
+      );
+      expect(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY).not.toMatch(
+        /saved|added|restored|is back/i
+      );
+    });
+
+    it('the skipped copy says to reopen the app if it keeps happening', () => {
+      expect(POST_QUANTUM_REPAIR_SKIPPED_COPY).toMatch(/Try again\./);
+      expect(POST_QUANTUM_REPAIR_SKIPPED_COPY).toMatch(
+        /If this keeps happening, close and reopen the app\./
+      );
+    });
+
+    it('a plain error carrying refusal copy is still read from the wallet', async () => {
+      startFrom('falcon');
+      mockCreate.mockImplementation(async () => {
+        throw new Error('Something. Nothing was changed.');
+      });
+      mockSlotAbsent.mockResolvedValue(false);
+      await failsWith(POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY);
+    });
   });
 });

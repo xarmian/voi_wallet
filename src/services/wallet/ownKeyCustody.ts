@@ -126,11 +126,71 @@ export async function holdsUsableFalconKey(
 }
 
 /**
+ * Whether a post-quantum record's slot holds nothing, read now (uncached, with
+ * no side effects) from the presence of its stored items alone: nothing is
+ * decrypted and no key is derived. Empty is the only state its key can be put
+ * back into; the repair itself checks the slot fully before writing. Any
+ * failure, a device that can't use post-quantum keys, or a record of another
+ * type reads as false.
+ */
+export async function falconSlotIsEmpty(
+  account: AccountMetadata
+): Promise<boolean> {
+  if (account.type !== AccountType.FALCON) return false;
+  try {
+    if (!(await whenFalconReady())) return false;
+    return await AccountSecureStorage.secretSlotItemsAbsent(account.id);
+  } catch {
+    return false;
+  }
+}
+
+// Whether the post-quantum key derived from the key of the account at one
+// address has exactly another address, for each pair compared this session.
+// A key belonging to an address is fixed by it, so the answer can't change.
+// Only public addresses and the boolean are kept: never a key, entropy or a
+// derived key. Only a comparison actually made is kept, never a failure to
+// make one. After a wipe (the secure reset generation moving, or its window
+// open) no answer is used again: the map is cleared on its next use, so until
+// then the wiped wallet's public address pairs stay in memory, never stored.
+const postQuantumDerivations = new Map<string, boolean>();
+let postQuantumDerivationsGeneration: number = NaN;
+
+/** The answers, dropped first if a wipe has run since; null while one runs. */
+function derivationAnswers(): Map<string, boolean> | null {
+  const generation = AccountSecureStorage.getResetGeneration();
+  if (generation !== postQuantumDerivationsGeneration) {
+    postQuantumDerivations.clear();
+    postQuantumDerivationsGeneration = generation;
+  }
+  // NaN is the wipe window: nothing is read or kept while it is open.
+  return Number.isNaN(generation) ? null : postQuantumDerivations;
+}
+
+const derivationKey = (sourceAddress: string, address: string): string =>
+  `${sourceAddress} ${address}`;
+
+/**
+ * What ownKeyDerivesPostQuantumAddress found for the account at
+ * `sourceAddress` and `address` this session, or undefined if it hasn't
+ * compared them. Reads nothing from storage.
+ */
+export function knownPostQuantumDerivation(
+  sourceAddress: string,
+  address: string
+): boolean | undefined {
+  return derivationAnswers()?.get(derivationKey(sourceAddress, address));
+}
+
+/**
  * Whether the post-quantum key derived from this account's own key (the
  * entropy its 25-word phrase encodes) has exactly `address`. The key is read
  * as holdsUsableOwnKey reads it (behind the unlocked vault), must belong to
- * the account, and is zeroed with the entropy copy. One Falcon keygen; any
- * failure, or a device that can't use post-quantum keys, reads as false.
+ * the account, and is zeroed with the entropy copy. One Falcon keygen, the
+ * first time only: the answer is kept for the session (see
+ * knownPostQuantumDerivation). A kept no reads no key; a kept yes still needs
+ * the key to read and belong to the account. Any failure, or a device that
+ * can't use post-quantum keys, reads as false and is not kept.
  */
 export async function ownKeyDerivesPostQuantumAddress(
   account: AccountMetadata,
@@ -141,10 +201,25 @@ export async function ownKeyDerivesPostQuantumAddress(
   let entropy: Uint8Array | null = null;
   try {
     if (!(await whenFalconReady())) return false;
+    const key = derivationKey(account.address, address);
+    const answers = derivationAnswers();
+    const generation = postQuantumDerivationsGeneration;
+    const known = answers?.get(key);
+    if (known === false) return false;
     secretKey = await AccountSecureStorage.getPrivateKey(account.id);
     if (!keyBelongsToAddress(secretKey, account.address)) return false;
+    if (known === true) return true;
     entropy = secretKey.slice(0, 32);
-    return deriveFalcon(entropy).address === address;
+    const derives = deriveFalcon(entropy).address === address;
+    // Kept only if no wipe started or ran while the key was read.
+    if (
+      answers &&
+      derivationAnswers() !== null &&
+      postQuantumDerivationsGeneration === generation
+    ) {
+      answers.set(key, derives);
+    }
+    return derives;
   } catch {
     return false;
   } finally {
