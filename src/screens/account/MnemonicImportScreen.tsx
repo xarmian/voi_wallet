@@ -46,6 +46,24 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { computeRevealOffset } from '@/utils/scrollReveal';
+import { useExperimentalStore } from '@/store/experimentalStore';
+import { useIsSignerMode } from '@/store/remoteSignerStore';
+import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
+import {
+  PHRASE_RESOLVING_COPY,
+  phrasePartialImportCopy,
+} from '@/services/secure/falcon/postQuantum';
+import {
+  plannedAddresses,
+  resolvePhrase,
+  type PhraseImportPlan,
+  type PhraseResolution,
+} from '@/services/wallet/phraseResolve';
+import {
+  importResolvedPhrase,
+  parkPhraseResolution,
+} from '@/services/wallet/postQuantumRestore';
+import PhraseImportChoice from '@/components/wallet/PhraseImportChoice';
 
 type MnemonicImportScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -166,6 +184,43 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
   const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
 
   const importAccount = useWalletStore((state) => state.importAccount);
+
+  // The post-quantum preview: the phrase is first resolved to the accounts
+  // it controls. Never on a signer (airgap) device, as on Create Account.
+  const postQuantumEnabled = useExperimentalStore(
+    (state) => state.postQuantumEnabled
+  );
+  const isSignerMode = useIsSignerMode();
+  const resolveAccounts = postQuantumEnabled && !isSignerMode;
+  const [isResolving, setIsResolving] = useState(false);
+  const [choice, setChoice] = useState<{ couldNotCheck: boolean } | null>(null);
+  const choiceResolverRef = useRef<
+    ((plan: PhraseImportPlan | null) => void) | null
+  >(null);
+
+  useEffect(() => {
+    // The shared self-test starts when the app is idle, not in the tap.
+    if (resolveAccounts) void startFalconSelfTest();
+  }, [resolveAccounts]);
+
+  const askForPlan = useCallback(
+    (couldNotCheck: boolean) =>
+      new Promise<PhraseImportPlan | null>((resolve) => {
+        choiceResolverRef.current = resolve;
+        setChoice({ couldNotCheck });
+      }),
+    []
+  );
+
+  const finishChoice = useCallback((plan: PhraseImportPlan | null) => {
+    const resolve = choiceResolverRef.current;
+    choiceResolverRef.current = null;
+    setChoice(null);
+    resolve?.(plan);
+  }, []);
+
+  // Leaving with the choice open is a cancel.
+  useEffect(() => () => choiceResolverRef.current?.(null), []);
 
   const inputRefs = useRef<(TextInputInstance | null)[]>(Array(25).fill(null));
   const scrollViewRef = useRef<any>(null);
@@ -533,6 +588,33 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
       const isOnboarding = route.params?.isOnboarding;
       const normalizedLabel = accountLabel.trim();
 
+      // Post-quantum preview: which of the phrase's accounts to import, from
+      // chain state, or the user's pick when that can't be told.
+      let resolution: PhraseResolution | undefined;
+      let plan: PhraseImportPlan | undefined;
+      if (resolveAccounts) {
+        setIsResolving(true);
+        try {
+          resolution = await resolvePhrase(mnemonic);
+        } finally {
+          setIsResolving(false);
+        }
+        if (resolution.decision.kind === 'ask') {
+          const picked = await askForPlan(resolution.decision.couldNotCheck);
+          if (!picked) return;
+          plan = picked;
+        } else {
+          plan = resolution.decision.plan;
+        }
+      }
+      const handOff = (mnemonicSecretId: string) => {
+        if (resolution && plan) {
+          parkPhraseResolution(mnemonicSecretId, resolution);
+          return { postQuantumPlan: plan };
+        }
+        return {};
+      };
+
       if (isOnboarding) {
         // For onboarding, hand SecuritySetup an opaque id for the phrase held
         // in the in-memory secret store (TASK-224) — never the phrase itself.
@@ -545,6 +627,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           // TASK-556: SecuritySetup counts the phrase as backed up only on a
           // literal true (typed in; no paste or autofill detected).
           phraseTyped: !phrasePastedRef.current,
+          ...handOff(mnemonicSecretId),
         });
       } else if (!(await AccountSecureStorage.hasPin())) {
         // TASK-522: a wallet with no PIN sets one before any key is stored.
@@ -553,29 +636,62 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
         // The import's own duplicate check runs first, so a phrase already
         // in the wallet (often as a watch account) fails here, as the import
         // would, and sets no PIN for nothing.
-        await MultiAccountWalletService.assertMnemonicNotInWalletStrict(
-          mnemonic
-        );
+        // With a resolved plan, only the accounts it adds are checked: it is
+        // refused only when every one of them is already here.
+        if (resolution && plan) {
+          await MultiAccountWalletService.importableAddressesStrict(
+            plannedAddresses(resolution, plan)
+          );
+        } else {
+          await MultiAccountWalletService.assertMnemonicNotInWalletStrict(
+            mnemonic
+          );
+        }
+        const mnemonicSecretId = storeMnemonicSecret(mnemonic);
         navigation.navigate('SecuritySetup', {
-          mnemonicSecretId: storeMnemonicSecret(mnemonic),
+          mnemonicSecretId,
           source: 'mnemonic',
           addingAccount: true,
           accountLabel: normalizedLabel || undefined,
           phraseTyped: !phrasePastedRef.current,
+          ...handOff(mnemonicSecretId),
         });
       } else {
         // For adding additional accounts, import directly. TASK-556: a phrase
         // the user typed in counts as backed up; a pasted one does not.
-        await importAccount({
-          type: AccountType.STANDARD,
-          mnemonic,
-          backupVerified: backupVerifiedAtImport(
-            phrasePastedRef.current ? 'pasted' : 'entered-phrase'
-          ),
-          label:
-            normalizedLabel ||
-            `Imported Account ${new Date().toLocaleDateString()}`,
-        });
+        const backupVerified = backupVerifiedAtImport(
+          phrasePastedRef.current ? 'pasted' : 'entered-phrase'
+        );
+        const defaultLabel = `Imported Account ${new Date().toLocaleDateString()}`;
+        let partialFailure: string | undefined;
+        let addedCount = 1;
+        if (resolution && plan) {
+          const result = await importResolvedPhrase({
+            plan,
+            mnemonic,
+            backupVerified,
+            // A post-quantum account alone keeps its numbered default.
+            label:
+              normalizedLabel ||
+              (plan === 'post-quantum' ? undefined : defaultLabel),
+            resolution,
+            importers: {
+              importStandard: (request) =>
+                useWalletStore.getState().importAccount(request),
+              importPostQuantum: (request) =>
+                useWalletStore.getState().importFalconAccount(request),
+            },
+          });
+          partialFailure = result.postQuantumFailed;
+          addedCount = result.added.length;
+        } else {
+          await importAccount({
+            type: AccountType.STANDARD,
+            mnemonic,
+            backupVerified,
+            label: normalizedLabel || defaultLabel,
+          });
+        }
 
         Keyboard.dismiss();
         clearImportState();
@@ -595,7 +711,19 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           })
         );
 
-        Alert.alert('Success', 'Account imported successfully!');
+        if (partialFailure) {
+          Alert.alert(
+            'Account partly added',
+            phrasePartialImportCopy(partialFailure)
+          );
+        } else {
+          Alert.alert(
+            'Success',
+            addedCount > 1
+              ? 'Accounts imported successfully!'
+              : 'Account imported successfully!'
+          );
+        }
       }
     } catch (error) {
       console.error('Import error:', error);
@@ -616,6 +744,8 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     clearImportState,
     importAccount,
     accountLabel,
+    resolveAccounts,
+    askForPlan,
   ]);
 
   const renderWordInput = useCallback(
@@ -867,7 +997,11 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                   },
                 ]}
               >
-                {isImporting ? 'Importing...' : 'Import'}
+                {isResolving
+                  ? 'Checking...'
+                  : isImporting
+                    ? 'Importing...'
+                    : 'Import'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -894,6 +1028,14 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
               Type each word or paste your entire recovery phrase. Word
               suggestions will appear above your keyboard.
             </Text>
+            {isResolving && (
+              <Text
+                style={[styles.instructions, { color: theme.colors.primary }]}
+                accessibilityLiveRegion="polite"
+              >
+                {PHRASE_RESOLVING_COPY}
+              </Text>
+            )}
           </View>
 
           {/* Word Input Grid */}
@@ -997,7 +1139,11 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                     },
                   ]}
                 >
-                  {isImporting ? 'Importing...' : 'Import Account'}
+                  {isResolving
+                    ? 'Checking...'
+                    : isImporting
+                      ? 'Importing...'
+                      : 'Import Account'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1046,6 +1192,14 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           )}
         </View>
       </SafeAreaView>
+      {choice && (
+        <PhraseImportChoice
+          visible
+          couldNotCheck={choice.couldNotCheck}
+          onChoose={finishChoice}
+          onCancel={() => finishChoice(null)}
+        />
+      )}
     </View>
   );
 }

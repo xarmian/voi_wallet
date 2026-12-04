@@ -38,6 +38,12 @@ import { GlassInput } from '@/components/common/GlassInput';
 import { PassphraseStrengthMeter } from '@/components/common/PassphraseStrengthMeter';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { redactAddress, redactError } from '@/utils/logRedaction';
+import {
+  dropPhraseResolution,
+  importResolvedPhrase,
+  peekPhraseResolution,
+} from '@/services/wallet/postQuantumRestore';
+import { phrasePartialImportCopy } from '@/services/secure/falcon/postQuantum';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -127,6 +133,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     phraseTyped: phraseTypedParam,
     // TASK-522: adding an account to a wallet with no PIN (not onboarding).
     addingAccount = false,
+    // Post-quantum preview: which of the phrase's accounts to import.
+    postQuantumPlan,
   } = route.params;
   const [accountLabel, setAccountLabel] = useState(initialAccountLabel ?? '');
   // Synchronous in-flight guard. `submitting` is state, so a second tap can land
@@ -213,6 +221,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       // it once the import has run (it checks mountedRef).
       if (!submittingRef.current) {
         clearAccountSecret(mnemonicSecretId);
+        dropPhraseResolution(mnemonicSecretId);
       }
     };
   }, [accounts, mnemonicSecretId]);
@@ -527,31 +536,74 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                     phraseTypedParam === true ? 'entered-phrase' : 'pasted'
                   ),
           };
-          // TASK-522: an added account goes through the wallet store, as the
-          // source screens' direct import does (account state, notification
-          // and realtime subscribe).
-          const importedAccount = addingAccount
-            ? await useWalletStore.getState().importAccount(request)
-            : await MultiAccountWalletService.importStandardAccount(request);
-          imported = true;
-          accountAdded = true;
-          console.log('Successfully created account:', importedAccount.address);
-          if (addingAccount) {
-            successMessage =
-              source === 'create'
-                ? 'New account created successfully!'
-                : 'Account imported successfully!';
-            if (source === 'create') {
-              // As CreateAccount does. Best-effort: the account is stored.
-              try {
-                await useWalletStore
-                  .getState()
-                  .setActiveAccount(importedAccount.id);
-              } catch (error) {
-                console.warn(
-                  'Failed to set the new account active:',
-                  redactError(error)
-                );
+          if (source === 'mnemonic' && postQuantumPlan) {
+            // The phrase was resolved on the import screen; import the plan
+            // now that the PIN is set (a post-quantum key needs one).
+            const result = await importResolvedPhrase({
+              plan: postQuantumPlan,
+              mnemonic,
+              // A post-quantum account alone keeps its numbered default.
+              label:
+                normalizedLabel ||
+                (postQuantumPlan === 'post-quantum' ? undefined : defaultLabel),
+              backupVerified: request.backupVerified === true,
+              resolution: peekPhraseResolution(mnemonicSecretId),
+              importers: addingAccount
+                ? {
+                    importStandard: (r) =>
+                      useWalletStore.getState().importAccount(r),
+                    importPostQuantum: (r) =>
+                      useWalletStore.getState().importFalconAccount(r),
+                  }
+                : {
+                    importStandard: (r) =>
+                      MultiAccountWalletService.importStandardAccount(r),
+                    importPostQuantum: (r) =>
+                      MultiAccountWalletService.importFalconAccountFromMnemonic(
+                        r
+                      ),
+                  },
+            });
+            imported = true;
+            accountAdded = true;
+            if (result.postQuantumFailed) {
+              Alert.alert(
+                'Account partly added',
+                phrasePartialImportCopy(result.postQuantumFailed)
+              );
+            } else if (addingAccount) {
+              successMessage = 'Account imported successfully!';
+            }
+          } else {
+            // TASK-522: an added account goes through the wallet store, as the
+            // source screens' direct import does (account state, notification
+            // and realtime subscribe).
+            const importedAccount = addingAccount
+              ? await useWalletStore.getState().importAccount(request)
+              : await MultiAccountWalletService.importStandardAccount(request);
+            imported = true;
+            accountAdded = true;
+            console.log(
+              'Successfully created account:',
+              importedAccount.address
+            );
+            if (addingAccount) {
+              successMessage =
+                source === 'create'
+                  ? 'New account created successfully!'
+                  : 'Account imported successfully!';
+              if (source === 'create') {
+                // As CreateAccount does. Best-effort: the account is stored.
+                try {
+                  await useWalletStore
+                    .getState()
+                    .setActiveAccount(importedAccount.id);
+                } catch (error) {
+                  console.warn(
+                    'Failed to set the new account active:',
+                    redactError(error)
+                  );
+                }
               }
             }
           }
@@ -562,6 +614,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           // cleanup skipped it because we were in flight), release it here.
           if (imported || !mountedRef.current) {
             clearAccountSecret(mnemonicSecretId);
+            dropPhraseResolution(mnemonicSecretId);
           }
         }
       } else if ((source === 'qr' || source === 'watch') && accounts) {
