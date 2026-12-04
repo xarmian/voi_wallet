@@ -1,7 +1,7 @@
 // App start and the Falcon self-test. The self-test runs on the JS thread, so
-// boot never runs it inline: it starts the shared idle-scheduled run when the
-// wallet it loaded holds a post-quantum account, and installs the flag
-// triggers (flag on at load, or turned on later) once, removed on teardown.
+// boot never runs it inline: it starts the shared idle-scheduled run only when
+// the wallet it loaded holds a post-quantum account. The screens that offer
+// post-quantum accounts start it themselves on mount.
 // Also the launch reconcile of post-quantum upgrade markers: in the
 // background once the wallet has loaded, never in signer mode, and never
 // holding up or breaking boot.
@@ -101,7 +101,6 @@ beforeEach(() => {
   mockReconcile.mockResolvedValue(0);
   mockWalletRefresh.mockClear();
   mockWalletInitialize.mockClear();
-  useExperimentalStore.setState({ postQuantumEnabled: false });
 });
 
 it('starts the self-test when the loaded wallet holds a post-quantum account', async () => {
@@ -112,31 +111,25 @@ it('starts the self-test when the loaded wallet holds a post-quantum account', a
   cleanupRef.current?.();
 });
 
-it('starts nothing for a wallet without one while the flag is off', async () => {
+it('starts nothing for a wallet without one', async () => {
   mockWalletAccounts = [{ type: 'standard' }, { type: 'watch' }];
   const cleanupRef = await boot();
   expect(start).not.toHaveBeenCalled();
   cleanupRef.current?.();
 });
 
-it('starts it when the flag is already on at boot', async () => {
-  useExperimentalStore.setState({ postQuantumEnabled: true });
-  const cleanupRef = await boot();
-  expect(start).toHaveBeenCalled();
-  cleanupRef.current?.();
-});
-
-it('installs the flag trigger once, and the teardown removes it', async () => {
+it('a stale persisted post-quantum setting starts nothing', async () => {
+  // An earlier version persisted a post-quantum setting in the experimental
+  // store; hydrating it must not start the self-test at app start.
+  useExperimentalStore.setState({ postQuantumEnabled: true } as never);
+  mockWalletAccounts = [{ type: 'standard' }];
   const cleanupRef = await boot();
   expect(start).not.toHaveBeenCalled();
-
-  useExperimentalStore.getState().setPostQuantumEnabled(true);
-  expect(start).toHaveBeenCalledTimes(1);
-
-  useExperimentalStore.getState().setPostQuantumEnabled(false);
+  useExperimentalStore.setState({ postQuantumEnabled: false } as never);
+  await flush();
+  useExperimentalStore.setState({ postQuantumEnabled: true } as never);
+  expect(start).not.toHaveBeenCalled();
   cleanupRef.current?.();
-  useExperimentalStore.getState().setPostQuantumEnabled(true);
-  expect(start).toHaveBeenCalledTimes(1);
 });
 
 describe('the launch reconcile of upgrade markers', () => {

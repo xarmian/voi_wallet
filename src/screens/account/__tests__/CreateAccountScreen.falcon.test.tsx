@@ -1,7 +1,7 @@
 /**
- * The post-quantum option on Create Account. It shows only with the
- * experimental flag on and never in signer mode; it waits for the shared
- * Falcon self-test and a PIN. The account is created first, then its phrase
+ * The post-quantum option on Create Account. It shows on every device except
+ * a signer (airgap) device; it waits for the shared Falcon self-test and a
+ * PIN. The account is created first, then its phrase
  * goes through the usual backup step: a passed quiz marks it verified, and
  * backing out keeps the account and points to Settings for the phrase.
  *
@@ -16,7 +16,6 @@ const MOCK_MNEMONIC =
   'abandon ability able abandon absent absorb abandon abstract';
 const MOCK_WORDS = MOCK_MNEMONIC.split(' ');
 
-let mockFlag = true;
 let mockSignerMode = false;
 let mockReadyState = 'pending';
 const mockReadyListeners = new Set<() => void>();
@@ -46,10 +45,6 @@ jest.mock('@/store/walletStore', () => ({
       setActiveAccount: mockSetActiveAccount,
       wallet: { accounts: [{ label: 'Main Account' }, { label: 'Account 2' }] },
     }),
-}));
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: (selector: (state: unknown) => unknown) =>
-    selector({ postQuantumEnabled: mockFlag }),
 }));
 jest.mock('@/store/remoteSignerStore', () => ({
   useIsSignerMode: () => mockSignerMode,
@@ -154,7 +149,7 @@ function deferred<T>() {
 }
 
 const PHRASE_ONLY_NOTE =
-  /This phrase restores a post-quantum account in Voi Wallet\. On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase\. Other wallets that restore it will show a different, empty account\./;
+  /This phrase restores a post-quantum account in Voi Wallet\. Other wallets that restore it will show a different, empty account\./;
 
 async function renderReady() {
   mockReadyState = 'ready';
@@ -164,7 +159,6 @@ async function renderReady() {
 }
 
 beforeEach(() => {
-  mockFlag = true;
   mockSignerMode = false;
   mockReadyState = 'pending';
   mockReadyListeners.clear();
@@ -182,19 +176,18 @@ afterEach(() => {
 });
 
 describe('CreateAccountScreen: the post-quantum option', () => {
-  it('is hidden while the flag is off, and starts nothing', async () => {
-    mockFlag = false;
+  it('shows on a non-signer device with nothing set, and starts the self-test', async () => {
     const view = await render(<CreateAccountScreen />);
-    expect(view.queryByText(OPTION_TEXT)).toBeNull();
-    expect(mockStartSelfTest).not.toHaveBeenCalled();
-    expect(mockHasPin).not.toHaveBeenCalled();
+    expect(view.getByText(OPTION_TEXT)).toBeTruthy();
+    expect(mockStartSelfTest).toHaveBeenCalledTimes(1);
   });
 
-  it('is hidden in signer mode', async () => {
+  it('is hidden in signer mode, and starts nothing', async () => {
     mockSignerMode = true;
     const view = await render(<CreateAccountScreen />);
     expect(view.queryByText(OPTION_TEXT)).toBeNull();
     expect(mockStartSelfTest).not.toHaveBeenCalled();
+    expect(mockHasPin).not.toHaveBeenCalled();
   });
 
   it('shows a spinner while the self-test is pending, then enables', async () => {

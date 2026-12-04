@@ -26,8 +26,8 @@ const mockKeyManager = {
   signTransaction: jest.fn(),
 };
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: { getState: () => ({ postQuantumEnabled: true }) },
+jest.mock('@/store/remoteSignerStore', () => ({
+  useRemoteSignerStore: { getState: () => ({ appMode: 'wallet' }) },
 }));
 jest.mock('@/services/auth-account-discovery', () => ({
   __esModule: true,

@@ -57,8 +57,8 @@ import {
   postQuantumRepairCandidate,
   restorePostQuantumSigner,
 } from '@/services/wallet/postQuantumUpgrade';
-import { useExperimentalStore } from '@/store/experimentalStore';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
+import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   isPostQuantumRecord,
@@ -203,14 +203,15 @@ export default function RekeyAccountScreen() {
   // We can reverse rekey if we hold the auth signer AND the source's own key
   const canReverseRekey = !!authSignerAccount && sourceSignsAfterwards;
 
-  // The post-quantum upgrade and the repair are behind the experimental flag
-  // and need a device that passed the Falcon self-test. The upgrade is for an
-  // account whose own key is usable and that isn't rekeyed on this network.
-  const postQuantumEnabled = useExperimentalStore(
-    (state) => state.postQuantumEnabled
-  );
+  // The post-quantum upgrade and the repair need a device that passed the
+  // Falcon self-test, started here on mount (it runs when the app is idle,
+  // once per process). The upgrade is for an account whose own key is usable
+  // and that isn't rekeyed on this network.
   const falconState = useFalconReadyState();
-  const postQuantumOffered = postQuantumEnabled && falconState === 'ready';
+  useEffect(() => {
+    void startFalconSelfTest();
+  }, []);
+  const postQuantumOffered = falconState === 'ready';
   const sourceKeyUsable =
     !!sourceAccount &&
     isOwnKeyType(sourceAccount) &&

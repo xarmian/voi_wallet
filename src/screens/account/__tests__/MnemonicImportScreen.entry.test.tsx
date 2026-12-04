@@ -68,14 +68,11 @@ jest.mock('react-native-safe-area-context', () => {
 });
 
 jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: () => {} }));
-// The post-quantum preview flag is off here (its flow has its own suite), and
-// both stores load native storage, which jest does not have.
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: (selector: (s: unknown) => unknown) =>
-    selector({ postQuantumEnabled: false }),
-}));
+// The import without the phrase resolve step, as on a signer device (the
+// resolve flow has its own suite). The store loads native storage, which jest
+// does not have.
 jest.mock('@/store/remoteSignerStore', () => ({
-  useIsSignerMode: () => false,
+  useIsSignerMode: () => true,
 }));
 
 jest.mock('@/contexts/ThemeContext', () => ({

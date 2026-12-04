@@ -1,7 +1,7 @@
 // The Falcon self-test runs synchronously on the JS thread, so it is started
-// once, when the app is idle, and every caller awaits that one run. It starts
-// when the post-quantum flag is on once settings load, and when the flag is
-// turned on.
+// once, when the app is idle, and every caller awaits that one run. Loading
+// settings starts nothing; a held post-quantum account, or a screen that
+// offers one, starts it.
 
 type ReadyModule = typeof import('../falconReady');
 type TriggersModule = typeof import('../falconReadyTriggers');
@@ -132,45 +132,17 @@ describe('falconReady', () => {
 });
 
 describe('falconReady triggers', () => {
-  it('starts on hydration with the flag on', async () => {
+  it('a stale persisted post-quantum setting starts nothing', async () => {
+    // Persisted by an earlier version; nothing reads it any more.
     mockStoredFlags = JSON.stringify({
       state: { postQuantumEnabled: true },
       version: 0,
     });
-    const { ready, triggers } = load();
-    const uninstall = triggers.installFalconReadyTriggers();
-    await flush();
-    expect(ready.falconReadyState()).toBe('pending');
-    runIdle();
-    await flush();
-    expect(mockRunSelfTest).toHaveBeenCalledTimes(1);
-    uninstall();
-  });
-
-  it('does not start with the flag off', async () => {
-    mockStoredFlags = JSON.stringify({
-      state: { postQuantumEnabled: false },
-      version: 0,
-    });
-    const { ready, triggers } = load();
-    const uninstall = triggers.installFalconReadyTriggers();
+    const { ready, store } = load();
+    await store.useExperimentalStore.persist.rehydrate();
     await flush();
     expect(ready.falconReadyState()).toBe('idle');
     expect(globalWithIdle.requestIdleCallback).not.toHaveBeenCalled();
-    uninstall();
-  });
-
-  it('starts when the flag turns on', async () => {
-    const { ready, triggers, store } = load();
-    const uninstall = triggers.installFalconReadyTriggers();
-    await flush();
-    expect(ready.falconReadyState()).toBe('idle');
-    store.useExperimentalStore.getState().setPostQuantumEnabled(true);
-    expect(ready.falconReadyState()).toBe('pending');
-    runIdle();
-    await flush();
-    expect(mockRunSelfTest).toHaveBeenCalledTimes(1);
-    uninstall();
   });
 });
 

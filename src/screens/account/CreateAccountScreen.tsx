@@ -26,7 +26,6 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
-import { useExperimentalStore } from '@/store/experimentalStore';
 import { useIsSignerMode } from '@/store/remoteSignerStore';
 import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
@@ -75,15 +74,11 @@ export default function CreateAccountScreen() {
     (state) => state.markBackupVerified
   );
 
-  // The post-quantum option: behind the experimental flag, and never on a
-  // signer (airgap) device. It needs a PIN and a device that passed the
-  // shared Falcon self-test, which starts when the app is idle, never in a
-  // tap handler.
-  const postQuantumEnabled = useExperimentalStore(
-    (state) => state.postQuantumEnabled
-  );
+  // The post-quantum option: on every device but a signer (airgap) device. It
+  // needs a PIN and a device that passed the shared Falcon self-test, which
+  // starts when the app is idle, never in a tap handler.
   const isSignerMode = useIsSignerMode();
-  const showPostQuantum = postQuantumEnabled && !isSignerMode;
+  const showPostQuantum = !isSignerMode;
   const falconState = useFalconReadyState();
   const [pinSet, setPinSet] = useState<boolean | null>(null);
   const [creatingFalcon, setCreatingFalcon] = useState(false);

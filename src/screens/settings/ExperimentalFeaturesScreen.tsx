@@ -116,9 +116,10 @@ function falconSelfTestText(
 }
 
 /**
- * Read-only status row; mounted only while the post-quantum toggle is on. It
- * joins the one shared self-test run, started when the app is idle, and never
- * runs the self-test on this screen's interaction path.
+ * Read-only status row: whether this device passes the Falcon self-test, with
+ * its keygen and sign timings. It joins the one shared self-test run, started
+ * when the app is idle, and never runs the self-test on this screen's
+ * interaction path.
  */
 function FalconSelfTestRow() {
   const { theme } = useTheme();
@@ -230,12 +231,6 @@ export default function ExperimentalFeaturesScreen() {
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
-  const postQuantumEnabled = useExperimentalStore(
-    (state) => state.postQuantumEnabled
-  );
-  const setPostQuantumEnabled = useExperimentalStore(
-    (state) => state.setPostQuantumEnabled
-  );
 
   return (
     <NFTBackground>
@@ -289,14 +284,7 @@ export default function ExperimentalFeaturesScreen() {
               value={allowUnsupportedNetworks}
               onValueChange={setAllowUnsupportedNetworks}
             />
-            <SettingToggle
-              icon="shield-checkmark-outline"
-              label="Post-quantum accounts"
-              description="Preview of post-quantum (Falcon) accounts. Adds a post-quantum option to Create Account, and shows whether this device can run them."
-              value={postQuantumEnabled}
-              onValueChange={setPostQuantumEnabled}
-            />
-            {postQuantumEnabled && <FalconSelfTestRow />}
+            <FalconSelfTestRow />
           </GlassCard>
 
           {/* Info Card */}

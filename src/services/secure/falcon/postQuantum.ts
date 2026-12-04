@@ -32,22 +32,16 @@ export const POST_QUANTUM_UNAVAILABLE_COPY =
   "This device can't use post-quantum accounts.";
 export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
 /**
- * How to restore one: the Experimental Features screen's Post-quantum
- * accounts toggle (off by default) must be on when the phrase is imported. It
- * is reachable only from Settings, not during onboarding, so on a new device
- * the wallet is set up first. A signer (airgap) device holds no post-quantum
- * account, so the steps don't cover it.
- */
-const RESTORE_STEPS =
-  'On a new device, set up the wallet first, then turn on Post-quantum accounts in Settings > Experimental Features and import the phrase.';
-/**
- * What a post-quantum account's phrase restores: this app restores the
- * post-quantum account from it (with the toggle on); other wallets restore the
+ * What a post-quantum account's phrase restores: importing it in this app
+ * (during onboarding or from Settings) restores the post-quantum account, on
+ * a device that passes the Falcon self-test; other wallets restore the
  * ed25519 account of the same phrase, which is a different, empty account.
  */
-export const POST_QUANTUM_PHRASE_RESTORE_COPY = `This phrase restores a post-quantum account in Voi Wallet. ${RESTORE_STEPS} Other wallets that restore it will show a different, empty account.`;
+export const POST_QUANTUM_PHRASE_RESTORE_COPY =
+  'This phrase restores a post-quantum account in Voi Wallet. Other wallets that restore it will show a different, empty account.';
 /** Added to the standard phrase delete warning for a post-quantum account. */
-export const POST_QUANTUM_DELETE_NOTE = `Its phrase restores it in Voi Wallet. ${RESTORE_STEPS} Other wallets that restore this phrase will show a different, empty account.`;
+export const POST_QUANTUM_DELETE_NOTE =
+  'Its phrase restores it in Voi Wallet. Other wallets that restore this phrase will show a different, empty account.';
 
 /** Phrase restore: the resolve step and its choice. */
 export const PHRASE_RESOLVING_COPY =

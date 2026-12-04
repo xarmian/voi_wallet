@@ -46,7 +46,6 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemeColors } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { computeRevealOffset } from '@/utils/scrollReveal';
-import { useExperimentalStore } from '@/store/experimentalStore';
 import { useIsSignerMode } from '@/store/remoteSignerStore';
 import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import {
@@ -186,13 +185,11 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
 
   const importAccount = useWalletStore((state) => state.importAccount);
 
-  // The post-quantum preview: the phrase is first resolved to the accounts
-  // it controls. Never on a signer (airgap) device, as on Create Account.
-  const postQuantumEnabled = useExperimentalStore(
-    (state) => state.postQuantumEnabled
-  );
+  // The phrase is first resolved to the accounts it controls (its standard
+  // and post-quantum accounts). Never on a signer (airgap) device, as on
+  // Create Account.
   const isSignerMode = useIsSignerMode();
-  const resolveAccounts = postQuantumEnabled && !isSignerMode;
+  const resolveAccounts = !isSignerMode;
   const [isResolving, setIsResolving] = useState(false);
   const [choice, setChoice] = useState<{ couldNotCheck: boolean } | null>(null);
   const choiceResolverRef = useRef<
@@ -615,8 +612,8 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
       const isOnboarding = route.params?.isOnboarding;
       const normalizedLabel = accountLabel.trim();
 
-      // Post-quantum preview: which of the phrase's accounts to import, from
-      // chain state, or the user's pick when that can't be told.
+      // Which of the phrase's accounts to import (standard, post-quantum or
+      // both), from chain state, or the user's pick when that can't be told.
       let resolution: PhraseResolution | undefined;
       let plan: PhraseImportPlan | undefined;
       if (resolveAccounts) {

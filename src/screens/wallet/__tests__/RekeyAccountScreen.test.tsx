@@ -60,9 +60,9 @@ const mockWalletState: {
   loadAccountBalance: mockLoadAccountBalance,
   refresh: mockRefresh,
 };
-// The post-quantum flag and the Falcon self-test state.
-let mockPostQuantumEnabled = false;
+// The Falcon self-test state, and the shared run the screen starts on mount.
 let mockFalconState = 'idle';
+const mockStartSelfTest = jest.fn(async () => true);
 const mockRepairCandidate = jest.fn(
   async (_account: unknown, _address: string) => false
 );
@@ -96,9 +96,8 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: mockUseWalletStore,
 }));
 
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: (selector: (state: unknown) => unknown) =>
-    selector({ postQuantumEnabled: mockPostQuantumEnabled }),
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  startFalconSelfTest: () => mockStartSelfTest(),
 }));
 
 jest.mock('@/hooks/useFalconReadyState', () => ({
@@ -348,7 +347,6 @@ beforeEach(() => {
   mockFocused = true;
   mockAuthState = { isAuthenticated: true, isLocked: false };
   mockAuthError = new Error('TransactionPool.Remember: overspend');
-  mockPostQuantumEnabled = false;
   mockFalconState = 'idle';
   mockRepairCandidate.mockReset();
   mockRepairCandidate.mockResolvedValue(false);
@@ -955,7 +953,6 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
   };
 
   const offerIt = () => {
-    mockPostQuantumEnabled = true;
     mockFalconState = 'ready';
   };
 
@@ -986,7 +983,20 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
     expect(screen.getByTestId('auth-modal-open')).toBeTruthy();
   }
 
-  it('is offered for a standard account that is not rekeyed, with the flag on and Falcon ready', async () => {
+  it('mounting starts the shared self-test, and the upgrade is offered once it reads ready', async () => {
+    mockFalconState = 'pending';
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(mockStartSelfTest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(UPGRADE)).toBeNull();
+
+    mockFalconState = 'ready';
+    await screen.rerender(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByText(UPGRADE)).toBeTruthy();
+  });
+
+  it('is offered for a standard account that is not rekeyed, with Falcon ready', async () => {
     offerIt();
     const screen = await render(<RekeyAccountScreen />);
     await settle();
@@ -994,14 +1004,8 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
   });
 
   it.each([
-    ['the flag is off', () => (mockFalconState = 'ready')],
-    [
-      'Falcon is not ready',
-      () => {
-        mockPostQuantumEnabled = true;
-        mockFalconState = 'unavailable';
-      },
-    ],
+    ['the self-test is still running', () => (mockFalconState = 'pending')],
+    ['Falcon is not ready', () => (mockFalconState = 'unavailable')],
     [
       'the account is rekeyed on this network',
       () => {
@@ -1195,7 +1199,6 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
   const RESTORE = 'Restore post-quantum key';
 
   beforeEach(() => {
-    mockPostQuantumEnabled = true;
     mockFalconState = 'ready';
     mockRekeyInfo = { isRekeyed: true, authAddress: 'MISSING_PQ_ADDR' };
   });
@@ -1248,8 +1251,8 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     expect(screen.queryByText(RESTORE)).toBeNull();
   });
 
-  it('is not checked with the flag off', async () => {
-    mockPostQuantumEnabled = false;
+  it('is not checked while the self-test is still running', async () => {
+    mockFalconState = 'pending';
     mockRepairCandidate.mockResolvedValue(true);
     const screen = await render(<RekeyAccountScreen />);
     await settle();
