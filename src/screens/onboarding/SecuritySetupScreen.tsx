@@ -9,9 +9,12 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure';
+import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import {
   clearOrphanPin,
+  foundAccountsNeedExistingPin,
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+  removePinKeptForFoundAccounts,
   withStrictReadTimeout,
 } from '@/services/secure/orphanPin';
 import {
@@ -55,6 +58,27 @@ const PIN_ALREADY_SET_MESSAGE =
 const ADDING_ACCOUNT_SUBTITLE =
   'Set a PIN to protect this wallet. Your account is added as soon as the PIN is set.';
 
+const secretNoun = (source: SecretSource) =>
+  source === 'passphrase' ? 'passphrase' : 'PIN';
+
+const existingSecretMessage = (source: SecretSource) =>
+  `This device already has a ${secretNoun(source)}, and accounts found on this device can only be opened with it. Enter it to continue. Your new account will use the same ${secretNoun(source)}.`;
+
+const unknownSecretMessage = (source: SecretSource) => {
+  const noun = secretNoun(source);
+  return `Accounts found on this device can only be opened with this device's current ${noun}. If you set a new ${noun}, they won't open in this app, even if you remember the old ${noun} later. Recover them from their recovery phrase or a backup instead.`;
+};
+
+// The kind of the stored credential, to show the right field. A failed read
+// shows the PIN field; verifyPin checks against the stored kind either way.
+async function readExistingSecretSource(): Promise<SecretSource> {
+  try {
+    return (await AccountSecureStorage.getCredentialSource()) ?? 'pin';
+  } catch {
+    return 'pin';
+  }
+}
+
 type SecuritySetupScreenRouteProp = RouteProp<
   RootStackParamList,
   'SecuritySetup'
@@ -82,6 +106,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [setupStep, setSetupStep] = useState('');
+  // Set when this device's existing PIN must be used instead of a new one: a
+  // quarantined key is wrapped under it and opens only with it. Holds the
+  // stored credential's kind.
+  const [existingSecretSource, setExistingSecretSource] =
+    useState<SecretSource | null>(null);
   const {
     // TASK-224: opaque id into the in-memory secret store — never the phrase.
     mnemonicSecretId,
@@ -107,15 +136,48 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // Set once authSetupPin has committed in THIS screen session, so a retry after
   // an import failure does not run first-secret setup a second time over the
   // credential it just created (see handleComplete). Holds the same PIN the
-  // `pin` state already holds; dropped on success and on unmount.
+  // `pin` state already holds; dropped on success, on unmount and once a
+  // removal of the existing secret was attempted.
   const committedSecretRef = useRef<{
     secret: string;
     mode: SecretSource;
   } | null>(null);
+  // Set once the existing secret was removed here; the screen then only sets
+  // a new one.
+  const secretRemovedRef = useRef(false);
 
   React.useEffect(() => {
     checkBiometricAvailability();
   }, []);
+
+  const enterExistingSecretStep = (source: SecretSource) => {
+    setExistingSecretSource(source);
+    setMode(source);
+    setPin('');
+    setConfirmPin('');
+  };
+
+  // Onboarding only: an added account's wallet already has its accounts.
+  React.useEffect(() => {
+    if (addingAccount) return;
+    let cancelled = false;
+    (async () => {
+      if (!(await foundAccountsNeedExistingPin())) return;
+      const source = await readExistingSecretSource();
+      if (
+        cancelled ||
+        submittingRef.current ||
+        committedSecretRef.current ||
+        secretRemovedRef.current
+      ) {
+        return;
+      }
+      enterExistingSecretStep(source);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [addingAccount]);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -154,6 +216,72 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       }
     };
   }, [accounts, mnemonicSecretId]);
+
+  // The user does not know the existing secret: after a confirm, remove only
+  // the credential and continue to new-secret setup here. Cancel does nothing.
+  const removeUnknownSecret = async (existing: SecretSource) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      let removed = true;
+      try {
+        await removePinKeptForFoundAccounts();
+      } catch {
+        // A removal that failed part way may still have removed it.
+        removed = await withStrictReadTimeout(
+          AccountSecureStorage.hasPinStrict()
+        ).then(
+          (hasPin) => hasPin === false,
+          () => false
+        );
+      }
+      // A secret verified earlier in this session may be gone with the
+      // credential, even when the outcome is unknown: drop it, so the next
+      // Continue checks the secret again, which fails closed without one.
+      committedSecretRef.current = null;
+      if (mountedRef.current) {
+        setPin('');
+        setConfirmPin('');
+      }
+      if (!removed) {
+        Alert.alert(
+          'Error',
+          `The ${secretNoun(existing)} was not removed. Try again.`
+        );
+        return;
+      }
+      secretRemovedRef.current = true;
+      if (mountedRef.current) setExistingSecretSource(null);
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  // A found key needs this device's existing secret: ask for it instead of
+  // setting a new one.
+  const askForExistingSecret = async () => {
+    const source = await readExistingSecretSource();
+    if (mountedRef.current) enterExistingSecretStep(source);
+    Alert.alert(
+      `Existing ${secretNoun(source)} needed`,
+      existingSecretMessage(source)
+    );
+  };
+
+  const confirmUnknownSecret = (existing: SecretSource) => {
+    if (submittingRef.current) return;
+    const noun = secretNoun(existing);
+    Alert.alert(`Set a new ${noun}?`, unknownSecretMessage(existing), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: `Set a new ${noun}`,
+        style: 'destructive',
+        onPress: () => removeUnknownSecret(existing),
+      },
+    ]);
+  };
 
   const isPhraseSource = source === 'create' || source === 'mnemonic';
   // Presence check only — the copy returned by getAccountSecret is dropped
@@ -219,7 +347,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       return;
     }
 
-    if (pin !== confirmPin) {
+    if (!existingSecretSource && pin !== confirmPin) {
       Alert.alert(
         'Error',
         isPassphrase ? 'Passphrases do not match' : 'PINs do not match'
@@ -270,7 +398,36 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     try {
       setSubmitting(true);
 
-      if (!committed) {
+      if (!committed && existingSecretSource) {
+        // Use the existing credential: verify it through the throttled check
+        // and store nothing. The import below then runs unchanged.
+        setSetupStep(`Checking ${secretLabel}...`);
+        if (!(await AccountSecureStorage.verifyPin(pin))) {
+          let lockedOut = false;
+          try {
+            const throttle = await AccountSecureStorage.getPinThrottleState();
+            lockedOut =
+              throttle.lockedUntil !== null &&
+              Date.now() < throttle.lockedUntil;
+          } catch {
+            // Fall through to the wrong-PIN message.
+          }
+          setPin('');
+          if (lockedOut) {
+            Alert.alert(
+              'Too Many Attempts',
+              'Too many failed attempts. Please try again later.'
+            );
+          } else {
+            Alert.alert(
+              `Incorrect ${secretLabel}`,
+              `That isn't this device's ${secretLabel}. Try again.`
+            );
+          }
+          return;
+        }
+        committedSecretRef.current = { secret: pin, mode };
+      } else if (!committed) {
         if (addingAccount) {
           // TASK-522: this wallet already holds accounts, so a PIN found now
           // is never an orphan to heal: it appeared after the source screen
@@ -293,16 +450,36 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           // a PIN with no keys. Strict reads must fail closed before
           // first-secret setup; same-session retries keep their already
           // committed credential.
+          let foundKeyNeedsPin = false;
           try {
             if (
               await withStrictReadTimeout(AccountSecureStorage.hasPinStrict())
             )
               await clearOrphanPin();
-          } catch {
-            throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
+          } catch (error) {
+            if (!(error instanceof FoundKeyNeedsPinError)) {
+              throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
+            }
+            foundKeyNeedsPin = true;
+          }
+          // The PIN was kept because a found key needs it.
+          if (foundKeyNeedsPin) {
+            await askForExistingSecret();
+            return;
           }
         }
-        await setUpSecretAndBiometrics();
+        try {
+          await setUpSecretAndBiometrics();
+        } catch (error) {
+          // The setup itself found a PIN a found key needs (one that
+          // appeared after the check above). Onboarding only: adding an
+          // account never uses the existing-PIN step.
+          if (addingAccount || !(error instanceof FoundKeyNeedsPinError)) {
+            throw error;
+          }
+          await askForExistingSecret();
+          return;
+        }
       }
 
       let successMessage: string | null = null;
@@ -518,15 +695,17 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           contentContainerStyle={styles.content}
         >
           <Text style={[styles.subtitle, { color: theme.colors.textMuted }]}>
-            {addingAccount
-              ? ADDING_ACCOUNT_SUBTITLE
-              : source === 'qr'
-                ? 'Secure your imported accounts with a PIN and optional biometric authentication'
-                : source === 'watch'
-                  ? 'Secure your watch account with a PIN and optional biometric authentication'
-                  : source === 'ledger'
-                    ? 'Secure access to your Ledger accounts with a PIN and optional biometric authentication'
-                    : 'Secure your wallet with a PIN and optional biometric authentication'}
+            {existingSecretSource
+              ? existingSecretMessage(existingSecretSource)
+              : addingAccount
+                ? ADDING_ACCOUNT_SUBTITLE
+                : source === 'qr'
+                  ? 'Secure your imported accounts with a PIN and optional biometric authentication'
+                  : source === 'watch'
+                    ? 'Secure your watch account with a PIN and optional biometric authentication'
+                    : source === 'ledger'
+                      ? 'Secure access to your Ledger accounts with a PIN and optional biometric authentication'
+                      : 'Secure your wallet with a PIN and optional biometric authentication'}
           </Text>
 
           <GlassCard variant="medium" style={styles.formCard}>
@@ -543,48 +722,10 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               />
             )}
 
-            {/* PIN vs passphrase mode toggle. Switching clears the fields so a
-                half-typed PIN can't leak into a passphrase submit (or vice-versa). */}
-            <View style={styles.modeToggle}>
-              {(['pin', 'passphrase'] as const).map((m) => {
-                const active = mode === m;
-                return (
-                  <Pressable
-                    key={m}
-                    onPress={() => {
-                      if (mode === m) return;
-                      setMode(m);
-                      setPin('');
-                      setConfirmPin('');
-                    }}
-                    style={[
-                      styles.modeOption,
-                      active && {
-                        backgroundColor: theme.colors.primary,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.modeOptionText,
-                        {
-                          color: active
-                            ? theme.colors.buttonText
-                            : theme.colors.text,
-                        },
-                      ]}
-                    >
-                      {m === 'pin' ? '6-digit PIN' : 'Passphrase'}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            {isPassphrase ? (
-              <>
+            {existingSecretSource ? (
+              existingSecretSource === 'passphrase' ? (
                 <GlassInput
-                  label={`Create passphrase (min ${PASSPHRASE_MIN} chars)`}
+                  label="Existing passphrase"
                   placeholder="Enter passphrase"
                   value={pin}
                   onChangeText={setPin}
@@ -593,25 +734,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                   secureTextEntry
                   leftIcon="key-outline"
                 />
-                <PassphraseStrengthMeter
-                  secret={pin}
-                  minLength={PASSPHRASE_MIN}
-                />
+              ) : (
                 <GlassInput
-                  label="Confirm passphrase"
-                  placeholder="Confirm passphrase"
-                  value={confirmPin}
-                  onChangeText={setConfirmPin}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  secureTextEntry
-                  leftIcon="key-outline"
-                />
-              </>
-            ) : (
-              <>
-                <GlassInput
-                  label="Create 6-digit PIN"
+                  label="Existing PIN"
                   placeholder="Enter PIN"
                   value={pin}
                   onChangeText={setPin}
@@ -620,67 +745,188 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                   secureTextEntry
                   leftIcon="lock-closed-outline"
                 />
-                <GlassInput
-                  label="Confirm PIN"
-                  placeholder="Confirm PIN"
-                  value={confirmPin}
-                  onChangeText={setConfirmPin}
-                  keyboardType="numeric"
-                  maxLength={6}
-                  secureTextEntry
-                  leftIcon="lock-closed-outline"
-                />
-              </>
-            )}
+              )
+            ) : (
+              <>
+                {/* PIN vs passphrase mode toggle. Switching clears the fields so a
+                half-typed PIN can't leak into a passphrase submit (or vice-versa). */}
+                <View style={styles.modeToggle}>
+                  {(['pin', 'passphrase'] as const).map((m) => {
+                    const active = mode === m;
+                    return (
+                      <Pressable
+                        key={m}
+                        onPress={() => {
+                          if (mode === m) return;
+                          setMode(m);
+                          setPin('');
+                          setConfirmPin('');
+                        }}
+                        style={[
+                          styles.modeOption,
+                          active && {
+                            backgroundColor: theme.colors.primary,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.modeOptionText,
+                            {
+                              color: active
+                                ? theme.colors.buttonText
+                                : theme.colors.text,
+                            },
+                          ]}
+                        >
+                          {m === 'pin' ? '6-digit PIN' : 'Passphrase'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
 
-            {biometricAvailable && (
-              <View style={styles.biometricContainer}>
-                <View style={styles.biometricLeft}>
-                  <View
-                    style={[
-                      styles.biometricIcon,
-                      { backgroundColor: `${theme.colors.primary}15` },
-                    ]}
-                  >
-                    <Ionicons
-                      name="finger-print"
-                      size={20}
-                      color={theme.colors.primary}
+                {isPassphrase ? (
+                  <>
+                    <GlassInput
+                      label={`Create passphrase (min ${PASSPHRASE_MIN} chars)`}
+                      placeholder="Enter passphrase"
+                      value={pin}
+                      onChangeText={setPin}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      secureTextEntry
+                      leftIcon="key-outline"
+                    />
+                    <PassphraseStrengthMeter
+                      secret={pin}
+                      minLength={PASSPHRASE_MIN}
+                    />
+                    <GlassInput
+                      label="Confirm passphrase"
+                      placeholder="Confirm passphrase"
+                      value={confirmPin}
+                      onChangeText={setConfirmPin}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      secureTextEntry
+                      leftIcon="key-outline"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <GlassInput
+                      label="Create 6-digit PIN"
+                      placeholder="Enter PIN"
+                      value={pin}
+                      onChangeText={setPin}
+                      keyboardType="numeric"
+                      maxLength={6}
+                      secureTextEntry
+                      leftIcon="lock-closed-outline"
+                    />
+                    <GlassInput
+                      label="Confirm PIN"
+                      placeholder="Confirm PIN"
+                      value={confirmPin}
+                      onChangeText={setConfirmPin}
+                      keyboardType="numeric"
+                      maxLength={6}
+                      secureTextEntry
+                      leftIcon="lock-closed-outline"
+                    />
+                  </>
+                )}
+
+                {biometricAvailable && (
+                  <View style={styles.biometricContainer}>
+                    <View style={styles.biometricLeft}>
+                      <View
+                        style={[
+                          styles.biometricIcon,
+                          { backgroundColor: `${theme.colors.primary}15` },
+                        ]}
+                      >
+                        <Ionicons
+                          name="finger-print"
+                          size={20}
+                          color={theme.colors.primary}
+                        />
+                      </View>
+                      <Text
+                        style={[
+                          styles.biometricLabel,
+                          { color: theme.colors.text },
+                        ]}
+                      >
+                        Enable Biometric Authentication
+                      </Text>
+                    </View>
+                    <Switch
+                      value={biometricEnabled}
+                      onValueChange={setBiometricEnabled}
+                      trackColor={{
+                        false: theme.colors.border,
+                        true: theme.colors.primary,
+                      }}
+                      thumbColor={theme.colors.buttonText}
                     />
                   </View>
-                  <Text
-                    style={[
-                      styles.biometricLabel,
-                      { color: theme.colors.text },
-                    ]}
-                  >
-                    Enable Biometric Authentication
-                  </Text>
-                </View>
-                <Switch
-                  value={biometricEnabled}
-                  onValueChange={setBiometricEnabled}
-                  trackColor={{
-                    false: theme.colors.border,
-                    true: theme.colors.primary,
-                  }}
-                  thumbColor={theme.colors.buttonText}
-                />
-              </View>
+                )}
+              </>
             )}
           </GlassCard>
 
           <GlassButton
             variant="primary"
-            label={submitting ? setupStep || 'Setting up...' : 'Complete Setup'}
+            label={
+              submitting
+                ? setupStep || 'Setting up...'
+                : existingSecretSource
+                  ? 'Continue'
+                  : 'Complete Setup'
+            }
             icon={submitting ? undefined : 'checkmark-circle'}
             loading={submitting}
-            disabled={!pin || !confirmPin || submitting}
+            disabled={
+              !pin || (!existingSecretSource && !confirmPin) || submitting
+            }
             onPress={handleComplete}
             fullWidth
             glow
             size="lg"
           />
+
+          {existingSecretSource && (
+            <Pressable
+              onPress={() => {
+                if (!submittingRef.current)
+                  navigation.navigate('RestoreWallet', { isOnboarding: true });
+              }}
+              disabled={submitting}
+              style={styles.forgotButton}
+            >
+              <Text
+                style={[styles.forgotText, { color: theme.colors.primary }]}
+              >
+                Forgot it? You can restore from a backup file instead.
+              </Text>
+            </Pressable>
+          )}
+
+          {existingSecretSource && (
+            <Pressable
+              onPress={() => confirmUnknownSecret(existingSecretSource)}
+              disabled={submitting}
+              style={styles.forgotButton}
+            >
+              <Text
+                style={[styles.forgotText, { color: theme.colors.primary }]}
+              >
+                I don&apos;t know it
+              </Text>
+            </Pressable>
+          )}
         </KeyboardAwareScrollView>
       </SafeAreaView>
     </NFTBackground>
@@ -754,5 +1000,13 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       flex: 1,
+    },
+    forgotButton: {
+      paddingVertical: theme.spacing.md,
+    },
+    forgotText: {
+      textAlign: 'center',
+      fontSize: theme.typography.bodySmall.fontSize,
+      fontWeight: '500',
     },
   });

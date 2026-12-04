@@ -41,9 +41,11 @@ jest.mock('@/services/wallet', () => ({
   },
 }));
 jest.mock('@/services/secure', () => ({
+  FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
   AccountSecureStorage: {
     hasPin: jest.fn(),
     hasPinStrict: jest.fn(),
+    hasPinWrappedQuarantinedKeyStrict: jest.fn(),
     deletePin: jest.fn(),
     setupPin: jest.fn(),
     probeSecretPresenceStrict: jest.fn(),
@@ -150,6 +152,7 @@ import AddWatchAccountScreen from '../AddWatchAccountScreen';
 import LedgerAccountImportScreen from '../LedgerAccountImportScreen';
 import QRAccountImportScreen from '../QRAccountImportScreen';
 import { AccountSecureStorage } from '@/services/secure';
+import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
 import {
   clearOrphanPin,
   onboardingNeedsSecuritySetup,
@@ -569,6 +572,41 @@ describe('Ledger onboarding completion decision', () => {
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
     expectOnlyLedgerImport();
   });
+
+  it.each(['Continue', 'discovery complete'])(
+    'keeps a PIN that a found key needs, imports, then asks for it in SecuritySetup (%s)',
+    async (completion) => {
+      jest.mocked(clearOrphanPin).mockImplementation(async () => {
+        events.push('heal');
+        throw new FoundKeyNeedsPinError();
+      });
+      const screen = await renderLedger(true);
+      expect(events).toEqual(['heal', 'import']);
+      expect(pinPresent).toBe(true);
+      expect(Alert.alert).not.toHaveBeenCalledWith(
+        'Import Failed',
+        expect.anything()
+      );
+      if (completion === 'Continue') {
+        await pressAlert('Ledger Import Complete', 'Continue');
+      } else {
+        await pressAlert(
+          'Ledger Import Complete',
+          'Search for Rekeyed Accounts'
+        );
+        await fireEvent.press(screen.getByText('Complete discovery'));
+        await pressAlert('All Done!', 'Continue');
+      }
+      expect(mockNavigation.replace).toHaveBeenCalledTimes(1);
+      expect(mockNavigation.replace).toHaveBeenCalledWith('SecuritySetup', {
+        source: 'ledger',
+      });
+      expect(mockNavigation.navigate).not.toHaveBeenCalled();
+      expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
+      expect(AccountSecureStorage.setupPin).not.toHaveBeenCalled();
+      expectOnlyLedgerImport();
+    }
+  );
 
   it('imports a fresh no-PIN wallet without invoking the healer', async () => {
     pinPresent = false;

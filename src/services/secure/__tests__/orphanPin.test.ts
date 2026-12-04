@@ -1,19 +1,25 @@
 import { storage } from '@/platform';
 import { AccountType } from '@/types/wallet';
-import { AccountSecureStorage } from '../AccountSecureStorage';
+import {
+  AccountSecureStorage,
+  FoundKeyNeedsPinError,
+} from '../AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
 import { clearSessionSecurity } from '../sessionTeardown';
 import {
   clearOrphanPin,
+  foundAccountsNeedExistingPin,
   onboardingNeedsSecuritySetup,
   ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
 } from '../orphanPin';
 
 jest.mock('../AccountSecureStorage', () => ({
+  FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
   AccountSecureStorage: {
     deletePin: jest.fn(),
     hasPinStrict: jest.fn(),
+    hasPinWrappedQuarantinedKeyStrict: jest.fn(),
     deleteAccount: jest.fn(),
     dropPendingCreateEntries: jest.fn(),
     readAccountListStrict: jest.fn(),
@@ -113,6 +119,9 @@ beforeEach(() => {
   jest.mocked(AccountSecureStorage.resolveUnknownWrite).mockResolvedValue(true);
   jest
     .mocked(AccountSecureStorage.probeSecretPresenceStrict)
+    .mockResolvedValue(false);
+  jest
+    .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
     .mockResolvedValue(false);
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest
@@ -214,6 +223,7 @@ it('reconciles before the strict gate, then deletes the PIN and clears biometric
     order(AccountSecureStorage.readAccountListStrict, 0),
     order(AccountSecureStorage.readPendingCreatesStrict, 0),
     order(reconcileCrossStoreHalfState),
+    order(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict),
     order(AccountSecureStorage.readAccountListStrict, 1),
     order(AccountSecureStorage.readPendingCreatesStrict, 1),
     order(AccountSecureStorage.probeSecretPresenceStrict),
@@ -687,6 +697,158 @@ describe('session vault teardown (TASK-605)', () => {
     );
     for (const call of jest.mocked(console.warn).mock.calls) {
       expect(JSON.stringify(call)).not.toContain(pin);
+    }
+  });
+});
+
+describe('a PIN-wrapped quarantined key', () => {
+  const expectNothingCleared = () => {
+    expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
+    expect(clearSessionSecurity).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.clearBiometricSecret).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.setBiometricEnabled).not.toHaveBeenCalled();
+  };
+
+  it('stops the cleanup with the typed error before the probe loop', async () => {
+    jest
+      .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+      .mockResolvedValue(true);
+    await expect(clearOrphanPin()).rejects.toBeInstanceOf(
+      FoundKeyNeedsPinError
+    );
+    expect(
+      AccountSecureStorage.probeSecretPresenceStrict
+    ).not.toHaveBeenCalled();
+    expectNothingCleared();
+  });
+
+  it("passes deletePin's typed refusal through unchanged", async () => {
+    jest
+      .mocked(AccountSecureStorage.deletePin)
+      .mockRejectedValue(new FoundKeyNeedsPinError());
+    await expect(clearOrphanPin()).rejects.toBeInstanceOf(
+      FoundKeyNeedsPinError
+    );
+    expect(clearSessionSecurity).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.setBiometricEnabled).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'throws',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockRejectedValue(new Error('keychain')),
+    ],
+    [
+      'returns a non-boolean',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockResolvedValue(undefined as never),
+    ],
+  ])('is unverifiable when the check %s', async (_label, setup) => {
+    setup();
+    await expect(clearOrphanPin()).rejects.toThrow(
+      ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+    );
+    expectNothingCleared();
+  });
+
+  it("asks the reconcile to keep a consistent id's journal entry", async () => {
+    jest
+      .mocked(reconcileCrossStoreHalfState)
+      .mockImplementation(
+        jest.requireActual('@/services/wallet/crossStoreReconcile')
+          .reconcileCrossStoreHalfState
+      );
+    jest
+      .mocked(MultiAccountWalletService.getBlobAccountIdsStrict)
+      .mockResolvedValue({
+        standardIds: [],
+        allIds: ['watched'],
+        standardAccounts: [],
+      });
+    jest
+      .mocked(AccountSecureStorage.readAccountListStrict)
+      .mockResolvedValue([]);
+    jest
+      .mocked(AccountSecureStorage.readPendingCreatesStrict)
+      .mockResolvedValue({ watched: 'attempt' });
+    jest
+      .mocked(AccountSecureStorage.probeSecretPresenceStrict)
+      .mockImplementation(async (id) => id === 'watched');
+    await expect(clearOrphanPin()).rejects.toThrow(
+      ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+    );
+    expect(reconcileCrossStoreHalfState).toHaveBeenCalledWith({
+      dropCompletedCreates: false,
+    });
+    expect(
+      AccountSecureStorage.dropPendingCreateEntries
+    ).not.toHaveBeenCalled();
+    expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
+  });
+});
+
+describe('foundAccountsNeedExistingPin', () => {
+  beforeEach(() => {
+    jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+    jest
+      .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+      .mockResolvedValue(true);
+  });
+
+  it('is true with a PIN and a PIN-wrapped quarantined key', async () => {
+    await expect(foundAccountsNeedExistingPin()).resolves.toBe(true);
+  });
+
+  it.each<[string, () => void]>([
+    [
+      'no PIN',
+      () =>
+        jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(false),
+    ],
+    [
+      'no PIN-wrapped key',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockResolvedValue(false),
+    ],
+    [
+      'a PIN read failure',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinStrict)
+          .mockRejectedValue(new Error('keychain')),
+    ],
+    [
+      'a check failure',
+      () =>
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockRejectedValue(new Error('keychain')),
+    ],
+  ])('is false with %s', async (_label, setup) => {
+    setup();
+    await expect(foundAccountsNeedExistingPin()).resolves.toBe(false);
+  });
+
+  it('is false when the check never settles', async () => {
+    jest.useFakeTimers();
+    try {
+      jest
+        .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+        .mockReturnValue(new Promise<never>(() => {}));
+      const settled = expect(foundAccountsNeedExistingPin()).resolves.toBe(
+        false
+      );
+      await jest.advanceTimersByTimeAsync(1500);
+      await settled;
+    } finally {
+      jest.useRealTimers();
     }
   });
 });
