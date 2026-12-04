@@ -10,6 +10,7 @@ import { NetworkId } from '@/types/network';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { NetworkService } from '@/services/network';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 
 /** The record types that can carry the account's own secret. */
 export type OwnKeyAccount = StandardAccountMetadata | RekeyedAccountMetadata;
@@ -97,6 +98,30 @@ export function findFalconSigner(
       account.type === AccountType.FALCON &&
       account.address.toUpperCase() === target
   );
+}
+
+/**
+ * Whether this device holds a usable key for a post-quantum record, read now:
+ * its slot is read back (uncached, with no side effects) and must re-derive
+ * the record's own address. The upgrade and the rekey guards admit a
+ * post-quantum rekey target only through this. Any failure, a device that
+ * can't use post-quantum keys, or a record of another type is not custody.
+ */
+export async function holdsUsableFalconKey(
+  account: AccountMetadata
+): Promise<boolean> {
+  if (account.type !== AccountType.FALCON) return false;
+  try {
+    if (!(await whenFalconReady())) return false;
+    const slot = await AccountSecureStorage.inspectSecretSlot(
+      account.id,
+      account.address,
+      'falcon'
+    );
+    return slot.state === 'key-matches';
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -13,6 +13,7 @@ import {
   LedgerAccountMetadata,
   RemoteSignerAccountMetadata,
   FalconAccountMetadata,
+  PendingUpgrade,
   CreateAccountRequest,
   CreateFalconAccountRequest,
   ImportFalconAccountRequest,
@@ -39,9 +40,10 @@ import {
   WalletSettings,
   withDefaultAuthLevel,
   classifyKeyHolding,
+  isBackupVerified,
 } from '@/types/wallet';
 import { AccountSecureStorage } from '../secure/AccountSecureStorage';
-import { canTransferOwnKey } from './ownKeyCustody';
+import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import type { LedgerDeviceInfo } from '@/services/ledger/transport';
@@ -56,6 +58,7 @@ import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_NEEDS_PIN_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
+  postQuantumAddressTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
 
 /**
@@ -334,6 +337,7 @@ export class MultiAccountWalletService {
       color?: string;
       importedAt?: string;
       backupVerified: boolean;
+      derivedFrom?: { accountId: string; address: string };
     },
     creationGen: number
   ): Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }> {
@@ -366,12 +370,174 @@ export class MultiAccountWalletService {
         lastUsed: now,
         hasBackup: false,
         backupVerified: fields.backupVerified,
+        ...(fields.derivedFrom ? { derivedFrom: fields.derivedFrom } : {}),
       };
       await this.persistNewKeyedAccount(account, entropy, creationGen);
       return { account, publicKey: first.publicKey };
     } finally {
       entropy.fill(0);
     }
+  }
+
+  /**
+   * The post-quantum signer an account upgrades to: the FALCON record for the
+   * key derived from the first 32 bytes of the account's own ed25519 key, the
+   * entropy its 25-word phrase encodes, so the account's existing backup
+   * restores both. The key is read behind authentication (`pin`, or the
+   * unlocked vault) and must belong to the account before anything else
+   * happens. The record names its source (`derivedFrom`), is labelled after
+   * it, and copies its backup verification.
+   *
+   * A FALCON record already at the derived address (a retried upgrade, or the
+   * same phrase imported) is reused unchanged when it names this account or no
+   * source; one that names another account, or another kind of account at
+   * that address, is refused. With `expectedAddress` (a repair), a derived
+   * address other than it is refused before any write. The key read and every
+   * entropy copy are zeroed.
+   */
+  static async createFalconSignerFor(
+    accountId: string,
+    pin?: string,
+    options: { expectedAddress?: string } = {}
+  ): Promise<{ account: FalconAccountMetadata; created: boolean }> {
+    // Captured before the first await (see createStandardAccount).
+    const creationGen = AccountSecureStorage.getResetGeneration();
+    if (!(await AccountSecureStorage.hasPinStrict())) {
+      throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
+    }
+    if (!(await whenFalconReady())) {
+      throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+    }
+    const before = await this.readWalletStrict();
+    const source = before?.accounts.find((acc) => acc.id === accountId);
+    if (!source || !isOwnKeyType(source)) {
+      throw new Error(
+        "This account can't be upgraded: it has no key of its own here"
+      );
+    }
+
+    let secretKey: Uint8Array | null = null;
+    let entropy: Uint8Array | null = null;
+    try {
+      secretKey = await AccountSecureStorage.getPrivateKey(source.id, pin);
+      if (!keyBelongsToAddress(secretKey, source.address)) {
+        throw new Error(
+          "This account's stored key doesn't match its address. Nothing was changed."
+        );
+      }
+      entropy = secretKey.slice(0, 32);
+      const { address } = deriveFalcon(entropy);
+      if (
+        options.expectedAddress !== undefined &&
+        address !== options.expectedAddress
+      ) {
+        throw new Error(
+          "This account's key doesn't derive that post-quantum address. Nothing was changed."
+        );
+      }
+
+      // Read again: the key read can wait on a prompt.
+      const current = await this.readWalletStrict();
+      const existing = current?.accounts.find((acc) => acc.address === address);
+      if (existing) {
+        if (existing.type !== AccountType.FALCON) {
+          throw new AccountExistsError(
+            postQuantumAddressTakenCopy(existing.type)
+          );
+        }
+        if (
+          existing.derivedFrom &&
+          existing.derivedFrom.address !== source.address
+        ) {
+          throw new AccountExistsError(
+            'This post-quantum key is already in the wallet for another account.'
+          );
+        }
+        return { account: existing, created: false };
+      }
+
+      const name = source.label?.trim() || this.shortAddress(source.address);
+      const { account } = await this.persistFalconFromEntropy(
+        entropy,
+        {
+          label: `${name} · post-quantum key`,
+          backupVerified: isBackupVerified(source),
+          derivedFrom: { accountId: source.id, address: source.address },
+        },
+        creationGen
+      );
+      return { account, created: true };
+    } finally {
+      secretKey?.fill(0);
+      entropy?.fill(0);
+    }
+  }
+
+  /** The 6...4 form of an address used in labels. */
+  private static shortAddress(address: string): string {
+    return `${address.slice(0, 6)}...${address.slice(-4)}`;
+  }
+
+  /**
+   * Record an upgrade rekey to a post-quantum record before it is submitted.
+   * The read-modify-write runs on the wallet write chain. Refused for a record
+   * that isn't post-quantum or is gone, so a caller never submits without it.
+   */
+  static async addPendingUpgrade(
+    falconAccountId: string,
+    marker: PendingUpgrade
+  ): Promise<void> {
+    const readEpoch = walletResetEpoch;
+    await this.storeWallet((current) => {
+      if (!current) throw new Error('No wallet found');
+      const index = current.accounts.findIndex(
+        (acc) => acc.id === falconAccountId
+      );
+      const record = current.accounts[index];
+      if (!record || record.type !== AccountType.FALCON) {
+        throw new AccountNotFoundError(
+          `Post-quantum account not found: ${falconAccountId}`
+        );
+      }
+      const markers = (record.pendingUpgrades ?? []).filter(
+        (m) => m.txId !== marker.txId || m.networkId !== marker.networkId
+      );
+      current.accounts[index] = {
+        ...record,
+        pendingUpgrades: [...markers, { ...marker }],
+      };
+      return current;
+    }, readEpoch);
+  }
+
+  /**
+   * Remove an upgrade marker once its rekey has landed or can no longer land.
+   * A record or marker that is already gone is not an error.
+   */
+  static async clearPendingUpgrade(
+    falconAccountId: string,
+    marker: Pick<PendingUpgrade, 'sourceAddress' | 'networkId' | 'txId'>
+  ): Promise<void> {
+    const readEpoch = walletResetEpoch;
+    await this.storeWallet((current) => {
+      if (!current) throw new Error('No wallet found');
+      const index = current.accounts.findIndex(
+        (acc) => acc.id === falconAccountId
+      );
+      const record = current.accounts[index];
+      if (!record || record.type !== AccountType.FALCON) return current;
+      const kept = (record.pendingUpgrades ?? []).filter(
+        (m) =>
+          m.txId !== marker.txId ||
+          m.networkId !== marker.networkId ||
+          m.sourceAddress !== marker.sourceAddress
+      );
+      const next: FalconAccountMetadata = { ...record };
+      if (kept.length > 0) next.pendingUpgrades = kept;
+      else delete next.pendingUpgrades;
+      current.accounts[index] = next;
+      return current;
+    }, readEpoch);
   }
 
   static async importStandardAccount(
