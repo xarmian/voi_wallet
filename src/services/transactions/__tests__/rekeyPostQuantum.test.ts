@@ -124,6 +124,7 @@ jest.mock('@/services/remoteSigner/signingRouter', () => ({
 }));
 
 import { TransactionService } from '@/services/transactions';
+import { POST_QUANTUM_REKEY_COPY } from '@/services/secure/falcon/postQuantum';
 
 const A = makeAccount('pq-rekey:source');
 const F = makeAddress('pq-rekey:falcon');
@@ -384,6 +385,37 @@ describe('removing a rekey to a post-quantum key', () => {
     expect(errors.join('\n')).toMatch(
       /You need this controlling account in your wallet/
     );
+  });
+
+  it("fails the screen validation when the post-quantum key's slot doesn't re-derive it", async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: F };
+    mockInspect.mockResolvedValue({ state: 'empty', vault: 'unlocked' });
+    const errors = await TransactionService.validateRekeyTransaction(
+      A.addr,
+      A.addr,
+      { accounts: mockWalletAccounts },
+      NetworkId.VOI_MAINNET
+    );
+    expect(errors.join('\n')).toMatch(
+      /You need this controlling account in your wallet/
+    );
+  });
+
+  it('a post-quantum account is never a rekey source, even when another post-quantum key controls it', async () => {
+    const F2 = makeAddress('pq-rekey:falcon-2');
+    mockWalletAccounts = [
+      source,
+      falcon,
+      { id: 'pq2', address: F2, type: AccountType.FALCON },
+    ];
+    mockRekeyInfo = { isRekeyed: true, authAddress: F2 };
+    const errors = await TransactionService.validateRekeyTransaction(
+      F,
+      A.addr,
+      { accounts: mockWalletAccounts },
+      NetworkId.VOI_MAINNET
+    );
+    expect(errors).toContain(POST_QUANTUM_REKEY_COPY);
   });
 
   it("is refused when the account's own key isn't usable", async () => {

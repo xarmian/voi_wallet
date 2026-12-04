@@ -27,6 +27,7 @@ import {
 import {
   FalconFeeTooLowError,
   FalconSigningCheckError,
+  POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
@@ -1389,6 +1390,14 @@ export class TransactionService {
             acc.type === 'remote_signer')
       ) ?? (await findUsableOwnKey(address, accounts));
     if (signer || postQuantumTarget !== true) return signer;
+    return TransactionService.usableFalconSigner(address, accounts);
+  }
+
+  /** The post-quantum record at `address`, only when its key reads back. */
+  private static async usableFalconSigner(
+    address: string,
+    accounts: readonly any[]
+  ): Promise<any | undefined> {
     const falcon = findFalconSigner(address, accounts);
     if (!falcon || falcon.address !== address) return undefined;
     return (await holdsUsableFalconKey(falcon)) ? falcon : undefined;
@@ -1719,6 +1728,10 @@ export class TransactionService {
       );
       if (!sourceAccount) {
         errors.push('Source account not found in wallet');
+      } else if (sourceAccount.type === AccountType.FALCON) {
+        // A post-quantum account is never rekeyed in this version, whoever
+        // controls it.
+        errors.push(POST_QUANTUM_REKEY_COPY);
       } else if (
         accountBalance.rekeyInfo?.isRekeyed &&
         accountBalance.rekeyInfo.authAddress === rekeyToAddress &&
@@ -1747,9 +1760,12 @@ export class TransactionService {
                 acc.type === 'remote_signer')
           ) ??
           (await findOwnKeySigner(authAddress, wallet.accounts)) ??
-          // A post-quantum key in this wallet signs the rekey (removing it
-          // included); signing checks its readiness, opt-in and fee.
-          findFalconSigner(authAddress, wallet.accounts);
+          // A post-quantum key in this wallet whose key reads back signs the
+          // rekey (removing it included); signing checks its opt-in and fee.
+          (await TransactionService.usableFalconSigner(
+            authAddress,
+            wallet.accounts
+          ));
 
         if (!authSigner) {
           errors.push(
