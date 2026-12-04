@@ -274,12 +274,19 @@ export class AuthAccountDiscoveryService {
               );
               if (authAccount) {
                 authAccounts.push(authAccount);
+              } else if (strict) {
+                // Strict: a row we can't read may be an account we'd miss.
+                throw new Error('Indexer returned an unreadable account.');
               }
             } catch (parseError) {
+              if (strict) throw parseError;
               console.warn('Failed to parse indexer account data:', parseError);
               // Continue processing other accounts
             }
           }
+        } else if (strict) {
+          // Strict: a body without an accounts list is not "no accounts".
+          throw new Error('Indexer response has no accounts list.');
         }
 
         nextToken = data['next-token'];

@@ -90,3 +90,40 @@ describe('discoverAuthAccounts', () => {
     expect(result.errors).toBeUndefined();
   });
 });
+
+describe('a malformed indexer body', () => {
+  const body = (data: unknown) => ({
+    ok: true,
+    status: 200,
+    json: async () => data,
+  });
+
+  it.each([
+    ['no accounts field', {}],
+    ['accounts is not an array', { accounts: { address: 'x' } }],
+  ])('with strict, %s is a failed search', async (_name, data) => {
+    mockFetch.mockResolvedValue(body(data));
+    const result = await service.discoverAuthAccounts(request(true));
+    expect(result.errors).toHaveLength(2);
+    expect(result.authAccounts).toEqual([]);
+  });
+
+  it('with strict, a row that does not parse is a failed search', async () => {
+    mockFetch.mockResolvedValue(
+      ok([{ address: REKEYED, amount: 1 }, { address: 'not-an-address' }])
+    );
+    const result = await service.discoverAuthAccounts(request(true));
+    expect(result.errors).toHaveLength(2);
+    expect(result.authAccounts).toEqual([]);
+  });
+
+  it('without strict, both are skipped as before', async () => {
+    mockFetch.mockResolvedValueOnce(body({}));
+    mockFetch.mockResolvedValue(
+      ok([{ address: REKEYED, amount: 1 }, { address: 'not-an-address' }])
+    );
+    const result = await service.discoverAuthAccounts(request());
+    expect(result.errors).toBeUndefined();
+    expect(result.authAccounts.map((a) => a.address)).toEqual([REKEYED]);
+  });
+});
