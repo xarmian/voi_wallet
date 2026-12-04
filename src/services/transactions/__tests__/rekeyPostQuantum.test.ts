@@ -371,7 +371,7 @@ describe('removing a rekey to a post-quantum key', () => {
       { accounts: mockWalletAccounts },
       NetworkId.VOI_MAINNET
     );
-    expect(errors.join('\n')).not.toMatch(/controlling account/);
+    expect(errors).toEqual([]);
   });
 
   it('still fails the screen validation when the controlling key is not in this wallet', async () => {

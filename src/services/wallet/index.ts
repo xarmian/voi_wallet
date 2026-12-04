@@ -45,7 +45,7 @@ import {
 import { AccountSecureStorage } from '../secure/AccountSecureStorage';
 import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
 import {
-  FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY,
+  FALCON_SIGNER_BUSY_COPY,
   FALCON_SIGNER_UPGRADE_PENDING_COPY,
   tryLockFalconKey,
 } from './falconKeyLock';
@@ -1915,7 +1915,16 @@ export class MultiAccountWalletService {
    */
   static async deleteAccount(
     accountId: string,
-    expected: AccountDeletionExpectation
+    expected: AccountDeletionExpectation,
+    options: {
+      /**
+       * For a post-quantum record: a check run under its lock, after the
+       * marker recheck and before anything is deleted (the store passes the
+       * deletion guard, which this module can't import). A message refuses
+       * the delete; a throw refuses it too.
+       */
+      checkUnderLock?: () => Promise<string | null>;
+    } = {}
   ): Promise<void> {
     // TASK-192: cancel any in-flight deferred notification subscribe pass. That
     // pass holds a wallet snapshot from app start and finishes with one batched
@@ -1941,7 +1950,7 @@ export class MultiAccountWalletService {
         ? tryLockFalconKey(accountId)
         : undefined;
     if (release === null) {
-      throw new Error(FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY);
+      throw new Error(FALCON_SIGNER_BUSY_COPY);
     }
     try {
       // TASK-212: guard the write against a reset racing this read.
@@ -1975,6 +1984,11 @@ export class MultiAccountWalletService {
         if ((record.pendingUpgrades ?? []).length > 0) {
           throw new Error(FALCON_SIGNER_UPGRADE_PENDING_COPY);
         }
+        // The chain checks run under the lock too: an upgrade that finished
+        // (and cleared its marker) before the lock was taken has landed, so a
+        // fresh read here sees it; one that hasn't can't take the lock.
+        const refusal = await options.checkUnderLock?.();
+        if (refusal) throw new Error(refusal);
       }
 
       // Remove from secure storage

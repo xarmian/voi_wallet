@@ -62,7 +62,7 @@ import { NetworkId } from '@/types/network';
 import { MultiAccountWalletService as Service } from '../index';
 import { falconDeletionRefusal } from '../falconDeletionGuard';
 import {
-  FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY,
+  FALCON_SIGNER_BUSY_COPY,
   FALCON_SIGNER_UPGRADE_PENDING_COPY,
   tryLockFalconKey,
 } from '../falconKeyLock';
@@ -145,9 +145,7 @@ describe('deleting a post-quantum record', () => {
   it('refuses while an upgrade holds the key, deleting nothing', async () => {
     const release = tryLockFalconKey('pq')!;
     try {
-      await expect(deletePq()).rejects.toThrow(
-        FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY
-      );
+      await expect(deletePq()).rejects.toThrow(FALCON_SIGNER_BUSY_COPY);
     } finally {
       release();
     }
@@ -214,14 +212,54 @@ describe('deleting a post-quantum record', () => {
   it('a second delete proceeds once a refused one has released the key', async () => {
     const release = tryLockFalconKey('pq')!;
     try {
-      await expect(deletePq()).rejects.toThrow(
-        FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY
-      );
+      await expect(deletePq()).rejects.toThrow(FALCON_SIGNER_BUSY_COPY);
     } finally {
       release();
     }
     await deletePq();
     expect(storedIds()).toEqual(['src']);
+  });
+});
+
+describe("the caller's check under the lock", () => {
+  const deleteWithCheck = (check: () => Promise<string | null>) =>
+    Service.deleteAccount(
+      'pq',
+      { address: F, type: AccountType.FALCON, keyless: false },
+      { checkUnderLock: check }
+    );
+
+  it('runs while the key is held; a refusal deletes nothing', async () => {
+    let heldDuringCheck: boolean | undefined;
+    await expect(
+      deleteWithCheck(async () => {
+        const probe = tryLockFalconKey('pq');
+        heldDuringCheck = probe === null;
+        probe?.();
+        return 'This post-quantum key signs for Savings on Voi.';
+      })
+    ).rejects.toThrow('This post-quantum key signs for Savings on Voi.');
+    expect(heldDuringCheck).toBe(true);
+    expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
+    expect(storedIds()).toEqual(['src', 'pq']);
+    expectFree();
+  });
+
+  it('a check that allows lets the delete go ahead', async () => {
+    await deleteWithCheck(async () => null);
+    expect(storedIds()).toEqual(['src']);
+    expectFree();
+  });
+
+  it('a check that throws deletes nothing and releases the key', async () => {
+    await expect(
+      deleteWithCheck(async () => {
+        throw new Error('lookup failed');
+      })
+    ).rejects.toThrow('lookup failed');
+    expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
+    expect(storedIds()).toEqual(['src', 'pq']);
+    expectFree();
   });
 });
 

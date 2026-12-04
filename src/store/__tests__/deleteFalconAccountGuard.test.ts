@@ -1,13 +1,22 @@
 /**
  * The store's delete is the last check before a post-quantum record is
- * deleted: the deletion guard runs there for a FALCON record, after every
- * confirmation, and a refusal deletes nothing. Other records skip it.
+ * deleted: for a FALCON record it hands the deletion guard to the service,
+ * which runs it under the key's lock, after every confirmation, and a refusal
+ * deletes nothing. Other records skip it.
  *
- * The heavy service graph is mocked as the sibling walletStore specs do.
+ * The heavy service graph is mocked as the sibling walletStore specs do. The
+ * mocked service delete behaves as the real one: it runs the check it was
+ * given, then deletes (mockDeleted).
  */
 
+type DeleteOptions = { checkUnderLock?: () => Promise<string | null> };
+const mockDeleted = jest.fn((_id: string) => {});
 const mockDeleteAccount = jest.fn(
-  async (_id: string, _expected?: unknown) => {}
+  async (id: string, _expected?: unknown, options?: DeleteOptions) => {
+    const refusal = await options?.checkUnderLock?.();
+    if (refusal) throw new Error(refusal);
+    mockDeleted(id);
+  }
 );
 const mockGetCurrentWallet = jest.fn(async () => ({
   id: 'wallet-1',
@@ -27,8 +36,8 @@ jest.mock('@/services/network', () => ({
 
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    deleteAccount: (id: string, expected: unknown) =>
-      mockDeleteAccount(id, expected),
+    deleteAccount: (id: string, expected: unknown, options?: DeleteOptions) =>
+      mockDeleteAccount(id, expected, options),
     getCurrentWallet: () => mockGetCurrentWallet(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
@@ -89,8 +98,8 @@ const ADDRESS = 'P'.repeat(58);
 const FALCON = { address: ADDRESS, type: AccountType.FALCON, keyless: false };
 
 beforeEach(() => {
-  mockDeleteAccount.mockReset();
-  mockDeleteAccount.mockImplementation(async () => {});
+  mockDeleteAccount.mockClear();
+  mockDeleted.mockClear();
   mockGuard.mockReset();
   mockGuard.mockResolvedValue(null);
   useWalletStore.setState({
@@ -115,14 +124,24 @@ it('refuses a post-quantum record the guard refuses, deleting nothing', async ()
   expect(mockGuard).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'pq', address: ADDRESS })
   );
-  expect(mockDeleteAccount).not.toHaveBeenCalled();
+  expect(mockDeleted).not.toHaveBeenCalled();
 });
 
-it('deletes a post-quantum record the guard allows, checking it first', async () => {
+it('hands the guard to the service delete, which runs it before deleting', async () => {
   await useWalletStore.getState().deleteAccount('pq', FALCON);
-  expect(mockDeleteAccount).toHaveBeenCalledWith('pq', FALCON);
+  expect(mockDeleteAccount).toHaveBeenCalledWith(
+    'pq',
+    FALCON,
+    expect.objectContaining({ checkUnderLock: expect.any(Function) })
+  );
+  // The guard runs only inside the service delete (under the key's lock),
+  // never before it.
+  expect(mockGuard).toHaveBeenCalledTimes(1);
+  expect(mockDeleteAccount.mock.invocationCallOrder[0]).toBeLessThan(
+    mockGuard.mock.invocationCallOrder[0]
+  );
   expect(mockGuard.mock.invocationCallOrder[0]).toBeLessThan(
-    mockDeleteAccount.mock.invocationCallOrder[0]
+    mockDeleted.mock.invocationCallOrder[0]
   );
 });
 
@@ -131,7 +150,7 @@ it('a guard that throws deletes nothing', async () => {
   await expect(
     useWalletStore.getState().deleteAccount('pq', FALCON)
   ).rejects.toThrow();
-  expect(mockDeleteAccount).not.toHaveBeenCalled();
+  expect(mockDeleted).not.toHaveBeenCalled();
 });
 
 it('checks the record the caller expects even if the store lags', async () => {
@@ -149,5 +168,5 @@ it('does not consult the guard for other records', async () => {
     keyless: true,
   });
   expect(mockGuard).not.toHaveBeenCalled();
-  expect(mockDeleteAccount).toHaveBeenCalled();
+  expect(mockDeleted).toHaveBeenCalledWith('w');
 });
