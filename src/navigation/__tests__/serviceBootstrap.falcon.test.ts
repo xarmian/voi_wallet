@@ -2,6 +2,9 @@
 // boot never runs it inline: it starts the shared idle-scheduled run when the
 // wallet it loaded holds a post-quantum account, and installs the flag
 // triggers (flag on at load, or turned on later) once, removed on teardown.
+// Also the launch reconcile of post-quantum upgrade markers: in the
+// background once the wallet has loaded, never in signer mode, and never
+// holding up or breaking boot.
 
 import { initializeServices } from '../serviceBootstrap';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -17,11 +20,13 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
 
 let mockWalletAccounts: { type: string }[] | undefined;
 const mockWalletInitialize = jest.fn(async () => {});
+const mockWalletRefresh = jest.fn(async () => {});
 
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: {
     getState: () => ({
       initialize: mockWalletInitialize,
+      refresh: mockWalletRefresh,
       wallet:
         mockWalletAccounts === undefined
           ? null
@@ -30,12 +35,19 @@ jest.mock('@/store/walletStore', () => ({
   },
 }));
 
+// Signer mode skips the network services; the reconcile tests switch to the
+// wallet mode.
+let mockAppMode = 'signer';
 jest.mock('@/store/remoteSignerStore', () => ({
   useRemoteSignerStore: {
     getState: () => ({ initialize: jest.fn(async () => {}) }),
   },
-  // Signer mode skips the network services, which this file does not test.
-  getAppModeEarly: jest.fn(async () => 'signer'),
+  getAppModeEarly: jest.fn(async () => mockAppMode),
+}));
+
+const mockReconcile = jest.fn(async () => 0);
+jest.mock('@/services/wallet/pendingUpgrades', () => ({
+  reconcilePendingUpgrades: () => mockReconcile(),
 }));
 
 jest.mock('@/services/walletconnect', () => ({
@@ -84,6 +96,11 @@ async function boot() {
 
 beforeEach(() => {
   mockWalletAccounts = undefined;
+  mockAppMode = 'signer';
+  mockReconcile.mockReset();
+  mockReconcile.mockResolvedValue(0);
+  mockWalletRefresh.mockClear();
+  mockWalletInitialize.mockClear();
   useExperimentalStore.setState({ postQuantumEnabled: false });
 });
 
@@ -120,4 +137,69 @@ it('installs the flag trigger once, and the teardown removes it', async () => {
   cleanupRef.current?.();
   useExperimentalStore.getState().setPostQuantumEnabled(true);
   expect(start).toHaveBeenCalledTimes(1);
+});
+
+describe('the launch reconcile of upgrade markers', () => {
+  beforeEach(() => {
+    mockAppMode = 'user';
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('runs once, after the wallet has loaded', async () => {
+    let loaded!: () => void;
+    mockWalletInitialize.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          loaded = resolve;
+        })
+    );
+    const cleanupRef = await boot();
+    expect(mockReconcile).not.toHaveBeenCalled();
+    loaded();
+    await flush();
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    cleanupRef.current?.();
+  });
+
+  it('does not hold up boot', async () => {
+    mockReconcile.mockImplementation(() => new Promise(() => {}));
+    const cleanupRef = await boot();
+    expect(mockReconcile).toHaveBeenCalledTimes(1);
+    expect(cleanupRef.current).toBeDefined();
+    cleanupRef.current?.();
+  });
+
+  it('refreshes the wallet only when it cleared a marker', async () => {
+    let cleanupRef = await boot();
+    expect(mockWalletRefresh).not.toHaveBeenCalled();
+    cleanupRef.current?.();
+
+    mockReconcile.mockResolvedValue(1);
+    cleanupRef = await boot();
+    expect(mockWalletRefresh).toHaveBeenCalledTimes(1);
+    cleanupRef.current?.();
+  });
+
+  it('a failing reconcile or refresh does not break boot', async () => {
+    mockReconcile.mockRejectedValue(new Error('unexpected'));
+    let cleanupRef = await boot();
+    expect(cleanupRef.current).toBeDefined();
+    cleanupRef.current?.();
+
+    mockReconcile.mockResolvedValue(1);
+    mockWalletRefresh.mockRejectedValueOnce(new Error('refresh failed'));
+    cleanupRef = await boot();
+    expect(cleanupRef.current).toBeDefined();
+    cleanupRef.current?.();
+  });
+
+  it('never runs in signer mode', async () => {
+    mockAppMode = 'signer';
+    const cleanupRef = await boot();
+    expect(mockReconcile).not.toHaveBeenCalled();
+    cleanupRef.current?.();
+  });
 });

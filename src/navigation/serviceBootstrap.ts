@@ -17,6 +17,7 @@ import {
   invalidateAccountSubscribePasses,
 } from '@/services/notifications/subscribePass';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { reconcilePendingUpgrades } from '@/services/wallet/pendingUpgrades';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import {
   installFalconReadyTriggers,
@@ -120,6 +121,23 @@ export const initializeServices = async ({
     void walletLoaded.then(() => {
       startFalconSelfTestIfHeld(useWalletStore.getState().wallet?.accounts);
     });
+
+    // Settle post-quantum upgrade markers from chain state, in the background
+    // (it reads the network; a signer device has none). It never throws; the
+    // catch is defensive. The store re-reads the wallet only if one cleared.
+    if (!isSignerMode) {
+      void walletLoaded
+        .then(() => reconcilePendingUpgrades())
+        .then((cleared) =>
+          cleared > 0 ? useWalletStore.getState().refresh() : undefined
+        )
+        .catch((error) => {
+          console.warn(
+            'Settling post-quantum upgrades failed:',
+            redactError(error)
+          );
+        });
+    }
 
     // Variables for cleanup - only defined if services are initialized
     let wcService: WalletConnectService | null = null;
