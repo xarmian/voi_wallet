@@ -255,11 +255,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
           const tokenId = token.id;
 
           // For native token (VOI/ALGO - id 0)
-          if (
-            tokenId === 0 ||
-            token.symbol === 'VOI' ||
-            token.symbol === 'ALGO'
-          ) {
+          if (tokenId === 0) {
             const nativeBalance = accountBalance?.amount
               ? String(accountBalance.amount)
               : '0';

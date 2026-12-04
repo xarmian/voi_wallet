@@ -8,6 +8,7 @@
 // up to `retryAttempts` attempts.
 
 import VoiPriceService, { type VoiPriceResponse } from '@/services/price';
+import fixture from './fixtures/markets-voi.json';
 
 type Deferred = {
   resolve: (value: unknown) => void;
@@ -16,7 +17,13 @@ type Deferred = {
 
 function marketDataResponse(price: number): VoiPriceResponse {
   return {
-    marketData: [],
+    marketData: [
+      {
+        ...fixture.marketData.find((row) => row.quote_token_id === 395614)!,
+        price,
+        volume_24h: 0,
+      },
+    ],
     aggregates: {
       totalVolume: 0,
       totalTvl: 0,

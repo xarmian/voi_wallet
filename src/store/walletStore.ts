@@ -32,6 +32,7 @@ import { NetworkId } from '../types/network';
 import EnvoiService, { EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
 import tokenMappingService from '../services/token-mapping';
+import { isExcludedMappingToken } from '../services/token-mapping/excludedTokens';
 import { MultiNetworkBalanceService } from '../services/network/multi-network';
 import {
   TokenMapping,
@@ -668,12 +669,30 @@ const loadPersistedMultiNetworkBalanceCache = async (): Promise<
   try {
     const cached = await AsyncStorage.getItem(MULTI_NETWORK_BALANCE_CACHE_KEY);
     if (cached) {
-      return JSON.parse(cached, (key, value) => {
-        if (value && typeof value === 'object' && value.__bigint) {
-          return BigInt(value.__bigint);
-        }
-        return value;
-      });
+      const parsed: Record<string, PersistedMultiNetworkBalanceData> =
+        JSON.parse(cached, (key, value) => {
+          if (value && typeof value === 'object' && value.__bigint) {
+            return BigInt(value.__bigint);
+          }
+          return value;
+        });
+      // An entry built while an excluded token was still mapped carries it
+      // inside a merged asset: drop the entry so the next fetch rebuilds it.
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          ([, entry]) =>
+            !entry?.balance?.assets?.some(
+              (asset) =>
+                asset.isMapped &&
+                asset.sourceBalances?.some((source) =>
+                  isExcludedMappingToken(
+                    source.networkId,
+                    source.balance?.assetId
+                  )
+                )
+            )
+        )
+      );
     }
   } catch (error) {
     console.warn(

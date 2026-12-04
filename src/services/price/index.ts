@@ -1,6 +1,12 @@
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 
+// Humble wVOI/aUSDC on Voi quotes USD per VOI with aUSDC valued at $1.
+const HUMBLE_WVOI_TOKEN_ID = 390001;
+const HUMBLE_AUSDC_TOKEN_ID = 395614;
+// Pool ID for the Humble wVOI/aUSDC USD price source.
+const HUMBLE_WVOI_AUSDC_POOL_ID = 395553;
+
 export interface VoiMarketData {
   trading_pair_id: number;
   exchange: string;
@@ -121,7 +127,22 @@ export class VoiPriceService {
     const request: Promise<number> = (async () => {
       try {
         const response = await this.fetchVoiMarketData();
-        const price = response.aggregates.weightedAveragePrice;
+        const pool = response.marketData.find(
+          (row) =>
+            row.exchange?.toLowerCase() === 'humble' &&
+            row.network?.toLowerCase() === 'voi' &&
+            row.trading_pair_id === HUMBLE_WVOI_AUSDC_POOL_ID &&
+            row.base_token_id === HUMBLE_WVOI_TOKEN_ID &&
+            row.quote_token_id === HUMBLE_AUSDC_TOKEN_ID
+        );
+        const price = pool?.price;
+        if (
+          typeof price !== 'number' ||
+          !Number.isFinite(price) ||
+          price <= 0
+        ) {
+          throw new VoiPriceError('Missing or invalid Humble wVOI/aUSDC price');
+        }
 
         // Cache the price — unless clearCache() ran while this was in flight,
         // in which case the callers still get the price but the cache stays
@@ -185,10 +206,7 @@ export class VoiPriceService {
 
       const data: VoiPriceResponse = await response.json();
 
-      if (
-        !data.aggregates ||
-        typeof data.aggregates.weightedAveragePrice !== 'number'
-      ) {
+      if (!Array.isArray(data.marketData)) {
         throw new VoiPriceError('Invalid response format from VOI price API');
       }
 

@@ -395,6 +395,51 @@ describe('balance stamp commit paths', () => {
       expect(state().balance?.amount).toBe(1n);
     }
   );
+  it('drops a cached multi-network balance that maps ASA 2320775407 into VOI', async () => {
+    const source = (networkId: NetworkId, assetId: number, amount: string) => ({
+      networkId,
+      balance: { assetId, amount: { __bigint: amount }, decimals: 6 },
+    });
+    const cached = (sources: ReturnType<typeof source>[]) => ({
+      balance: {
+        address: 'X',
+        combinedAmount: { __bigint: '12' },
+        minBalance: { __bigint: '0' },
+        assets: [
+          {
+            assetId: 0,
+            amount: { __bigint: '12' },
+            decimals: 6,
+            symbol: 'VOI',
+            mappingId: 'voi-voi',
+            isMapped: true,
+            primaryNetwork: network,
+            sourceBalances: sources,
+          },
+        ],
+        sourceNetworks: [network, otherNetwork],
+        perNetworkAmounts: {},
+      },
+      lastUpdated: 1,
+    });
+    mockStorage['@voi_wallet_multi_network_balance_cache'] = JSON.stringify({
+      source_multi: cached([
+        source(network, 0, '5'),
+        source(otherNetwork, 2320775407, '7'),
+      ]),
+      signer_multi: cached([source(network, 0, '5')]),
+    });
+    useWalletStore.setState({
+      accountStates: {},
+      viewMode: 'single-network',
+    });
+    await useWalletStore.getState().setViewMode('multi-network');
+    const states = useWalletStore.getState().accountStates;
+    expect(states.source?.multiNetworkBalance).toBeUndefined();
+    expect(
+      states.signer?.multiNetworkBalance?.assets[0].sourceBalances
+    ).toHaveLength(1);
+  });
   it.each(['account', 'network-switch', 'all'])(
     '%s clear clears the stamp',
     async (action) => {

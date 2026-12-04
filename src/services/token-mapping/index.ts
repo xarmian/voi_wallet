@@ -14,11 +14,54 @@ import {
   VOI_ARC200_TOKEN_MAPPINGS,
 } from '@/constants/token-mappings';
 import { fetchBuffered } from '@/utils/fetchBuffered';
+import { isExcludedMappingToken } from './excludedTokens';
 
 const CACHE_KEY = '@voi_wallet_token_mappings';
 const CACHE_TIMESTAMP_KEY = '@voi_wallet_token_mappings_timestamp';
 const CACHE_VERSION_KEY = '@voi_wallet_token_mappings_version';
-const CURRENT_CACHE_VERSION = '8'; // Increment this when token mappings structure changes
+const CURRENT_CACHE_VERSION = '9'; // Increment this when token mappings structure changes
+
+function normalizeMappings(mappings: TokenMapping[]): TokenMapping[] {
+  const nativeVoi: TokenMapping = {
+    mappingId: 'voi-voi',
+    name: 'VOI',
+    tokens: [
+      {
+        networkId: NetworkId.VOI_MAINNET,
+        assetId: 0,
+        symbol: 'VOI',
+        decimals: 6,
+      },
+    ],
+    verified: true,
+    metadata: { description: 'Native VOI on Voi' },
+  };
+  const normalized: TokenMapping[] = [];
+  let hasNativeVoi = false;
+
+  for (const mapping of mappings) {
+    if (mapping.mappingId === nativeVoi.mappingId) {
+      if (!hasNativeVoi) {
+        normalized.push(nativeVoi);
+        hasNativeVoi = true;
+      }
+      continue;
+    }
+
+    const tokens = mapping.tokens.filter(
+      (token) =>
+        !isExcludedMappingToken(token.networkId, token.assetId) &&
+        !(token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0)
+    );
+    // A mapping needs two tokens; voi-voi above is the one exception.
+    if (tokens.length >= 2) {
+      normalized.push({ ...mapping, tokens });
+    }
+  }
+
+  if (!hasNativeVoi) normalized.push(nativeVoi);
+  return normalized;
+}
 
 /**
  * Convert ARAMID_TOKEN_MAPPINGS and VOI_ARC200_TOKEN_MAPPINGS to TokenMapping format
@@ -145,7 +188,7 @@ function convertAramidMappingsToTokenMappings(): TokenMapping[] {
     }
   }
 
-  return mappings;
+  return normalizeMappings(mappings);
 }
 
 /**
@@ -455,7 +498,7 @@ export class TokenMappingService {
       return true;
     });
 
-    return validMappings;
+    return normalizeMappings(validMappings);
   }
 
   /**
@@ -506,7 +549,7 @@ export class TokenMappingService {
         return null;
       }
 
-      const mappings: TokenMapping[] = JSON.parse(cachedData);
+      const mappings = normalizeMappings(JSON.parse(cachedData));
       console.log(
         `[TokenMappingService] Loaded ${mappings.length} mappings from cache:`,
         mappings.map((m) => m.mappingId)

@@ -841,11 +841,7 @@ export default function SwapScreen() {
       const tokenId = inputToken.id;
 
       // Check for native token (VOI/ALGO)
-      if (
-        tokenId === NATIVE_TOKEN_ID ||
-        inputToken.symbol === 'VOI' ||
-        inputToken.symbol === 'ALGO'
-      ) {
+      if (tokenId === NATIVE_TOKEN_ID) {
         const balance = BigInt(accountBalance.amount || '0');
         const value = Number(balance) / Math.pow(10, 6);
         return value.toLocaleString(undefined, {

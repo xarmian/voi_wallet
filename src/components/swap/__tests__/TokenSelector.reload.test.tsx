@@ -13,7 +13,7 @@
  */
 
 import React from 'react';
-import { render, waitFor } from '@testing-library/react-native';
+import { render, waitFor, fireEvent } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
 
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -32,7 +32,21 @@ jest.mock('@/utils/tokenImages', () => ({ getTokenImageSource: () => null }));
 // load path uses the store balance (no NetworkService round-trip).
 const mockState = {
   wallet: { accounts: [{ id: 'acc1', address: 'ADDR1' }] },
-  accountStates: { acc1: { balance: { amount: 1000000, assets: [] } } },
+  accountStates: {
+    acc1: {
+      balance: {
+        amount: 1000000,
+        assets: [
+          {
+            assetId: 2320775407,
+            amount: 7000000,
+            decimals: 6,
+            assetType: 'asa',
+          },
+        ],
+      },
+    },
+  },
 };
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (s: unknown) => unknown) => selector(mockState),
@@ -46,6 +60,7 @@ const TOKENS = [
   { id: 1, symbol: 'AAA', name: 'Token A', decimals: 6 },
   { id: 2, symbol: 'BBB', name: 'Token B', decimals: 6 },
   { id: 3, symbol: 'CCC', name: 'Token C', decimals: 6 },
+  { id: 2320775407, symbol: 'VOI', name: 'aVOI', decimals: 6 },
 ];
 jest.mock('@/services/swap', () => ({
   SwapService: {
@@ -82,4 +97,26 @@ describe('TokenSelector token list (TASK-246)', () => {
     expect(getByText('CCC')).toBeTruthy();
     expect(queryByText('AAA')).toBeNull();
   });
+});
+
+it('uses the ASA balance for token 2320775407 even when its symbol is VOI', async () => {
+  const onSelect = jest.fn();
+  const view = await render(
+    <TokenSelector
+      visible
+      accountId="acc1"
+      networkId={NetworkId.VOI_MAINNET}
+      onClose={jest.fn()}
+      onSelect={onSelect}
+    />
+  );
+  await waitFor(() => expect(view.getByText('aVOI')).toBeTruthy());
+  fireEvent.press(view.getByText('aVOI'));
+  expect(onSelect).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: 2320775407,
+      balance: '7000000',
+      balanceFormatted: '7',
+    })
+  );
 });

@@ -28,6 +28,7 @@ import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import tokenMappingService from '@/services/token-mapping';
 import type { TokenMapping } from '@/services/token-mapping/types';
+import { findMappingForRouteAsset } from '@/utils/routeAssetMapping';
 import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
 import {
   formatNativeBalance,
@@ -148,6 +149,12 @@ export default function SendScreen() {
   const contextAssetName = routeParams?.assetName;
   const contextNftToken = routeParams?.nftToken;
   const contextMappingId = routeParams?.mappingId;
+  // The network an asset id from the route belongs to. Asset ids repeat
+  // across networks (0 is the native token everywhere), so a mapping lookup
+  // by id alone must also match this network.
+  const routeNamesNetwork = !!routeParams?.networkId;
+  const contextNetworkId =
+    (routeParams?.networkId as NetworkId | undefined) || currentNetwork;
 
   // State for the network-specific asset ID
   const [networkSpecificAssetId, setNetworkSpecificAssetId] = useState<
@@ -171,9 +178,11 @@ export default function SendScreen() {
       // Get all mappings
       const mappings = await tokenMappingService.getTokenMappings();
 
-      // Find which mapping contains this asset ID (on ANY network)
-      const mapping = mappings.find((m) =>
-        m.tokens.some((t) => t.assetId === initialAssetId)
+      const mapping = findMappingForRouteAsset(
+        mappings,
+        initialAssetId,
+        contextNetworkId,
+        routeNamesNetwork
       );
 
       if (mapping) {
@@ -193,7 +202,13 @@ export default function SendScreen() {
     };
 
     resolveAssetId();
-  }, [selectedNetworkId, routeParams?.assetId, routeParams?.asset]);
+  }, [
+    selectedNetworkId,
+    routeParams?.assetId,
+    routeParams?.asset,
+    contextNetworkId,
+    routeNamesNetwork,
+  ]);
 
   const contextAssetId = networkSpecificAssetId;
 
@@ -502,8 +517,11 @@ export default function SendScreen() {
           (() => {
             const mapping = contextMappingId
               ? mappings.find((m) => m.mappingId === contextMappingId)
-              : mappings.find((m) =>
-                  m.tokens.some((t) => t.assetId === initialAssetId)
+              : findMappingForRouteAsset(
+                  mappings,
+                  initialAssetId,
+                  contextNetworkId,
+                  routeNamesNetwork
                 );
             return mapping
               ? assets.filter(
@@ -530,6 +548,8 @@ export default function SendScreen() {
     multiNetworkBalance?.assets,
     initialAssetId,
     contextMappingId,
+    contextNetworkId,
+    routeNamesNetwork,
     tokenMappings,
   ]);
 
@@ -595,8 +615,11 @@ export default function SendScreen() {
           // If mappingId is provided, use it directly (most reliable)
           let mapping = contextMappingId
             ? mappings.find((m) => m.mappingId === contextMappingId)
-            : mappings.find((m) =>
-                m.tokens.some((t) => t.assetId === initialAssetId)
+            : findMappingForRouteAsset(
+                mappings,
+                initialAssetId,
+                contextNetworkId,
+                routeNamesNetwork
               );
 
           if (mapping) {

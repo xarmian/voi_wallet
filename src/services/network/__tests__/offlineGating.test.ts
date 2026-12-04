@@ -12,6 +12,7 @@
 
 import algosdk from 'algosdk';
 import type { ConnectivityState } from '@/platform';
+import priceFixture from '@/services/price/__tests__/fixtures/markets-voi.json';
 
 // token-mapping (one of the deliberately-ungated services asserted below)
 // reaches AsyncStorage, whose native module is absent under jest.
@@ -200,7 +201,14 @@ describe('offline gating of retry ladders (TASK-191)', () => {
       goOnline();
       fetchMock.mockResolvedValue(
         jsonResponse({
-          marketData: [],
+          marketData: [
+            {
+              ...priceFixture.marketData.find(
+                (row) => row.quote_token_id === 395614
+              )!,
+              price: 0.42,
+            },
+          ],
           aggregates: {
             totalVolume: 0,
             totalTvl: 0,
