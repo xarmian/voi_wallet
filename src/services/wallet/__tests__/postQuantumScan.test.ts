@@ -495,7 +495,7 @@ describe('a background re-run (source rescan)', () => {
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
   });
 
-  it('with the same hit count as before it publishes nothing', async () => {
+  it('with no more hits than before (the same count) it publishes nothing', async () => {
     await startBackgroundSaltScan(
       { ...RESCAN, previousHitCount: 1 },
       deps({
@@ -508,7 +508,110 @@ describe('a background re-run (source rescan)', () => {
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
   });
 
-  it('with a changed hit count it publishes a rescan notice with its one row', async () => {
+  it('a cancelled re-run with new hits shows nothing, and keeps the higher count', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 0 },
+      deps({
+        status: 'cancelled',
+        hits: [HIT, HIT2],
+        durationMs: 4,
+        candidateCount: 118,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        status: 'cancelled',
+        hitCount: 2,
+        durationMs: 4,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('a cancelled re-run adds nothing to a notice already up', async () => {
+    phraseNotice();
+    const before = useRestoreNoticeStore.getState().notice;
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 0 },
+      deps({
+        status: 'cancelled',
+        hits: [HIT],
+        durationMs: 4,
+        candidateCount: 118,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBe(before);
+  });
+
+  it('an incomplete re-run with fewer hits shows nothing and keeps the higher stored count', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 3 },
+      deps({
+        status: 'incomplete',
+        hits: [HIT],
+        durationMs: 60000,
+        candidateCount: 118,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        status: 'incomplete',
+        hitCount: 3,
+        durationMs: 60000,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('an incomplete re-run with more hits stores its own count', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 1 },
+      deps({
+        status: 'incomplete',
+        hits: [HIT, HIT2],
+        durationMs: 60000,
+        candidateCount: 118,
+      })
+    );
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        status: 'incomplete',
+        hitCount: 2,
+        durationMs: 60000,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('a complete re-run with fewer hits shows nothing and stores the lower count', async () => {
+    await startBackgroundSaltScan(
+      { ...RESCAN, previousHitCount: 2 },
+      deps({
+        status: 'complete',
+        hits: [HIT],
+        durationMs: 9,
+        candidateCount: 118,
+      })
+    );
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    expect(mockUpdate).toHaveBeenCalledWith({
+      id: 'pq-1',
+      saltScan: {
+        completedAt: 4242,
+        status: 'complete',
+        hitCount: 1,
+        durationMs: 9,
+        rescans: 2,
+      },
+    });
+  });
+
+  it('with more hits than before it publishes a rescan notice with its one row', async () => {
     await startBackgroundSaltScan(
       { ...RESCAN, previousHitCount: 1 },
       deps({
@@ -538,7 +641,7 @@ describe('a background re-run (source rescan)', () => {
     });
   });
 
-  it('hits with no previous summary count as changed', async () => {
+  it('hits with no previous summary count as more than before', async () => {
     await startBackgroundSaltScan(
       RESCAN,
       deps({

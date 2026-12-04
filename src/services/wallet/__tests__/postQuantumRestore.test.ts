@@ -471,7 +471,13 @@ describe('the notice it publishes', () => {
     expect(useRestoreNoticeStore.getState().notice?.source).toBe('phrase');
   });
 
-  it('with no notice showing, nothing is cancelled', async () => {
+  it('with no notice showing, running scans (a background re-run) are still cancelled, before the new scan starts', async () => {
+    const order: string[] = [];
+    mockCancelScans.mockImplementationOnce(() => order.push('cancel'));
+    mockStartScan.mockImplementationOnce(async () => {
+      order.push('start');
+      return null;
+    });
     await importResolvedPhrase({
       plan: 'post-quantum',
       mnemonic: MNEMONIC,
@@ -479,7 +485,7 @@ describe('the notice it publishes', () => {
       resolution: resolution(),
       importers: importers(),
     });
-    expect(mockCancelScans).not.toHaveBeenCalled();
+    expect(order).toEqual(['cancel', 'start']);
   });
 
   it('a wipe during the import publishes no notice and starts no scan', async () => {

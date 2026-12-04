@@ -5,7 +5,8 @@
  * summary is persisted on the record (completedAt only for a complete scan)
  * and the result is shown in the restore-result notice. A background re-run
  * (postQuantumRescan.ts) runs the same scan, but shows its result only when
- * the hit count changed, and never while it runs.
+ * it found more hits than before (never a cancelled one), and never while it
+ * runs.
  */
 import { MultiAccountWalletService } from '@/services/wallet';
 import { isFalconAvailable } from '@/services/secure/falcon/falconKeys';
@@ -36,13 +37,17 @@ export interface SaltScanTarget {
   publicKey: Uint8Array;
   /**
    * 'phrase' and 'file': the scan a restore starts, shown in the notice while
-   * it runs. 'rescan': a background re-run, shown only when its hit count
-   * changed.
+   * it runs. 'rescan': a background re-run, shown only when it found more
+   * hits than before (and was not cancelled).
    */
   source: 'phrase' | 'file' | 'rescan';
   /** A re-run's count, written on its summary ('rescan' only). */
   rescans?: number;
-  /** The hit count of the summary a re-run replaces ('rescan' only). */
+  /**
+   * The hit count of the summary a re-run replaces ('rescan' only): it shows
+   * only more hits than this, and an incomplete or cancelled re-run never
+   * stores fewer.
+   */
   previousHitCount?: number;
   /**
    * The wipe epoch when a queue (a file restore's) queued this scan: it does
@@ -157,6 +162,7 @@ export async function startBackgroundSaltScan(
     return null;
   }
   const rescan = target.source === 'rescan';
+  const previousHitCount = target.previousHitCount ?? 0;
   if (!rescan) {
     const store = useRestoreNoticeStore.getState();
     if (!store.notice) store.publish(emptyNotice(target.source));
@@ -207,18 +213,31 @@ export async function startBackgroundSaltScan(
       durationMs: result.durationMs,
     }));
   } else if (
-    result.hits.length > 0 &&
-    result.hits.length !== (target.previousHitCount ?? 0)
+    result.status !== 'cancelled' &&
+    result.hits.length > previousHitCount
   ) {
-    // Only a result that changed is news.
+    // Only new hits are news: not fewer (a partial run, or a drop), and not
+    // a cancelled run (dismissed, or replaced by a restore).
     showRescan(target, result);
   }
   const summary = saltScanSummary(result, deps.now());
   try {
     await MultiAccountWalletService.updateAccountMetadata({
       id: target.accountId,
-      // A restore-time scan writes no count, which resets it.
-      saltScan: rescan ? { ...summary, rescans: target.rescans } : summary,
+      // A restore-time scan writes no count, which resets it. A re-run that
+      // did not complete may have missed hits an earlier scan found: it keeps
+      // the higher count. A complete one's count is the count.
+      saltScan: rescan
+        ? {
+            ...summary,
+            ...(result.status === 'complete'
+              ? {}
+              : {
+                  hitCount: Math.max(previousHitCount, result.hits.length),
+                }),
+            rescans: target.rescans,
+          }
+        : summary,
     });
   } catch (error) {
     // The account may be gone (deleted meanwhile); the notice still shows.

@@ -7,14 +7,18 @@
  * It scans with the record's stored Falcon public key, and only once
  * storedFalconPublicKey has checked that key against the record's address and
  * salt: a record without one is skipped, and one whose key does not check out
- * is skipped and logged by id, its key left as it is. Each re-run is counted
- * on the record's summary before its lookups start, so a run cut short by the
- * app closing still counts, and a record is not re-run once it has 3.
+ * is skipped and logged by id, its key left as it is. It reads the accounts
+ * before it waits for Falcon, and a wallet with nothing to re-run never starts
+ * the Falcon self-test. Each re-run is counted on the record's summary before
+ * its lookups start (MultiAccountWalletService.beginSaltRescan, on the record
+ * as it is then), so a run cut short by the app closing still counts, and a
+ * record is not re-run once it has 3.
  *
  * Like a file restore's queue: one scan at a time, each after the last one's
  * lookups have settled (so the per-network request limit holds), within the
- * scan's own time box; a cancel or a wipe starts no further scan. The result
- * is shown only when its hit count changed (postQuantumScan.ts).
+ * scan's own time box. A cancel or a wipe from the moment it fires starts no
+ * further scan. The result is shown only when it found more hits than before
+ * (postQuantumScan.ts).
  */
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AppLockSignal } from '@/services/secure/appLockState';
@@ -22,7 +26,11 @@ import { storedFalconPublicKey } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { useRemoteSignerStore } from '@/store/remoteSignerStore';
-import { AccountType, type AccountMetadata } from '@/types/wallet';
+import {
+  AccountType,
+  type AccountMetadata,
+  type FalconAccountMetadata,
+} from '@/types/wallet';
 import { redactError } from '@/utils/logRedaction';
 import { saltScanGeneration, startBackgroundSaltScan } from './postQuantumScan';
 
@@ -75,7 +83,11 @@ export function startSaltRescanAfterUnlock(
     fired = true;
     unsubscribe?.();
     unsubscribe = undefined;
-    void rescan(deps).catch((error) => {
+    // The gates as the re-run fires, before anything it awaits: a cancel or a
+    // wipe from here on stops it.
+    const generation = saltScanGeneration();
+    const epoch = wipeEpoch();
+    void rescan(deps, generation, epoch).catch((error) => {
       console.warn('Post-quantum salt re-run failed:', redactError(error));
     });
   };
@@ -91,23 +103,26 @@ export function startSaltRescanAfterUnlock(
   };
 }
 
-async function rescan(deps: RescanDeps): Promise<void> {
-  if (!deps.enabled()) return;
-  if (!(await deps.ready())) return;
-  const accounts = await deps.readAccounts();
-
-  const generation = saltScanGeneration();
-  const epoch = wipeEpoch();
+async function rescan(
+  deps: RescanDeps,
+  generation: number,
+  epoch: number
+): Promise<void> {
   const stopped = () =>
     saltScanGeneration() !== generation || wipedSince(epoch);
+  if (!deps.enabled() || stopped()) return;
+  const accounts = await deps.readAccounts();
+  if (stopped()) return;
 
+  const candidates: {
+    account: FalconAccountMetadata;
+    publicKey: Uint8Array;
+  }[] = [];
   for (const account of accounts) {
-    if (stopped()) return;
     if (account.type !== AccountType.FALCON) continue;
     const previous = account.saltScan;
     if (previous?.status === 'complete') continue;
-    const previousRescans = previous?.rescans ?? 0;
-    if (previousRescans >= SALT_RESCAN_LIMIT) continue;
+    if ((previous?.rescans ?? 0) >= SALT_RESCAN_LIMIT) continue;
 
     const publicKey = storedFalconPublicKey(account);
     if (!publicKey) {
@@ -120,27 +135,35 @@ async function rescan(deps: RescanDeps): Promise<void> {
       }
       continue;
     }
+    candidates.push({ account, publicKey });
+  }
+  // Nothing to re-run: the Falcon self-test is not started for nothing.
+  if (candidates.length === 0) return;
 
-    const rescans = previousRescans + 1;
-    const previousHitCount = previous?.hitCount ?? 0;
+  if (!(await deps.ready())) return;
+  if (stopped()) return;
+
+  for (const { account, publicKey } of candidates) {
+    if (stopped()) return;
+    // Checked and counted on the record as it is now, not the snapshot above:
+    // it may have been completed, re-run or removed meanwhile.
+    let begun: Awaited<
+      ReturnType<typeof MultiAccountWalletService.beginSaltRescan>
+    >;
     try {
-      await MultiAccountWalletService.updateAccountMetadata({
-        id: account.id,
-        saltScan: {
-          status: 'incomplete',
-          hitCount: previousHitCount,
-          durationMs: previous?.durationMs ?? 0,
-          rescans,
-        },
-      });
+      begun = await MultiAccountWalletService.beginSaltRescan(
+        account.id,
+        SALT_RESCAN_LIMIT
+      );
     } catch (error) {
-      // The account may be gone (deleted meanwhile): nothing to scan.
       console.warn(
         'Could not record the salt re-run; skipped:',
         redactError(error)
       );
       continue;
     }
+    if (stopped()) return;
+    if (!begun) continue;
 
     try {
       const result = await deps.runScan({
@@ -149,8 +172,8 @@ async function rescan(deps: RescanDeps): Promise<void> {
         salt: account.salt,
         publicKey,
         source: 'rescan',
-        rescans,
-        previousHitCount,
+        rescans: begun.rescans,
+        previousHitCount: begun.previousHitCount,
         queuedEpoch: epoch,
       });
       await result?.settled;

@@ -158,6 +158,9 @@ const LEGACY_READ_OFF_CHAIN_MS = 5000;
 let walletResetEpoch = 0;
 let walletWriteChain: Promise<unknown> = Promise.resolve();
 
+/** beginSaltRescan's updater found nothing to count: it writes nothing. */
+class NoSaltRescan extends Error {}
+
 export class MultiAccountWalletService {
   private static readonly STORAGE_PREFIX = 'voi_account_';
   private static readonly WALLET_KEY = 'voi_wallet_metadata';
@@ -1914,6 +1917,61 @@ export class MultiAccountWalletService {
       } as AccountMetadata;
       return wallet;
     }, readEpoch);
+  }
+
+  /**
+   * Counts a background re-run of a post-quantum record's salt scan before
+   * its lookups start, so a run cut short by the app closing still counts.
+   * The check and the count are one write on the record as it is now (not a
+   * snapshot the caller read earlier): null, with nothing written, when the
+   * record is gone or not post-quantum, its last scan completed, or it has
+   * been re-run `limit` times. Else the summary reads incomplete, keeps its
+   * hit count and duration, and carries the new count; returns that count
+   * and the hit count of the summary it replaced.
+   */
+  static async beginSaltRescan(
+    accountId: string,
+    limit: number
+  ): Promise<{ rescans: number; previousHitCount: number } | null> {
+    const readEpoch = walletResetEpoch;
+    let begun = null as { rescans: number; previousHitCount: number } | null;
+    try {
+      await this.storeWallet((wallet) => {
+        begun = null;
+        const index = wallet
+          ? wallet.accounts.findIndex((acc) => acc.id === accountId)
+          : -1;
+        const account = index === -1 ? undefined : wallet!.accounts[index];
+        if (!account || account.type !== AccountType.FALCON) {
+          throw new NoSaltRescan();
+        }
+        const previous = account.saltScan;
+        const previousRescans = previous?.rescans ?? 0;
+        if (previous?.status === 'complete' || previousRescans >= limit) {
+          throw new NoSaltRescan();
+        }
+        begun = {
+          rescans: previousRescans + 1,
+          previousHitCount: previous?.hitCount ?? 0,
+        };
+        wallet!.accounts[index] = {
+          ...account,
+          saltScan: {
+            status: 'incomplete',
+            hitCount: begun.previousHitCount,
+            durationMs: previous?.durationMs ?? 0,
+            rescans: begun.rescans,
+          },
+        };
+        return wallet!;
+      }, readEpoch);
+    } catch (error) {
+      if (error instanceof NoSaltRescan) return null;
+      throw error;
+    }
+    // A reset since the read skips the write (storeWallet): nothing counted.
+    if (readEpoch !== walletResetEpoch) return null;
+    return begun;
   }
 
   static async updateAccountLabel(

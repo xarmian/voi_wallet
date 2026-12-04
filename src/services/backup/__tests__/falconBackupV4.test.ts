@@ -933,6 +933,59 @@ describe('the file-restore scan queue stops and drains', () => {
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
   });
 
+  /** A background re-run in flight (it shows no notice while it runs). */
+  async function runningRescan() {
+    const run = untilCancelled();
+    const result = realStartScan(
+      {
+        accountId: 'rescanned',
+        address: 'RESCANNED',
+        salt: 1,
+        publicKey: new Uint8Array([1]),
+        source: 'rescan',
+        rescans: 1,
+        previousHitCount: 0,
+      },
+      { enabled: () => true, available: () => true, run }
+    );
+    await until(() => run.mock.calls.length === 1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    const signal = () => run.mock.calls[0][0].signal!;
+    return { result, aborted: () => signal().aborted };
+  }
+
+  it('a file restore with post-quantum accounts cancels a re-run in flight, then runs its own queue', async () => {
+    const rescan = await runningRescan();
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    expect(rescan.aborted()).toBe(true);
+    expect((await rescan.result)?.status).toBe('cancelled');
+    // Its own queue was built after the cancel: scan 1 starts.
+    await until(() => run.mock.calls.length === 1);
+    const rows = useRestoreNoticeStore.getState().notice!.scans;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].accountId).not.toBe('rescanned');
+    postQuantumScan.cancelBackgroundSaltScans();
+    await flush();
+  });
+
+  it('a file restore with no post-quantum account cancels nothing', async () => {
+    const rescan = await runningRescan();
+    const cancel = jest.spyOn(postQuantumScan, 'cancelBackgroundSaltScans');
+    await performFullRestore(
+      [standardRecord('std')],
+      {} as never,
+      [],
+      {} as never
+    );
+    await flush();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(rescan.aborted()).toBe(false);
+    postQuantumScan.cancelBackgroundSaltScans();
+    await rescan.result;
+  });
+
   it('a cancel during scan 1 of 2: scan 2 never starts', async () => {
     const run = untilCancelled();
     scanWith(run);

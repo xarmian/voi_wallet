@@ -56,6 +56,7 @@ import {
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
+  cancelBackgroundSaltScans,
   saltScanGeneration,
   startBackgroundSaltScan,
   type SaltScanTarget,
@@ -1691,7 +1692,11 @@ export async function performFullRestore(
   // each after the last one's lookups have settled (not just its result,
   // which a cancel or the time box resolves early), so the per-network
   // request limit holds across them. A cancel (dismissing the notice, a new
-  // notice) or a wipe stops the queue: no further scan starts.
+  // notice) or a wipe stops the queue: no further scan starts. A scan already
+  // running (a background re-run shows nothing while it runs) is cancelled
+  // first, so it never runs alongside this queue; before the queue captures
+  // the generation, so that cancel does not stop the queue itself.
+  if (accountCounts.falconLanded.length > 0) cancelBackgroundSaltScans();
   const scanGeneration = saltScanGeneration();
   const scansStopped = () =>
     saltScanGeneration() !== scanGeneration || wipedSince(epoch);
