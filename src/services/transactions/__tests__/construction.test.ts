@@ -99,6 +99,11 @@ jest.mock('@/services/secure/keyManager', () => ({
       signingAddress: sender,
     })),
     getLedgerSigningInfo: jest.fn(),
+    // An ed25519 signer: the builders resolve the fee scheme from it.
+    resolveSigningRoute: jest.fn(async (address: string) => ({
+      kind: 'software',
+      signingAddress: address,
+    })),
   },
 }));
 jest.mock('@/services/security/transactionTracker', () => ({

@@ -20,7 +20,21 @@ import {
   subtractBigIntSafe,
 } from '@/utils/bigint';
 import { SECURITY_CONFIG, SECURITY_MESSAGES } from '@/config/security';
-import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  SecureKeyManager,
+  type PostQuantumSigningOptions,
+} from '@/services/secure/keyManager';
+import {
+  FalconFeeTooLowError,
+  FalconSigningCheckError,
+  POST_QUANTUM_UNAVAILABLE_COPY,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
+import {
+  FalconEntropyLengthError,
+  FalconSelfCheckError,
+  FalconUnavailableError,
+} from '@/services/secure/falcon/falconKeys';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
   findOwnKeySigner,
@@ -38,6 +52,29 @@ import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { useWalletStore } from '@/store/walletStore';
 import { errorKind, redactError } from '@/utils/logRedaction';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  applyFalconPerByteFee,
+  senderFeeParams,
+  signerSchemeFor,
+  type SignerScheme,
+} from './pqFees';
+
+/**
+ * A post-quantum refusal from the signer: a path without the opt-in, a fee
+ * below the Falcon floor, a failed network or fee check, a failed self-check,
+ * or Falcon unusable here. None is a device problem, so none is relabelled or
+ * retried (a retry would only read the key again).
+ */
+function isPostQuantumRefusal(error: unknown): boolean {
+  return (
+    error instanceof PostQuantumUnsupportedError ||
+    error instanceof FalconFeeTooLowError ||
+    error instanceof FalconSigningCheckError ||
+    error instanceof FalconSelfCheckError ||
+    error instanceof FalconUnavailableError ||
+    error instanceof FalconEntropyLengthError
+  );
+}
 
 export interface TransactionParams {
   preparedArc200Group?: Arc200TransactionGroup;
@@ -89,8 +126,19 @@ export class TransactionService {
     }
   >();
 
-  private static getTransactionCacheKey(params: TransactionParams): string {
+  /**
+   * The unsigned-transaction cache key. The network and the signer scheme are
+   * part of it: the same send on another network, or after the sender's
+   * signer changed scheme (a rekey to a post-quantum key), must not reuse a
+   * transaction built with another genesis or fee.
+   */
+  private static getTransactionCacheKey(
+    params: TransactionParams,
+    scheme: SignerScheme
+  ): string {
     const normalized = {
+      networkId: params.networkId ?? null,
+      scheme,
       from: params.from,
       to: params.to,
       // JSON.stringify throws on bigint; serialize to string so the cache key
@@ -105,16 +153,41 @@ export class TransactionService {
     return JSON.stringify(normalized);
   }
 
+  private static async transactionCacheKeyFor(
+    params: TransactionParams
+  ): Promise<string> {
+    return TransactionService.getTransactionCacheKey(
+      params,
+      await signerSchemeFor(params.from, params.networkId)
+    );
+  }
+
+  /** The rekey cache key, with the network and the signer scheme in it. */
   private static getRekeyCacheKey(params: {
     fromAddress: string;
     rekeyToAddress?: string;
     note?: string;
     reverse?: boolean;
+    networkId?: NetworkId;
+    scheme: SignerScheme;
   }): string {
     const base = params.reverse ? 'rekey:reverse' : 'rekey';
-    return `${base}:${params.fromAddress}:${params.rekeyToAddress ?? ''}:${
-      params.note ?? ''
-    }`;
+    return `${base}:${params.networkId ?? ''}:${params.scheme}:${
+      params.fromAddress
+    }:${params.rekeyToAddress ?? ''}:${params.note ?? ''}`;
+  }
+
+  private static async rekeyCacheKeyFor(params: {
+    fromAddress: string;
+    rekeyToAddress?: string;
+    note?: string;
+    reverse?: boolean;
+    networkId?: NetworkId;
+  }): Promise<string> {
+    return TransactionService.getRekeyCacheKey({
+      ...params,
+      scheme: await signerSchemeFor(params.fromAddress, params.networkId),
+    });
   }
 
   private static getCachedTransaction(
@@ -201,14 +274,14 @@ export class TransactionService {
   /**
    * Expose the cached unsigned transaction for recovery flows.
    */
-  static getCachedUnsignedTransaction(
+  static async getCachedUnsignedTransaction(
     params: TransactionParams
-  ): UnsignedTransaction | UnsignedTransactionGroup | null {
+  ): Promise<UnsignedTransaction | UnsignedTransactionGroup | null> {
     // ARC-200 decisions depend on current escrow state; never reuse the cache.
     if (TransactionService.determineAssetType(params) === 'arc200') {
       return params.preparedArc200Group ?? null;
     }
-    const cacheKey = TransactionService.getTransactionCacheKey(params);
+    const cacheKey = await TransactionService.transactionCacheKeyFor(params);
     const cached = TransactionService.getCachedTransaction(cacheKey);
     return cached;
   }
@@ -264,7 +337,7 @@ export class TransactionService {
     if (TransactionService.determineAssetType(params) === 'arc200') {
       return TransactionService.buildArc200Transaction(params);
     }
-    const cacheKey = TransactionService.getTransactionCacheKey(params);
+    const cacheKey = await TransactionService.transactionCacheKeyFor(params);
     const cached = TransactionService.getCachedTransaction(cacheKey);
     if (cached) {
       return cached;
@@ -332,7 +405,11 @@ export class TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      const fee = await senderFeeParams(
+        networkService,
+        params.from,
+        params.networkId
+      );
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error('Invalid sender address');
@@ -353,8 +430,9 @@ export class TransactionService {
         note: params.note
           ? new Uint8Array(Buffer.from(params.note))
           : undefined,
-        suggestedParams,
+        suggestedParams: fee.params,
       });
+      applyFalconPerByteFee(txn, fee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -378,7 +456,11 @@ export class TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      const fee = await senderFeeParams(
+        networkService,
+        params.from,
+        params.networkId
+      );
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error('Invalid sender address');
@@ -404,8 +486,9 @@ export class TransactionService {
         note: params.note
           ? new Uint8Array(Buffer.from(params.note))
           : undefined,
-        suggestedParams,
+        suggestedParams: fee.params,
       });
+      applyFalconPerByteFee(txn, fee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -508,13 +591,18 @@ export class TransactionService {
     return result;
   }
 
+  /**
+   * @param opts - The caller's post-quantum opt-in, passed on unchanged to
+   *   SecureKeyManager.signTransaction; only the supported send paths have it.
+   */
   static async signTransaction(
     unsignedTxn: UnsignedTransaction | UnsignedTransactionGroup,
     account: Pick<WalletAccount, 'address'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
     networkId?: NetworkId,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: PostQuantumSigningOptions
   ): Promise<Uint8Array | Uint8Array[]> {
     try {
       // Determine if this is a Ledger signing flow by probing readiness
@@ -539,7 +627,8 @@ export class TransactionService {
             account.address,
             pin,
             networkId,
-            signal
+            signal,
+            opts
           ).catch((err) => {
             // A signing stopped by its abort is not a device rejection.
             if (ledgerInfo && !TransactionService.stoppedByAbort(err, signal)) {
@@ -564,7 +653,8 @@ export class TransactionService {
           account.address,
           pin,
           networkId,
-          signal
+          signal,
+          opts
         ).catch((err) => {
           // A signing stopped by its abort is not a device rejection.
           if (ledgerInfo && !TransactionService.stoppedByAbort(err, signal)) {
@@ -586,8 +676,13 @@ export class TransactionService {
 
       // Propagate Ledger errors and a cancellation unchanged: the recovery
       // loop classifies a Ledger error by its type and code, so a rejection
-      // on the device must keep both.
-      if (error instanceof LedgerAccountError || signal?.aborted) {
+      // on the device must keep both. A post-quantum refusal keeps its type
+      // too, so the recovery loop never retries it as a device error.
+      if (
+        error instanceof LedgerAccountError ||
+        signal?.aborted ||
+        isPostQuantumRefusal(error)
+      ) {
         throw error;
       }
       throw new Error(
@@ -607,7 +702,8 @@ export class TransactionService {
     maxRetries: number = 2,
     callbacks?: SignProgressCallbacks,
     networkId?: NetworkId,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: PostQuantumSigningOptions
   ): Promise<Uint8Array | Uint8Array[]> {
     let attempt = 0;
     let lastError: unknown;
@@ -699,7 +795,8 @@ export class TransactionService {
           pin,
           callbacks,
           networkId,
-          signal
+          signal,
+          opts
         );
       } catch (err) {
         // A cancellation is never relabelled as a retryable Ledger error.
@@ -711,6 +808,11 @@ export class TransactionService {
         // relabeling them "unlock your Ledger device (Attempt N)" (PR6.1).
         if (isSoftwareAuthError(err)) {
           throw err instanceof Error ? err : new Error(String(err));
+        }
+        // A post-quantum refusal is decided before or at the key read, and a
+        // retry would read the key again: surface it once, unchanged.
+        if (isPostQuantumRefusal(err)) {
+          throw err;
         }
         const friendly = toLedgerFriendlyError(err, { attemptCount: attempt });
         console.log('Ledger signing recovery friendly error', {
@@ -752,18 +854,24 @@ export class TransactionService {
       : new Error('Unknown signing failure');
   }
 
+  /**
+   * @param options - `signal` cancels; the post-quantum opt-in is the
+   *   caller's, threaded to the signer: the send paths that support a Falcon
+   *   signer pass it, and every other caller (messaging) leaves it out, so a
+   *   Falcon signer refuses before any key read.
+   */
   static async sendTransaction(
     params: TransactionParams,
     account: Pick<WalletAccount, 'address' | 'type'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; allowPostQuantum?: true }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
     let submitted = false;
     try {
-      const cacheKey = TransactionService.getTransactionCacheKey(params);
+      const cacheKey = await TransactionService.transactionCacheKeyFor(params);
 
       // Build the transaction
       const unsignedTxn = await TransactionService.buildTransaction(params);
@@ -777,7 +885,8 @@ export class TransactionService {
           2,
           callbacks,
           params.networkId,
-          options?.signal
+          options?.signal,
+          { allowPostQuantum: options?.allowPostQuantum }
         );
 
       // Cancel stops the send up to here, never after it is issued.
@@ -914,7 +1023,9 @@ export class TransactionService {
       const accountBalance = await networkService.getAccountBalance(
         params.from
       );
-      const estimatedFee = await networkService.estimateTransactionFee();
+      const estimatedFee = await networkService.estimateTransactionFee(
+        params.from
+      );
 
       // Check account balance based on asset type
       const assetType = TransactionService.determineAssetType(params);
@@ -1146,7 +1257,7 @@ export class TransactionService {
         ? NetworkService.getInstance(params.networkId)
         : defaultNetworkService;
 
-      const fee = await networkService.estimateTransactionFee();
+      const fee = await networkService.estimateTransactionFee(params.from);
       const total: number | bigint = params.assetId
         ? fee
         : BigInt(params.amount) + BigInt(Math.trunc(fee));
@@ -1176,6 +1287,21 @@ export class TransactionService {
 
       // If we can sign, no error
       if (info.canSign) return;
+
+      // A post-quantum signer that can't sign has no Ledger fallback: say why
+      // (Falcon unusable on this device, or a state this version can't sign).
+      if (info.scheme === 'falcon') {
+        const route = await SecureKeyManager.resolveSigningRoute(
+          account.address,
+          networkId ?? defaultNetworkService.getCurrentNetworkId()
+        );
+        errors.push(
+          route.kind === 'unavailable'
+            ? route.reason
+            : POST_QUANTUM_UNAVAILABLE_COPY
+        );
+        return;
+      }
 
       // If we cannot sign yet, check whether a Ledger signer exists for this account
       // (either the account itself is a Ledger account, or it is rekeyed to a Ledger account
@@ -1285,10 +1411,11 @@ export class TransactionService {
   }): Promise<UnsignedTransaction> {
     const epoch = wipeEpoch();
     await TransactionService.assertSignsAfterRekey(params.rekeyToAddress);
-    const cacheKey = TransactionService.getRekeyCacheKey({
+    const cacheKey = await TransactionService.rekeyCacheKeyFor({
       fromAddress: params.fromAddress,
       rekeyToAddress: params.rekeyToAddress,
       note: params.note,
+      networkId: params.networkId,
     });
     const cached = TransactionService.getCachedTransaction(cacheKey);
     if (cached && 'txn' in cached) {
@@ -1299,7 +1426,11 @@ export class TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      const fee = await senderFeeParams(
+        networkService,
+        params.fromAddress,
+        params.networkId
+      );
 
       if (!algosdk.isValidAddress(params.fromAddress)) {
         throw new Error('Invalid source address');
@@ -1321,9 +1452,10 @@ export class TransactionService {
         note: params.note
           ? new Uint8Array(Buffer.from(params.note))
           : undefined,
-        suggestedParams,
+        suggestedParams: fee.params,
         rekeyTo: params.rekeyToAddress, // This is the key field for rekeying
       });
+      applyFalconPerByteFee(txn, fee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -1353,10 +1485,11 @@ export class TransactionService {
   }): Promise<UnsignedTransaction> {
     const epoch = wipeEpoch();
     await TransactionService.assertSignsAfterRekey(params.fromAddress);
-    const cacheKey = TransactionService.getRekeyCacheKey({
+    const cacheKey = await TransactionService.rekeyCacheKeyFor({
       fromAddress: params.fromAddress,
       note: params.note,
       reverse: true,
+      networkId: params.networkId,
     });
     const cached = TransactionService.getCachedTransaction(cacheKey);
     if (cached && 'txn' in cached) {
@@ -1367,7 +1500,11 @@ export class TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      const fee = await senderFeeParams(
+        networkService,
+        params.fromAddress,
+        params.networkId
+      );
 
       if (!algosdk.isValidAddress(params.fromAddress)) {
         throw new Error('Invalid source address');
@@ -1382,9 +1519,10 @@ export class TransactionService {
         note: params.note
           ? new Uint8Array(Buffer.from(params.note))
           : undefined,
-        suggestedParams,
+        suggestedParams: fee.params,
         rekeyTo: params.fromAddress, // Rekey back to the original address (this reverses the rekey)
       });
+      applyFalconPerByteFee(txn, fee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -1569,7 +1707,8 @@ export class TransactionService {
       }
 
       // Get estimated fee for balance check
-      const estimatedFee = await networkService.estimateTransactionFee();
+      const estimatedFee =
+        await networkService.estimateTransactionFee(fromAddress);
 
       // If the source account is rekeyed on this network, verify we have the auth signer
       if (
@@ -1670,16 +1809,17 @@ export class TransactionService {
     account: Pick<WalletAccount, 'address'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; allowPostQuantum?: true }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
     let submitted = false;
     try {
-      const cacheKey = TransactionService.getRekeyCacheKey({
+      const cacheKey = await TransactionService.rekeyCacheKeyFor({
         fromAddress: params.fromAddress,
         rekeyToAddress: params.rekeyToAddress,
         note: params.note,
+        networkId: params.networkId,
       });
 
       // Build the rekey transaction
@@ -1695,7 +1835,8 @@ export class TransactionService {
           2,
           callbacks,
           params.networkId,
-          options?.signal
+          options?.signal,
+          { allowPostQuantum: options?.allowPostQuantum }
         );
 
       await TransactionService.assertSignsAfterRekey(params.rekeyToAddress);
@@ -1839,16 +1980,17 @@ export class TransactionService {
     account: Pick<WalletAccount, 'address'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; allowPostQuantum?: true }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
     let submitted = false;
     try {
-      const cacheKey = TransactionService.getRekeyCacheKey({
+      const cacheKey = await TransactionService.rekeyCacheKeyFor({
         fromAddress: params.fromAddress,
         note: params.note,
         reverse: true,
+        networkId: params.networkId,
       });
 
       // Build the reverse rekey transaction
@@ -1864,7 +2006,8 @@ export class TransactionService {
           2,
           callbacks,
           params.networkId,
-          options?.signal
+          options?.signal,
+          { allowPostQuantum: options?.allowPostQuantum }
         );
 
       await TransactionService.assertSignsAfterRekey(params.fromAddress);

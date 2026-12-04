@@ -115,6 +115,10 @@ import {
 } from '@/services/secure/__tests__/fixtures/task478Helpers';
 import SecuritySetupScreen from '../SecuritySetupScreen';
 
+// Each test drives real PIN key derivation and storage through the screen,
+// which can pass jest's 5 s default on a loaded machine.
+jest.setTimeout(15000);
+
 const NEW_PIN = '654321';
 const STEP_COPY = /already has a PIN, and accounts found on this device/;
 const MNEMONIC = require('algosdk').secretKeyToMnemonic(

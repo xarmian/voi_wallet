@@ -52,6 +52,7 @@ import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { NetworkService } from '@/services/network';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
+import { POST_QUANTUM_WALLETCONNECT_COPY } from '@/services/secure/falcon/postQuantum';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -137,7 +138,12 @@ type SignerResolution =
       /** On-chain rekey authority, when the account is rekeyed. */
       rekeyedTo?: string;
     }
-  | { status: 'unavailable'; reason: string };
+  | {
+      status: 'unavailable';
+      reason: string;
+      /** The signer is post-quantum: no batch signs with it (yet). */
+      postQuantum?: true;
+    };
 
 /** Per-entry signer decision, index-aligned with `parsedTransactions`. */
 type EntrySigner =
@@ -776,10 +782,26 @@ export function TransactionReview({
                 address,
                 boundNetworkId
               );
+              // A post-quantum signer signs no batch in this version: shown
+              // as unavailable, never as a software signer.
+              if (routeInfo.kind === 'falcon') {
+                return [
+                  address,
+                  {
+                    status: 'unavailable',
+                    reason: POST_QUANTUM_WALLETCONNECT_COPY,
+                    postQuantum: true,
+                  },
+                ];
+              }
               if (routeInfo.kind === 'unavailable') {
                 return [
                   address,
-                  { status: 'unavailable', reason: routeInfo.reason },
+                  {
+                    status: 'unavailable',
+                    reason: routeInfo.reason,
+                    ...(routeInfo.postQuantum ? { postQuantum: true } : {}),
+                  },
                 ];
               }
               return [
@@ -866,6 +888,10 @@ export function TransactionReview({
       }
 
       const binding = walletConnect?.binding ?? null;
+      // The same post-quantum set the signer resolves at sign time.
+      const postQuantumSenders = Object.entries(signerRoutes)
+        .filter(([, r]) => r.status === 'unavailable' && r.postQuantum)
+        .map(([address]) => address);
 
       // Pass A — the ARC-0001 / session rules, independent of who we name.
       // `reviewedSigners: [sender]` makes rule 4 a tautology here so this pass
@@ -877,6 +903,7 @@ export function TransactionReview({
               wtxn: walletTransactions[index],
               binding,
               reviewedSigners: [txn.from],
+              postQuantumSenders,
             })
           : null
       );

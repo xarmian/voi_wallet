@@ -1231,11 +1231,17 @@ export class NetworkService {
     }
   }
 
-  async estimateTransactionFee(): Promise<number> {
-    // Both VOI and Algorand use similar fee structures
-    // VOI: 0.001 VOI (1000 microVOI)
-    // Algorand: 0.001 ALGO (1000 microALGO)
-    return 1000;
+  /**
+   * The fee one transaction from `sender` pays on this network. Without a
+   * sender, or for an ed25519 signer, the constant 1000 (0.001 VOI or ALGO,
+   * the minimum fee on both). A post-quantum (Falcon) signer pays 3x the
+   * network minimum fee (pqFees.ts, loaded lazily: it imports the key
+   * manager, which imports this module).
+   */
+  async estimateTransactionFee(sender?: string): Promise<number> {
+    if (!sender) return 1000;
+    const { estimateFeeFor } = await import('@/services/transactions/pqFees');
+    return estimateFeeFor(this, sender);
   }
 
   async getSuggestedParams(): Promise<algosdk.SuggestedParams> {

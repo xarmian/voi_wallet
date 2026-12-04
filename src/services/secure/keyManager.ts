@@ -8,6 +8,7 @@ import {
   LedgerAccountError,
   AuthenticationRequiredError,
 } from '@/types/wallet';
+import type { NetworkId } from '@/types/network';
 import { getRekeyStateStrict } from '@/store/walletStore';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { ledgerTransportService } from '@/services/ledger/transport';
@@ -15,7 +16,11 @@ import type { LedgerDeviceInfo } from '@/services/ledger/transport';
 import algosdk, { Transaction } from 'algosdk';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import { NetworkService } from '@/services/network';
-import { findOwnKeySigner } from '@/services/wallet/ownKeyCustody';
+import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  findFalconSigner,
+  findOwnKeySigner,
+} from '@/services/wallet/ownKeyCustody';
 import { redactError } from '@/utils/logRedaction';
 import { isUserRejection } from '@/services/auth/userRejection';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
@@ -25,13 +30,25 @@ import {
   FreshAuthReason,
 } from './freshAuth';
 import {
+  FALCON_FEE_MULTIPLIER,
+  FalconFeeTooLowError,
+  FalconSigningCheckError,
   isPostQuantumRecord,
   POST_QUANTUM_KEY_EXPORT_COPY,
-  POST_QUANTUM_SEND_COPY,
+  POST_QUANTUM_REKEY_COPY,
+  POST_QUANTUM_REKEYED_ON_CHAIN_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from './falcon/postQuantum';
 import { whenFalconReady } from './falcon/falconReady';
+import {
+  FALCON_ENTROPY_BYTES,
+  FalconEntropyLengthError,
+  FalconSelfCheckError,
+  falconEntropyControls,
+  falconSignatureFacts,
+  signWithEntropy,
+} from './falcon/falconKeys';
 
 /**
  * Secure Key Manager - Simplified version using AccountSecureStorage
@@ -67,6 +84,14 @@ export type SigningRoute =
       rekeyedTo?: string;
     }
   | {
+      kind: 'falcon';
+      /** The post-quantum (FALCON) record whose entropy signs. */
+      signingAccountId: string;
+      /** That record's address: the sender, or its on-chain auth address. */
+      signingAddress: string;
+      rekeyedTo?: string;
+    }
+  | {
       kind: 'unavailable';
       /** Message `signTransaction` throws for this address. */
       reason: string;
@@ -78,6 +103,25 @@ export type SigningRoute =
       postQuantum?: true;
       rekeyedTo?: string;
     };
+
+/**
+ * Post-quantum signing is default-deny: a falcon route signs only for a caller
+ * that passes this opt-in. The allow-list of callers is pinned by
+ * postQuantumOptInAllowList.test.ts.
+ */
+export type PostQuantumSigningOptions = { allowPostQuantum?: true };
+
+/** The network fee couldn't be read, so a Falcon fee can't be checked. */
+const FEE_CHECK_FAILED_COPY = "Couldn't check the network fee. Try again.";
+
+/** The base64 genesis hash of each network, for the falcon network check. */
+function genesisHashOf(networkId: NetworkId): string | undefined {
+  return (
+    NETWORK_CONFIGURATIONS as Partial<
+      Record<NetworkId, { genesisHash: string }>
+    >
+  )[networkId]?.genesisHash;
+}
 
 /**
  * Throw the cancel error once `signal` is aborted. The message is the one
@@ -170,16 +214,6 @@ export class SecureKeyManager {
       return { kind: 'unavailable', reason: 'Account not found' };
     }
 
-    // Post-quantum signing isn't enabled: refused by type, rekeyed or not,
-    // before any network lookup.
-    if (isPostQuantumRecord(account)) {
-      return {
-        kind: 'unavailable',
-        reason: POST_QUANTUM_SEND_COPY,
-        postQuantum: true,
-      };
-    }
-
     // Determine which address to use for signing
     let signingAddress = address;
 
@@ -189,25 +223,34 @@ export class SecureKeyManager {
     const rekeyInfo = await networkService.getAccountRekeyInfo(address, true); // skipTimestamp = true
     const rekeyedTo = rekeyInfo.isRekeyed ? rekeyInfo.authAddress : undefined;
 
+    // A post-quantum record signs only as itself. This version never rekeys
+    // one, so a rekey on chain is a state it didn't make, and it doesn't sign
+    // for it. Its entropy never reaches the Ledger or own-key lookups below.
+    if (isPostQuantumRecord(account)) {
+      if (rekeyInfo.isRekeyed) {
+        return {
+          kind: 'unavailable',
+          reason: POST_QUANTUM_REKEYED_ON_CHAIN_COPY,
+          postQuantum: true,
+          rekeyedTo,
+        };
+      }
+      return this.falconRoute(account.id, account.address);
+    }
+
     // If account is rekeyed on this network, use the auth address for signing
     if (rekeyInfo.isRekeyed && rekeyInfo.authAddress) {
       signingAddress = rekeyInfo.authAddress;
 
-      // Rekeyed to a post-quantum record: the same refusal, checked before the
-      // Ledger and own-key lookups so its entropy never reaches ed25519 code.
-      if (
-        wallet.accounts.some(
-          (acc) =>
-            acc.address.toUpperCase() === signingAddress.toUpperCase() &&
-            isPostQuantumRecord(acc)
-        )
-      ) {
-        return {
-          kind: 'unavailable',
-          reason: POST_QUANTUM_SEND_COPY,
-          postQuantum: true,
-          rekeyedTo,
-        };
+      // Rekeyed to a post-quantum record: found BEFORE the Ledger and own-key
+      // lookups, so a Falcon signer's entropy never reaches ed25519 code.
+      const falconSigner = findFalconSigner(signingAddress, wallet.accounts);
+      if (falconSigner) {
+        return this.falconRoute(
+          falconSigner.id,
+          falconSigner.address,
+          rekeyedTo
+        );
       }
 
       // Find the signing account in our wallet: a Ledger, or a record whose own
@@ -282,6 +325,28 @@ export class SecureKeyManager {
   }
 
   /**
+   * The falcon route for a post-quantum signer, or unavailable (post-quantum)
+   * when Falcon can't run on this device: the self-test failed or the native
+   * module is missing. Only a falcon route awaits the self-test.
+   */
+  private static async falconRoute(
+    signingAccountId: string,
+    signingAddress: string,
+    rekeyedTo?: string
+  ): Promise<SigningRoute> {
+    const rekey = rekeyedTo ? { rekeyedTo } : {};
+    if (!(await whenFalconReady())) {
+      return {
+        kind: 'unavailable',
+        reason: POST_QUANTUM_UNAVAILABLE_COPY,
+        postQuantum: true,
+        ...rekey,
+      };
+    }
+    return { kind: 'falcon', signingAccountId, signingAddress, ...rekey };
+  }
+
+  /**
    * Sign transaction with secure key access
    * Handles rekeyed accounts by using the auth address's private key
    * @param networkId - Optional network ID to check network-specific rekey status
@@ -290,13 +355,18 @@ export class SecureKeyManager {
    *   connect this call is awaiting is cancelled, and the call rejects with
    *   'Signing cancelled'. A device signature already under way is not
    *   stopped here.
+   * @param opts - A falcon route signs only with the post-quantum opt-in, which
+   *   only the supported paths pass. Without it, or for a fee below
+   *   FALCON_FEE_MULTIPLIER x the network minimum fee, the call refuses before
+   *   any key is read. The Ledger and ed25519 routes ignore it.
    */
   static async signTransaction(
     transaction: any,
     address: string,
     pin?: string,
     networkId?: import('@/types/network').NetworkId,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: PostQuantumSigningOptions
   ): Promise<Uint8Array> {
     let privateKey: Uint8Array | null = null;
 
@@ -315,6 +385,12 @@ export class SecureKeyManager {
           throw new PostQuantumUnsupportedError(route.reason);
         }
         throw new Error(route.reason);
+      }
+
+      // Before both Ledger branches: a Falcon signer's entropy never reaches
+      // ed25519 or Ledger code.
+      if (route.kind === 'falcon') {
+        return await this.signFalcon(transaction, route, pin, networkId, opts);
       }
 
       // Rekeyed to a Ledger auth account.
@@ -405,6 +481,122 @@ export class SecureKeyManager {
   }
 
   /**
+   * Signs on a falcon route. In order, each refusal before any key is read:
+   * the opt-in, a decoded transaction, a rekey of the record itself (refused
+   * before signFalcon's own network and fee lookups; the route's rekey-status
+   * read in resolveSigningRoute has already run), the network (the
+   * transaction's genesis hash must be the queried network's), and the fee
+   * floor against that network's minimum fee. Then the record's entropy is read through
+   * AccountSecureStorage (this.getPrivateKey refuses a post-quantum record: it
+   * is the ed25519 key path), checked against the record's address, signed,
+   * and the output checked against the RECORD: the stored salt, the address F,
+   * and sgnr set exactly when the sender isn't F. The entropy is zeroed in
+   * `finally`. Never logs entropy, keys, signatures or the PIN.
+   */
+  private static async signFalcon(
+    transaction: unknown,
+    route: Extract<SigningRoute, { kind: 'falcon' }>,
+    pin: string | undefined,
+    networkId: NetworkId | undefined,
+    opts: PostQuantumSigningOptions | undefined
+  ): Promise<Uint8Array> {
+    if (!opts?.allowPostQuantum) {
+      throw new PostQuantumUnsupportedError();
+    }
+    if (!(transaction instanceof algosdk.Transaction)) {
+      throw new FalconSigningCheckError(
+        'A post-quantum signature needs a decoded transaction'
+      );
+    }
+    // This version never rekeys a post-quantum record: once one is rekeyed on
+    // chain its route reads unavailable, so nothing here could sign for it
+    // again, undo included. The record's own transaction with any rekeyTo is
+    // refused, whatever the caller. (An account rekeyed TO the record is a
+    // different sender and keeps its path.)
+    if (
+      transaction.rekeyTo !== undefined &&
+      transaction.sender.toString() === route.signingAddress
+    ) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_REKEY_COPY);
+    }
+
+    const networkService = NetworkService.getInstance(networkId);
+    const queried = networkService.getCurrentNetworkId();
+    const expectedGenesis = genesisHashOf(queried);
+    const genesis = transaction.genesisHash
+      ? Buffer.from(transaction.genesisHash).toString('base64')
+      : undefined;
+    if (!expectedGenesis || genesis !== expectedGenesis) {
+      throw new FalconSigningCheckError(
+        'This transaction is for a different network than the one it is being signed on.'
+      );
+    }
+
+    let minFee: bigint;
+    try {
+      minFee = BigInt((await networkService.getSuggestedParams()).minFee);
+    } catch {
+      throw new FalconSigningCheckError(FEE_CHECK_FAILED_COPY);
+    }
+    if (minFee <= 0n) {
+      throw new FalconSigningCheckError(FEE_CHECK_FAILED_COPY);
+    }
+    const required = FALCON_FEE_MULTIPLIER * minFee;
+    if (transaction.fee < required) {
+      throw new FalconFeeTooLowError(transaction.fee, required);
+    }
+
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    const record = wallet?.accounts.find(
+      (acc) => acc.id === route.signingAccountId
+    );
+    if (
+      !record ||
+      record.type !== AccountType.FALCON ||
+      record.address !== route.signingAddress
+    ) {
+      throw new FalconSigningCheckError(
+        'The post-quantum signing account is no longer here'
+      );
+    }
+
+    let entropy: Uint8Array | null = null;
+    try {
+      entropy = await AccountSecureStorage.getPrivateKey(record.id, pin);
+      if (
+        !(entropy instanceof Uint8Array) ||
+        entropy.length !== FALCON_ENTROPY_BYTES
+      ) {
+        throw new FalconEntropyLengthError(entropy);
+      }
+      if (!falconEntropyControls(entropy, record.address)) {
+        throw new FalconSelfCheckError('address');
+      }
+      const signed = await signWithEntropy(entropy, transaction);
+
+      const facts = falconSignatureFacts(signed);
+      if (facts.salt !== record.salt) {
+        throw new FalconSelfCheckError('salt');
+      }
+      if (facts.address !== record.address) {
+        throw new FalconSelfCheckError('address');
+      }
+      const senderIsSigner = transaction.sender.toString() === record.address;
+      if (
+        senderIsSigner
+          ? facts.sgnr !== undefined
+          : facts.sgnr !== record.address
+      ) {
+        throw new FalconSelfCheckError('sgnr');
+      }
+      return signed;
+    } finally {
+      if (entropy instanceof Uint8Array) entropy.fill(0);
+      entropy = null;
+    }
+  }
+
+  /**
    * Get signing information for an account
    * Returns the actual address that will be used for signing and whether signing is possible
    * @param address - The account address to check
@@ -419,6 +611,12 @@ export class SecureKeyManager {
     signingAccountId?: string;
     isRekeyed: boolean;
     authAddress?: string;
+    /**
+     * The signature this account's signer produces. A falcon signer can sign
+     * in-app only through the opted-in paths, so a consumer that hands the
+     * signature to someone else (WalletConnect) must exclude it.
+     */
+    scheme: 'ed25519' | 'falcon';
   }> {
     const rekey = await getRekeyStateStrict(address, networkId);
     try {
@@ -428,6 +626,7 @@ export class SecureKeyManager {
           canSign: false,
           signingAddress: address,
           isRekeyed: false,
+          scheme: 'ed25519',
         };
       }
 
@@ -437,17 +636,31 @@ export class SecureKeyManager {
           canSign: false,
           signingAddress: address,
           isRekeyed: false,
+          scheme: 'ed25519',
         };
       }
 
-      // Post-quantum signing isn't enabled: never eligible to sign.
-      if (isPostQuantumRecord(account)) {
+      // A post-quantum signer: the record itself, or the record an account is
+      // rekeyed to. canSign follows the signing route (Falcon readiness, and a
+      // post-quantum record rekeyed on chain can't sign).
+      if (
+        isPostQuantumRecord(account) ||
+        (rekey.isRekeyed &&
+          rekey.authAddress &&
+          findFalconSigner(rekey.authAddress, wallet.accounts))
+      ) {
+        const route = await this.resolveSigningRoute(address, networkId);
         return {
-          canSign: false,
-          signingAddress: rekey.authAddress ?? address,
-          signingAccountId: rekey.isRekeyed ? undefined : account.id,
+          canSign: route.kind === 'falcon',
+          signingAddress:
+            route.kind === 'falcon'
+              ? route.signingAddress
+              : (rekey.authAddress ?? address),
+          signingAccountId:
+            route.kind === 'falcon' ? route.signingAccountId : undefined,
           isRekeyed: rekey.isRekeyed,
           authAddress: rekey.authAddress,
+          scheme: 'falcon',
         };
       }
 
@@ -457,6 +670,7 @@ export class SecureKeyManager {
           signingAddress: address,
           signingAccountId: account.id,
           isRekeyed: false,
+          scheme: 'ed25519',
         };
       }
 
@@ -468,6 +682,7 @@ export class SecureKeyManager {
           signingAddress: address,
           signingAccountId: account.id,
           isRekeyed: false,
+          scheme: 'ed25519',
         };
       }
 
@@ -485,6 +700,7 @@ export class SecureKeyManager {
           signingAddress: address,
           signingAccountId: account.id,
           isRekeyed: false,
+          scheme: 'ed25519',
         };
       }
 
@@ -501,6 +717,7 @@ export class SecureKeyManager {
         signingAccountId: signer?.id,
         isRekeyed: rekey.isRekeyed,
         authAddress: rekey.authAddress,
+        scheme: 'ed25519',
       };
     } catch (error) {
       console.error('Failed to get signing info:', redactError(error));

@@ -555,15 +555,44 @@ describe('signTransaction — rekey routing', () => {
 // ===========================================================================
 
 describe('signTransaction — a post-quantum account', () => {
-  it('a unified-signer request from a post-quantum account rejects with PostQuantumUnsupportedError', async () => {
-    // Validation admits the account, so every path ends at the key manager,
-    // which refuses a post-quantum signer before any key is read.
+  it('an in-app batch whose signer is post-quantum refuses whole before anything is signed', async () => {
+    // The batch resolves each sender's route before any key is touched; an
+    // in-app batch (no session) can't decline one entry, so it refuses.
+    const { PostQuantumUnsupportedError, POST_QUANTUM_UNSUPPORTED_COPY } =
+      jest.requireActual(
+        '@/services/secure/falcon/postQuantum'
+      ) as typeof import('@/services/secure/falcon/postQuantum');
+    const account = accountOf('batch-pq', AccountType.FALCON);
+    mockResolveSigningRoute.mockResolvedValue({
+      kind: 'falcon',
+      signingAccountId: 'pq',
+      signingAddress: account.address,
+    });
+
+    const result = await signer.signTransaction({
+      type: 'batch_transaction',
+      account,
+      walletConnectParams: {
+        transactions: [
+          { txn: unsignedB64(paymentTxn(account.address, { amount: 1 })) },
+        ],
+        reviewedSigners: [account.address],
+        sessionBinding: null,
+      },
+    });
+
+    expect(mockSignTransaction).not.toHaveBeenCalled();
+    expect(result.success).toBe(false);
+    expect(result.error).toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(result.error?.message).toBe(POST_QUANTUM_UNSUPPORTED_COPY);
+  });
+
+  it('a signer refusal from the key manager keeps its type (not a device error)', async () => {
     const { PostQuantumUnsupportedError } = jest.requireActual(
       '@/services/secure/falcon/postQuantum'
     ) as typeof import('@/services/secure/falcon/postQuantum');
-    const account = accountOf('batch-pq', AccountType.FALCON);
-    const refusal = new PostQuantumUnsupportedError();
-    mockSignTransaction.mockRejectedValue(refusal);
+    const account = accountOf('batch-pq-late', AccountType.STANDARD);
+    mockSignTransaction.mockRejectedValue(new PostQuantumUnsupportedError());
 
     const result = await signer.signTransaction({
       type: 'batch_transaction',
@@ -578,11 +607,7 @@ describe('signTransaction — a post-quantum account', () => {
     });
 
     expect(mockSignTransaction).toHaveBeenCalledTimes(1);
-    expect(result.success).toBe(false);
     expect(result.error).toBeInstanceOf(PostQuantumUnsupportedError);
-    expect(result.error?.message).toBe(
-      "Sending from post-quantum accounts isn't enabled yet"
-    );
   });
 });
 

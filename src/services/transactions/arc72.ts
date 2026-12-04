@@ -5,6 +5,8 @@ import {
 } from '@/services/network';
 import MimirApiService from '@/services/mimir';
 import { redactError } from '@/utils/logRedaction';
+import type { NetworkId } from '@/types/network';
+import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 // ARC-72 transfer ABI definition
 const ARC72_TRANSFER_FROM_ABI = {
@@ -112,7 +114,13 @@ export class Arc72TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      // Both members are signed by `from`: each pays its signer's fee.
+      const fee = await senderFeeParams(
+        networkService,
+        params.from,
+        params.networkId as NetworkId | undefined
+      );
+      const suggestedParams = fee.params;
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid sender address: ${params.from}`);
@@ -163,6 +171,7 @@ export class Arc72TransactionService {
         networkService
       );
       transactions.push(arc72TransferTxn);
+      transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
       // 3. Create atomic transaction group if multiple transactions
       if (transactions.length > 1) {
@@ -339,7 +348,7 @@ export class Arc72TransactionService {
         ? NetworkService.getInstance(params.networkId as any)
         : defaultNetworkService;
 
-      const baseFee = await networkService.estimateTransactionFee();
+      const baseFee = await networkService.estimateTransactionFee(params.from);
       const hasTokens = await this.checkRecipientBalance(
         params.to,
         params.contractId,

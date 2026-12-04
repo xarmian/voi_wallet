@@ -49,6 +49,10 @@ import {
   OwnKeyAccount,
 } from '@/services/wallet/ownKeyCustody';
 import { useAuth } from '@/contexts/AuthContext';
+import {
+  isPostQuantumRecord,
+  POST_QUANTUM_REKEY_COPY,
+} from '@/services/secure/falcon/postQuantum';
 
 type RekeyAccountScreenRouteProp = RouteProp<
   SettingsStackParamList,
@@ -800,6 +804,46 @@ export default function RekeyAccountScreen() {
         <Text style={[styles.errorText, { color: theme.colors.error }]}>
           Account not found
         </Text>
+      </SafeAreaView>
+    );
+  }
+
+  // This version never rekeys a post-quantum account (the signer refuses it
+  // too): show why and offer no flow.
+  if (isPostQuantumRecord(sourceAccount)) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+        edges={['top']}
+      >
+        <UniversalHeader
+          title="Rekey Account"
+          showBackButton
+          onBackPress={() => navigation.goBack()}
+          showAccountSelector={false}
+          onAccountSelectorPress={() => {}}
+        />
+        <View style={styles.content}>
+          <View
+            style={[
+              styles.noAccountsContainer,
+              {
+                backgroundColor: theme.colors.card,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          >
+            <Ionicons name="warning" size={48} color={theme.colors.warning} />
+            <Text
+              style={[
+                styles.noAccountsText,
+                { color: theme.colors.textSecondary },
+              ]}
+            >
+              {POST_QUANTUM_REKEY_COPY}
+            </Text>
+          </View>
+        </View>
       </SafeAreaView>
     );
   }

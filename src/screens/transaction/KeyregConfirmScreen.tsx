@@ -23,6 +23,7 @@ import { useWalletStore } from '@/store/walletStore';
 import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
   getUserFacingMessage,
@@ -63,6 +64,12 @@ export default function KeyregConfirmScreen() {
 
   const networkId = params.networkId || NetworkId.VOI_MAINNET;
   const networkConfig = getNetworkConfig(networkId);
+  // The fee this account's signer pays (a post-quantum signer pays more).
+  const signerFee = useTransactionFeeEstimate(
+    account?.address,
+    networkId,
+    params.fee
+  );
 
   useEffect(() => {
     return () => {
@@ -316,8 +323,8 @@ export default function KeyregConfirmScreen() {
             <Text style={styles.infoLabel}>Fee</Text>
             <Text style={styles.infoValue}>
               {params.fee
-                ? `${(params.fee / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`
-                : `~0.001 ${networkConfig.nativeToken} (minimum)`}
+                ? `${((signerFee ?? params.fee) / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`
+                : `~${(signerFee ?? 1000) / 1_000_000} ${networkConfig.nativeToken} (minimum)`}
             </Text>
           </View>
           {params.note && (

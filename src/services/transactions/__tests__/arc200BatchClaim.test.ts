@@ -30,6 +30,11 @@ jest.mock('@/services/secure/keyManager', () => ({
     getSigningInfo: async (sender: string) => ({
       signingAddress: mockSigningAddress(sender),
     }),
+    // An ed25519 signer: the builders resolve the fee scheme from it.
+    resolveSigningRoute: async (address: string) => ({
+      kind: 'software',
+      signingAddress: address,
+    }),
   },
 }));
 jest.mock('@/services/wallet', () => ({

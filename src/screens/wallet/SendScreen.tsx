@@ -68,7 +68,6 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import { redactError } from '@/utils/logRedaction';
-import { POST_QUANTUM_SEND_COPY } from '@/services/secure/falcon/postQuantum';
 
 interface SendScreenRouteParams {
   assetName?: string;
@@ -139,9 +138,12 @@ export default function SendScreen() {
   // TASK-425: how a WATCH account would sign on the send network, from the
   // signer's own route resolution (null for any other account type).
   const [watchSigner, setWatchSigner] = useState<
-    'software' | 'ledger' | 'unavailable' | null
+    'software' | 'ledger' | 'falcon' | 'unavailable' | null
   >(null);
-  const watchCanSign = watchSigner === 'software' || watchSigner === 'ledger';
+  const watchCanSign =
+    watchSigner === 'software' ||
+    watchSigner === 'ledger' ||
+    watchSigner === 'falcon';
 
   const contextAssetName = routeParams?.assetName;
   const contextNftToken = routeParams?.nftToken;
@@ -319,9 +321,6 @@ export default function SendScreen() {
   }, [routeParams, currentNetwork]);
 
   const activeAccount = useActiveAccount();
-  // Sending from a post-quantum account is not built yet: the screen says so
-  // and never starts a send for it.
-  const isPostQuantum = activeAccount?.type === AccountType.FALCON;
 
   // State for all available versions of this asset across networks
   const [assetOptions, setAssetOptions] = useState<
@@ -1429,8 +1428,6 @@ export default function SendScreen() {
       return;
     }
 
-    if (activeAccount.type === AccountType.FALCON) return;
-
     if (
       activeAccount.type === AccountType.WATCH &&
       (signingLoading || signingError)
@@ -2051,6 +2048,11 @@ export default function SendScreen() {
                     🔑 This account is rekeyed to a key in this wallet. You can
                     send transactions with that key.
                   </Text>
+                ) : watchSigner === 'falcon' ? (
+                  <Text style={styles.watchAccountWarningText}>
+                    🔑 This account is rekeyed to a post-quantum key in this
+                    wallet. You can send transactions with that key.
+                  </Text>
                 ) : (
                   <Text style={styles.watchAccountWarningText}>
                     🔍 This is a watch-only account. You cannot send
@@ -2060,18 +2062,9 @@ export default function SendScreen() {
               </View>
             )}
 
-            {isPostQuantum && (
-              <View style={styles.watchAccountWarning}>
-                <Text style={styles.watchAccountWarningText}>
-                  {POST_QUANTUM_SEND_COPY}
-                </Text>
-              </View>
-            )}
-
             <GlassButton
               variant={
-                isPostQuantum ||
-                (activeAccount?.type === AccountType.WATCH && !watchCanSign)
+                activeAccount?.type === AccountType.WATCH && !watchCanSign
                   ? 'secondary'
                   : 'primary'
               }
@@ -2083,7 +2076,6 @@ export default function SendScreen() {
                 (!contextNftToken && !amount) ||
                 !!amountError ||
                 isSending ||
-                isPostQuantum ||
                 (activeAccount?.type === AccountType.WATCH &&
                   (signingLoading || signingError || !watchCanSign))
               }

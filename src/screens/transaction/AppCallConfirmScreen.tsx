@@ -23,6 +23,7 @@ import { useWalletStore, useActiveAccount } from '@/store/walletStore';
 import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
   getUserFacingMessage,
@@ -72,6 +73,12 @@ export default function AppCallConfirmScreen() {
 
   const networkId = params.networkId || NetworkId.VOI_MAINNET;
   const networkConfig = getNetworkConfig(networkId);
+  // The requested fee plus a post-quantum signer's surcharge, when it has one.
+  const signerFee = useTransactionFeeEstimate(
+    params.fee ? account?.address : undefined,
+    networkId,
+    params.fee
+  );
 
   useEffect(() => {
     return () => {
@@ -369,7 +376,7 @@ export default function AppCallConfirmScreen() {
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Fee</Text>
               <Text style={styles.infoValue}>
-                {(params.fee / 1_000_000).toFixed(6)}{' '}
+                {((signerFee ?? params.fee) / 1_000_000).toFixed(6)}{' '}
                 {networkConfig.nativeToken}
               </Text>
             </View>

@@ -46,6 +46,8 @@ import { NetworkId } from '@/types/network';
 import tokenMappingService from '@/services/token-mapping';
 import { NetworkService } from '@/services/network';
 import { useSwapNetworkBalance } from '@/hooks/useSwapNetworkBalance';
+import { usePostQuantumSigner } from '@/hooks/usePostQuantumSigner';
+import { POST_QUANTUM_SWAP_COPY } from '@/services/secure/falcon/postQuantum';
 import { getTokenImageSource } from '@/utils/tokenImages';
 import {
   getUserFacingMessage,
@@ -107,6 +109,13 @@ export default function SwapScreen() {
 
   const activeAccount = useActiveAccount();
   const accountId = routeParams?.accountId || activeAccount?.id;
+  // Swaps sign with activeAccount on selectedNetwork. A post-quantum signer
+  // can't swap in this version (the aggregator sets the group's fees), so
+  // nothing is quoted or built for it; 'loading' holds the quote back too.
+  const postQuantumSigner = usePostQuantumSigner(
+    activeAccount?.address,
+    selectedNetwork
+  );
 
   // Get accounts for address lookup
   const accounts = useWalletStore((state) => state.wallet?.accounts);
@@ -247,6 +256,7 @@ export default function SwapScreen() {
     // only when the next fetch starts after the debounce.
     const requestId = ++quoteRequestIdRef.current;
     if (
+      postQuantumSigner === false &&
       inputToken &&
       outputToken &&
       inputAmount &&
@@ -267,14 +277,15 @@ export default function SwapScreen() {
       setQuoteError(null);
       setQuoteLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the quote inputs (inputToken, outputToken, inputAmount, slippage); fetchQuote is a plain render-scope function invoked inside the trailing debounce setTimeout and guarded by quoteRequestIdRef, so it is read at fire time. Listing it (new identity every render) would restart the 400ms debounce on every render, so it is omitted on purpose.
-  }, [inputToken, outputToken, inputAmount, slippage]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the quote inputs (inputToken, outputToken, inputAmount, slippage) and the post-quantum gate; fetchQuote is a plain render-scope function invoked inside the trailing debounce setTimeout and guarded by quoteRequestIdRef, so it is read at fire time. Listing it (new identity every render) would restart the 400ms debounce on every render, so it is omitted on purpose.
+  }, [inputToken, outputToken, inputAmount, slippage, postQuantumSigner]);
 
   const fetchQuote = async (requestId: number) => {
     // Bail if a newer input change or manual refresh already superseded this
     // scheduled request — don't even enter the loading state for a stale id.
     if (requestId !== quoteRequestIdRef.current) return;
     if (!inputToken || !outputToken || !inputAmount || !activeAccount) return;
+    if (postQuantumSigner !== false) return;
 
     const amountValue = parseFloat(inputAmount);
     if (isNaN(amountValue) || amountValue <= 0) {
@@ -629,6 +640,7 @@ export default function SwapScreen() {
   };
 
   const handleReviewSwap = () => {
+    if (postQuantumSigner !== false) return;
     if (!quote || !inputToken || !outputToken || !activeAccount) {
       Alert.alert('Error', 'Missing required swap information');
       return;
@@ -865,6 +877,7 @@ export default function SwapScreen() {
 
   const isSwapDisabled = (): boolean => {
     if (
+      postQuantumSigner !== false ||
       !inputToken ||
       !outputToken ||
       !inputAmount ||
@@ -1240,6 +1253,12 @@ export default function SwapScreen() {
             onRouteDetailPress={() => setShowRouteModal(true)}
           />
 
+          {postQuantumSigner === true && (
+            <Text style={[styles.errorText, styles.postQuantumNotice]}>
+              {POST_QUANTUM_SWAP_COPY}
+            </Text>
+          )}
+
           {/* Review Swap Button */}
           <GlassButton
             variant="primary"
@@ -1350,6 +1369,10 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
     },
     balanceErrorNotice: {
+      marginBottom: theme.spacing.sm,
+    },
+    postQuantumNotice: {
+      textAlign: 'center',
       marginBottom: theme.spacing.sm,
     },
     tokenSection: {

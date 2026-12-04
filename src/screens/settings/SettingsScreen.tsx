@@ -43,7 +43,11 @@ import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { springConfigs } from '@/utils/animations';
-import { POST_QUANTUM_DELETE_NOTE } from '@/services/secure/falcon/postQuantum';
+import {
+  isPostQuantumRecord,
+  POST_QUANTUM_DELETE_NOTE,
+  POST_QUANTUM_REKEY_COPY,
+} from '@/services/secure/falcon/postQuantum';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -265,6 +269,7 @@ export default function SettingsScreen() {
     (activeAccount?.type === AccountType.REKEYED &&
       phraseAccess?.account === activeAccount &&
       phraseAccess.available);
+  const rekeyBlocked = isPostQuantumRecord(activeAccount);
   const deletionBusy = useRef(false);
   // Latches one confirmation: rapid taps on the modal's button run it once.
   const deletionConfirming = useRef(false);
@@ -349,7 +354,13 @@ export default function SettingsScreen() {
       return;
     }
 
-    // No type gate: a WATCH record can be rekeyed to a key we hold, and
+    // This version never rekeys a post-quantum account; the row shows why.
+    if (isPostQuantumRecord(activeAccount)) {
+      Alert.alert('Rekey Account', POST_QUANTUM_REKEY_COPY);
+      return;
+    }
+
+    // No other type gate: a WATCH record can be rekeyed to a key we hold, and
     // authority is per network, so the rekey screen's validation decides it
     // for the network chosen there (TASK-425 U3).
     navigation.navigate('RekeyAccount', { accountId: activeAccount.id });
@@ -647,6 +658,8 @@ export default function SettingsScreen() {
               icon="key-outline"
               label="Rekey Account"
               onPress={handleRekeyAccountPress}
+              disabled={rekeyBlocked}
+              subtitle={rekeyBlocked ? POST_QUANTUM_REKEY_COPY : undefined}
             />
           </GlassCard>
 

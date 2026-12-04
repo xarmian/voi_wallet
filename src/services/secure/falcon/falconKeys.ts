@@ -328,6 +328,36 @@ export async function signWithEntropy(
 }
 
 /**
+ * What a Falcon-signed transaction says about its signer, read from the
+ * encoded signed transaction: the salt in the signature, the canonical
+ * address of its public key, and the authorizing address (`sgnr`) when set.
+ * The signing caller compares these with the account RECORD, a second check
+ * beside the one signWithEntropy runs against the key it derived. JS only (no
+ * native call), so it needs no availability gate.
+ * @throws FalconSelfCheckError when it isn't an f1 Falcon signature
+ */
+export function falconSignatureFacts(stxn: Uint8Array): {
+  salt: number;
+  address: string;
+  sgnr?: string;
+} {
+  let decoded: algosdk.SignedTransaction;
+  try {
+    decoded = algosdk.decodeSignedTransaction(stxn);
+  } catch {
+    throw new FalconSelfCheckError('decode');
+  }
+  const pq = decoded.pqsig;
+  if (!pq) throw new FalconSelfCheckError('decode');
+  if (!bytesEqual(pq.sch, F1)) throw new FalconSelfCheckError('scheme');
+  return {
+    salt: pq.slt,
+    address: algosdk.addressFromPQKey(F1, pq.pk).address.toString(),
+    sgnr: decoded.sgnr?.toString(),
+  };
+}
+
+/**
  * The address Pera Wallet 7.1.0 gave these 32 bytes of entropy: that release
  * fed Falcon keygen the raw entropy, skipping the PQK step, which gives a
  * different (valid) key and so a different address. For a read-only lookup

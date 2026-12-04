@@ -9,6 +9,11 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { checkRemoteSigningRequired } from '@/services/remoteSigner/signingRouter';
 import { NetworkId } from '@/types/network';
 import { redactError } from '@/utils/logRedaction';
+import {
+  applyFalconPerByteFee,
+  senderFeeParams,
+  type SenderFeeParams,
+} from './pqFees';
 
 // ARC-200 transfer ABI definition
 const ARC200_TRANSFER_ABI = {
@@ -206,7 +211,13 @@ export class Arc200TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      // Both members are signed by `from`: each pays its signer's fee.
+      const fee = await senderFeeParams(
+        networkService,
+        params.from,
+        params.networkId as NetworkId | undefined
+      );
+      const suggestedParams = fee.params;
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid sender address: ${params.from}`);
@@ -261,6 +272,7 @@ export class Arc200TransactionService {
 
       // 2. Build ARC-200 transfer application call
       transactions.push(arc200TransferTxn);
+      transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
       // 3. Create atomic transaction group if multiple transactions
       if (transactions.length > 1) {
@@ -484,7 +496,13 @@ export class Arc200TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
         : defaultNetworkService;
-      const suggestedParams = await networkService.getSuggestedParams();
+      // Both members are signed by the claiming `sender`.
+      const fee = await senderFeeParams(
+        networkService,
+        params.sender,
+        params.networkId as NetworkId | undefined
+      );
+      const suggestedParams = fee.params;
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid owner address: ${params.from}`);
@@ -536,6 +554,7 @@ export class Arc200TransactionService {
 
       // 2. Build ARC-200 transferFrom application call
       transactions.push(transferFromTxn);
+      transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
       // 3. Create atomic transaction group if multiple transactions
       if (transactions.length > 1) {
@@ -736,7 +755,21 @@ export class Arc200TransactionService {
     const networkService = networkId
       ? NetworkService.getInstance(networkId as any)
       : defaultNetworkService;
-    const suggestedParams = await networkService.getSuggestedParams();
+    // Each claim is signed by its own sender, so each sender's members pay
+    // that signer's fee (resolved once per sender for this build).
+    const feeBySender = new Map<string, Promise<SenderFeeParams>>();
+    const feeFor = (sender: string): Promise<SenderFeeParams> => {
+      let fee = feeBySender.get(sender);
+      if (!fee) {
+        fee = senderFeeParams(
+          networkService,
+          sender,
+          networkId as NetworkId | undefined
+        );
+        feeBySender.set(sender, fee);
+      }
+      return fee;
+    };
 
     const allTransactions: algosdk.Transaction[] = [];
     let totalMbrNeeded = false;
@@ -749,6 +782,8 @@ export class Arc200TransactionService {
     const fundedContracts = new Set<number>();
 
     for (const claim of claims) {
+      const fee = await feeFor(claim.sender);
+      const suggestedParams = fee.params;
       // Build transferFrom transaction for this claim
       const { transaction: transferFromTxn, simulated } =
         await this.buildArc200TransferFromCall(
@@ -791,9 +826,11 @@ export class Arc200TransactionService {
             note: new Uint8Array(Buffer.from('MBR for ARC-200 claim')),
             suggestedParams,
           });
+        applyFalconPerByteFee(mbrPaymentTxn, fee);
         allTransactions.push(mbrPaymentTxn);
       }
 
+      applyFalconPerByteFee(transferFromTxn, fee);
       allTransactions.push(transferFromTxn);
     }
 

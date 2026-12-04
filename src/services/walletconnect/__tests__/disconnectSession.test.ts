@@ -154,6 +154,7 @@ describe('WalletConnectService.disconnectSession (v2)', () => {
       canSign: true,
       signingAddress: 'AAAA',
       isRekeyed: false,
+      scheme: 'ed25519' as const,
     });
     spies = [jest.spyOn(console, 'log').mockImplementation(() => {})];
   });

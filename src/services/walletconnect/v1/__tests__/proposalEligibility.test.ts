@@ -37,6 +37,7 @@ it.each(['eligible', 'ineligible', 'error', 'unsupported'])(
       jest.mocked(Keys.getSigningInfo).mockResolvedValue({
         signingAddress: 'RK',
         isRekeyed: true,
+        scheme: 'ed25519' as const,
         canSign: answer === 'eligible',
       });
     }
