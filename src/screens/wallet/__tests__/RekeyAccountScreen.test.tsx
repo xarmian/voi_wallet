@@ -1091,6 +1091,45 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
     ).not.toHaveBeenCalled();
   });
 
+  it('enables Upgrade Account when entered while a validation is still running, and a late result changes nothing', async () => {
+    offerIt();
+    const { TransactionService } = jest.requireMock(
+      '@/services/transactions'
+    ) as { TransactionService: { validateRekeyTransaction: jest.Mock } };
+    // Every standard-flow validation hangs until the test finishes it.
+    const pending: ((errors: string[]) => void)[] = [];
+    TransactionService.validateRekeyTransaction.mockImplementation(
+      () =>
+        new Promise<string[]>((resolve) => {
+          pending.push(resolve);
+        })
+    );
+    try {
+      const screen = await render(<RekeyAccountScreen />);
+      await settle();
+      await fireEvent.press(screen.getByText('Target Account'));
+      await settle();
+      expect(pending.length).toBeGreaterThan(0);
+
+      await fireEvent.press(screen.getByText(UPGRADE));
+      await settle();
+      const proceed = () => screen.getAllByText('Upgrade Account').at(-1)!;
+      await waitFor(() => expect(proceed()).toBeEnabled());
+
+      // The earlier validation answers late, with an error.
+      await act(async () => {
+        pending.forEach((finish) => finish(['A late validation error']));
+      });
+      await settle();
+      expect(proceed()).toBeEnabled();
+      expect(screen.queryByText('A late validation error')).toBeNull();
+    } finally {
+      TransactionService.validateRekeyTransaction.mockImplementation(
+        async () => []
+      );
+    }
+  });
+
   it('never lists a post-quantum record as a wallet-account target', async () => {
     offerIt();
     mockWalletState.wallet = {

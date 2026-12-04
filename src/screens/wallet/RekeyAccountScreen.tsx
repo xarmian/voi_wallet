@@ -358,8 +358,15 @@ export default function RekeyAccountScreen() {
     }
 
     // The upgrade's target doesn't exist yet: the upgrade service checks it
-    // when it has made it. (Entering the flow already cleared the errors.)
-    if (rekeyFlow === 'postquantum') return;
+    // when it has made it. A validation still running from the flow before
+    // was cancelled by this effect's cleanup, so its late result can't land
+    // here; its isValidating is cleared, or Upgrade Account stays disabled.
+    // (Entering the flow clears them too.)
+    if (rekeyFlow === 'postquantum') {
+      setIsValidating(false);
+      setValidationErrors([]);
+      return;
+    }
 
     // For reverse rekey, we validate by rekeying back to self
     let targetAddress: string;
@@ -617,6 +624,9 @@ export default function RekeyAccountScreen() {
   const handlePostQuantumRekey = () => {
     setRekeyFlow('postquantum');
     setValidationErrors([]);
+    // A standard-flow validation may still be running; the flow change
+    // cancels it, so nothing else would clear this.
+    setIsValidating(false);
   };
 
   const handleRestorePostQuantum = () => {
