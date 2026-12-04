@@ -112,6 +112,13 @@ import {
 import { AccountType } from '@/types/wallet';
 import type { AccountMetadata } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { signWithEntropy } from '@/services/secure/falcon/falconKeys';
+import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
+import {
+  entropyOf,
+  kat,
+  vectorTxn,
+} from '@/services/secure/falcon/__tests__/falconFixtures';
 
 const address = (seed: number) =>
   algosdk.encodeAddress(new Uint8Array(32).fill(seed));
@@ -279,6 +286,33 @@ describe('WalletConnect and in-app batches', () => {
     expect(signTransaction).not.toHaveBeenCalled();
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
     signTransaction.mockRestore();
+  });
+});
+
+describe('a pre-signed group member', () => {
+  it('a member already signed with a Falcon key is rejected, not passed through', async () => {
+    await expect(runFalconSelfTest()).resolves.toMatchObject({ ok: true });
+    const v2 = kat.vectors[1];
+    const presigned = await signWithEntropy(entropyOf(v2), vectorTxn(v2));
+    expect(algosdk.decodeSignedTransaction(presigned).pqsig).toBeDefined();
+
+    const signer = new UnifiedTransactionSigner();
+    await expect(
+      signer.planBatch({
+        type: 'walletconnect_batch',
+        account: { address: E, type: AccountType.STANDARD } as never,
+        networkId: NetworkId.VOI_MAINNET,
+        walletConnectParams: {
+          transactions: [
+            { txn: b64(txn(E)) },
+            { txn: Buffer.from(presigned).toString('base64') },
+          ],
+          reviewedSigners: [E],
+          sessionBinding: binding(E, v2.falconAddress),
+        },
+      })
+    ).rejects.toThrow(/no single valid authorization/);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
   });
 });
 
