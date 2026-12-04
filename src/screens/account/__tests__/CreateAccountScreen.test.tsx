@@ -56,8 +56,6 @@ const mockNavigation = {
   reset: jest.fn(),
   goBack: jest.fn(),
   navigate: jest.fn(),
-  setOptions: jest.fn(),
-  addListener: jest.fn(() => () => {}),
 };
 
 const mockHasPin = jest.fn(async () => true);

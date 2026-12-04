@@ -66,34 +66,11 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
   },
 }));
 
-// goBack runs the screen's beforeRemove listeners, as the stack does for
-// every way of leaving (header back, the iOS swipe, Android back); the screen
-// is left (mockLeft) only if none of them prevents it.
-const mockBeforeRemove = new Set<
-  (event: { preventDefault: () => void; data: { action: object } }) => void
->();
-const mockLeft = jest.fn();
 const mockNavigation = {
   getState: jest.fn(() => ({ type: 'stack', index: 0, routes: [] })),
   reset: jest.fn(),
-  goBack: jest.fn(() => {
-    let prevented = false;
-    const event = {
-      preventDefault: () => {
-        prevented = true;
-      },
-      data: { action: { type: 'GO_BACK' } },
-    };
-    mockBeforeRemove.forEach((listener) => listener(event));
-    if (!prevented) mockLeft();
-  }),
+  goBack: jest.fn(),
   navigate: jest.fn(),
-  setOptions: jest.fn(),
-  addListener: jest.fn((name: string, listener: never) => {
-    if (name !== 'beforeRemove') return () => {};
-    mockBeforeRemove.add(listener);
-    return () => mockBeforeRemove.delete(listener);
-  }),
 };
 // A focus effect runs when the screen mounts (its first focus); a test can
 // focus the screen again with focusScreen().
@@ -196,8 +173,6 @@ beforeEach(() => {
   mockFocusEffects.clear();
   mockNavigation.reset.mockClear();
   mockNavigation.goBack.mockClear();
-  mockNavigation.setOptions.mockClear();
-  mockLeft.mockClear();
   jest.mocked(WalletService.generateWallet).mockClear();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
@@ -481,67 +456,5 @@ describe('CreateAccountScreen: the phrase stays behind the success alert', () =>
     await pressAlertButton('OK');
     expect(view.getByText(NOT_AVAILABLE)).toBeTruthy();
     expect(mockNavigation.reset).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('CreateAccountScreen: no leaving during a post-quantum create', () => {
-  it('back does not leave while the create runs, and does once it settles', async () => {
-    const pending = deferred<{
-      account: { id: string; address: string; type: string };
-      mnemonic: string;
-    }>();
-    mockCreateFalcon.mockReturnValueOnce(pending.promise);
-    jest.spyOn(console, 'error').mockImplementation(() => {});
-    const view = await renderReady();
-    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({
-      gestureEnabled: true,
-    });
-    await act(async () => {
-      fireEvent.press(option(view));
-    });
-    // The swipe is off while the create runs.
-    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({
-      gestureEnabled: false,
-    });
-
-    await fireEvent.press(view.getByLabelText('Go back'));
-    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
-    expect(mockLeft).not.toHaveBeenCalled();
-
-    // Settled (here it fails, so the screen stays on its first step).
-    await act(async () => {
-      pending.reject(new Error('boom'));
-    });
-    await waitFor(() => expect(option(view)).toBeEnabled());
-    expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({
-      gestureEnabled: true,
-    });
-    await fireEvent.press(view.getByLabelText('Go back'));
-    expect(mockLeft).toHaveBeenCalledTimes(1);
-  });
-
-  it('a create that succeeds lets the backup step be left as before', async () => {
-    const pending = deferred<{
-      account: { id: string; address: string; type: string };
-      mnemonic: string;
-    }>();
-    mockCreateFalcon.mockReturnValueOnce(pending.promise);
-    const view = await renderReady();
-    await act(async () => {
-      fireEvent.press(option(view));
-    });
-    await fireEvent.press(view.getByLabelText('Go back'));
-    expect(mockLeft).not.toHaveBeenCalled();
-
-    await act(async () =>
-      pending.resolve({
-        account: { id: 'pq-id', address: 'PQ_ADDRESS', type: 'falcon' },
-        mnemonic: MOCK_MNEMONIC,
-      })
-    );
-    await view.findByTestId('mnemonic-display');
-    await fireEvent.press(view.getByLabelText('Go back'));
-    await pressAlertButton('Leave');
-    expect(mockLeft).toHaveBeenCalledTimes(1);
   });
 });

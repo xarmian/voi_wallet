@@ -106,23 +106,6 @@ export default function CreateAccountScreen() {
     void startFalconSelfTest();
   }, [showPostQuantum]);
 
-  // No leaving while a post-quantum create runs: the account would be stored
-  // with its phrase never shown. beforeRemove covers the back button, Android
-  // Back and any other pop; native-stack can't cancel a native swipe that
-  // way, so the gesture is off for the same window. The listener reads the
-  // ref, set before the create's first await.
-  useEffect(() => {
-    navigation.setOptions({ gestureEnabled: !creatingFalcon });
-  }, [navigation, creatingFalcon]);
-
-  useEffect(
-    () =>
-      navigation.addListener('beforeRemove', (event) => {
-        if (falconCreateInFlight.current) event.preventDefault();
-      }),
-    [navigation]
-  );
-
   // Read on every focus, so a PIN set elsewhere enables the option on return.
   useFocusEffect(
     useCallback(() => {
