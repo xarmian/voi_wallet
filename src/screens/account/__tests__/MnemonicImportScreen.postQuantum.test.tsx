@@ -66,6 +66,9 @@ jest.mock('@/services/wallet/phraseResolve', () => ({
   resolvePhrase: (m: string) => mockResolve(m),
   plannedAddresses: jest.requireActual('@/services/wallet/phraseResolve')
     .plannedAddresses,
+  PhraseCheckNotReadyError: jest.requireActual(
+    '@/services/wallet/phraseResolve'
+  ).PhraseCheckNotReadyError,
 }));
 const mockImportResolved = jest.fn();
 const mockPark = jest.fn();
@@ -122,8 +125,10 @@ import { clearAllAccountSecrets } from '@/utils/accountQRParser';
 import {
   PHRASE_ASK_COULD_NOT_CHECK_COPY,
   PHRASE_ASK_NO_ACTIVITY_COPY,
+  PHRASE_FALCON_NOT_READY_COPY,
   PHRASE_RESOLVING_COPY,
 } from '@/services/secure/falcon/postQuantum';
+import { PhraseCheckNotReadyError } from '@/services/wallet/phraseResolve';
 
 const none = { status: 'no-state' };
 function resolution(decision: unknown) {
@@ -495,5 +500,70 @@ describe('flag on', () => {
       'Invalid mnemonic phrase'
     );
     expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['losing focus', () => act(async () => blur())],
+    ['leaving', (screen: { unmount: () => unknown }) => screen.unmount()],
+  ])(
+    '%s before post-quantum support is ready shows no alert and imports nothing',
+    async (_name, leave) => {
+      let fail!: (e: unknown) => void;
+      mockResolve.mockReturnValue(
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        })
+      );
+      const { navigation, screen } = await open({});
+      const pressed = fireEvent.press(screen.getByText('Import'));
+      await screen.findByText(PHRASE_RESOLVING_COPY);
+      await leave(screen);
+      fail(new PhraseCheckNotReadyError());
+      await pressed;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(mockImportResolved).not.toHaveBeenCalled();
+      expect(mockImportAccount).not.toHaveBeenCalled();
+      expect(navigation.navigate).not.toHaveBeenCalled();
+      expect(navigation.getParent).not.toHaveBeenCalled();
+    }
+  );
+
+  it('post-quantum support not ready while still here asks to try again in a moment', async () => {
+    mockResolve.mockRejectedValue(new PhraseCheckNotReadyError());
+    const { navigation, screen } = await open();
+    await fireEvent.press(screen.getByText('Import'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Try again in a moment',
+      PHRASE_FALCON_NOT_READY_COPY
+    );
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Import Failed',
+      expect.anything()
+    );
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('with a PIN: a write that fails after losing focus still shows Import Failed', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+    );
+    let fail!: (e: unknown) => void;
+    mockImportResolved.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      })
+    );
+    const { screen } = await open({});
+    const pressed = fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockImportResolved).toHaveBeenCalled());
+    await act(async () => blur());
+    fail(new Error('Could not save the account'));
+    await pressed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Import Failed',
+      'Could not save the account'
+    );
   });
 });

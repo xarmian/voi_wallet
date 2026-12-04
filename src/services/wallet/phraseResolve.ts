@@ -100,11 +100,18 @@ export interface PhraseResolveDeps {
   falconReady: () => Promise<boolean>;
   /** Addresses already in the wallet, to leave out of the offers. */
   walletAddresses: () => Promise<ReadonlySet<string>>;
-  /** The whole resolve's limit; past it, the reads count as failed. */
+  /**
+   * The whole resolve's limit, post-quantum readiness included. Unready by then
+   * throws PhraseCheckNotReadyError; reads still running fail, and it asks.
+   */
   deadlineMs: number;
 }
 
-/** How long a resolve may take before it asks, saying it couldn't check. */
+/**
+ * How long a whole resolve may take, post-quantum readiness wait included. Not
+ * ready by then throws PhraseCheckNotReadyError, nothing chosen; reads still
+ * running count as failed, and it asks, saying it couldn't check.
+ */
 export const PHRASE_RESOLVE_DEADLINE_MS = 45_000;
 
 const statuses = (check: AddressCheck): LookupStatus[] =>
