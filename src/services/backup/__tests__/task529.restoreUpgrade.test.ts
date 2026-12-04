@@ -57,6 +57,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
     storeKeylessAccountForRestore: jest.fn(async (account: { id: string }) => ({
       id: account.id,
       reassigned: false,
+      undo: { id: account.id, priorListed: false, priorMetadata: null },
     })),
     hasPinStrict: jest.fn(async () => true),
     removeAccountMetadataOnly: jest.fn(async () => {}),

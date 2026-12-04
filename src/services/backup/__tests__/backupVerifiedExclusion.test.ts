@@ -99,6 +99,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => {
         async (account: { id: string }) => ({
           id: account.id,
           reassigned: false,
+          undo: { id: account.id, priorListed: false, priorMetadata: null },
         })
       ),
       hasPinStrict: jest.fn(async () => false),

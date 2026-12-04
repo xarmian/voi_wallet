@@ -15,7 +15,9 @@ import ts from 'typescript';
 // the confirmed throttle delete it and setupPin share make 67. The
 // found-accounts scan map and notice record (TASK-478) add one bounded set and
 // one bounded remove each: 71. deleteAccount's two registry writes moved into
-// dropQuarantineRecordsLocked unchanged.
+// dropQuarantineRecordsLocked unchanged. The metadata-only undo writes back the
+// prior metadata of an id that was listed before the restore (one bounded
+// set): 72.
 // 35 now call bounded wrappers, one
 // delegates to saveSecret, and 32 remain raw. The unknown journal adds one
 // three raw journal sites (write, late-write repair, reset). Counts prevent a
@@ -109,8 +111,8 @@ test('all original and removal-record write sites stay classified', () => {
   const pending = sites('pinSetupPending.ts');
   const raw = [...secure.raw, ...pending.raw];
   const bounded = [...secure.bounded, ...pending.bounded];
-  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(71);
-  expect(bounded.length).toBe(39);
+  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(72);
+  expect(bounded.length).toBe(40);
   expect(secure.delegated).toEqual(['migrateLegacyAccountDataLocked']);
   expect(bounded.every((method) => IN_SCOPE.has(method))).toBe(true);
   const actual = raw.reduce<Record<string, number>>((counts, method) => {
