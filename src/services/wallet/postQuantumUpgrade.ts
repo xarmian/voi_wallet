@@ -57,6 +57,7 @@ import { redactError } from '@/utils/logRedaction';
 import {
   falconSlotIsEmpty,
   holdsUsableFalconKey,
+  knownPostQuantumDerivation,
   holdsUsableOwnKey,
   isOwnKeyType,
   ownKeyDerivesPostQuantumAddress,
@@ -306,7 +307,9 @@ async function clearMarker(
  * record. Any other record, or more than one, is not a candidate. Then the
  * account's own key must read and be its own, and the key derived from it must
  * be exactly `authAddress`. Runs one Falcon keygen, only after the cheaper
- * checks pass. The key is zeroed; any failure reads as false.
+ * checks pass, and only the first time: the answer is remembered for the
+ * session, and a remembered no reads no key at all. The key is zeroed; any
+ * failure reads as false.
  */
 export async function postQuantumRepairCandidate(
   account: AccountMetadata,
@@ -332,6 +335,9 @@ export async function postQuantumRepairCandidate(
         return false;
       }
     } else if (record && record.type !== AccountType.WATCH) {
+      return false;
+    }
+    if (knownPostQuantumDerivation(account.address, authAddress) === false) {
       return false;
     }
     if (!(await holdsUsableOwnKey(account))) return false;

@@ -94,8 +94,11 @@ const mockInspect = jest.fn();
 const mockSlotAbsent = jest.fn(async (_id: string) => false);
 const mockProbe = jest.fn(async (_id: string) => false);
 const mockGetPrivateKey = jest.fn();
+// The secure reset generation; a wipe moves it, and NaN is the wipe window.
+let mockResetGen = 0;
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
+    getResetGeneration: () => mockResetGen,
     inspectSecretSlot: (...args: unknown[]) => mockInspect(...args),
     secretSlotItemsAbsent: (id: string) => mockSlotAbsent(id),
     probeSecretPresenceStrict: (id: string) => mockProbe(id),
@@ -107,6 +110,7 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
   whenFalconReady: () => mockReady(),
 }));
 
+import * as falconKeys from '@/services/secure/falcon/falconKeys';
 import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import {
@@ -190,6 +194,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.spyOn(console, 'warn').mockImplementation(() => {});
+  // Each test starts as after a wipe: nothing is remembered from another.
+  mockResetGen += 1;
   mockWallet = { accounts: [source()] };
   mockWalletReadFails = false;
   mockCreate.mockReset();
@@ -586,6 +592,112 @@ describe('repair', () => {
     await expect(
       postQuantumRepairCandidate(rekeyed as AccountMetadata, F)
     ).resolves.toBe(false);
+  });
+
+  describe('the answer to whether the key derives that address', () => {
+    const other = () => algosdk.generateAccount().addr.toString();
+    const watching = (address: string): AccountMetadata =>
+      ({
+        id: 'w',
+        address,
+        type: AccountType.WATCH,
+        label: 'My Ledger',
+      }) as AccountMetadata;
+
+    it('is remembered when it is no: the next check reads no key and runs no keygen', async () => {
+      // A watched controller that is not this account's post-quantum key.
+      const B = other();
+      mockWallet.accounts.push(watching(B));
+      const derive = jest.spyOn(falconKeys, 'deriveFalcon');
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+      expect(derive).toHaveBeenCalledTimes(1);
+
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+      expect(derive).toHaveBeenCalledTimes(1);
+
+      // A rekeyed source is not even probed for its key.
+      const rekeyed = { ...source(), type: AccountType.REKEYED };
+      mockProbe.mockResolvedValue(true);
+      await expect(
+        postQuantumRepairCandidate(rekeyed as AccountMetadata, B)
+      ).resolves.toBe(false);
+      expect(mockProbe).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not remembered when the key could not be read, or post-quantum keys were not ready', async () => {
+      // The vault is locked: the key read fails.
+      mockGetPrivateKey.mockRejectedValueOnce(new Error('vault locked'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+
+      const B = other();
+      mockReady.mockResolvedValueOnce(false);
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(3);
+    });
+
+    it('when it is yes, still needs the key to read, and runs no second keygen', async () => {
+      const derive = jest.spyOn(falconKeys, 'deriveFalcon');
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(true);
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+      expect(derive).toHaveBeenCalledTimes(1);
+      // Every key it read is zeroed.
+      for (const result of mockGetPrivateKey.mock.results) {
+        const key = await result.value;
+        expect(key.every((b: number) => b === 0)).toBe(true);
+      }
+
+      mockGetPrivateKey.mockRejectedValueOnce(new Error('vault locked'));
+      await expect(postQuantumRepairCandidate(source(), F)).resolves.toBe(
+        false
+      );
+    });
+
+    it('is forgotten by a wipe, and neither used nor kept while one runs', async () => {
+      const B = other();
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(1);
+
+      mockResetGen += 1;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
+
+      const gen = mockResetGen;
+      mockResetGen = NaN;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(4);
+      mockResetGen = gen;
+      await expect(postQuantumRepairCandidate(source(), B)).resolves.toBe(
+        false
+      );
+      expect(mockGetPrivateKey).toHaveBeenCalledTimes(5);
+    });
   });
 
   it('restores the record for the auth address, checked fresh', async () => {
