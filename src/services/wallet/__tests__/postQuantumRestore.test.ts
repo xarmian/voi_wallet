@@ -488,6 +488,19 @@ describe('the notice it publishes', () => {
     expect(order).toEqual(['cancel', 'start']);
   });
 
+  it('with no notice showing, a restore that starts no scan leaves a background re-run running', async () => {
+    mockCancelScans.mockClear();
+    await importResolvedPhrase({
+      plan: 'standard',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution({ rekeyedOffers: [] }),
+      importers: importers(),
+    });
+    expect(mockStartScan).not.toHaveBeenCalled();
+    expect(mockCancelScans).not.toHaveBeenCalled();
+  });
+
   it('a wipe during the import publishes no notice and starts no scan', async () => {
     await importResolvedPhrase({
       plan: 'both',
