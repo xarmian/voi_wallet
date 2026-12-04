@@ -92,6 +92,9 @@ describe.each(['light', 'dark'] as const)('%s theme', (mode) => {
       'RekeyAccount',
       expect.anything()
     );
+    // The row itself is disabled: its press never reaches the handler, whose
+    // own post-quantum check would otherwise show this alert.
+    expect(Alert.alert).not.toHaveBeenCalled();
   });
 
   it('a standard account: the row opens the rekey screen as before', async () => {
