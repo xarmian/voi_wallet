@@ -54,6 +54,7 @@ import {
   phrasePartialImportCopy,
 } from '@/services/secure/falcon/postQuantum';
 import {
+  PhraseCheckNotReadyError,
   plannedAddresses,
   resolvePhrase,
   type PhraseImportPlan,
@@ -607,6 +608,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     const blurCount = blurCountRef.current;
     const left = () =>
       !mountedRef.current || blurCountRef.current !== blurCount;
+    let writing = false;
 
     try {
       const mnemonic = BIP39Utils.getMnemonicFromWords(words);
@@ -694,6 +696,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
         const defaultLabel = `Imported Account ${new Date().toLocaleDateString()}`;
         let partialFailure: string | undefined;
         let addedCount = 1;
+        writing = true;
         if (resolution && plan) {
           const result = await importResolvedPhrase({
             plan,
@@ -755,9 +758,17 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
         }
       }
     } catch (error) {
+      // Once the user has left, a failure before any account is written (the
+      // resolve, the plan choice, the PIN read, the duplicate check) imported
+      // nothing, so no alert is shown over another screen. A failure during
+      // the write still alerts: it is the only word that an import the user
+      // started did not complete.
+      if (left() && !writing) return;
       console.error('Import error:', error);
       Alert.alert(
-        'Import Failed',
+        error instanceof PhraseCheckNotReadyError
+          ? 'Try again in a moment'
+          : 'Import Failed',
         error instanceof Error
           ? error.message
           : 'Failed to import account. Please try again.'
