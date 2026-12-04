@@ -37,8 +37,10 @@ import {
 } from '@/services/secure/falcon/falconKeys';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
+  findFalconSigner,
   findOwnKeySigner,
   findUsableOwnKey,
+  holdsUsableFalconKey,
 } from '@/services/wallet/ownKeyCustody';
 import { TransactionTracker } from '@/services/security/transactionTracker';
 import { Arc200TransactionService, Arc200TransactionGroup } from './arc200';
@@ -1367,12 +1369,17 @@ export class TransactionService {
    * The record that signs as `address` once authority is handed to it: a
    * Ledger, an airgap signer, or a record whose own key reads, a retained
    * REKEYED key included (TASK-425 U3). Undefined when there is none.
+   *
+   * A post-quantum record qualifies only when the caller asks for a
+   * post-quantum target, which only the upgrade does, and only once its key is
+   * read back and re-derives its address (holdsUsableFalconKey).
    */
   private static async signsAfterRekey(
     address: string,
-    accounts: readonly any[]
+    accounts: readonly any[],
+    postQuantumTarget?: true
   ): Promise<any | undefined> {
-    return (
+    const signer =
       accounts.find(
         (acc: any) =>
           acc.address === address &&
@@ -1380,8 +1387,11 @@ export class TransactionService {
             acc.type === AccountType.REMOTE_SIGNER ||
             acc.type === 'ledger' ||
             acc.type === 'remote_signer')
-      ) ?? (await findUsableOwnKey(address, accounts))
-    );
+      ) ?? (await findUsableOwnKey(address, accounts));
+    if (signer || postQuantumTarget !== true) return signer;
+    const falcon = findFalconSigner(address, accounts);
+    if (!falcon || falcon.address !== address) return undefined;
+    return (await holdsUsableFalconKey(falcon)) ? falcon : undefined;
   }
 
   /**
@@ -1391,11 +1401,18 @@ export class TransactionService {
    * just before submitting, since a Ledger approval or a QR round trip can
    * outlast the build (confirm 3). Submission is the last local step.
    */
-  static async assertSignsAfterRekey(address: string): Promise<void> {
+  static async assertSignsAfterRekey(
+    address: string,
+    postQuantumTarget?: true
+  ): Promise<void> {
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     if (
       !wallet ||
-      !(await TransactionService.signsAfterRekey(address, wallet.accounts))
+      !(await TransactionService.signsAfterRekey(
+        address,
+        wallet.accounts,
+        postQuantumTarget
+      ))
     ) {
       throw new Error(
         'The account receiving signing authority has no key in this wallet. Rekey cancelled.'
@@ -1408,9 +1425,13 @@ export class TransactionService {
     rekeyToAddress: string;
     note?: string;
     networkId?: NetworkId;
+    postQuantumTarget?: true;
   }): Promise<UnsignedTransaction> {
     const epoch = wipeEpoch();
-    await TransactionService.assertSignsAfterRekey(params.rekeyToAddress);
+    await TransactionService.assertSignsAfterRekey(
+      params.rekeyToAddress,
+      params.postQuantumTarget
+    );
     const cacheKey = await TransactionService.rekeyCacheKeyFor({
       fromAddress: params.fromAddress,
       rekeyToAddress: params.rekeyToAddress,
@@ -1805,11 +1826,24 @@ export class TransactionService {
       rekeyToAddress: string;
       note?: string;
       networkId?: NetworkId;
+      postQuantumTarget?: true;
     },
     account: Pick<WalletAccount, 'address'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
-    options?: { signal?: AbortSignal; allowPostQuantum?: true }
+    options?: {
+      signal?: AbortSignal;
+      allowPostQuantum?: true;
+      /**
+       * Runs once the transaction is signed and its target re-checked, just
+       * before it is submitted, with the signed transaction's id and last
+       * valid round. A throw cancels the send with nothing submitted.
+       */
+      beforeSubmit?: (facts: {
+        txId: string;
+        lastValid: bigint;
+      }) => Promise<void>;
+    }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
@@ -1839,9 +1873,21 @@ export class TransactionService {
           { allowPostQuantum: options?.allowPostQuantum }
         );
 
-      await TransactionService.assertSignsAfterRekey(params.rekeyToAddress);
+      await TransactionService.assertSignsAfterRekey(
+        params.rekeyToAddress,
+        params.postQuantumTarget
+      );
       // Cancel stops the send up to here, never after it is issued.
       TransactionService.throwIfAborted(options?.signal);
+      if (options?.beforeSubmit) {
+        const signed = algosdk.decodeSignedTransaction(
+          signedTxnBlob as Uint8Array
+        );
+        await options.beforeSubmit({
+          txId: signed.txn.txID(),
+          lastValid: signed.txn.lastValid,
+        });
+      }
       submitted = true;
       // Submit to network with basic retry
       callbacks?.onNetworkSubmit?.();
@@ -1894,14 +1940,22 @@ export class TransactionService {
           );
         } catch {}
       }
+      // The caller may need the original's type (a rejection that never
+      // entered the pool, say): it travels as `cause`; the message and the
+      // error type are as before.
       if (userRejected) {
-        throw error instanceof LedgerUserRejectedError
-          ? error
-          : new LedgerUserRejectedError('Transaction cancelled by user');
+        if (error instanceof LedgerUserRejectedError) throw error;
+        const cancelled = new LedgerUserRejectedError(
+          'Transaction cancelled by user'
+        );
+        cancelled.cause = error;
+        throw cancelled;
       }
-      throw new Error(
+      const wrapped = new Error(
         `Rekey transaction failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+      wrapped.cause = error;
+      throw wrapped;
     }
   }
 
