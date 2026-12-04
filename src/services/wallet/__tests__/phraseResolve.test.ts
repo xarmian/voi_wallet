@@ -353,7 +353,7 @@ describe('Falcon unavailable', () => {
 });
 
 describe('a phrase that does not decode', () => {
-  it('a wrong checksum throws the import\'s InvalidMnemonicError', async () => {
+  it("a wrong checksum throws the import's InvalidMnemonicError", async () => {
     const words = MNEMONIC.split(' ');
     words[24] = words[24] === 'abandon' ? 'ability' : 'abandon';
     const d = deps({});
