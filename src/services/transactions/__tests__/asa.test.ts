@@ -9,7 +9,14 @@ jest.mock('@/services/network', () => ({
   NetworkService: { getInstance: jest.fn() },
 }));
 jest.mock('@/services/secure/keyManager', () => ({
-  SecureKeyManager: { signTransaction: jest.fn() },
+  SecureKeyManager: {
+    signTransaction: jest.fn(),
+    // An ed25519 signer: the builders resolve the fee scheme from it.
+    resolveSigningRoute: async (address: string) => ({
+      kind: 'software',
+      signingAddress: address,
+    }),
+  },
 }));
 
 import { NetworkService } from '@/services/network';

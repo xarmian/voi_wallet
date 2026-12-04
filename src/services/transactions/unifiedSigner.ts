@@ -23,6 +23,7 @@ import {
   evaluateBatchEntryEligibility,
   type WalletConnectSessionBinding,
 } from './batchEligibility';
+import { applyFalconPerByteFee, senderFeeParams, surchargeOf } from './pqFees';
 
 /**
  * Error thrown when attempting to sign with a remote signer account directly.
@@ -437,7 +438,8 @@ export class UnifiedTransactionSigner {
           onNetworkSubmit: callbacks?.onNetworkSubmit,
           onNetworkConfirmed: callbacks?.onNetworkConfirmed,
         },
-        { signal }
+        // A supported post-quantum path: the builders set the Falcon fee.
+        { signal, allowPostQuantum: true }
       );
 
       return {
@@ -484,7 +486,7 @@ export class UnifiedTransactionSigner {
               onNetworkSubmit: callbacks?.onNetworkSubmit,
               onNetworkConfirmed: callbacks?.onNetworkConfirmed,
             },
-            { signal }
+            { signal, allowPostQuantum: true }
           ));
       } else {
         // Standard rekey to another account
@@ -508,7 +510,7 @@ export class UnifiedTransactionSigner {
             onNetworkSubmit: callbacks?.onNetworkSubmit,
             onNetworkConfirmed: callbacks?.onNetworkConfirmed,
           },
-          { signal }
+          { signal, allowPostQuantum: true }
         ));
       }
 
@@ -734,7 +736,60 @@ export class UnifiedTransactionSigner {
       this.planBatchEntry(wtxn, index, params, effectiveBinding, boundNetworkId)
     );
 
-    return plans;
+    // Post-quantum signers sign no batch in this version (no opt-in here).
+    // Resolve each sender's route on the bound network, before any key.
+    const postQuantumSenders = await this.postQuantumSenders(
+      plans,
+      boundNetworkId
+    );
+    if (postQuantumSenders.length === 0) {
+      return plans;
+    }
+    // An in-app batch (a swap or claim group) can't drop one member: the
+    // group would be incomplete. Refuse it whole.
+    if (!effectiveBinding) {
+      throw new PostQuantumUnsupportedError();
+    }
+    // A dApp batch declines those entries (ARC-0001 `null`), decided by the
+    // same eligibility rule the review screen showed.
+    return params.transactions.map((wtxn, index) =>
+      this.planBatchEntry(
+        wtxn,
+        index,
+        params,
+        effectiveBinding,
+        boundNetworkId,
+        postQuantumSenders
+      )
+    );
+  }
+
+  /**
+   * The senders of `plans` whose signer is post-quantum on `networkId`: a
+   * falcon route, or a post-quantum signer that can't sign here. A lookup
+   * error fails the batch.
+   */
+  private async postQuantumSenders(
+    plans: readonly BatchEntryPlan[],
+    networkId: NetworkId | undefined
+  ): Promise<string[]> {
+    const senders = [
+      ...new Set(
+        plans.flatMap((plan) => (plan.action === 'sign' ? [plan.sender] : []))
+      ),
+    ];
+    const routes = await Promise.all(
+      senders.map((sender) =>
+        SecureKeyManager.resolveSigningRoute(sender, networkId)
+      )
+    );
+    return senders.filter((_, i) => {
+      const route = routes[i];
+      return (
+        route.kind === 'falcon' ||
+        (route.kind === 'unavailable' && route.postQuantum === true)
+      );
+    });
   }
 
   /**
@@ -788,7 +843,8 @@ export class UnifiedTransactionSigner {
     index: number,
     params: NonNullable<UnifiedTransactionRequest['walletConnectParams']>,
     binding: WalletConnectSessionBinding | null,
-    boundNetworkId: NetworkId | undefined
+    boundNetworkId: NetworkId | undefined,
+    postQuantumSenders: readonly string[] = []
   ): BatchEntryPlan {
     const txnBytes = Buffer.from(wtxn.txn, 'base64');
 
@@ -849,6 +905,7 @@ export class UnifiedTransactionSigner {
       wtxn,
       binding,
       reviewedSigners: params.reviewedSigners,
+      postQuantumSenders,
     });
     if (!eligibility.eligible) {
       return { action: 'decline' };
@@ -1287,13 +1344,19 @@ export class UnifiedTransactionSigner {
       const networkId = request.keyregParams.networkId || request.networkId;
       const { NetworkService } = await import('@/services/network');
       const networkService = NetworkService.getInstance(networkId);
-      const suggestedParams = await networkService.getSuggestedParams();
-
-      // Override fee if specified
-      if (request.keyregParams.fee) {
-        suggestedParams.fee = request.keyregParams.fee;
-        suggestedParams.flatFee = true;
-      }
+      const fee = await senderFeeParams(
+        networkService,
+        request.keyregParams.address,
+        networkId
+      );
+      // A requested fee is flat; a post-quantum signer adds its surcharge.
+      const suggestedParams: algosdk.SuggestedParams = request.keyregParams.fee
+        ? {
+            ...fee.params,
+            flatFee: true,
+            fee: BigInt(request.keyregParams.fee) + surchargeOf(fee),
+          }
+        : fee.params;
 
       // Build keyreg transaction
       let txn: algosdk.Transaction;
@@ -1337,17 +1400,21 @@ export class UnifiedTransactionSigner {
         });
       }
 
+      applyFalconPerByteFee(txn, fee);
+
       callbacks?.onLedgerPrompt?.({ index: 1, total: 1 });
 
       // Sign the transaction
       // TASK-425: resolve the signing route on the network the txn was
-      // built for and is submitted to, not the app's active network.
+      // built for and is submitted to, not the app's active network. A
+      // supported post-quantum path (the fee above is built for it).
       const signedTxnBlob = await SecureKeyManager.signTransaction(
         txn,
         request.keyregParams.address,
         request.pin,
         networkId,
-        signal
+        signal,
+        { allowPostQuantum: true }
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });
@@ -1392,13 +1459,19 @@ export class UnifiedTransactionSigner {
       const networkId = request.applParams.networkId || request.networkId;
       const { NetworkService } = await import('@/services/network');
       const networkService = NetworkService.getInstance(networkId);
-      const suggestedParams = await networkService.getSuggestedParams();
-
-      // Override fee if specified
-      if (request.applParams.fee) {
-        suggestedParams.fee = request.applParams.fee;
-        suggestedParams.flatFee = true;
-      }
+      const fee = await senderFeeParams(
+        networkService,
+        request.applParams.senderAddress,
+        networkId
+      );
+      // A requested fee is flat; a post-quantum signer adds its surcharge.
+      const suggestedParams: algosdk.SuggestedParams = request.applParams.fee
+        ? {
+            ...fee.params,
+            flatFee: true,
+            fee: BigInt(request.applParams.fee) + surchargeOf(fee),
+          }
+        : fee.params;
 
       // Build application call transaction
       const txn = algosdk.makeApplicationNoOpTxnFromObject({
@@ -1415,17 +1488,21 @@ export class UnifiedTransactionSigner {
           : undefined,
       });
 
+      applyFalconPerByteFee(txn, fee);
+
       callbacks?.onLedgerPrompt?.({ index: 1, total: 1 });
 
       // Sign the transaction
       // TASK-425: resolve the signing route on the network the txn was
-      // built for and is submitted to, not the app's active network.
+      // built for and is submitted to, not the app's active network. A
+      // supported post-quantum path (the fee above is built for it).
       const signedTxnBlob = await SecureKeyManager.signTransaction(
         txn,
         request.applParams.senderAddress,
         request.pin,
         networkId,
-        signal
+        signal,
+        { allowPostQuantum: true }
       );
 
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });

@@ -43,7 +43,15 @@ jest.mock('@/services/network', () => ({
     getInstance: () => require('@/services/network').networkService,
   },
 }));
-jest.mock('@/services/secure/keyManager', () => ({ SecureKeyManager: {} }));
+jest.mock('@/services/secure/keyManager', () => ({
+  SecureKeyManager: {
+    // An ed25519 signer: the builders resolve the fee scheme from it.
+    resolveSigningRoute: async (address: string) => ({
+      kind: 'software',
+      signingAddress: address,
+    }),
+  },
+}));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {},
@@ -207,13 +215,13 @@ it.each([
         const signed = await TransactionService.buildTransaction(params);
         expect((signed as any).txnBytes).toEqual(group.txnBytes);
         expect(builder).toHaveBeenCalledTimes(1);
-        expect(TransactionService.getCachedUnsignedTransaction(params)).toBe(
-          group
-        );
+        expect(
+          await TransactionService.getCachedUnsignedTransaction(params)
+        ).toBe(group);
         // Without a retained group, the next build must still consult current state.
         const { preparedArc200Group, ...fresh } = params;
         expect(
-          TransactionService.getCachedUnsignedTransaction(fresh)
+          await TransactionService.getCachedUnsignedTransaction(fresh)
         ).toBeNull();
         expect(
           ((await TransactionService.buildTransaction(fresh)) as any).txnBytes

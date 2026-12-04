@@ -1,0 +1,347 @@
+/**
+ * The paths that stay refused for a post-quantum signer once post-quantum
+ * signing exists: they pass no opt-in, so the real SecureKeyManager refuses
+ * them before any key is read. WalletConnect batches (bound to a session)
+ * decline the entry with a reason; an in-app batch (swaps, claims) refuses
+ * whole; the remote-signer signer role, messaging and SimplifiedKeyManager
+ * refuse.
+ *
+ * Storage is mocked so each test can assert that no key was read.
+ */
+import algosdk from 'algosdk';
+
+const mockGetCurrentWallet = jest.fn();
+const mockGetPrivateKey = jest.fn();
+const mockGetAccountRekeyInfo = jest.fn();
+const mockSubmit = jest.fn();
+const mockLiveApproved = jest.fn<string[], [string, string]>();
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getCurrentWallet: () => mockGetCurrentWallet(),
+    getAllAccounts: async () => (await mockGetCurrentWallet()).accounts,
+  },
+}));
+jest.mock('@/services/secure/AccountSecureStorage', () => ({
+  AccountSecureStorage: {
+    getPrivateKey: (...args: unknown[]) => mockGetPrivateKey(...args),
+    probeSecretPresenceStrict: async () => false,
+    clearPrivateKeyCache: () => {},
+  },
+}));
+jest.mock('@/services/network', () => {
+  const svc = () => ({
+    getAccountRekeyInfo: (...args: unknown[]) =>
+      mockGetAccountRekeyInfo(...args),
+    getSuggestedParams: async () => ({
+      flatFee: false,
+      fee: 0n,
+      minFee: 1000n,
+      firstValid: 1n,
+      lastValid: 1001n,
+      genesisID: 'voimain-v1.0',
+      genesisHash: new Uint8Array(
+        Buffer.from('r20fSQI8gWe/kFZziNonSPCXLwcQmH/nxROvnnueWOk=', 'base64')
+      ),
+    }),
+    submitTransaction: (...args: unknown[]) => mockSubmit(...args),
+    getCurrentNetworkId: () => 'voi-mainnet',
+  });
+  return {
+    __esModule: true,
+    NetworkService: { getInstance: svc },
+    networkService: svc(),
+  };
+});
+jest.mock('@/store/walletStore', () => ({
+  getRekeyStateStrict: async (address: string) => {
+    const { deriveRekeyState } = require('@/services/wallet/rekeyState');
+    const info = await mockGetAccountRekeyInfo(address, true);
+    const wallet = await mockGetCurrentWallet();
+    return deriveRekeyState(address, info, wallet?.accounts ?? []);
+  },
+  useWalletStore: { getState: () => ({}) },
+}));
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  whenFalconReady: async () => true,
+}));
+jest.mock('@/services/ledger/simpleLedgerSigner', () => ({
+  simpleLedgerSigner: {},
+}));
+jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
+jest.mock('@/services/ledger/transport', () => ({
+  ledgerTransportService: {
+    getConnectedDevice: () => null,
+    getDevices: () => [],
+  },
+}));
+jest.mock('@/services/security/transactionTracker', () => ({
+  TransactionTracker: {
+    validateNewTransaction: async () => [],
+    recordTransaction: async () => {},
+  },
+}));
+jest.mock('@/services/walletconnect', () => ({
+  WalletConnectService: {
+    getInstance: () => ({
+      getApprovedAccountsForChain: (topic: string, chain: string) =>
+        mockLiveApproved(topic, chain),
+    }),
+  },
+}));
+jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
+
+import { UnifiedTransactionSigner } from '../unifiedSigner';
+import {
+  describeDeclineReason,
+  evaluateBatchEntryEligibility,
+} from '../batchEligibility';
+import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { SecureKeyManager } from '@/services/secure/keyManager';
+import { SimplifiedKeyManager } from '@/services/secure/simplifiedKeyManager';
+import { RemoteSignerService } from '@/services/remoteSigner';
+import { registerMessagingKey } from '@/services/messaging/keyRegistry';
+import {
+  POST_QUANTUM_UNSUPPORTED_COPY,
+  POST_QUANTUM_WALLETCONNECT_COPY,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
+import { AccountType } from '@/types/wallet';
+import type { AccountMetadata } from '@/types/wallet';
+import { NetworkId } from '@/types/network';
+
+const address = (seed: number) =>
+  algosdk.encodeAddress(new Uint8Array(32).fill(seed));
+
+const F = address(21);
+const S = address(22);
+const E = address(23);
+const VOI = NETWORK_CONFIGURATIONS[NetworkId.VOI_MAINNET];
+const VOI_GH = new Uint8Array(Buffer.from(VOI.genesisHash, 'base64'));
+
+const base = { publicKey: '', isHidden: false, createdAt: '', lastUsed: '' };
+const falcon = {
+  ...base,
+  id: 'pq-1',
+  address: F,
+  type: AccountType.FALCON,
+  scheme: 'f1',
+  salt: 0,
+} as unknown as AccountMetadata;
+const rekeyedToFalcon = {
+  ...base,
+  id: 'std-1',
+  address: S,
+  type: AccountType.STANDARD,
+} as unknown as AccountMetadata;
+const ed25519 = {
+  ...base,
+  id: 'std-2',
+  address: E,
+  type: AccountType.STANDARD,
+} as unknown as AccountMetadata;
+
+function txn(sender: string, fee = 3000) {
+  return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+    sender,
+    receiver: sender,
+    amount: 0,
+    suggestedParams: {
+      flatFee: true,
+      fee,
+      minFee: 1000,
+      firstValid: 1,
+      lastValid: 100,
+      genesisID: VOI.genesisId,
+      genesisHash: VOI_GH,
+    },
+  });
+}
+const b64 = (t: algosdk.Transaction) =>
+  Buffer.from(algosdk.encodeUnsignedTransaction(t)).toString('base64');
+
+const binding = (...senders: string[]) => ({
+  topic: 'topic-1',
+  chainId: VOI.chainId,
+  networkId: NetworkId.VOI_MAINNET,
+  approvedAccounts: senders.map((s) => `${VOI.chainId}:${s}`),
+});
+
+beforeEach(() => {
+  mockGetCurrentWallet.mockReset();
+  mockGetCurrentWallet.mockResolvedValue({
+    accounts: [falcon, rekeyedToFalcon, ed25519],
+  });
+  mockGetPrivateKey.mockReset();
+  mockGetPrivateKey.mockResolvedValue(new Uint8Array(64).fill(4));
+  mockGetAccountRekeyInfo.mockReset();
+  mockGetAccountRekeyInfo.mockImplementation(async (addr: string) =>
+    addr === S ? { isRekeyed: true, authAddress: F } : { isRekeyed: false }
+  );
+  mockSubmit.mockReset();
+  mockLiveApproved.mockReset();
+  mockLiveApproved.mockImplementation(() =>
+    [F, S, E].map((s) => `${VOI.chainId}:${s}`)
+  );
+});
+
+const noFalconKeyRead = () =>
+  expect(mockGetPrivateKey).not.toHaveBeenCalledWith('pq-1', expect.anything());
+
+describe('batch eligibility', () => {
+  it("a post-quantum sender is declined as 'post-quantum-unsupported', with copy", () => {
+    const eligibility = evaluateBatchEntryEligibility({
+      txnSender: F,
+      wtxn: { txn: '' },
+      binding: binding(F),
+      reviewedSigners: [F],
+      postQuantumSenders: [F],
+    });
+    expect(eligibility).toEqual({
+      eligible: false,
+      reason: 'post-quantum-unsupported',
+    });
+    expect(describeDeclineReason('post-quantum-unsupported')).toContain(
+      POST_QUANTUM_WALLETCONNECT_COPY
+    );
+  });
+
+  it('an ed25519 sender is unaffected by the post-quantum list', () => {
+    expect(
+      evaluateBatchEntryEligibility({
+        txnSender: E,
+        wtxn: { txn: '' },
+        binding: binding(E),
+        reviewedSigners: [E],
+        postQuantumSenders: [F],
+      })
+    ).toEqual({ eligible: true });
+  });
+});
+
+describe('WalletConnect and in-app batches', () => {
+  const signer = new UnifiedTransactionSigner();
+  const request = (
+    sessionBinding: ReturnType<typeof binding> | null,
+    senders: string[]
+  ) => ({
+    type: 'walletconnect_batch' as const,
+    account: { address: senders[0], type: AccountType.STANDARD } as never,
+    pin: '1234',
+    networkId: NetworkId.VOI_MAINNET,
+    walletConnectParams: {
+      transactions: senders.map((s) => ({ txn: b64(txn(s)) })),
+      reviewedSigners: senders,
+      sessionBinding,
+    },
+  });
+
+  it.each([
+    ['a post-quantum account', F],
+    ['an account rekeyed to one', S],
+  ])(
+    'a WalletConnect batch declines %s and reads no key',
+    async (_label, sender) => {
+      const plans = await signer.planBatch(request(binding(sender), [sender]));
+      expect(plans).toEqual([{ action: 'decline' }]);
+
+      const signTransaction = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const result = await signer.signTransaction(
+        request(binding(sender), [sender])
+      );
+      expect(result.success).toBe(true);
+      expect(result.signedTransactions).toEqual([null]);
+      expect(signTransaction).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      signTransaction.mockRestore();
+    }
+  );
+
+  it('a mixed WalletConnect batch still signs its ed25519 member', async () => {
+    const plans = await signer.planBatch(request(binding(F, E), [F, E]));
+    expect(plans[0]).toEqual({ action: 'decline' });
+    expect(plans[1]).toMatchObject({ action: 'sign', sender: E });
+  });
+
+  it('an in-app batch (no session) with a post-quantum signer refuses whole, before any key read', async () => {
+    const error = await signer
+      .planBatch(request(null, [E, F]))
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PostQuantumUnsupportedError);
+
+    const signTransaction = jest.spyOn(SecureKeyManager, 'signTransaction');
+    const result = await signer.signTransaction(request(null, [E, F]));
+    expect(result.success).toBe(false);
+    expect(result.error).toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(signTransaction).not.toHaveBeenCalled();
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    signTransaction.mockRestore();
+  });
+});
+
+describe('the remote-signer signer role', () => {
+  it('a signing request for a post-quantum signer returns an error response and reads no key', async () => {
+    const response = await RemoteSignerService.signRequest(
+      {
+        id: 'req-1',
+        txns: [{ i: 0, b: b64(txn(F)), s: F }],
+      } as never,
+      '1234'
+    );
+    expect(response.ok).toBe(false);
+    expect(response.err?.m).toBe(POST_QUANTUM_UNSUPPORTED_COPY);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('messaging', () => {
+  it('an account rekeyed to a post-quantum record cannot register a messaging key', async () => {
+    const error = await registerMessagingKey(
+      new Uint8Array(32).fill(1),
+      { ...rekeyedToFalcon } as never,
+      '1234'
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain(POST_QUANTUM_UNSUPPORTED_COPY);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  it('an account rekeyed to a post-quantum record cannot send a message', async () => {
+    const keyRegistry = require('@/services/messaging/keyRegistry');
+    const registered = jest
+      .spyOn(keyRegistry, 'isMessagingKeyRegistered')
+      .mockResolvedValue(true);
+    const lookup = jest
+      .spyOn(keyRegistry, 'getMessagingPublicKey')
+      .mockResolvedValue(new Uint8Array(32).fill(2));
+    const messaging = require('@/services/messaging').default;
+    await expect(
+      messaging.sendMessage(
+        { senderAddress: S, recipientAddress: E, content: 'hi' },
+        '1234'
+      )
+    ).rejects.toThrow(POST_QUANTUM_UNSUPPORTED_COPY);
+    noFalconKeyRead();
+    expect(mockSubmit).not.toHaveBeenCalled();
+    registered.mockRestore();
+    lookup.mockRestore();
+  });
+});
+
+describe('SimplifiedKeyManager', () => {
+  it('an account rekeyed to a post-quantum record is refused before any key read', async () => {
+    await expect(
+      SimplifiedKeyManager.signTransaction(
+        txn(S),
+        S,
+        '1234',
+        NetworkId.VOI_MAINNET
+      )
+    ).rejects.toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(mockGetPrivateKey).not.toHaveBeenCalled();
+  });
+});

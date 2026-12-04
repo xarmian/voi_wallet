@@ -2,6 +2,7 @@ import algosdk from 'algosdk';
 import { NetworkService } from '../network';
 import { SecureKeyManager } from '../secure/keyManager';
 import { NetworkId } from '@/types/network';
+import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
   assetId: number;
@@ -31,8 +32,16 @@ export async function buildAsaOptInTransaction(
     ? NetworkService.getInstance(networkId)
     : NetworkService.getInstance(NetworkId.VOI_MAINNET);
 
-  const suggestedParams =
-    params.suggestedParams || (await networkService.getSuggestedParams());
+  // A caller's own params are used as given; fetched params follow the
+  // sender's signer (a post-quantum signer pays the Falcon fee).
+  const fee = params.suggestedParams
+    ? undefined
+    : await senderFeeParams(
+        networkService,
+        from,
+        networkId ?? NetworkId.VOI_MAINNET
+      );
+  const suggestedParams = params.suggestedParams ?? fee!.params;
 
   const optInTxn = algosdk.makeAssetTransferTxnWithSuggestedParamsFromObject({
     sender: from,
@@ -41,6 +50,7 @@ export async function buildAsaOptInTransaction(
     assetIndex: assetId,
     suggestedParams,
   });
+  if (fee) applyFalconPerByteFee(optInTxn, fee);
 
   return optInTxn;
 }
@@ -58,8 +68,15 @@ export async function buildAsaOptOutTransaction(
     ? NetworkService.getInstance(networkId)
     : NetworkService.getInstance(NetworkId.VOI_MAINNET);
 
-  const suggestedParams =
-    params.suggestedParams || (await networkService.getSuggestedParams());
+  // As for the opt-in: a caller's own params as given, fetched ones by signer.
+  const fee = params.suggestedParams
+    ? undefined
+    : await senderFeeParams(
+        networkService,
+        from,
+        networkId ?? NetworkId.VOI_MAINNET
+      );
+  const suggestedParams = params.suggestedParams ?? fee!.params;
 
   // Get asset info if creator not provided
   let assetCreator = creator;
@@ -101,6 +118,7 @@ export async function buildAsaOptOutTransaction(
     closeRemainderTo: assetCreator, // Close out the asset
     suggestedParams,
   });
+  if (fee) applyFalconPerByteFee(optOutTxn, fee);
 
   return optOutTxn;
 }
@@ -270,12 +288,15 @@ export async function submitAsaOptIn(
   });
 
   // Sign transaction. TASK-425: resolve the signing route on the network the
-  // txn was built for and is submitted to, not the app's active network.
+  // txn was built for and is submitted to, not the app's active network. A
+  // post-quantum signer may sign this (the fee above is built for it).
   const signedTxn = await SecureKeyManager.signTransaction(
     txn,
     address,
     pin,
-    networkId
+    networkId,
+    undefined,
+    { allowPostQuantum: true }
   );
 
   // Submit transaction
@@ -309,12 +330,15 @@ export async function submitAsaOptOut(
   });
 
   // Sign transaction. TASK-425: resolve the signing route on the network the
-  // txn was built for and is submitted to, not the app's active network.
+  // txn was built for and is submitted to, not the app's active network. A
+  // post-quantum signer may sign this (the fee above is built for it).
   const signedTxn = await SecureKeyManager.signTransaction(
     txn,
     address,
     pin,
-    networkId
+    networkId,
+    undefined,
+    { allowPostQuantum: true }
   );
 
   // Submit transaction

@@ -20,6 +20,7 @@
 
 import type { NetworkId } from '@/types/network';
 import type { WalletTransaction } from '@/services/walletconnect/types';
+import { POST_QUANTUM_WALLETCONNECT_COPY } from '@/services/secure/falcon/postQuantum';
 
 /**
  * DR-5 / DR-7 / DR-14 — the WalletConnect session an incoming dApp batch is
@@ -58,6 +59,11 @@ export interface WalletConnectSessionBinding {
 export type BatchDeclineReason =
   /** Entry carries `msig`; this wallet only produces single-key signatures. */
   | 'multisig-unsupported'
+  /**
+   * The sender's signer is post-quantum (Falcon): no batch path opts in to
+   * post-quantum signing in this version.
+   */
+  | 'post-quantum-unsupported'
   /** The session does not approve this sender on THIS chain (DR-5 / DR-14). */
   | 'not-session-approved'
   /** `signers: []` — the dApp explicitly asked us not to sign (DR-2). */
@@ -88,6 +94,9 @@ const ELIGIBLE: BatchEntryEligibility = { eligible: true };
  * Evaluated in order, all must pass (DR-2 / DR-5 / DR-13 / DR-14):
  *  0. an `msig` entry is asking for a partial multisig signature this wallet has
  *     no path to produce, so the honest ARC-0001 answer is `null`.
+ *  0b. a sender whose signer is post-quantum: batches don't sign with Falcon
+ *     in this version. The caller resolves the set (this module stays out of
+ *     the key manager's import graph).
  *  1. the sender is authorized by the SESSION for THIS chain. Membership is
  *     tested on the full CAIP-10 string, so a Voi-only approval for A cannot
  *     authorize an Algorand transaction from A.
@@ -108,6 +117,8 @@ export function evaluateBatchEntryEligibility(input: {
   binding: WalletConnectSessionBinding | null;
   /** Accounts the review screen named as signers for this request. */
   reviewedSigners: readonly string[];
+  /** Senders whose signer is post-quantum on this batch's network. */
+  postQuantumSenders?: readonly string[];
 }): BatchEntryEligibility {
   const { txnSender, wtxn, binding, reviewedSigners } = input;
 
@@ -116,6 +127,11 @@ export function evaluateBatchEntryEligibility(input: {
   //    dApp bytes that can never validate on chain.
   if (wtxn.msig) {
     return { eligible: false, reason: 'multisig-unsupported' };
+  }
+
+  // 0b. No batch path signs with a post-quantum key in this version.
+  if (input.postQuantumSenders?.includes(txnSender)) {
+    return { eligible: false, reason: 'post-quantum-unsupported' };
   }
 
   // 1. Session authorization, chain-scoped (DR-5 / DR-14).
@@ -155,6 +171,8 @@ export function describeDeclineReason(reason: BatchDeclineReason): string {
   switch (reason) {
     case 'multisig-unsupported':
       return 'Declined — multisig entries are not supported by this wallet';
+    case 'post-quantum-unsupported':
+      return `Declined — ${POST_QUANTUM_WALLETCONNECT_COPY}`;
     case 'not-session-approved':
       return 'Declined — this account is not approved by the dApp session on this network';
     case 'dapp-excluded':

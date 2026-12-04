@@ -39,6 +39,11 @@ jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
     getSigningInfo: jest.fn(),
     getLedgerSigningInfo: jest.fn(),
+    // An ed25519 signer: the builders resolve the fee scheme from it.
+    resolveSigningRoute: async (address: string) => ({
+      kind: 'software',
+      signingAddress: address,
+    }),
   },
 }));
 jest.mock('@/services/security/transactionTracker', () => ({
@@ -114,10 +119,14 @@ afterEach(() => closeWipeWindow());
 
 test('a wipe empties the cache of prepared transactions', async () => {
   const built = await TransactionService.buildTransaction(PAYMENT);
-  expect(TransactionService.getCachedUnsignedTransaction(PAYMENT)).toBe(built);
+  expect(await TransactionService.getCachedUnsignedTransaction(PAYMENT)).toBe(
+    built
+  );
 
   wipe();
-  expect(TransactionService.getCachedUnsignedTransaction(PAYMENT)).toBeNull();
+  expect(
+    await TransactionService.getCachedUnsignedTransaction(PAYMENT)
+  ).toBeNull();
 });
 
 test('a preparation under way when the wipe starts does not fill the cache after it', async () => {
@@ -127,7 +136,9 @@ test('a preparation under way when the wipe starts does not fill the cache after
   wipe();
   release();
   await building;
-  expect(TransactionService.getCachedUnsignedTransaction(PAYMENT)).toBeNull();
+  expect(
+    await TransactionService.getCachedUnsignedTransaction(PAYMENT)
+  ).toBeNull();
 });
 
 test('a preparation that starts while the wipe runs does not fill the cache, even once it ends', async () => {
@@ -139,7 +150,9 @@ test('a preparation that starts while the wipe runs does not fill the cache, eve
   closeWipeWindow();
   release();
   await building;
-  expect(TransactionService.getCachedUnsignedTransaction(PAYMENT)).toBeNull();
+  expect(
+    await TransactionService.getCachedUnsignedTransaction(PAYMENT)
+  ).toBeNull();
 });
 
 test('a rekey preparation under way when the wipe starts is not reused after it', async () => {
