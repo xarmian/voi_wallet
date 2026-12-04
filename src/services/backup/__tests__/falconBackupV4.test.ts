@@ -414,7 +414,7 @@ describe('round trip', () => {
     ['garbage', () => 'deadbeef'],
     ['not a string', () => 42],
   ])(
-    "a file record carrying a Falcon public key (%s) never puts it on the device: the restore stores the key it derives",
+    'a file record carrying a Falcon public key (%s) never puts it on the device: the restore stores the key it derives',
     async (_label, value) => {
       const f = falconRecord('pq');
       await restoreAccounts([

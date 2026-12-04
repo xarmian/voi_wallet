@@ -1,7 +1,7 @@
 /**
  * The restore-result notice shown on Home after a phrase or file restore that
  * involved post-quantum accounts: what was added, the accounts offered, and
- * the background salt scan. In memory only (the scan's summary persists on
+ * the background salt scan (also a background re-run's changed result). In memory only (the scan's summary persists on
  * the account record); cleared by dismissing it and by Delete Everything.
  */
 import { create } from 'zustand';
@@ -44,7 +44,8 @@ export interface RestoreNoticeScan {
 }
 
 export interface RestoreNotice {
-  source: 'phrase' | 'file';
+  /** 'rescan': a background re-run's changed result, with no restore. */
+  source: 'phrase' | 'file' | 'rescan';
   added: RestoreNoticeAccount[];
   alreadyPresent: RestoreNoticeAccount[];
   /** Set when the standard account was added but the post-quantum one not. */

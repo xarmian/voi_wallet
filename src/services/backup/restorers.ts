@@ -50,6 +50,7 @@ import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   deriveFalcon,
+  falconPublicKeyHex,
   FalconUnavailableError,
   isFalconAvailable,
 } from '@/services/secure/falcon/falconKeys';
@@ -703,7 +704,9 @@ async function restoreAccountsNow(
 
     const restoredAccounts: AccountMetadata[] = [];
     // The Falcon public key of each post-quantum record written, by stored id
-    // (public; the salt scan needs it and it is never stored).
+    // (public; the salt scan needs it). The record keeps it too, as
+    // `falconPublicKey`, from this derivation only: a key in the file is
+    // never read.
     const falconKeyByStoredId = new Map<string, Uint8Array>();
     const resultByStoredId = new Map<string, RestoreRecordResult>();
     const tokenByStoredId = new Map<string, string>();
@@ -1122,6 +1125,8 @@ async function restoreAccountsNow(
               type: AccountType.FALCON,
               scheme: 'f1',
               salt: derived.salt,
+              // From the derivation checked just above, never the file.
+              falconPublicKey: falconPublicKeyHex(derived.publicKey),
               importedAt: backupAccount.importedAt,
               ...(typeof derivedFrom?.accountId === 'string' &&
               typeof derivedFrom.address === 'string'

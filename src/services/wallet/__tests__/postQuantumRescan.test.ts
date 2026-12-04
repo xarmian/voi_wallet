@@ -126,10 +126,17 @@ const flush = async () => {
   for (let i = 0; i < 30; i++) await tick();
 };
 
+/** The deps a test reads back: each a jest mock. */
+interface WiredDeps {
+  ready: jest.Mock;
+  readAccounts: jest.Mock;
+  runScan: jest.Mock<Promise<unknown>, [Target]>;
+}
+
 function wire(
   signal: ReturnType<typeof lockSignal>,
   extra: Partial<RescanDeps> = {}
-) {
+): { deps: WiredDeps; unsubscribe: () => void } {
   const deps = {
     unlocked: signal.unlocked,
     subscribe: signal.subscribe,
@@ -140,7 +147,7 @@ function wire(
     ...extra,
   };
   const unsubscribe = startSaltRescanAfterUnlock(deps as Partial<RescanDeps>);
-  return { deps, unsubscribe };
+  return { deps: deps as unknown as WiredDeps, unsubscribe };
 }
 
 /** One app run, already unlocked, settled. */
@@ -151,7 +158,7 @@ async function appRun(extra: Partial<RescanDeps> = {}) {
   return wired.deps;
 }
 
-const scannedIds = (runScan: { mock: { calls: [Target][] } }) =>
+const scannedIds = (runScan: { mock: { calls: Target[][] } }) =>
   runScan.mock.calls.map(([t]) => t.accountId);
 
 beforeEach(() => {
@@ -361,7 +368,7 @@ describe('when it runs', () => {
       unlocked: signal.unlocked,
       subscribe: signal.subscribe,
       ready,
-      readAccounts: readAccounts as RescanDeps['readAccounts'],
+      readAccounts: readAccounts as unknown as RescanDeps['readAccounts'],
       runScan,
     });
     await flush();

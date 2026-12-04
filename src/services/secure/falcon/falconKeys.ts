@@ -32,12 +32,16 @@
  */
 import algosdk from 'algosdk';
 import { sha512_256 } from '@noble/hashes/sha512';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import type { NonCanonicalPQAddress } from './saltScan';
 
 type FalconModule = typeof import('@algorandfoundation/react-native-falcon');
 
 /** Length of the account entropy a Falcon key is derived from. */
 export const FALCON_ENTROPY_BYTES = 32;
+
+/** Length of a Falcon-1024 public key. */
+export const FALCON_PUBLIC_KEY_BYTES = 1793;
 
 export class FalconUnavailableError extends Error {
   constructor() {
@@ -355,6 +359,45 @@ export function falconSignatureFacts(stxn: Uint8Array): {
     address: algosdk.addressFromPQKey(F1, pq.pk).address.toString(),
     sgnr: decoded.sgnr?.toString(),
   };
+}
+
+/** Lowercase hex of a Falcon public key, as a record stores it. */
+export function falconPublicKeyHex(publicKey: Uint8Array): string {
+  return bytesToHex(publicKey);
+}
+
+/**
+ * The Falcon public key a post-quantum record stores (`falconPublicKey`),
+ * decoded, only when it is lowercase hex of exactly a Falcon-1024 public key
+ * whose canonical address and salt are the record's own. Null for anything
+ * else (absent, malformed, or another key); never throws. Every reader of the
+ * stored key goes through here. JS only (no native call), so it needs no
+ * availability gate. The key is public: it is for the read-only salt scan,
+ * and nothing signs with it.
+ */
+export function storedFalconPublicKey(record: {
+  address: string;
+  salt: number;
+  falconPublicKey?: string;
+}): Uint8Array | null {
+  try {
+    const stored: unknown = record.falconPublicKey;
+    if (
+      typeof stored !== 'string' ||
+      stored.length !== FALCON_PUBLIC_KEY_BYTES * 2 ||
+      !/^[0-9a-f]+$/.test(stored)
+    ) {
+      return null;
+    }
+    const publicKey = hexToBytes(stored);
+    if (publicKey.length !== FALCON_PUBLIC_KEY_BYTES) return null;
+    const { address, salt } = algosdk.addressFromPQKey(F1, publicKey);
+    return address.toString() === record.address && salt === record.salt
+      ? publicKey
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

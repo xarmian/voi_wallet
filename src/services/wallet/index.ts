@@ -62,7 +62,10 @@ import type { LedgerAccountDerivation } from '@/services/ledger/algorand';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyBelongsToAddress, seedDerivedAddress } from '@/utils/keyIdentity';
-import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
+import {
+  deriveFalcon,
+  falconPublicKeyHex,
+} from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_NEEDS_PIN_COPY,
@@ -286,7 +289,7 @@ export class MultiAccountWalletService {
    * path.
    *
    * Returns the record and the Falcon public key (public; the restore's salt
-   * scan needs it, and it is never stored).
+   * scan needs it, and the record keeps it as `falconPublicKey`).
    */
   static async importFalconAccountFromMnemonic(
     request: ImportFalconAccountRequest
@@ -347,7 +350,8 @@ export class MultiAccountWalletService {
    * The journaled create of a post-quantum record for 32 bytes of entropy,
    * shared by create and phrase import. The key is derived twice, and the two
    * derivations must agree on address, salt and public key, or nothing is
-   * stored. `entropy` is zeroed on every path (persistNewKeyedAccount).
+   * stored. The record keeps the agreed Falcon public key (`falconPublicKey`).
+   * `entropy` is zeroed on every path (persistNewKeyedAccount).
    */
   private static async persistFalconFromEntropy(
     entropy: Uint8Array,
@@ -382,6 +386,7 @@ export class MultiAccountWalletService {
         type: AccountType.FALCON,
         scheme: 'f1',
         salt: first.salt,
+        falconPublicKey: falconPublicKeyHex(first.publicKey),
         label: fields.label,
         color: fields.color || this.generateAccountColor(),
         isHidden: fields.isHidden === true,
@@ -1892,19 +1897,20 @@ export class MultiAccountWalletService {
     updatedAccount: Partial<AccountMetadata> & Pick<AccountMetadata, 'id'>,
     readEpoch = walletResetEpoch
   ): Promise<void> {
+    // The stored Falcon public key is written only from a fresh derivation
+    // (persistFalconFromEntropy, the file restore), never through this
+    // general-purpose update: a partial that names it leaves it as it is.
+    const { falconPublicKey: _ignored, ...update } =
+      updatedAccount as typeof updatedAccount & { falconPublicKey?: unknown };
     await this.storeWallet((wallet) => {
       if (!wallet) throw new Error('No wallet found');
-      const index = wallet.accounts.findIndex(
-        (acc) => acc.id === updatedAccount.id
-      );
+      const index = wallet.accounts.findIndex((acc) => acc.id === update.id);
       if (index === -1) {
-        throw new AccountNotFoundError(
-          `Account not found: ${updatedAccount.id}`
-        );
+        throw new AccountNotFoundError(`Account not found: ${update.id}`);
       }
       wallet.accounts[index] = {
         ...wallet.accounts[index],
-        ...updatedAccount,
+        ...update,
       } as AccountMetadata;
       return wallet;
     }, readEpoch);
