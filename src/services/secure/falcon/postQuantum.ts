@@ -19,15 +19,20 @@ export const POST_QUANTUM_UNAVAILABLE_COPY =
   "This device can't use post-quantum accounts.";
 export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
 /**
- * What a post-quantum account's phrase restores: this app restores the
- * post-quantum account from it; other wallets restore the ed25519 account of
- * the same phrase, which is a different, empty account.
+ * Where the phrase restore is turned on: the Experimental Features screen's
+ * Post-quantum accounts toggle (off by default). A phrase restores the
+ * post-quantum account only while it is on.
  */
-export const POST_QUANTUM_PHRASE_RESTORE_COPY =
-  'This phrase restores a post-quantum account. Other wallets that restore it will show a different, empty account.';
+const TURN_ON_POST_QUANTUM =
+  'turn on Post-quantum accounts in Settings > Experimental Features';
+/**
+ * What a post-quantum account's phrase restores: this app restores the
+ * post-quantum account from it (with the toggle on); other wallets restore the
+ * ed25519 account of the same phrase, which is a different, empty account.
+ */
+export const POST_QUANTUM_PHRASE_RESTORE_COPY = `This phrase restores a post-quantum account in Voi Wallet: ${TURN_ON_POST_QUANTUM} before you import it. Other wallets that restore it will show a different, empty account.`;
 /** Added to the standard phrase delete warning for a post-quantum account. */
-export const POST_QUANTUM_DELETE_NOTE =
-  'Other wallets that restore this phrase will show a different, empty account.';
+export const POST_QUANTUM_DELETE_NOTE = `Its phrase restores it in Voi Wallet: ${TURN_ON_POST_QUANTUM} before you import the phrase. Other wallets that restore this phrase will show a different, empty account.`;
 
 /** Phrase restore: the resolve step and its choice. */
 export const PHRASE_RESOLVING_COPY =

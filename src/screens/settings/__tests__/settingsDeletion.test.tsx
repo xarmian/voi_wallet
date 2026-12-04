@@ -422,7 +422,7 @@ it.each([
     const [title, body, buttons] = alert.mock.calls[0];
     expect(title).toBe('Back up your recovery phrase first');
     expect(body).toBe(
-      "Deleting Alice removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account. Other wallets that restore this phrase will show a different, empty account." +
+      "Deleting Alice removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account. Its phrase restores it in Voi Wallet: turn on Post-quantum accounts in Settings > Experimental Features before you import the phrase. Other wallets that restore this phrase will show a different, empty account." +
         unverified
     );
     expect(buttons?.map((b) => b.text)).toEqual([
