@@ -72,9 +72,22 @@ const mockNavigation = {
   goBack: jest.fn(),
   navigate: jest.fn(),
 };
+// A focus effect runs when the screen mounts (its first focus); a test can
+// focus the screen again with focusScreen().
+const mockFocusEffects = new Set<() => void | (() => void)>();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
-  useFocusEffect: () => {},
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    const { useEffect } = require('react');
+    useEffect(() => {
+      mockFocusEffects.add(effect);
+      const cleanup = effect();
+      return () => {
+        mockFocusEffects.delete(effect);
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }, [effect]);
+  },
 }));
 jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: () => {} }));
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -120,6 +133,23 @@ async function pressAlertButton(label: string) {
 
 const option = (view: Awaited<ReturnType<typeof render>>) =>
   view.getByTestId('post-quantum-option');
+const generate = (view: Awaited<ReturnType<typeof render>>) =>
+  view.getByRole('button', { name: 'Generate New Account' });
+
+async function focusScreen() {
+  await act(async () => {
+    mockFocusEffects.forEach((effect) => effect());
+  });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+const PHRASE_ONLY_NOTE =
+  /This app can't restore a post-quantum account from its phrase yet\. Keep a file backup too \(Settings > Backup Wallet\)\./;
 
 async function renderReady() {
   mockReadyState = 'ready';
@@ -135,6 +165,8 @@ beforeEach(() => {
   mockReadyListeners.clear();
   mockHasPin.mockReset().mockResolvedValue(true);
   mockCreateFalcon.mockClear();
+  mockFocusEffects.clear();
+  mockNavigation.reset.mockClear();
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 
@@ -258,5 +290,134 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
       )
     );
     expect(view.queryByTestId('mnemonic-display')).toBeNull();
+  });
+});
+
+describe('CreateAccountScreen: the phrase is not enough to restore here yet', () => {
+  it('the backup step of a post-quantum account says a file backup is needed', async () => {
+    const view = await renderReady();
+    await fireEvent.press(option(view));
+    await view.findByTestId('mnemonic-display');
+    expect(view.getByText(PHRASE_ONLY_NOTE)).toBeTruthy();
+  });
+
+  it('the backup step of a standard account does not', async () => {
+    const view = await renderReady();
+    await fireEvent.press(generate(view));
+    await view.findByTestId('mnemonic-display');
+    expect(view.queryByText(PHRASE_ONLY_NOTE)).toBeNull();
+  });
+});
+
+describe('CreateAccountScreen: one create at a time', () => {
+  it('two presses in the same frame create one post-quantum account', async () => {
+    const view = await renderReady();
+    const target = option(view);
+    await act(async () => {
+      fireEvent.press(target);
+      fireEvent.press(target);
+    });
+    await view.findByTestId('mnemonic-display');
+    expect(mockCreateFalcon).toHaveBeenCalledTimes(1);
+  });
+
+  it('Generate is disabled while a post-quantum create is running', async () => {
+    const pending = deferred<{
+      account: { id: string; address: string; type: string };
+      mnemonic: string;
+    }>();
+    mockCreateFalcon.mockReturnValueOnce(pending.promise);
+    const view = await renderReady();
+    expect(generate(view)).toBeEnabled();
+    // Not awaited: the press handler waits on the pending create.
+    await act(async () => {
+      fireEvent.press(option(view));
+    });
+    expect(generate(view)).toBeDisabled();
+    await fireEvent.press(generate(view));
+    expect(view.queryByTestId('mnemonic-display')).toBeNull();
+
+    await act(async () =>
+      pending.resolve({
+        account: { id: 'pq-id', address: 'PQ_ADDRESS', type: 'falcon' },
+        mnemonic: MOCK_MNEMONIC,
+      })
+    );
+    expect(await view.findByTestId('mnemonic-display')).toHaveTextContent(
+      MOCK_MNEMONIC
+    );
+  });
+
+  it('a failed create enables Generate again', async () => {
+    mockCreateFalcon.mockRejectedValueOnce(new Error('boom'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const view = await renderReady();
+    await fireEvent.press(option(view));
+    await waitFor(() => expect(generate(view)).toBeEnabled());
+    await waitFor(() => expect(option(view)).toBeEnabled());
+  });
+});
+
+describe('CreateAccountScreen: the PIN is read again on focus', () => {
+  it('setting a PIN elsewhere and coming back enables the option', async () => {
+    mockReadyState = 'ready';
+    mockHasPin.mockResolvedValue(false);
+    const view = await render(<CreateAccountScreen />);
+    expect(await view.findByText('Set a PIN first')).toBeTruthy();
+    expect(option(view)).toBeDisabled();
+
+    mockHasPin.mockResolvedValue(true);
+    await focusScreen();
+    await waitFor(() => expect(option(view)).toBeEnabled());
+    expect(view.queryByText('Set a PIN first')).toBeNull();
+  });
+});
+
+describe('CreateAccountScreen: the phrase stays behind the success alert', () => {
+  const NOT_AVAILABLE = /not available to confirm right now/;
+
+  async function successAlertShown() {
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Success',
+        expect.any(String),
+        expect.any(Array)
+      )
+    );
+  }
+
+  it('after a passed quiz, the phrase is cleared only when OK is pressed', async () => {
+    const view = await renderReady();
+    await fireEvent.press(option(view));
+    await view.findByTestId('mnemonic-display');
+    await fireEvent.press(view.getByTestId('backup-continue'));
+    await completeQuiz(view, 'backup-verification', MOCK_WORDS);
+    await pressAlertButton('Continue');
+    await successAlertShown();
+
+    // Nothing changes behind the alert.
+    expect(view.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(mockNavigation.reset).not.toHaveBeenCalled();
+
+    await pressAlertButton('OK');
+    expect(view.getByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(mockNavigation.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a skipped quiz, the phrase is cleared only when OK is pressed', async () => {
+    const view = await renderReady();
+    await fireEvent.press(option(view));
+    await view.findByTestId('mnemonic-display');
+    await fireEvent.press(view.getByTestId('backup-continue'));
+    await fireEvent.press(view.getByTestId('backup-verification-skip'));
+    await pressAlertButton('Skip for now');
+    await successAlertShown();
+
+    expect(view.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(mockNavigation.reset).not.toHaveBeenCalled();
+
+    await pressAlertButton('OK');
+    expect(view.getByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(mockNavigation.reset).toHaveBeenCalledTimes(1);
   });
 });

@@ -781,9 +781,15 @@ export class SecureKeyManager {
     // A post-quantum key exported as a raw private key would import elsewhere
     // as a different ed25519 account, so it is never exported this way. The
     // refusal comes before the approval is used: it reads no key, and the
-    // approval stays good for an export that is allowed.
-    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    // approval stays good for an export that is allowed. The record is found
+    // first with the strict read: a wallet that can't be read, or an id that
+    // isn't in it, refuses the export (the type can't be known, so no key is
+    // read).
+    const wallet = await MultiAccountWalletService.getCurrentWalletConfirmed();
     const record = wallet?.accounts.find((acc) => acc.id === accountId);
+    if (!record) {
+      throw new Error('Account not found in this wallet');
+    }
     if (isPostQuantumRecord(record)) {
       throw new PostQuantumUnsupportedError(POST_QUANTUM_KEY_EXPORT_COPY);
     }

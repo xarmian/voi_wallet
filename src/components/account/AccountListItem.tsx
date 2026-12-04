@@ -29,6 +29,10 @@ import {
 } from '@/store/networkStore';
 import { isListDeletionProtected } from '@/services/wallet/listDeletionProtection';
 import {
+  FALCON_COPY_BLOCKED_TITLE,
+  falconAddressCopyRefusal,
+} from '@/services/wallet/falconAddressCopy';
+import {
   displayOverridesLoaded,
   useRekeyDisplayStatus,
 } from '@/store/rekeyDisplayStatus';
@@ -177,6 +181,12 @@ export default function AccountListItem({
 
   const handleCopyAddress = async () => {
     try {
+      // A post-quantum address is copied only once its key check passes.
+      const refusal = await falconAddressCopyRefusal(account);
+      if (refusal) {
+        Alert.alert(FALCON_COPY_BLOCKED_TITLE, refusal);
+        return;
+      }
       await Clipboard.setStringAsync(account.address);
       Alert.alert('Copied', 'Address copied to clipboard');
     } catch (error) {

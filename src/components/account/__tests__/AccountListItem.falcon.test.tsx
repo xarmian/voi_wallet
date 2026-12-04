@@ -1,14 +1,25 @@
 // A post-quantum account in the account list: it holds its own key, so the
 // list never offers to delete it, and its type label reads "Post-quantum",
-// both on its own row and on an account whose signer it is.
+// both on its own row and on an account whose signer it is. Its address is
+// copied only after this device's key for it is checked to derive it.
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { fireEvent, render } from '@testing-library/react-native';
+import * as Clipboard from 'expo-clipboard';
 import AccountListItem from '../AccountListItem';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { verifyFalconRecord } from '@/services/wallet/falconRecordCheck';
+import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
 
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: { probeSecretPresenceStrict: jest.fn() },
+}));
+jest.mock('@/services/wallet/falconRecordCheck', () => ({
+  verifyFalconRecord: jest.fn(),
+}));
+jest.mock('expo-clipboard', () => ({
+  setStringAsync: jest.fn(async () => true),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -35,6 +46,8 @@ jest.mock('@/store/networkStore', () => ({
 }));
 
 const probe = jest.mocked(AccountSecureStorage.probeSecretPresenceStrict);
+const check = jest.mocked(verifyFalconRecord);
+const copy = jest.mocked(Clipboard.setStringAsync);
 const postQuantum = {
   id: 'pq',
   address: 'PQ_ADDRESS_0000000000',
@@ -57,7 +70,12 @@ beforeEach(() => {
   mockStoreAccounts = [postQuantum];
   probe.mockReset();
   probe.mockResolvedValue(false);
+  check.mockReset();
+  copy.mockClear();
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
+
+afterEach(() => jest.restoreAllMocks());
 
 it('no list delete for a post-quantum account, and no key probe', async () => {
   const view = await render(row(postQuantum));
@@ -93,4 +111,53 @@ it('labels an account whose signer is a post-quantum account Post-quantum', asyn
   const view = await render(row(watched));
   expect(view.getByText('Post-quantum')).toBeTruthy();
   expect(view.queryByText('Rekeyed (No Key)')).toBeNull();
+});
+
+describe('copying the address', () => {
+  it('copies a post-quantum address once its key check passes', async () => {
+    check.mockResolvedValue('ok');
+    const view = await render(row(postQuantum));
+    await fireEvent.press(view.getByLabelText('Copy address'));
+    expect(check).toHaveBeenCalledWith('pq');
+    expect(copy).toHaveBeenCalledWith('PQ_ADDRESS_0000000000');
+  });
+
+  it.each(['mismatch', 'missing', 'unreadable', 'unavailable'] as const)(
+    'a %s check copies nothing and says why',
+    async (result) => {
+      check.mockResolvedValue(result);
+      const view = await render(row(postQuantum));
+      await fireEvent.press(view.getByLabelText('Copy address'));
+      expect(copy).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenCalledWith(
+        "Can't copy this address",
+        FALCON_RECORD_CHECK_COPY[result]
+      );
+    }
+  );
+
+  it('a check that throws copies nothing', async () => {
+    check.mockRejectedValue(new Error('wallet unreadable'));
+    const view = await render(row(postQuantum));
+    await fireEvent.press(view.getByLabelText('Copy address'));
+    expect(copy).not.toHaveBeenCalled();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "Can't copy this address",
+      FALCON_RECORD_CHECK_COPY.unreadable
+    );
+  });
+
+  it('an ed25519 address is copied without a check', async () => {
+    const standard = {
+      id: 'std',
+      address: 'STD_ADDRESS',
+      type: AccountType.STANDARD,
+      label: 'Main',
+    } as AccountMetadata;
+    mockStoreAccounts = [standard];
+    const view = await render(row(standard));
+    await fireEvent.press(view.getByLabelText('Copy address'));
+    expect(copy).toHaveBeenCalledWith('STD_ADDRESS');
+    expect(check).not.toHaveBeenCalled();
+  });
 });

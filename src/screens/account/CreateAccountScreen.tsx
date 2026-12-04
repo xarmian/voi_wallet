@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -32,6 +32,7 @@ import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import {
   POST_QUANTUM_NEEDS_PIN_COPY,
+  POST_QUANTUM_PHRASE_RESTORE_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
 } from '@/services/secure/falcon/postQuantum';
 import { redactError } from '@/utils/logRedaction';
@@ -47,6 +48,9 @@ function falconCreateErrorCopy(error: unknown): string {
   }
   return 'Failed to create new account';
 }
+
+const BACKUP_SUBTITLE =
+  'This is the recovery phrase for your new account. Write it down and store it safely.';
 
 export default function CreateAccountScreen() {
   const styles = useThemedStyles(createStyles);
@@ -83,6 +87,13 @@ export default function CreateAccountScreen() {
   const falconState = useFalconReadyState();
   const [pinSet, setPinSet] = useState<boolean | null>(null);
   const [creatingFalcon, setCreatingFalcon] = useState(false);
+  // Set synchronously at the top of a create, before any await: two presses
+  // in one frame both see the state from before either ran, so the state
+  // alone can't stop a second create.
+  const falconCreateInFlight = useRef(false);
+  // Set once a standard phrase is generated, cleared when the user goes back
+  // from its backup step, so a post-quantum create can't replace it.
+  const standardPhraseShown = useRef(false);
   // Set once a post-quantum account exists: the backup step then shows its
   // phrase, and the quiz result marks this account.
   const [falconAccount, setFalconAccount] = useState<{
@@ -93,19 +104,26 @@ export default function CreateAccountScreen() {
   useEffect(() => {
     if (!showPostQuantum) return;
     void startFalconSelfTest();
-    let live = true;
-    AccountSecureStorage.hasPin().then(
-      (has) => {
-        if (live) setPinSet(has);
-      },
-      () => {
-        if (live) setPinSet(false);
-      }
-    );
-    return () => {
-      live = false;
-    };
   }, [showPostQuantum]);
+
+  // Read on every focus, so a PIN set elsewhere enables the option on return.
+  useFocusEffect(
+    useCallback(() => {
+      if (!showPostQuantum) return undefined;
+      let live = true;
+      AccountSecureStorage.hasPin().then(
+        (has) => {
+          if (live) setPinSet(has);
+        },
+        () => {
+          if (live) setPinSet(false);
+        }
+      );
+      return () => {
+        live = false;
+      };
+    }, [showPostQuantum])
+  );
 
   const falconOption: 'checking' | 'needs-pin' | 'unavailable' | 'ready' =
     falconState === 'unavailable'
@@ -150,8 +168,11 @@ export default function CreateAccountScreen() {
   );
 
   const generateWallet = () => {
+    // A post-quantum create in flight owns the backup step.
+    if (falconCreateInFlight.current) return;
     try {
       const wallet = WalletService.generateWallet();
+      standardPhraseShown.current = true;
       setMnemonic(wallet.mnemonic);
       setStep('backup');
     } catch {
@@ -225,7 +246,14 @@ export default function CreateAccountScreen() {
   // The account is created first (the service generates and stores its key),
   // then its phrase goes through the same backup step as a standard account.
   const createPostQuantumAccount = async () => {
-    if (falconOptionDisabled) return;
+    if (
+      falconOptionDisabled ||
+      falconCreateInFlight.current ||
+      standardPhraseShown.current
+    ) {
+      return;
+    }
+    falconCreateInFlight.current = true;
     setCreatingFalcon(true);
     try {
       const created = await createFalconAccount({ label: nextLabel() });
@@ -242,6 +270,7 @@ export default function CreateAccountScreen() {
       );
       Alert.alert('Error', falconCreateErrorCopy(error));
     } finally {
+      falconCreateInFlight.current = false;
       setCreatingFalcon(false);
     }
   };
@@ -270,18 +299,27 @@ export default function CreateAccountScreen() {
         );
       }
     }
-    setMnemonic('');
     try {
       await setActiveAccount(created.id);
     } catch (error) {
       console.error('Failed to switch account:', redactError(error));
     }
+    // The phrase is cleared when the alert is dismissed, not before: the
+    // screen behind the alert must not change while it is up.
     Alert.alert(
       'Success',
       verificationSaved
         ? 'New account created successfully!'
         : "New account created. Its backup couldn't be marked as verified; you can verify it later in Settings.",
-      [{ text: 'OK', onPress: goHome }]
+      [
+        {
+          text: 'OK',
+          onPress: () => {
+            setMnemonic('');
+            goHome();
+          },
+        },
+      ]
     );
   };
 
@@ -311,7 +349,10 @@ export default function CreateAccountScreen() {
           {
             text: 'Go Back',
             style: 'destructive',
-            onPress: () => setStep('generate'),
+            onPress: () => {
+              standardPhraseShown.current = false;
+              setStep('generate');
+            },
           },
         ]
       );
@@ -332,7 +373,11 @@ export default function CreateAccountScreen() {
           }
         }}
         title="Backup New Account"
-        subtitle="This is the recovery phrase for your new account. Write it down and store it safely."
+        subtitle={
+          falconAccount
+            ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
+            : BACKUP_SUBTITLE
+        }
         showCopyOption={true}
         // TASK-45 / DR-2: the quiz was fully built but dead — every consumer
         // passed false. Enabled here (after the DR-12 duplicate-word fix), with
@@ -427,8 +472,14 @@ export default function CreateAccountScreen() {
         </View>
 
         <TouchableOpacity
-          style={styles.generateButton}
+          style={[
+            styles.generateButton,
+            creatingFalcon && styles.optionCardDisabled,
+          ]}
           onPress={generateWallet}
+          disabled={creatingFalcon}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: creatingFalcon }}
         >
           <Text style={styles.generateButtonText}>Generate New Account</Text>
         </TouchableOpacity>

@@ -43,6 +43,7 @@ import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { springConfigs } from '@/utils/animations';
+import { POST_QUANTUM_DELETE_BACKUP_COPY } from '@/services/secure/falcon/postQuantum';
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -524,10 +525,14 @@ export default function SettingsScreen() {
     const accountName = target.label?.trim() || formatAddress(target.address);
     const phraseAvailable = canShowPhrase;
     const keyHolding = await isListDeletionProtected(target);
+    // This app can't restore a post-quantum account from its phrase yet, only
+    // from a file backup: the warning and the confirm button say so.
+    const postQuantum = target.type === AccountType.FALCON;
     if (keyHolding) {
       Alert.alert(
         'Back up your recovery phrase first',
         `Deleting ${accountName} removes its private key from this device. Without its 25-word recovery phrase, you'll permanently lose access to this account.` +
+          (postQuantum ? ` ${POST_QUANTUM_DELETE_BACKUP_COPY}` : '') +
           (isBackupVerified(target)
             ? ''
             : " You haven't confirmed a backup of this phrase yet."),
@@ -545,7 +550,7 @@ export default function SettingsScreen() {
               ]
             : []),
           {
-            text: 'I have my phrase',
+            text: postQuantum ? 'I have a file backup' : 'I have my phrase',
             onPress: () => setDeletionTarget(target),
           },
         ],

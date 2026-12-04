@@ -123,6 +123,26 @@ describe('verifyFalconRecord', () => {
     expect(inspect).toHaveBeenCalledTimes(2);
   });
 
+  it('a check that spans a lock is not a pass and is not remembered', async () => {
+    const { account } = await Service.createFalconAccount({});
+    const realInspect =
+      AccountSecureStorage.inspectSecretSlot.bind(AccountSecureStorage);
+    const inspect = jest
+      .spyOn(AccountSecureStorage, 'inspectSecretSlot')
+      .mockImplementationOnce(async (...args) => {
+        const outcome = await realInspect(...args);
+        // The app locks (and unlocks again) while the check is running.
+        clearSessionSecurity();
+        SessionKeyVault.set('123456', 'pin');
+        return outcome;
+      });
+
+    await expect(verifyFalconRecord(account.id)).resolves.not.toBe('ok');
+    // Nothing was remembered: the next check reads the slot again.
+    await expect(verifyFalconRecord(account.id)).resolves.toBe('ok');
+    expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
   it('blocks a record whose key derives another address, and does not remember it', async () => {
     const a = (await Service.createFalconAccount({})).account;
     const b = (await Service.createFalconAccount({})).account;

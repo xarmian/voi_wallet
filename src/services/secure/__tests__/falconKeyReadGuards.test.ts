@@ -6,6 +6,7 @@
 // can assert that no key was read.
 
 const mockGetCurrentWallet = jest.fn();
+const mockGetCurrentWalletConfirmed = jest.fn();
 const mockStorageGetPrivateKey = jest.fn();
 const mockProbeSecretPresence = jest.fn(async (..._args: unknown[]) => false);
 const mockGetAccountRekeyInfo = jest.fn();
@@ -13,6 +14,7 @@ const mockGetAccountRekeyInfo = jest.fn();
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     getCurrentWallet: () => mockGetCurrentWallet(),
+    getCurrentWalletConfirmed: () => mockGetCurrentWalletConfirmed(),
   },
 }));
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
@@ -153,6 +155,10 @@ function txn(sender: string) {
 beforeEach(() => {
   mockGetCurrentWallet.mockReset();
   mockGetCurrentWallet.mockResolvedValue(wallet);
+  mockGetCurrentWalletConfirmed.mockReset();
+  mockGetCurrentWalletConfirmed.mockImplementation(() =>
+    mockGetCurrentWallet()
+  );
   mockStorageGetPrivateKey.mockReset();
   mockStorageGetPrivateKey.mockResolvedValue(new Uint8Array(32).fill(1));
   mockGetAccountRekeyInfo.mockReset();
@@ -245,6 +251,47 @@ describe('key reads', () => {
     }
     expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
+
+  // The refusal finds the record first: a wallet that can't be read, or an
+  // id that isn't in it, refuses the export and reads no key.
+  it.each([
+    [
+      'the wallet read fails',
+      () => {
+        mockGetCurrentWallet.mockResolvedValue(null);
+        mockGetCurrentWalletConfirmed.mockRejectedValue(
+          new Error('Wallet could not be read; try again')
+        );
+      },
+    ],
+    [
+      'there is no wallet',
+      () => {
+        mockGetCurrentWallet.mockResolvedValue(null);
+        mockGetCurrentWalletConfirmed.mockResolvedValue(null);
+      },
+    ],
+    [
+      'the account is not in the wallet',
+      () => mockGetCurrentWallet.mockResolvedValue({ accounts: [ledger] }),
+    ],
+  ])(
+    'revealPrivateKey refuses when %s, and reads no key',
+    async (_c, arrange) => {
+      arrange();
+      const unregister = registerFreshAuthPrompter(async () => true);
+      try {
+        await expect(
+          withFreshAuth('export_private_key', (cap) =>
+            SecureKeyManager.revealPrivateKey(falcon.id, cap)
+          )
+        ).rejects.toThrow();
+      } finally {
+        unregister();
+      }
+      expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
+    }
+  );
 
   it('a refused post-quantum export leaves the approval unused for the next export', async () => {
     const standard = {

@@ -398,3 +398,43 @@ it.each([AccountType.WATCH, AccountType.STANDARD, AccountType.REKEYED])(
     expect(alert).not.toHaveBeenCalled();
   }
 );
+
+// This app can't restore a post-quantum account from its phrase yet, so the
+// delete warning for one says a file backup is needed, and the confirm button
+// names a file backup. Deletion is still allowed.
+const FILE_BACKUP_NOTE =
+  'This app can restore it only from a file backup for now.';
+it.each([
+  [AccountType.FALCON, true],
+  [AccountType.STANDARD, false],
+])(
+  'the delete warning of a %s account names a file backup: %s',
+  async (type, postQuantum) => {
+    mockActive = account({
+      type,
+      label: 'Alice',
+      authAddress: undefined,
+      backupVerified: true,
+    });
+    mockAccounts = [mockActive];
+    const { view, alert } = await open();
+    const [title, body, buttons] = alert.mock.calls[0];
+    expect(title).toBe('Back up your recovery phrase first');
+    expect(body?.includes(FILE_BACKUP_NOTE)).toBe(postQuantum);
+    const texts = buttons?.map((b) => b.text) ?? [];
+    expect(texts.includes('I have a file backup')).toBe(postQuantum);
+    expect(texts.includes('I have my phrase')).toBe(!postQuantum);
+
+    await pressAlert(
+      alert,
+      postQuantum ? 'I have a file backup' : 'I have my phrase'
+    );
+    await typeDelete(view);
+    await fireEvent.press(view.getByLabelText('Delete account'));
+    expect(mockDelete).toHaveBeenCalledWith('original', {
+      address: 'ORIGINAL_ADDRESS',
+      type,
+      keyless: false,
+    });
+  }
+);

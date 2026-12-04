@@ -8,13 +8,15 @@
  * (AccountSecureStorage.inspectSecretSlot: no key cache, no re-wrap, no fresh
  * PIN prompt). The derived address covers the salt too, since the address is
  * built from the public key and the canonical salt. A pass is remembered per
- * account id for the session; a lock or a wipe forgets it.
+ * account id for the session; a lock or a wipe forgets it, and a check that
+ * a lock or wipe interrupts is not a pass.
  */
 import { AccountType } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import { MultiAccountWalletService } from './index';
 import {
+  falconRecordCheckGeneration,
   falconRecordPassed,
   rememberFalconRecordPass,
 } from './falconRecordCheckCache';
@@ -34,6 +36,8 @@ export type FalconRecordCheck =
 export async function verifyFalconRecord(
   accountId: string
 ): Promise<FalconRecordCheck> {
+  // A lock or wipe during the check voids it (falconRecordCheckCache).
+  const checkedAt = falconRecordCheckGeneration();
   const wallet = await MultiAccountWalletService.readWalletStrict();
   const account = wallet?.accounts.find((a) => a.id === accountId);
   if (!account || account.type !== AccountType.FALCON) {
@@ -56,8 +60,10 @@ export async function verifyFalconRecord(
   }
   switch (state) {
     case 'key-matches':
-      rememberFalconRecordPass(account.id, account.address);
-      return 'ok';
+      // The session ended while the key was read: this pass doesn't count.
+      return rememberFalconRecordPass(account.id, account.address, checkedAt)
+        ? 'ok'
+        : 'unreadable';
     case 'key-other':
       return 'mismatch';
     case 'empty':

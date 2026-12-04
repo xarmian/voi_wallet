@@ -99,7 +99,7 @@ describe('needsBackupVerification', () => {
   });
 });
 
-// Both metadata-bearing types use literal verification; unresolved custody reminds.
+// Every phrase-bearing type uses literal verification; unresolved custody reminds.
 describe('shared reminder policy', () => {
   it.each(Object.values(AccountType))(
     'keeps %s results for every flag combination',
@@ -111,13 +111,16 @@ describe('shared reminder policy', () => {
             hasBackup,
             backupVerified,
           } as unknown as Parameters<typeof isBackupVerified>[0];
-          const verified =
-            (type === AccountType.STANDARD || type === AccountType.REKEYED) &&
-            backupVerified === true;
+          // A post-quantum account holds its own key and phrase, so it is
+          // verified and reminded the same way as a standard account.
+          const holdsPhrase =
+            type === AccountType.STANDARD ||
+            type === AccountType.REKEYED ||
+            type === AccountType.FALCON;
+          const verified = holdsPhrase && backupVerified === true;
           expect(isBackupVerified(account)).toBe(verified);
           expect(needsBackupVerification(account)).toBe(
-            (type === AccountType.STANDARD || type === AccountType.REKEYED) &&
-              !verified
+            holdsPhrase && !verified
           );
         }
       }

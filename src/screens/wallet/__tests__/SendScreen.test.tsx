@@ -51,6 +51,10 @@ const mockEstimateTransactionCost = jest.fn();
 // Shared spy so a test can assert which NETWORK the ARC-0090 prefill resolved
 // the asset's decimals against (getInstance(networkId).getAssetInfo(assetId)).
 const mockGetAssetInfo = jest.fn();
+const mockNavigate = jest.fn();
+// The latest onPress each GlassButton rendered with, by label, so a test can
+// run a handler the way a press would even while the button is disabled.
+const mockButtonPress = new Map<string, () => unknown>();
 
 const mockNetworkConfigs: Record<
   string,
@@ -136,7 +140,7 @@ jest.mock('@/store/networkStore', () => ({
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRouteParams }),
   useNavigation: () => ({
-    navigate: jest.fn(),
+    navigate: mockNavigate,
     goBack: jest.fn(),
     setParams: jest.fn(),
     dispatch: jest.fn(),
@@ -191,14 +195,19 @@ jest.mock('@/components/common/GlassButton', () => {
     GlassButton: ({
       label,
       disabled,
+      onPress,
     }: {
       label: string;
       disabled: boolean;
-    }) => (
-      <Pressable accessibilityRole="button" disabled={disabled}>
-        <Text>{label}</Text>
-      </Pressable>
-    ),
+      onPress?: () => unknown;
+    }) => {
+      if (onPress) mockButtonPress.set(label, onPress);
+      return (
+        <Pressable accessibilityRole="button" disabled={disabled}>
+          <Text>{label}</Text>
+        </Pressable>
+      );
+    },
   };
 });
 jest.mock('@/components/account/AccountListModal', () => ({
@@ -364,6 +373,8 @@ beforeEach(() => {
 
   mockGetAssetInfo.mockReset();
   mockGetAssetInfo.mockResolvedValue(null);
+  mockNavigate.mockReset();
+  mockButtonPress.clear();
 });
 
 // Flush pending promises/effects (balance fetch, asset options, mappings).
@@ -759,8 +770,13 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
 });
 
 describe('post-quantum accounts cannot send yet', () => {
-  it('send is disabled with the post-quantum copy and no signing route is read', async () => {
-    mockActiveAccount = { id: 'pq', address: 'PQ_ADDR', type: 'falcon' };
+  /** Render Send for the account and fill a valid recipient and amount. */
+  async function filledSend(account: {
+    id: string;
+    address: string;
+    type?: string;
+  }) {
+    mockActiveAccount = account;
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockMultiNetworkBalance = dualNativeMultiBalance({
       voi: 5_000_000n,
@@ -787,6 +803,24 @@ describe('post-quantum accounts cannot send yet', () => {
       '0.1'
     );
     await settle();
+    return screen;
+  }
+
+  /** Run the send handler as a press would, even past a disabled button. */
+  async function runSend() {
+    const send = mockButtonPress.get('Send Transaction');
+    expect(send).toBeDefined();
+    await act(async () => {
+      await send!();
+    });
+  }
+
+  it('send is disabled with the post-quantum copy and no signing route is read', async () => {
+    const screen = await filledSend({
+      id: 'pq',
+      address: 'PQ_ADDR',
+      type: 'falcon',
+    });
 
     expect(
       screen.getByText("Sending from post-quantum accounts isn't enabled yet")
@@ -796,6 +830,44 @@ describe('post-quantum accounts cannot send yet', () => {
     ).toBeDisabled();
     expect(screen.queryByText(/This is a watch-only account/)).toBeNull();
     expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
+  });
+
+  it('the send handler itself starts nothing for a post-quantum account', async () => {
+    const { TransactionService } = require('@/services/transactions');
+    const alert = jest
+      .spyOn(require('react-native').Alert, 'alert')
+      .mockImplementation(() => {});
+    const screen = await filledSend({
+      id: 'pq',
+      address: 'PQ_ADDR',
+      type: 'falcon',
+    });
+    jest.mocked(TransactionService.validateTransaction).mockClear();
+
+    await runSend();
+
+    expect(TransactionService.validateTransaction).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(SecureKeyManager.resolveSigningRoute).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Sending from post-quantum accounts isn't enabled yet")
+    ).toBeTruthy();
+    alert.mockRestore();
+  });
+
+  it('the same handler run for an ed25519 account reaches the confirmation', async () => {
+    const { TransactionService } = require('@/services/transactions');
+    await filledSend({ id: 'a1', address: 'ADDR_VOI', type: 'standard' });
+    jest.mocked(TransactionService.validateTransaction).mockClear();
+
+    await runSend();
+
+    expect(TransactionService.validateTransaction).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ amount: '0.1' })
+    );
   });
 
   it('an ed25519 account shows no post-quantum notice', async () => {
