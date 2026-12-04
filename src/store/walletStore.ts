@@ -59,6 +59,7 @@ import {
   subscribeRekeySigner,
 } from '@/services/wallet/rekeyState';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
+import { falconDeletionRefusal } from '@/services/wallet/falconDeletionGuard';
 import { recordRekeyObservation } from './rekeyDisplayStatus';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 
@@ -1329,6 +1330,20 @@ export const useWalletStore = create<WalletState>()(
           (a) => a.id === accountId
         );
         const addressToUnsubscribe = accountToDelete?.address;
+
+        // The last check before a post-quantum key goes: refused while it
+        // may still sign for an account (after every confirmation).
+        if (
+          expected.type === AccountType.FALCON ||
+          accountToDelete?.type === AccountType.FALCON
+        ) {
+          const refusal = await falconDeletionRefusal({
+            id: accountId,
+            address: expected.address,
+            type: AccountType.FALCON,
+          });
+          if (refusal) throw new Error(refusal.message);
+        }
 
         await MultiAccountWalletService.deleteAccount(accountId, expected);
         const wallet = await MultiAccountWalletService.getCurrentWallet();

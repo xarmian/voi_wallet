@@ -52,6 +52,10 @@ jest.mock('@/components/common/NFTBackground', () => ({
 jest.mock('@/components/common/GlassCard', () => ({
   GlassCard: ({ children }: { children: React.ReactNode }) => children,
 }));
+const mockGuard = jest.fn();
+jest.mock('@/services/wallet/falconDeletionGuard', () => ({
+  falconDeletionRefusal: (...args: unknown[]) => mockGuard(...args),
+}));
 const probe = jest.mocked(AccountSecureStorage.probeSecretPresenceStrict);
 const account = (overrides: object = {}): AccountMetadata =>
   ({
@@ -69,6 +73,7 @@ beforeEach(() => {
   mockDelete.mockReset().mockResolvedValue(undefined);
   probe.mockReset();
   probe.mockResolvedValue(false);
+  mockGuard.mockReset().mockResolvedValue(null);
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -462,4 +467,91 @@ it('the delete warning of a standard account is unchanged', async () => {
     'Show recovery phrase',
     'I have my phrase',
   ]);
+});
+
+// A post-quantum key that may still control an account is not deleted: the
+// guard runs before any confirmation, and the store re-runs it last.
+describe('deleting a post-quantum account', () => {
+  const pq = () =>
+    account({
+      id: 'pq',
+      address: 'PQ_ADDRESS',
+      type: AccountType.FALCON,
+      label: 'Savings key',
+    });
+
+  it('shows the refusal, naming what it controls, and offers no delete', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    mockGuard.mockResolvedValue({
+      title: "Can't delete this key",
+      message:
+        'This post-quantum key signs for Savings (ABCDEF...WXYZ) on Voi.',
+      controlled: ['Savings (ABCDEF...WXYZ)'],
+    });
+    const { view, alert } = await open();
+    await act(async () => {});
+
+    expect(mockGuard).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'pq', address: 'PQ_ADDRESS' })
+    );
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenLastCalledWith(
+      "Can't delete this key",
+      'This post-quantum key signs for Savings (ABCDEF...WXYZ) on Voi.'
+    );
+    expect(view.queryByTestId('delete-account-modal')).toBeNull();
+    expect(mockDelete).not.toHaveBeenCalled();
+
+    // Delete stays usable: once the key controls nothing it goes through.
+    mockGuard.mockResolvedValue(null);
+    await fireEvent.press(view.getByText(/^Delete "/));
+    await act(async () => {});
+    expect(alert).toHaveBeenLastCalledWith(
+      'Back up your recovery phrase first',
+      expect.any(String),
+      expect.any(Array),
+      expect.anything()
+    );
+  });
+
+  it('a key that controls nothing goes through the usual protected flow', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(alert.mock.calls[0][0]).toBe('Back up your recovery phrase first');
+    await pressAlert(alert, 'I have my phrase');
+    await typeDelete(view);
+    await fireEvent.press(view.getByLabelText('Delete account'));
+    expect(mockDelete).toHaveBeenCalledWith('pq', {
+      address: 'PQ_ADDRESS',
+      type: AccountType.FALCON,
+      keyless: false,
+    });
+  });
+
+  it('a guard that throws is reported and leaves Delete usable', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    mockGuard.mockRejectedValueOnce(new Error('unexpected'));
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(alert).toHaveBeenLastCalledWith('Delete Failed', expect.any(String));
+    await fireEvent.press(view.getByText(/^Delete "/));
+    await act(async () => {});
+    expect(alert).toHaveBeenLastCalledWith(
+      'Back up your recovery phrase first',
+      expect.any(String),
+      expect.any(Array),
+      expect.anything()
+    );
+  });
+
+  it('is not consulted for any other kind of account', async () => {
+    const { alert } = await open();
+    await act(async () => {});
+    expect(alert).toHaveBeenCalled();
+    expect(mockGuard).not.toHaveBeenCalled();
+  });
 });

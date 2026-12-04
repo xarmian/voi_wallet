@@ -30,6 +30,7 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import RenameAccountModal from '@/components/account/RenameAccountModal';
 import DeleteAccountModal from '@/components/account/DeleteAccountModal';
 import { isListDeletionProtected } from '@/services/wallet/listDeletionProtection';
+import { falconDeletionRefusal } from '@/services/wallet/falconDeletionGuard';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { formatAddress } from '@/utils/address';
 import { useFoundAccountsSummary } from '@/hooks/useFoundAccountsSummary';
@@ -535,6 +536,15 @@ export default function SettingsScreen() {
     const target = { ...activeAccount };
     const accountName = target.label?.trim() || formatAddress(target.address);
     const phraseAvailable = canShowPhrase;
+    // A post-quantum key that may still sign for an account is not deleted.
+    if (target.type === AccountType.FALCON) {
+      const refusal = await falconDeletionRefusal(target);
+      if (refusal) {
+        cancelDeletion();
+        Alert.alert(refusal.title, refusal.message);
+        return;
+      }
+    }
     const keyHolding = await isListDeletionProtected(target);
     if (keyHolding) {
       // A post-quantum account's phrase restores it here too, so it gets the
