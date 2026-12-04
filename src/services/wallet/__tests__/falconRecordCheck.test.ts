@@ -73,6 +73,8 @@ import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import { AccountType } from '@/types/wallet';
 import { MultiAccountWalletService as Service } from '../index';
 import { verifyFalconRecord } from '../falconRecordCheck';
+import { falconAddressCopyRefusal } from '../falconAddressCopy';
+import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
 
 const SECRET = (id: string) => `voi_account_secret_${id}`;
 
@@ -153,6 +155,34 @@ describe('verifyFalconRecord', () => {
     await expect(verifyFalconRecord(a.id)).resolves.toBe('mismatch');
     await expect(verifyFalconRecord(a.id)).resolves.toBe('mismatch');
     expect(inspect).toHaveBeenCalledTimes(2);
+  });
+
+  it('a record that is not at the expected address reads mismatch, reads no slot and is never a pass', async () => {
+    const a = (await Service.createFalconAccount({})).account;
+    const b = (await Service.createFalconAccount({})).account;
+    const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
+
+    // Checked for B's address, A's record is a mismatch, slot unread.
+    await expect(verifyFalconRecord(a.id, b.address)).resolves.toBe('mismatch');
+    expect(inspect).not.toHaveBeenCalled();
+
+    // Checked for its own address, it passes.
+    await expect(verifyFalconRecord(a.id, a.address)).resolves.toBe('ok');
+    expect(inspect).toHaveBeenCalledTimes(1);
+
+    // A remembered pass for A's address is not a pass for another address.
+    await expect(verifyFalconRecord(a.id, b.address)).resolves.toBe('mismatch');
+    await expect(verifyFalconRecord(a.id, a.address)).resolves.toBe('ok');
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  it('the copy gate checks the address it is given against the record', async () => {
+    const a = (await Service.createFalconAccount({})).account;
+    const b = (await Service.createFalconAccount({})).account;
+    await expect(
+      falconAddressCopyRefusal({ ...a, address: b.address })
+    ).resolves.toBe(FALCON_RECORD_CHECK_COPY.mismatch);
+    await expect(falconAddressCopyRefusal(a)).resolves.toBeNull();
   });
 
   it('blocks when this device cannot use post-quantum accounts', async () => {

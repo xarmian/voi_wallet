@@ -107,6 +107,25 @@ it('a repeated unlock signal with no change does not re-run a pass', async () =>
   expect(check).toHaveBeenCalledTimes(1);
 });
 
+it('checks the record against the address it will show', async () => {
+  check.mockResolvedValue('ok');
+  let shown = PQ;
+  const { result, rerender } = await renderHook(() =>
+    useFalconRecordCheck(shown)
+  );
+  await act(async () => {});
+  expect(check).toHaveBeenLastCalledWith('pq', 'PQ_ADDRESS');
+  expect(result.current).toBe('ok');
+
+  // Same id, another address: checked again, for that address.
+  check.mockResolvedValue('mismatch');
+  shown = { ...PQ, address: 'OTHER_ADDRESS' };
+  await rerender({});
+  await act(async () => {});
+  expect(check).toHaveBeenLastCalledWith('pq', 'OTHER_ADDRESS');
+  expect(result.current).toBe('mismatch');
+});
+
 it('an ed25519 account is never checked', async () => {
   const { result } = await renderHook(() =>
     useFalconRecordCheck({ id: 's', address: 'S', type: 'standard' })

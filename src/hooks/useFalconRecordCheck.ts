@@ -68,9 +68,10 @@ export function useFalconRecordCheck(
 
   useEffect(() => {
     if (key === null) return;
-    const [id] = key.split('\n');
+    // The record is checked against the address this gate will show.
+    const [id, address] = key.split('\n');
     let live = true;
-    verifyFalconRecord(id).then(
+    verifyFalconRecord(id, address).then(
       (result) => {
         if (live) setChecked({ key, result });
       },

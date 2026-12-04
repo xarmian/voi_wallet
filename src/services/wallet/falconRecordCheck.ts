@@ -32,9 +32,16 @@ import {
 export type FalconRecordCheck =
   'ok' | 'mismatch' | 'missing' | 'unreadable' | 'unavailable';
 
-/** @throws when the id is not a post-quantum record in this wallet */
+/**
+ * `expectedAddress` is the address the caller will show, copy or share. A
+ * record stored at another address is a 'mismatch', with no slot read and no
+ * pass remembered: a pass for the record's address says nothing about it.
+ *
+ * @throws when the id is not a post-quantum record in this wallet
+ */
 export async function verifyFalconRecord(
-  accountId: string
+  accountId: string,
+  expectedAddress?: string
 ): Promise<FalconRecordCheck> {
   // A lock or wipe during the check voids it (falconRecordCheckCache).
   const checkedAt = falconRecordCheckGeneration();
@@ -42,6 +49,9 @@ export async function verifyFalconRecord(
   const account = wallet?.accounts.find((a) => a.id === accountId);
   if (!account || account.type !== AccountType.FALCON) {
     throw new Error('Not a post-quantum account in this wallet');
+  }
+  if (expectedAddress !== undefined && account.address !== expectedAddress) {
+    return 'mismatch';
   }
   if (falconRecordPassed(account.id, account.address)) return 'ok';
   if (!(await whenFalconReady())) return 'unavailable';

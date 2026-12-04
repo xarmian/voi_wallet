@@ -21,9 +21,13 @@ export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
 /** This build can't restore a post-quantum account from its phrase. */
 export const POST_QUANTUM_PHRASE_RESTORE_COPY =
   "This app can't restore a post-quantum account from its phrase yet. Keep a file backup too (Settings > Backup Wallet).";
-/** The delete warning for a post-quantum account adds this. */
-export const POST_QUANTUM_DELETE_BACKUP_COPY =
-  'This app can restore it only from a file backup for now.';
+/**
+ * The delete warning for a post-quantum account. Its phrase can't restore it
+ * here yet, so the warning asks about a file backup, not the phrase.
+ */
+export const POST_QUANTUM_DELETE_TITLE = 'Back up this account to a file first';
+export const postQuantumDeleteBody = (accountName: string): string =>
+  `Deleting ${accountName} removes its post-quantum key from this device. For now this app can restore a post-quantum account only from a file backup (Settings > Backup Wallet); its recovery phrase alone isn't enough yet.`;
 
 /** Receive is blocked with this copy for each failed record check. */
 export const FALCON_RECORD_CHECK_COPY = {

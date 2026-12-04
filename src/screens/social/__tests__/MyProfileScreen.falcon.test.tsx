@@ -82,7 +82,7 @@ it('copies a post-quantum address once its key check passes', async () => {
   check.mockResolvedValue('ok');
   const view = await render(<MyProfileScreen />);
   await fireEvent.press(view.getByText('Copy'));
-  expect(check).toHaveBeenCalledWith('pq');
+  expect(check).toHaveBeenCalledWith('pq', 'PQ_ADDRESS');
   expect(copy).toHaveBeenCalledWith('PQ_ADDRESS');
 });
 
@@ -121,7 +121,7 @@ describe('Share', () => {
     check.mockResolvedValue('ok');
     const view = await render(<MyProfileScreen />);
     await fireEvent.press(view.getByText('Share'));
-    expect(check).toHaveBeenCalledWith('pq');
+    expect(check).toHaveBeenCalledWith('pq', 'PQ_ADDRESS');
     expect(share).toHaveBeenCalledTimes(1);
     expect(share.mock.calls[0][0].message).toContain('PQ_ADDRESS');
   });

@@ -70,7 +70,7 @@ async function pressAddress(address: string) {
 it("copies this wallet's post-quantum address once its key check passes", async () => {
   check.mockResolvedValue('ok');
   await pressAddress(PQ_ADDRESS);
-  expect(check).toHaveBeenCalledWith('pq');
+  expect(check).toHaveBeenCalledWith('pq', PQ_ADDRESS);
   expect(copy).toHaveBeenCalledWith(PQ_ADDRESS);
 });
 

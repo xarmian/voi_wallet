@@ -116,7 +116,7 @@ it('a post-quantum account shows a spinner, not its address, while the check run
   expect(view.queryByText('PQ_ADDRESS')).toBeNull();
   expect(view.queryByText('Copy Address')).toBeNull();
   expect(view.queryByText('Share Address')).toBeNull();
-  expect(check).toHaveBeenCalledWith('pq');
+  expect(check).toHaveBeenCalledWith('pq', 'PQ_ADDRESS');
 
   await act(async () => pending.resolve('ok'));
   expect(view.getByText('qr:PQ_ADDRESS')).toBeTruthy();
@@ -177,5 +177,5 @@ it('a result for one account never unlocks another', async () => {
   await act(async () => first.resolve('ok'));
   expect(view.queryByText('qr:PQ2_ADDRESS')).toBeNull();
   expect(view.getByText("Checking this account's key…")).toBeTruthy();
-  expect(check).toHaveBeenLastCalledWith('pq2');
+  expect(check).toHaveBeenLastCalledWith('pq2', 'PQ2_ADDRESS');
 });

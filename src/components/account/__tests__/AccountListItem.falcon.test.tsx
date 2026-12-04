@@ -118,7 +118,7 @@ describe('copying the address', () => {
     check.mockResolvedValue('ok');
     const view = await render(row(postQuantum));
     await fireEvent.press(view.getByLabelText('Copy address'));
-    expect(check).toHaveBeenCalledWith('pq');
+    expect(check).toHaveBeenCalledWith('pq', 'PQ_ADDRESS_0000000000');
     expect(copy).toHaveBeenCalledWith('PQ_ADDRESS_0000000000');
   });
 

@@ -24,11 +24,14 @@ export function walletAccountAt<T extends { address: string }>(
 }
 
 /**
- * null when the address may be copied; otherwise the copy that says why not
- * (a check that throws reads as 'unreadable').
+ * null when `account.address` may be copied; otherwise the copy that says why
+ * not (a check that throws reads as 'unreadable'). The record is checked
+ * against this address, the one the caller copies or shares, not whatever
+ * address the record holds by the time the check runs.
  */
 export async function falconAddressCopyRefusal(account: {
   id: string;
+  address: string;
   type?: AccountType | string;
 }): Promise<string | null> {
   if (account.type !== AccountType.FALCON) return null;
@@ -37,7 +40,7 @@ export async function falconAddressCopyRefusal(account: {
     // Loaded on use: the list row and My Profile render for every account,
     // and only a post-quantum copy needs the wallet service behind the check.
     const { verifyFalconRecord } = await import('./falconRecordCheck');
-    result = await verifyFalconRecord(account.id);
+    result = await verifyFalconRecord(account.id, account.address);
   } catch {
     result = 'unreadable' as const;
   }
