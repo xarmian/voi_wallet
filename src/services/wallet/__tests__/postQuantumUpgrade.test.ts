@@ -109,6 +109,10 @@ import {
   restorePostQuantumSigner,
   upgradeToPostQuantum,
 } from '../postQuantumUpgrade';
+import {
+  FALCON_KEY_BEING_CHANGED_COPY,
+  tryLockFalconKey,
+} from '../falconKeyLock';
 
 const A = makeAccount('pq-upgrade:source');
 const NET = NetworkId.VOI_MAINNET;
@@ -299,6 +303,134 @@ describe('the upgrade, in order', () => {
     mockSend.mockRejectedValue(new Error('Rekey transaction failed: build'));
     await expect(run()).rejects.toThrow();
     expect(mockAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe('the per-key lock against a delete of the signer', () => {
+  /** Whether the signer's key is held by someone now. */
+  const signerLocked = () => {
+    const probe = tryLockFalconKey('pq');
+    probe?.();
+    return probe === null;
+  };
+
+  it('refuses, reading nothing back and sending nothing, while a delete holds the key', async () => {
+    const release = tryLockFalconKey('pq')!;
+    try {
+      await expect(run()).rejects.toThrow(FALCON_KEY_BEING_CHANGED_COPY);
+    } finally {
+      release();
+    }
+    expect(mockCreate).toHaveBeenCalled();
+    expect(mockInspect).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('holds the key from the read-back through the marker write, and frees it before the submit', async () => {
+    const seen: Record<string, boolean> = {};
+    mockInspect.mockImplementation(async () => {
+      seen.readBack = signerLocked();
+      return { state: 'key-matches', vault: 'unlocked' };
+    });
+    mockAdd.mockImplementationOnce(async (falconId, marker) => {
+      seen.markerWrite = signerLocked();
+      const record = mockWallet.accounts.find(
+        (a) => a.id === falconId
+      ) as FalconAccountMetadata;
+      record.pendingUpgrades = [marker];
+    });
+    mockSend.mockImplementation(
+      async (_params, _account, _pin, _cb, options) => {
+        seen.signing = signerLocked();
+        await options.beforeSubmit({ txId: 'T1', lastValid: 1100n });
+        seen.submit = signerLocked();
+        return { txId: 'T1', confirmed: true };
+      }
+    );
+
+    await run();
+
+    expect(seen).toEqual({
+      readBack: true,
+      signing: true,
+      markerWrite: true,
+      submit: false,
+    });
+    expect(signerLocked()).toBe(false);
+  });
+
+  it.each([
+    ['a landed rekey', () => {}],
+    ['a pending rekey', () => sendResolving({ txId: 'T1', confirmed: false })],
+    [
+      'a failed read-back',
+      () =>
+        mockInspect.mockResolvedValue({
+          state: 'key-other',
+          vault: 'unlocked',
+        }),
+    ],
+    [
+      'a failure before signing',
+      () => mockSend.mockRejectedValue(new Error('build')),
+    ],
+    [
+      'a failed marker write',
+      () => mockAdd.mockRejectedValueOnce(new Error('disk full')),
+    ],
+    [
+      'a rejected rekey',
+      () =>
+        sendFailingAfterHook(new TransactionRejectedError('T1', 'overspend')),
+    ],
+    [
+      'an outcome it cannot tell',
+      () => sendFailingAfterHook(new TransactionMaybeSubmittedError()),
+    ],
+  ])('frees the key after %s', async (_label, arrange) => {
+    arrange();
+    await run().catch(() => {});
+    expect(signerLocked()).toBe(false);
+  });
+
+  it('a second attempt proceeds after a refused one', async () => {
+    mockInspect.mockResolvedValueOnce({
+      state: 'key-other',
+      vault: 'unlocked',
+    });
+    await expect(run()).rejects.toThrow();
+    await expect(run()).resolves.toEqual(
+      expect.objectContaining({ confirmed: true })
+    );
+  });
+
+  it('the restore refuses while a delete holds the key, and frees it after', async () => {
+    mockRekeyInfo.mockResolvedValue({ isRekeyed: true, authAddress: F });
+    const release = tryLockFalconKey('pq')!;
+    try {
+      await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
+        FALCON_KEY_BEING_CHANGED_COPY
+      );
+    } finally {
+      release();
+    }
+    expect(mockInspect).not.toHaveBeenCalled();
+
+    let lockedAtReadBack: boolean | undefined;
+    mockInspect.mockImplementation(async () => {
+      lockedAtReadBack = signerLocked();
+      return { state: 'key-matches', vault: 'unlocked' };
+    });
+    await expect(restorePostQuantumSigner('src', NET, F)).resolves.toEqual(
+      expect.objectContaining({ id: 'pq' })
+    );
+    expect(lockedAtReadBack).toBe(true);
+    expect(signerLocked()).toBe(false);
+
+    mockInspect.mockResolvedValue({ state: 'key-other', vault: 'unlocked' });
+    await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow();
+    expect(signerLocked()).toBe(false);
   });
 });
 

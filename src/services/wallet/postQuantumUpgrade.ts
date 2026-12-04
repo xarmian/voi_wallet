@@ -12,7 +12,9 @@
  *   4. F's slot is read back and must re-derive F; the rekey targets the
  *      read-back record's address, never the one held from creation;
  *   5. A's own key signs the rekey at the normal fee; before it is submitted a
- *      marker is written on F (so F can't be deleted while it may land);
+ *      marker is written on F (so F can't be deleted while it may land). F's
+ *      per-key lock is held from step 4 until that marker is written, so a
+ *      delete of F can't slip in between (see `falconKeyLock`);
  *   6. a landed rekey clears the marker, and so does one that provably never
  *      entered the pool or can no longer land. A pending or unknown outcome
  *      keeps it; the launch reconcile settles it from chain state.
@@ -48,6 +50,10 @@ import {
   holdsUsableOwnKey,
   isOwnKeyType,
 } from './ownKeyCustody';
+import {
+  FALCON_KEY_BEING_CHANGED_COPY,
+  tryLockFalconKey,
+} from './falconKeyLock';
 
 export const POST_QUANTUM_UPGRADE_PENDING_COPY =
   'An upgrade for this account is still pending. Try again after it settles.';
@@ -198,11 +204,20 @@ export async function upgradeToPostQuantum(params: {
       source.id,
       params.pin
     );
-  // The target is what storage holds now, never `created.address`.
-  const signer = await readBackFalconSigner(created.id);
+  // F's lock, from before the read-back until the marker is written (never
+  // across the submit and its confirmation). A delete of F takes the same
+  // lock: one that took it first has removed the slot before this read-back,
+  // which then refuses; while this holds it, the delete refuses, and once the
+  // marker is written its recheck under the lock refuses.
+  const release = tryLockFalconKey(created.id);
+  if (!release) {
+    throw new Error(FALCON_KEY_BEING_CHANGED_COPY);
+  }
 
   let marker: PendingUpgrade | undefined;
   try {
+    // The target is what storage holds now, never `created.address`.
+    const signer = await readBackFalconSigner(created.id);
     const result = await TransactionService.sendRekeyTransaction(
       {
         fromAddress: source.address,
@@ -223,8 +238,13 @@ export async function upgradeToPostQuantum(params: {
             txId,
             lastValid: lastValid.toString(),
           };
-          await MultiAccountWalletService.addPendingUpgrade(signer.id, next);
-          marker = next;
+          try {
+            await MultiAccountWalletService.addPendingUpgrade(signer.id, next);
+            marker = next;
+          } finally {
+            // Written, or nothing is submitted: either way the delete may run.
+            release();
+          }
         },
       }
     );
@@ -238,12 +258,14 @@ export async function upgradeToPostQuantum(params: {
     };
   } catch (error) {
     if (marker && cannotLand(error)) {
-      await clearMarker(signer.id, marker);
+      await clearMarker(created.id, marker);
       // The rejection itself says what happened better than its wrapper.
       const original = causeOf(error);
       if (original instanceof Error) throw original;
     }
     throw error;
+  } finally {
+    release();
   }
 }
 
@@ -334,9 +356,18 @@ export async function restorePostQuantumSigner(
       undefined,
       { expectedAddress: authAddress }
     );
-  const signer = await readBackFalconSigner(created.id);
-  if (signer.address !== authAddress) {
-    throw new Error(POST_QUANTUM_READ_BACK_COPY);
+  // The read-back runs under the key's lock, as the upgrade's does.
+  const release = tryLockFalconKey(created.id);
+  if (!release) {
+    throw new Error(FALCON_KEY_BEING_CHANGED_COPY);
   }
-  return signer;
+  try {
+    const signer = await readBackFalconSigner(created.id);
+    if (signer.address !== authAddress) {
+      throw new Error(POST_QUANTUM_READ_BACK_COPY);
+    }
+    return signer;
+  } finally {
+    release();
+  }
 }
