@@ -349,6 +349,43 @@ describe('flag on', () => {
     );
   });
 
+  it.each([
+    ['onboarding', { isOnboarding: true }, true],
+    ['with a PIN', {}, true],
+    ['without a PIN', {}, false],
+  ])(
+    '%s: leaving during the check imports nothing and goes nowhere',
+    async (_name, params, hasPin) => {
+      mockHasPin.mockResolvedValue(hasPin);
+      const secrets = jest.spyOn(
+        require('@/utils/accountQRParser'),
+        'storeMnemonicSecret'
+      );
+      let finish!: (r: unknown) => void;
+      mockResolve.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
+      const { navigation, screen } = await open(params);
+      const pressed = fireEvent.press(screen.getByText('Import'));
+      await screen.findByText(PHRASE_RESOLVING_COPY);
+      await screen.unmount();
+      finish(
+        resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+      );
+      await pressed;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(mockImportResolved).not.toHaveBeenCalled();
+      expect(mockImportable).not.toHaveBeenCalled();
+      expect(mockPark).not.toHaveBeenCalled();
+      expect(secrets).not.toHaveBeenCalled();
+      expect(navigation.navigate).not.toHaveBeenCalled();
+      expect(navigation.getParent).not.toHaveBeenCalled();
+      expect(Alert.alert).not.toHaveBeenCalled();
+    }
+  );
+
   it('a resolve that throws shows Import Failed and imports nothing', async () => {
     mockResolve.mockRejectedValue(new Error('Invalid mnemonic phrase'));
     const { navigation, screen } = await open();

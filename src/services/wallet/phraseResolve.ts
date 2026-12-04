@@ -99,7 +99,12 @@ export interface PhraseResolveDeps {
   falconReady: () => Promise<boolean>;
   /** Addresses already in the wallet, to leave out of the offers. */
   walletAddresses: () => Promise<ReadonlySet<string>>;
+  /** The whole resolve's limit; past it, the reads count as failed. */
+  deadlineMs: number;
 }
+
+/** How long a resolve may take before it asks, saying it couldn't check. */
+export const PHRASE_RESOLVE_DEADLINE_MS = 45_000;
 
 const statuses = (check: AddressCheck): LookupStatus[] =>
   CHAIN_NETWORKS.map((n) => check.byNetwork[n].status);
@@ -166,6 +171,7 @@ const defaultDeps: PhraseResolveDeps = {
     const wallet = await MultiAccountWalletService.readWalletStrict();
     return new Set((wallet?.accounts ?? []).map((a) => a.address));
   },
+  deadlineMs: PHRASE_RESOLVE_DEADLINE_MS,
 };
 
 interface Discovered {
@@ -270,51 +276,118 @@ export async function resolvePhrase(
   const clean = mnemonic.trim().toLowerCase().split(/\s+/).join(' ');
   const standardAddress = standardAddressOf(clean);
 
-  let derived: {
-    address: string;
-    salt: number;
-    legacy: NonCanonicalPQAddress | null;
-  } | null = null;
-  if (await deps.falconReady()) {
-    const entropy = decodeOrThrow(() => algosdk.seedFromMnemonic(clean));
-    try {
-      const falcon = deriveFalcon(entropy);
-      derived = {
-        address: falcon.address,
-        salt: falcon.salt,
-        legacy: peraLegacyAddressOf(entropy),
-      };
-    } catch (error) {
-      if (!(error instanceof FalconUnavailableError)) throw error;
-    } finally {
-      entropy.fill(0);
-    }
+  // One limit for the whole resolve, from here.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let expired = false;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      expired = true;
+      resolve();
+    }, deps.deadlineMs);
+  });
+  try {
+    const derived = await derivePostQuantum(deps, clean);
+    if (!derived) return postQuantumUnavailable(standardAddress);
+    // Past the deadline no read starts, and those still running are ignored.
+    if (expired) return timedOutResolution(standardAddress, derived);
+    return await Promise.race([
+      readChain(deps, standardAddress, derived),
+      deadline.then(() => timedOutResolution(standardAddress, derived)),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  if (!derived) {
-    // As today: the standard account only, with no network reads. The
-    // restore notice says this device couldn't check for a post-quantum one.
-    const none: NetworkLookup = { status: 'no-state' };
+/** F and F_legacy, or null when this device can't use Falcon. */
+async function derivePostQuantum(
+  deps: PhraseResolveDeps,
+  clean: string
+): Promise<Derived | null> {
+  if (!(await deps.falconReady())) return null;
+  const entropy = decodeOrThrow(() => algosdk.seedFromMnemonic(clean));
+  try {
+    const falcon = deriveFalcon(entropy);
     return {
-      standard: {
-        address: standardAddress,
-        byNetwork: Object.fromEntries(
-          CHAIN_NETWORKS.map((n) => [n, none])
-        ) as Record<ChainNetwork, NetworkLookup>,
-      },
-      postQuantum: null,
-      postQuantumUnavailable: true,
-      discoveryFailed: false,
-      rekeyedOffers: [],
-      legacy: null,
-      decision: {
-        kind: 'import',
-        plan: 'standard',
-        why: 'post-quantum-unavailable',
-      },
+      address: falcon.address,
+      salt: falcon.salt,
+      legacy: peraLegacyAddressOf(entropy),
     };
+  } catch (error) {
+    if (!(error instanceof FalconUnavailableError)) throw error;
+    return null;
+  } finally {
+    entropy.fill(0);
   }
+}
 
+/**
+ * As before post-quantum accounts: the standard account only, with no network
+ * reads. The restore notice says this device couldn't check for a
+ * post-quantum one.
+ */
+function postQuantumUnavailable(standardAddress: string): PhraseResolution {
+  const none: NetworkLookup = { status: 'no-state' };
+  return {
+    standard: {
+      address: standardAddress,
+      byNetwork: Object.fromEntries(
+        CHAIN_NETWORKS.map((n) => [n, none])
+      ) as Record<ChainNetwork, NetworkLookup>,
+    },
+    postQuantum: null,
+    postQuantumUnavailable: true,
+    discoveryFailed: false,
+    rekeyedOffers: [],
+    legacy: null,
+    decision: {
+      kind: 'import',
+      plan: 'standard',
+      why: 'post-quantum-unavailable',
+    },
+  };
+}
+
+interface Derived {
+  address: string;
+  salt: number;
+  legacy: NonCanonicalPQAddress | null;
+}
+
+/** Every read failed: what the deadline leaves, which asks. */
+function timedOutResolution(
+  standardAddress: string,
+  derived: Derived
+): PhraseResolution {
+  const failed: NetworkLookup = { status: 'lookup-failed' };
+  const byNetwork = () =>
+    Object.fromEntries(CHAIN_NETWORKS.map((n) => [n, failed])) as Record<
+      ChainNetwork,
+      NetworkLookup
+    >;
+  const standard = { address: standardAddress, byNetwork: byNetwork() };
+  const postQuantum = { address: derived.address, byNetwork: byNetwork() };
+  return {
+    standard,
+    postQuantum: { ...postQuantum, salt: derived.salt },
+    postQuantumUnavailable: false,
+    discoveryFailed: true,
+    rekeyedOffers: [],
+    legacy: { address: derived.legacy, status: 'lookup-failed', controls: [] },
+    decision: decidePhraseImport({
+      standard,
+      postQuantum,
+      discoveryFailed: true,
+    }),
+  };
+}
+
+/** Reads A, F and F_legacy on the chains and decides. Never rejects. */
+async function readChain(
+  deps: PhraseResolveDeps,
+  standardAddress: string,
+  derived: Derived
+): Promise<PhraseResolution> {
   const legacyAddress = derived.legacy;
   const [postQuantumRekeyed, legacyRekeyed, standard] = await Promise.all([
     discoverSafely(deps, derived.address),

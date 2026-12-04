@@ -222,6 +222,25 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
   // Leaving with the choice open is a cancel.
   useEffect(() => () => choiceResolverRef.current?.(null), []);
 
+  // The resolve can take a while. An import whose screen unmounted or lost
+  // focus meanwhile stops: no import, no stored phrase, no navigation.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const blurCountRef = useRef(0);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        blurCountRef.current += 1;
+      },
+      []
+    )
+  );
+
   const inputRefs = useRef<(TextInputInstance | null)[]>(Array(25).fill(null));
   const scrollViewRef = useRef<any>(null);
   // TASK-556: set once a change inserts more than one character at once and
@@ -582,6 +601,9 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
     }
 
     setIsImporting(true);
+    const blurCount = blurCountRef.current;
+    const left = () =>
+      !mountedRef.current || blurCountRef.current !== blurCount;
 
     try {
       const mnemonic = BIP39Utils.getMnemonicFromWords(words);
@@ -599,9 +621,10 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
         } finally {
           setIsResolving(false);
         }
+        if (left()) return;
         if (resolution.decision.kind === 'ask') {
           const picked = await askForPlan(resolution.decision.couldNotCheck);
-          if (!picked) return;
+          if (!picked || left()) return;
           plan = picked;
         } else {
           plan = resolution.decision.plan;
@@ -647,6 +670,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             mnemonic
           );
         }
+        if (left()) return;
         const mnemonicSecretId = storeMnemonicSecret(mnemonic);
         navigation.navigate('SecuritySetup', {
           mnemonicSecretId,

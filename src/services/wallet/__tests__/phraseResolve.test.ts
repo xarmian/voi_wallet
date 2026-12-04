@@ -32,7 +32,11 @@ import {
   entropyOf,
   kat,
 } from '@/services/secure/falcon/__tests__/falconFixtures';
-import { resolvePhrase, type PhraseResolveDeps } from '../phraseResolve';
+import {
+  PHRASE_RESOLVE_DEADLINE_MS,
+  resolvePhrase,
+  type PhraseResolveDeps,
+} from '../phraseResolve';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -391,5 +395,40 @@ describe('the Pera 7.1.0 probe is best-effort', () => {
     expect(new Set(looked)).toEqual(new Set([A, F]));
     expect(issued.length).toBeGreaterThan(0);
     for (const b of issued) expect(b.every((x) => x === 0)).toBe(true);
+  });
+});
+
+describe('the overall deadline', () => {
+  it('asks with couldNotCheck when the reads outlast it, and ignores late ones', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const d = deps(
+      {},
+      {},
+      {
+        deadlineMs: 20,
+        lookup: jest.fn(async () => {
+          await gate;
+          return FUNDED;
+        }),
+      }
+    );
+    const r = await resolvePhrase(MNEMONIC, d);
+    expect(r.decision).toEqual({ kind: 'ask', couldNotCheck: true });
+    expect(r.standard.address).toBe(A);
+    expect(r.postQuantum?.address).toBe(F);
+    expect(r.rekeyedOffers).toEqual([]);
+    expect(r.legacy?.status).toBe('lookup-failed');
+    // A late answer changes nothing.
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(r.decision).toEqual({ kind: 'ask', couldNotCheck: true });
+    expect(r.standard.byNetwork[VOI].status).toBe('lookup-failed');
+  });
+
+  it('defaults to 45 s', () => {
+    expect(PHRASE_RESOLVE_DEADLINE_MS).toBe(45_000);
   });
 });
