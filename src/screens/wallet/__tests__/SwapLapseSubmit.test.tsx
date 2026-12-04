@@ -19,6 +19,11 @@ const mockSubmit = jest.fn();
 const mockNavigate = jest.fn();
 const mockDispatch = jest.fn();
 const mockAccount = { id: 'a', address: 'ADDR' };
+let mockAssetId = 5;
+let mockBalance: {
+  amount: bigint;
+  assets: { assetId: number; amount: bigint }[];
+} | null = null;
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -33,7 +38,7 @@ jest.mock('react-native-toast-message', () => ({
   default: { show: jest.fn() },
 }));
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: { accountId: 'a', assetId: 5 } }),
+  useRoute: () => ({ params: { accountId: 'a', assetId: mockAssetId } }),
   useNavigation: () => ({
     navigate: mockNavigate,
     goBack: jest.fn(),
@@ -65,7 +70,7 @@ jest.mock('@/store/experimentalStore', () => ({
 }));
 jest.mock('@/hooks/useSwapNetworkBalance', () => ({
   useSwapNetworkBalance: () => ({
-    balance: null,
+    balance: mockBalance,
     error: null,
     retry: jest.fn(),
     refresh: jest.fn(),
@@ -88,7 +93,7 @@ jest.mock('@/services/swap', () => ({
     getProvider: () => ({
       getTokenById: async (id: number) => ({
         id,
-        symbol: id === 0 ? 'VOI' : 'TKN',
+        symbol: id === 0 || id === 2320775407 ? 'VOI' : 'TKN',
         name: id === 0 ? 'Voi' : 'Token',
         decimals: 6,
       }),
@@ -149,6 +154,8 @@ const lapse = (reason: 'lock' | 'background') => {
 };
 let alert: jest.SpyInstance;
 beforeEach(() => {
+  mockAssetId = 5;
+  mockBalance = null;
   jest.useFakeTimers();
   appListeners = new Set();
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_e, cb) => {
@@ -266,5 +273,17 @@ it('swap:resultWithoutEpochIsNotWithheld', async () => {
   });
   expect(mockSubmit).toHaveBeenCalledTimes(1);
   expect(alert).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it('shows the ASA input balance when token 2320775407 has symbol VOI', async () => {
+  mockAssetId = 2320775407;
+  mockBalance = {
+    amount: 1_000_000n,
+    assets: [{ assetId: 2320775407, amount: 7_000_000n }],
+  };
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(view.getByText('Bal: 7')).toBeTruthy();
   await view.unmount();
 });

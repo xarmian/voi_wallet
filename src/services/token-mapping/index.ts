@@ -18,7 +18,7 @@ import { fetchBuffered } from '@/utils/fetchBuffered';
 const CACHE_KEY = '@voi_wallet_token_mappings';
 const CACHE_TIMESTAMP_KEY = '@voi_wallet_token_mappings_timestamp';
 const CACHE_VERSION_KEY = '@voi_wallet_token_mappings_version';
-const CURRENT_CACHE_VERSION = '8'; // Increment this when token mappings structure changes
+const CURRENT_CACHE_VERSION = '9'; // Increment this when token mappings structure changes
 
 /**
  * Convert ARAMID_TOKEN_MAPPINGS and VOI_ARC200_TOKEN_MAPPINGS to TokenMapping format
