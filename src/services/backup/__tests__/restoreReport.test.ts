@@ -38,6 +38,7 @@ function result(
     watchAccountCount: 0,
     rekeyedAccountCount: 0,
     remoteSignerAccountCount: 0,
+    postQuantumAccountCount: 0,
     duplicateAccountsDropped: 0,
     settingsRestored: true,
     friendsCount: 0,

@@ -778,14 +778,16 @@ export class SecureKeyManager {
     accountId: string,
     cap: FreshAuthCapability
   ): Promise<Uint8Array> {
-    consumeFreshAuth(cap, 'export_private_key');
     // A post-quantum key exported as a raw private key would import elsewhere
-    // as a different ed25519 account, so it is never exported this way.
+    // as a different ed25519 account, so it is never exported this way. The
+    // refusal comes before the approval is used: it reads no key, and the
+    // approval stays good for an export that is allowed.
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     const record = wallet?.accounts.find((acc) => acc.id === accountId);
     if (isPostQuantumRecord(record)) {
       throw new PostQuantumUnsupportedError(POST_QUANTUM_KEY_EXPORT_COPY);
     }
+    consumeFreshAuth(cap, 'export_private_key');
     return AccountSecureStorage.getPrivateKey(accountId);
   }
 

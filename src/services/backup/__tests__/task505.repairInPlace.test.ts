@@ -158,6 +158,7 @@ function reportOf(records: RestoreResult['records']) {
     watchAccountCount: 0,
     rekeyedAccountCount: 0,
     remoteSignerAccountCount: 0,
+    postQuantumAccountCount: 0,
     duplicateAccountsDropped: 0,
     settingsRestored: false,
     friendsCount: 0,

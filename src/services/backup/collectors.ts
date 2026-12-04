@@ -14,9 +14,12 @@ import {
 } from '@/services/secure/freshAuth';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import { keyKindOf } from '@/utils/keyIdentity';
 import {
   AccountType,
+  FalconAccountMetadata,
   StandardAccountMetadata,
   WatchAccountMetadata,
   RekeyedAccountMetadata,
@@ -41,6 +44,7 @@ import {
   BackupLeftOutReason,
   BackupError,
 } from './types';
+import { accountName } from './postQuantumCopy';
 
 // Storage keys for various settings
 const STORAGE_KEYS = {
@@ -95,17 +99,36 @@ type KeyOutcome =
       keyOther?: boolean;
     };
 
-/** True only if this phrase derives to `address` (the derived key is wiped). */
-function mnemonicDerivesTo(mnemonic: string, address: string): boolean {
+/**
+ * Whether this phrase derives to `address`, read the way the record's TYPE
+ * stores its key: an ed25519 key for most records, Falcon entropy for a
+ * post-quantum one. Null when it does not (or can't be checked); for a
+ * post-quantum record, the salt the address derives with. The derived key or
+ * entropy is wiped.
+ */
+function phraseDerivesTo(
+  mnemonic: string,
+  address: string,
+  type: AccountType
+): { salt?: number } | null {
   try {
+    if (keyKindOf(type) === 'falcon') {
+      const entropy = algosdk.seedFromMnemonic(mnemonic);
+      try {
+        const derived = deriveFalcon(entropy);
+        return derived.address === address ? { salt: derived.salt } : null;
+      } finally {
+        entropy.fill(0);
+      }
+    }
     const derived = algosdk.mnemonicToSecretKey(mnemonic);
     try {
-      return derived.addr.toString() === address;
+      return derived.addr.toString() === address ? {} : null;
     } finally {
       derived.sk.fill(0);
     }
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -207,10 +230,19 @@ export async function collectAccounts(
     // would turn a locked session into a "successful" backup with no keys.
     if (
       wallet.accounts.some(
-        (a) => a.type === AccountType.STANDARD || a.type === AccountType.REKEYED
+        (a) =>
+          a.type === AccountType.STANDARD ||
+          a.type === AccountType.REKEYED ||
+          a.type === AccountType.FALCON
       )
     ) {
       await stopIfLocked();
+    }
+    // A post-quantum key is read through Falcon: wait for the shared
+    // self-test. On a device where it is unavailable the slot reads as
+    // unreadable, so the key is left out and named, never written unflagged.
+    if (wallet.accounts.some((a) => a.type === AccountType.FALCON)) {
+      await whenFalconReady();
     }
 
     // Slots in wallet order. A plain slot is final; a deferred slot is a
@@ -218,9 +250,15 @@ export async function collectAccounts(
     // every record's outcome is known (a second record at one address changes
     // what the first one means, dev lead 89d3f459).
     type DeferredSlot = {
-      account: { id: string; address: string; label?: string };
+      account: {
+        id: string;
+        address: string;
+        label?: string;
+        type: AccountType;
+      };
       outcome: KeyOutcome;
-      make: (mnemonic: string | undefined) => BackupAccountData;
+      /** `salt`: for a post-quantum record, the one its exported key derives. */
+      make: (mnemonic: string | undefined, salt?: number) => BackupAccountData;
     };
     const slots: (BackupAccountData | DeferredSlot)[] = [];
 
@@ -334,14 +372,45 @@ export async function collectAccounts(
           break;
         }
 
+        case AccountType.FALCON: {
+          const falconAccount = account as FalconAccountMetadata;
+          const found = await collectKeyForRecord(account, true, cap);
+          if (found.kind === 'none') break; // not reachable: it expects a key
+          // A post-quantum account IS its key, as a standard one is: a missing
+          // or unreadable one (also while Falcon is unavailable) is a possible
+          // key problem, left out and named.
+          const outcome: KeyOutcome =
+            found.kind === 'left-out'
+              ? { ...found, reason: 'key-unreadable' }
+              : found;
+          slots.push({
+            account,
+            outcome,
+            make: (mnemonic, salt) => ({
+              ...baseData,
+              ...(mnemonic ? { mnemonic } : {}),
+              scheme: 'f1',
+              // The salt the exported key derives, so the file holds together
+              // even if the stored one were off.
+              salt: salt ?? falconAccount.salt,
+              ...(falconAccount.derivedFrom
+                ? { derivedFrom: falconAccount.derivedFrom }
+                : {}),
+              hasBackup: falconAccount.hasBackup,
+              // `backupVerified` is intentionally NOT collected (see above).
+            }),
+          });
+          break;
+        }
+
         default: {
-          // Unknown account type - include base data only with warning
-          // This handles future account types that may be added
-          const unknownAccount = account as { type: string };
-          console.warn(
-            `Unknown account type during backup: ${unknownAccount.type}`
+          // A type this version doesn't know may hold a key it can't export.
+          // Writing the record without it would read as a complete backup, so
+          // the backup stops and names the account.
+          throw new BackupError(
+            `Backup stopped: "${accountName(account)}" is an account of a type this version can't back up.`,
+            'COLLECTION_FAILED'
           );
-          slots.push(baseData);
         }
       }
     }
@@ -359,12 +428,21 @@ export async function collectAccounts(
     const exportedAddresses = new Set<string>();
     const resolved = slots.map((slot) => {
       if (!('make' in slot)) return slot;
-      if (
-        slot.outcome.kind === 'exported' &&
-        mnemonicDerivesTo(slot.outcome.mnemonic, slot.account.address)
-      ) {
+      const derives =
+        slot.outcome.kind === 'exported'
+          ? phraseDerivesTo(
+              slot.outcome.mnemonic,
+              slot.account.address,
+              slot.account.type
+            )
+          : null;
+      if (slot.outcome.kind === 'exported' && derives) {
         exportedAddresses.add(slot.account.address);
-        return { slot, exported: slot.outcome.mnemonic };
+        return {
+          slot,
+          exported: slot.outcome.mnemonic,
+          salt: derives.salt,
+        };
       }
       const outcome: KeyOutcome =
         slot.outcome.kind === 'left-out'
@@ -382,7 +460,7 @@ export async function collectAccounts(
       }
       const { slot } = item;
       if (item.exported !== undefined) {
-        backupAccounts.push(slot.make(item.exported));
+        backupAccounts.push(slot.make(item.exported, item.salt));
         continue;
       }
       const left = item.outcome as Extract<KeyOutcome, { kind: 'left-out' }>;

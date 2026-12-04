@@ -246,6 +246,35 @@ describe('key reads', () => {
     expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
 
+  it('a refused post-quantum export leaves the approval unused for the next export', async () => {
+    const standard = {
+      ...rekeyedToFalcon,
+      id: 'std-export',
+      address: address(11),
+    } as AccountMetadata;
+    mockGetCurrentWallet.mockResolvedValue({ accounts: [falcon, standard] });
+    const key = new Uint8Array(64).fill(3);
+    mockStorageGetPrivateKey.mockResolvedValue(key);
+    const unregister = registerFreshAuthPrompter(async () => true);
+    try {
+      const exported = await withFreshAuth(
+        'export_private_key',
+        async (cap) => {
+          await expect(
+            SecureKeyManager.revealPrivateKey(falcon.id, cap)
+          ).rejects.toBeInstanceOf(PostQuantumUnsupportedError);
+          // The approval allows one read; the refusal must not have used it.
+          return SecureKeyManager.revealPrivateKey(standard.id, cap);
+        }
+      );
+      expect(exported).toBe(key);
+    } finally {
+      unregister();
+    }
+    expect(mockStorageGetPrivateKey).toHaveBeenCalledTimes(1);
+    expect(mockStorageGetPrivateKey).toHaveBeenCalledWith('std-export');
+  });
+
   it('SimplifiedKeyManager refuses a post-quantum account', async () => {
     await expect(
       SimplifiedKeyManager.getPrivateKey({ address: PQ, purpose: 'export' })
