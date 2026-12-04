@@ -7,7 +7,7 @@
 import { MultiAccountWalletService } from '@/services/wallet';
 import { postQuantumAddressTakenCopy } from '@/services/secure/falcon/postQuantum';
 import type { SaltScanHit } from '@/services/secure/falcon/saltScan';
-import { registerWipeReset } from '@/services/wipe/gate';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   AccountExistsError,
   AccountType,
@@ -26,7 +26,10 @@ import {
 import { redactError } from '@/utils/logRedaction';
 import { addNonCanonicalWatchAccount } from './nonCanonicalWatch';
 import type { PhraseImportPlan, PhraseResolution } from './phraseResolve';
-import { startBackgroundSaltScan } from './postQuantumScan';
+import {
+  cancelBackgroundSaltScans,
+  startBackgroundSaltScan,
+} from './postQuantumScan';
 
 export interface PhraseImporters {
   importStandard: (
@@ -129,6 +132,7 @@ export async function importResolvedPhrase(
 ): Promise<ImportResolvedPhraseResult> {
   const { plan, mnemonic, label, backupVerified, resolution, importers } =
     input;
+  const epoch = wipeEpoch();
   const added: RestoreNoticeAccount[] = [];
   const alreadyPresent: RestoreNoticeAccount[] = [];
   let postQuantumFailed: string | undefined;
@@ -208,7 +212,12 @@ export async function importResolvedPhrase(
     legacy: legacyOffer(resolution),
     scans: [],
   };
-  useRestoreNoticeStore.getState().publish(notice);
+  // A wipe removed what was added: nothing to show or scan.
+  if (wipedSince(epoch)) return { added, alreadyPresent, postQuantumFailed };
+  const store = useRestoreNoticeStore.getState();
+  // The notice this replaces stops its scans; they'd have nowhere to report.
+  if (store.notice) cancelBackgroundSaltScans();
+  store.publish(notice);
 
   if (falcon) {
     void startBackgroundSaltScan({

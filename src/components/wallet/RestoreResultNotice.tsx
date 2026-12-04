@@ -5,7 +5,7 @@
  * (watch only), and shows the background salt scan with its duration. Every
  * offer is added only on the user's tap. Dismissing it stops a running scan.
  */
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -70,6 +70,23 @@ const refreshWallet = () => {
 export default function RestoreResultNotice() {
   const styles = useThemedStyles(createStyles);
   const notice = useRestoreNoticeStore((state) => state.notice);
+  // Adds in flight, by offer: the button is disabled until its add settles,
+  // so a second tap never adds twice. The ref guards taps before a re-render.
+  const inFlightRef = useRef(new Set<string>());
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(new Set());
+  const run = useCallback((key: string, onPress: () => Promise<boolean>) => {
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    setInFlight(new Set(inFlightRef.current));
+    void onPress()
+      .then((ok) => {
+        if (ok) refreshWallet();
+      })
+      .finally(() => {
+        inFlightRef.current.delete(key);
+        setInFlight(new Set(inFlightRef.current));
+      });
+  }, []);
   if (!notice) return null;
 
   const dismiss = () => {
@@ -79,17 +96,14 @@ export default function RestoreResultNotice() {
 
   const action = (
     label: string,
+    key: string,
     done: boolean,
     onPress: () => Promise<boolean>
   ) => (
     <TouchableOpacity
       style={styles.action}
-      disabled={done}
-      onPress={() => {
-        void onPress().then((ok) => {
-          if (ok) refreshWallet();
-        });
-      }}
+      disabled={done || inFlight.has(key)}
+      onPress={() => run(key, onPress)}
       accessibilityRole="button"
       accessibilityLabel={label}
     >
@@ -149,8 +163,11 @@ export default function RestoreResultNotice() {
               offer.state === 'failed' ? ". Couldn't add it." : ''
             }`}
           </Text>
-          {action('Add account', offer.state === 'added', () =>
-            addRekeyedOffer(offer.account)
+          {action(
+            'Add account',
+            `rekeyed:${offer.account.address}`,
+            offer.state === 'added',
+            () => addRekeyedOffer(offer.account)
           )}
         </View>
       ))}
@@ -158,7 +175,12 @@ export default function RestoreResultNotice() {
       {notice.legacy?.status === 'state' && (
         <View style={styles.row}>
           <Text style={styles.rowText}>{PERA_LEGACY_FOUND_COPY}</Text>
-          {action('Add as watch account', notice.legacy.added, addLegacyWatch)}
+          {action(
+            'Add as watch account',
+            'legacy',
+            notice.legacy.added,
+            addLegacyWatch
+          )}
         </View>
       )}
       {notice.legacy?.status === 'lookup-failed' && (
@@ -177,6 +199,7 @@ export default function RestoreResultNotice() {
               </Text>
               {action(
                 'Add as watch account',
+                `hit:${scan.accountId}:${hit.address}`,
                 scan.addedHits.includes(hit.address),
                 () => addScanHitWatch(scan.accountId, hit)
               )}

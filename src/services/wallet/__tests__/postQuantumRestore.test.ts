@@ -32,8 +32,10 @@ jest.mock('@/services/wallet', () => ({
   },
 }));
 const mockStartScan = jest.fn(async (_t: unknown) => null);
+const mockCancelScans = jest.fn();
 jest.mock('@/services/wallet/postQuantumScan', () => ({
   startBackgroundSaltScan: (t: unknown) => mockStartScan(t),
+  cancelBackgroundSaltScans: () => mockCancelScans(),
 }));
 
 import { NetworkId } from '@/types/network';
@@ -41,6 +43,7 @@ import { AccountExistsError, type NetworkAuthAccount } from '@/types/wallet';
 import type { NonCanonicalPQAddress } from '@/services/secure/falcon/saltScan';
 import type { PhraseResolution } from '../phraseResolve';
 import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
+import { runWipeResets } from '@/services/wipe/gate';
 import {
   addLegacyWatch,
   addRekeyedOffer,
@@ -394,6 +397,74 @@ describe('F is already in the wallet, but not as a post-quantum account', () => 
         .getState()
         .notice!.rekeyedOffers.map((o) => o.account.address)
     ).toEqual(['REKEYED_ADDRESS']);
+  });
+});
+
+describe('the notice it publishes', () => {
+  it('replacing a notice cancels the scans running for it, before the new scan starts', async () => {
+    useRestoreNoticeStore.getState().publish({
+      source: 'file',
+      added: [],
+      alreadyPresent: [],
+      postQuantumUnavailable: false,
+      rekeyedOffers: [],
+      legacy: null,
+      scans: [
+        {
+          accountId: 'old',
+          address: 'OLD',
+          state: 'running',
+          hits: [],
+          addedHits: [],
+        },
+      ],
+    });
+    const order: string[] = [];
+    mockCancelScans.mockImplementationOnce(() => order.push('cancel'));
+    mockStartScan.mockImplementationOnce(async () => {
+      order.push('start');
+      return null;
+    });
+    await importResolvedPhrase({
+      plan: 'post-quantum',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    expect(order).toEqual(['cancel', 'start']);
+    expect(useRestoreNoticeStore.getState().notice?.source).toBe('phrase');
+  });
+
+  it('with no notice showing, nothing is cancelled', async () => {
+    await importResolvedPhrase({
+      plan: 'post-quantum',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers(),
+    });
+    expect(mockCancelScans).not.toHaveBeenCalled();
+  });
+
+  it('a wipe during the import publishes no notice and starts no scan', async () => {
+    await importResolvedPhrase({
+      plan: 'both',
+      mnemonic: MNEMONIC,
+      backupVerified: false,
+      resolution: resolution(),
+      importers: importers({
+        importPostQuantum: jest.fn(async () => {
+          runWipeResets();
+          return {
+            account: { id: 'f-id', address: 'F_ADDRESS', salt: 5 } as never,
+            publicKey: PK,
+          };
+        }),
+      }),
+    });
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    expect(mockStartScan).not.toHaveBeenCalled();
   });
 });
 
