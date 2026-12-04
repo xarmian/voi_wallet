@@ -1,0 +1,3 @@
+# Byte-exact copies of the Falcon known-answer fixtures. Their sha256 is the
+# evidence that they match the reviewed source, so the formatter must not touch them.
+src/services/secure/falcon/__tests__/fixtures/

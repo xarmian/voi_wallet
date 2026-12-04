@@ -6,9 +6,14 @@
  * this suite goes red; the on-device run then compares Hermes against the same
  * committed digests.
  */
+import { readFileSync } from 'fs';
+import { resolve } from 'path';
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex, hexToBytes } from '@noble/hashes/utils';
 import {
   CRYPTO_SELFTEST_MARKER,
   EXPECTED_DIGESTS,
+  FALCON_V2_PUBLIC_KEY_HEX,
   PBKDF2_KAT,
   SCRYPT_KAT,
   VECTOR_NAMES,
@@ -74,5 +79,25 @@ describe('DR-18 crypto self-test (Node reference run)', () => {
     expect({ ...SCRYPT_KAT.params }).toEqual({ ...SCRYPT_PARITY_KAT.params });
     expect(SCRYPT_KAT.expectedHex).toBe(SCRYPT_PARITY_KAT.expectedHex);
     expect({ ...PBKDF2_KAT }).toEqual({ ...PBKDF2_PARITY_KAT });
+  });
+
+  it('includes the Falcon address vector, built from the kat public key', () => {
+    expect(VECTOR_NAMES).toContain('falcon-pq-address');
+    const katVectors = JSON.parse(
+      readFileSync(
+        resolve(
+          __dirname,
+          '../../services/secure/falcon/__tests__/fixtures/kat-vectors.json'
+        ),
+        'utf8'
+      )
+    ) as {
+      vectors: { falconPublicKey: string; falconPublicKeySha256: string }[];
+    };
+    const v2 = katVectors.vectors[1];
+    expect(FALCON_V2_PUBLIC_KEY_HEX).toBe(v2.falconPublicKey);
+    expect(bytesToHex(sha256(hexToBytes(FALCON_V2_PUBLIC_KEY_HEX)))).toBe(
+      v2.falconPublicKeySha256
+    );
   });
 });

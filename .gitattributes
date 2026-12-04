@@ -1,0 +1,2 @@
+# Known-answer fixtures are pinned by sha256: never convert their line endings.
+src/services/secure/falcon/__tests__/fixtures/** -text
