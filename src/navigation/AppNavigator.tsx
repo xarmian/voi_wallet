@@ -239,10 +239,10 @@ export type RootStackParamList = {
      */
     addingAccount?: true;
     /**
-     * For `source: 'mnemonic'` with the post-quantum preview on: which of
-     * the phrase's accounts to import, as MnemonicImport resolved it (the
-     * facts behind it stay in memory). Absent: the standard account only, as
-     * before. Not key material.
+     * For `source: 'mnemonic'` off a signer device: which of the phrase's
+     * accounts to import, as MnemonicImport resolved it (the facts behind it
+     * stay in memory). Absent: the standard account only (a signer device
+     * never resolves the phrase). Not key material.
      */
     postQuantumPlan?: 'standard' | 'post-quantum' | 'both';
   };

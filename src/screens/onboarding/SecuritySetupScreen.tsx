@@ -133,7 +133,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     phraseTyped: phraseTypedParam,
     // TASK-522: adding an account to a wallet with no PIN (not onboarding).
     addingAccount = false,
-    // Post-quantum preview: which of the phrase's accounts to import.
+    // Which of the phrase's accounts to import (absent on a signer device).
     postQuantumPlan,
   } = route.params;
   const [accountLabel, setAccountLabel] = useState(initialAccountLabel ?? '');

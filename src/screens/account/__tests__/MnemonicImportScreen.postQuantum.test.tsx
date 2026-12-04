@@ -1,8 +1,7 @@
 /**
- * With the post-quantum flag on (and not on a signer device), importing a
- * phrase first resolves which accounts it controls, then imports per the
- * decision or asks. Flag off, or on the airgap signer, the flow is today's:
- * no resolve and no extra network reads.
+ * On any device but a signer, importing a phrase first resolves which
+ * accounts it controls, then imports per the decision or asks. On the airgap
+ * signer the flow is the standard one: no resolve and no extra network reads.
  *
  * SECURITY NOTE: obviously-fake words; BIP39 validation and the resolve are
  * mocked. No real key material is involved.
@@ -48,12 +47,7 @@ jest.mock('@/store/walletStore', () => {
   return { useWalletStore };
 });
 
-let mockFlag = true;
 let mockSignerMode = false;
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: (selector: (s: unknown) => unknown) =>
-    selector({ postQuantumEnabled: mockFlag }),
-}));
 jest.mock('@/store/remoteSignerStore', () => ({
   useIsSignerMode: () => mockSignerMode,
 }));
@@ -166,7 +160,6 @@ async function open(params: unknown = { isOnboarding: true }) {
 }
 
 beforeEach(() => {
-  mockFlag = true;
   mockSignerMode = false;
   mockHasPin.mockResolvedValue(true);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -176,13 +169,9 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-describe("flag off, or on the airgap signer: today's flow", () => {
-  it.each([
-    ['flag off', false, false],
-    ['signer device', true, true],
-  ])('%s: no resolve, the same hand-off', async (_name, flag, signer) => {
-    mockFlag = flag;
-    mockSignerMode = signer;
+describe('on the airgap signer: the standard flow', () => {
+  it('no resolve, the standard hand-off', async () => {
+    mockSignerMode = true;
     const { navigation, screen } = await open();
     await fireEvent.press(screen.getByText('Import'));
     expect(mockResolve).not.toHaveBeenCalled();
@@ -194,8 +183,8 @@ describe("flag off, or on the airgap signer: today's flow", () => {
     });
   });
 
-  it('flag off, PIN set: imports the standard account directly, as today', async () => {
-    mockFlag = false;
+  it('PIN set: imports the standard account directly', async () => {
+    mockSignerMode = true;
     const { screen } = await open({});
     await fireEvent.press(screen.getByText('Import'));
     expect(mockResolve).not.toHaveBeenCalled();
@@ -206,7 +195,20 @@ describe("flag off, or on the airgap signer: today's flow", () => {
   });
 });
 
-describe('flag on', () => {
+describe('any other device', () => {
+  it('with nothing set, the import goes through the resolve step', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
+    );
+    const { navigation, screen } = await open();
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      'SecuritySetup',
+      expect.objectContaining({ postQuantumPlan: 'standard' })
+    );
+  });
+
   it('shows progress while it checks the phrase', async () => {
     let finish!: (r: unknown) => void;
     mockResolve.mockReturnValue(
@@ -330,6 +332,48 @@ describe('flag on', () => {
     expect(Alert.alert).toHaveBeenCalledWith(
       'Success',
       expect.stringContaining('imported')
+    );
+  });
+
+  it('with a PIN: a pasted phrase imports with backupVerified false', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
+    );
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A_ADDR' }],
+      alreadyPresent: [],
+    });
+    const { screen } = await open({});
+    // Several words in one onChangeText: a paste or autofill.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Word 1'),
+      MOCK_MNEMONIC
+    );
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(mockImportResolved).toHaveBeenCalled());
+    expect(mockImportResolved.mock.calls[0][0]).toMatchObject({
+      plan: 'standard',
+      backupVerified: false,
+    });
+  });
+
+  it('onboarding: a pasted phrase hands SecuritySetup phraseTyped false', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
+    );
+    const { navigation, screen } = await open();
+    await fireEvent.changeText(
+      screen.getByPlaceholderText('Word 1'),
+      MOCK_MNEMONIC
+    );
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalled());
+    expect(navigation.navigate).toHaveBeenCalledWith(
+      'SecuritySetup',
+      expect.objectContaining({
+        phraseTyped: false,
+        postQuantumPlan: 'standard',
+      })
     );
   });
 

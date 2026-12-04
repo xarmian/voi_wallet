@@ -1,9 +1,9 @@
 /**
  * Starts the read-only salt scan in the background after a phrase or file
- * restore lands a post-quantum account, while the experimental flag is on
- * and Falcon is ready. It never blocks or fails the restore. The summary is
- * persisted on the record (completedAt only for a complete scan) and the
- * result is shown in the restore-result notice.
+ * restore lands a post-quantum account, on any device but a signer (airgap)
+ * device, once Falcon is ready. It never blocks or fails the restore. The
+ * summary is persisted on the record (completedAt only for a complete scan)
+ * and the result is shown in the restore-result notice.
  */
 import { MultiAccountWalletService } from '@/services/wallet';
 import { isFalconAvailable } from '@/services/secure/falcon/falconKeys';
@@ -14,7 +14,7 @@ import {
   type SaltScanResult,
 } from '@/services/secure/falcon/saltScan';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
-import { useExperimentalStore } from '@/store/experimentalStore';
+import { useRemoteSignerStore } from '@/store/remoteSignerStore';
 import {
   useRestoreNoticeStore,
   type RestoreNotice,
@@ -45,7 +45,7 @@ export interface BackgroundScanDeps {
 }
 
 const defaultDeps: BackgroundScanDeps = {
-  enabled: () => useExperimentalStore.getState().postQuantumEnabled,
+  enabled: () => useRemoteSignerStore.getState().appMode !== 'signer',
   available: isFalconAvailable,
   run: runSaltScan,
   now: () => Date.now(),
@@ -98,7 +98,7 @@ function setScan(
 
 /**
  * Runs the scan for `target` and resolves its result, or null when it did not
- * run (flag off, Falcon not ready, a wipe). Never rejects. The result's
+ * run (a signer device, Falcon not ready, a wipe). Never rejects. The result's
  * `settled` resolves once the scan's lookups have all settled.
  */
 export async function startBackgroundSaltScan(

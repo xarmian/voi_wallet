@@ -18,16 +18,11 @@ interface ExperimentalState {
   // the strict per-chain approval policy. TASK-240 (session approval) and
   // TASK-251 (signing-time genesis binding, PLAN-10) both read THIS flag.
   allowUnsupportedNetworks: boolean;
-  // Post-quantum (Falcon) accounts preview. It shows whether this device
-  // passes the Falcon self-test and offers the post-quantum option on Create
-  // Account. Accounts already created, and backups, never depend on it.
-  postQuantumEnabled: boolean;
 
   // Actions
   setSwapEnabled: (enabled: boolean) => void;
   setMessagingEnabled: (enabled: boolean) => void;
   setAllowUnsupportedNetworks: (enabled: boolean) => void;
-  setPostQuantumEnabled: (enabled: boolean) => void;
 }
 
 export const useExperimentalStore = create<ExperimentalState>()(
@@ -37,15 +32,12 @@ export const useExperimentalStore = create<ExperimentalState>()(
       swapEnabled: false,
       messagingEnabled: false,
       allowUnsupportedNetworks: false,
-      postQuantumEnabled: false,
 
       setSwapEnabled: (enabled: boolean) => set({ swapEnabled: enabled }),
       setMessagingEnabled: (enabled: boolean) =>
         set({ messagingEnabled: enabled }),
       setAllowUnsupportedNetworks: (enabled: boolean) =>
         set({ allowUnsupportedNetworks: enabled }),
-      setPostQuantumEnabled: (enabled: boolean) =>
-        set({ postQuantumEnabled: enabled }),
     }),
     {
       name: 'experimental-features',

@@ -1,19 +1,22 @@
 /**
- * The post-quantum experimental toggle and its read-only Falcon self-test row.
- * The row joins the shared, idle-scheduled self-test run; it never runs the
- * self-test itself.
+ * The read-only Falcon self-test row. Post-quantum accounts have no toggle;
+ * the row is shown on every device but a signer (airgap) device, joins the shared, idle-scheduled self-test run on
+ * mount, and never runs the self-test itself.
  */
 
 import React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { render } from '@testing-library/react-native';
 import ExperimentalFeaturesScreen from '../ExperimentalFeaturesScreen';
-import { useExperimentalStore } from '@/store/experimentalStore';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
+let mockSignerMode = false;
+jest.mock('@/store/remoteSignerStore', () => ({
+  useIsSignerMode: () => mockSignerMode,
+}));
 jest.mock('@/services/secure/falcon/selfTest', () => ({
   runFalconSelfTest: jest.fn(),
 }));
@@ -84,21 +87,32 @@ beforeEach(() => {
   mockResult = undefined;
   mockState = 'idle';
   mockListeners.clear();
-  useExperimentalStore.setState({ postQuantumEnabled: false });
+  mockSignerMode = false;
 });
 
-it('shows the toggle and no self-test row while it is off', async () => {
+it('shows no self-test row on a signer device, and starts no self-test', async () => {
+  settleWith('never');
+  mockSignerMode = true;
   const view = await render(<ExperimentalFeaturesScreen />);
 
-  expect(view.getByText('Post-quantum accounts')).toBeTruthy();
   expect(view.queryByText(/Falcon self-test/)).toBeNull();
   expect(mockStart).not.toHaveBeenCalled();
+});
+
+it('has no post-quantum toggle; the self-test row shows on mount', async () => {
+  settleWith('never');
+  const view = await render(<ExperimentalFeaturesScreen />);
+
+  expect(view.queryByText('Post-quantum accounts')).toBeNull();
+  // Swap, messaging and unsupported networks only.
+  expect(view.getAllByRole('switch')).toHaveLength(3);
+  expect(view.getByText('Falcon self-test: running…')).toBeTruthy();
+  expect(mockStart).toHaveBeenCalledTimes(1);
   expect(mockSelfTest).not.toHaveBeenCalled();
 });
 
-it('shows the passed state with rounded timings when on', async () => {
+it('shows the passed state with rounded timings', async () => {
   settleWith({ ok: true, keygenMs: 41.6, signMs: 7.2 });
-  useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
@@ -112,7 +126,6 @@ it('shows the passed state with rounded timings when on', async () => {
 
 it('shows the unavailable state when the self-test fails', async () => {
   settleWith({ ok: false });
-  useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
@@ -123,25 +136,8 @@ it('shows the unavailable state when the self-test fails', async () => {
 
 it('shows the running state while the self-test is pending', async () => {
   settleWith('never');
-  useExperimentalStore.setState({ postQuantumEnabled: true });
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
   expect(view.getByText('Falcon self-test: running…')).toBeTruthy();
-});
-
-it('the switch turns the flag on and joins the self-test run', async () => {
-  settleWith({ ok: false });
-  const view = await render(<ExperimentalFeaturesScreen />);
-
-  // Fourth row: swap, messaging, unsupported networks, post-quantum.
-  const toggle = view.getAllByRole('switch')[3];
-  await act(async () => {
-    fireEvent(toggle, 'valueChange', true);
-  });
-
-  expect(useExperimentalStore.getState().postQuantumEnabled).toBe(true);
-  expect(
-    await view.findByText('Falcon self-test: unavailable on this device')
-  ).toBeTruthy();
 });

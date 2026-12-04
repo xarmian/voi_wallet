@@ -1662,7 +1662,7 @@ export async function performFullRestore(
 
   // In the background, never part of the restore's outcome: look for funds
   // at the other salts of each post-quantum key the restore added (it runs
-  // only with the post-quantum flag on and Falcon ready). One scan at a time,
+  // only off a signer device, with Falcon ready). One scan at a time,
   // each after the last one's lookups have settled (not just its result,
   // which a cancel or the time box resolves early), so the per-network
   // request limit holds across them. A cancel (dismissing the notice, a new

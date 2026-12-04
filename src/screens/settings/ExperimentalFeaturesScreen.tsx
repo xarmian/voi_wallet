@@ -17,6 +17,7 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import { useIsSignerMode } from '@/store/remoteSignerStore';
 import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 import {
   falconSelfTestResult,
@@ -116,9 +117,10 @@ function falconSelfTestText(
 }
 
 /**
- * Read-only status row; mounted only while the post-quantum toggle is on. It
- * joins the one shared self-test run, started when the app is idle, and never
- * runs the self-test on this screen's interaction path.
+ * Read-only status row, off a signer device: whether this device passes the
+ * Falcon self-test, with its keygen and sign timings. It joins the one shared self-test run, started
+ * when the app is idle, and never runs the self-test on this screen's
+ * interaction path.
  */
 function FalconSelfTestRow() {
   const { theme } = useTheme();
@@ -230,12 +232,8 @@ export default function ExperimentalFeaturesScreen() {
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
-  const postQuantumEnabled = useExperimentalStore(
-    (state) => state.postQuantumEnabled
-  );
-  const setPostQuantumEnabled = useExperimentalStore(
-    (state) => state.setPostQuantumEnabled
-  );
+  // A signer (airgap) device holds no post-quantum account: no self-test row.
+  const isSignerMode = useIsSignerMode();
 
   return (
     <NFTBackground>
@@ -289,14 +287,7 @@ export default function ExperimentalFeaturesScreen() {
               value={allowUnsupportedNetworks}
               onValueChange={setAllowUnsupportedNetworks}
             />
-            <SettingToggle
-              icon="shield-checkmark-outline"
-              label="Post-quantum accounts"
-              description="Preview of post-quantum (Falcon) accounts. Adds a post-quantum option to Create Account, and shows whether this device can run them."
-              value={postQuantumEnabled}
-              onValueChange={setPostQuantumEnabled}
-            />
-            {postQuantumEnabled && <FalconSelfTestRow />}
+            {!isSignerMode && <FalconSelfTestRow />}
           </GlassCard>
 
           {/* Info Card */}

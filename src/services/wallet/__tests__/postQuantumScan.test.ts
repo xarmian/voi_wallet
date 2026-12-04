@@ -1,6 +1,6 @@
 /**
  * The background salt scan after a restore lands a post-quantum account: it
- * runs only with the experimental flag on and Falcon ready, never blocks the
+ * runs only off a signer device and with Falcon ready, never blocks the
  * restore, persists a summary on the record (completedAt only for a complete
  * scan), and reports into the restore-result notice.
  */
@@ -12,10 +12,10 @@ jest.mock('@/services/wallet', () => ({
   },
 }));
 
-let mockFlag = true;
-jest.mock('@/store/experimentalStore', () => ({
-  useExperimentalStore: {
-    getState: () => ({ postQuantumEnabled: mockFlag }),
+let mockAppMode = 'wallet';
+jest.mock('@/store/remoteSignerStore', () => ({
+  useRemoteSignerStore: {
+    getState: () => ({ appMode: mockAppMode }),
   },
 }));
 
@@ -65,7 +65,7 @@ function deps(
 }
 
 beforeEach(() => {
-  mockFlag = true;
+  mockAppMode = 'wallet';
   useRestoreNoticeStore.getState().dismiss();
 });
 afterEach(() => {
@@ -73,8 +73,8 @@ afterEach(() => {
 });
 
 describe('startBackgroundSaltScan', () => {
-  it('does not run with the flag off', async () => {
-    mockFlag = false;
+  it('does not run on a signer device', async () => {
+    mockAppMode = 'signer';
     const d = deps({
       status: 'complete',
       hits: [],
@@ -85,6 +85,18 @@ describe('startBackgroundSaltScan', () => {
     expect(d.run).not.toHaveBeenCalled();
     expect(mockUpdate).not.toHaveBeenCalled();
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  it('runs on any other device with nothing set, once Falcon is available', async () => {
+    const d = deps({
+      status: 'complete',
+      hits: [],
+      durationMs: 1,
+      candidateCount: 1,
+    });
+    const result = await startBackgroundSaltScan(TARGET, d);
+    expect(result?.status).toBe('complete');
+    expect(d.run).toHaveBeenCalledTimes(1);
   });
 
   it('does not run when Falcon is not ready', async () => {
