@@ -6,7 +6,7 @@
  * - the service delete of a FALCON record takes it first and refuses while
  *   an upgrade holds it;
  * - under it, the delete re-reads the record and refuses one with a pending
- *   upgrade marker, then runs the caller's check (the deletion guard);
+ *   upgrade marker, then runs the deletion guard for every caller;
  * - the delete releases it on success and on every failure.
  *
  * SECURITY NOTE: no secret material; addresses are generated in-process.
@@ -35,17 +35,21 @@ jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {},
 }));
 jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
+const mockGetAccountRekeyInfo = jest.fn();
+const mockDiscoverAuthAccounts = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
-      getAccountRekeyInfo: async () => ({ isRekeyed: false }),
+      getAccountRekeyInfo: (...args: unknown[]) =>
+        mockGetAccountRekeyInfo(...args),
     }),
   },
 }));
 jest.mock('@/services/auth-account-discovery', () => ({
   __esModule: true,
   default: {
-    discoverAuthAccounts: async () => ({ authAccounts: [], errors: [] }),
+    discoverAuthAccounts: (...args: unknown[]) =>
+      mockDiscoverAuthAccounts(...args),
   },
 }));
 
@@ -60,7 +64,10 @@ import algosdk from 'algosdk';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import { MultiAccountWalletService as Service } from '../index';
-import { falconDeletionRefusal } from '../falconDeletionGuard';
+import {
+  falconDeletionRefusal,
+  FALCON_DELETION_UNCHECKED_COPY,
+} from '../falconDeletionGuard';
 import {
   FALCON_SIGNER_BUSY_COPY,
   FALCON_SIGNER_UPGRADE_PENDING_COPY,
@@ -110,6 +117,10 @@ const expectFree = (id = 'pq') => {
 
 beforeEach(() => {
   mockStore = {};
+  mockGetAccountRekeyInfo.mockReset();
+  mockGetAccountRekeyInfo.mockResolvedValue({ isRekeyed: false });
+  mockDiscoverAuthAccounts.mockReset();
+  mockDiscoverAuthAccounts.mockResolvedValue({ authAccounts: [], errors: [] });
   mockSecureDeleteAccount.mockReset();
   mockSecureDeleteAccount.mockImplementation(async () => {});
   seed();
@@ -221,45 +232,79 @@ describe('deleting a post-quantum record', () => {
   });
 });
 
-describe("the caller's check under the lock", () => {
-  const deleteWithCheck = (check: () => Promise<string | null>) =>
-    Service.deleteAccount(
-      'pq',
-      { address: F, type: AccountType.FALCON, keyless: false },
-      { checkUnderLock: check }
-    );
+describe('the service deletion guard under the lock', () => {
+  it('refuses a direct delete when another wallet account is rekeyed to the key', async () => {
+    mockGetAccountRekeyInfo.mockImplementation(async (address: string) => ({
+      isRekeyed: address === A,
+      authAddress: address === A ? F : undefined,
+    }));
+    const name = `${A.slice(0, 6)}...${A.slice(-4)}`;
 
-  it('runs while the key is held; a refusal deletes nothing', async () => {
-    let heldDuringCheck: boolean | undefined;
-    await expect(
-      deleteWithCheck(async () => {
-        const probe = tryLockFalconKey('pq');
-        heldDuringCheck = probe === null;
-        probe?.();
-        return 'This post-quantum key signs for Savings on Voi.';
-      })
-    ).rejects.toThrow('This post-quantum key signs for Savings on Voi.');
-    expect(heldDuringCheck).toBe(true);
+    await expect(deletePq()).rejects.toThrow(
+      `This post-quantum key signs for ${name} on Voi Network and Algorand. Deleting it would leave that account with no key on this device. Remove the rekey first, or keep this key.`
+    );
     expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
     expect(storedIds()).toEqual(['src', 'pq']);
     expectFree();
   });
 
-  it('a check that allows lets the delete go ahead', async () => {
-    await deleteWithCheck(async () => null);
+  it('runs the chain lookup while the key is held', async () => {
+    const heldDuringCheck: boolean[] = [];
+    mockGetAccountRekeyInfo.mockImplementation(async () => {
+      const probe = tryLockFalconKey('pq');
+      heldDuringCheck.push(probe === null);
+      probe?.();
+      return { isRekeyed: false };
+    });
+
+    await deletePq();
+
+    expect(heldDuringCheck).toEqual([true, true]);
+    expectFree();
+  });
+
+  it.each(['unavailable', 'discovery errors', 'lookup throws'])(
+    'refuses when the lookup fails: %s',
+    async (failure) => {
+      if (failure === 'unavailable') {
+        mockGetAccountRekeyInfo.mockResolvedValue({ unavailable: true });
+      } else if (failure === 'discovery errors') {
+        mockDiscoverAuthAccounts.mockResolvedValue({
+          authAccounts: [],
+          errors: ['lookup failed'],
+        });
+      } else {
+        mockGetAccountRekeyInfo.mockRejectedValue(new Error('lookup failed'));
+      }
+
+      await expect(deletePq()).rejects.toThrow(FALCON_DELETION_UNCHECKED_COPY);
+      expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
+      expect(storedIds()).toEqual(['src', 'pq']);
+      expectFree();
+    }
+  );
+
+  it('deletes when the chain is clean and discovery is empty', async () => {
+    await deletePq();
+    expect(mockGetAccountRekeyInfo).toHaveBeenCalledWith(A, true, true);
+    expect(mockDiscoverAuthAccounts).toHaveBeenCalledWith({
+      ledgerAddresses: [F],
+      networks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
+      includeExisting: true,
+      strict: true,
+    });
+    expect(mockSecureDeleteAccount).toHaveBeenCalledWith('pq');
     expect(storedIds()).toEqual(['src']);
     expectFree();
   });
 
-  it('a check that throws deletes nothing and releases the key', async () => {
-    await expect(
-      deleteWithCheck(async () => {
-        throw new Error('lookup failed');
-      })
-    ).rejects.toThrow('lookup failed');
-    expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
-    expect(storedIds()).toEqual(['src', 'pq']);
-    expectFree();
+  it('does not run the guard for a WATCH delete', async () => {
+    seed(AccountType.WATCH);
+    await deletePq(AccountType.WATCH);
+    expect(mockGetAccountRekeyInfo).not.toHaveBeenCalled();
+    expect(mockDiscoverAuthAccounts).not.toHaveBeenCalled();
+    expect(mockSecureDeleteAccount).toHaveBeenCalledWith('pq');
+    expect(storedIds()).toEqual(['src']);
   });
 });
 

@@ -1,23 +1,12 @@
 /**
- * The store's delete is the last check before a post-quantum record is
- * deleted: for a FALCON record it hands the deletion guard to the service,
- * which runs it under the key's lock, after every confirmation, and a refusal
- * deletes nothing. Other records skip it.
- *
- * The heavy service graph is mocked as the sibling walletStore specs do. The
- * mocked service delete behaves as the real one: it runs the check it was
- * given, then deletes (mockDeleted).
+ * The service owns the post-quantum deletion guard for every caller. The store
+ * passes the expected record and surfaces service refusals without deleting.
+ * The heavy service graph is mocked as the sibling walletStore specs do.
  */
-
-type DeleteOptions = { checkUnderLock?: () => Promise<string | null> };
 const mockDeleted = jest.fn((_id: string) => {});
-const mockDeleteAccount = jest.fn(
-  async (id: string, _expected?: unknown, options?: DeleteOptions) => {
-    const refusal = await options?.checkUnderLock?.();
-    if (refusal) throw new Error(refusal);
-    mockDeleted(id);
-  }
-);
+const mockDeleteAccount = jest.fn(async (id: string, _expected: unknown) => {
+  mockDeleted(id);
+});
 const mockGetCurrentWallet = jest.fn(async () => ({
   id: 'wallet-1',
   accounts: [] as unknown[],
@@ -36,8 +25,8 @@ jest.mock('@/services/network', () => ({
 
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
-    deleteAccount: (id: string, expected: unknown, options?: DeleteOptions) =>
-      mockDeleteAccount(id, expected, options),
+    deleteAccount: (...args: Parameters<typeof mockDeleteAccount>) =>
+      mockDeleteAccount(...args),
     getCurrentWallet: () => mockGetCurrentWallet(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
@@ -86,11 +75,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
-const mockGuard = jest.fn();
-jest.mock('@/services/wallet/falconDeletionGuard', () => ({
-  falconDeletionRefusal: (...args: unknown[]) => mockGuard(...args),
-}));
-
 import { useWalletStore } from '../walletStore';
 import { AccountType } from '@/types/wallet';
 
@@ -98,10 +82,11 @@ const ADDRESS = 'P'.repeat(58);
 const FALCON = { address: ADDRESS, type: AccountType.FALCON, keyless: false };
 
 beforeEach(() => {
-  mockDeleteAccount.mockClear();
+  mockDeleteAccount.mockReset();
+  mockDeleteAccount.mockImplementation(async (id) => {
+    mockDeleted(id);
+  });
   mockDeleted.mockClear();
-  mockGuard.mockReset();
-  mockGuard.mockResolvedValue(null);
   useWalletStore.setState({
     wallet: {
       accounts: [{ id: 'pq', address: ADDRESS, type: AccountType.FALCON }],
@@ -110,63 +95,47 @@ beforeEach(() => {
   });
 });
 
-it('refuses a post-quantum record the guard refuses, deleting nothing', async () => {
-  mockGuard.mockResolvedValue({
-    title: "Can't delete this key",
-    message: 'This post-quantum key signs for Savings (ABCDEF...WXYZ) on Voi.',
-    controlled: ['Savings (ABCDEF...WXYZ)'],
-  });
+it('surfaces a service refusal without deleting', async () => {
+  const message =
+    'This post-quantum key signs for Savings (ABCDEF...WXYZ) on Voi.';
+  const refusal = new Error(message);
+  mockDeleteAccount.mockRejectedValue(refusal);
   await expect(
     useWalletStore.getState().deleteAccount('pq', FALCON)
-  ).rejects.toThrow(
-    'This post-quantum key signs for Savings (ABCDEF...WXYZ) on Voi.'
-  );
-  expect(mockGuard).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'pq', address: ADDRESS })
-  );
+  ).rejects.toBe(refusal);
+  expect(useWalletStore.getState().lastError).toBe(message);
+  expect(useWalletStore.getState().isLoading).toBe(false);
   expect(mockDeleted).not.toHaveBeenCalled();
 });
 
-it('hands the guard to the service delete, which runs it before deleting', async () => {
+it('calls the service with only the account id and expected record', async () => {
   await useWalletStore.getState().deleteAccount('pq', FALCON);
-  expect(mockDeleteAccount).toHaveBeenCalledWith(
-    'pq',
-    FALCON,
-    expect.objectContaining({ checkUnderLock: expect.any(Function) })
-  );
-  // The guard runs only inside the service delete (under the key's lock),
-  // never before it.
-  expect(mockGuard).toHaveBeenCalledTimes(1);
-  expect(mockDeleteAccount.mock.invocationCallOrder[0]).toBeLessThan(
-    mockGuard.mock.invocationCallOrder[0]
-  );
-  expect(mockGuard.mock.invocationCallOrder[0]).toBeLessThan(
-    mockDeleted.mock.invocationCallOrder[0]
-  );
+  expect(mockDeleteAccount).toHaveBeenCalledWith('pq', FALCON);
+  expect(mockDeleted).toHaveBeenCalledWith('pq');
 });
 
-it('a guard that throws deletes nothing', async () => {
-  mockGuard.mockRejectedValue(new Error('unexpected'));
+it('an unexpected service error deletes nothing', async () => {
+  mockDeleteAccount.mockRejectedValue(new Error('unexpected'));
   await expect(
     useWalletStore.getState().deleteAccount('pq', FALCON)
-  ).rejects.toThrow();
+  ).rejects.toThrow('unexpected');
+  expect(useWalletStore.getState().lastError).toBe('unexpected');
   expect(mockDeleted).not.toHaveBeenCalled();
 });
 
-it('checks the record the caller expects even if the store lags', async () => {
+it('passes the record the caller expects even if the store lags', async () => {
   useWalletStore.setState({ wallet: { accounts: [] } as never });
   await useWalletStore.getState().deleteAccount('pq', FALCON);
-  expect(mockGuard).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'pq', address: ADDRESS })
-  );
+  expect(mockDeleteAccount).toHaveBeenCalledWith('pq', FALCON);
 });
 
-it('does not consult the guard for other records', async () => {
-  await useWalletStore.getState().deleteAccount('w', {
+it('passes other records to the service without options', async () => {
+  const expected = {
     address: 'W'.repeat(58),
     type: AccountType.WATCH,
     keyless: true,
-  });
-  expect(mockGuard).not.toHaveBeenCalled();
+  };
+  await useWalletStore.getState().deleteAccount('w', expected);
+  expect(mockDeleteAccount).toHaveBeenCalledWith('w', expected);
   expect(mockDeleted).toHaveBeenCalledWith('w');
 });
