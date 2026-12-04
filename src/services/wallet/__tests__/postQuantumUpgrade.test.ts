@@ -110,7 +110,7 @@ import {
   upgradeToPostQuantum,
 } from '../postQuantumUpgrade';
 import {
-  FALCON_KEY_BEING_CHANGED_COPY,
+  FALCON_SIGNER_BEING_CHANGED_COPY,
   tryLockFalconKey,
 } from '../falconKeyLock';
 
@@ -317,7 +317,7 @@ describe('the per-key lock against a delete of the signer', () => {
   it('refuses, reading nothing back and sending nothing, while a delete holds the key', async () => {
     const release = tryLockFalconKey('pq')!;
     try {
-      await expect(run()).rejects.toThrow(FALCON_KEY_BEING_CHANGED_COPY);
+      await expect(run()).rejects.toThrow(FALCON_SIGNER_BEING_CHANGED_COPY);
     } finally {
       release();
     }
@@ -410,7 +410,7 @@ describe('the per-key lock against a delete of the signer', () => {
     const release = tryLockFalconKey('pq')!;
     try {
       await expect(restorePostQuantumSigner('src', NET, F)).rejects.toThrow(
-        FALCON_KEY_BEING_CHANGED_COPY
+        FALCON_SIGNER_BEING_CHANGED_COPY
       );
     } finally {
       release();

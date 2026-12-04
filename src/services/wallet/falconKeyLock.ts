@@ -26,9 +26,9 @@ export function tryLockFalconKey(accountId: string): (() => void) | null {
   };
 }
 
-export const FALCON_KEY_UPGRADE_IN_PROGRESS_COPY =
+export const FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY =
   "An upgrade using this post-quantum key is in progress, so it wasn't deleted. Try again after it finishes.";
-export const FALCON_KEY_BEING_CHANGED_COPY =
+export const FALCON_SIGNER_BEING_CHANGED_COPY =
   'This post-quantum key is being changed. Nothing was sent. Try again in a moment.';
-export const FALCON_KEY_UPGRADE_PENDING_COPY =
+export const FALCON_SIGNER_UPGRADE_PENDING_COPY =
   'An upgrade to this post-quantum key is still pending. Try again after it settles.';

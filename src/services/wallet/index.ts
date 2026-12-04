@@ -45,8 +45,8 @@ import {
 import { AccountSecureStorage } from '../secure/AccountSecureStorage';
 import { canTransferOwnKey, isOwnKeyType } from './ownKeyCustody';
 import {
-  FALCON_KEY_UPGRADE_IN_PROGRESS_COPY,
-  FALCON_KEY_UPGRADE_PENDING_COPY,
+  FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY,
+  FALCON_SIGNER_UPGRADE_PENDING_COPY,
   tryLockFalconKey,
 } from './falconKeyLock';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
@@ -1941,7 +1941,7 @@ export class MultiAccountWalletService {
         ? tryLockFalconKey(accountId)
         : undefined;
     if (release === null) {
-      throw new Error(FALCON_KEY_UPGRADE_IN_PROGRESS_COPY);
+      throw new Error(FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY);
     }
     try {
       // TASK-212: guard the write against a reset racing this read.
@@ -1973,7 +1973,7 @@ export class MultiAccountWalletService {
           throw new AccountDeletionPreconditionError();
         }
         if ((record.pendingUpgrades ?? []).length > 0) {
-          throw new Error(FALCON_KEY_UPGRADE_PENDING_COPY);
+          throw new Error(FALCON_SIGNER_UPGRADE_PENDING_COPY);
         }
       }
 

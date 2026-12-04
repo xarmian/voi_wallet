@@ -11,6 +11,7 @@ import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { NetworkService } from '@/services/network';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 
 /** The record types that can carry the account's own secret. */
 export type OwnKeyAccount = StandardAccountMetadata | RekeyedAccountMetadata;
@@ -121,6 +122,34 @@ export async function holdsUsableFalconKey(
     return slot.state === 'key-matches';
   } catch {
     return false;
+  }
+}
+
+/**
+ * Whether the post-quantum key derived from this account's own key (the
+ * entropy its 25-word phrase encodes) has exactly `address`. The key is read
+ * as holdsUsableOwnKey reads it (behind the unlocked vault), must belong to
+ * the account, and is zeroed with the entropy copy. One Falcon keygen; any
+ * failure, or a device that can't use post-quantum keys, reads as false.
+ */
+export async function ownKeyDerivesPostQuantumAddress(
+  account: AccountMetadata,
+  address: string
+): Promise<boolean> {
+  if (!isOwnKeyType(account)) return false;
+  let secretKey: Uint8Array | null = null;
+  let entropy: Uint8Array | null = null;
+  try {
+    if (!(await whenFalconReady())) return false;
+    secretKey = await AccountSecureStorage.getPrivateKey(account.id);
+    if (!keyBelongsToAddress(secretKey, account.address)) return false;
+    entropy = secretKey.slice(0, 32);
+    return deriveFalcon(entropy).address === address;
+  } catch {
+    return false;
+  } finally {
+    secretKey?.fill(0);
+    entropy?.fill(0);
   }
 }
 

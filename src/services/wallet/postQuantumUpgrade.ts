@@ -36,22 +36,20 @@ import {
   type SignProgressCallbacks,
 } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
-import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
-import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import {
   POST_QUANTUM_REKEY_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
 } from '@/services/secure/falcon/postQuantum';
-import { keyBelongsToAddress } from '@/utils/keyIdentity';
 import { redactError } from '@/utils/logRedaction';
 import {
   holdsUsableFalconKey,
   holdsUsableOwnKey,
   isOwnKeyType,
+  ownKeyDerivesPostQuantumAddress,
 } from './ownKeyCustody';
 import {
-  FALCON_KEY_BEING_CHANGED_COPY,
+  FALCON_SIGNER_BEING_CHANGED_COPY,
   tryLockFalconKey,
 } from './falconKeyLock';
 
@@ -211,7 +209,7 @@ export async function upgradeToPostQuantum(params: {
   // marker is written its recheck under the lock refuses.
   const release = tryLockFalconKey(created.id);
   if (!release) {
-    throw new Error(FALCON_KEY_BEING_CHANGED_COPY);
+    throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
   }
 
   let marker: PendingUpgrade | undefined;
@@ -298,8 +296,6 @@ export async function postQuantumRepairCandidate(
   account: AccountMetadata,
   authAddress: string
 ): Promise<boolean> {
-  let secretKey: Uint8Array | null = null;
-  let entropy: Uint8Array | null = null;
   try {
     if (!isOwnKeyType(account)) return false;
     const wallet = await MultiAccountWalletService.readWalletStrict();
@@ -311,16 +307,9 @@ export async function postQuantumRepairCandidate(
       return false;
     }
     if (!(await holdsUsableOwnKey(account))) return false;
-    if (!(await whenFalconReady())) return false;
-    secretKey = await AccountSecureStorage.getPrivateKey(account.id);
-    if (!keyBelongsToAddress(secretKey, account.address)) return false;
-    entropy = secretKey.slice(0, 32);
-    return deriveFalcon(entropy).address === authAddress;
+    return await ownKeyDerivesPostQuantumAddress(account, authAddress);
   } catch {
     return false;
-  } finally {
-    secretKey?.fill(0);
-    entropy?.fill(0);
   }
 }
 
@@ -359,7 +348,7 @@ export async function restorePostQuantumSigner(
   // The read-back runs under the key's lock, as the upgrade's does.
   const release = tryLockFalconKey(created.id);
   if (!release) {
-    throw new Error(FALCON_KEY_BEING_CHANGED_COPY);
+    throw new Error(FALCON_SIGNER_BEING_CHANGED_COPY);
   }
   try {
     const signer = await readBackFalconSigner(created.id);

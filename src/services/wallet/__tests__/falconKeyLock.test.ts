@@ -62,8 +62,8 @@ import { NetworkId } from '@/types/network';
 import { MultiAccountWalletService as Service } from '../index';
 import { falconDeletionRefusal } from '../falconDeletionGuard';
 import {
-  FALCON_KEY_UPGRADE_IN_PROGRESS_COPY,
-  FALCON_KEY_UPGRADE_PENDING_COPY,
+  FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY,
+  FALCON_SIGNER_UPGRADE_PENDING_COPY,
   tryLockFalconKey,
 } from '../falconKeyLock';
 
@@ -146,7 +146,7 @@ describe('deleting a post-quantum record', () => {
     const release = tryLockFalconKey('pq')!;
     try {
       await expect(deletePq()).rejects.toThrow(
-        FALCON_KEY_UPGRADE_IN_PROGRESS_COPY
+        FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY
       );
     } finally {
       release();
@@ -168,7 +168,9 @@ describe('deleting a post-quantum record', () => {
       lastValid: '1100',
     });
 
-    await expect(deletePq()).rejects.toThrow(FALCON_KEY_UPGRADE_PENDING_COPY);
+    await expect(deletePq()).rejects.toThrow(
+      FALCON_SIGNER_UPGRADE_PENDING_COPY
+    );
     expect(mockSecureDeleteAccount).not.toHaveBeenCalled();
     expect(storedIds()).toEqual(['src', 'pq']);
     expectFree();
@@ -213,7 +215,7 @@ describe('deleting a post-quantum record', () => {
     const release = tryLockFalconKey('pq')!;
     try {
       await expect(deletePq()).rejects.toThrow(
-        FALCON_KEY_UPGRADE_IN_PROGRESS_COPY
+        FALCON_SIGNER_UPGRADE_IN_PROGRESS_COPY
       );
     } finally {
       release();
