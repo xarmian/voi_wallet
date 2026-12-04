@@ -298,3 +298,29 @@ it.each([
     await screen.unmount();
   }
 );
+
+it('a payment request for an Algorand asset opened on Voi still offers its mapped versions', async () => {
+  // A scanned request names the asset but not the network.
+  mockBalances[ALGO].assets.push({
+    assetId: 31566704,
+    amount: 3_000_000n,
+    decimals: 6,
+    symbol: 'USDC',
+    assetType: 'asa',
+  });
+  mockMultiNetworkBalance = {
+    minBalance: 200_000n,
+    assets: combineAssets(
+      [
+        { networkId: NetworkId.VOI_MAINNET, balance: mockBalances[VOI] },
+        { networkId: NetworkId.ALGORAND_MAINNET, balance: mockBalances[ALGO] },
+      ],
+      tokenMappingService.getCachedMappings()
+    ),
+  };
+  mockRouteParams = { asset: '31566704', recipient: 'RECIPIENT' };
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId(`asset-option-${ALGO}-31566704`)).toBeTruthy();
+  await screen.unmount();
+});

@@ -193,3 +193,27 @@ it('removes duplicate native references and excluded-only groups without reorder
     [other, { ...other, mappingId: 'last' }]
   );
 });
+
+it('drops an API mapping left with a single token once 2320775407 is removed', async () => {
+  tokenMappingService.updateConfig({
+    apiUrl: 'https://mappings.example.test',
+    retryAttempts: 1,
+  });
+  jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    status: 200,
+    text: async () =>
+      JSON.stringify({
+        mappings: [
+          { ...other, mappingId: 'half', tokens: [other.tokens[0], avoi] },
+          other,
+        ],
+      }),
+  } as Response);
+  const mappings = await tokenMappingService.getTokenMappings();
+  expectNativeVoi(mappings);
+  expect(mappings.map((mapping) => mapping.mappingId)).not.toContain('half');
+  expect(mappings.filter((mapping) => mapping.mappingId !== 'voi-voi')).toEqual(
+    [other]
+  );
+});

@@ -53,7 +53,8 @@ function normalizeMappings(mappings: TokenMapping[]): TokenMapping[] {
         !isExcludedMappingToken(token.networkId, token.assetId) &&
         !(token.networkId === NetworkId.VOI_MAINNET && token.assetId === 0)
     );
-    if (tokens.length > 0) {
+    // A mapping needs two tokens; voi-voi above is the one exception.
+    if (tokens.length >= 2) {
       normalized.push({ ...mapping, tokens });
     }
   }
