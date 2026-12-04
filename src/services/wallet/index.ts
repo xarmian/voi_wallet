@@ -1970,8 +1970,8 @@ export class MultiAccountWalletService {
       }
 
       if (stored.type === AccountType.FALCON) {
-        // Re-read under the lock: a marker written after the store's
-        // deletion guard ran is seen here.
+        // Re-read under the lock: a marker written by an upgrade that
+        // released the lock before this delete took it is seen here.
         const fresh = await this.readWalletStrict();
         const record = fresh?.accounts.find((acc) => acc.id === accountId);
         if (
@@ -1984,9 +1984,11 @@ export class MultiAccountWalletService {
         if ((record.pendingUpgrades ?? []).length > 0) {
           throw new Error(FALCON_SIGNER_UPGRADE_PENDING_COPY);
         }
-        // The chain checks run under the lock too: an upgrade that finished
-        // (and cleared its marker) before the lock was taken has landed, so a
-        // fresh read here sees it; one that hasn't can't take the lock.
+        // The caller's chain checks (the deletion guard) run under the lock
+        // too, after the marker recheck. While this holds the lock no upgrade
+        // can read back the key or write a marker; one still submitting has
+        // its marker seen above; one that confirmed (and cleared its marker)
+        // before the lock was taken has landed, which a fresh read sees.
         const refusal = await options.checkUnderLock?.();
         if (refusal) throw new Error(refusal);
       }

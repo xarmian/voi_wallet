@@ -6,7 +6,7 @@
  * - the service delete of a FALCON record takes it first and refuses while
  *   an upgrade holds it;
  * - under it, the delete re-reads the record and refuses one with a pending
- *   upgrade marker, even one written after the store's guard passed;
+ *   upgrade marker, then runs the caller's check (the deletion guard);
  * - the delete releases it on success and on every failure.
  *
  * SECURITY NOTE: no secret material; addresses are generated in-process.
@@ -153,8 +153,8 @@ describe('deleting a post-quantum record', () => {
     expect(storedIds()).toEqual(['src', 'pq']);
   });
 
-  it('refuses a marker written after the guard passed, deleting nothing', async () => {
-    // The store's guard runs first and finds nothing.
+  it('refuses a marker written after an earlier guard check passed, deleting nothing', async () => {
+    // A guard check (the Settings pre-check, say) runs first and finds nothing.
     await expect(
       falconDeletionRefusal({ id: 'pq', address: F, type: AccountType.FALCON })
     ).resolves.toBeNull();
