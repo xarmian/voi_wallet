@@ -225,7 +225,12 @@ describe('createFalconSignerFor', () => {
       backupVerified: true,
     });
     expect(falconRecords()).toEqual([
-      expect.objectContaining({ id: account.id, address: derived.address }),
+      expect.objectContaining({
+        id: account.id,
+        address: derived.address,
+        // The derived Falcon public key is kept on the record.
+        falconPublicKey: Buffer.from(derived.publicKey).toString('hex'),
+      }),
     ]);
     // The slot holds exactly the account's 32 bytes of entropy.
     const key = await storedKey(account.id);
@@ -466,7 +471,8 @@ describe('createFalconSignerFor with a repair', () => {
     const { account: source, sk } = await standardAccount({
       backupVerified: true,
     });
-    const F = expectedFalcon(sk).address;
+    const derived = expectedFalcon(sk);
+    const F = derived.address;
     const watch = await Service.addWatchAccount({
       type: AccountType.WATCH,
       address: F,
@@ -490,7 +496,11 @@ describe('createFalconSignerFor with a repair', () => {
       derivedFrom: { accountId: source.id, address: source.address },
     });
     expect(wallet().accounts.filter((a) => a.address === F)).toEqual([
-      expect.objectContaining({ id: account.id, type: AccountType.FALCON }),
+      expect.objectContaining({
+        id: account.id,
+        type: AccountType.FALCON,
+        falconPublicKey: Buffer.from(derived.publicKey).toString('hex'),
+      }),
     ]);
     expect(wallet().activeAccountId).toBe(account.id);
     await expect(holdsUsableFalconKey(account)).resolves.toBe(true);

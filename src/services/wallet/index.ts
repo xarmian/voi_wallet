@@ -62,7 +62,10 @@ import type { LedgerAccountDerivation } from '@/services/ledger/algorand';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyBelongsToAddress, seedDerivedAddress } from '@/utils/keyIdentity';
-import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
+import {
+  deriveFalcon,
+  falconPublicKeyHex,
+} from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
   POST_QUANTUM_NEEDS_PIN_COPY,
@@ -154,6 +157,9 @@ const LEGACY_READ_ON_CHAIN_MS = 5000;
 const LEGACY_READ_OFF_CHAIN_MS = 5000;
 let walletResetEpoch = 0;
 let walletWriteChain: Promise<unknown> = Promise.resolve();
+
+/** beginSaltRescan's updater found nothing to count: it writes nothing. */
+class NoSaltRescan extends Error {}
 
 export class MultiAccountWalletService {
   private static readonly STORAGE_PREFIX = 'voi_account_';
@@ -286,7 +292,7 @@ export class MultiAccountWalletService {
    * path.
    *
    * Returns the record and the Falcon public key (public; the restore's salt
-   * scan needs it, and it is never stored).
+   * scan needs it, and the record keeps it as `falconPublicKey`).
    */
   static async importFalconAccountFromMnemonic(
     request: ImportFalconAccountRequest
@@ -347,7 +353,8 @@ export class MultiAccountWalletService {
    * The journaled create of a post-quantum record for 32 bytes of entropy,
    * shared by create and phrase import. The key is derived twice, and the two
    * derivations must agree on address, salt and public key, or nothing is
-   * stored. `entropy` is zeroed on every path (persistNewKeyedAccount).
+   * stored. The record keeps the agreed Falcon public key (`falconPublicKey`).
+   * `entropy` is zeroed on every path (persistNewKeyedAccount).
    */
   private static async persistFalconFromEntropy(
     entropy: Uint8Array,
@@ -382,6 +389,7 @@ export class MultiAccountWalletService {
         type: AccountType.FALCON,
         scheme: 'f1',
         salt: first.salt,
+        falconPublicKey: falconPublicKeyHex(first.publicKey),
         label: fields.label,
         color: fields.color || this.generateAccountColor(),
         isHidden: fields.isHidden === true,
@@ -1892,22 +1900,78 @@ export class MultiAccountWalletService {
     updatedAccount: Partial<AccountMetadata> & Pick<AccountMetadata, 'id'>,
     readEpoch = walletResetEpoch
   ): Promise<void> {
+    // The stored Falcon public key is written only from a fresh derivation
+    // (persistFalconFromEntropy, the file restore), never through this
+    // general-purpose update: a partial that names it leaves it as it is.
+    const { falconPublicKey: _ignored, ...update } =
+      updatedAccount as typeof updatedAccount & { falconPublicKey?: unknown };
     await this.storeWallet((wallet) => {
       if (!wallet) throw new Error('No wallet found');
-      const index = wallet.accounts.findIndex(
-        (acc) => acc.id === updatedAccount.id
-      );
+      const index = wallet.accounts.findIndex((acc) => acc.id === update.id);
       if (index === -1) {
-        throw new AccountNotFoundError(
-          `Account not found: ${updatedAccount.id}`
-        );
+        throw new AccountNotFoundError(`Account not found: ${update.id}`);
       }
       wallet.accounts[index] = {
         ...wallet.accounts[index],
-        ...updatedAccount,
+        ...update,
       } as AccountMetadata;
       return wallet;
     }, readEpoch);
+  }
+
+  /**
+   * Counts a background re-run of a post-quantum record's salt scan before
+   * its lookups start, so a run cut short by the app closing still counts.
+   * The check and the count are one write on the record as it is now (not a
+   * snapshot the caller read earlier): null, with nothing written, when the
+   * record is gone or not post-quantum, its last scan completed, or it has
+   * been re-run `limit` times. Else the summary reads incomplete, keeps its
+   * hit count and duration, and carries the new count; returns that count
+   * and the hit count of the summary it replaced.
+   */
+  static async beginSaltRescan(
+    accountId: string,
+    limit: number
+  ): Promise<{ rescans: number; previousHitCount: number } | null> {
+    const readEpoch = walletResetEpoch;
+    let begun = null as { rescans: number; previousHitCount: number } | null;
+    try {
+      await this.storeWallet((wallet) => {
+        begun = null;
+        const index = wallet
+          ? wallet.accounts.findIndex((acc) => acc.id === accountId)
+          : -1;
+        const account = index === -1 ? undefined : wallet!.accounts[index];
+        if (!account || account.type !== AccountType.FALCON) {
+          throw new NoSaltRescan();
+        }
+        const previous = account.saltScan;
+        const previousRescans = previous?.rescans ?? 0;
+        if (previous?.status === 'complete' || previousRescans >= limit) {
+          throw new NoSaltRescan();
+        }
+        begun = {
+          rescans: previousRescans + 1,
+          previousHitCount: previous?.hitCount ?? 0,
+        };
+        wallet!.accounts[index] = {
+          ...account,
+          saltScan: {
+            status: 'incomplete',
+            hitCount: begun.previousHitCount,
+            durationMs: previous?.durationMs ?? 0,
+            rescans: begun.rescans,
+          },
+        };
+        return wallet!;
+      }, readEpoch);
+    } catch (error) {
+      if (error instanceof NoSaltRescan) return null;
+      throw error;
+    }
+    // A reset since the read skips the write (storeWallet): nothing counted.
+    if (readEpoch !== walletResetEpoch) return null;
+    return begun;
   }
 
   static async updateAccountLabel(

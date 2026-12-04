@@ -3,7 +3,10 @@
  * restore lands a post-quantum account, on any device but a signer (airgap)
  * device, once Falcon is ready. It never blocks or fails the restore. The
  * summary is persisted on the record (completedAt only for a complete scan)
- * and the result is shown in the restore-result notice.
+ * and the result is shown in the restore-result notice. A background re-run
+ * (postQuantumRescan.ts) runs the same scan, but shows its result only when
+ * it found more hits than before (never a cancelled one), and never while it
+ * runs.
  */
 import { MultiAccountWalletService } from '@/services/wallet';
 import { isFalconAvailable } from '@/services/secure/falcon/falconKeys';
@@ -27,9 +30,25 @@ export interface SaltScanTarget {
   address: string;
   /** The account's canonical salt (not scanned). */
   salt: number;
-  /** The Falcon public key; public, never stored. */
+  /**
+   * The Falcon public key (public): a restore's own derivation, or for a
+   * re-run the record's stored key after storedFalconPublicKey checked it.
+   */
   publicKey: Uint8Array;
-  source: 'phrase' | 'file';
+  /**
+   * 'phrase' and 'file': the scan a restore starts, shown in the notice while
+   * it runs. 'rescan': a background re-run, shown only when it found more
+   * hits than before (and was not cancelled).
+   */
+  source: 'phrase' | 'file' | 'rescan';
+  /** A re-run's count, written on its summary ('rescan' only). */
+  rescans?: number;
+  /**
+   * The hit count of the summary a re-run replaces ('rescan' only): it shows
+   * only more hits than this, and an incomplete or cancelled re-run never
+   * stores fewer.
+   */
+  previousHitCount?: number;
   /**
    * The wipe epoch when a queue (a file restore's) queued this scan: it does
    * not start if a wipe has run since.
@@ -86,6 +105,30 @@ function emptyNotice(source: RestoreNotice['source']): RestoreNotice {
   };
 }
 
+/** A re-run's result, added to the notice up (or a new one of its own). */
+function showRescan(target: SaltScanTarget, result: SaltScanResult): void {
+  const row: RestoreNoticeScan = {
+    accountId: target.accountId,
+    address: target.address,
+    state: result.status,
+    hits: result.hits,
+    durationMs: result.durationMs,
+    addedHits: [],
+  };
+  const store = useRestoreNoticeStore.getState();
+  if (!store.notice) {
+    store.publish({ ...emptyNotice('rescan'), scans: [row] });
+    return;
+  }
+  store.update((notice) => ({
+    ...notice,
+    scans: [
+      ...notice.scans.filter((s) => s.accountId !== target.accountId),
+      row,
+    ],
+  }));
+}
+
 function setScan(
   accountId: string,
   change: (scan: RestoreNoticeScan) => RestoreNoticeScan
@@ -118,21 +161,25 @@ export async function startBackgroundSaltScan(
   ) {
     return null;
   }
-  const store = useRestoreNoticeStore.getState();
-  if (!store.notice) store.publish(emptyNotice(target.source));
-  store.update((notice) => ({
-    ...notice,
-    scans: [
-      ...notice.scans.filter((s) => s.accountId !== target.accountId),
-      {
-        accountId: target.accountId,
-        address: target.address,
-        state: 'running',
-        hits: [],
-        addedHits: [],
-      },
-    ],
-  }));
+  const rescan = target.source === 'rescan';
+  const previousHitCount = target.previousHitCount ?? 0;
+  if (!rescan) {
+    const store = useRestoreNoticeStore.getState();
+    if (!store.notice) store.publish(emptyNotice(target.source));
+    store.update((notice) => ({
+      ...notice,
+      scans: [
+        ...notice.scans.filter((s) => s.accountId !== target.accountId),
+        {
+          accountId: target.accountId,
+          address: target.address,
+          state: 'running',
+          hits: [],
+          addedHits: [],
+        },
+      ],
+    }));
+  }
 
   const controller = new AbortController();
   running.add(controller);
@@ -158,16 +205,39 @@ export async function startBackgroundSaltScan(
   // A wipe removed the account and the notice: nothing to record.
   if (wipedSince(epoch)) return result;
 
-  setScan(target.accountId, (scan) => ({
-    ...scan,
-    state: result.status,
-    hits: result.hits,
-    durationMs: result.durationMs,
-  }));
+  if (!rescan) {
+    setScan(target.accountId, (scan) => ({
+      ...scan,
+      state: result.status,
+      hits: result.hits,
+      durationMs: result.durationMs,
+    }));
+  } else if (
+    result.status !== 'cancelled' &&
+    result.hits.length > previousHitCount
+  ) {
+    // Only new hits are news: not fewer (a partial run, or a drop), and not
+    // a cancelled run (dismissed, or replaced by a restore).
+    showRescan(target, result);
+  }
+  const summary = saltScanSummary(result, deps.now());
   try {
     await MultiAccountWalletService.updateAccountMetadata({
       id: target.accountId,
-      saltScan: saltScanSummary(result, deps.now()),
+      // A restore-time scan writes no count, which resets it. A re-run that
+      // did not complete may have missed hits an earlier scan found: it keeps
+      // the higher count. A complete one's count is the count.
+      saltScan: rescan
+        ? {
+            ...summary,
+            ...(result.status === 'complete'
+              ? {}
+              : {
+                  hitCount: Math.max(previousHitCount, result.hits.length),
+                }),
+            rescans: target.rescans,
+          }
+        : summary,
     });
   } catch (error) {
     // The account may be gone (deleted meanwhile); the notice still shows.

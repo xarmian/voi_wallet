@@ -79,7 +79,12 @@ import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import * as falconKeys from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
-import { AccountType, ResetRacedError, Wallet } from '@/types/wallet';
+import {
+  AccountType,
+  FalconAccountMetadata,
+  ResetRacedError,
+  Wallet,
+} from '@/types/wallet';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -184,6 +189,39 @@ describe('createFalconAccount', () => {
     expect(journal()).toEqual({});
   });
 
+  it('stores the Falcon public key the key derives, and a metadata update never changes it', async () => {
+    const { account } = await Service.createFalconAccount({ label: 'PQ' });
+    const key = await storedKey(account.id);
+    let expected: string;
+    try {
+      expected = Buffer.from(falconKeys.deriveFalcon(key).publicKey).toString(
+        'hex'
+      );
+    } finally {
+      key.fill(0);
+    }
+    expect(account.falconPublicKey).toBe(expected);
+    const stored = () =>
+      wallet()!.accounts.find(
+        (a) => a.id === account.id
+      ) as FalconAccountMetadata;
+    expect(stored().falconPublicKey).toBe(expected);
+    expect(falconKeys.storedFalconPublicKey(stored())).not.toBeNull();
+
+    await Service.updateAccountMetadata({
+      id: account.id,
+      label: 'Renamed',
+      falconPublicKey: '00',
+    });
+    expect(stored().label).toBe('Renamed');
+    expect(stored().falconPublicKey).toBe(expected);
+    await Service.updateAccountMetadata({
+      id: account.id,
+      falconPublicKey: undefined,
+    });
+    expect(stored().falconPublicKey).toBe(expected);
+  });
+
   it('zeroes the generated 64-byte key', async () => {
     const generate = algosdk.generateAccount;
     const issued: Uint8Array[] = [];
@@ -251,6 +289,115 @@ describe('createFalconAccount', () => {
       'Set a PIN first'
     );
     expectNothingStored();
+  });
+});
+
+describe('beginSaltRescan', () => {
+  const stored = (id: string) =>
+    wallet()!.accounts.find((a) => a.id === id) as FalconAccountMetadata;
+  const blob = () => mockKv.get(WALLET_KEY);
+
+  async function withSummary(saltScan?: FalconAccountMetadata['saltScan']) {
+    const { account } = await Service.createFalconAccount({ label: 'PQ' });
+    if (saltScan)
+      await Service.updateAccountMetadata({ id: account.id, saltScan });
+    return account.id;
+  }
+
+  it('counts the re-run on the record, keeping its last hit count and duration', async () => {
+    const id = await withSummary({
+      status: 'incomplete',
+      hitCount: 2,
+      durationMs: 50,
+      rescans: 1,
+    });
+    await expect(Service.beginSaltRescan(id, 3)).resolves.toEqual({
+      rescans: 2,
+      previousHitCount: 2,
+    });
+    expect(stored(id).saltScan).toEqual({
+      status: 'incomplete',
+      hitCount: 2,
+      durationMs: 50,
+      rescans: 2,
+    });
+  });
+
+  it('a record never scanned starts at 1, from no hits', async () => {
+    const id = await withSummary();
+    await expect(Service.beginSaltRescan(id, 3)).resolves.toEqual({
+      rescans: 1,
+      previousHitCount: 0,
+    });
+    expect(stored(id).saltScan).toEqual({
+      status: 'incomplete',
+      hitCount: 0,
+      durationMs: 0,
+      rescans: 1,
+    });
+  });
+
+  it('a cancelled scan is counted, without its completedAt', async () => {
+    const id = await withSummary({
+      status: 'cancelled',
+      hitCount: 1,
+      durationMs: 3,
+    });
+    await expect(Service.beginSaltRescan(id, 3)).resolves.toEqual({
+      rescans: 1,
+      previousHitCount: 1,
+    });
+    expect(stored(id).saltScan).not.toHaveProperty('completedAt');
+  });
+
+  it.each([
+    [
+      'its last scan completed',
+      {
+        status: 'complete' as const,
+        completedAt: 5,
+        hitCount: 1,
+        durationMs: 9,
+      },
+    ],
+    [
+      'it was re-run to the limit',
+      {
+        status: 'incomplete' as const,
+        hitCount: 0,
+        durationMs: 9,
+        rescans: 3,
+      },
+    ],
+  ])('returns null and writes nothing when %s', async (_label, saltScan) => {
+    const id = await withSummary(saltScan);
+    const before = blob();
+    await expect(Service.beginSaltRescan(id, 3)).resolves.toBeNull();
+    expect(blob()).toBe(before);
+  });
+
+  it('returns null and writes nothing for an account that is gone', async () => {
+    await withSummary();
+    const before = blob();
+    await expect(Service.beginSaltRescan('no-such-id', 3)).resolves.toBeNull();
+    expect(blob()).toBe(before);
+  });
+
+  it('returns null and writes nothing for a record that is not post-quantum', async () => {
+    const id = await withSummary();
+    const w = wallet()!;
+    w.accounts = w.accounts.map((a) =>
+      a.id === id ? ({ ...a, type: AccountType.WATCH } as never) : a
+    );
+    mockKv.set(WALLET_KEY, JSON.stringify(w));
+    const before = blob();
+    await expect(Service.beginSaltRescan(id, 3)).resolves.toBeNull();
+    expect(blob()).toBe(before);
+  });
+
+  it('returns null and writes nothing without a wallet', async () => {
+    await expect(Service.beginSaltRescan('any', 3)).resolves.toBeNull();
+    expect(blob()).toBeUndefined();
   });
 });
 

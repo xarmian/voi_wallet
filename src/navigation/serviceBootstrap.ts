@@ -18,6 +18,7 @@ import {
 } from '@/services/notifications/subscribePass';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcilePendingUpgrades } from '@/services/wallet/pendingUpgrades';
+import { startSaltRescanAfterUnlock } from '@/services/wallet/postQuantumRescan';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import { startFalconSelfTestIfHeld } from '@/services/secure/falcon/falconReadyTriggers';
 import { settleLegacyQueue } from '@/services/walletconnect/legacyQueueMigration';
@@ -130,6 +131,18 @@ export const initializeServices = async ({
         .catch((error) => {
           console.warn(
             'Settling post-quantum upgrades failed:',
+            redactError(error)
+          );
+        });
+      // Re-run the salt scans that did not complete, in the background after
+      // the first unlock of this app run (it waits for the unlock itself).
+      void walletLoaded
+        .then(() => {
+          startSaltRescanAfterUnlock();
+        })
+        .catch((error) => {
+          console.warn(
+            'Starting the post-quantum salt re-run failed:',
             redactError(error)
           );
         });

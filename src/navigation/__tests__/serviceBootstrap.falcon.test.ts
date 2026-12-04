@@ -4,7 +4,8 @@
 // post-quantum accounts start it themselves on mount.
 // Also the launch reconcile of post-quantum upgrade markers: in the
 // background once the wallet has loaded, never in signer mode, and never
-// holding up or breaking boot.
+// holding up or breaking boot. The same for wiring the post-quantum salt
+// re-run, which waits for the first unlock itself.
 
 import { initializeServices } from '../serviceBootstrap';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -48,6 +49,11 @@ jest.mock('@/store/remoteSignerStore', () => ({
 const mockReconcile = jest.fn(async () => 0);
 jest.mock('@/services/wallet/pendingUpgrades', () => ({
   reconcilePendingUpgrades: () => mockReconcile(),
+}));
+
+const mockRescanWire = jest.fn(() => () => {});
+jest.mock('@/services/wallet/postQuantumRescan', () => ({
+  startSaltRescanAfterUnlock: () => mockRescanWire(),
 }));
 
 jest.mock('@/services/walletconnect', () => ({
@@ -99,6 +105,8 @@ beforeEach(() => {
   mockAppMode = 'signer';
   mockReconcile.mockReset();
   mockReconcile.mockResolvedValue(0);
+  mockRescanWire.mockReset();
+  mockRescanWire.mockImplementation(() => () => {});
   mockWalletRefresh.mockClear();
   mockWalletInitialize.mockClear();
 });
@@ -193,6 +201,49 @@ describe('the launch reconcile of upgrade markers', () => {
     mockAppMode = 'signer';
     const cleanupRef = await boot();
     expect(mockReconcile).not.toHaveBeenCalled();
+    cleanupRef.current?.();
+  });
+});
+
+describe('the post-quantum salt re-run wiring', () => {
+  beforeEach(() => {
+    mockAppMode = 'user';
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('is wired once, after the wallet has loaded', async () => {
+    let loaded!: () => void;
+    mockWalletInitialize.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          loaded = resolve;
+        })
+    );
+    const cleanupRef = await boot();
+    expect(mockRescanWire).not.toHaveBeenCalled();
+    loaded();
+    await flush();
+    expect(mockRescanWire).toHaveBeenCalledTimes(1);
+    cleanupRef.current?.();
+  });
+
+  it('a wiring that throws does not break boot', async () => {
+    mockRescanWire.mockImplementation(() => {
+      throw new Error('unexpected');
+    });
+    const cleanupRef = await boot();
+    expect(mockRescanWire).toHaveBeenCalledTimes(1);
+    expect(cleanupRef.current).toBeDefined();
+    cleanupRef.current?.();
+  });
+
+  it('is never wired in signer mode', async () => {
+    mockAppMode = 'signer';
+    const cleanupRef = await boot();
+    expect(mockRescanWire).not.toHaveBeenCalled();
     cleanupRef.current?.();
   });
 });

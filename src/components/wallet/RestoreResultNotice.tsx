@@ -36,6 +36,12 @@ import { getNetworkDisplayName } from '@/services/network/config';
 const seconds = (ms?: number) =>
   ms === undefined ? '' : ` (${(ms / 1000).toFixed(1)} s)`;
 
+const TITLE: Record<RestoreNotice['source'], string> = {
+  phrase: 'Phrase restored',
+  file: 'Backup restored',
+  rescan: 'Post-quantum scan',
+};
+
 const KIND_NAME = {
   standard: 'standard account',
   'post-quantum': 'post-quantum account',
@@ -124,9 +130,7 @@ export default function RestoreResultNotice() {
         <View style={styles.iconContainer}>
           <Ionicons name="shield-checkmark" size={20} style={styles.icon} />
         </View>
-        <Text style={styles.title}>
-          {notice.source === 'phrase' ? 'Phrase restored' : 'Backup restored'}
-        </Text>
+        <Text style={styles.title}>{TITLE[notice.source]}</Text>
         <TouchableOpacity
           onPress={dismiss}
           accessibilityRole="button"

@@ -219,8 +219,11 @@ export async function importResolvedPhrase(
   // A wipe removed what was added: nothing to show or scan.
   if (wipedSince(epoch)) return { added, alreadyPresent, postQuantumFailed };
   const store = useRestoreNoticeStore.getState();
-  // The notice this replaces stops its scans; they'd have nowhere to report.
-  if (store.notice) cancelBackgroundSaltScans();
+  // The notice this replaces leaves its scans nowhere to report, so they
+  // stop. A restore that starts a scan also stops a background re-run (which
+  // shows nothing while it runs), which would otherwise run alongside it, past
+  // the per-network request limit; one that starts none leaves a re-run alone.
+  if (store.notice || falcon) cancelBackgroundSaltScans();
   store.publish(notice);
 
   if (falcon) {

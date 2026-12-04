@@ -50,11 +50,13 @@ import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   deriveFalcon,
+  falconPublicKeyHex,
   FalconUnavailableError,
   isFalconAvailable,
 } from '@/services/secure/falcon/falconKeys';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import {
+  cancelBackgroundSaltScans,
   saltScanGeneration,
   startBackgroundSaltScan,
   type SaltScanTarget,
@@ -703,7 +705,9 @@ async function restoreAccountsNow(
 
     const restoredAccounts: AccountMetadata[] = [];
     // The Falcon public key of each post-quantum record written, by stored id
-    // (public; the salt scan needs it and it is never stored).
+    // (public; the salt scan needs it). The record keeps it too, as
+    // `falconPublicKey`, from this derivation only: a key in the file is
+    // never read.
     const falconKeyByStoredId = new Map<string, Uint8Array>();
     const resultByStoredId = new Map<string, RestoreRecordResult>();
     const tokenByStoredId = new Map<string, string>();
@@ -1122,6 +1126,8 @@ async function restoreAccountsNow(
               type: AccountType.FALCON,
               scheme: 'f1',
               salt: derived.salt,
+              // From the derivation checked just above, never the file.
+              falconPublicKey: falconPublicKeyHex(derived.publicKey),
               importedAt: backupAccount.importedAt,
               ...(typeof derivedFrom?.accountId === 'string' &&
               typeof derivedFrom.address === 'string'
@@ -1686,7 +1692,11 @@ export async function performFullRestore(
   // each after the last one's lookups have settled (not just its result,
   // which a cancel or the time box resolves early), so the per-network
   // request limit holds across them. A cancel (dismissing the notice, a new
-  // notice) or a wipe stops the queue: no further scan starts.
+  // notice) or a wipe stops the queue: no further scan starts. A scan already
+  // running (a background re-run shows nothing while it runs) is cancelled
+  // first, so it never runs alongside this queue; before the queue captures
+  // the generation, so that cancel does not stop the queue itself.
+  if (accountCounts.falconLanded.length > 0) cancelBackgroundSaltScans();
   const scanGeneration = saltScanGeneration();
   const scansStopped = () =>
     saltScanGeneration() !== scanGeneration || wipedSince(epoch);

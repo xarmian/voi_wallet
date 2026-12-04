@@ -1,8 +1,9 @@
 /**
  * The restore-result notice shown on Home after a phrase or file restore that
  * involved post-quantum accounts: what was added, the accounts offered, and
- * the background salt scan. In memory only (the scan's summary persists on
- * the account record); cleared by dismissing it and by Delete Everything.
+ * the background salt scan (also a background re-run's result, when it found
+ * more hits than before). In memory only (the scan's summary persists on the
+ * account record); cleared by dismissing it and by Delete Everything.
  */
 import { create } from 'zustand';
 import { registerWipeReset } from '@/services/wipe/gate';
@@ -44,7 +45,8 @@ export interface RestoreNoticeScan {
 }
 
 export interface RestoreNotice {
-  source: 'phrase' | 'file';
+  /** 'rescan': a background re-run that found more hits, with no restore. */
+  source: 'phrase' | 'file' | 'rescan';
   added: RestoreNoticeAccount[];
   alreadyPresent: RestoreNoticeAccount[];
   /** Set when the standard account was added but the post-quantum one not. */

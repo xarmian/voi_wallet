@@ -113,3 +113,16 @@ describe.each([
     expect(button().props.accessibilityState?.disabled).toBe(false);
   });
 });
+
+describe('the title', () => {
+  it.each([
+    ['phrase', 'Phrase restored'],
+    ['file', 'Backup restored'],
+    ['rescan', 'Post-quantum scan'],
+  ] as const)('a %s notice reads "%s"', async (source, title) => {
+    const notice = useRestoreNoticeStore.getState().notice!;
+    useRestoreNoticeStore.getState().publish({ ...notice, source });
+    const view = await render(<RestoreResultNotice />);
+    expect(view.getByText(title)).toBeTruthy();
+  });
+});

@@ -105,7 +105,8 @@ export interface RekeyedAccountMetadata
  * A post-quantum account: its key is a Falcon-1024 key derived from 32 bytes
  * of entropy (the same entropy a 25-word phrase encodes), and its secret slot
  * holds exactly those 32 bytes. `publicKey` is the hex of the 32 address bytes,
- * as for watch accounts; the Falcon public key itself is never stored.
+ * as for watch accounts; the Falcon public key itself is stored separately,
+ * as `falconPublicKey`, and only for the salt scan to read.
  * `salt` is the canonical salt the address was derived with.
  */
 export interface FalconAccountMetadata
@@ -123,6 +124,15 @@ export interface FalconAccountMetadata
   pendingUpgrades?: PendingUpgrade[];
   /** The last restore-time scan of this key's non-canonical salts. */
   saltScan?: FalconSaltScanSummary;
+  /**
+   * Lowercase hex of the Falcon-1024 public key (public). Written only from a
+   * deriveFalcon result whose address check has just passed, never from a
+   * backup file or a metadata update; never written to a backup file. Every
+   * reader goes through storedFalconPublicKey (falconKeys.ts), which hands it
+   * out only when it derives this record's address and salt. Nothing signs
+   * with it or derives a secret from it. Older records have none.
+   */
+  falconPublicKey?: string;
 }
 
 /**
@@ -147,6 +157,12 @@ export interface FalconSaltScanSummary {
   status: 'complete' | 'incomplete' | 'cancelled';
   hitCount: number;
   durationMs: number;
+  /**
+   * Background re-runs started since the last restore-time scan (that scan
+   * writes none, which resets it). Each is counted before its lookups start;
+   * a record is not re-run once it reaches 3.
+   */
+  rescans?: number;
 }
 
 // Ledger Account (hardware-controlled)

@@ -158,6 +158,10 @@ const now = () => new Date().toISOString();
 const hexOfAddress = (address: string) =>
   Buffer.from(algosdk.decodeAddress(address).publicKey).toString('hex');
 
+/** The hex of the Falcon public key `entropy` derives. */
+const falconKeyHex = (entropy: Uint8Array) =>
+  Buffer.from(deriveFalcon(entropy).publicKey).toString('hex');
+
 function standardRecord(id: string): BackupAccountData {
   const kp = algosdk.generateAccount();
   const address = kp.addr.toString();
@@ -361,6 +365,12 @@ describe('round trip', () => {
     const f = falconRecord('pq', 'Quantum');
     const s = standardRecord('std');
     await restoreAccounts([s, f.record]);
+    // The device record keeps the derived Falcon public key; the file never
+    // carries it.
+    const device = await MultiAccountWalletService.getCurrentWallet();
+    expect(device!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+      falconPublicKey: falconKeyHex(f.entropy),
+    });
     const made = await BackupService.createBackup(PASSWORD, CAP);
     const inner = await innerOf(made.fileContent);
     const out = inner.accounts.find((a) => a.id === 'pq')!;
@@ -372,6 +382,9 @@ describe('round trip', () => {
       mnemonic: algosdk.mnemonicFromSeed(f.entropy),
     });
     expect(out).not.toHaveProperty('backupVerified');
+    expect(out).not.toHaveProperty('falconPublicKey');
+    expect(made.fileContent).not.toContain(falconKeyHex(f.entropy));
+    expect(JSON.stringify(inner)).not.toContain(falconKeyHex(f.entropy));
 
     freshDevice();
     const result = await BackupService.restoreBackup(made.fileUri, PASSWORD);
@@ -389,10 +402,45 @@ describe('round trip', () => {
       label: 'Quantum',
       publicKey: hexOfAddress(f.address),
       backupVerified: false,
+      falconPublicKey: falconKeyHex(f.entropy),
     });
     const key = await AccountSecureStorage.getPrivateKey('pq');
     expect(key).toHaveLength(32);
     expect(Buffer.from(key).equals(Buffer.from(f.entropy))).toBe(true);
+  });
+
+  it.each([
+    ['another account', () => falconKeyHex(falconRecord('other').entropy)],
+    ['garbage', () => 'deadbeef'],
+    ['not a string', () => 42],
+  ])(
+    'a file record carrying a Falcon public key (%s) never puts it on the device: the restore stores the key it derives',
+    async (_label, value) => {
+      const f = falconRecord('pq');
+      await restoreAccounts([
+        { ...f.record, falconPublicKey: value() } as BackupAccountData,
+      ]);
+      const wallet = await MultiAccountWalletService.getCurrentWallet();
+      expect(wallet!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+        address: f.address,
+        falconPublicKey: falconKeyHex(f.entropy),
+      });
+    }
+  );
+
+  it('a record added in place over a slot that holds its key stores the key it derives, not the file one', async () => {
+    const f = falconRecord('pq');
+    await restoreAccounts([f.record]);
+    // The wallet blob and metadata go; the slot keeps the key.
+    mockPlatform.__kv.clear();
+    const result = await restoreAccounts([
+      { ...f.record, falconPublicKey: 'ab' } as BackupAccountData,
+    ]);
+    expect(result.records.map((r) => r.outcome)).toEqual(['added-in-place']);
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    expect(wallet!.accounts.find((a) => a.id === 'pq')).toMatchObject({
+      falconPublicKey: falconKeyHex(f.entropy),
+    });
   });
 
   it('an upgrade marker stays on the device: it is never written to the file, and a restore brings none', async () => {
@@ -883,6 +931,59 @@ describe('the file-restore scan queue stops and drains', () => {
     await flush();
     expect(run).toHaveBeenCalledTimes(1);
     expect(useRestoreNoticeStore.getState().notice).toBeNull();
+  });
+
+  /** A background re-run in flight (it shows no notice while it runs). */
+  async function runningRescan() {
+    const run = untilCancelled();
+    const result = realStartScan(
+      {
+        accountId: 'rescanned',
+        address: 'RESCANNED',
+        salt: 1,
+        publicKey: new Uint8Array([1]),
+        source: 'rescan',
+        rescans: 1,
+        previousHitCount: 0,
+      },
+      { enabled: () => true, available: () => true, run }
+    );
+    await until(() => run.mock.calls.length === 1);
+    expect(useRestoreNoticeStore.getState().notice).toBeNull();
+    const signal = () => run.mock.calls[0][0].signal!;
+    return { result, aborted: () => signal().aborted };
+  }
+
+  it('a file restore with post-quantum accounts cancels a re-run in flight, then runs its own queue', async () => {
+    const rescan = await runningRescan();
+    const run = untilCancelled();
+    scanWith(run);
+    await twoAccounts();
+    expect(rescan.aborted()).toBe(true);
+    expect((await rescan.result)?.status).toBe('cancelled');
+    // Its own queue was built after the cancel: scan 1 starts.
+    await until(() => run.mock.calls.length === 1);
+    const rows = useRestoreNoticeStore.getState().notice!.scans;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].accountId).not.toBe('rescanned');
+    postQuantumScan.cancelBackgroundSaltScans();
+    await flush();
+  });
+
+  it('a file restore with no post-quantum account cancels nothing', async () => {
+    const rescan = await runningRescan();
+    const cancel = jest.spyOn(postQuantumScan, 'cancelBackgroundSaltScans');
+    await performFullRestore(
+      [standardRecord('std')],
+      {} as never,
+      [],
+      {} as never
+    );
+    await flush();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(rescan.aborted()).toBe(false);
+    postQuantumScan.cancelBackgroundSaltScans();
+    await rescan.result;
   });
 
   it('a cancel during scan 1 of 2: scan 2 never starts', async () => {
