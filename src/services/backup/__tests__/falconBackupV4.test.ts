@@ -788,6 +788,29 @@ describe('the file-restore scan queue stops and drains', () => {
       );
   }
 
+  /** A time box no other timer uses, which holdTimeBox holds. */
+  const TIME_BOX_MS = 987_654;
+
+  /**
+   * Holds the first scan's time box until `fire()`, so the test ends it with
+   * the lookups in flight however slow the machine; other timers run.
+   */
+  function holdTimeBox() {
+    const realSetTimeout = global.setTimeout;
+    let held: (() => void) | undefined;
+    jest.spyOn(global, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      delay?: number
+    ) => {
+      if (delay === TIME_BOX_MS) {
+        held = callback;
+        return realSetTimeout(() => {}, 0);
+      }
+      return realSetTimeout(callback, delay);
+    }) as never);
+    return { fire: () => held!() };
+  }
+
   /** A scan that runs until it is cancelled. */
   const untilCancelled = () =>
     jest.fn(
@@ -888,15 +911,18 @@ describe('the file-restore scan queue stops and drains', () => {
           publicKey: target.publicKey,
           canonicalSalt: target.salt,
           lookup,
-          // The first scan's time box ends with its lookups still pending.
-          timeoutMs: runs.length === 0 ? 300 : 60_000,
+          // The first scan's time box is ended by hand, with its lookups
+          // still pending.
+          timeoutMs: runs.length === 0 ? TIME_BOX_MS : 60_000,
         });
         runs.push(run);
         return run;
       });
+    const timeBox = holdTimeBox();
     await twoAccounts();
     await until(() => runs.length === 1);
     await until(() => held.length === 8);
+    timeBox.fire();
     expect((await runs[0]).status).toBe('incomplete');
     await flush();
     // Scan 1's lookups are still in flight: scan 2 waits.

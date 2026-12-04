@@ -95,6 +95,32 @@ const vector2 = kat.vectors.find((v) => v.id === 2)!;
 const PK = fromHex(vector2.falconPublicKey);
 const CANONICAL = vector2.salt; // 5
 
+/** A time box no other timer uses, which holdTimeBox holds. */
+const TIME_BOX_MS = 987_654;
+
+/**
+ * Holds the scan's time box (the setTimeout of `ms`) until `fire()`, so a
+ * test ends it at a chosen point however slow the machine; other timers run.
+ */
+function holdTimeBox(ms: number) {
+  const realSetTimeout = global.setTimeout;
+  let held: (() => void) | undefined;
+  const spy = jest.spyOn(global, 'setTimeout').mockImplementation(((
+    callback: () => void,
+    delay?: number
+  ) => {
+    if (delay === ms) {
+      held = callback;
+      return realSetTimeout(() => {}, 0);
+    }
+    return realSetTimeout(callback, delay);
+  }) as never);
+  return {
+    fire: () => held!(),
+    restore: () => spy.mockRestore(),
+  };
+}
+
 function scan(overrides: Partial<SaltScanOptions> = {}) {
   return runSaltScan({
     publicKey: PK,
@@ -282,28 +308,38 @@ describe('runSaltScan', () => {
   });
 
   it('settled resolves only once the lookups in flight at the time box have settled', async () => {
-    const release: (() => void)[] = [];
-    const lookup = jest.fn(
-      () =>
-        new Promise<AccountStateFacts>((resolve) => {
-          release.push(() => resolve(EMPTY));
-        })
-    );
-    const result = await scan({ timeoutMs: 200, lookup });
-    expect(result.status).toBe('incomplete');
-    // 4 per network, still pending.
-    expect(release).toHaveLength(8);
-    let settled = false;
-    void result.settled!.then(() => {
-      settled = true;
-    });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(settled).toBe(false);
-    release.forEach((r) => r());
-    await result.settled;
-    expect(settled).toBe(true);
-    // Nothing started after the time box.
-    expect(lookup).toHaveBeenCalledTimes(8);
+    const timeBox = holdTimeBox(TIME_BOX_MS);
+    try {
+      const release: (() => void)[] = [];
+      const lookup = jest.fn(
+        () =>
+          new Promise<AccountStateFacts>((resolve) => {
+            release.push(() => resolve(EMPTY));
+          })
+      );
+      const running = scan({ timeoutMs: TIME_BOX_MS, lookup });
+      // 4 per network in flight, then the time box ends.
+      for (let i = 0; i < 10_000 && release.length < 8; i++) {
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(release).toHaveLength(8);
+      timeBox.fire();
+      const result = await running;
+      expect(result.status).toBe('incomplete');
+      let settled = false;
+      void result.settled!.then(() => {
+        settled = true;
+      });
+      await new Promise((r) => setImmediate(r));
+      expect(settled).toBe(false);
+      release.forEach((r) => r());
+      await result.settled;
+      expect(settled).toBe(true);
+      // Nothing started after the time box.
+      expect(lookup).toHaveBeenCalledTimes(8);
+    } finally {
+      timeBox.restore();
+    }
   });
 
   it('hits are typed with the non-canonical brand', async () => {
