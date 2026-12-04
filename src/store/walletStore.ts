@@ -59,7 +59,6 @@ import {
   subscribeRekeySigner,
 } from '@/services/wallet/rekeyState';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
-import { falconDeletionRefusal } from '@/services/wallet/falconDeletionGuard';
 import { recordRekeyObservation } from './rekeyDisplayStatus';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 
@@ -1331,26 +1330,8 @@ export const useWalletStore = create<WalletState>()(
         );
         const addressToUnsubscribe = accountToDelete?.address;
 
-        // The last check before a post-quantum key goes: refused while it
-        // may still sign for an account (after every confirmation). The
-        // service runs it under the key's lock, so an upgrade can't land
-        // between the check and the delete.
-        const checkUnderLock =
-          expected.type === AccountType.FALCON ||
-          accountToDelete?.type === AccountType.FALCON
-            ? async () =>
-                (
-                  await falconDeletionRefusal({
-                    id: accountId,
-                    address: expected.address,
-                    type: AccountType.FALCON,
-                  })
-                )?.message ?? null
-            : undefined;
-
-        await MultiAccountWalletService.deleteAccount(accountId, expected, {
-          checkUnderLock,
-        });
+        // The service checks post-quantum keys under their lock before deletion.
+        await MultiAccountWalletService.deleteAccount(accountId, expected);
         const wallet = await MultiAccountWalletService.getCurrentWallet();
 
         // Remove account state. Invalidate its in-flight balance fetches in the

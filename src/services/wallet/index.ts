@@ -2169,16 +2169,7 @@ export class MultiAccountWalletService {
    */
   static async deleteAccount(
     accountId: string,
-    expected: AccountDeletionExpectation,
-    options: {
-      /**
-       * For a post-quantum record: a check run under its lock, after the
-       * marker recheck and before anything is deleted (the store passes the
-       * deletion guard, which this module can't import). A message refuses
-       * the delete; a throw refuses it too.
-       */
-      checkUnderLock?: () => Promise<string | null>;
-    } = {}
+    expected: AccountDeletionExpectation
   ): Promise<void> {
     // TASK-192: cancel any in-flight deferred notification subscribe pass. That
     // pass holds a wallet snapshot from app start and finishes with one batched
@@ -2238,13 +2229,19 @@ export class MultiAccountWalletService {
         if ((record.pendingUpgrades ?? []).length > 0) {
           throw new Error(FALCON_SIGNER_UPGRADE_PENDING_COPY);
         }
-        // The caller's chain checks (the deletion guard) run under the lock
-        // too, after the marker recheck. While this holds the lock no upgrade
+        // Every caller gets the chain check under the lock, after the
+        // marker recheck. While this holds the lock no upgrade
         // can read back the key or write a marker; one still submitting has
         // its marker seen above; one that confirmed (and cleared its marker)
         // before the lock was taken has landed, which a fresh read sees.
-        const refusal = await options.checkUnderLock?.();
-        if (refusal) throw new Error(refusal);
+        // Lazy because the guard imports this service.
+        const { falconDeletionRefusal } = await import('./falconDeletionGuard');
+        const refusal = await falconDeletionRefusal({
+          id: accountId,
+          address: expected.address,
+          type: AccountType.FALCON,
+        });
+        if (refusal) throw new Error(refusal.message);
       }
 
       // Remove from secure storage

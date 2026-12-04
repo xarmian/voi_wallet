@@ -8,9 +8,9 @@
  *     either network;
  *   - any of those lookups fails: it fails closed, saying so.
  * Every delete path for a post-quantum record calls this: the Settings delete
- * before its confirmation, and last the store's delete, which hands it to the
- * service delete to run under the key's lock. Delete Everything is exempt, as
- * it is from every per-account check.
+ * before its confirmation, and last the service delete runs it under the
+ * key's lock, for every caller. Delete Everything is exempt, as it is from
+ * every per-account check.
  */
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { MultiAccountWalletService } from '@/services/wallet';
