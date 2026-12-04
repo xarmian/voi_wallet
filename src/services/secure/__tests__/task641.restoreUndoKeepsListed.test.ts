@@ -33,6 +33,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { restoreAccounts } from '@/services/backup/restorers';
 import type { BackupAccountData } from '@/services/backup/types';
 import { AccountType } from '@/types/wallet';
+import { closeWipeWindow, openWipeWindow } from '@/services/wipe/gate';
 import {
   PIN,
   SECRET,
@@ -279,6 +280,66 @@ describe('restore undo keeps an id that was listed before the attempt', () => {
     ).rejects.toBeDefined();
 
     expect(undo).toHaveBeenCalledTimes(1);
+    expect(mockPlatform.__kv.has(META(v2.id))).toBe(false);
+    expect(listed()).not.toContain(v2.id);
+  });
+
+  it('(h) a reset requested inside the in-place write, before its snapshot: the undo still sees it and writes nothing back', async () => {
+    const { v2 } = await pinDeviceWithTwoOrphans();
+    expect(listed()).toContain(v2.id);
+    // The reset is requested while the writer holds the key mutex, after its
+    // entry check and before its snapshot reads: clearAll moves the
+    // generation at once and queues its wipe behind the writer.
+    const storage = AccountSecureStorage as unknown as {
+      inspectSlotUnderOneVaultState: (...args: unknown[]) => Promise<unknown>;
+    };
+    const realInspect =
+      storage.inspectSlotUnderOneVaultState.bind(AccountSecureStorage);
+    let resetRequested: Promise<void> | undefined;
+    jest
+      .spyOn(storage, 'inspectSlotUnderOneVaultState')
+      .mockImplementation(async (...args: unknown[]) => {
+        const result = await realInspect(...args);
+        if (args[0] === v2.id && resetRequested === undefined) {
+          resetRequested = AccountSecureStorage.clearAll();
+        }
+        return result;
+      });
+    failLaterRecord();
+
+    await expect(
+      restoreAccounts([standardRecord(v2), laterRecord()])
+    ).rejects.toBeDefined();
+    await resetRequested;
+
+    expect(resetRequested).toBeDefined();
+    expect(mockPlatform.__kv.has(META(v2.id))).toBe(false);
+    expect(listed()).not.toContain(v2.id);
+  });
+
+  it('(i) the undo runs while a wipe window is open: nothing is written back; with the window closed it is', async () => {
+    const { v2 } = await pinDeviceWithTwoOrphans();
+    const generation = AccountSecureStorage.getResetGeneration();
+    const undo = {
+      id: v2.id,
+      priorListed: true,
+      priorMetadata: '{"prior":true}',
+      resetGeneration: generation,
+    };
+
+    // Closed window, same generation: the snapshot is put back and the id
+    // stays listed.
+    await AccountSecureStorage.removeAccountMetadataOnly(undo);
+    expect(mockPlatform.__kv.get(META(v2.id))).toBe('{"prior":true}');
+    expect(listed()).toContain(v2.id);
+
+    // Open window, same generation: the wipe wins, nothing is written back.
+    openWipeWindow();
+    try {
+      await AccountSecureStorage.removeAccountMetadataOnly(undo);
+    } finally {
+      closeWipeWindow();
+    }
     expect(mockPlatform.__kv.has(META(v2.id))).toBe(false);
     expect(listed()).not.toContain(v2.id);
   });

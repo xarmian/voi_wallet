@@ -1963,7 +1963,10 @@ export class AccountSecureStorage {
         };
       }
       if (own.state === 'key-matches') {
-        const undo = await this.readMetadataOnlyUndoLocked(account.id);
+        const undo = await this.readMetadataOnlyUndoLocked(
+          account.id,
+          creationGen
+        );
         await this.storeAccountLocked(
           account,
           undefined,
@@ -2330,7 +2333,7 @@ export class AccountSecureStorage {
       // gave one (a flagged standard record is stored as Watch Only), never as
       // its real type: a standard record without a key is a phantom.
       const written = bound ? account : (unboundAs ?? account);
-      const undo = await this.readMetadataOnlyUndoLocked(id);
+      const undo = await this.readMetadataOnlyUndoLocked(id, creationGen);
       await this.storeAccountLocked(
         reassigned ? ({ ...written, id } as AccountMetadata) : written,
         undefined,
@@ -2350,10 +2353,14 @@ export class AccountSecureStorage {
   /**
    * The state a metadata-only restore write is about to change, read with the
    * key-mutation mutex HELD, immediately before that write. Both reads are
-   * strict and bounded: a failure throws, so the caller writes nothing.
+   * strict and bounded: a failure throws, so the caller writes nothing. The
+   * undo carries the attempt's own generation (`creationGen`, checked at the
+   * writer's entry), never the current one: a reset requested at any point
+   * after that check has moved the generation, so the undo sees it.
    */
   private static async readMetadataOnlyUndoLocked(
-    id: string
+    id: string,
+    creationGen: number
   ): Promise<MetadataOnlyUndo> {
     const priorListed = (
       await this.withTimeout(
@@ -2371,7 +2378,7 @@ export class AccountSecureStorage {
       id,
       priorListed,
       priorMetadata,
-      resetGeneration: this.secureResetGeneration,
+      resetGeneration: creationGen,
     };
   }
 
