@@ -93,8 +93,10 @@ export const controllerCantSignCopy = (
 };
 
 /**
- * A post-quantum key create or restore refused before it wrote anything; its
- * message says why. A restore passes it on unchanged, while every other
+ * A post-quantum key create or restore that left nothing written: refused
+ * before any write, or a slot write that was rejected and read back empty
+ * (the repair's 'skipped'). Its message says why. A restore passes it on
+ * unchanged, while every other
  * failure is reported from the wallet state read after it. Its name stays
  * 'Error': the create's shared checks throw it on the upgrade path too, which
  * reads it as before.

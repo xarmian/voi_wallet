@@ -150,8 +150,9 @@ export async function falconSlotIsEmpty(
 // A key belonging to an address is fixed by it, so the answer can't change.
 // Only public addresses and the boolean are kept: never a key, entropy or a
 // derived key. Only a comparison actually made is kept, never a failure to
-// make one. A wipe (the secure reset generation moving, or its window open)
-// drops every answer.
+// make one. After a wipe (the secure reset generation moving, or its window
+// open) no answer is used again: the map is cleared on its next use, so until
+// then the wiped wallet's public address pairs stay in memory, never stored.
 const postQuantumDerivations = new Map<string, boolean>();
 let postQuantumDerivationsGeneration: number = NaN;
 
