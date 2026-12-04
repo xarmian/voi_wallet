@@ -864,3 +864,39 @@ describe('RekeyAccountScreen — Ledger rekey metadata waits for confirmation (T
     ).not.toHaveBeenCalled();
   });
 });
+
+describe('RekeyAccountScreen — a post-quantum source', () => {
+  it('shows the rekey copy and offers no flow', async () => {
+    const { TransactionService } = jest.requireMock(
+      '@/services/transactions'
+    ) as { TransactionService: { validateRekeyTransaction: jest.Mock } };
+    TransactionService.validateRekeyTransaction.mockClear();
+    mockWalletState.wallet = {
+      accounts: [
+        { ...mockSourceAccount, type: AccountType.FALCON },
+        mockTargetAccount,
+      ],
+    };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+
+    expect(
+      screen.getByText("Post-quantum accounts can't be rekeyed yet")
+    ).toBeTruthy();
+    expect(screen.queryByText('Target Account')).toBeNull();
+    expect(screen.queryByText('Rekey Account')).toBeNull();
+    expect(screen.queryByText('Rekey to Ledger Device')).toBeNull();
+    expect(screen.queryByText(VOI_NETWORK)).toBeNull();
+    expect(TransactionService.validateRekeyTransaction).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('auth-modal-open')).toBeNull();
+  });
+
+  it('a standard source still offers the flow', async () => {
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(
+      screen.queryByText("Post-quantum accounts can't be rekeyed yet")
+    ).toBeNull();
+    expect(screen.getByText('Target Account')).toBeTruthy();
+  });
+});
