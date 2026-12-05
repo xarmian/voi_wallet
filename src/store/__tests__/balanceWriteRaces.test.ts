@@ -342,6 +342,26 @@ describe('balance-cache clears vs deferred writes (TASK-59)', () => {
     await settle();
   });
 
+  it('a cache hydration whose read lands after a switch does not restore old balances', async () => {
+    await commitBalance();
+    await settle();
+    expect(cachedKeys()).toEqual(['acc-1_single_voi-mainnet']);
+
+    // Hydrating single-network balances: the storage read is now in flight.
+    useWalletStore.setState({ viewMode: 'multi-network' });
+    const hydrating = useWalletStore.getState().setViewMode('single-network');
+
+    // The switch publishes the new network and clears in-memory balances.
+    switchNetwork('algorand-mainnet');
+    const clearing = useWalletStore.getState().clearSingleNetworkCache();
+
+    await hydrating;
+    await clearing;
+    await settle();
+    expect(stateOf('acc-1')?.balance).toBeUndefined();
+    expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
+  });
+
   it('the switch clear keeps a load already issued for the NEW network', async () => {
     // networkStore.switchNetwork: invalidate, switch the service, then clear.
     // A load issued between the switch and the clear is for the new network

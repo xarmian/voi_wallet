@@ -175,6 +175,16 @@ const isCurrentBalanceRequest = (
   NetworkService.getInstance().getCurrentNetworkId() === token.networkId;
 
 /**
+ * A persisted-cache hydration that read `networkId` at `epoch` may still be
+ * applied: no switch has started (epoch) or published (network) since. The
+ * switch clears in-memory balances when it publishes, so a hydration whose
+ * storage read lands after that must not write the old network's balances back.
+ */
+const isHydrationCurrent = (networkId: NetworkId, epoch: number): boolean =>
+  epoch === balanceEpoch &&
+  NetworkService.getInstance().getCurrentNetworkId() === networkId;
+
+/**
  * Invalidate one account's in-flight balance fetches (e.g. on deletion, so a
  * late commit can't recreate the deleted account's accountStates entry).
  */
@@ -912,7 +922,9 @@ export const useWalletStore = create<WalletState>()(
             });
           } else {
             // Load single-network cached balances
+            const hydrationEpoch = balanceEpoch;
             const persistedCache = await loadPersistedBalanceCache();
+            const hydrate = isHydrationCurrent(currentNetwork, hydrationEpoch);
 
             wallet.accounts.forEach((account) => {
               const cacheKey = getSingleNetworkCacheKey(
@@ -923,6 +935,7 @@ export const useWalletStore = create<WalletState>()(
 
               // Verify the cached data is for the current network
               if (
+                hydrate &&
                 persistedData &&
                 persistedData.balance &&
                 persistedData.networkId === currentNetwork
@@ -2909,7 +2922,9 @@ export const useWalletStore = create<WalletState>()(
           set({ accountStates: updatedStates });
         } else {
           // Load single-network cached data
+          const hydrationEpoch = balanceEpoch;
           const singleCache = await loadPersistedBalanceCache();
+          if (!isHydrationCurrent(currentNetwork, hydrationEpoch)) return;
           const updatedStates = { ...get().accountStates };
 
           wallet.accounts.forEach((account) => {
