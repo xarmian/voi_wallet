@@ -103,6 +103,7 @@ import {
   Wallet,
 } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { redactError } from '@/utils/logRedaction';
 import { useRestoreNoticeStore } from '@/store/restoreNoticeStore';
 import { MultiAccountWalletService as Service } from '../index';
 import { holdsUsableFalconKey } from '../ownKeyCustody';
@@ -203,11 +204,15 @@ function resolution(p: Phrase, plan: PhraseImportPlan): PhraseResolution {
   } as PhraseResolution;
 }
 
-function importPhrase(p: Phrase, plan: PhraseImportPlan = 'both') {
+function importPhrase(
+  p: Phrase,
+  plan: PhraseImportPlan = 'both',
+  backupVerified = false
+) {
   return importResolvedPhrase({
     plan,
     mnemonic: p.mnemonic,
-    backupVerified: false,
+    backupVerified,
     resolution: resolution(p, plan),
     importers: {
       importStandard: (r) => Service.importStandardAccount(r),
@@ -317,6 +322,134 @@ describe('phrase import with an empty post-quantum slot at F', () => {
       Buffer.from(falconKeys.deriveFalcon(p.entropy).publicKey).toString('hex')
     );
   });
+
+  it.each([false, undefined])(
+    'records verification after repair when the stored flag is %s',
+    async (storedFlag) => {
+      const p = newPhrase();
+      const record = await keylessImportedF(p);
+      expect(record.backupVerified).toBe(false);
+      if (storedFlag === undefined) {
+        const blob = wallet();
+        delete (blob.accounts[0] as FalconAccountMetadata).backupVerified;
+        mockKv.set(WALLET_KEY, JSON.stringify(blob));
+      }
+      const mark = jest.spyOn(Service, 'markBackupVerified');
+
+      const imported = await Service.importFalconAccountFromMnemonic({
+        mnemonic: p.mnemonic,
+        backupVerified: true,
+      });
+
+      const committed = wallet().accounts.find((a) => a.id === record.id)!;
+      expect(committed).toMatchObject({
+        backupVerified: true,
+        backupCreatedAt: expect.any(String),
+      });
+      expect(imported.account.backupVerified).toBe(true);
+      expect(imported.account).toEqual(committed);
+      expect(imported.repaired).toBe(true);
+      expect(mark).toHaveBeenCalledTimes(1);
+      expect(mark).toHaveBeenCalledWith(record.id, p.F);
+      expect(imported.account).toBe(await mark.mock.results[0].value);
+    }
+  );
+
+  it.each([false, undefined])(
+    'leaves the wallet blob unchanged after repair with backupVerified %s',
+    async (backupVerified) => {
+      const p = newPhrase();
+      const record = await keylessImportedF(p);
+      const before = mockKv.get(WALLET_KEY);
+      const mark = jest.spyOn(Service, 'markBackupVerified');
+
+      const imported = await Service.importFalconAccountFromMnemonic({
+        mnemonic: p.mnemonic,
+        ...(backupVerified === undefined ? {} : { backupVerified }),
+      });
+
+      expect(imported.repaired).toBe(true);
+      expect(imported.account).toEqual(record);
+      expect(wallet().accounts[0]).toMatchObject({ backupVerified: false });
+      expect(mockKv.get(WALLET_KEY)).toBe(before);
+      expect(mark).not.toHaveBeenCalled();
+      await expect(holdsUsableFalconKey(record)).resolves.toBe(true);
+    }
+  );
+
+  it('does not mark an already verified record again after repair', async () => {
+    const p = newPhrase();
+    const record = await keylessImportedF(p);
+    await Service.markBackupVerified(record.id, p.F);
+    const before = mockKv.get(WALLET_KEY);
+    const mark = jest.spyOn(Service, 'markBackupVerified');
+
+    const imported = await Service.importFalconAccountFromMnemonic({
+      mnemonic: p.mnemonic,
+      backupVerified: true,
+    });
+
+    expect(imported.repaired).toBe(true);
+    expect(imported.account.backupVerified).toBe(true);
+    expect(mockKv.get(WALLET_KEY)).toBe(before);
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('keeps the repaired key and warns with a redacted error if verification fails', async () => {
+    const p = newPhrase();
+    const record = await keylessImportedF(p);
+    const before = mockKv.get(WALLET_KEY);
+    const error = new Error(p.F);
+    const mark = jest
+      .spyOn(Service, 'markBackupVerified')
+      .mockRejectedValueOnce(error);
+
+    const imported = await Service.importFalconAccountFromMnemonic({
+      mnemonic: p.mnemonic,
+      backupVerified: true,
+    });
+
+    expect(imported.repaired).toBe(true);
+    expect(imported.account).toEqual(record);
+    expect(imported.account.backupVerified).toBe(false);
+    expect(mockKv.get(WALLET_KEY)).toBe(before);
+    await expect(holdsUsableFalconKey(record)).resolves.toBe(true);
+    const key = await storedKey(record.id);
+    try {
+      expect(falconKeys.deriveFalcon(key).address).toBe(p.F);
+    } finally {
+      key.fill(0);
+    }
+    expect(mark).toHaveBeenCalledWith(record.id, p.F);
+    expect(console.warn).toHaveBeenCalledWith(
+      'Could not record the backup as verified after putting the post-quantum key back:',
+      redactError(error)
+    );
+    const logged = JSON.stringify(jest.mocked(console.warn).mock.calls);
+    expect(logged.includes(p.F)).toBe(false);
+    expect(logged.includes(p.mnemonic)).toBe(false);
+    const loggedError = jest.mocked(console.warn).mock.calls.at(-1)![1];
+    expect(
+      p.mnemonic
+        .split(' ')
+        .some((word) => loggedError.split(/\W+/).includes(word))
+    ).toBe(false);
+  });
+
+  it('records verification for a repaired record through importResolvedPhrase', async () => {
+    const p = newPhrase();
+    const record = await keylessImportedF(p);
+
+    const result = await importPhrase(p, 'post-quantum', true);
+
+    expect(result.keyRestored).toEqual([
+      { kind: 'post-quantum', address: p.F },
+    ]);
+    expect(wallet().accounts.find((a) => a.id === record.id)).toMatchObject({
+      backupVerified: true,
+      backupCreatedAt: expect.any(String),
+    });
+  });
 });
 
 describe('phrase import with F present and its slot not empty', () => {
@@ -349,6 +482,28 @@ describe('phrase import with F present and its slot not empty', () => {
       Service.importFalconAccountFromMnemonic({ mnemonic: p.mnemonic })
     ).rejects.toBeInstanceOf(AccountExistsError);
     expect(mockSecure.get(slotKey(account.id))).toBe(before);
+  });
+
+  it('does not verify or write a duplicate even with backupVerified true', async () => {
+    const p = newPhrase();
+    const { account } = await Service.importFalconAccountFromMnemonic({
+      mnemonic: p.mnemonic,
+    });
+    const before = mockKv.get(WALLET_KEY);
+    const keyBefore = mockSecure.get(slotKey(account.id));
+    const mark = jest.spyOn(Service, 'markBackupVerified');
+
+    await expect(
+      Service.importFalconAccountFromMnemonic({
+        mnemonic: p.mnemonic,
+        backupVerified: true,
+      })
+    ).rejects.toBeInstanceOf(AccountExistsError);
+
+    expect(wallet().accounts[0]).toMatchObject({ backupVerified: false });
+    expect(mockKv.get(WALLET_KEY)).toBe(before);
+    expect(mockSecure.get(slotKey(account.id))).toBe(keyBefore);
+    expect(mark).not.toHaveBeenCalled();
   });
 
   it("a slot holding another key, or one that doesn't open, is a partial import; the slot is unchanged", async () => {

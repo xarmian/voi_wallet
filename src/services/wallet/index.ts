@@ -253,8 +253,11 @@ export class MultiAccountWalletService {
    *
    * A post-quantum record already at the derived address that this phrase
    * owns (see falconRecordForPhraseRepair) gets the key put back into its
-   * slot when the slot is empty: the record is returned with `repaired: true`
-   * and nothing else is written. A slot that already holds the key keeps the
+   * slot when the slot is empty: the record is returned with `repaired: true`.
+   * When requested, backup verification is recorded through markBackupVerified
+   * and its committed record is returned. If verification fails, the repair
+   * still succeeds with the original record and a redacted warning. Otherwise
+   * nothing beyond the key is written. A slot that already holds the key keeps the
    * duplicate error; any other slot, a locked vault or an unconfirmed write
    * (a write whose outcome is unknown included) throws the repair's
    * PostQuantumRefusedError or PostQuantumRepairUnconfirmedError. Any other
@@ -298,7 +301,8 @@ export class MultiAccountWalletService {
             entropy,
             derived,
             error,
-            creationGen
+            creationGen,
+            request.backupVerified === true
           );
         }
         return await this.persistFalconFromEntropy(
@@ -340,13 +344,19 @@ export class MultiAccountWalletService {
    * already holds the key, a record the phrase doesn't own, or a failed read
    * rethrows `duplicate` unchanged, with nothing written. A write whose
    * outcome is unknown throws PostQuantumRepairUnconfirmedError, as the
-   * rekey screen's repair reports it. `entropy` is the caller's to zero.
+   * rekey screen's repair reports it. After a confirmed repair, verified intent
+   * marks an unverified backup through markBackupVerified and returns its
+   * committed record. If marking fails, a redacted warning is logged and the
+   * repair still returns the original record. Without verified intent, or for
+   * an already verified record, only the key is written. `entropy` is the
+   * caller's to zero.
    */
   private static async repairFalconSlotOnImport(
     entropy: Uint8Array,
     derived: { address: string; salt: number; publicKey: Uint8Array },
     duplicate: AccountExistsError,
-    creationGen: number
+    creationGen: number,
+    backupVerified: boolean
   ): Promise<{
     account: FalconAccountMetadata;
     publicKey: Uint8Array;
@@ -397,7 +407,22 @@ export class MultiAccountWalletService {
     }
     // Already holds this key: truthfully already present.
     if (outcome === 'key-matches') throw duplicate;
-    return { account: record, publicKey: derived.publicKey, repaired: true };
+    let account = record;
+    if (backupVerified && record.backupVerified !== true) {
+      try {
+        const committed = await this.markBackupVerified(
+          record.id,
+          derived.address
+        );
+        if (committed.type === AccountType.FALCON) account = committed;
+      } catch (error) {
+        console.warn(
+          'Could not record the backup as verified after putting the post-quantum key back:',
+          redactError(error)
+        );
+      }
+    }
+    return { account, publicKey: derived.publicKey, repaired: true };
   }
 
   /**
