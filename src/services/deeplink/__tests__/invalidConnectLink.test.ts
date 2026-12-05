@@ -80,6 +80,7 @@ const makeNavRef = () => {
   const ref = {
     isReady: jest.fn(() => ready),
     navigate: jest.fn(),
+    getRootState: () => ({ index: 0, routes: [{ key: 'main', name: 'Main' }] }),
     dispatch: jest.fn(),
     getCurrentRoute: jest.fn(),
     addListener: jest.fn((type: string, cb: () => void) => {

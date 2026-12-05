@@ -14,8 +14,8 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { DeepLinkService } from '@/services/deeplink';
-import { isWalletConnectUri, isVoiUri } from '@/services/walletconnect/utils';
-import { isArc0090Uri, isLegacyVoiUri } from '@/utils/arc0090Uri';
+import { isWalletConnectUri } from '@/services/walletconnect/utils';
+import { isArc0090Uri } from '@/utils/arc0090Uri';
 import { parseArc0300AccountImportUri } from '@/utils/arc0300';
 import algosdk from 'algosdk';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -58,9 +58,24 @@ const showAlert = (
 interface Props {
   onClose: () => void;
   onSuccess?: (uri: string) => void;
+  /**
+   * When the scanner was opened to fill in a recipient, an ARC-0090 link that
+   * carries only an address (`algorand://ADDR`, `voi://ADDR`,
+   * `perawallet://ADDR`) is handed to `onSuccess` as that address instead of
+   * opening a new payment request.
+   */
+  handBackAddressLinks?: boolean;
 }
 
-export default function QRScanner({ onClose, onSuccess }: Props) {
+// An ARC-0090 link with an address and nothing else: no path, no query.
+const ADDRESS_ONLY_LINK =
+  /^(?:algorand|voi|perawallet):\/\/([A-Za-z2-7]{58})\/?$/i;
+
+export default function QRScanner({
+  onClose,
+  onSuccess,
+  handBackAddressLinks = false,
+}: Props) {
   const [hasPermission, setHasPermission] = useState<boolean | null>(() =>
     Platform.OS === 'web' ? true : null
   );
@@ -330,15 +345,22 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         return;
       }
 
+      const addressOnly = handBackAddressLinks
+        ? ADDRESS_ONLY_LINK.exec(rawValue)
+        : null;
+      const linkAddress = addressOnly
+        ? resolveAlgorandAddress(addressOnly[1])
+        : null;
+
       if (isWalletConnectUri(rawValue)) {
         await handleWalletConnectUri(rawValue);
+      } else if (linkAddress) {
+        // A recipient for the screen that opened the scanner, not a request.
+        await onSuccess?.(linkAddress);
       } else if (isArc0090Uri(rawValue)) {
         // Handle ARC-0090 URIs (algorand://, voi://, perawallet://)
         // This includes payment, keyreg, appl, and query URIs
         await handleArc0090Uri(rawValue);
-      } else if (isVoiUri(rawValue) && isLegacyVoiUri(rawValue)) {
-        // Handle legacy voi://action?params format
-        await handleLegacyVoiUri(rawValue);
       } else {
         // Try to handle as a regular URL or address
         await handleGenericUri(rawValue);
@@ -410,10 +432,9 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
       const handled = await deepLinkService.testDeepLink(uri);
 
       if (handled) {
-        // NOTE: Don't call onSuccess() or onClose() here - the deep link handler
-        // has already navigated to a new screen using StackActions.replace.
-        // Calling onSuccess() would trigger handleSuccess in QRScannerScreen
-        // which has a setTimeout that calls goBack(), dismissing the new screen.
+        // The deep link service already opened the target: payment links pop
+        // back to Main, closing the scanner; asset and app queries replace it.
+        // Calling onSuccess would navigate a second time; no onClose is needed.
       } else {
         // The service did not act on this link (it usually says why in an
         // alert or prompt). Ignore this same code until the camera reads a
@@ -429,27 +450,6 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
       );
       throw new Error(
         `URI processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
-    }
-  };
-
-  /**
-   * Handle legacy voi://action?params format
-   */
-  const handleLegacyVoiUri = async (uri: string) => {
-    try {
-      const deepLinkService = DeepLinkService.getInstance();
-      const handled = await deepLinkService.testDeepLink(uri);
-
-      if (handled) {
-        onSuccess?.(uri);
-        onClose();
-      } else {
-        throw new Error('Failed to process Voi URI');
-      }
-    } catch (error) {
-      throw new Error(
-        `Voi URI processing failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
   };

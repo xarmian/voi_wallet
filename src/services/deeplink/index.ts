@@ -1,6 +1,10 @@
 import { Alert, Platform, Linking } from 'react-native';
 import Toast from 'react-native-toast-message';
-import { NavigationContainerRef, StackActions } from '@react-navigation/native';
+import {
+  CommonActions,
+  NavigationContainerRef,
+  StackActions,
+} from '@react-navigation/native';
 import { WalletConnectService } from '@/services/walletconnect';
 import {
   parseWalletConnectUri,
@@ -1506,7 +1510,19 @@ export class DeepLinkService {
           StackActions.push(route.screen, route.params)
         );
       } else {
-        (this.navigationRef as any).navigate(route.screen, route.params);
+        const state = this.navigationRef.getRootState();
+        if (
+          state?.routes[state.index]?.name === 'QRScanner' &&
+          route.screen === 'Main'
+        ) {
+          // The scanner is a root modal: without pop, a second Main is pushed
+          // above it and the scanner stays in the stack.
+          this.navigationRef.dispatch(
+            CommonActions.navigate(route.screen, route.params, { pop: true })
+          );
+        } else {
+          (this.navigationRef as any).navigate(route.screen, route.params);
+        }
       }
       console.log(
         '[DeepLink] navigateToRoute - navigation called successfully'

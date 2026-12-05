@@ -41,6 +41,7 @@ jest.mock('react-native', () => {
 });
 
 jest.mock('@react-navigation/native', () => ({
+  CommonActions: jest.requireActual('@react-navigation/native').CommonActions,
   StackActions: {
     replace: (name: string, params?: object) => ({
       type: 'REPLACE',
@@ -119,6 +120,7 @@ const makeNavRef = () => {
     navigate: jest.fn(),
     dispatch: jest.fn(),
     getCurrentRoute: jest.fn(),
+    getRootState: () => ({ index: 0, routes: [{ key: 'main', name: 'Main' }] }),
     addListener: jest.fn((type: string, cb: () => void) => {
       listeners[type].add(cb);
       return () => listeners[type].delete(cb);
@@ -502,3 +504,74 @@ describe('ARC-0090 network routing', () => {
     expect(mockSwitchNetwork).not.toHaveBeenCalled();
   });
 });
+
+describe.each(['QRScanner', 'Main', 'UniversalTransactionSigning'])(
+  'payment delivery with %s focused at the root',
+  (focused) => {
+    it.each(['algorand', 'legacy'])(
+      '%s uses pop only for the scanner',
+      async (kind) => {
+        const address =
+          'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+        const service = new DeepLinkService();
+        const nav = {
+          isReady: () => true,
+          addListener: () => () => {},
+          navigate: jest.fn(),
+          dispatch: jest.fn(),
+          getRootState: () => ({
+            key: 'root',
+            index: 1,
+            routes: [
+              { key: 'scanner-underneath', name: 'QRScanner' },
+              { key: 'focused', name: focused },
+            ],
+          }),
+        };
+        service.setNavigationRef(
+          nav as unknown as NavigationContainerRef<never>
+        );
+        const alert = jest
+          .spyOn(Alert, 'alert')
+          .mockImplementation((_title, _message, buttons) => {
+            buttons?.find((button) => button.text === 'Switch')?.onPress?.();
+          });
+        const legacy = kind === 'legacy';
+        const url = legacy
+          ? `voi://send?to=${address}&amount=1000`
+          : `algorand://${address}?amount=1000`;
+        const params = {
+          screen: 'Home',
+          params: {
+            screen: 'Send',
+            params: {
+              recipient: address,
+              amount: '1000',
+              ...(legacy
+                ? { note: undefined, networkId: 'voi-mainnet' }
+                : { networkId: 'algorand-mainnet' }),
+            },
+          },
+        };
+        try {
+          expect(await service.testDeepLink(url)).toBe(true);
+          if (focused === 'QRScanner') {
+            expect(nav.dispatch).toHaveBeenCalledTimes(1);
+            expect(nav.dispatch).toHaveBeenCalledWith({
+              type: 'NAVIGATE',
+              payload: { name: 'Main', params, pop: true },
+            });
+            expect(nav.navigate).not.toHaveBeenCalled();
+          } else {
+            expect(nav.navigate).toHaveBeenCalledTimes(1);
+            expect(nav.navigate).toHaveBeenCalledWith('Main', params);
+            expect(nav.dispatch).not.toHaveBeenCalled();
+          }
+        } finally {
+          alert.mockRestore();
+          service.cleanup();
+        }
+      }
+    );
+  }
+);

@@ -72,6 +72,7 @@ describe('notification taps and the review queue', () => {
   const nav = {
     isReady: jest.fn(() => true),
     navigate: jest.fn(),
+    getRootState: () => ({ index: 0, routes: [{ key: 'main', name: 'Main' }] }),
     dispatch: jest.fn(),
     getCurrentRoute: jest.fn((): { name: string } | undefined => undefined),
     addListener: jest.fn(() => () => {}),

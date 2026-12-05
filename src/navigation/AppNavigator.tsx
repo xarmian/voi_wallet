@@ -196,6 +196,9 @@ const ImportFromOnlineWalletScreen = lazyScreen(
   () => import('@/screens/remoteSigner/ImportFromOnlineWalletScreen')
 );
 
+/** The screen that opened the scanner: a scanned value is handed back to it. */
+export type QRScannerReturnTarget = { routeKey: string; navigatorKey: string };
+
 export type RootStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   Onboarding: undefined;
@@ -280,7 +283,7 @@ export type RootStackParamList = {
       binding: WalletConnectSessionBinding;
     };
   };
-  QRScanner: undefined;
+  QRScanner: { returnTo?: QRScannerReturnTarget } | undefined;
   QRAccountImport: { isOnboarding?: boolean } | undefined;
   AccountImportPreview: {
     accounts: ScannedAccount[];
@@ -393,6 +396,7 @@ export type WalletStackParamList = {
         asset?: string;
         fee?: string; // Transaction fee in microunits
         isXnote?: boolean; // Whether the note is non-modifiable
+        qrResult?: string; // A recipient handed back by the QR scanner
       }
     | undefined;
   Swap: {
