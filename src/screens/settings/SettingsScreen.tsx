@@ -278,12 +278,18 @@ export default function SettingsScreen() {
     null
   );
   // The account whose post-quantum deletion guard is reading the network.
-  // The Delete row shows progress only while that account is the active one.
-  const [deletionCheckingId, setDeletionCheckingId] = useState<string | null>(
-    null
-  );
-  const deletionChecking =
-    deletionCheckingId !== null && deletionCheckingId === activeAccount?.id;
+  // Delete ignores presses until it answers, whichever account is active, so
+  // the row shows progress throughout and names the account if it is another.
+  const [deletionChecking, setDeletionChecking] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const deletionCheckingSubtitle =
+    deletionChecking === null
+      ? undefined
+      : deletionChecking.id === activeAccount?.id
+        ? 'Checking the network…'
+        : `Checking "${deletionChecking.name}" on the network…`;
   const accounts = useAccounts();
   const deleteAccount = useWalletStore((state) => state.deleteAccount);
   // TASK-478: keys found on this device (read on focus; no key is read).
@@ -473,7 +479,7 @@ export default function SettingsScreen() {
     deletionBusy.current = false;
     deletionConfirming.current = false;
     setDeletionTarget(null);
-    setDeletionCheckingId(null);
+    setDeletionChecking(null);
   };
 
   const confirmDeletion = async (
@@ -548,7 +554,7 @@ export default function SettingsScreen() {
     // Loaded on demand: the guard pulls in the wallet service and the
     // indexer search, which this screen needs only for this.
     if (target.type === AccountType.FALCON) {
-      setDeletionCheckingId(target.id);
+      setDeletionChecking({ id: target.id, name: accountName });
       const { falconDeletionRefusal } =
         await import('@/services/wallet/falconDeletionGuard');
       const refusal = await falconDeletionRefusal(target);
@@ -559,7 +565,7 @@ export default function SettingsScreen() {
       }
     }
     const keyHolding = await isListDeletionProtected(target);
-    setDeletionCheckingId(null);
+    setDeletionChecking(null);
     if (keyHolding) {
       // A post-quantum account's phrase restores it here too, so it gets the
       // same warning, plus what other wallets make of its phrase.
@@ -858,7 +864,7 @@ export default function SettingsScreen() {
               }
               danger
               showChevron={false}
-              subtitle={deletionChecking ? 'Checking the network…' : undefined}
+              subtitle={deletionCheckingSubtitle}
               rightElement={
                 deletionChecking ? (
                   <ActivityIndicator
