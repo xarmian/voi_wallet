@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import algosdk from 'algosdk';
 import {
   View,
@@ -27,6 +27,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import tokenMappingService from '@/services/token-mapping';
+import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import type { TokenMapping } from '@/services/token-mapping/types';
 import { findMappingForRouteAsset } from '@/utils/routeAssetMapping';
 import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
@@ -363,6 +364,24 @@ export default function SendScreen() {
     assetId: number;
   } | null>(null);
 
+  const userPick = useRef<SendOption | null>(null);
+  const optionRouteKey = JSON.stringify([
+    routeParams?.asset,
+    routeParams?.assetId,
+    routeParams?.networkId,
+    contextMappingId,
+  ]);
+  const [completedOptionRoute, setCompletedOptionRoute] = useState<
+    string | null
+  >(null);
+  const optionsBuildFinished = completedOptionRoute === optionRouteKey;
+
+  useEffect(() => {
+    userPick.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection before its asynchronous option build finishes.
+    setSelectedAsset(null);
+  }, [optionRouteKey]);
+
   // Single-network AccountBalance for the effective transaction network, stored
   // WITH the (address, networkId) identity it was loaded for. The native
   // spendable/Max math must subtract THIS network's minimum-balance reserve;
@@ -587,6 +606,9 @@ export default function SendScreen() {
     // the superseded run bails before any setState.
     let cancelled = false;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark each asynchronous option build pending so Send cannot report an unavailable asset while it loads.
+    setCompletedOptionRoute(null);
+
     const fetchAssetOptions = async () => {
       if (!activeAccount) {
         return;
@@ -756,42 +778,16 @@ export default function SendScreen() {
 
         setAssetOptions(options);
 
-        // Auto-select based on route params or default to current network's native token
-        if (options.length > 0) {
-          const routeNetworkId = routeParams?.networkId as NetworkId;
-
-          if (initialAssetId === undefined) {
-            // No asset context: default to the route or current network's native token
-            const defaultOption =
-              options.find(
-                (o) =>
-                  o.networkId === (routeNetworkId || currentNetwork) &&
-                  o.assetId === 0
-              ) || options[0];
-
-            setSelectedAsset({
-              networkId: defaultOption.networkId,
-              assetId: defaultOption.assetId,
-            });
-          } else {
-            // A named network limits automatic selection to that network.
-            const preferredNetwork = routeNetworkId || currentNetwork;
-            const matchingOption = options.find(
-              (o) =>
-                o.networkId === preferredNetwork && o.assetId === initialAssetId
-            );
-            const selected =
-              matchingOption ||
-              (routeNetworkId
-                ? options.find((o) => o.networkId === routeNetworkId)
-                : options[0]) ||
-              null;
-
-            setSelectedAsset(selected);
-          }
-        } else {
-          console.log('[SendScreen] No options - selectedAsset not set');
-        }
+        setSelectedAsset(
+          chooseSendOption({
+            options,
+            routeNetworkId: routeParams?.networkId as NetworkId | undefined,
+            initialAssetId,
+            currentNetwork,
+            userPick: userPick.current,
+          })
+        );
+        setCompletedOptionRoute(optionRouteKey);
       } catch (error) {
         console.error('Failed to fetch asset options:', error);
       }
@@ -815,6 +811,7 @@ export default function SendScreen() {
     // the whole multiNetworkBalance.assets array so the builder doesn't re-run
     // on every balance refresh.
     relevantMappedAssets,
+    optionRouteKey,
   ]);
 
   // Balance is already in assetOptions - no need to fetch separately
@@ -1551,10 +1548,7 @@ export default function SendScreen() {
 
       if (!selectedAsset) {
         const routeNetwork = routeParams?.networkId as NetworkId | undefined;
-        if (
-          routeNetwork &&
-          !assetOptions.some((o) => o.networkId === routeNetwork)
-        ) {
+        if (optionsBuildFinished && routeNetwork) {
           Alert.alert(
             'Not available',
             `You don't hold this asset on ${getNetworkConfig(routeNetwork).name}.`
@@ -1778,7 +1772,8 @@ export default function SendScreen() {
                 selectedAssetId={selectedAsset?.assetId}
                 selectedNetworkId={selectedAsset?.networkId}
                 onSelect={(networkId, assetId) => {
-                  setSelectedAsset({ networkId, assetId });
+                  userPick.current = { networkId, assetId };
+                  setSelectedAsset(userPick.current);
                   setAmount(''); // Clear amount when switching assets
                   setEstimatedFee(0); // Reset fee estimate
                 }}
