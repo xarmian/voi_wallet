@@ -739,3 +739,63 @@ it('keeps a mapped ASA send as an ASA', async () => {
   );
   await screen.unmount();
 });
+
+it('drops a manual pick when a new payment request names the same asset and network', async () => {
+  const mappings = [
+    mapping('usdc', [
+      token(NetworkId.VOI_MAINNET, 302190),
+      token(NetworkId.ALGORAND_MAINNET, 31566704),
+    ]),
+  ];
+  mockBalances[VOI].assets = [holding(302190)];
+  mockBalances[ALGO].assets = [holding(31566704)];
+  setMappedBalances(mappings);
+  mockRouteParams = {
+    assetId: 302190,
+    networkId: VOI,
+    recipient: PAYEE,
+    amount: '1000000',
+  };
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-31566704`));
+  expect(screen.getByTestId('selected-asset').props.children).toBe(
+    `${ALGO}:31566704`
+  );
+  mockRouteParams = {
+    assetId: 302190,
+    networkId: VOI,
+    recipient: PAYEE,
+    amount: '5000000',
+  };
+  await screen.rerender(<SendScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('selected-asset').props.children).toBe(
+    `${VOI}:302190`
+  );
+  await screen.unmount();
+});
+
+it('selects nothing and lists no previous options while a new route is still building', async () => {
+  mockRouteParams = { networkId: VOI, recipient: PAYEE };
+  const alert = jest.spyOn(Alert, 'alert');
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:0`);
+  mockGetSingleAssetBalance.mockReturnValue(new Promise(() => {}));
+  mockRouteParams = { assetId: 999999, networkId: ALGO, recipient: PAYEE };
+  await screen.rerender(<SendScreen />);
+  await prepareSend(screen);
+  // With no options yet the selector isn't rendered; either way nothing is selected.
+  expect(
+    screen.queryByTestId('selected-asset')?.props.children ??
+      'undefined:undefined'
+  ).toBe('undefined:undefined');
+  expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
+  await act(async () => {
+    await mockButtonPress.get('Send Transaction')!();
+  });
+  expect(alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await screen.unmount();
+});

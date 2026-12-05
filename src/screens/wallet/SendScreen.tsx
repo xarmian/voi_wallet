@@ -365,11 +365,21 @@ export default function SendScreen() {
   } | null>(null);
 
   const userPick = useRef<SendOption | null>(null);
+  // Identifies the request Send was opened for. A new payment request for the
+  // same asset and network is still a new request, so its prefill fields are
+  // part of the key: a manual pick never carries over from an earlier one.
+  // qrResult is left out because Send clears it after reading it.
   const optionRouteKey = JSON.stringify([
     routeParams?.asset,
     routeParams?.assetId,
     routeParams?.networkId,
     contextMappingId,
+    routeParams?.recipient,
+    routeParams?.amount,
+    routeParams?.note,
+    routeParams?.label,
+    routeParams?.fee,
+    routeParams?.isXnote,
   ]);
   const [completedOptionRoute, setCompletedOptionRoute] = useState<
     string | null
@@ -378,8 +388,9 @@ export default function SendScreen() {
 
   useEffect(() => {
     userPick.current = null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection before its asynchronous option build finishes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection and options before its asynchronous option build finishes.
     setSelectedAsset(null);
+    setAssetOptions([]);
   }, [optionRouteKey]);
 
   // Single-network AccountBalance for the effective transaction network, stored
