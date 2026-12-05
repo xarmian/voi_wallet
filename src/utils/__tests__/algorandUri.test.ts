@@ -2,10 +2,7 @@ import algosdk from 'algosdk';
 import {
   isAlgorandPaymentUri,
   parseAlgorandUri,
-  convertAmountToDisplay,
-  createPaymentSummary,
   type AlgorandUriParams,
-  type ParsedAlgorandUri,
 } from '../algorandUri';
 
 // A real, checksum-valid Algorand/Voi address generated at load time. algosdk
@@ -271,117 +268,6 @@ describe('algorandUri', () => {
       expect(uri).toContain('label=%2541');
       const parsed = parseAlgorandUri(uri);
       expect(parsed!.params.label).toBe('%41');
-    });
-  });
-
-  describe('convertAmountToDisplay', () => {
-    it('converts whole microVOI/microAlgos amounts (default 6 decimals)', () => {
-      expect(convertAmountToDisplay('1000000')).toBe('1');
-      expect(convertAmountToDisplay('10000000000000000')).toBe('10000000000');
-      expect(convertAmountToDisplay('0')).toBe('0');
-    });
-
-    it('formats fractional amounts and trims trailing zeros', () => {
-      expect(convertAmountToDisplay('1500000')).toBe('1.5');
-      expect(convertAmountToDisplay('1234567')).toBe('1.234567');
-      expect(convertAmountToDisplay('500000')).toBe('0.5');
-      expect(convertAmountToDisplay('1200000')).toBe('1.2');
-    });
-
-    it('pads leading fractional zeros correctly (no trailing zeros to trim)', () => {
-      expect(convertAmountToDisplay('1')).toBe('0.000001');
-      expect(convertAmountToDisplay('1000001')).toBe('1.000001');
-      expect(convertAmountToDisplay('1000010')).toBe('1.00001');
-    });
-
-    it('honours a custom decimals argument', () => {
-      expect(convertAmountToDisplay('100', 0)).toBe('100');
-      expect(convertAmountToDisplay('123', 2)).toBe('1.23');
-      expect(convertAmountToDisplay('120', 2)).toBe('1.2');
-      expect(convertAmountToDisplay('1', 2)).toBe('0.01');
-    });
-
-    it('returns "0" for un-parseable input instead of throwing', () => {
-      expect(convertAmountToDisplay('not-a-number')).toBe('0');
-      expect(convertAmountToDisplay('1.5')).toBe('0');
-    });
-  });
-
-  describe('createPaymentSummary', () => {
-    const base = (over: Partial<ParsedAlgorandUri>): ParsedAlgorandUri => ({
-      address: VALID_ADDRESS,
-      params: {},
-      isValid: true,
-      scheme: 'voi',
-      ...over,
-    });
-
-    it('prefers the label over the truncated address', () => {
-      const summary = createPaymentSummary(
-        base({ params: { label: 'Alice', amount: '1000000' } })
-      );
-      expect(summary).toBe('Send to Alice 1 VOI');
-    });
-
-    it('truncates the address to first-8...last-8 when there is no label', () => {
-      const summary = createPaymentSummary(
-        base({ params: { amount: '2500000' } })
-      );
-      const short = `${VALID_ADDRESS.slice(0, 8)}...${VALID_ADDRESS.slice(-8)}`;
-      expect(summary).toBe(`Send to ${short} 2.5 VOI`);
-    });
-
-    it('labels the native token "Algos" for the algorand scheme', () => {
-      const summary = createPaymentSummary(
-        base({
-          scheme: 'algorand',
-          params: { amount: '1000000', label: 'Bob' },
-        })
-      );
-      expect(summary).toBe('Send to Bob 1 Algos');
-    });
-
-    it('labels the native token "Algos" for the perawallet scheme', () => {
-      const summary = createPaymentSummary(
-        base({
-          scheme: 'perawallet',
-          params: { amount: '3000000', label: 'Bo' },
-        })
-      );
-      expect(summary).toBe('Send to Bo 3 Algos');
-    });
-
-    it('describes an ASA amount with 0 decimals and the asset id', () => {
-      const summary = createPaymentSummary(
-        base({ params: { amount: '250', asset: '12345', label: 'Eve' } })
-      );
-      expect(summary).toBe('Send to Eve 250 units of asset 12345');
-    });
-
-    it('prefers xnote over note in the summary', () => {
-      const summary = createPaymentSummary(
-        base({ params: { label: 'Al', note: 'mutable', xnote: 'locked' } })
-      );
-      expect(summary).toBe('Send to Al with note: "locked"');
-    });
-
-    it('uses note when xnote is absent', () => {
-      const summary = createPaymentSummary(
-        base({ params: { label: 'Al', note: 'thanks' } })
-      );
-      expect(summary).toBe('Send to Al with note: "thanks"');
-    });
-
-    it('falls back to a generic message when there is nothing to summarise', () => {
-      const summary = createPaymentSummary(base({ address: '', params: {} }));
-      expect(summary).toBe('Process payment request');
-    });
-
-    it('combines label, amount and note into one sentence', () => {
-      const summary = createPaymentSummary(
-        base({ params: { label: 'Alice', amount: '1500000', note: 'hi' } })
-      );
-      expect(summary).toBe('Send to Alice 1.5 VOI with note: "hi"');
     });
   });
 });

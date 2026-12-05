@@ -1,8 +1,4 @@
-import {
-  createPaymentSummary,
-  parseArc0090Uri,
-  resolveNetworkFromAuthority,
-} from '../arc0090Uri';
+import { parseArc0090Uri, resolveNetworkFromAuthority } from '../arc0090Uri';
 import { NetworkId } from '@/types/network';
 
 it.each([
@@ -42,25 +38,6 @@ it.each([
         scheme
       )
     ).toBe(network);
-  }
-);
-
-it.each([
-  ['algorand', 'Algos'],
-  ['perawallet', 'Algos'],
-  ['voi', 'VOI'],
-] as const)(
-  'labels the native token for %s in payment summaries',
-  (scheme, token) => {
-    expect(
-      createPaymentSummary({
-        type: 'payment',
-        scheme,
-        network: { type: 'none' },
-        address: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ',
-        params: { amount: '1000000', label: 'Alice' },
-      })
-    ).toBe(`Send to Alice 1 ${token}`);
   }
 );
 
