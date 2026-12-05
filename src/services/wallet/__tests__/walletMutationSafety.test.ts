@@ -32,7 +32,9 @@ jest.mock('../../secure/AccountSecureStorage', () => ({
   },
 }));
 
+import algosdk from 'algosdk';
 import { storage, secureStorage } from '@/platform';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
 import {
   AccountExistsError,
@@ -55,6 +57,61 @@ beforeEach(() => {
 });
 
 afterEach(() => jest.restoreAllMocks());
+
+it('createStandardAccount resolves with the stored account when journal finishing fails', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest
+    .mocked(AccountSecureStorage.commitPendingCreate)
+    .mockRejectedValueOnce(new Error('journal commit failed'));
+
+  const account = await Service.createStandardAccount({
+    type: AccountType.STANDARD,
+    label: 'Created',
+  });
+
+  expect(readWallet().accounts).toEqual([
+    expect.objectContaining({ id: account.id, address: account.address }),
+  ]);
+  expect(
+    AccountSecureStorage.deleteAccountIfAttemptMatches
+  ).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(
+    expect.any(String),
+    'journal commit failed'
+  );
+  expect(account.mnemonic).toBeTruthy();
+  expect(JSON.stringify(warn.mock.calls).includes(account.mnemonic!)).toBe(
+    false
+  );
+});
+
+it('importStandardAccount resolves when journal finishing fails, then refuses the stored phrase as a duplicate', async () => {
+  const mnemonic = algosdk.secretKeyToMnemonic(algosdk.generateAccount().sk);
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest
+    .mocked(AccountSecureStorage.commitPendingCreate)
+    .mockRejectedValueOnce(new Error('journal commit failed'));
+  const request = { type: AccountType.STANDARD as const, mnemonic };
+
+  const account = await Service.importStandardAccount(request);
+
+  expect(readWallet().accounts).toEqual([
+    expect.objectContaining({ id: account.id, address: account.address }),
+  ]);
+  expect(
+    AccountSecureStorage.deleteAccountIfAttemptMatches
+  ).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn).toHaveBeenCalledWith(
+    expect.any(String),
+    'journal commit failed'
+  );
+  expect(JSON.stringify(warn.mock.calls).includes(mnemonic)).toBe(false);
+  await expect(Service.importStandardAccount(request)).rejects.toBeInstanceOf(
+    AccountExistsError
+  );
+});
 
 it('preserves a new account while avatar metadata updates run concurrently (#5)', async () => {
   const first = await Service.createStandardAccount({
