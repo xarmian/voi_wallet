@@ -87,6 +87,7 @@ interface SendScreenRouteParams {
   asset?: string;
   fee?: string; // Transaction fee in microunits from URI
   isXnote?: boolean; // Whether the note is non-modifiable (xnote)
+  qrResult?: string; // Scanned data handed back by the QR scanner
 }
 
 export default function SendScreen() {
@@ -164,6 +165,9 @@ export default function SendScreen() {
 
   // Resolve the correct assetId for the selected network
   useEffect(() => {
+    // A lookup still in flight when the request or network changes is
+    // superseded: its asset must not become the new request's asset.
+    let cancelled = false;
     const resolveAssetId = async () => {
       const initialAssetId = routeParams?.asset
         ? isNaN(parseInt(routeParams.asset, 10))
@@ -178,6 +182,7 @@ export default function SendScreen() {
 
       // Get all mappings
       const mappings = await tokenMappingService.getTokenMappings();
+      if (cancelled) return;
 
       const mapping = contextMappingId
         ? mappings.find((m) => m.mappingId === contextMappingId)
@@ -207,6 +212,9 @@ export default function SendScreen() {
     };
 
     resolveAssetId();
+    return () => {
+      cancelled = true;
+    };
   }, [
     selectedNetworkId,
     contextMappingId,
@@ -235,9 +243,65 @@ export default function SendScreen() {
   // Track if note is non-modifiable (xnote from ARC-0090)
   const [isNoteReadOnly, setIsNoteReadOnly] = useState(false);
 
+  // Identifies the request Send was opened for. A new payment request for the
+  // same asset and network is still a new request, so its prefill fields are
+  // part of the key: a manual pick never carries over from an earlier one.
+  // qrResult is left out because Send clears it after reading it.
+  const optionRouteKey = JSON.stringify([
+    routeParams?.asset,
+    routeParams?.assetId,
+    routeParams?.networkId,
+    contextMappingId,
+    routeParams?.recipient,
+    routeParams?.amount,
+    routeParams?.note,
+    routeParams?.label,
+    routeParams?.fee,
+    routeParams?.isXnote,
+  ]);
+  // The request the prefill below last ran for (null before the first run).
+  const prefilledRouteKey = useRef<string | null>(null);
+  // Fee estimates are asynchronous: only the most recently started one may
+  // write the fee, and a new request discards any still in flight.
+  const feeEstimateSeq = useRef(0);
+  // Bumped when a new request resets the form, so the fee is re-estimated on
+  // the following render, from the new request's values.
+  const [feeRequestNonce, setFeeRequestNonce] = useState(0);
+  // Clears the fee and discards any estimate still in flight, so a fee priced
+  // for the previous selection cannot land after the clear.
+  const clearFeeEstimate = () => {
+    feeEstimateSeq.current += 1;
+    setEstimatedFee(0);
+  };
+
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
     let cancelled = false;
+    if (prefilledRouteKey.current !== optionRouteKey) {
+      const isFirstRun = prefilledRouteKey.current === null;
+      prefilledRouteKey.current = optionRouteKey;
+      // React Navigation updates the params of an already-open Send in place,
+      // so the previous request's values would otherwise stay next to the new
+      // one. Params carrying only a scanned `qrResult` fill in a recipient for
+      // the request being edited rather than starting a new one: when they
+      // reach an open Send, its amount and note stay.
+      if (!isFirstRun && !routeParams?.qrResult) {
+        setRecipientInput('');
+        setAmount('');
+        setNote('');
+        setIsNoteReadOnly(false);
+        setResolvedName(null);
+        // The resolved address is what Send actually sends to: clear it with
+        // the field, or the previous request's address stays the target until
+        // the debounced resolver catches up. Clearing it also re-runs the
+        // resolver when the new request names the same recipient.
+        setRecipientAddress('');
+        setNameResolutionError(null);
+        setEstimatedFee(0);
+        feeEstimateSeq.current += 1;
+        setFeeRequestNonce((n) => n + 1);
+      }
+    }
     if (routeParams) {
       if (
         routeParams.recipient &&
@@ -339,7 +403,7 @@ export default function SendScreen() {
     // `currentNetwork` is the fallback network for the decimals lookup when the
     // deep link omits one (see prefillNetworkId above); it must be a dependency
     // so the prefill re-resolves if that fallback changes.
-  }, [routeParams, currentNetwork]);
+  }, [routeParams, currentNetwork, optionRouteKey]);
 
   const activeAccount = useActiveAccount();
 
@@ -365,22 +429,6 @@ export default function SendScreen() {
   } | null>(null);
 
   const userPick = useRef<SendOption | null>(null);
-  // Identifies the request Send was opened for. A new payment request for the
-  // same asset and network is still a new request, so its prefill fields are
-  // part of the key: a manual pick never carries over from an earlier one.
-  // qrResult is left out because Send clears it after reading it.
-  const optionRouteKey = JSON.stringify([
-    routeParams?.asset,
-    routeParams?.assetId,
-    routeParams?.networkId,
-    contextMappingId,
-    routeParams?.recipient,
-    routeParams?.amount,
-    routeParams?.note,
-    routeParams?.label,
-    routeParams?.fee,
-    routeParams?.isXnote,
-  ]);
   const [completedOptionRoute, setCompletedOptionRoute] = useState<
     string | null
   >(null);
@@ -1100,13 +1148,19 @@ export default function SendScreen() {
   // change alone would be a no-op (no amount to price). `updateFeeEstimate` is a
   // fresh closure each render and is declared below by design; adding it to the
   // deps would re-run this effect every render.
+  // A new payment request also re-estimates: the prefill resets the fee to 0,
+  // and a request carrying the same amount as the previous one leaves `amount`
+  // unchanged, so keying on `amount` alone would leave the fee at 0. The
+  // prefill bumps `feeRequestNonce` rather than this effect keying on the
+  // request itself, so the estimate runs one render later and prices the new
+  // request's amount and note, not the previous one's.
   useEffect(() => {
     if (amount && parseFloat(amount) > 0) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` only (see the item-3 note above); updateFeeEstimate omitted on purpose.
-  }, [amount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` and the request (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [amount, feeRequestNonce]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -1141,6 +1195,9 @@ export default function SendScreen() {
   // Adding `isEnvoiEnabled` to the deps would only re-trigger identical
   // resolutions (churn) without any correctness benefit, so it is left out.
   useEffect(() => {
+    // A resolution still in flight when the input or a new payment request
+    // changes is superseded: its result must not become the send target.
+    let cancelled = false;
     const resolveRecipient = async () => {
       if (!recipientInput.trim()) {
         setRecipientAddress('');
@@ -1148,6 +1205,7 @@ export default function SendScreen() {
         setNameResolutionError(null);
         setSearchResults([]);
         setIsSearchingNames(false);
+        setIsResolvingName(false);
         return;
       }
 
@@ -1160,6 +1218,7 @@ export default function SendScreen() {
           input === recipientAddress ||
           (resolvedName && input === resolvedName)
         ) {
+          setIsResolvingName(false);
           return;
         }
       }
@@ -1169,6 +1228,7 @@ export default function SendScreen() {
         setNameResolutionError(null);
 
         const resolvedAddress = await resolveAddressOrName(input);
+        if (cancelled) return;
 
         if (resolvedAddress) {
           setRecipientAddress(resolvedAddress);
@@ -1189,12 +1249,17 @@ export default function SendScreen() {
           }
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('Failed to resolve recipient:', error);
         setRecipientAddress('');
         setResolvedName(null);
         setNameResolutionError('Failed to resolve');
       } finally {
-        setIsResolvingName(false);
+        // A superseded run leaves the flag to the run that replaced it, which
+        // clears it on every exit path.
+        if (!cancelled) {
+          setIsResolvingName(false);
+        }
       }
     };
 
@@ -1202,6 +1267,7 @@ export default function SendScreen() {
     const timeoutId = setTimeout(resolveRecipient, 500);
 
     return () => {
+      cancelled = true;
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` intentionally omitted; see the item-4 decision note above this effect.
@@ -1413,6 +1479,9 @@ export default function SendScreen() {
   );
 
   const updateFeeEstimate = async () => {
+    // Only the newest estimate may write the fee (see feeEstimateSeq).
+    feeEstimateSeq.current += 1;
+    const seq = feeEstimateSeq.current;
     try {
       if (!activeAccount) return;
 
@@ -1436,7 +1505,9 @@ export default function SendScreen() {
           tokenId: contextNftToken.tokenId,
           networkId: contextNftToken.networkId as NetworkId,
         });
-        setEstimatedFee(cost.fee);
+        if (seq === feeEstimateSeq.current) {
+          setEstimatedFee(cost.fee);
+        }
         return;
       }
 
@@ -1464,7 +1535,9 @@ export default function SendScreen() {
         networkId: effectiveNetworkId,
       });
 
-      setEstimatedFee(cost.fee);
+      if (seq === feeEstimateSeq.current) {
+        setEstimatedFee(cost.fee);
+      }
     } catch (error) {
       console.error('Failed to estimate fee:', redactError(error));
     }
@@ -1699,6 +1772,7 @@ export default function SendScreen() {
     setShowAssetSelector(false);
     // Clear amount when asset changes to avoid confusion
     setAmount('');
+    clearFeeEstimate();
   };
 
   const getAvailableAssets = () => {
@@ -1806,7 +1880,7 @@ export default function SendScreen() {
                   userPick.current = { networkId, assetId };
                   setSelectedAsset(userPick.current);
                   setAmount(''); // Clear amount when switching assets
-                  setEstimatedFee(0); // Reset fee estimate
+                  clearFeeEstimate();
                 }}
                 disabled={isSending}
               />

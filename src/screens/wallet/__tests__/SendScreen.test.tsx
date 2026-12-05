@@ -45,6 +45,8 @@ let mockMultiNetworkBalance: unknown;
 let mockRouteParams: Record<string, unknown> | undefined;
 let mockBalances: Record<string, AccountBalance>;
 let mockTokenMappings: unknown[];
+// When set, getTokenMappings waits for it before answering.
+let mockTokenMappingsGate: Promise<void> | null;
 
 const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
@@ -101,7 +103,10 @@ jest.mock('@/services/token-mapping', () => ({
   __esModule: true,
   default: {
     getCachedMappings: () => mockTokenMappings,
-    getTokenMappings: async () => mockTokenMappings,
+    getTokenMappings: async () => {
+      if (mockTokenMappingsGate) await mockTokenMappingsGate;
+      return mockTokenMappings;
+    },
   },
 }));
 
@@ -146,7 +151,12 @@ jest.mock('@react-navigation/native', () => ({
     dispatch: jest.fn(),
   }),
   CommonActions: { navigate: jest.fn() },
-  useFocusEffect: () => {},
+  // The screen is always focused here: run the focus callback as an effect,
+  // re-running when the callback changes, as the real hook does while focused.
+  useFocusEffect: (callback: () => void | (() => void)) => {
+    const { useEffect } = require('react');
+    useEffect(() => callback(), [callback]);
+  },
 }));
 
 jest.mock('@/hooks/useThemedStyles', () => ({
@@ -339,6 +349,7 @@ beforeEach(() => {
   mockRouteParams = undefined;
   mockBalances = {};
   mockTokenMappings = [];
+  mockTokenMappingsGate = null;
   jest
     .mocked(SecureKeyManager.getSigningInfo)
     .mockReset()
@@ -616,6 +627,422 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     expect(assetInfoNetworks).not.toContain(ALGO);
     expect(screen.getByDisplayValue('1')).toBeTruthy();
     await settle();
+  });
+});
+
+describe('SendScreen: a new payment request replaces the previous one', () => {
+  const RECIPIENT_A = require('algosdk').generateAccount().addr.toString();
+  const RECIPIENT_B = require('algosdk').generateAccount().addr.toString();
+  const NOTE_PLACEHOLDER = 'Add a note...';
+  const RECIPIENT_PLACEHOLDER = 'Enter address';
+  const LINK_1 = {
+    recipient: RECIPIENT_A,
+    amount: '100000000',
+    note: 'invoice 7',
+    isXnote: true,
+    label: 'Shop',
+    fee: '5000',
+  };
+
+  /** Deliver a new set of route params to the already-mounted screen. */
+  const deliver = async (
+    screen: Awaited<ReturnType<typeof render>>,
+    params: Record<string, unknown> | undefined
+  ) => {
+    mockRouteParams = params;
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+  };
+
+  it('clears the previous amount, note, label and fee when the new link carries none', async () => {
+    // Keep the link's own fee on screen: an estimate that never settles cannot
+    // replace it.
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    mockRouteParams = LINK_1;
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    // Link 1 prefilled everything it carries.
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_A
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+    expect(screen.getByPlaceholderText(NOTE_PLACEHOLDER).props.editable).toBe(
+      false
+    );
+    expect(screen.getByText(/Estimated Fee: 0\.005/)).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.queryByDisplayValue('100')).toBeNull();
+    expect(screen.queryByDisplayValue('invoice 7')).toBeNull();
+    expect(screen.getByPlaceholderText(NOTE_PLACEHOLDER).props.editable).toBe(
+      true
+    );
+    expect(screen.queryByText(/Fixed/)).toBeNull();
+    expect(screen.queryByText(/Shop/)).toBeNull();
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
+  it("applies the new link's amount and clears the previous note", async () => {
+    mockRouteParams = LINK_1;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '2'
+    );
+    const noteInput = screen.getByPlaceholderText(NOTE_PLACEHOLDER);
+    expect(noteInput.props.value).toBe('');
+    expect(noteInput.props.editable).toBe(true);
+  });
+
+  it('re-estimates the fee when the new link carries the same amount', async () => {
+    // The estimate resolves to 0.001 (beforeEach). Both links ask for 2, so the
+    // amount field does not change between them; the fee must still be shown
+    // for the new request rather than left at the reset value.
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '2000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '2'
+    );
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
+  it("sends only to the new link's recipient, never the previous one", async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation(async (input: string) => input);
+
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    // Let the debounced recipient resolver settle on link 1's address.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    const pressSend = async () => {
+      const send = mockButtonPress.get('Send Transaction');
+      expect(send).toBeDefined();
+      await act(async () => {
+        await send!();
+      });
+    };
+    const confirmedRecipients = () =>
+      mockNavigate.mock.calls
+        .filter((c) => c[0] === 'TransactionConfirmation')
+        .map((c) => (c[1] as { recipient: string }).recipient);
+
+    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
+    await pressSend();
+    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
+
+    // Once the resolver has run, Send goes to link 2's recipient.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+  });
+
+  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    // Link 1's recipient resolves only when the test says so.
+    const lateA = makeDeferred<string>();
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation((input: string) =>
+        input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
+      );
+
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    // The debounce fires and link 1's resolution starts, still pending.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
+    // Link 1's resolution finishes after link 2 arrived.
+    await act(async () => {
+      lateA.resolve(RECIPIENT_A);
+    });
+    await settle();
+
+    const pressSend = async () => {
+      const send = mockButtonPress.get('Send Transaction');
+      expect(send).toBeDefined();
+      await act(async () => {
+        await send!();
+      });
+    };
+    const confirmedRecipients = () =>
+      mockNavigate.mock.calls
+        .filter((c) => c[0] === 'TransactionConfirmation')
+        .map((c) => (c[1] as { recipient: string }).recipient);
+
+    await pressSend();
+    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+  });
+
+  it('re-resolves the recipient when the new link names the same one', async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation(async (input: string) => input);
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_A, amount: '200000' });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    // The address is resolved again, so Send is not left without a target.
+    const send = mockButtonPress.get('Send Transaction');
+    expect(send).toBeDefined();
+    await act(async () => {
+      await send!();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient: RECIPIENT_A, amount: '0.2' })
+    );
+  });
+
+  it("drops the previous request's pending fee when the new one has no amount", async () => {
+    // No estimate starts for link 2 (it has no amount), so only the reset can
+    // discard link 1's estimate still in flight.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(() => late.promise);
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalled();
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
+  it("never shows a fee estimated for the previous request's inputs", async () => {
+    // Any estimate priced on link 1's amount (100) finishes late, with 0.009;
+    // estimates for link 2's amount (2) finish at once with 0.001.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(
+      (p: { amount?: bigint | number }) =>
+        p.amount !== undefined && BigInt(p.amount) === 100000000n
+          ? late.promise
+          : Promise.resolve({ fee: 1000 })
+    );
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+
+    expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
+  it('never shows a fee estimated before an asset switch', async () => {
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    // Estimates on VOI finish late, with 0.009; on ALGO at once, with 0.001.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(
+      (p: { networkId?: string }) =>
+        p.networkId === VOI ? late.promise : Promise.resolve({ fee: 1000 })
+    );
+
+    const screen = await render(<SendScreen />);
+    await settle();
+    await screen.findByLabelText(MAX_LABEL);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '1'
+    );
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId: VOI })
+    );
+
+    // Switch to the ALGO asset while the VOI estimate is still pending.
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-0`));
+    });
+    await settle();
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+    expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
+
+    // An amount on the new asset is priced on its own network.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '0.5'
+    );
+    await settle();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
+  it("never gives the new request the previous link's asset when its lookup finishes late", async () => {
+    // Link 1 names asset 12345; the mapping lookup it starts answers late.
+    const gate = makeDeferred<void>();
+    mockTokenMappingsGate = gate.promise;
+    mockTokenMappings = [
+      {
+        mappingId: 'm12345',
+        tokens: [{ networkId: VOI, assetId: 12345 }],
+      },
+    ];
+    mockRouteParams = { networkId: VOI, asset: '12345' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    // Link 2 names no asset: a native send.
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '1000000' });
+    await act(async () => {
+      gate.resolve();
+    });
+    await settle();
+    // Still the native token's 6-decimal amount field, not link 1's asset's.
+    expect(screen.queryByPlaceholderText(AMOUNT_PLACEHOLDER)).not.toBeNull();
+    // An amount entered now is priced against the asset Send has settled on.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '2'
+    );
+    await settle();
+
+    // The amount is priced as the native token, not as link 1's asset.
+    const lastEstimate = mockEstimateTransactionCost.mock.calls.at(-1)?.[0];
+    expect(lastEstimate).toEqual(
+      expect.objectContaining({ assetType: 'voi', assetId: undefined })
+    );
+  });
+
+  it('keeps the amount and note when qrResult-only params reach an open Send', async () => {
+    mockRouteParams = {
+      recipient: RECIPIENT_A,
+      amount: '100000000',
+      note: 'invoice 7',
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+
+    // A bare scanned address delivered in place, as `qrResult` only.
+    await deliver(screen, { qrResult: RECIPIENT_B });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+
+    // Send then clears the consumed qrResult from its params.
+    await deliver(screen, { qrResult: undefined });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+  });
+
+  it("never writes the previous link's late amount into the new request", async () => {
+    const decimals = makeDeferred<{ params: { decimals: number } }>();
+    mockGetAssetInfo.mockReturnValue(decimals.promise);
+    mockRouteParams = { networkId: VOI, asset: '12345', amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockGetAssetInfo).toHaveBeenCalledWith(VOI, 12345);
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+
+    // Link 1's decimals lookup finishes only after link 2 arrived.
+    await act(async () => {
+      decimals.resolve({ params: { decimals: 6 } });
+    });
+    await settle();
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.queryByDisplayValue('1')).toBeNull();
+    expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('');
   });
 });
 
