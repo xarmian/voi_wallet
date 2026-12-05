@@ -2,7 +2,8 @@
 // restore sets it: a record whose id is in the quarantine registry is never
 // written over that id. The keyed writer takes the fresh-id route where its
 // slot reads key-matches; the key-less writer takes it whatever the slot holds.
-// An id outside the registry, and a call without the guard, behave as before.
+// An id outside the registry, and an ordinary restore on a device with a PIN,
+// behave as before. Every restore on a device with no PIN is also guarded.
 // The registry is read inside the writer's mutex task, before any write; a read
 // that fails or times out throws with nothing written. Real
 // AccountSecureStorage and reconcile; only the platform is in memory.
@@ -40,6 +41,7 @@ import {
   SECRET,
   boot,
   mockPlatform,
+  pinDeviceWithTwoOrphans,
   readRegistry,
   resetAll,
   slotState,
@@ -269,8 +271,8 @@ describe('storeAccountForRestore with noInPlaceForQuarantined', () => {
     ]);
   });
 
-  it('without the guard a registry id whose slot reads key-matches is written in place as before, and the registry is not read', async () => {
-    const orphan = await forgottenPinDevice();
+  it('on a device with a PIN a registry id whose slot reads key-matches is written in place, and the registry is not read', async () => {
+    const { formatA: orphan } = await pinDeviceWithTwoOrphans();
     const registryRead = spyRegistryRead();
 
     for (const opts of [undefined, { noInPlaceForQuarantined: false }]) {
@@ -375,8 +377,8 @@ describe('storeKeylessAccountForRestore with noInPlaceForQuarantined', () => {
     expect(result).toMatchObject({ id: 'watch-1', reassigned: false });
   });
 
-  it('without the guard a key-less record on a registry id whose slot is empty keeps that id as before, and the registry is not read', async () => {
-    await forgottenPinDevice();
+  it('on a device with a PIN a key-less record on a registry id whose slot is empty keeps its id, and the registry is not read', async () => {
+    await pinDeviceWithTwoOrphans();
     mockPlatform.__secure.delete(SECRET('orphan-a'));
     const registryRead = spyRegistryRead();
 

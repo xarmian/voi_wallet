@@ -1,5 +1,6 @@
-// Every restore writer the accounts step calls gets the found-key guard from
-// the forgotten-PIN option: on with `removeOldPin`, off without it. One file
+// Every restore writer the accounts step calls gets the explicit found-key
+// guard option from `removeOldPin`. Independently, the writers also guard every
+// restore on a device with no PIN. One file
 // holds a record for each call site (keyed standard, rekeyed and post-quantum;
 // key-less flagged standard, watch, rekeyed, Ledger, remote signer and flagged
 // post-quantum). Real storage and Falcon; only the platform is in memory.
@@ -124,7 +125,7 @@ beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
 });
 
-describe('the restore writers get the found-key guard from removeOldPin', () => {
+describe('the restore writers get the explicit found-key guard option from removeOldPin', () => {
   it.each([
     ['with removeOldPin', { removeOldPin: true }, true],
     ['without removeOldPin', {}, false],
