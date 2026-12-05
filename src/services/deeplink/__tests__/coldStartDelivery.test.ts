@@ -366,3 +366,53 @@ it.each([true, false])(
     service.cleanup();
   }
 );
+
+describe('payment links pass on only a network the URI states', () => {
+  // A valid address, so the payment URI passes validation.
+  const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  let service: DeepLinkService;
+  let nav: ReturnType<typeof makeNavRef>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockUrlListeners.length = 0;
+    mockLinking.getInitialURL.mockResolvedValue(null);
+    service = new DeepLinkService();
+    nav = makeNavRef();
+    service.setNavigationRef(nav.ref);
+  });
+
+  afterEach(() => {
+    service.cleanup();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const sendParams = async (url: string) => {
+    await service.initialize();
+    nav.becomeReady();
+    mockUrlListeners.forEach((listener) => listener({ url }));
+    await flush();
+    const call = nav.navigate.mock.calls.find(
+      ([name, params]) => name === 'Main' && params?.params?.screen === 'Send'
+    );
+    expect(call).toBeDefined();
+    return call![1].params.params as Record<string, unknown>;
+  };
+
+  it.each([
+    ['a network alias', `voi://net:voi-mainnet/${PAYEE}?asset=302190`],
+    ['the voi scheme', `voi://${PAYEE}?asset=302190`],
+  ])('%s is passed to Send as its network', async (_name, url) => {
+    expect((await sendParams(url)).networkId).toBe('voi-mainnet');
+  });
+
+  it('perawallet:// without an authority passes no network', async () => {
+    const params = await sendParams(`perawallet://${PAYEE}?asset=31566704`);
+    expect(params.asset).toBe('31566704');
+    expect(params).not.toHaveProperty('networkId');
+  });
+});

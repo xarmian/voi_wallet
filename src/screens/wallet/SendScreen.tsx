@@ -178,12 +178,14 @@ export default function SendScreen() {
       // Get all mappings
       const mappings = await tokenMappingService.getTokenMappings();
 
-      const mapping = findMappingForRouteAsset(
-        mappings,
-        initialAssetId,
-        contextNetworkId,
-        routeNamesNetwork
-      );
+      const mapping = contextMappingId
+        ? mappings.find((m) => m.mappingId === contextMappingId)
+        : findMappingForRouteAsset(
+            mappings,
+            initialAssetId,
+            contextNetworkId,
+            routeNamesNetwork
+          );
 
       if (mapping) {
         // Find the token for the selected network
@@ -204,6 +206,7 @@ export default function SendScreen() {
     resolveAssetId();
   }, [
     selectedNetworkId,
+    contextMappingId,
     routeParams?.assetId,
     routeParams?.asset,
     contextNetworkId,

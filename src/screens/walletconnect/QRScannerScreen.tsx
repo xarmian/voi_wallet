@@ -3,6 +3,7 @@ import { scopedNavigation } from '@/services/navigation/scopedNavigation';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import algosdk from 'algosdk';
+import { NetworkId } from '@/types/network';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import QRScanner from '@/components/walletconnect/QRScanner';
@@ -67,6 +68,11 @@ export default function QRScannerScreen({ navigation, route }: Props) {
       }
 
       const params: Record<string, any> = {};
+      if (parsed.scheme === 'algorand') {
+        params.networkId = NetworkId.ALGORAND_MAINNET;
+      } else if (parsed.scheme === 'voi') {
+        params.networkId = NetworkId.VOI_MAINNET;
+      }
 
       if (parsed.address) {
         params.recipient = parsed.address;

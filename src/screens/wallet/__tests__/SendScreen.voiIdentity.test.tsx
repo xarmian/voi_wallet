@@ -1,6 +1,6 @@
 import React from 'react';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import { render, act } from '@testing-library/react-native';
+import { render, act, fireEvent } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
 
 const VOI = 'voi-mainnet';
@@ -324,6 +324,79 @@ it('a payment request for an Algorand asset opened on Voi still offers its mappe
   expect(screen.getByTestId(`asset-option-${ALGO}-31566704`)).toBeTruthy();
   expect(screen.getByTestId('selected-asset').props.children).toBe(
     `${ALGO}:31566704`
+  );
+  await screen.unmount();
+});
+
+it('resolves the fee asset through the route mapping when an id collides', async () => {
+  const mappings: TokenMapping[] = [
+    {
+      mappingId: 'other',
+      name: 'Other',
+      verified: true,
+      tokens: [
+        {
+          networkId: NetworkId.VOI_MAINNET,
+          assetId: 5,
+          symbol: 'OTHER',
+          decimals: 0,
+        },
+      ],
+    },
+    {
+      mappingId: 'wanted',
+      name: 'Wanted',
+      verified: true,
+      tokens: [
+        {
+          networkId: NetworkId.ALGORAND_MAINNET,
+          assetId: 5,
+          symbol: 'WANTED',
+          decimals: 0,
+        },
+        {
+          networkId: NetworkId.VOI_MAINNET,
+          assetId: 7,
+          symbol: 'WANTED',
+          decimals: 0,
+        },
+      ],
+    },
+  ];
+  jest
+    .spyOn(tokenMappingService, 'getTokenMappings')
+    .mockResolvedValue(mappings);
+  mockBalances[VOI].assets = [
+    {
+      assetId: 5,
+      amount: 100n,
+      decimals: 0,
+      symbol: 'OTHER',
+      assetType: 'asa',
+    },
+    {
+      assetId: 7,
+      amount: 100n,
+      decimals: 0,
+      symbol: 'WANTED',
+      assetType: 'asa',
+    },
+  ];
+  mockMultiNetworkBalance = {
+    minBalance: 0n,
+    assets: combineAssets(
+      [{ networkId: NetworkId.VOI_MAINNET, balance: mockBalances[VOI] }],
+      mappings
+    ),
+  };
+  mockRouteParams = { assetId: 5, mappingId: 'wanted', networkId: VOI };
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  mockEstimateTransactionCost.mockClear();
+  await fireEvent.changeText(screen.getByPlaceholderText('0.'), '1');
+  await act(async () => {});
+  expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
+    expect.objectContaining({ assetId: 7, networkId: VOI })
   );
   await screen.unmount();
 });

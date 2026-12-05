@@ -52,6 +52,7 @@ interface MultiNetworkAssetRouteParams {
   assetId: number;
   accountId: string;
   mappingId?: string;
+  networkId?: NetworkId;
 }
 
 type NetworkRowItem =
@@ -72,7 +73,7 @@ export default function MultiNetworkAssetScreen() {
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const isSwapEnabled = useIsSwapEnabled();
-  const { assetName, assetId, accountId, mappingId } =
+  const { assetName, assetId, accountId, mappingId, networkId } =
     route.params as MultiNetworkAssetRouteParams;
 
   const { updateActivity } = useAuth();
@@ -107,9 +108,12 @@ export default function MultiNetworkAssetScreen() {
   // Also handles single-network assets (isMapped can be false)
   const mappedAsset = useMemo(() => {
     return multiNetworkBalance?.assets.find((a) =>
-      mappingId ? a.mappingId === mappingId : a.assetId === assetId
+      mappingId
+        ? a.mappingId === mappingId
+        : a.assetId === assetId &&
+          (!networkId || a.primaryNetwork === networkId)
     );
-  }, [multiNetworkBalance?.assets, mappingId, assetId]);
+  }, [multiNetworkBalance?.assets, mappingId, assetId, networkId]);
 
   // Check if swap is available on any network this asset exists on
   // NOTE: Must be defined AFTER mappedAsset
