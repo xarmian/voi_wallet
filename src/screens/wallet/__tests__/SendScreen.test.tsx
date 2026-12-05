@@ -859,6 +859,25 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     );
   });
 
+  it("drops the previous request's pending fee when the new one has no amount", async () => {
+    // No estimate starts for link 2 (it has no amount), so only the reset can
+    // discard link 1's estimate still in flight.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(() => late.promise);
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalled();
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
   it("never shows a fee estimated for the previous request's inputs", async () => {
     // Any estimate priced on link 1's amount (100) finishes late, with 0.009;
     // estimates for link 2's amount (2) finish at once with 0.001.
