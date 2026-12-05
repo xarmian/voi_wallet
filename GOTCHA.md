@@ -6,19 +6,19 @@ This document captures critical lessons learned during development to prevent fu
 
 **Problem**: React Native 0.81.5 contains three ProGuard rule files, but wires up only **one**.
 
-| File | Wired in? |
-| --- | --- |
-| `ReactAndroid/proguard-rules.pro` | ✅ `consumerProguardFiles` at `ReactAndroid/build.gradle.kts:504` |
-| `ReactAndroid/src/main/java/com/facebook/react/bridge/reactnative.pro` | ❌ referenced by no gradle script |
-| `ReactAndroid/src/main/java/com/facebook/hermes/reactexecutor/fbjni.pro` | ❌ referenced by no gradle script |
+| File                                                                     | Wired in?                                                         |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `ReactAndroid/proguard-rules.pro`                                        | ✅ `consumerProguardFiles` at `ReactAndroid/build.gradle.kts:504` |
+| `ReactAndroid/src/main/java/com/facebook/react/bridge/reactnative.pro`   | ❌ referenced by no gradle script                                 |
+| `ReactAndroid/src/main/java/com/facebook/hermes/reactexecutor/fbjni.pro` | ❌ referenced by no gradle script                                 |
 
 Reading those filenames and assuming their rules are active is the trap. They are dead files — **this app must supply their rules itself**, which it does via `extraProguardRules` in `app.config.js` (TASK-209 / PLAN-267).
 
 **What breaks if they go missing** (R8 only runs in release builds, so none of this shows up in development):
 
-- **`fbjni.pro` — `com.facebook.jni.HybridData`** is resolved by *field name* from C++. If R8 renames it, JNI init fails. `react-native-nitro-modules` carries unannotated `mHybridData` fields, so `react-native-quick-crypto` is directly exposed.
+- **`fbjni.pro` — `com.facebook.jni.HybridData`** is resolved by _field name_ from C++. If R8 renames it, JNI init fails. `react-native-nitro-modules` carries unannotated `mHybridData` fields, so `react-native-quick-crypto` is directly exposed.
 - **`reactnative.pro` — `**$$ReactModuleInfoProvider`** is loaded via `Class.forName` by `react-native-gesture-handler` and `@react-native-async-storage/async-storage`, whose fallback path reads the `@ReactModule` annotation reflectively. A stripped annotation is a **crash at launch**, not a degradation.
-- **`reactnative.pro` — `**$$PropsSetter`** is loaded via `Class.forName` by `ViewManagerPropertyUpdater`. `@react-native-community/slider` is a `SimpleViewManager`, *not* a `NativeModule`, so RN's blanket `NativeModule` keep does not cover it.
+- **`reactnative.pro` — `**$$PropsSetter`** is loaded via `Class.forName` by `ViewManagerPropertyUpdater`. `@react-native-community/slider` is a `SimpleViewManager`, _not_ a `NativeModule`, so RN's blanket `NativeModule` keep does not cover it.
 
 **Also worth knowing**:
 
@@ -39,6 +39,7 @@ const { initialize, wallet } = useWalletStore();
 ```
 
 **Error Messages You'll See**:
+
 - `ERROR The result of getSnapshot should be cached to avoid an infinite loop`
 - `ERROR Maximum update depth exceeded`
 - `ErrorBoundary caught an error: Maximum update depth exceeded`
@@ -47,9 +48,9 @@ const { initialize, wallet } = useWalletStore();
 
 ```typescript
 // ✅ GOOD - Stable references
-const prop1 = useWalletStore(state => state.prop1);
-const prop2 = useWalletStore(state => state.prop2);
-const prop3 = useWalletStore(state => state.prop3);
+const prop1 = useWalletStore((state) => state.prop1);
+const prop2 = useWalletStore((state) => state.prop2);
+const prop3 = useWalletStore((state) => state.prop3);
 ```
 
 ### ❌ NEVER: Return New Objects from Store Selectors
@@ -59,7 +60,7 @@ const prop3 = useWalletStore(state => state.prop3);
 ```typescript
 // ❌ BAD - Returns new object every time
 export const useBadHook = () =>
-  useWalletStore(state => ({
+  useWalletStore((state) => ({
     balance: state.balance,
     isLoading: state.isLoading,
     reload: () => state.loadBalance(),
@@ -73,7 +74,7 @@ export const useBadHook = () =>
 const resultCache = new Map();
 
 export const useGoodHook = (accountId: string) =>
-  useWalletStore(state => {
+  useWalletStore((state) => {
     const accountState = state.accountStates[accountId];
 
     // Only create new object if data actually changed
@@ -101,14 +102,14 @@ export const useGoodHook = (accountId: string) =>
 
 ```typescript
 // ❌ BAD - Can coerce BigInt to number
-amount: txn['payment-transaction']?.amount || 0
+amount: txn['payment-transaction']?.amount || 0;
 ```
 
 **Solution**: Use nullish coalescing (`??`) to preserve BigInt types:
 
 ```typescript
 // ✅ GOOD - Preserves BigInt values
-amount: txn['payment-transaction']?.amount ?? 0
+amount: txn['payment-transaction']?.amount ?? 0;
 ```
 
 ### ❌ NEVER: Assume Transaction Data Structure
@@ -117,7 +118,9 @@ amount: txn['payment-transaction']?.amount ?? 0
 
 ```typescript
 // ❌ BAD - Misses type-specific data
-amount: txn['payment-transaction']?.amount || txn['asset-transfer-transaction']?.amount || 0
+amount: txn['payment-transaction']?.amount ||
+  txn['asset-transfer-transaction']?.amount ||
+  0;
 ```
 
 **Solution**: Explicitly check transaction types:
@@ -156,28 +159,34 @@ const resetForm = async () => {
 };
 
 // ✅ GOOD - Non-blocking call in event handler
-onPress: () => { resetForm(); }
+onPress: () => {
+  resetForm();
+};
 ```
 
 ## 🛡️ Best Practices to Follow
 
 ### 1. Store Selectors
+
 - Always use individual selectors: `useStore(state => state.prop)`
 - Never destructure: `const { prop } = useStore()`
 - Cache objects returned from selectors using Maps or module-level variables
 - Use `Object.freeze()` on cached objects to ensure immutability
 
 ### 2. Type Safety with BigInt
+
 - Use `number | bigint` types for Algorand amounts
 - Prefer nullish coalescing (`??`) over logical OR (`||`)
 - Always handle both number and BigInt cases in utility functions
 
 ### 3. Async Operations
+
 - Mark functions as `async` when using `await`
 - Use non-blocking calls in UI event handlers when appropriate
 - Handle Promise rejections with proper error boundaries
 
 ### 4. Transaction Parsing
+
 - Always check transaction type (`tx-type`) before accessing type-specific fields
 - Use explicit conditionals rather than chained logical operators
 - Preserve original data types (especially BigInt) throughout the parsing chain
@@ -185,12 +194,14 @@ onPress: () => { resetForm(); }
 ## 🔍 Debugging Tips
 
 ### Identifying Infinite Loops
+
 1. Look for "getSnapshot should be cached" errors
 2. Check for object destructuring from store hooks
 3. Use React DevTools Profiler to find components that re-render constantly
 4. Add console.logs to selectors to see if they're being called repeatedly
 
 ### Finding BigInt Issues
+
 1. Check for `|| 0` patterns in amount handling
 2. Look for missing `??` operators with algosdk responses
 3. Verify type annotations include `bigint` where needed
@@ -216,8 +227,9 @@ Before merging any PR, check for:
 
 ---
 
-*Last Updated: September 2025*
-*If you encounter similar issues, please update this document with new learnings.*
+_Last Updated: September 2025_
+_If you encounter similar issues, please update this document with new learnings._
+
 ## Networks are data
 
 - Add network identity, endpoints, explorer paths and capabilities in `src/services/network/config.ts`. Derive URI and WalletConnect identities from that registry; never maintain another chain table.
@@ -225,4 +237,5 @@ Before merging any PR, check for:
 - Mimir and Envoi instances belong to a network: use `forNetwork(id)` for an explicit target, or `getMimir()` / `getEnvoi()` for the active network. Handle `null` when the capability is absent. Never enable, disable or reconfigure another network's service.
 - Fetch transaction parameters through `getSuggestedParams()` / `getTransactionParams()`, which validate the node's genesis hash. A mismatch must propagate as `NetworkIdentityError` before transaction construction proceeds.
 - Balance pricing uses `nativePrice`. The cache reader translates older persisted price fields without changing BigInt amounts.
-- U1 preserves the combined view and existing screen pickers. `noNetworkBranches.test.ts` records the remaining named-network consumers in `PENDING_FILES`; remove an entry when its last match is removed.
+- A feature that serves one network whichever is active (claims, friends, Mimir lookups) finds it with `networkWithCapability()`, never `DEFAULT_NETWORK_ID`: the default is only the registry's first entry.
+- `noNetworkBranches.test.ts` lists the files that still name a network in `PENDING_FILES`; remove an entry when its last match is removed.

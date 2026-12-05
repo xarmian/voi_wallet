@@ -1,4 +1,4 @@
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { networkWithCapability } from '@/services/network/config';
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -120,7 +120,9 @@ export const useFriendsStore = create<FriendsState>()(
 
       try {
         // Resolve Envoi name to get profile
-        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
         const profile = (await envoiService?.getAddress(envoiName)) ?? null;
 
@@ -278,7 +280,9 @@ export const useFriendsStore = create<FriendsState>()(
       }
 
       try {
-        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
         const profile = (await envoiService?.getAddress(envoiName)) ?? null;
 
@@ -311,7 +315,9 @@ export const useFriendsStore = create<FriendsState>()(
       set({ isLoading: true });
 
       try {
-        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
         const updatePromises = friends.map(async (friend) => {
           try {

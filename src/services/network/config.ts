@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import {
   NetworkId,
+  NetworkCapabilities,
   NetworkConfiguration,
   NetworkFeatures,
 } from '@/types/network';
@@ -154,6 +155,15 @@ export function getNetworksWithFeature(
   feature: keyof NetworkFeatures
 ): NetworkId[] {
   return AVAILABLE_NETWORKS.filter((id) => isFeatureAvailable(id, feature));
+}
+/**
+ * The first registry network that declares a capability, for features that
+ * serve one network whichever is active (claims, friends, Mimir lookups).
+ */
+export function networkWithCapability(
+  capability: keyof NetworkCapabilities
+): NetworkId | undefined {
+  return NETWORK_REGISTRY.find((cfg) => cfg.capabilities[capability])?.id;
 }
 export function getNetworkDisplayName(id: NetworkId): string {
   return getNetworkConfig(id).name;

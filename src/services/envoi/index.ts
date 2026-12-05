@@ -37,7 +37,8 @@ export class EnvoiService {
     this.pendingNameRequests = new Map();
   }
 
-  static forNetwork(id: NetworkId): EnvoiService | null {
+  static forNetwork(id: NetworkId | undefined): EnvoiService | null {
+    if (id === undefined) return null;
     const capability = getNetworkConfig(id).capabilities.envoi;
     if (!capability) return null;
     let instance = this.instances.get(id);

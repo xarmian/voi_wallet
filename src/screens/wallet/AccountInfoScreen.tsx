@@ -1,4 +1,4 @@
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { networkWithCapability } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -178,7 +178,9 @@ export default function AccountInfoScreen() {
       const loadOtherAccountEnvoi = async () => {
         setIsLoadingOtherAccountEnvoi(true);
         try {
-          const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+          const envoiService = EnvoiService.forNetwork(
+            networkWithCapability('envoi')
+          );
 
           const info = (await envoiService?.getName(displayAddress)) ?? null;
           console.log('Loaded Envoi info for other account:', info);
@@ -207,7 +209,9 @@ export default function AccountInfoScreen() {
   const calculateAndSetAccountAge = useCallback(async (address: string) => {
     try {
       // Get account creation round from MimirAPI
-      const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+      const mimirService = MimirApiService.forNetwork(
+        networkWithCapability('mimir')
+      );
       if (!mimirService)
         throw new Error('Mimir is unavailable on this network');
       setKeyTypeLabel(null);

@@ -25,7 +25,7 @@ describe('network registry', () => {
     const [first, second] = NETWORK_REGISTRY;
     expect(() =>
       validateRegistry([first, { ...second, [field]: first[field] }])
-    ).toThrow();
+    ).toThrow('Duplicate network identity');
   });
 
   it('rejects colliding derived chain ids even with distinct full hashes', () => {
@@ -37,26 +37,32 @@ describe('network registry', () => {
         first,
         { ...second, genesisHash: bytes.toString('base64') },
       ])
-    ).toThrow();
+    ).toThrow('Duplicate network identity');
   });
 
   it.each([
-    { claims: true },
-    { messaging: { storageScope: '' } },
-    {
-      messaging: { storageScope: '' },
-      mimir: { apiUrl: 'https://example.com' },
-    },
-  ])('rejects capabilities with missing dependencies: %j', (capabilities) => {
-    expect(() =>
-      validateRegistry([
-        {
-          ...NETWORK_REGISTRY[0],
-          capabilities,
-        } as (typeof NETWORK_REGISTRY)[number],
-      ])
-    ).toThrow();
-  });
+    [{ claims: true }, 'Claims require Mimir'],
+    [{ messaging: { storageScope: '' } }, 'Messaging requires Mimir and Envoi'],
+    [
+      {
+        messaging: { storageScope: '' },
+        mimir: { apiUrl: 'https://example.com' },
+      },
+      'Messaging requires Mimir and Envoi',
+    ],
+  ] as const)(
+    'rejects capabilities with missing dependencies: %j',
+    (capabilities, message) => {
+      expect(() =>
+        validateRegistry([
+          {
+            ...NETWORK_REGISTRY[0],
+            capabilities,
+          } as (typeof NETWORK_REGISTRY)[number],
+        ])
+      ).toThrow(message);
+    }
+  );
 
   it('rejects insecure endpoint and capability URLs', () => {
     const cfg = NETWORK_REGISTRY[0];
@@ -64,12 +70,12 @@ describe('network registry', () => {
       validateRegistry([
         { ...cfg, algod: { ...cfg.algod, url: 'http://example.com' } },
       ])
-    ).toThrow();
+    ).toThrow('Network URLs must use https');
     expect(() =>
       validateRegistry([
         { ...cfg, capabilities: { mimir: { apiUrl: 'http://example.com' } } },
       ])
-    ).toThrow();
+    ).toThrow('Network URLs must use https');
     expect(() =>
       validateRegistry([
         {
@@ -77,7 +83,7 @@ describe('network registry', () => {
           explorer: { ...cfg.explorer, tx: 'http://example.com/{id}' },
         },
       ])
-    ).toThrow();
+    ).toThrow('Network URLs must use https');
   });
 
   it.each([

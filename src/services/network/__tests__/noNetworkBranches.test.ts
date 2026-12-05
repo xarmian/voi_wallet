@@ -1,11 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 
-// These UI and legacy multi-network consumers are intentionally retained in U1.
-// Removing a branch must also remove its entry; adding a branch fails the guard.
+// Files that still name a network outside the registry. The set only shrinks:
+// removing a file's last branch must remove its entry, and a new branch fails.
 const PENDING_FILES = new Set([
   'components/assets/AssetOptInModal.tsx',
   'components/assets/MultiNetworkAssetItem.tsx',
+  'components/auth-account/AuthAccountDiscovery.tsx',
   'screens/app/AppInfoModal.tsx',
   'screens/social/useMessagingSigner.ts',
   'screens/transaction/AppCallConfirmScreen.tsx',
@@ -26,11 +27,20 @@ const PENDING_FILES = new Set([
   'services/token-mapping/excludedTokens.ts',
   'services/token-mapping/index.ts',
   'services/transactions/asa.ts',
+  'services/walletconnect/config.ts',
+  'services/walletconnect/v1/config.ts',
   'types/network.ts',
   'utils/accountKeyType.ts',
+  'utils/arc0090Uri.ts',
   'utils/tokenImages.ts',
 ]);
 const src = path.resolve(__dirname, '../../..');
+// Only the registry itself may name a network. Other files named config.ts
+// (WalletConnect's, for one) are scanned like any other.
+const REGISTRY_FILE = path.join('services', 'network', 'config.ts');
+// A named network by id constant, id literal, or a lookup by literal alias.
+const NETWORK_BRANCH =
+  /NetworkId\.(?:VOI|ALGORAND)_MAINNET|['"](?:voi-mainnet|algorand-mainnet)['"]|networkByAlias\(\s*['"](?:voi|algorand)['"]/;
 function matchingFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(dir, entry.name);
@@ -39,12 +49,10 @@ function matchingFiles(dir: string): string[] {
     if (
       !/\.tsx?$/.test(entry.name) ||
       /\.(test|spec)\./.test(entry.name) ||
-      entry.name === 'config.ts'
+      path.relative(src, file) === REGISTRY_FILE
     )
       return [];
-    return /NetworkId\.(?:VOI|ALGORAND)_MAINNET|['"](?:voi-mainnet|algorand-mainnet)['"]/.test(
-      fs.readFileSync(file, 'utf8')
-    )
+    return NETWORK_BRANCH.test(fs.readFileSync(file, 'utf8'))
       ? [path.relative(src, file)]
       : [];
   });

@@ -1,4 +1,4 @@
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { networkWithCapability } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -192,7 +192,9 @@ export default function NewMessageScreen() {
       setIsLoading(true);
 
       try {
-        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
         const results = (await envoiService?.searchNames(query)) ?? [];
 

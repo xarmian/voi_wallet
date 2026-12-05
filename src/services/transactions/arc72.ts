@@ -1,4 +1,4 @@
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { networkWithCapability } from '@/services/network/config';
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
 import { MimirApiService } from '@/services/mimir';
@@ -72,7 +72,9 @@ export class Arc72TransactionService {
       }
 
       // Fallback to MimirApiService for backwards compatibility
-      const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+      const mimirService = MimirApiService.forNetwork(
+        networkWithCapability('mimir')
+      );
       if (!mimirService)
         throw new Error('Mimir is unavailable on this network');
       const assets = await mimirService.getAllAccountAssets(recipientAddress);

@@ -177,7 +177,8 @@ export class MimirApiService {
     };
   }
 
-  static forNetwork(id: NetworkId): MimirApiService | null {
+  static forNetwork(id: NetworkId | undefined): MimirApiService | null {
+    if (id === undefined) return null;
     const capability = getNetworkConfig(id).capabilities.mimir;
     if (!capability) return null;
     let instance = this.instances.get(id);

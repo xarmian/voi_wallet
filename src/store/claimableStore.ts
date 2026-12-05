@@ -1,4 +1,4 @@
-import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { networkWithCapability } from '@/services/network/config';
 /**
  * Claimable Tokens Store
  *
@@ -419,7 +419,9 @@ async function runFetchApprovals(
 
   try {
     // Fetch approvals where user is the spender
-    const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+    const mimirService = MimirApiService.forNetwork(
+      networkWithCapability('claims')
+    );
     if (!mimirService) throw new Error('Mimir is unavailable on this network');
     const response =
       await mimirService.getArc200ApprovalsForSpender(accountAddress);
@@ -517,7 +519,9 @@ async function runFetchApprovals(
     const ownerNames = new Map<string, string | null>();
     if (uniqueOwners.length > 0) {
       try {
-        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('claims')
+        );
         const nameResults =
           (await envoiService?.getNames(uniqueOwners)) ?? new Map();
         for (const [address, nameInfo] of nameResults) {
