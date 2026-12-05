@@ -165,6 +165,9 @@ export default function SendScreen() {
 
   // Resolve the correct assetId for the selected network
   useEffect(() => {
+    // A lookup still in flight when the request or network changes is
+    // superseded: its asset must not become the new request's asset.
+    let cancelled = false;
     const resolveAssetId = async () => {
       const initialAssetId = routeParams?.asset
         ? isNaN(parseInt(routeParams.asset, 10))
@@ -179,6 +182,7 @@ export default function SendScreen() {
 
       // Get all mappings
       const mappings = await tokenMappingService.getTokenMappings();
+      if (cancelled) return;
 
       const mapping = contextMappingId
         ? mappings.find((m) => m.mappingId === contextMappingId)
@@ -208,6 +212,9 @@ export default function SendScreen() {
     };
 
     resolveAssetId();
+    return () => {
+      cancelled = true;
+    };
   }, [
     selectedNetworkId,
     contextMappingId,
