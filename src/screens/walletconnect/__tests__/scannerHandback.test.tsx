@@ -17,6 +17,7 @@ import QRScannerScreen from '../QRScannerScreen';
 let mockScannerProps: {
   onClose: () => void;
   onSuccess: (uri: string) => Promise<void>;
+  handBackAddressLinks?: boolean;
 };
 jest.mock('@/components/walletconnect/QRScanner', () => ({
   __esModule: true,
@@ -149,20 +150,25 @@ it('closes the scanner opened from Home and opens Send once', async () => {
   expect(tree.send().params).toEqual({ qrResult: ADDRESS });
 });
 
-it('replaces the existing Home Send request params for a payment with an opener', async () => {
+it('ignores a result that arrives after the user closed the scanner', async () => {
   const tree = await mount();
   const key = await tree.openSendScanner();
   const callbacks = mockScannerProps;
-  await act(async () =>
-    callbacks.onSuccess(`algorand://${ADDRESS}?amount=1000`)
-  );
-  tree.expectOnlyMain();
   await act(async () => callbacks.onClose());
   tree.expectOnlyMain();
+  await act(async () => callbacks.onSuccess(ADDRESS));
+  tree.expectOnlyMain();
   expect(tree.send().key).toBe(key);
-  expect(tree.send().params).toEqual({ recipient: ADDRESS, amount: '1000' });
-  expect(tree.homeState().routes.map((route) => route.name)).toEqual([
-    'HomeMain',
-    'Send',
-  ]);
+  expect(tree.send().params).toEqual(priorParams);
+});
+
+it('asks the scanner to hand back address-only links only when it has an opener', async () => {
+  const fromSend = await mount();
+  await fromSend.openSendScanner();
+  expect(mockScannerProps.handBackAddressLinks).toBe(true);
+  await cleanup();
+
+  const fromHome = await mount();
+  await act(async () => fromHome.ref.navigate('QRScanner'));
+  expect(mockScannerProps.handBackAddressLinks).toBe(false);
 });

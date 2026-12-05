@@ -58,9 +58,24 @@ const showAlert = (
 interface Props {
   onClose: () => void;
   onSuccess?: (uri: string) => void;
+  /**
+   * When the scanner was opened to fill in a recipient, an ARC-0090 link that
+   * carries only an address (`algorand://ADDR`, `voi://ADDR`,
+   * `perawallet://ADDR`) is handed to `onSuccess` as that address instead of
+   * opening a new payment request.
+   */
+  handBackAddressLinks?: boolean;
 }
 
-export default function QRScanner({ onClose, onSuccess }: Props) {
+// An ARC-0090 link with an address and nothing else: no path, no query.
+const ADDRESS_ONLY_LINK =
+  /^(?:algorand|voi|perawallet):\/\/([A-Za-z2-7]{58})\/?$/i;
+
+export default function QRScanner({
+  onClose,
+  onSuccess,
+  handBackAddressLinks = false,
+}: Props) {
   const [hasPermission, setHasPermission] = useState<boolean | null>(() =>
     Platform.OS === 'web' ? true : null
   );
@@ -330,8 +345,18 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         return;
       }
 
+      const addressOnly = handBackAddressLinks
+        ? ADDRESS_ONLY_LINK.exec(rawValue)
+        : null;
+      const linkAddress = addressOnly
+        ? resolveAlgorandAddress(addressOnly[1])
+        : null;
+
       if (isWalletConnectUri(rawValue)) {
         await handleWalletConnectUri(rawValue);
+      } else if (linkAddress) {
+        // A recipient for the screen that opened the scanner, not a request.
+        await onSuccess?.(linkAddress);
       } else if (isArc0090Uri(rawValue)) {
         // Handle ARC-0090 URIs (algorand://, voi://, perawallet://)
         // This includes payment, keyreg, appl, and query URIs

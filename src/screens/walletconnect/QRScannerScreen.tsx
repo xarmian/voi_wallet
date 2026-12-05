@@ -6,7 +6,6 @@ import algosdk from 'algosdk';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import QRScanner from '@/components/walletconnect/QRScanner';
-import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { isWalletConnectUri } from '@/services/walletconnect/utils';
 
 type QRScannerScreenNavigationProp = NativeStackNavigationProp<
@@ -54,52 +53,6 @@ export default function QRScannerScreen({ navigation, route }: Props) {
     [navigation, route.key]
   );
   const closedRef = useRef(false);
-  const getPaymentParamsFromUri = (uri: string): Record<string, any> | null => {
-    if (!isAlgorandPaymentUri(uri)) {
-      return null;
-    }
-
-    try {
-      const parsed = parseAlgorandUri(uri);
-
-      if (!parsed || !parsed.isValid) {
-        return null;
-      }
-
-      const params: Record<string, any> = {};
-
-      if (parsed.address) {
-        params.recipient = parsed.address;
-      }
-
-      if (parsed.params.amount) {
-        params.amount = parsed.params.amount;
-      }
-
-      if (parsed.params.asset) {
-        params.asset = parsed.params.asset;
-      }
-
-      if (parsed.params.note || parsed.params.xnote) {
-        params.note = parsed.params.xnote || parsed.params.note;
-      }
-
-      if (parsed.params.label) {
-        params.label = parsed.params.label;
-      }
-
-      return params;
-    } catch (error) {
-      console.error('Failed to parse payment URI:', error);
-      return null;
-    }
-  };
-
-  const isLegacyVoiSendUri = (uri: string): boolean => {
-    const lower = uri.toLowerCase();
-    return lower.startsWith('voi://send');
-  };
-
   const handleClose = () => {
     if (closedRef.current) return;
     closedRef.current = true;
@@ -112,29 +65,30 @@ export default function QRScannerScreen({ navigation, route }: Props) {
   };
 
   const handleSuccess = async (uri: string) => {
+    // A result that arrives after the user closed the scanner (a slow paste,
+    // for example) must not change the screen they went back to.
+    if (closedRef.current) return;
     const sanitized = uri.trim();
+    // The scanner hands back a recipient address or a WalletConnect URI;
+    // payment links are opened by the deep link service, never here.
     const resolvedAddress = resolveAlgorandAddress(sanitized);
-    const paymentParams = getPaymentParamsFromUri(sanitized);
-    const hasTransferPayload =
-      Boolean(paymentParams) || isLegacyVoiSendUri(sanitized);
-    const sendParams =
-      paymentParams ??
-      (resolvedAddress || hasTransferPayload
-        ? { qrResult: resolvedAddress ?? sanitized }
-        : null);
 
-    const returnTo = route.params?.returnTo;
-    if (sendParams && !paymentParams && returnTo) {
-      navigation.dispatch({
-        ...CommonActions.setParams({ qrResult: resolvedAddress ?? sanitized }),
-        source: returnTo.routeKey,
-        target: returnTo.navigatorKey,
-      });
-      handleClose();
-      return;
-    }
+    if (resolvedAddress) {
+      const returnTo = route.params?.returnTo;
+      if (returnTo) {
+        // Fill in the recipient on the screen that opened the scanner. The
+        // merge keeps its request params, so its pick, amount and note stay.
+        navigation.dispatch({
+          ...CommonActions.setParams({ qrResult: resolvedAddress }),
+          source: returnTo.routeKey,
+          target: returnTo.navigatorKey,
+        });
+        handleClose();
+        return;
+      }
 
-    if (sendParams) {
+      // No opener (Home): pop the scanner back to the existing Main and open
+      // Send there, instead of pushing a second Main above the scanner.
       closedRef.current = true;
       navigation.navigate(
         'Main',
@@ -142,12 +96,11 @@ export default function QRScannerScreen({ navigation, route }: Props) {
           screen: 'Home',
           params: {
             screen: 'Send',
-            params: sendParams,
+            params: { qrResult: resolvedAddress },
           },
         },
         { pop: true }
       );
-
       return;
     }
 
@@ -161,5 +114,11 @@ export default function QRScannerScreen({ navigation, route }: Props) {
     setTimeout(handleClose, 100);
   };
 
-  return <QRScanner onClose={handleClose} onSuccess={handleSuccess} />;
+  return (
+    <QRScanner
+      onClose={handleClose}
+      onSuccess={handleSuccess}
+      handBackAddressLinks={Boolean(route.params?.returnTo)}
+    />
+  );
 }

@@ -85,6 +85,51 @@ it('after a rejected ARC-0090 scan, adds no alert, ignores the same code, and sc
   expect(alert).not.toHaveBeenCalled();
 });
 
+describe('address-only ARC-0090 links', () => {
+  const address = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  const scan = async (data: string, handBackAddressLinks?: boolean) => {
+    const onSuccess = jest.fn();
+    const onClose = jest.fn();
+    const view = await render(
+      <QRScanner
+        onSuccess={onSuccess}
+        onClose={onClose}
+        handBackAddressLinks={handBackAddressLinks}
+      />
+    );
+    await act(async () =>
+      view.getByTestId('camera').props.onBarcodeScanned({ type: 'qr', data })
+    );
+    return { onSuccess, onClose };
+  };
+
+  it.each(['algorand', 'voi', 'perawallet'])(
+    'hands a %s:// address back to the opener as the address',
+    async (scheme) => {
+      const { onSuccess, onClose } = await scan(`${scheme}://${address}`, true);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledWith(address);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(mockDeepLink).not.toHaveBeenCalled();
+    }
+  );
+
+  it('opens the link as a request when there is no opener', async () => {
+    mockDeepLink.mockResolvedValueOnce(true);
+    const { onSuccess } = await scan(`algorand://${address}`);
+    expect(mockDeepLink).toHaveBeenCalledWith(`algorand://${address}`);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('opens a link that carries request params as a request even with an opener', async () => {
+    mockDeepLink.mockResolvedValueOnce(true);
+    const uri = `algorand://${address}?amount=1000`;
+    const { onSuccess } = await scan(uri, true);
+    expect(mockDeepLink).toHaveBeenCalledWith(uri);
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+});
+
 it('routes a legacy payment once without success or close callbacks', async () => {
   const uri =
     'voi://send?to=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ&amount=1000';

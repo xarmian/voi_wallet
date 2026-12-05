@@ -396,6 +396,7 @@ export type WalletStackParamList = {
         asset?: string;
         fee?: string; // Transaction fee in microunits
         isXnote?: boolean; // Whether the note is non-modifiable
+        qrResult?: string; // A recipient handed back by the QR scanner
       }
     | undefined;
   Swap: {
