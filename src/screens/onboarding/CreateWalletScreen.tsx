@@ -1,11 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Alert, View, Text, StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { WalletService } from '@/services/wallet';
-import { storeMnemonicSecret } from '@/utils/accountQRParser';
+import { useCreateAccountDraft } from '@/hooks/useCreateAccountDraft';
 import MnemonicDisplay from '@/components/wallet/MnemonicDisplay';
 import MnemonicVerification from '@/components/wallet/MnemonicVerification';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -35,13 +35,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
   // phrase is displayed (no-op on the web/extension target).
   useSecureScreen();
 
-  const [mnemonic, setMnemonic] = useState<string>('');
-  // TASK-45: 'display' shows the phrase, 'verify' runs the confirmation quiz.
   const [step, setStep] = useState<'display' | 'verify'>('display');
-  // Set immediately before a navigation we ourselves initiated, so the
-  // beforeRemove guard below lets that dispatch through instead of re-prompting.
-  const leavingIntentionallyRef = useRef(false);
-
   // Cross-platform alert helper
   const showAlert = (
     title: string,
@@ -72,34 +66,40 @@ export default function CreateWalletScreen({ navigation }: Props) {
     }
   };
 
-  React.useEffect(() => {
-    // Generate wallet immediately when component mounts
+  const generate = (setPhrase: (phrase: string) => void) => {
     try {
-      const wallet = WalletService.generateWallet();
-      setMnemonic(wallet.mnemonic);
+      setPhrase(WalletService.generateWallet().mnemonic);
     } catch {
       showAlert('Error', 'Failed to generate wallet');
     }
+  };
+  const draft = useCreateAccountDraft(
+    navigation,
+    () => setStep('display'),
+    generate
+  );
+  const { mnemonic } = draft;
+
+  React.useEffect(() => {
+    generate(draft.setMnemonic);
+    // Generate once on mount; a lock transition explicitly starts a fresh draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Navigate on to PIN/passphrase setup. `backupVerified` is a BOOLEAN route
-  // param (DR-11 carrier #1) — SecuritySetupScreen consumes it at import time.
-  // TASK-224: the phrase itself never enters route params; it goes through the
-  // in-memory secret holder and only its opaque id is passed. A FRESH id is
-  // stored on every navigate, because SecuritySetup clears the previous one on
-  // unmount (e.g. when the user comes back here and continues again).
-  const goToSecuritySetup = useCallback(
-    (backupVerified: boolean) => {
-      leavingIntentionallyRef.current = true;
-      const mnemonicSecretId = storeMnemonicSecret(mnemonic);
-      navigation.navigate('SecuritySetup', {
-        mnemonicSecretId,
-        source: 'create',
-        backupVerified,
-      });
-    },
-    [mnemonic, navigation]
-  );
+  const goToSecuritySetup = () => {
+    if (
+      !draft.current.current ||
+      draft.handedOff.current ||
+      draft.committed.current
+    )
+      return;
+    navigation.navigate('SecuritySetup', {
+      mnemonicSecretId: draft.handoff(),
+      source: 'create',
+      backupVerified: true,
+    });
+    // Navigation is synchronous; the focus listener re-arms after going back.
+  };
 
   const handleContinue = () => {
     if (!mnemonic) {
@@ -110,67 +110,6 @@ export default function CreateWalletScreen({ navigation }: Props) {
     // two-tap path to an unrecoverable wallet (U-10).
     setStep('verify');
   };
-
-  const handleSkipVerification = () => {
-    showAlert(
-      'Skip verification?',
-      'Your wallet will be marked as not backed up until you confirm your recovery phrase. If you lose this device without the phrase written down, the funds are gone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Skip for now',
-          style: 'destructive',
-          onPress: () => goToSecuritySetup(false),
-        },
-      ]
-    );
-  };
-
-  const confirmDiscard = useCallback((onConfirm: () => void) => {
-    const title = 'Warning';
-    const message =
-      'If you go back now, you will lose this recovery phrase and the wallet it belongs to. Are you sure?';
-    if (Platform.OS === 'web') {
-      if (window.confirm(`${title}\n\n${message}`)) {
-        onConfirm();
-      }
-      return;
-    }
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Go Back', style: 'destructive', onPress: onConfirm },
-    ]);
-  }, []);
-
-  // U-10: the header back button was the ONLY guarded exit. `beforeRemove` fires
-  // for every pop path — header back, iOS swipe-back, Android hardware back — so
-  // none of them can silently destroy the only copy of the phrase. (The screen
-  // also sets gestureEnabled: false in AppNavigator; native-stack needs that for
-  // the swipe gesture to be reliably interceptable.) Forward navigation to
-  // SecuritySetup is a PUSH, so this listener does not fire for it; the ref is a
-  // belt-and-braces escape for any dispatch we initiate ourselves.
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
-      if (leavingIntentionallyRef.current) return;
-      event.preventDefault();
-      confirmDiscard(() => {
-        leavingIntentionallyRef.current = true;
-        navigation.dispatch(event.data.action);
-      });
-    });
-    return unsubscribe;
-  }, [navigation, confirmDiscard]);
-
-  // Re-arm the guard whenever this screen becomes active again. Pushing
-  // SecuritySetup leaves CreateWallet mounted underneath with the escape flag
-  // set; if the user comes BACK here, that stale flag would let the next
-  // hardware-back silently discard the phrase.
-  useEffect(() => {
-    const unsubscribe = navigation.addListener('focus', () => {
-      leavingIntentionallyRef.current = false;
-    });
-    return unsubscribe;
-  }, [navigation]);
 
   const handleBack = () => {
     // In the quiz step, "back" returns to the phrase rather than leaving.
@@ -202,12 +141,11 @@ export default function CreateWalletScreen({ navigation }: Props) {
           {step === 'verify' && mnemonic ? (
             <MnemonicVerification
               mnemonic={mnemonic}
-              onVerified={() => goToSecuritySetup(true)}
+              onVerified={goToSecuritySetup}
               // TASK-226: the challenge restarts itself after too many wrong
               // answers; put the phrase back on screen so the user can actually
               // write it down rather than grinding guesses against the board.
               onFailed={() => setStep('display')}
-              onSkip={handleSkipVerification}
               testIDPrefix="create-wallet-verification"
             />
           ) : (
@@ -227,7 +165,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
                   <MnemonicDisplay
                     mnemonic={mnemonic}
                     layout="grid"
-                    showCopyButton={true}
+                    showCopyButton={false}
                   />
 
                   <GlassCard variant="light" style={styles.warningContainer}>

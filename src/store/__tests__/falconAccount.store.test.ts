@@ -1,5 +1,5 @@
 /**
- * The wallet store's part of a post-quantum account: the create action adds
+ * The wallet store's part of a post-quantum account: the import action adds
  * it and subscribes it without message notifications (it has no messaging
  * key), and a passed quiz shows as verified.
  *
@@ -7,7 +7,7 @@
  */
 
 const mockMarkBackupVerified = jest.fn();
-const mockCreateFalconAccount = jest.fn();
+const mockImportFalconAccount = jest.fn();
 const mockGetCurrentWallet = jest.fn(async (): Promise<unknown> => null);
 const mockSubscribeAccount = jest.fn(async () => true);
 
@@ -22,8 +22,8 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     markBackupVerified: (...args: unknown[]) => mockMarkBackupVerified(...args),
-    createFalconAccount: (...args: unknown[]) =>
-      mockCreateFalconAccount(...args),
+    importFalconAccountFromMnemonic: (...args: unknown[]) =>
+      mockImportFalconAccount(...args),
     getCurrentWallet: () => mockGetCurrentWallet(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
@@ -81,7 +81,7 @@ const ADDRESS = 'A'.repeat(58);
 describe('walletStore and a post-quantum account', () => {
   beforeEach(() => {
     mockMarkBackupVerified.mockReset();
-    mockCreateFalconAccount.mockReset();
+    mockImportFalconAccount.mockReset();
     mockSubscribeAccount.mockClear();
   });
 
@@ -117,28 +117,38 @@ describe('walletStore and a post-quantum account', () => {
     });
   });
 
-  it('createFalconAccount adds the account and subscribes it without message notifications', async () => {
+  it('importFalconAccount adds the account and subscribes it without message notifications', async () => {
     const account = {
       id: 'pq-2',
       address: ADDRESS,
       type: AccountType.FALCON,
     };
-    mockCreateFalconAccount.mockResolvedValue({
+    mockImportFalconAccount.mockResolvedValue({
       account,
-      mnemonic: 'phrase',
+      publicKey: new Uint8Array(0),
     });
     mockGetCurrentWallet.mockResolvedValue({ accounts: [account] });
 
-    const result = await useWalletStore
-      .getState()
-      .createFalconAccount({ label: 'PQ' });
+    const result = await useWalletStore.getState().importFalconAccount({
+      label: 'PQ',
+      mnemonic: 'phrase',
+      backupVerified: true,
+    });
 
-    expect(mockCreateFalconAccount).toHaveBeenCalledWith({ label: 'PQ' });
-    expect(result).toEqual({ account, mnemonic: 'phrase' });
+    expect(mockImportFalconAccount).toHaveBeenCalledWith({
+      label: 'PQ',
+      mnemonic: 'phrase',
+      backupVerified: true,
+    });
+    expect(result).toEqual({ account, publicKey: new Uint8Array(0) });
     expect(useWalletStore.getState().wallet!.accounts).toEqual([account]);
     expect(mockSubscribeAccount).toHaveBeenCalledWith(
       ADDRESS,
       expect.objectContaining({ messages: false, voiPayments: true })
     );
   });
+});
+
+it('has no create-before-backup store action', () => {
+  expect(useWalletStore.getState()).not.toHaveProperty('createFalconAccount');
 });

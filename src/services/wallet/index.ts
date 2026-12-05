@@ -15,7 +15,6 @@ import {
   FalconAccountMetadata,
   PendingUpgrade,
   CreateAccountRequest,
-  CreateFalconAccountRequest,
   ImportFalconAccountRequest,
   ImportAccountRequest,
   ImportAuthAccountRequest,
@@ -223,71 +222,32 @@ export class MultiAccountWalletService {
     }
   }
 
-  /**
-   * Create a post-quantum (Falcon-1024) account. Its secret slot holds the 32
-   * bytes of entropy its 25-word phrase encodes, taken from a fresh algosdk
-   * account (the 64-byte key is zeroed). The Falcon key is derived twice and
-   * the two derivations must agree on address, salt and public key, or
-   * nothing is stored. It needs a PIN (no key is stored before one) and a
-   * device that passed the Falcon self-test. Storage is the journaled create
-   * shared with standard accounts, so a raced wipe rolls it back.
-   *
-   * Returns the record and its phrase, for the backup step that follows.
-   */
-  static async createFalconAccount(
-    request: CreateFalconAccountRequest
-  ): Promise<{ account: FalconAccountMetadata; mnemonic: string }> {
-    // Captured before the first await (see createStandardAccount).
-    const creationGen = AccountSecureStorage.getResetGeneration();
+  /** Prepare a recovery phrase without deriving a Falcon key or writing an account. */
+  static async prepareFalconAccount(): Promise<{ mnemonic: string }> {
+    if (!(await AccountSecureStorage.hasPinStrict())) {
+      throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
+    }
+    if (!(await whenFalconReady())) {
+      throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
+    }
+    let entropy: Uint8Array | undefined;
     try {
-      if (!(await AccountSecureStorage.hasPinStrict())) {
-        throw new Error(POST_QUANTUM_NEEDS_PIN_COPY);
-      }
-      if (!(await whenFalconReady())) {
-        throw new Error(POST_QUANTUM_UNAVAILABLE_COPY);
-      }
-
-      let entropy: Uint8Array | undefined;
+      const generated = algosdk.generateAccount();
       try {
-        const generated = algosdk.generateAccount();
-        try {
-          entropy = generated.sk.slice(0, 32);
-        } finally {
-          generated.sk.fill(0);
-        }
-        // Before the persist, which zeroes `entropy`.
-        const mnemonic = algosdk.mnemonicFromSeed(entropy);
-        const { account } = await this.persistFalconFromEntropy(
-          entropy,
-          {
-            label:
-              request.label ||
-              `Post-quantum Account ${(await this.getAccountCount()) + 1}`,
-            color: request.color,
-            // Only the verification quiz may flip this to true.
-            backupVerified: false,
-          },
-          creationGen
-        );
-        return { account, mnemonic };
+        entropy = generated.sk.slice(0, 32);
       } finally {
-        entropy?.fill(0);
+        generated.sk.fill(0);
       }
-    } catch (error) {
-      if (error instanceof ResetRacedError) {
-        throw error;
-      }
-      throw new Error(
-        `Failed to create account: ${error instanceof Error ? error.message : 'Unknown error'}`
-      );
+      return { mnemonic: algosdk.mnemonicFromSeed(entropy) };
+    } finally {
+      entropy?.fill(0);
     }
   }
 
   /**
    * Import a post-quantum account from the 25-word phrase that encodes its 32
-   * bytes of entropy. The same guarantees as createFalconAccount (a PIN, a
-   * device that passed the self-test, two derivations that agree, the
-   * journaled create), plus the import's strict duplicate check on the
+   * bytes of entropy. Requires a PIN, a device that passed the self-test,
+   * two derivations that agree, the journaled create and a strict duplicate check on the
    * derived address. The entropy decoded from the phrase is zeroed on every
    * path.
    *
@@ -2340,19 +2300,17 @@ export class MultiAccountWalletService {
   // Legacy methods for backward compatibility
   static generateWallet(): WalletInfo {
     const account = algosdk.generateAccount();
-    const mnemonic = algosdk.secretKeyToMnemonic(account.sk);
-
-    // Extract public key from private key (last 32 bytes)
-    const publicKey = account.sk.slice(32);
-
-    return {
-      account: {
-        address: account.addr.toString(),
-        publicKey,
-        // privateKey removed - will be handled by SecureKeyManager
-      },
-      mnemonic,
-    };
+    try {
+      return {
+        account: {
+          address: account.addr.toString(),
+          publicKey: account.sk.slice(32),
+        },
+        mnemonic: algosdk.secretKeyToMnemonic(account.sk),
+      };
+    } finally {
+      account.sk.fill(0);
+    }
   }
 
   static importFromMnemonic(mnemonic: string): WalletAccount {

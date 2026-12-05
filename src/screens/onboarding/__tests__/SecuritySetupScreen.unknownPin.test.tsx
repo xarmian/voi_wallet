@@ -204,6 +204,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const { screen } = await renderAtStep({
       mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
       source: 'create',
+      backupVerified: true,
     });
 
     const [cancel] = await openExit(screen);
@@ -225,6 +226,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const { screen, navigation } = await renderAtStep({
       mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
       source: 'create',
+      backupVerified: true,
     });
 
     const [, confirm] = await openExit(screen);
@@ -277,6 +279,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const { screen, navigation } = await renderAtStep({
       mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
       source: 'create',
+      backupVerified: true,
     });
     const importSpy = jest
       .spyOn(MultiAccountWalletService, 'importStandardAccount')
@@ -288,7 +291,8 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     await waitFor(() =>
       expect(alertSpy).toHaveBeenCalledWith(
         'Error',
-        'Failed to setup wallet security: import failed'
+        'Failed to create new account. Your recovery phrase is still available.',
+        expect.any(Array)
       )
     );
     expect(setupSpy).not.toHaveBeenCalled();
@@ -345,6 +349,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     const { screen, navigation } = await renderAtStep({
       mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
       source: 'create',
+      backupVerified: true,
     });
     const importSpy = jest
       .spyOn(MultiAccountWalletService, 'importStandardAccount')
@@ -356,7 +361,8 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     await waitFor(() =>
       expect(alertSpy).toHaveBeenCalledWith(
         'Error',
-        'Failed to setup wallet security: import failed'
+        'Failed to create new account. Your recovery phrase is still available.',
+        expect.any(Array)
       )
     );
     expect(verifySpy).toHaveBeenCalledTimes(1);
@@ -457,6 +463,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
             params: {
               mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
               source: 'create',
+              backupVerified: true,
             },
           } as never
         }

@@ -1,17 +1,5 @@
-/**
- * TASK-45 / DR-11 carrier #2 — the add-account flow.
- *
- * This flow does NOT pass through SecuritySetup: `handleBackupConfirmed` calls
- * `importAccount(...)` directly. So the quiz outcome has to travel on the
- * `ImportAccountRequest` itself. Without that, a successfully verified added
- * account could not persist `backupVerified: true` and its Home banner would be
- * wrong.
- *
- * Also pins DR-2: the quiz is actually ENABLED here (every consumer used to
- * pass `requireVerification={false}`), with a working skip escape.
- *
- * SECURITY NOTE: the phrase comes from a mocked WalletService; nothing real.
- */
+// Standard creation commits only after the quiz, including the no-PIN handoff.
+// Services and storage are mocked; the phrase is an inert test fixture.
 
 import React from 'react';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
@@ -51,12 +39,8 @@ jest.mock('@/store/walletStore', () => ({
     }),
 }));
 
-const mockNavigation = {
-  getState: jest.fn(() => ({ type: 'stack', index: 0, routes: [] })),
-  reset: jest.fn(),
-  goBack: jest.fn(),
-  navigate: jest.fn(),
-};
+const mockNavigation =
+  require('@/__tests__/fixtures/createNavigation').createNavigation();
 
 const mockHasPin = jest.fn(async () => true);
 jest.mock('@/services/secure', () => ({
@@ -86,8 +70,19 @@ jest.mock('@/components/wallet/MnemonicDisplay', () => {
   const { Text } = require('react-native');
   return {
     __esModule: true,
-    default: ({ mnemonic }: { mnemonic: string }) => (
-      <Text testID="mnemonic-display">{mnemonic}</Text>
+    default: ({
+      mnemonic,
+      showCopyButton,
+    }: {
+      mnemonic: string;
+      showCopyButton?: boolean;
+    }) => (
+      <Text
+        testID="mnemonic-display"
+        accessibilityHint={String(showCopyButton)}
+      >
+        {mnemonic}
+      </Text>
     ),
   };
 });
@@ -167,33 +162,10 @@ describe('CreateAccountScreen — backupVerified carrier (DR-11)', () => {
     );
   });
 
-  it('imports with backupVerified: false when the user skips', async () => {
+  it('offers no Skip control in the quiz', async () => {
     const screen = await renderAtBackupStep();
     await fireEvent.press(screen.getByTestId('backup-continue'));
-
-    await fireEvent.press(screen.getByTestId('backup-verification-skip'));
-    expect(mockImportAccount).not.toHaveBeenCalled();
-
-    await pressAlertButton('Skip for now');
-
-    await waitFor(() => expect(mockImportAccount).toHaveBeenCalledTimes(1));
-    expect(mockImportAccount).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mnemonic: MOCK_MNEMONIC,
-        backupVerified: false,
-        // TASK-586: a blank name gets the next free number, not epoch ms.
-        label: 'Account 4',
-      })
-    );
-  });
-
-  it('does not import if the skip confirmation is cancelled', async () => {
-    const screen = await renderAtBackupStep();
-    await fireEvent.press(screen.getByTestId('backup-continue'));
-    await fireEvent.press(screen.getByTestId('backup-verification-skip'));
-    await pressAlertButton('Cancel');
-
-    expect(mockImportAccount).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('backup-verification-skip')).toBeNull();
   });
 });
 
@@ -256,27 +228,12 @@ describe('CreateAccountScreen — a wallet with no PIN (TASK-522)', () => {
     await waitFor(() =>
       expect(Alert.alert).toHaveBeenCalledWith(
         'Error',
-        'Failed to create new account'
+        'Failed to create new account',
+        expect.any(Array)
       )
     );
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
     expect(store).not.toHaveBeenCalled();
-    expect(mockImportAccount).not.toHaveBeenCalled();
-  });
-
-  it('a skipped quiz carries backupVerified false', async () => {
-    mockHasPin.mockResolvedValue(false);
-    const screen = await renderAtBackupStep();
-    await fireEvent.press(screen.getByTestId('backup-continue'));
-    await fireEvent.press(screen.getByTestId('backup-verification-skip'));
-    await pressAlertButton('Skip for now');
-
-    await waitFor(() =>
-      expect(mockNavigation.navigate).toHaveBeenCalledWith(
-        'SecuritySetup',
-        expect.objectContaining({ backupVerified: false })
-      )
-    );
     expect(mockImportAccount).not.toHaveBeenCalled();
   });
 
@@ -302,10 +259,108 @@ describe('CreateAccountScreen — a wallet with no PIN (TASK-522)', () => {
     await waitFor(() =>
       expect(Alert.alert).toHaveBeenCalledWith(
         'Error',
-        'Failed to create new account'
+        'Failed to create new account',
+        expect.any(Array)
       )
     );
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
     expect(mockImportAccount).not.toHaveBeenCalled();
   });
+});
+
+import { AppLockSignal } from '@/services/secure/appLockState';
+
+describe('standard create draft lifetime', () => {
+  it.each(['phrase', 'quiz', 'security'])(
+    'Keep and Discard at %s never import',
+    async (step) => {
+      mockHasPin.mockResolvedValue(false);
+      const holder = jest.spyOn(accountQRParser, 'storeMnemonicSecret');
+      const screen = await renderAtBackupStep();
+      if (step !== 'phrase')
+        await fireEvent.press(screen.getByTestId('backup-continue'));
+      if (step === 'security') {
+        await completeQuiz(screen, 'backup-verification', MOCK_WORDS);
+        await pressAlertButton('Continue');
+      } else expect(holder).not.toHaveBeenCalled();
+      const event = mockNavigation.remove();
+      expect(event.preventDefault).toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenLastCalledWith(
+        'Discard this account?',
+        "Its recovery phrase won't be shown again.",
+        expect.any(Array)
+      );
+      await pressAlertButton('Keep');
+      expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+      if (step === 'phrase')
+        expect(screen.getByTestId('mnemonic-display')).toHaveTextContent(
+          MOCK_MNEMONIC
+        );
+      mockNavigation.remove();
+      await pressAlertButton('Discard');
+      expect(mockNavigation.dispatch).toHaveBeenCalledWith(event.data.action);
+      expect(mockImportAccount).not.toHaveBeenCalled();
+      expect(mockWallet.accounts).toEqual([
+        { label: 'Main Account' },
+        { label: 'Account 3' },
+      ]);
+      if (step === 'security')
+        expect(
+          getAccountSecret(
+            mockNavigation.navigate.mock.calls[0][1].mnemonicSecretId
+          )
+        ).toBeUndefined();
+    }
+  );
+
+  it('Retry commits the displayed phrase once despite double confirmation', async () => {
+    mockImportAccount.mockRejectedValueOnce(new Error('write failed'));
+    const screen = await renderAtBackupStep();
+    const shown = screen.getByTestId('mnemonic-display').props.children;
+    await fireEvent.press(screen.getByTestId('backup-continue'));
+    await completeQuiz(screen, 'backup-verification', MOCK_WORDS);
+    const buttons = (Alert.alert as jest.Mock).mock.calls.at(-1)[2];
+    await act(async () => {
+      buttons[0].onPress();
+      buttons[0].onPress();
+    });
+    expect(mockImportAccount).toHaveBeenCalledTimes(1);
+    const retry = (Alert.alert as jest.Mock).mock.calls
+      .at(-1)[2]
+      .find((b: any) => b.text === 'Retry');
+    expect(retry).toBeDefined();
+    const event = mockNavigation.remove();
+    expect(event.preventDefault).toHaveBeenCalled();
+    await pressAlertButton('Keep');
+    await act(async () => {
+      retry.onPress();
+      retry.onPress();
+    });
+    expect(mockImportAccount).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mnemonic: shown, backupVerified: true })
+    );
+    expect(mockImportAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['phrase', 'quiz'])(
+    'lock drops the %s draft and unlock restarts',
+    async (step) => {
+      AppLockSignal.setUnlocked(true);
+      const screen = await renderAtBackupStep();
+      if (step === 'quiz')
+        await fireEvent.press(screen.getByTestId('backup-continue'));
+      await act(() => AppLockSignal.setUnlocked(false));
+      await act(() => AppLockSignal.setUnlocked(true));
+      expect(screen.getByText('Generate New Account')).toBeTruthy();
+      expect(screen.queryByTestId('mnemonic-display')).toBeNull();
+      expect(mockImportAccount).not.toHaveBeenCalled();
+    }
+  );
+});
+
+it('does not offer copying an uncommitted phrase to the system clipboard', async () => {
+  const screen = await renderAtBackupStep();
+  expect(screen.getByTestId('mnemonic-display').props.accessibilityHint).toBe(
+    'false'
+  );
 });

@@ -44,6 +44,8 @@ import {
   peekPhraseResolution,
 } from '@/services/wallet/postQuantumRestore';
 import { phrasePartialImportCopy } from '@/services/secure/falcon/postQuantum';
+import { completeCreateCommit } from '@/utils/createAccountHandoff';
+import { AppLockSignal } from '@/services/secure/appLockState';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -123,9 +125,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     accounts,
     source = 'create',
     accountLabel: initialAccountLabel,
-    // TASK-45 / DR-11 carrier #1, for 'create': only an explicit `true` (quiz
-    // passed) counts; any other value (absent, undefined, or a stale or
-    // rehydrated param) persists the account as un-backed-up.
+    // Creation requires an explicit passed-quiz result. Missing or false
+    // results are refused before PIN setup or account storage.
     backupVerified: backupVerifiedParam,
     // TASK-556, for 'mnemonic': only an explicit `true` (typed in on this
     // device, no paste or autofill detected) counts; absent or any other
@@ -141,6 +142,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // before the re-render; this ref is checked and set in the same tick.
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
+  const createCommitted = useRef(false);
+  const createFinished = useRef(false);
   // Set once authSetupPin has committed in THIS screen session, so a retry after
   // an import failure does not run first-secret setup a second time over the
   // credential it just created (see handleComplete). Holds the same PIN the
@@ -341,8 +344,86 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     }
   };
 
+  React.useEffect(() => {
+    if (source !== 'create') return;
+    let wasUnlocked = AppLockSignal.isUnlocked();
+    return AppLockSignal.subscribe(() => {
+      const unlocked = AppLockSignal.isUnlocked();
+      if (wasUnlocked && !unlocked && !createCommitted.current) {
+        clearAccountSecret(mnemonicSecretId);
+        committedSecretRef.current = null;
+        setPin('');
+        setConfirmPin('');
+        if (!submittingRef.current) navigation.goBack();
+      }
+      wasUnlocked = unlocked;
+    });
+  }, [source, mnemonicSecretId, navigation]);
+
+  const finishCreate = async () => {
+    setSetupStep('Finalizing...');
+    await useWalletStore.getState().refresh();
+    clearAccountSecret(mnemonicSecretId);
+    committedSecretRef.current = null;
+    createFinished.current = true;
+    submittingRef.current = false;
+    if (addingAccount) {
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'Main', params: { screen: 'Home' } }],
+      });
+      Alert.alert('Success', 'New account created successfully!');
+    } else navigation.navigate('Main');
+  };
+
+  const showCreateRetry = (retry: () => Promise<void>, error?: unknown) => {
+    if (!createCommitted.current && !hasStoredMnemonic()) {
+      Alert.alert('Error', MNEMONIC_UNAVAILABLE_MESSAGE);
+      return;
+    }
+    const message =
+      error instanceof Error &&
+      error.message === ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+        ? 'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+        : createCommitted.current
+          ? 'Your account is saved. Finishing setup failed.'
+          : addingAccount && committedSecretRef.current
+            ? 'Your PIN is set, but the account was not added. Your recovery phrase is still available.'
+            : 'Failed to create new account. Your recovery phrase is still available.';
+    Alert.alert('Error', message, [
+      { text: 'Keep', style: 'cancel' },
+      {
+        text: 'Retry',
+        onPress: () => {
+          void retry();
+        },
+      },
+    ]);
+  };
+
   const handleComplete = async () => {
-    if (submittingRef.current) return;
+    if (submittingRef.current || createFinished.current) return;
+    if (source === 'create' && createCommitted.current) {
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        await finishCreate();
+      } catch {
+        showCreateRetry(handleComplete);
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+        setSetupStep('');
+      }
+      return;
+    }
+    if (source === 'create' && backupVerifiedParam !== true) {
+      Alert.alert(
+        'Error',
+        'Pass the recovery phrase quiz before creating this account.'
+      );
+      return;
+    }
     if (isPassphrase) {
       if (pin.length < PASSPHRASE_MIN) {
         Alert.alert(
@@ -417,6 +498,8 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             const throttle = await AccountSecureStorage.getPinThrottleState();
             lockedOut =
               throttle.lockedUntil !== null &&
+              // This reads the clock only in the submit event after PIN verification.
+              // eslint-disable-next-line react-hooks/purity
               Date.now() < throttle.lockedUntil;
           } catch {
             // Fall through to the wrong-PIN message.
@@ -531,7 +614,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             // pasted phrase.
             backupVerified:
               source === 'create'
-                ? backupVerifiedAtImport('quiz', backupVerifiedParam)
+                ? backupVerifiedAtImport('quiz', true)
                 : backupVerifiedAtImport(
                     phraseTypedParam === true ? 'entered-phrase' : 'pasted'
                   ),
@@ -583,10 +666,15 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               : await MultiAccountWalletService.importStandardAccount(request);
             imported = true;
             accountAdded = true;
-            console.log(
-              'Successfully created account:',
-              importedAccount.address
-            );
+            if (source === 'create') {
+              createCommitted.current = true;
+              completeCreateCommit(mnemonicSecretId);
+            } else {
+              console.log(
+                'Successfully created account:',
+                importedAccount.address
+              );
+            }
             if (addingAccount) {
               successMessage =
                 source === 'create'
@@ -608,11 +696,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
             }
           }
         } finally {
-          // Consumed: release it on success. On an import FAILURE keep it so a
-          // same-screen retry works; the unmount cleanup still guarantees
-          // release. If the screen already unmounted mid-submit (the unmount
-          // cleanup skipped it because we were in flight), release it here.
-          if (imported || !mountedRef.current) {
+          // Import errors retain the phrase for retry. Creates also retain it
+          // until finalization succeeds; other imports release it on success.
+          // A submit that outlived the screen must release it here, since the
+          // unmount cleanup deferred to this operation.
+          if ((imported && source !== 'create') || !mountedRef.current) {
             clearAccountSecret(mnemonicSecretId);
             dropPhraseResolution(mnemonicSecretId);
           }
@@ -695,6 +783,10 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         setSetupStep('Saving security preferences...');
       }
 
+      if (source === 'create') {
+        await finishCreate();
+        return;
+      }
       setSetupStep('Finalizing...');
       await useWalletStore.getState().refresh();
       committedSecretRef.current = null;
@@ -713,6 +805,10 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         navigation.navigate('Main');
       }
     } catch (error) {
+      if (source === 'create') {
+        showCreateRetry(handleComplete, error);
+        return;
+      }
       console.error('Security setup error:', error);
       const reason = error instanceof Error ? error.message : 'Unknown error';
       // TASK-522: adding an account, once the PIN is committed the failure is

@@ -265,7 +265,13 @@ async function renderScreen(params: Record<string, unknown>) {
   const screen = await render(
     <SecuritySetupScreen
       navigation={navigation as never}
-      route={{ key: 'SecuritySetup', name: 'SecuritySetup', params } as never}
+      route={
+        {
+          key: 'SecuritySetup',
+          name: 'SecuritySetup',
+          params: { backupVerified: true, ...params },
+        } as never
+      }
     />
   );
   return { navigation, screen };
@@ -703,11 +709,15 @@ describe('SecuritySetupScreen — import-time backupVerified (TASK-556)', () => 
       false,
       { source: 'create', backupVerified: false },
     ],
-    ['create, no quiz result', false, { source: 'create' }],
+    [
+      'create, no quiz result',
+      false,
+      { source: 'create', backupVerified: undefined },
+    ],
     [
       'create, phraseTyped true but no quiz result',
       false,
-      { source: 'create', phraseTyped: true },
+      { source: 'create', phraseTyped: true, backupVerified: undefined },
     ],
   ] as const)('%s imports with backupVerified %s', async (_n, want, params) => {
     const id = storeMnemonicSecret(FAKE_MNEMONIC);
@@ -718,6 +728,11 @@ describe('SecuritySetupScreen — import-time backupVerified (TASK-556)', () => 
 
     await submitPin(screen);
 
+    if (params.source === 'create' && !want) {
+      expect(mockAuthSetupPin).not.toHaveBeenCalled();
+      expect(mockImportStandardAccount).not.toHaveBeenCalled();
+      return;
+    }
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     expect(mockImportStandardAccount.mock.calls[0][0]).toEqual(
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC, backupVerified: want })
@@ -933,7 +948,8 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
     expect(navigation.navigate).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith(
       'Error',
-      'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+      'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+      expect.any(Array)
     );
     if (failure !== 'delete refusal')
       expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
@@ -956,7 +972,8 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
     expect(mockAuthSetupPin).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenCalledWith(
       'Error',
-      'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE
+      'Failed to setup wallet security: ' + ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+      expect.any(Array)
     );
     // The timeout settles outside act, so wait for the released header.
     await waitFor(() => expect(screen.getByTestId('header-back')).toBeTruthy());
@@ -1214,7 +1231,8 @@ describe('TASK-522: adding an account to a wallet with no PIN', () => {
 
     expect(Alert.alert).toHaveBeenCalledWith(
       'Error',
-      expect.stringContaining(ORPHAN_PIN_UNVERIFIABLE_MESSAGE)
+      expect.stringContaining(ORPHAN_PIN_UNVERIFIABLE_MESSAGE),
+      expect.any(Array)
     );
     expect(AccountSecureStorage.deletePin).not.toHaveBeenCalled();
     expect(mockAuthSetupPin).not.toHaveBeenCalled();
@@ -1267,10 +1285,17 @@ describe('TASK-522: adding an account to a wallet with no PIN', () => {
       await submitPin(screen);
 
       expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
-      expect(Alert.alert).toHaveBeenCalledWith(
-        'Error',
-        'Your PIN is set, but the account was not added: Account already exists in wallet'
-      );
+      if (source === 'create')
+        expect(Alert.alert).toHaveBeenCalledWith(
+          'Error',
+          'Your PIN is set, but the account was not added. Your recovery phrase is still available.',
+          expect.any(Array)
+        );
+      else
+        expect(Alert.alert).toHaveBeenCalledWith(
+          'Error',
+          'Your PIN is set, but the account was not added: Account already exists in wallet'
+        );
       expect(Alert.alert).not.toHaveBeenCalledWith(
         'Error',
         expect.stringContaining('Failed to setup wallet security')
@@ -1890,4 +1915,64 @@ describe('SecuritySetupScreen: a phrase whose accounts were resolved', () => {
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     await screen.unmount();
   });
+});
+
+describe('create retry retains the verified draft', () => {
+  it.each([false, true])(
+    'import failure offers Retry with the same phrase (adding: %s)',
+    async (addingAccount) => {
+      const importer = addingAccount
+        ? mockStoreImportAccount
+        : mockImportStandardAccount;
+      importer.mockRejectedValueOnce(new Error('write failed'));
+      const id = storeMnemonicSecret(FAKE_MNEMONIC);
+      const { screen } = await renderScreen({
+        source: 'create',
+        addingAccount,
+        backupVerified: true,
+        mnemonicSecretId: id,
+      });
+      await submitPin(screen);
+      expect(getAccountSecret(id)?.mnemonic).toBe(FAKE_MNEMONIC);
+      const retry = (Alert.alert as jest.Mock).mock.calls
+        .at(-1)[2]
+        ?.find((b: any) => b.text === 'Retry');
+      expect(retry).toBeDefined();
+      await act(async () => {
+        retry.onPress();
+        retry.onPress();
+      });
+      expect(importer).toHaveBeenCalledTimes(2);
+      expect(importer).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          mnemonic: FAKE_MNEMONIC,
+          backupVerified: true,
+        })
+      );
+      expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
+    }
+  );
+  it.each([false, true])(
+    'refresh failure retries finalization without importing twice (adding: %s)',
+    async (addingAccount) => {
+      mockRefresh.mockRejectedValueOnce(new Error('refresh failed'));
+      const id = storeMnemonicSecret(FAKE_MNEMONIC);
+      const { screen } = await renderScreen({
+        source: 'create',
+        addingAccount,
+        backupVerified: true,
+        mnemonicSecretId: id,
+      });
+      await submitPin(screen);
+      const retry = (Alert.alert as jest.Mock).mock.calls
+        .at(-1)[2]
+        ?.find((b: any) => b.text === 'Retry');
+      expect(retry).toBeDefined();
+      await act(async () => retry.onPress());
+      expect(
+        addingAccount ? mockStoreImportAccount : mockImportStandardAccount
+      ).toHaveBeenCalledTimes(1);
+      expect(mockRefresh).toHaveBeenCalledTimes(2);
+    }
+  );
 });
