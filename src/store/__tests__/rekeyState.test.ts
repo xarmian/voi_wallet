@@ -120,6 +120,7 @@ jest.mock('@/services/ledger/transport', () => ({
 import {
   getRekeyState,
   getRekeyStateStrict,
+  invalidateBalanceRequests,
   useRekeyState,
   useWalletStore,
 } from '../walletStore';
@@ -397,6 +398,45 @@ describe('balance stamp commit paths', () => {
       else await useWalletStore.getState().setViewMode('single-network');
       expect(state().balanceNetworkId).toBe(network);
       expect(state().balance?.amount).toBe(1n);
+    }
+  );
+  it.each(['initialize', 'setViewMode'])(
+    '%s skips a cache read that a network switch began during, even back to the same network',
+    async (action) => {
+      const key = '@voi_wallet_balance_cache_v2';
+      mockStorage[key] = JSON.stringify({
+        ['source_single_voi-mainnet']: {
+          balance: {
+            ...balance,
+            amount: { __bigint: '1' },
+            minBalance: { __bigint: '0' },
+          },
+          lastUpdated: 1,
+          networkId: network,
+        },
+      });
+      useWalletStore.setState({
+        accountStates: {},
+        viewMode: action === 'initialize' ? 'single-network' : 'multi-network',
+      });
+      // A switch away and back (A->B->A) starts while the read is in flight:
+      // the network id matches again, only the epoch tells them apart.
+      const read = mockGetItem.getMockImplementation()!;
+      mockGetItem.mockImplementation((k: string) => {
+        if (k === key) invalidateBalanceRequests();
+        return read(k);
+      });
+      try {
+        if (action === 'initialize')
+          await useWalletStore.getState().initialize();
+        else await useWalletStore.getState().setViewMode('single-network');
+      } finally {
+        mockGetItem.mockImplementation(read);
+      }
+      expect(state()?.balance).toBeUndefined();
+      expect(state()?.balanceNetworkId).toBeUndefined();
+      if (action === 'initialize')
+        expect(useWalletStore.getState().isInitialized).toBe(true);
     }
   );
   it('drops a cached multi-network balance that maps ASA 2320775407 into VOI', async () => {
