@@ -77,6 +77,7 @@ jest.mock('@/services/notifications/subscribePass', () => ({
 
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import * as falconKeys from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import {
@@ -149,6 +150,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  SessionKeyVault.clear();
   closeWipeWindow();
   jest.restoreAllMocks();
   falconKeys.falconSelfTestHooks.record(true);
@@ -225,6 +227,9 @@ describe('importFalconAccountFromMnemonic', () => {
   });
 
   it('zeroes the entropy when the import is refused', async () => {
+    // Unlocked, as the app is while it imports: the duplicate's key slot is
+    // checked, and with a PIN set that needs the vault.
+    SessionKeyVault.set('123456', 'pin');
     await Service.importFalconAccountFromMnemonic({ mnemonic: MNEMONIC });
     const issued: Uint8Array[] = [];
     const real = algosdk.seedFromMnemonic;
@@ -240,6 +245,8 @@ describe('importFalconAccountFromMnemonic', () => {
   });
 
   it('refuses the account when it is already in the wallet', async () => {
+    // Unlocked, as in the test above.
+    SessionKeyVault.set('123456', 'pin');
     await Service.importFalconAccountFromMnemonic({ mnemonic: MNEMONIC });
     const before = secretKeys();
     await expect(
