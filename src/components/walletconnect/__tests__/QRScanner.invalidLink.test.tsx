@@ -49,26 +49,38 @@ jest.mock('@/utils/clipboard', () => ({ getFromClipboard: jest.fn() }));
 jest.mock('@/utils/jsqrLoader', () => ({ jsQR: null }));
 import QRScanner from '../QRScanner';
 
-it('does not alert and rearms after a malformed ARC-0090 scan returns false', async () => {
+it('after a rejected ARC-0090 scan, adds no alert, ignores the same code, and scans a different one', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  const uri = `voi://${'A'.repeat(56)}?amount=1000`;
+  const bad = `voi://${'A'.repeat(56)}?amount=1000`;
+  const other = `voi://${'B'.repeat(56)}?amount=5`;
   const view = await render(<QRScanner onClose={jest.fn()} />);
+  const scan = async (data: string) => {
+    await act(async () => {
+      await view
+        .getByTestId('camera')
+        .props.onBarcodeScanned({ type: 'qr', data });
+    });
+  };
 
-  await act(async () => {
-    await view
-      .getByTestId('camera')
-      .props.onBarcodeScanned({ type: 'qr', data: uri });
-  });
+  await scan(bad);
   expect(mockDeepLink).toHaveBeenCalledTimes(1);
-  expect(mockDeepLink).toHaveBeenNthCalledWith(1, uri);
+  expect(mockDeepLink).toHaveBeenNthCalledWith(1, bad);
   expect(alert).not.toHaveBeenCalled();
 
-  await act(async () => {
-    await view
-      .getByTestId('camera')
-      .props.onBarcodeScanned({ type: 'qr', data: uri });
-  });
+  // The camera is still on the same code once the service's alert is
+  // dismissed: it must not be handled (and alerted) again.
+  await scan(bad);
+  await scan(`  ${bad} `);
+  expect(mockDeepLink).toHaveBeenCalledTimes(1);
+
+  // A different code is scanned normally.
+  await scan(other);
   expect(mockDeepLink).toHaveBeenCalledTimes(2);
-  expect(mockDeepLink).toHaveBeenNthCalledWith(2, uri);
+  expect(mockDeepLink).toHaveBeenNthCalledWith(2, other);
+
+  // Once another code has been read, the first one is handled again.
+  await scan(bad);
+  expect(mockDeepLink).toHaveBeenCalledTimes(3);
+  expect(mockDeepLink).toHaveBeenNthCalledWith(3, bad);
   expect(alert).not.toHaveBeenCalled();
 });

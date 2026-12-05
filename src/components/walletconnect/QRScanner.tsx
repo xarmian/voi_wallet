@@ -79,6 +79,10 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   const covered = useCoverPaused();
   const wasCovered = useRef(covered);
   const scanInFlight = useRef(false);
+  // A link the wallet just rejected (its alert already shown). The camera
+  // keeps reporting the code it is pointed at, so without this the same
+  // alert would reopen as soon as it is dismissed.
+  const lastRejectedScan = useRef<string | null>(null);
   useEffect(() => {
     if (wasCovered.current && !covered && !scanInFlight.current) {
       setScanned(false);
@@ -261,6 +265,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   // Reset scanner state when component gains focus
   useFocusEffect(
     React.useCallback(() => {
+      lastRejectedScan.current = null;
       setScanned(false);
       setIsProcessing(false);
     }, [])
@@ -361,6 +366,9 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   // Web uploads and paste keep using the shared processing path directly.
   const handleCameraScan = (event: { type: string; data: string }) => {
     if (isCovered()) return;
+    const value = typeof event.data === 'string' ? event.data.trim() : '';
+    if (value && value === lastRejectedScan.current) return;
+    lastRejectedScan.current = null;
     return handleBarCodeScanned(event);
   };
 
@@ -401,7 +409,9 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         // Calling onSuccess() would trigger handleSuccess in QRScannerScreen
         // which has a setTimeout that calls goBack(), dismissing the new screen.
       } else {
-        // Reset scanner state so user can try again
+        // The service has already shown why. Ignore this same code until the
+        // camera reads a different one, then let the user scan again.
+        lastRejectedScan.current = uri;
         setScanned(false);
         setIsProcessing(false);
       }
