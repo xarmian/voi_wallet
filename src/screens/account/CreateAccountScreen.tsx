@@ -31,9 +31,12 @@ import { useIsSignerMode } from '@/store/remoteSignerStore';
 import { startFalconSelfTest } from '@/services/secure/falcon/falconReady';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import {
+  POST_QUANTUM_LIMITS_COPY,
   POST_QUANTUM_NEEDS_PIN_COPY,
   POST_QUANTUM_PHRASE_RESTORE_COPY,
+  POST_QUANTUM_SUMMARY_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
+  REGULAR_ACCOUNT_SUMMARY_COPY,
 } from '@/services/secure/falcon/postQuantum';
 
 /** The create error the user can act on, or the generic one. */
@@ -63,6 +66,10 @@ export default function CreateAccountScreen() {
 
   const [step, setStep] = useState<'generate' | 'backup'>('generate');
   const [accountLabel, setAccountLabel] = useState('');
+  const [accountType, setAccountType] = useState<'regular' | 'post-quantum'>(
+    'regular'
+  );
+  const [showPostQuantumDetails, setShowPostQuantumDetails] = useState(false);
   const importAccount = useWalletStore((state) => state.importAccount);
   const setActiveAccount = useWalletStore((state) => state.setActiveAccount);
   const accounts = useWalletStore((state) => state.wallet?.accounts);
@@ -126,6 +133,12 @@ export default function CreateAccountScreen() {
           ? 'checking'
           : 'ready';
   const falconOptionDisabled = falconOption !== 'ready' || creatingFalcon;
+  const postQuantumSelected = showPostQuantum && accountType === 'post-quantum';
+  const createDisabled = postQuantumSelected
+    ? falconOptionDisabled
+    : creatingFalcon;
+  const createBusy =
+    creatingFalcon || (postQuantumSelected && falconOption === 'checking');
 
   useFocusEffect(
     useCallback(() => {
@@ -274,6 +287,11 @@ export default function CreateAccountScreen() {
     }
   };
 
+  const onCreate = () =>
+    accountType === 'post-quantum' && showPostQuantum
+      ? createPostQuantumAccount()
+      : generateWallet();
+
   const goHome = () => {
     navigation.reset({
       index: 0,
@@ -390,68 +408,118 @@ export default function CreateAccountScreen() {
           />
         </View>
 
+        {showPostQuantum && (
+          <View style={styles.accountTypeSection}>
+            <Text style={styles.nameInputLabel}>Account type</Text>
+            <View
+              style={styles.accountTypeToggle}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Account type"
+            >
+              {(['regular', 'post-quantum'] as const).map((type) => {
+                const selected = accountType === type;
+                const label = type === 'regular' ? 'Regular' : 'Post-quantum';
+                return (
+                  <TouchableOpacity
+                    key={type}
+                    style={[
+                      styles.accountTypeSegment,
+                      selected && styles.accountTypeSegmentSelected,
+                    ]}
+                    onPress={() => setAccountType(type)}
+                    disabled={creatingFalcon}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected, disabled: creatingFalcon }}
+                    accessibilityLabel={`${label} account`}
+                    testID={`account-type-${type}`}
+                  >
+                    <Text
+                      style={[
+                        styles.accountTypeText,
+                        selected && styles.accountTypeTextSelected,
+                      ]}
+                    >
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <View>
+              <Text style={styles.infoText} testID="account-type-description">
+                {postQuantumSelected
+                  ? POST_QUANTUM_SUMMARY_COPY
+                  : REGULAR_ACCOUNT_SUMMARY_COPY}
+              </Text>
+              {postQuantumSelected && (
+                <>
+                  <TouchableOpacity
+                    style={styles.detailsToggle}
+                    onPress={() => setShowPostQuantumDetails((shown) => !shown)}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showPostQuantumDetails ? 'Hide details' : 'More details'
+                    }
+                    accessibilityState={{ expanded: showPostQuantumDetails }}
+                    testID="post-quantum-details-toggle"
+                  >
+                    <Text style={styles.detailsToggleText}>
+                      {showPostQuantumDetails ? 'Hide details' : 'More details'}
+                    </Text>
+                    <Ionicons
+                      name={
+                        showPostQuantumDetails ? 'chevron-up' : 'chevron-down'
+                      }
+                      size={16}
+                      color={themeColors.primary}
+                    />
+                  </TouchableOpacity>
+                  {showPostQuantumDetails && (
+                    <View style={styles.limits} testID="post-quantum-limits">
+                      {POST_QUANTUM_LIMITS_COPY.map((copy) => (
+                        <Text key={copy} style={styles.infoText}>
+                          {`• ${copy}`}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                </>
+              )}
+            </View>
+            {postQuantumSelected && falconOption === 'needs-pin' && (
+              <Text style={styles.optionStatus}>
+                {POST_QUANTUM_NEEDS_PIN_COPY}
+              </Text>
+            )}
+            {postQuantumSelected && falconOption === 'unavailable' && (
+              <Text style={styles.optionStatus}>
+                {POST_QUANTUM_UNAVAILABLE_COPY}
+              </Text>
+            )}
+          </View>
+        )}
+
         <TouchableOpacity
           style={[
             styles.generateButton,
-            creatingFalcon && styles.optionCardDisabled,
+            createDisabled && styles.buttonDisabled,
           ]}
-          onPress={generateWallet}
-          disabled={creatingFalcon}
+          onPress={onCreate}
+          disabled={createDisabled}
           accessibilityRole="button"
-          accessibilityState={{ disabled: creatingFalcon }}
+          accessibilityLabel="Create Account"
+          accessibilityState={{ disabled: createDisabled, busy: createBusy }}
+          testID="create-account-button"
         >
-          <Text style={styles.generateButtonText}>Generate New Account</Text>
+          {createBusy ? (
+            <ActivityIndicator
+              testID="post-quantum-checking"
+              color={themeColors.buttonText}
+            />
+          ) : (
+            <Text style={styles.generateButtonText}>Create Account</Text>
+          )}
         </TouchableOpacity>
-
-        {showPostQuantum && (
-          <TouchableOpacity
-            style={[
-              styles.infoContainer,
-              styles.optionCard,
-              falconOptionDisabled && styles.optionCardDisabled,
-            ]}
-            onPress={createPostQuantumAccount}
-            disabled={falconOptionDisabled}
-            accessibilityRole="button"
-            accessibilityLabel="Post-quantum account"
-            accessibilityState={{
-              disabled: falconOptionDisabled,
-              busy: falconOption === 'checking' || creatingFalcon,
-            }}
-            testID="post-quantum-option"
-          >
-            <View style={[styles.infoItem, styles.optionRow]}>
-              <Ionicons
-                name="shield-half"
-                size={24}
-                color={themeColors.primary}
-              />
-              <View style={styles.infoTextContainer}>
-                <Text style={styles.infoTitle}>Post-quantum account</Text>
-                <Text style={styles.infoText}>
-                  Signs with Falcon, a post-quantum scheme. Sending from it
-                  isn&apos;t available yet.
-                </Text>
-                {falconOption === 'needs-pin' && (
-                  <Text style={styles.optionStatus}>
-                    {POST_QUANTUM_NEEDS_PIN_COPY}
-                  </Text>
-                )}
-                {falconOption === 'unavailable' && (
-                  <Text style={styles.optionStatus}>
-                    {POST_QUANTUM_UNAVAILABLE_COPY}
-                  </Text>
-                )}
-              </View>
-              {(falconOption === 'checking' || creatingFalcon) && (
-                <ActivityIndicator
-                  testID="post-quantum-checking"
-                  color={themeColors.primary}
-                />
-              )}
-            </View>
-          </TouchableOpacity>
-        )}
 
         <View style={styles.warningContainer}>
           <Ionicons
@@ -586,15 +654,52 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       textAlign: 'center',
     },
-    optionCard: {
+    accountTypeSection: {
       marginBottom: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
-    optionCardDisabled: {
-      opacity: 0.6,
+    accountTypeToggle: {
+      flexDirection: 'row',
+      backgroundColor: theme.colors.surface,
+      borderColor: theme.colors.borderLight,
+      borderWidth: 1,
+      borderRadius: theme.borderRadius.md,
+      padding: theme.spacing.xs,
     },
-    optionRow: {
+    accountTypeSegment: {
+      flex: 1,
       alignItems: 'center',
-      marginBottom: 0,
+      paddingVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.sm,
+      borderRadius: theme.borderRadius.md,
+    },
+    accountTypeSegmentSelected: {
+      backgroundColor: theme.colors.primary,
+    },
+    accountTypeText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    accountTypeTextSelected: {
+      color: theme.colors.buttonText,
+    },
+    detailsToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      alignSelf: 'flex-start',
+      gap: theme.spacing.xs,
+      paddingVertical: theme.spacing.sm,
+    },
+    detailsToggleText: {
+      fontSize: 14,
+      color: theme.colors.primary,
+    },
+    limits: {
+      gap: theme.spacing.xs,
+    },
+    buttonDisabled: {
+      opacity: 0.6,
     },
     optionStatus: {
       fontSize: 14,

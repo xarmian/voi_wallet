@@ -100,7 +100,15 @@ import CreateAccountScreen from '../CreateAccountScreen';
 import { WalletService } from '@/services/wallet';
 import { completeQuiz } from '@/__tests__/fixtures/mnemonicQuiz';
 
-const OPTION_TEXT = 'Post-quantum account';
+import {
+  FALCON_FEE_MULTIPLIER,
+  POST_QUANTUM_LIMITS_COPY,
+  POST_QUANTUM_NEEDS_PIN_COPY,
+  POST_QUANTUM_PHRASE_RESTORE_COPY,
+  POST_QUANTUM_SUMMARY_COPY,
+  POST_QUANTUM_UNAVAILABLE_COPY,
+  REGULAR_ACCOUNT_SUMMARY_COPY,
+} from '@/services/secure/falcon/postQuantum';
 
 async function setReadyState(state: string) {
   mockReadyState = state;
@@ -122,10 +130,10 @@ async function pressAlertButton(label: string) {
   });
 }
 
-const option = (view: Awaited<ReturnType<typeof render>>) =>
-  view.getByTestId('post-quantum-option');
-const generate = (view: Awaited<ReturnType<typeof render>>) =>
-  view.getByRole('button', { name: 'Generate New Account' });
+const createButton = (view: Awaited<ReturnType<typeof render>>) =>
+  view.getByTestId('create-account-button');
+const selectPostQuantum = (view: Awaited<ReturnType<typeof render>>) =>
+  fireEvent.press(view.getByTestId('account-type-post-quantum'));
 
 async function focusScreen() {
   await act(async () => {
@@ -143,13 +151,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const PHRASE_ONLY_NOTE =
-  /This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts\. Other wallets that restore it will show a different, empty account\./;
+const PHRASE_ONLY_NOTE = POST_QUANTUM_PHRASE_RESTORE_COPY;
 
 async function renderReady() {
   mockReadyState = 'ready';
   const view = await render(<CreateAccountScreen />);
-  await waitFor(() => expect(option(view)).toBeEnabled());
+  await waitFor(() => expect(createButton(view)).toBeEnabled());
   return view;
 }
 
@@ -173,54 +180,167 @@ afterEach(() => {
 describe('CreateAccountScreen: the post-quantum option', () => {
   it('shows on a non-signer device with nothing set, and starts the self-test', async () => {
     const view = await render(<CreateAccountScreen />);
-    expect(view.getByText(OPTION_TEXT)).toBeTruthy();
+    expect(view.getByLabelText('Account type')).toHaveProp(
+      'accessibilityRole',
+      'radiogroup'
+    );
+    expect(view.getByRole('radio', { name: 'Regular account' })).toBeEnabled();
+    expect(
+      view.getByRole('radio', { name: 'Post-quantum account' })
+    ).toBeEnabled();
     expect(mockStartSelfTest).toHaveBeenCalledTimes(1);
   });
 
   it('is hidden in signer mode, and starts nothing', async () => {
     mockSignerMode = true;
     const view = await render(<CreateAccountScreen />);
-    expect(view.queryByText(OPTION_TEXT)).toBeNull();
+    expect(view.queryByLabelText('Account type')).toBeNull();
+    expect(view.queryByTestId('account-type-regular')).toBeNull();
+    expect(view.queryByTestId('account-type-post-quantum')).toBeNull();
+    expect(view.queryByTestId('account-type-description')).toBeNull();
     expect(mockStartSelfTest).not.toHaveBeenCalled();
     expect(mockHasPin).not.toHaveBeenCalled();
+    expect(createButton(view)).toBeEnabled();
+    await fireEvent.press(createButton(view));
+    expect(WalletService.generateWallet).toHaveBeenCalledTimes(1);
+    expect(mockPrepareFalcon).not.toHaveBeenCalled();
   });
 
   it('shows a spinner while the self-test is pending, then enables', async () => {
     const view = await render(<CreateAccountScreen />);
-    expect(view.getByText(OPTION_TEXT)).toBeTruthy();
+    expect(view.getByLabelText('Account type')).toHaveProp(
+      'accessibilityRole',
+      'radiogroup'
+    );
+    expect(view.getByRole('radio', { name: 'Regular account' })).toBeEnabled();
+    expect(
+      view.getByRole('radio', { name: 'Post-quantum account' })
+    ).toBeEnabled();
     expect(mockStartSelfTest).toHaveBeenCalledTimes(1);
+    await selectPostQuantum(view);
     expect(view.getByTestId('post-quantum-checking')).toBeTruthy();
-    expect(option(view)).toBeDisabled();
+    expect(createButton(view)).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({
+        disabled: true,
+        busy: true,
+      })
+    );
+    expect(createButton(view)).toBeDisabled();
 
     await setReadyState('ready');
-    await waitFor(() => expect(option(view)).toBeEnabled());
+    await waitFor(() => expect(createButton(view)).toBeEnabled());
     expect(view.queryByTestId('post-quantum-checking')).toBeNull();
+    expect(createButton(view)).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({
+        disabled: false,
+        busy: false,
+      })
+    );
   });
 
   it('is disabled with "Set a PIN first" when the wallet has no PIN', async () => {
     mockReadyState = 'ready';
     mockHasPin.mockResolvedValue(false);
     const view = await render(<CreateAccountScreen />);
-    expect(await view.findByText('Set a PIN first')).toBeTruthy();
-    expect(option(view)).toBeDisabled();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    expect(await view.findByText(POST_QUANTUM_NEEDS_PIN_COPY)).toBeTruthy();
+    expect(createButton(view)).toBeDisabled();
+    await fireEvent.press(createButton(view));
     expect(mockPrepareFalcon).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByTestId('account-type-regular'));
+    expect(view.queryByText(POST_QUANTUM_NEEDS_PIN_COPY)).toBeNull();
+    expect(createButton(view)).toBeEnabled();
+    await fireEvent.press(createButton(view));
+    expect(WalletService.generateWallet).toHaveBeenCalledTimes(1);
   });
 
   it('is disabled with the unavailable copy when the self-test failed', async () => {
     mockReadyState = 'unavailable';
     const view = await render(<CreateAccountScreen />);
-    expect(
-      await view.findByText("This device can't use post-quantum accounts.")
-    ).toBeTruthy();
-    expect(option(view)).toBeDisabled();
+    expect(view.queryByText(POST_QUANTUM_UNAVAILABLE_COPY)).toBeNull();
+    await selectPostQuantum(view);
+    expect(await view.findByText(POST_QUANTUM_UNAVAILABLE_COPY)).toBeTruthy();
+    expect(createButton(view)).toBeDisabled();
+  });
+});
+
+describe('CreateAccountScreen: account type explanation', () => {
+  it('defaults to Regular and creates a standard phrase', async () => {
+    const view = await render(<CreateAccountScreen />);
+    expect(view.getByTestId('account-type-regular')).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({
+        selected: true,
+        disabled: false,
+      })
+    );
+    expect(view.getByTestId('account-type-post-quantum')).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({ selected: false, disabled: false })
+    );
+    expect(view.getByTestId('account-type-description')).toHaveTextContent(
+      REGULAR_ACCOUNT_SUMMARY_COPY
+    );
+    expect(view.queryByTestId('post-quantum-details-toggle')).toBeNull();
+    expect(view.queryByTestId('post-quantum-checking')).toBeNull();
+    expect(view.getByRole('button', { name: 'Create Account' })).toBeEnabled();
+    await fireEvent.press(createButton(view));
+    expect(WalletService.generateWallet).toHaveBeenCalledTimes(1);
+    expect(mockPrepareFalcon).not.toHaveBeenCalled();
+  });
+
+  it('shows the post-quantum summary and expands and hides its limits', async () => {
+    const view = await renderReady();
+    await selectPostQuantum(view);
+    expect(view.getByTestId('account-type-post-quantum')).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({ selected: true })
+    );
+    expect(view.getByTestId('account-type-regular')).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({
+        selected: false,
+      })
+    );
+    expect(view.getByTestId('account-type-description')).toHaveTextContent(
+      POST_QUANTUM_SUMMARY_COPY
+    );
+    expect(view.queryByText(REGULAR_ACCOUNT_SUMMARY_COPY)).toBeNull();
+    expect(view.queryByTestId('post-quantum-limits')).toBeNull();
+    expect(view.getByRole('button', { name: 'More details' })).toBeTruthy();
+    await fireEvent.press(view.getByTestId('post-quantum-details-toggle'));
+    for (const copy of POST_QUANTUM_LIMITS_COPY) {
+      expect(view.getByText(copy, { exact: false })).toBeTruthy();
+    }
+    expect(view.getByTestId('post-quantum-limits')).toHaveTextContent(
+      `${FALCON_FEE_MULTIPLIER.toString()}x`,
+      { exact: false }
+    );
+    await fireEvent.press(view.getByRole('button', { name: 'Hide details' }));
+    expect(view.queryByTestId('post-quantum-limits')).toBeNull();
+    for (const copy of POST_QUANTUM_LIMITS_COPY) {
+      expect(view.queryByText(copy, { exact: false })).toBeNull();
+    }
+  });
+
+  it('never shows the stale sending restriction', async () => {
+    const view = await renderReady();
+    const staleCopy = /Sending from it isn't available yet/;
+    expect(view.queryByText(staleCopy)).toBeNull();
+    await selectPostQuantum(view);
+    expect(view.queryByText(staleCopy)).toBeNull();
+    await fireEvent.press(view.getByTestId('post-quantum-details-toggle'));
+    expect(view.queryByText(staleCopy)).toBeNull();
   });
 });
 
 describe('CreateAccountScreen: creating a post-quantum account', () => {
   it('prepares without importing, then commits the shown phrase after the quiz', async () => {
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
 
     await waitFor(() => expect(mockPrepareFalcon).toHaveBeenCalledTimes(1));
     expect(mockImportFalcon).not.toHaveBeenCalled();
@@ -246,7 +366,8 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
 
   it('offers no Skip control', async () => {
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     await fireEvent.press(view.getByTestId('backup-continue'));
     expect(view.queryByTestId('backup-verification-skip')).toBeNull();
   });
@@ -255,7 +376,8 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
     'Keep and Discard at %s store nothing',
     async (step) => {
       const view = await renderReady();
-      await fireEvent.press(option(view));
+      await selectPostQuantum(view);
+      await fireEvent.press(createButton(view));
       await view.findByTestId('mnemonic-display');
       if (step === 'quiz')
         await fireEvent.press(view.getByTestId('backup-continue'));
@@ -284,7 +406,8 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
     );
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     await waitFor(() =>
       expect(Alert.alert).toHaveBeenCalledWith(
         'Error',
@@ -298,23 +421,25 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
 describe('CreateAccountScreen: what the phrase of a post-quantum account restores', () => {
   it('the backup step of a post-quantum account says other wallets restore a different account', async () => {
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     await view.findByTestId('mnemonic-display');
-    expect(view.getByText(PHRASE_ONLY_NOTE)).toBeTruthy();
+    expect(view.getByText(PHRASE_ONLY_NOTE, { exact: false })).toBeTruthy();
   });
 
   it('the backup step of a standard account does not', async () => {
     const view = await renderReady();
-    await fireEvent.press(generate(view));
+    await fireEvent.press(createButton(view));
     await view.findByTestId('mnemonic-display');
-    expect(view.queryByText(PHRASE_ONLY_NOTE)).toBeNull();
+    expect(view.queryByText(PHRASE_ONLY_NOTE, { exact: false })).toBeNull();
   });
 });
 
 describe('CreateAccountScreen: one create at a time', () => {
   it('two presses in the same frame create one post-quantum account', async () => {
     const view = await renderReady();
-    const target = option(view);
+    await selectPostQuantum(view);
+    const target = createButton(view);
     await act(async () => {
       fireEvent.press(target);
       fireEvent.press(target);
@@ -323,20 +448,33 @@ describe('CreateAccountScreen: one create at a time', () => {
     expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
   });
 
-  it('Generate is disabled while a post-quantum create is running', async () => {
+  it('both segments and Create are disabled while a post-quantum create is running', async () => {
     const pending = deferred<{
       account: { id: string; address: string; type: string };
       mnemonic: string;
     }>();
     mockPrepareFalcon.mockReturnValueOnce(pending.promise);
     const view = await renderReady();
-    expect(generate(view)).toBeEnabled();
+    expect(createButton(view)).toBeEnabled();
+    await selectPostQuantum(view);
     // Not awaited: the press handler waits on the pending create.
     await act(async () => {
-      fireEvent.press(option(view));
+      fireEvent.press(createButton(view));
     });
-    expect(generate(view)).toBeDisabled();
-    await fireEvent.press(generate(view));
+    expect(createButton(view)).toBeDisabled();
+    expect(createButton(view)).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({
+        disabled: true,
+        busy: true,
+      })
+    );
+    expect(view.getByTestId('account-type-regular')).toBeDisabled();
+    expect(view.getByTestId('account-type-post-quantum')).toBeDisabled();
+    expect(view.getByTestId('post-quantum-checking')).toBeTruthy();
+    await fireEvent.press(createButton(view));
+    expect(WalletService.generateWallet).not.toHaveBeenCalled();
+    expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
     expect(view.queryByTestId('mnemonic-display')).toBeNull();
 
     await act(async () =>
@@ -350,22 +488,25 @@ describe('CreateAccountScreen: one create at a time', () => {
     );
   });
 
-  it('Generate pressed in the same frame as a post-quantum create does nothing', async () => {
+  it('switching to Regular and pressing Create in the same frame cannot replace a post-quantum create', async () => {
     const pending = deferred<{
       account: { id: string; address: string; type: string };
       mnemonic: string;
     }>();
     mockPrepareFalcon.mockReturnValueOnce(pending.promise);
     const view = await renderReady();
-    const pqOption = option(view);
-    const generateButton = generate(view);
-    // Both presses before any re-render: Generate is still enabled when it is
-    // pressed, so only the handler's own guard can stop it.
+    await selectPostQuantum(view);
+    const target = createButton(view);
+    const regular = view.getByTestId('account-type-regular');
+    // All presses before any re-render: the controls are still enabled,
+    // so only the handler's own guard can stop a second create.
     await act(async () => {
-      fireEvent.press(pqOption);
-      fireEvent.press(generateButton);
+      fireEvent.press(target);
+      fireEvent.press(regular);
+      fireEvent.press(target);
     });
     expect(WalletService.generateWallet).not.toHaveBeenCalled();
+    expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
     expect(view.queryByTestId('mnemonic-display')).toBeNull();
 
     await act(async () =>
@@ -380,13 +521,15 @@ describe('CreateAccountScreen: one create at a time', () => {
     expect(WalletService.generateWallet).not.toHaveBeenCalled();
   });
 
-  it('a failed create enables Generate again', async () => {
+  it('a failed create enables Create and the segments again', async () => {
     mockPrepareFalcon.mockRejectedValueOnce(new Error('boom'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const view = await renderReady();
-    await fireEvent.press(option(view));
-    await waitFor(() => expect(generate(view)).toBeEnabled());
-    await waitFor(() => expect(option(view)).toBeEnabled());
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
+    await waitFor(() => expect(createButton(view)).toBeEnabled());
+    expect(view.getByTestId('account-type-regular')).toBeEnabled();
+    expect(view.getByTestId('account-type-post-quantum')).toBeEnabled();
   });
 });
 
@@ -395,13 +538,14 @@ describe('CreateAccountScreen: the PIN is read again on focus', () => {
     mockReadyState = 'ready';
     mockHasPin.mockResolvedValue(false);
     const view = await render(<CreateAccountScreen />);
-    expect(await view.findByText('Set a PIN first')).toBeTruthy();
-    expect(option(view)).toBeDisabled();
+    await selectPostQuantum(view);
+    expect(await view.findByText(POST_QUANTUM_NEEDS_PIN_COPY)).toBeTruthy();
+    expect(createButton(view)).toBeDisabled();
 
     mockHasPin.mockResolvedValue(true);
     await focusScreen();
-    await waitFor(() => expect(option(view)).toBeEnabled());
-    expect(view.queryByText('Set a PIN first')).toBeNull();
+    await waitFor(() => expect(createButton(view)).toBeEnabled());
+    expect(view.queryByText(POST_QUANTUM_NEEDS_PIN_COPY)).toBeNull();
   });
 });
 
@@ -420,7 +564,8 @@ describe('CreateAccountScreen: the phrase stays behind the success alert', () =>
 
   it('after a passed quiz, the phrase is cleared only when OK is pressed', async () => {
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     await view.findByTestId('mnemonic-display');
     await fireEvent.press(view.getByTestId('backup-continue'));
     await completeQuiz(view, 'backup-verification', MOCK_WORDS);
@@ -442,7 +587,8 @@ describe('post-quantum draft retry and lock', () => {
   it('Retry imports the displayed phrase and double taps commit once', async () => {
     mockImportFalcon.mockRejectedValueOnce(new Error('write failed'));
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     const shown = view.getByTestId('mnemonic-display').props.children;
     await fireEvent.press(view.getByTestId('backup-continue'));
     await completeQuiz(view, 'backup-verification', MOCK_WORDS);
@@ -464,12 +610,17 @@ describe('post-quantum draft retry and lock', () => {
   it.each(['phrase', 'quiz'])('lock drops the %s draft', async (step) => {
     AppLockSignal.setUnlocked(true);
     const view = await renderReady();
-    await fireEvent.press(option(view));
+    await selectPostQuantum(view);
+    await fireEvent.press(createButton(view));
     if (step === 'quiz')
       await fireEvent.press(view.getByTestId('backup-continue'));
     await act(() => AppLockSignal.setUnlocked(false));
     await act(() => AppLockSignal.setUnlocked(true));
-    expect(view.getByText('Generate New Account')).toBeTruthy();
+    expect(view.getByText('Create Account')).toBeTruthy();
+    expect(view.getByTestId('account-type-post-quantum')).toHaveProp(
+      'accessibilityState',
+      expect.objectContaining({ selected: true })
+    );
     expect(mockImportFalcon).not.toHaveBeenCalled();
     expect(mockMarkVerified).not.toHaveBeenCalled();
   });

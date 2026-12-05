@@ -39,6 +39,10 @@ export const POST_QUANTUM_NEEDS_PIN_COPY = 'Set a PIN first';
  */
 export const POST_QUANTUM_PHRASE_RESTORE_COPY =
   'This phrase restores a post-quantum account in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore it will show a different, empty account.';
+export const REGULAR_ACCOUNT_SUMMARY_COPY =
+  'A standard account that works everywhere in the wallet.';
+export const POST_QUANTUM_SUMMARY_COPY =
+  'Signs with Falcon, a signature scheme designed to resist attacks by future quantum computers.';
 /** Added to the standard phrase delete warning for a post-quantum account. */
 export const POST_QUANTUM_DELETE_NOTE =
   'Its phrase restores it in Voi Wallet, on a device that supports post-quantum accounts. Other wallets that restore this phrase will show a different, empty account.';
@@ -195,6 +199,15 @@ export class PostQuantumUnsupportedError extends Error {
  * The one place the multiplier lives (a later fee-rule change edits only this).
  */
 export const FALCON_FEE_MULTIPLIER = 3n;
+
+/** Limits shown when choosing a post-quantum account. */
+export const POST_QUANTUM_LIMITS_COPY: readonly string[] = [
+  "Swaps aren't available.",
+  "WalletConnect isn't available.",
+  "Signer (airgap) mode isn't available.",
+  `Each transaction costs ${FALCON_FEE_MULTIPLIER.toString()}x the network minimum fee.`,
+  POST_QUANTUM_PHRASE_RESTORE_COPY,
+];
 
 /**
  * The transaction's fee is below what a Falcon-signed transaction needs
