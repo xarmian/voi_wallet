@@ -17,6 +17,7 @@ import {
 import { TinymanAsaList, TinymanAsaToken } from './types';
 import { getNetworkConfig } from '../network/config';
 import { NetworkId } from '@/types/network';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import { fetchBuffered } from '@/utils/fetchBuffered';
 
 const TINYMAN_ASA_LIST_URL = 'https://asa-list.tinyman.org/assets.json';
@@ -43,18 +44,22 @@ const fakeSigner = async (
 };
 
 export class DeflexSwapService implements SwapProvider {
-  private static instance: DeflexSwapService;
+  private static instances = new Map<NetworkId, DeflexSwapService>();
   private client: DeflexClient | null = null;
   private tokensCache: SwapCachedData<SwapToken[]> | null = null;
   private tokensByIdCache: Map<number, SwapToken> = new Map();
 
-  private constructor() {}
+  private constructor(private readonly networkId: NetworkId) {}
 
-  public static getInstance(): DeflexSwapService {
-    if (!DeflexSwapService.instance) {
-      DeflexSwapService.instance = new DeflexSwapService();
+  public static getInstance(
+    id: NetworkId = getActiveNetworkId()
+  ): DeflexSwapService {
+    let instance = this.instances.get(id);
+    if (!instance) {
+      instance = new DeflexSwapService(id);
+      this.instances.set(id, instance);
     }
-    return DeflexSwapService.instance;
+    return instance;
   }
 
   /**
@@ -69,11 +74,11 @@ export class DeflexSwapService implements SwapProvider {
         );
       }
 
-      const networkConfig = getNetworkConfig(NetworkId.ALGORAND_MAINNET);
+      const networkConfig = getNetworkConfig(this.networkId);
 
       this.client = new DeflexClient({
         apiKey,
-        algodUri: networkConfig.algodUrl,
+        algodUri: networkConfig.algod.url,
         referrerAddress:
           'BUYVOIJ7RNU7O4Z2F4A5T555FKSR2AMYHL5ZNF65Z5ZDEPSMVMEWXCNTV4',
         feeBps: 50,
@@ -434,6 +439,3 @@ export class DeflexSwapService implements SwapProvider {
     this.client = null;
   }
 }
-
-// Export singleton instance
-export default DeflexSwapService.getInstance();

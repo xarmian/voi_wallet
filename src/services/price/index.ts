@@ -1,3 +1,4 @@
+import { NETWORK_REGISTRY } from '@/services/network/config';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 
@@ -95,7 +96,9 @@ export class VoiPriceService {
 
   private constructor() {
     this.config = {
-      baseUrl: 'https://voirewards.com/api',
+      baseUrl: NETWORK_REGISTRY.find(
+        (cfg) => cfg.capabilities.pricing?.provider === 'voirewards'
+      )!.capabilities.pricing!.apiUrl,
       timeout: 10000,
       retryAttempts: 3,
       retryDelay: 1000,

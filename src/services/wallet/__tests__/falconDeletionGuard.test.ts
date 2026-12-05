@@ -73,8 +73,7 @@ const noneFound = {
   ledgerAddresses: [F],
   searchedNetworks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
   totalFound: 0,
-  voiAccounts: [],
-  algorandAccounts: [],
+  byNetwork: {},
 };
 
 beforeEach(() => {

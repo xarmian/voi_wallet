@@ -71,7 +71,11 @@ jest.mock('@/services/wallet/rekeyManager', () => ({
   default: {},
 }));
 
-jest.mock('@/services/envoi', () => ({ __esModule: true, default: {} }));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
 jest.mock('@/services/token-mapping', () => ({
   __esModule: true,
@@ -323,6 +327,41 @@ describe('balance-cache clears vs deferred writes (TASK-59)', () => {
     expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
   });
 
+  it('the switch clear empties in-memory balances before its first await', async () => {
+    await commitBalance();
+    expect(stateOf('acc-1')?.balance?.amount).toBe(7n);
+
+    // The network store publishes the new network, then calls the clear.
+    switchNetwork('algorand-mainnet');
+    const clearing = useWalletStore.getState().clearSingleNetworkCache();
+
+    // Same tick: no render can show the old balance under the new network.
+    expect(stateOf('acc-1')?.balance).toBeUndefined();
+    expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
+    await clearing;
+    await settle();
+  });
+
+  it('a cache hydration whose read lands after a switch does not restore old balances', async () => {
+    await commitBalance();
+    await settle();
+    expect(cachedKeys()).toEqual(['acc-1_single_voi-mainnet']);
+
+    // Hydrating single-network balances: the storage read is now in flight.
+    useWalletStore.setState({ viewMode: 'multi-network' });
+    const hydrating = useWalletStore.getState().setViewMode('single-network');
+
+    // The switch publishes the new network and clears in-memory balances.
+    switchNetwork('algorand-mainnet');
+    const clearing = useWalletStore.getState().clearSingleNetworkCache();
+
+    await hydrating;
+    await clearing;
+    await settle();
+    expect(stateOf('acc-1')?.balance).toBeUndefined();
+    expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
+  });
+
   it('the switch clear keeps a load already issued for the NEW network', async () => {
     // networkStore.switchNetwork: invalidate, switch the service, then clear.
     // A load issued between the switch and the clear is for the new network
@@ -512,3 +551,30 @@ describe('refreshAllBalances (TASK-59)', () => {
     expect(stateOf('acc-2')?.balance?.amount).toBe(5n);
   });
 });
+
+it.each([
+  ['voi-mainnet', 'voiPrice', 0.001],
+  ['algorand-mainnet', 'algoPrice', 0.25],
+])(
+  'hydrates legacy native pricing on %s without changing the amount',
+  async (network, field, price) => {
+    mockNetworkId = network as string;
+    useWalletStore.setState({ viewMode: 'multi-network' });
+    mockStorage['@voi_wallet_balance_cache_v2'] = JSON.stringify({
+      [`acc-1_single_${network}`]: {
+        balance: {
+          address: 'ADDR-acc-1',
+          amount: { __bigint: '9007199254740993' },
+          minBalance: 0,
+          assets: [],
+          [field]: price,
+        },
+        networkId: network,
+        lastUpdated: Date.now(),
+      },
+    });
+    await useWalletStore.getState().setViewMode('single-network');
+    expect(stateOf('acc-1').balance?.nativePrice).toBe(price);
+    expect(stateOf('acc-1').balance?.amount).toBe(9007199254740993n);
+  }
+);

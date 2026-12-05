@@ -1,3 +1,7 @@
+import {
+  getNetworkConfig,
+  DEFAULT_NETWORK_ID,
+} from '@/services/network/config';
 /**
  * Token Selector Component
  * Allows users to select tokens for swapping
@@ -100,7 +104,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
       try {
         // For non-VOI networks, always fetch directly from NetworkService
         // This ensures we get the proper ASA balance structure
-        if (networkId && networkId !== NetworkId.VOI_MAINNET) {
+        if (networkId && !getNetworkConfig(networkId).capabilities.arc200) {
           const networkService = NetworkService.getInstance(networkId);
           const balance = await networkService.getAccountBalance(
             currentAccount.address
@@ -204,8 +208,8 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
       // VOI network: VOI (0) first, aUSDC (302190) second
       // Algorand: ALGO (0) first, USDC (31566704) second
       const nativeTokenId = 0;
-      const stablecoinId =
-        networkId === NetworkId.ALGORAND_MAINNET ? 31566704 : 302190;
+      const stablecoinId = getNetworkConfig(networkId ?? DEFAULT_NETWORK_ID)
+        .capabilities.swap?.defaultOutputAssetId;
 
       // Custom sort: Native token first, stablecoin second, then by balance, then alphabetically
       const sorted = filteredTokens.sort((a, b) => {
@@ -261,11 +265,8 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
               : '0';
             const balanceValue = parseFloat(nativeBalance) / Math.pow(10, 6);
 
-            // Calculate USD value from balance and price (use voiPrice or algoPrice)
-            const nativePrice =
-              networkId === NetworkId.ALGORAND_MAINNET
-                ? accountBalance?.algoPrice || 0
-                : accountBalance?.voiPrice || 0;
+            // Calculate USD value from balance and price
+            const nativePrice = accountBalance?.nativePrice || 0;
             const nativeUsdValue =
               nativePrice > 0
                 ? (balanceValue * nativePrice).toFixed(2)

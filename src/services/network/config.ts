@@ -1,147 +1,227 @@
-import { NetworkId, NetworkConfiguration } from '@/types/network';
+import { Buffer } from 'buffer';
+import {
+  NetworkId,
+  NetworkCapabilities,
+  NetworkConfiguration,
+  NetworkFeatures,
+} from '@/types/network';
 
-/**
- * Hardcoded network configurations for supported blockchain networks
- */
-export const NETWORK_CONFIGURATIONS: Record<NetworkId, NetworkConfiguration> = {
-  [NetworkId.VOI_MAINNET]: {
+export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
+  {
     id: NetworkId.VOI_MAINNET,
     name: 'Voi Network',
-    currency: 'VOI',
-    currencyName: 'Voi',
+    kind: 'mainnet',
     color: '#8B5CF6',
-    iconUrl: 'https://voirewards.com/voi_logo.png',
     nativeToken: 'VOI',
+    nativeTokenName: 'Voi',
+    nativeDecimals: 6,
     nativeTokenImage: require('../../../assets/voi-token.png'),
-
-    // Core Voi Network endpoints
-    algodUrl: 'https://mainnet-api.voi.nodely.dev',
-    indexerUrl: 'https://mainnet-idx.voi.nodely.dev',
-    token: '',
-    port: 443,
-
-    // Voi-specific service endpoints
-    mimirApiUrl: 'https://voi-mainnet-mimirapi.voirewards.com',
-    envoiApiUrl: 'https://api.envoi.sh',
-    priceApiUrl: 'https://voirewards.com/api',
-    blockExplorerUrl: 'https://block.voi.network/explorer',
-    discoverUrl: 'https://voirewards.com/discover',
-
-    // WalletConnect configuration
-    chainId: 'algorand:r20fSQI8gWe_kFZziNonSPCXLwcQmH_n',
-
-    // Chain identity (verified against live nodes)
+    iconUrl: 'https://voirewards.com/voi_logo.png',
+    algod: { url: 'https://mainnet-api.voi.nodely.dev', token: '', port: 443 },
+    indexer: {
+      url: 'https://mainnet-idx.voi.nodely.dev',
+      token: '',
+      port: 443,
+    },
     genesisId: 'voimain-v1.0',
     genesisHash: 'r20fSQI8gWe/kFZziNonSPCXLwcQmH/nxROvnnueWOk=',
-
-    // Available features
-    features: {
-      mimir: true,
-      envoi: true,
+    explorer: {
+      name: 'Voi Explorer',
+      tx: 'https://block.voi.network/explorer/transaction/{id}',
+      address: 'https://block.voi.network/explorer/address/{address}',
+      asset: 'https://block.voi.network/explorer/asset/{id}',
+      block: 'https://block.voi.network/explorer/block/{round}',
+    },
+    uriAliases: ['voi'],
+    scanOnRestore: true,
+    walletConnect: {
+      name: 'Voi Network',
+      logo: 'https://voi.network/voi-logo.svg',
+      rgb: '0, 122, 255',
+    },
+    capabilities: {
       arc200: true,
-      arc72: true,
-      pricing: true,
-      swap: true,
+      mimir: { apiUrl: 'https://voi-mainnet-mimirapi.voirewards.com' },
+      envoi: { apiUrl: 'https://api.envoi.sh' },
+      pricing: { provider: 'voirewards', apiUrl: 'https://voirewards.com/api' },
+      swap: { provider: 'snowball', defaultOutputAssetId: 302190 },
+      nfts: {
+        arc72IndexerUrl:
+          'https://voi-mainnet-mimirapi.voirewards.com/nft-indexer/v1',
+      },
+      claims: true,
+      messaging: { storageScope: '' },
+      discover: { url: 'https://voirewards.com/discover' },
     },
   },
-
-  [NetworkId.ALGORAND_MAINNET]: {
+  {
     id: NetworkId.ALGORAND_MAINNET,
     name: 'Algorand',
-    currency: 'ALGO',
-    currencyName: 'ALGO',
+    kind: 'mainnet',
     color: '#059669',
-    iconUrl: 'https://algorand.foundation/logo.png',
     nativeToken: 'ALGO',
+    nativeTokenName: 'ALGO',
+    nativeDecimals: 6,
     nativeTokenImage: require('../../../assets/algo-token.png'),
-
-    // Algorand Mainnet endpoints
-    algodUrl: 'https://mainnet-api.4160.nodely.dev',
-    indexerUrl: 'https://mainnet-idx.4160.nodely.dev',
-    token: '',
-    port: 443,
-
-    // Algorand does not have these Voi-specific services
-    mimirApiUrl: undefined,
-    envoiApiUrl: undefined,
-    priceApiUrl: 'https://api.vestigelabs.org',
-    blockExplorerUrl: 'https://allo.info',
-    discoverUrl: undefined,
-
-    // WalletConnect configuration
-    chainId: 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k',
-
-    // Chain identity (verified against live nodes)
+    iconUrl: 'https://algorand.foundation/logo.png',
+    algod: { url: 'https://mainnet-api.4160.nodely.dev', token: '', port: 443 },
+    indexer: {
+      url: 'https://mainnet-idx.4160.nodely.dev',
+      token: '',
+      port: 443,
+    },
     genesisId: 'mainnet-v1.0',
     genesisHash: 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=',
-
-    // Limited features compared to Voi
-    features: {
-      mimir: false,
-      envoi: false,
-      arc200: false,
-      arc72: false,
-      pricing: true, // VestigeLabs pricing API
-      swap: true, // Deflex swap router
+    explorer: {
+      name: 'Allo Explorer',
+      tx: 'https://allo.info/tx/{id}',
+      address: 'https://allo.info/account/{address}',
+      asset: 'https://allo.info/asset/{id}',
+      block: 'https://allo.info/block/{round}',
+    },
+    uriAliases: ['algorand'],
+    walletConnectV1ChainIds: [416001, 4160],
+    scanOnRestore: true,
+    walletConnect: {
+      name: 'Algorand Mainnet',
+      logo: 'https://algorand.co/hubfs/Website-2024/Typography/algorand-logo-dark.svg',
+      rgb: '0, 0, 0',
+    },
+    capabilities: {
+      pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
+      swap: { provider: 'deflex', defaultOutputAssetId: 31566704 },
     },
   },
-};
+];
 
-/**
- * Default network to use when no preference is set
- */
-export const DEFAULT_NETWORK_ID = NetworkId.VOI_MAINNET;
-
-/**
- * List of all available networks
- */
-export const AVAILABLE_NETWORKS = Object.keys(
-  NETWORK_CONFIGURATIONS
-) as NetworkId[];
-
-/**
- * Get network configuration by ID
- */
-export function getNetworkConfig(networkId: NetworkId): NetworkConfiguration {
-  const config = NETWORK_CONFIGURATIONS[networkId];
-  if (!config) {
-    throw new Error(`Network configuration not found for ${networkId}`);
-  }
-  return config;
+export const DEFAULT_NETWORK_ID = NETWORK_REGISTRY[0].id;
+export const NETWORK_CONFIGURATIONS: Record<NetworkId, NetworkConfiguration> =
+  Object.fromEntries(NETWORK_REGISTRY.map((cfg) => [cfg.id, cfg]));
+export const AVAILABLE_NETWORKS = NETWORK_REGISTRY.map((cfg) => cfg.id);
+export function getNetworkConfig(id: NetworkId): NetworkConfiguration {
+  const cfg = NETWORK_REGISTRY.find((network) => network.id === id);
+  if (!cfg) throw new Error(`Network configuration not found for ${id}`);
+  return cfg;
 }
-
-/**
- * Check if a feature is available on a network
- */
-export function isFeatureAvailable(
-  networkId: NetworkId,
-  feature: keyof NetworkConfiguration['features']
-): boolean {
-  const config = getNetworkConfig(networkId);
-  return config.features[feature];
-}
-
-/**
- * Get all networks that support a specific feature
- */
-export function getNetworksWithFeature(
-  feature: keyof NetworkConfiguration['features']
-): NetworkId[] {
-  return AVAILABLE_NETWORKS.filter((networkId) =>
-    isFeatureAvailable(networkId, feature)
+export function chainIdFor(cfg: NetworkConfiguration): string {
+  return (
+    'algorand:' +
+    cfg.genesisHash
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+      .slice(0, 32)
   );
 }
-
+export function networkByGenesisHashHex(
+  hex: string
+): NetworkConfiguration | undefined {
+  return NETWORK_REGISTRY.find(
+    (cfg) =>
+      Buffer.from(cfg.genesisHash, 'base64').toString('hex') ===
+      hex.toLowerCase()
+  );
+}
+export function networkByChainId(
+  chainId: string
+): NetworkConfiguration | undefined {
+  return NETWORK_REGISTRY.find((cfg) => chainIdFor(cfg) === chainId);
+}
+export function networkByAlias(
+  alias: string
+): NetworkConfiguration | undefined {
+  return NETWORK_REGISTRY.find((cfg) =>
+    [cfg.id, cfg.genesisId, ...cfg.uriAliases].includes(alias.toLowerCase())
+  );
+}
+export function explorerUrl(
+  id: NetworkId,
+  kind: 'tx' | 'address' | 'asset' | 'block',
+  value: string | number
+): string {
+  return getNetworkConfig(id).explorer[kind].replace(
+    /\{(?:id|address|round)\}/g,
+    String(value)
+  );
+}
+export function isFeatureAvailable(
+  id: NetworkId,
+  feature: keyof NetworkFeatures
+): boolean {
+  const capabilities = getNetworkConfig(id).capabilities;
+  return !!capabilities[feature === 'arc72' ? 'nfts' : feature];
+}
+export function getNetworksWithFeature(
+  feature: keyof NetworkFeatures
+): NetworkId[] {
+  return AVAILABLE_NETWORKS.filter((id) => isFeatureAvailable(id, feature));
+}
 /**
- * Get display name for network
+ * The first registry network that declares a capability, for features that
+ * serve one network whichever is active (claims, friends, Mimir lookups).
  */
-export function getNetworkDisplayName(networkId: NetworkId): string {
-  return getNetworkConfig(networkId).name;
+export function networkWithCapability(
+  capability: keyof NetworkCapabilities
+): NetworkId | undefined {
+  return NETWORK_REGISTRY.find((cfg) => cfg.capabilities[capability])?.id;
+}
+export function getNetworkDisplayName(id: NetworkId): string {
+  return getNetworkConfig(id).name;
+}
+export function getNetworkCurrency(id: NetworkId): string {
+  return getNetworkConfig(id).nativeToken;
 }
 
-/**
- * Get currency symbol for network
- */
-export function getNetworkCurrency(networkId: NetworkId): string {
-  return getNetworkConfig(networkId).currency;
+export function validateRegistry(
+  registry: readonly NetworkConfiguration[] = NETWORK_REGISTRY
+): void {
+  const ids = new Set<string>();
+  const hashes = new Set<string>();
+  const chains = new Set<string>();
+  const v1Chains = new Set<number>();
+  const https = (url: string) => {
+    if (new URL(url).protocol !== 'https:')
+      throw new Error('Network URLs must use https');
+  };
+  for (const cfg of registry) {
+    const hash = Buffer.from(cfg.genesisHash, 'base64').toString('hex');
+    const chain = chainIdFor(cfg);
+    if (ids.has(cfg.id) || hashes.has(hash) || chains.has(chain))
+      throw new Error('Duplicate network identity');
+    ids.add(cfg.id);
+    hashes.add(hash);
+    chains.add(chain);
+    for (const id of cfg.walletConnectV1ChainIds ?? []) {
+      if (v1Chains.has(id)) throw new Error('Duplicate v1 chain id');
+      v1Chains.add(id);
+    }
+    const c = cfg.capabilities;
+    if (c.claims && !c.mimir) throw new Error('Claims require Mimir');
+    if (c.messaging && (!c.mimir || !c.envoi))
+      throw new Error('Messaging requires Mimir and Envoi');
+    [
+      cfg.algod.url,
+      cfg.indexer.url,
+      cfg.explorer.tx,
+      cfg.explorer.address,
+      cfg.explorer.asset,
+      cfg.explorer.block,
+    ].forEach(https);
+    [
+      cfg.iconUrl,
+      cfg.walletConnect?.logo,
+      c.mimir?.apiUrl,
+      c.envoi?.apiUrl,
+      c.pricing?.apiUrl,
+      c.nfts?.arc72IndexerUrl,
+      c.discover?.url,
+    ].forEach((url) => {
+      if (url !== undefined) https(url);
+    });
+  }
 }
+if (
+  (typeof __DEV__ !== 'undefined' && __DEV__) ||
+  process.env.NODE_ENV === 'test'
+)
+  validateRegistry();

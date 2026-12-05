@@ -446,49 +446,36 @@ describe('NetworkService.getAccountRekeyInfo (independent fetch, DR-1)', () => {
     await service.getAccountBalance(ADDRESS).catch(() => {});
     expect(spy).toHaveBeenCalledWith(ADDRESS, false, true);
   });
-  it('isolates cached authority across switches and rejects a late old-network response', async () => {
-    jest
-      .spyOn(service as any, 'initializeClients')
-      .mockImplementation(() => {});
-    jest
-      .spyOn(service as any, 'initializeMimirService')
-      .mockImplementation(() => {});
-    jest
-      .spyOn(service as any, 'configureEnvoiService')
-      .mockImplementation(() => {});
-    jest
-      .spyOn(service, 'checkNetworkHealth')
-      .mockResolvedValue(undefined as any);
-    await service.switchNetwork(NetworkId.VOI_MAINNET);
-    const fetch = jest
+  it('isolates cached authority and late responses across network instances', async () => {
+    const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    (voi as any).rekeyInfoCache.clear();
+    const voiFetch = jest
       .fn()
       .mockResolvedValue({ authAddr: { publicKey: AUTH_PUBLIC_KEY } });
-    (service as any).algodClient = {
-      accountInformation: () => ({ do: fetch }),
-    };
-    expect((await service.getAccountRekeyInfo(ADDRESS, true)).isRekeyed).toBe(
-      true
-    );
+    (voi as any).algodClient = { accountInformation: () => ({ do: voiFetch }) };
+    expect((await voi.getAccountRekeyInfo(ADDRESS, true)).isRekeyed).toBe(true);
     let finish!: (info: object) => void;
-    fetch.mockImplementationOnce(
+    voiFetch.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = resolve;
         })
     );
-    const pending = service.getAccountRekeyInfo(ADDRESS, true, true);
-    const rejected = expect(pending).rejects.toThrow('Network changed');
-    await service.switchNetwork(NetworkId.ALGORAND_MAINNET);
-    fetch.mockResolvedValue({});
+    const pending = voi.getAccountRekeyInfo(ADDRESS, true, true);
+    const algoFetch = jest.fn().mockResolvedValue({});
+    (service as any).algodClient = {
+      accountInformation: () => ({ do: algoFetch }),
+    };
     expect(await service.getAccountRekeyInfo(ADDRESS, true)).toEqual({
       isRekeyed: false,
     });
     finish({ authAddr: { publicKey: AUTH_PUBLIC_KEY } });
-    await rejected;
+    expect((await pending).isRekeyed).toBe(true);
     expect(await service.getAccountRekeyInfo(ADDRESS, true)).toEqual({
       isRekeyed: false,
     });
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(algoFetch).toHaveBeenCalledTimes(1);
+    expect(voiFetch).toHaveBeenCalledTimes(2);
   });
 
   it('bounds aggregate staleness to one TTL with an almost-expired network entry', async () => {

@@ -45,7 +45,6 @@ describe('networkStore.initializeNetwork (F-04 non-blocking health, TASK-178)', 
     let healthProbeStarted = false;
     const fakeService = {
       getCurrentNetworkId: jest.fn().mockReturnValue(DEFAULT_NETWORK_ID),
-      switchNetwork: jest.fn().mockResolvedValue(undefined),
       // A hung/unavailable node: the health probe never settles.
       checkNetworkHealth: jest.fn().mockImplementation(() => {
         healthProbeStarted = true;
@@ -58,13 +57,13 @@ describe('networkStore.initializeNetwork (F-04 non-blocking health, TASK-178)', 
     // and Jest would time out. The persisted-network switch is still awaited.
     await useNetworkStore.getState().initializeNetwork();
 
-    expect(fakeService.switchNetwork).toHaveBeenCalledWith(NON_DEFAULT);
+    expect(NetworkService.getInstance).toHaveBeenCalledWith(NON_DEFAULT);
     expect(useNetworkStore.getState().currentNetwork).toBe(NON_DEFAULT);
     // TASK-59: in-flight balance fetches are invalidated BEFORE the switch.
     expect(mockInvalidateBalanceRequests).toHaveBeenCalledTimes(1);
     expect(
       mockInvalidateBalanceRequests.mock.invocationCallOrder[0]
-    ).toBeLessThan(fakeService.switchNetwork.mock.invocationCallOrder[0]);
+    ).toBeLessThan(fakeService.checkNetworkHealth.mock.invocationCallOrder[0]);
     // The refresh was still kicked off — just fired, not awaited.
     expect(healthProbeStarted).toBe(true);
   });
@@ -74,7 +73,6 @@ describe('networkStore.initializeNetwork (F-04 non-blocking health, TASK-178)', 
     const resolvers: ((status: unknown) => void)[] = [];
     const fakeService = {
       getCurrentNetworkId: jest.fn().mockReturnValue(NON_DEFAULT),
-      switchNetwork: jest.fn().mockResolvedValue(undefined),
       checkNetworkHealth: jest.fn().mockImplementation(
         () =>
           new Promise((resolve) => {

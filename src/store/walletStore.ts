@@ -1,3 +1,4 @@
+import { networkWithCapability } from '@/services/network/config';
 import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -28,7 +29,7 @@ import {
 import { MultiAccountWalletService } from '../services/wallet';
 import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
-import EnvoiService, { EnvoiNameInfo } from '../services/envoi';
+import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
 import tokenMappingService from '../services/token-mapping';
 import { isExcludedMappingToken } from '../services/token-mapping/excludedTokens';
@@ -172,6 +173,16 @@ const isCurrentBalanceRequest = (
   token.epoch === balanceEpoch &&
   isLatestBalanceRequest(accountId, token) &&
   NetworkService.getInstance().getCurrentNetworkId() === token.networkId;
+
+/**
+ * A persisted-cache hydration that read `networkId` at `epoch` may still be
+ * applied: no switch has started (epoch) or published (network) since. The
+ * switch clears in-memory balances when it publishes, so a hydration whose
+ * storage read lands after that must not write the old network's balances back.
+ */
+const isHydrationCurrent = (networkId: NetworkId, epoch: number): boolean =>
+  epoch === balanceEpoch &&
+  NetworkService.getInstance().getCurrentNetworkId() === networkId;
 
 /**
  * Invalidate one account's in-flight balance fetches (e.g. on deletion, so a
@@ -524,6 +535,18 @@ const loadPersistedBalanceCache = async (): Promise<
       return JSON.parse(cached, (key, value) => {
         if (value && typeof value === 'object' && value.__bigint) {
           return BigInt(value.__bigint);
+        }
+        // Read caches written before nativePrice replaced the per-chain fields.
+        if (
+          value &&
+          typeof value === 'object' &&
+          ('voiPrice' in value || 'algoPrice' in value)
+        ) {
+          const { voiPrice, algoPrice, ...balance } = value;
+          return {
+            ...balance,
+            nativePrice: balance.nativePrice ?? voiPrice ?? algoPrice,
+          };
         }
         return value;
       });
@@ -899,7 +922,9 @@ export const useWalletStore = create<WalletState>()(
             });
           } else {
             // Load single-network cached balances
+            const hydrationEpoch = balanceEpoch;
             const persistedCache = await loadPersistedBalanceCache();
+            const hydrate = isHydrationCurrent(currentNetwork, hydrationEpoch);
 
             wallet.accounts.forEach((account) => {
               const cacheKey = getSingleNetworkCacheKey(
@@ -910,6 +935,7 @@ export const useWalletStore = create<WalletState>()(
 
               // Verify the cached data is for the current network
               if (
+                hydrate &&
                 persistedData &&
                 persistedData.balance &&
                 persistedData.networkId === currentNetwork
@@ -2438,8 +2464,9 @@ export const useWalletStore = create<WalletState>()(
           },
         });
 
-        const envoiService = EnvoiService.getInstance();
-        const envoiName = await envoiService.getName(account.address);
+        const envoiService = getEnvoi();
+        const envoiName =
+          (await envoiService?.getName(account.address)) ?? null;
         if (wipedSince(epoch)) return;
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
@@ -2565,9 +2592,9 @@ export const useWalletStore = create<WalletState>()(
         set({ accountStates: updatedStates });
 
         // Batch resolve names
-        const envoiService = EnvoiService.getInstance();
+        const envoiService = getEnvoi();
         const addresses = accountsToLoad.map((acc) => acc.address);
-        const results = await envoiService.getNames(addresses);
+        const results = (await envoiService?.getNames(addresses)) ?? new Map();
 
         console.log('[WalletStore] loadEnvoiNamesBatch results', {
           count: results.size,
@@ -2743,7 +2770,11 @@ export const useWalletStore = create<WalletState>()(
         });
 
         // Fetch token metadata
-        const mimirService = MimirApiService.getInstance();
+        const mimirService = MimirApiService.forNetwork(
+          networkWithCapability('mimir')
+        );
+        if (!mimirService)
+          throw new Error('Mimir is unavailable on this network');
         const response =
           await mimirService.getArc200TokensMetadata(uncachedContractIds);
 
@@ -2891,7 +2922,9 @@ export const useWalletStore = create<WalletState>()(
           set({ accountStates: updatedStates });
         } else {
           // Load single-network cached data
+          const hydrationEpoch = balanceEpoch;
           const singleCache = await loadPersistedBalanceCache();
+          if (!isHydrationCurrent(currentNetwork, hydrationEpoch)) return;
           const updatedStates = { ...get().accountStates };
 
           wallet.accounts.forEach((account) => {
@@ -3256,13 +3289,12 @@ export const useWalletStore = create<WalletState>()(
             });
           }
         } else {
-          // Clear all single-network cache
-          await enqueueBalanceCacheOp(() =>
-            AsyncStorage.removeItem(BALANCE_CACHE_KEY)
-          );
-
-          // Also clear ALL single-network account balances from state immediately
-          // BUT preserve multi-network balance since that's network-independent
+          // Clear ALL single-network account balances from state first,
+          // synchronously, BUT preserve multi-network balance since that's
+          // network-independent. The network store publishes the new network
+          // just before calling this, so the old network's balances must be
+          // gone in the same tick, before any await, or a render in between
+          // shows them under the new network's token and icon.
           const { accountStates } = get();
           const updatedStates: Record<string, AccountUIState> = {};
           Object.keys(accountStates).forEach((id) => {
@@ -3276,6 +3308,11 @@ export const useWalletStore = create<WalletState>()(
             };
           });
           set({ accountStates: updatedStates });
+
+          // Then clear the persisted single-network cache.
+          await enqueueBalanceCacheOp(() =>
+            AsyncStorage.removeItem(BALANCE_CACHE_KEY)
+          );
         }
 
         console.log(

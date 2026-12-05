@@ -1,9 +1,6 @@
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import algosdk from 'algosdk';
-import {
-  networkService as defaultNetworkService,
-  NetworkService,
-} from '@/services/network';
+import { NetworkService } from '@/services/network';
 import { NetworkId } from '@/types/network';
 import { isUserRejection } from '@/services/auth/userRejection';
 import {
@@ -298,7 +295,7 @@ export class TransactionService {
     try {
       const signingInfo = await SecureKeyManager.getSigningInfo(
         account.address,
-        networkId ?? defaultNetworkService.getCurrentNetworkId()
+        networkId ?? NetworkService.getInstance().getCurrentNetworkId()
       );
       if (!signingInfo) {
         return null;
@@ -409,7 +406,7 @@ export class TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const fee = await senderFeeParams(
         networkService,
         params.from,
@@ -460,7 +457,7 @@ export class TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const fee = await senderFeeParams(
         networkService,
         params.from,
@@ -721,7 +718,7 @@ export class TransactionService {
           // On retries, ensure connection/app are ready
           const signingInfo = await SecureKeyManager.getSigningInfo(
             account.address,
-            networkId ?? defaultNetworkService.getCurrentNetworkId()
+            networkId ?? NetworkService.getInstance().getCurrentNetworkId()
           ).catch((e) => {
             console.warn(
               'Recovery: failed to read signing info:',
@@ -1023,7 +1020,7 @@ export class TransactionService {
       // Use the network specified in params, or default to Voi mainnet
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
 
       const accountBalance = await networkService.getAccountBalance(
         params.from
@@ -1260,7 +1257,7 @@ export class TransactionService {
       // Use the network specified in params, or default to Voi mainnet
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
 
       const fee = await networkService.estimateTransactionFee(params.from);
       const total: number | bigint = params.assetId
@@ -1287,7 +1284,7 @@ export class TransactionService {
     try {
       const info = await SecureKeyManager.getSigningInfo(
         account.address,
-        networkId ?? defaultNetworkService.getCurrentNetworkId()
+        networkId ?? NetworkService.getInstance().getCurrentNetworkId()
       );
 
       // If we can sign, no error
@@ -1298,7 +1295,7 @@ export class TransactionService {
       if (info.scheme === 'falcon') {
         const route = await SecureKeyManager.resolveSigningRoute(
           account.address,
-          networkId ?? defaultNetworkService.getCurrentNetworkId()
+          networkId ?? NetworkService.getInstance().getCurrentNetworkId()
         );
         errors.push(
           route.kind === 'unavailable'
@@ -1457,7 +1454,7 @@ export class TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const fee = await senderFeeParams(
         networkService,
         params.fromAddress,
@@ -1531,7 +1528,7 @@ export class TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const fee = await senderFeeParams(
         networkService,
         params.fromAddress,
@@ -1590,7 +1587,7 @@ export class TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const suggestedParams = await networkService.getSuggestedParams();
 
       if (!algosdk.isValidAddress(params.signerAddress)) {
@@ -1654,7 +1651,7 @@ export class TransactionService {
       // Get network service and check rekey status
       const networkService = networkId
         ? NetworkService.getInstance(networkId)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       const accountBalance =
         await networkService.getAccountBalance(fromAddress);
       // Every check below reads chain authority, so an unknown rekey state is
@@ -2175,7 +2172,7 @@ export class TransactionService {
   ): Promise<{ txId: string; confirmed: boolean }> {
     const networkService = networkId
       ? NetworkService.getInstance(networkId)
-      : defaultNetworkService;
+      : NetworkService.getInstance();
     return networkService.submitTransaction(signedTxnBlob);
   }
 

@@ -48,10 +48,10 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (id: string) => ({
     name: id === 'voi-mainnet' ? 'Voi' : 'Algorand',
-    currency: 'X',
-    currencyName: 'X',
+    nativeToken: 'X',
+    nativeTokenName: 'X',
     color: '#000',
-    features: {},
+    capabilities: {},
   }),
   getNetworkDisplayName: (id: string) =>
     id === 'voi-mainnet' ? 'Voi' : 'Algorand',

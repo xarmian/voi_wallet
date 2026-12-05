@@ -60,8 +60,9 @@ jest.mock('@/contexts/ThemeContext', () => ({
 
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       getName: jest.fn(() => Promise.resolve(null)),
       configureForNetwork: jest.fn(),
     }),

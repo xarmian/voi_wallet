@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 // End to end through fetchWithRetry: a batch whose transport gives up (a
 // deadline abort here) is classified as a degraded service, so no per-owner
 // request follows (TASK-488). The sibling "degraded" test injects the error
@@ -13,19 +14,19 @@ jest.mock('@/services/network/offline', () => ({
 import { fetchBuffered } from '@/utils/fetchBuffered';
 import { MimirApiService } from '../index';
 
-const service = MimirApiService.getInstance();
+const service = MimirApiService.forNetwork(DEFAULT_NETWORK_ID)!;
 const mockFetchBuffered = fetchBuffered as jest.Mock;
 
 describe('batchGetArc200Balances: a real transport failure is treated as a degraded service (TASK-488)', () => {
   const original = service.getConfig();
 
   beforeEach(() => {
-    service.updateConfig({ retryAttempts: 2, retryDelay: 0 });
+    Object.assign((service as any).config, { retryAttempts: 2, retryDelay: 0 });
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
   });
   afterEach(() => {
-    service.updateConfig(original);
+    (service as any).config = original;
     mockFetchBuffered.mockReset();
     jest.restoreAllMocks();
   });

@@ -19,7 +19,11 @@ import {
 import type { ClaimableItem } from '@/types/claimable';
 
 jest.mock('@/services/mimir', () => ({ __esModule: true, default: {} }));
-jest.mock('@/services/envoi', () => ({ __esModule: true, default: {} }));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {

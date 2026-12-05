@@ -1,3 +1,6 @@
+import { NetworkId } from '@/types/network';
+import { getNetworkConfig } from '@/services/network/config';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 import { redactAddress, redactError } from '@/utils/logRedaction';
@@ -162,23 +165,28 @@ function isServiceDegraded(error: unknown): boolean {
 }
 
 export class MimirApiService {
-  private static instance: MimirApiService;
+  private static instances = new Map<NetworkId, MimirApiService>();
   private config: MimirApiConfig;
 
-  private constructor() {
+  private constructor(baseUrl: string) {
     this.config = {
-      baseUrl: 'https://voi-mainnet-mimirapi.voirewards.com',
+      baseUrl,
       timeout: 10000,
       retryAttempts: 3,
       retryDelay: 1000,
     };
   }
 
-  static getInstance(): MimirApiService {
-    if (!MimirApiService.instance) {
-      MimirApiService.instance = new MimirApiService();
+  static forNetwork(id: NetworkId | undefined): MimirApiService | null {
+    if (id === undefined) return null;
+    const capability = getNetworkConfig(id).capabilities.mimir;
+    if (!capability) return null;
+    let instance = this.instances.get(id);
+    if (!instance) {
+      instance = new MimirApiService(capability.apiUrl);
+      this.instances.set(id, instance);
     }
-    return MimirApiService.instance;
+    return instance;
   }
 
   async getAccountAssets(
@@ -482,10 +490,6 @@ export class MimirApiService {
 
   private sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  updateConfig(newConfig: Partial<MimirApiConfig>): void {
-    this.config = { ...this.config, ...newConfig };
   }
 
   getConfig(): MimirApiConfig {
@@ -851,4 +855,6 @@ export class MimirApiService {
   }
 }
 
-export default MimirApiService.getInstance();
+export function getMimir(): MimirApiService | null {
+  return MimirApiService.forNetwork(getActiveNetworkId());
+}

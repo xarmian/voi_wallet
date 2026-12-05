@@ -43,7 +43,7 @@ import {
   useMultiNetworkBalance,
   useAssetNetworkFilter,
 } from '@/store/walletStore';
-import { networkService, NetworkStatus } from '@/services/network';
+import { NetworkService, NetworkStatus } from '@/services/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { formatCurrency } from '@/utils/formatting';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
@@ -128,7 +128,7 @@ async function loadHomeAccountData({
     // within a short TTL, so on cold boot this reuses the status networkStore
     // already fetched during init (or shares its in-flight probe) rather than
     // issuing a duplicate ~15s request, and never delays the first balance.
-    const networkHealthPromise = networkService
+    const networkHealthPromise = NetworkService.getInstance()
       .checkNetworkHealth()
       .then((status) => {
         if (
@@ -1095,9 +1095,7 @@ export default function HomeScreen() {
       name: currentNetworkConfig.nativeToken,
       symbol: currentNetworkConfig.nativeToken,
       assetType: 'asa',
-      usdValue:
-        accountBalance.voiPrice?.toString() ||
-        accountBalance.algoPrice?.toString(),
+      usdValue: accountBalance.nativePrice?.toString(),
     };
 
     const allAssets = [nativeAsset, ...(accountBalance.assets || [])];
@@ -1116,7 +1114,7 @@ export default function HomeScreen() {
             key={`${asset.assetType || 'asa'}-${asset.assetId}`}
             asset={asset}
             isNative={asset.assetId === 0}
-            nativePrice={accountBalance.voiPrice || accountBalance.algoPrice}
+            nativePrice={accountBalance.nativePrice}
             onPress={() =>
               handleAssetPress(
                 asset.name ||
@@ -1149,7 +1147,7 @@ export default function HomeScreen() {
       const [networkHealth] = await Promise.allSettled([
         // Explicit refresh (pull-to-refresh) must reflect current connectivity,
         // so bypass the short-TTL cache.
-        networkService.checkNetworkHealth({ force: true }),
+        NetworkService.getInstance().checkNetworkHealth({ force: true }),
       ]);
 
       if (networkHealth.status === 'fulfilled') {
@@ -1383,7 +1381,7 @@ export default function HomeScreen() {
     let totalUsdValue = 0;
 
     // Add native token value
-    const nativePrice = accountBalance.voiPrice || accountBalance.algoPrice;
+    const nativePrice = accountBalance.nativePrice;
     if (nativePrice && accountBalance.amount) {
       const amount =
         typeof accountBalance.amount === 'bigint'

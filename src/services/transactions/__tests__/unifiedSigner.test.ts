@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 /**
  * Unit tests for src/services/transactions/unifiedSigner.ts (TASK-154).
  *
@@ -35,7 +36,6 @@ import {
 } from '@/__tests__/fixtures/algorand';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { resolveV1Chain } from '@/services/walletconnect/v1/config';
 import { createSignTxnResponse } from '@/services/walletconnect/v1/protocol';
 
@@ -194,7 +194,7 @@ function payOn(
 }
 
 const chainIdOf = (networkId: NetworkId): string =>
-  NETWORK_CONFIGURATIONS[networkId].chainId;
+  chainIdFor(NETWORK_CONFIGURATIONS[networkId]);
 
 /**
  * What the LIVE session currently approves, as the signer's DR-5 revalidation
@@ -1619,11 +1619,11 @@ describe('signWalletConnectBatch — session + chain binding', () => {
 describe('WalletConnect v1 boundary', () => {
   it('maps the Algorand mainnet v1 chain ids and rejects everything else (DR-11)', () => {
     expect(resolveV1Chain(416001)).toEqual({
-      chainId: NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET].chainId,
+      chainId: chainIdFor(NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET]),
       networkId: NetworkId.ALGORAND_MAINNET,
     });
     expect(resolveV1Chain(4160)).toEqual({
-      chainId: NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET].chainId,
+      chainId: chainIdFor(NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET]),
       networkId: NetworkId.ALGORAND_MAINNET,
     });
 

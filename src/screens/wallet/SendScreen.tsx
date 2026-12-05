@@ -61,7 +61,7 @@ import {
 } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { toErrorAlert } from '@/utils/errorMapping';
-import EnvoiService, { EnvoiSearchResult } from '@/services/envoi';
+import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
@@ -1037,7 +1037,7 @@ export default function SendScreen() {
   }, [effectiveNetworkId]);
 
   // Check if Envoi is available on the selected network
-  const isEnvoiEnabled = selectedNetworkConfig.features.envoi;
+  const isEnvoiEnabled = selectedNetworkConfig.capabilities.envoi;
 
   // Helper functions for asset context
   const getCurrentAssetOption = () => {
@@ -1230,13 +1230,12 @@ export default function SendScreen() {
   // network switch after a name is typed does NOT re-run resolution and a
   // previously-resolved name -> address pair persists across the switch. This is
   // safe — it cannot misdirect funds — for reasons verified against the code:
-  //   1. Envoi is a SINGLE GLOBAL registry (services/envoi hits one host,
-  //      api.envoi.sh, with NO network parameter), so a given name maps to the
-  //      same concrete address regardless of the selected network.
+  //   1. Envoi exists only on the network that declares it in the registry
+  //      (today one network, one host), so a given name maps to the same
+  //      concrete address whichever network is selected.
   //   2. The actual resolution (`resolveAddressOrName`) and name/address
-  //      classification (`isLikelyEnvoiName`) gate on the GLOBAL
-  //      `networkService.isFeatureAvailable('envoi')` flag — NOT on this
-  //      screen's `isEnvoiEnabled`. `isEnvoiEnabled` (derived from
+  //      classification (`isLikelyEnvoiName`) gate on the ACTIVE network's
+  //      Envoi capability — NOT on this screen's `isEnvoiEnabled`. `isEnvoiEnabled` (derived from
   //      selectedNetworkId) only decides whether to STORE the name for DISPLAY
   //      and whether to run the type-ahead search below; it never changes the
   //      address that gets sent.
@@ -1360,8 +1359,9 @@ export default function SendScreen() {
     const runSearch = async () => {
       try {
         setIsSearchingNames(true);
-        const envoiService = EnvoiService.getInstance();
-        const results = await envoiService.searchNames(normalized);
+        // The same network that gates the search (the send's, not the active one).
+        const envoiService = EnvoiService.forNetwork(selectedNetworkId);
+        const results = (await envoiService?.searchNames(normalized)) ?? [];
         if (cancelled) {
           return;
         }
@@ -1392,8 +1392,8 @@ export default function SendScreen() {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` intentionally omitted (item-4 decision above the name-resolution effect): a network switch does not re-run the type-ahead search, but Envoi is a single global registry so a stale search/resolution never changes the sent address.
-  }, [recipientInput, resolvedName]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` is derived from `selectedNetworkId`, which is in the deps, so a change of the send's network re-runs the search; the search only suggests names, and the sent address is the one the user picks and confirms.
+  }, [recipientInput, resolvedName, selectedNetworkId]);
 
   const handleSearchResultSelect = (result: EnvoiSearchResult) => {
     setRecipientInput(result.name);

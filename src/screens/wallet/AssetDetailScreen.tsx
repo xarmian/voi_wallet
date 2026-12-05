@@ -1,3 +1,4 @@
+import { nativeTokenImage } from '@/utils/nativeTokenImage';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
@@ -208,11 +209,7 @@ export default function AssetDetailScreen() {
     };
 
     if (typeof perNetworkPrice === 'number') {
-      if (targetNetworkId === NetworkId.VOI_MAINNET) {
-        balance.voiPrice = perNetworkPrice;
-      } else if (targetNetworkId === NetworkId.ALGORAND_MAINNET) {
-        balance.algoPrice = perNetworkPrice;
-      }
+      balance.nativePrice = perNetworkPrice;
     }
 
     return balance;
@@ -373,13 +370,7 @@ export default function AssetDetailScreen() {
         const primaryPrice =
           multiNetworkBalance.perNetworkPrices?.[mappedAsset.primaryNetwork];
         if (primaryPrice) {
-          if (mappedAsset.primaryNetwork === NetworkId.VOI_MAINNET) {
-            syntheticBalance.voiPrice = primaryPrice;
-          } else if (
-            mappedAsset.primaryNetwork === NetworkId.ALGORAND_MAINNET
-          ) {
-            syntheticBalance.algoPrice = primaryPrice;
-          }
+          syntheticBalance.nativePrice = primaryPrice;
         }
 
         return syntheticBalance;
@@ -765,8 +756,7 @@ export default function AssetDetailScreen() {
   };
 
   const calculateNativeUsdValue = () => {
-    const nativePrice =
-      effectiveBalance?.voiPrice || effectiveBalance?.algoPrice;
+    const nativePrice = effectiveBalance?.nativePrice;
     if (!nativePrice || !effectiveBalance?.amount) return formatCurrency(0);
 
     const amount =
@@ -1108,7 +1098,9 @@ export default function AssetDetailScreen() {
               <View style={styles.assetHeader}>
                 {assetId === 0 ? (
                   <Image
-                    source={specificNetworkConfig.nativeTokenImage}
+                    source={nativeTokenImage(
+                      specificNetworkConfig.nativeTokenImage
+                    )}
                     style={styles.assetImage}
                   />
                 ) : showImage ? (

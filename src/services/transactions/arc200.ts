@@ -1,9 +1,6 @@
 import { withTimeout } from '@/utils/withTimeout';
 import algosdk from 'algosdk';
-import {
-  networkService as defaultNetworkService,
-  NetworkService,
-} from '@/services/network';
+import { NetworkService } from '@/services/network';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { checkRemoteSigningRequired } from '@/services/remoteSigner/signingRouter';
@@ -207,10 +204,10 @@ export class Arc200TransactionService {
     params: Arc200TransferParams
   ): Promise<Arc200TransactionGroup> {
     try {
-      // Use the networkId from params, or default to defaultNetworkService for backwards compatibility
+      // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       // Both members are signed by `from`: each pays its signer's fee.
       const fee = await senderFeeParams(
         networkService,
@@ -495,7 +492,7 @@ export class Arc200TransactionService {
     try {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       // Both members are signed by the claiming `sender`.
       const fee = await senderFeeParams(
         networkService,
@@ -754,7 +751,7 @@ export class Arc200TransactionService {
 
     const networkService = networkId
       ? NetworkService.getInstance(networkId as any)
-      : defaultNetworkService;
+      : NetworkService.getInstance();
     // Each claim is signed by its own sender, so each sender's members pay
     // that signer's fee (resolved once per sender for this build).
     const feeBySender = new Map<string, Promise<SenderFeeParams>>();

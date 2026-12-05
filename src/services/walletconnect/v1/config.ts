@@ -1,6 +1,10 @@
 import { WalletConnectV1PeerMeta } from './types';
 import { NetworkId } from '@/types/network';
-import { ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import {
+  NETWORK_REGISTRY,
+  chainIdFor,
+  networkByAlias,
+} from '@/services/network/config';
 
 /**
  * PeraWallet peer metadata for v1 compatibility
@@ -42,11 +46,11 @@ export const DEFAULT_PEER_META = PERA_WALLET_PEER_META;
  * Unlike v2 which uses genesis hash format, v1 uses numeric IDs
  */
 export const ALGORAND_CHAIN_IDS = {
-  MAINNET: 416001,
+  MAINNET: networkByAlias('algorand')!.walletConnectV1ChainIds![0],
   TESTNET: 416002,
   BETANET: 416003,
   // Backward compatibility - some dApps use this legacy ID
-  MAINNET_LEGACY: 4160,
+  MAINNET_LEGACY: networkByAlias('algorand')!.walletConnectV1ChainIds![1],
 } as const;
 
 /**
@@ -81,16 +85,11 @@ export const DEFAULT_CHAIN_ID = ALGORAND_CHAIN_IDS.MAINNET;
 export function resolveV1Chain(
   chainId: number | undefined | null
 ): { chainId: string; networkId: NetworkId } | null {
-  if (
-    chainId === ALGORAND_CHAIN_IDS.MAINNET ||
-    chainId === ALGORAND_CHAIN_IDS.MAINNET_LEGACY
-  ) {
-    return {
-      chainId: ALGORAND_MAINNET_CHAIN_DATA.chainId,
-      networkId: NetworkId.ALGORAND_MAINNET,
-    };
-  }
-  return null;
+  if (chainId == null) return null;
+  const cfg = NETWORK_REGISTRY.find((network) =>
+    network.walletConnectV1ChainIds?.includes(chainId)
+  );
+  return cfg ? { chainId: chainIdFor(cfg), networkId: cfg.id } : null;
 }
 
 /**

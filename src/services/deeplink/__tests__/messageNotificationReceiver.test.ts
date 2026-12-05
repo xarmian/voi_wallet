@@ -27,6 +27,7 @@ jest.mock('@/store/networkStore', () => ({
   useNetworkStore: { getState: () => ({ currentNetwork: 'voi-mainnet' }) },
 }));
 jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
   getNetworkConfig: () => ({ name: 'Voi' }),
 }));
 

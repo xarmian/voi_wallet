@@ -28,7 +28,8 @@ jest.mock('@/store/walletStore', () => ({
   useAccountEnvoiName: () => ({ nameInfo: null, reload: jest.fn() }),
 }));
 jest.mock('@/store/networkStore', () => ({
-  useCurrentNetworkConfig: () => ({ blockExplorerUrl: 'https://x.test' }),
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').NETWORK_REGISTRY[0],
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),

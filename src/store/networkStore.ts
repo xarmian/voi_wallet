@@ -1,3 +1,4 @@
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import {
@@ -5,12 +6,14 @@ import {
   NetworkConfiguration,
   NetworkStatus,
   NetworkState,
+  NetworkFeatures,
   NetworkError,
 } from '@/types/network';
 import {
   getNetworkConfig,
   DEFAULT_NETWORK_ID,
   AVAILABLE_NETWORKS,
+  isFeatureAvailable,
 } from '@/services/network/config';
 import { NetworkService } from '@/services/network';
 import { AppStorage } from '@/utils/storage';
@@ -34,12 +37,8 @@ interface NetworkStoreState extends NetworkState {
 // per-network instance) can't overwrite fresher status for the same network.
 const refreshSeq: Partial<Record<NetworkId, number>> = {};
 
-// Tail of the switch queue. switchNetwork moves a shared service, a persisted
-// preference and the store in several awaited steps, so two overlapping calls
-// (the Settings picker and a deep link, say) would interleave them: each reads
-// its "previous" network before the other has finished, and a rollback in one
-// would undo a switch the other completed. Switches run one at a time, and
-// each reads the store only once its turn starts.
+// Serialize preference writes and publication so overlapping switches cannot
+// commit out of order. Health checks run outside the turn.
 let switchQueueTail: Promise<void> = Promise.resolve();
 
 /**
@@ -63,25 +62,16 @@ async function switchUnderTurn(
 
   set({ isSwitching: true });
 
-  // True once the service has moved to the new network. A failure after that
-  // point (the preference save) must move it back, or the service keeps serving
-  // the new network while the store and UI stay on the old one. A service
-  // switch that fails restores itself, so it needs no help.
-  let serviceSwitched = false;
-  const previousNetwork = state.currentNetwork;
-
   try {
-    // Switch the network service. First invalidate every in-flight balance
+    // First invalidate every in-flight balance
     // fetch (TASK-59): one that straddles the switch must not land the old
     // network's balances in the new network's UI or cache — including after
     // a quick A→B→A, where the network id alone would match again.
     invalidateBalanceRequests();
-    const networkService = NetworkService.getInstance();
-    await networkService.switchNetwork(networkId);
-    serviceSwitched = true;
 
     // Save the network preference to persistent storage
     await AppStorage.saveSelectedNetwork(networkId);
+    set({ currentNetwork: networkId });
 
     // Clear single-network cache when switching networks
     // This prevents wrong network data from being displayed
@@ -106,20 +96,6 @@ async function switchUnderTurn(
     });
     return true;
   } catch (error) {
-    if (serviceSwitched) {
-      try {
-        await NetworkService.getInstance().switchNetwork(previousNetwork);
-      } catch (rollbackError) {
-        // Keep the original failure as the one reported.
-        console.error(
-          `Failed to restore ${previousNetwork} after a failed switch to ${networkId}:`,
-          rollbackError
-        );
-      }
-      // Fetches that started against the new network while it was active
-      // must not land in the restored one.
-      invalidateBalanceRequests();
-    }
     set({ isSwitching: false });
     const networkError =
       error instanceof NetworkError
@@ -178,24 +154,12 @@ export const useNetworkStore = create<NetworkStoreState>()(
           networkToUse = savedNetworkId;
         }
 
-        const networkService = NetworkService.getInstance();
-
-        // If we're using a different network than the current one, switch to it
-        if (networkService.getCurrentNetworkId() !== networkToUse) {
-          // TASK-59: no balance fetch issued before the switch may commit.
-          invalidateBalanceRequests();
-          await networkService.switchNetwork(networkToUse);
-        }
+        if (get().currentNetwork !== networkToUse) invalidateBalanceRequests();
 
         set({ currentNetwork: networkToUse });
 
-        // Fire the initial health check OFF the cold-boot critical path. The
-        // persisted-network read + switchNetwork (client reconfiguration) above
-        // are the only real prerequisites for downstream startup (WalletConnect
-        // restore, queued txn-request navigation); those ran the network against
-        // the correct clients already. Awaiting the ~15s-timeout health probe
-        // here stalled the whole service-init branch on a slow/unavailable node.
-        // refreshNetworkStatus swallows its own errors, so this never rejects.
+        // Health checks stay off the cold-boot critical path. Selecting the
+        // stored id is sufficient for all subsequent getInstance() callers.
         void get().refreshNetworkStatus(networkToUse);
 
         console.log(`Network store initialized with: ${networkToUse}`);
@@ -278,6 +242,8 @@ export const useNetworkStore = create<NetworkStoreState>()(
   }))
 );
 
+setActiveNetworkResolver(() => useNetworkStore.getState().currentNetwork);
+
 // Computed selectors for better performance
 export const useCurrentNetwork = () =>
   useNetworkStore((state) => state.currentNetwork);
@@ -293,9 +259,8 @@ export const useIsCurrentNetworkHealthy = () =>
   useNetworkStore((state) => state.isCurrentNetworkHealthy);
 
 // Network feature helpers
-export const useNetworkFeature = (
-  feature: keyof NetworkConfiguration['features']
-) => useNetworkStore((state) => state.currentNetworkConfig.features[feature]);
+export const useNetworkFeature = (feature: keyof NetworkFeatures) =>
+  useNetworkStore((state) => isFeatureAvailable(state.currentNetwork, feature));
 
 export const useIsMimirAvailable = () => useNetworkFeature('mimir');
 export const useIsEnvoiAvailable = () => useNetworkFeature('envoi');

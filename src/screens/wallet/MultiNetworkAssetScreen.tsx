@@ -1,3 +1,4 @@
+import { nativeTokenImage } from '@/utils/nativeTokenImage';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
@@ -414,7 +415,7 @@ export default function MultiNetworkAssetScreen() {
       );
       return {
         type: 'source' as const,
-        source: nativeNetworkConfig.nativeTokenImage,
+        source: nativeTokenImage(nativeNetworkConfig.nativeTokenImage),
       };
     }
 

@@ -378,8 +378,7 @@ export interface AccountBalance {
   amount: number | bigint;
   minBalance: number | bigint;
   assets: AssetBalance[];
-  voiPrice?: number; // USD price per VOI token
-  algoPrice?: number; // USD price per ALGO token
+  nativePrice?: number; // USD price per native token
   rekeyInfo?: {
     isRekeyed: boolean;
     authAddress?: string;
@@ -889,8 +888,7 @@ export interface AuthAccountDiscoveryResult {
   ledgerAddresses: string[]; // Ledger addresses that were searched
   searchedNetworks: NetworkId[]; // Networks that were searched
   totalFound: number; // Total number of auth accounts found
-  voiAccounts: NetworkAuthAccount[]; // Convenience array for Voi accounts
-  algorandAccounts: NetworkAuthAccount[]; // Convenience array for Algorand accounts
+  byNetwork: Record<NetworkId, NetworkAuthAccount[]>;
   errors?: AuthAccountDiscoveryError[]; // Any errors encountered during discovery
 }
 

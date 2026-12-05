@@ -20,6 +20,7 @@ jest.mock('@/services/network', () => {
     getCurrentNetworkId: () => 'voi-mainnet',
   };
   const instance = {
+    ...svc,
     getAccountRekeyInfo: jest.fn(async () => ({ isRekeyed: false })),
   };
   return {

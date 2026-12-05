@@ -3,7 +3,7 @@ import { View, StyleSheet, Text, StyleProp, ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import Svg, { Circle, Rect, Polygon } from 'react-native-svg';
 import { Ionicons } from '@/components/common/Ionicons';
-import EnvoiService from '@/services/envoi';
+import { getEnvoi } from '@/services/envoi';
 import { AccountMetadata } from '@/types/wallet';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -236,8 +236,9 @@ export default function AccountAvatar({
 
     const loadEnvoiAvatar = async () => {
       try {
-        const envoiService = EnvoiService.getInstance();
-        const avatarUrl = await envoiService.getAvatarUrl(address, size > 64);
+        const envoiService = getEnvoi();
+        const avatarUrl =
+          (await envoiService?.getAvatarUrl(address, size > 64)) ?? null;
 
         // expo-image handles memory + disk caching of the avatar URL directly
         // (via cachePolicy="memory-disk" on the <Image> below), so we no longer

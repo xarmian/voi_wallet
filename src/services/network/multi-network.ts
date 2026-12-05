@@ -135,11 +135,7 @@ export class MultiNetworkBalanceService {
       perNetworkAmounts[networkId] = amount;
 
       // Store price data
-      if (networkId === NetworkId.VOI_MAINNET) {
-        perNetworkPrices[networkId] = balance.voiPrice;
-      } else if (networkId === NetworkId.ALGORAND_MAINNET) {
-        perNetworkPrices[networkId] = balance.algoPrice;
-      }
+      perNetworkPrices[networkId] = balance.nativePrice;
     }
 
     // Combine assets using mappings (native tokens are now included)
@@ -184,7 +180,7 @@ export class MultiNetworkBalanceService {
 
       // Add native token as an asset
       if (balance.amount !== undefined) {
-        const nativePrice = balance.voiPrice || balance.algoPrice;
+        const nativePrice = balance.nativePrice;
         allAssets.push({
           assetId: 0,
           amount: balance.amount,

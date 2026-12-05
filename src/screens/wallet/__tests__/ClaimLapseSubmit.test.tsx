@@ -13,7 +13,8 @@ import algosdk from 'algosdk';
 import { makeAddress, SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
 import { Arc200TransactionService as Arc } from '@/services/transactions/arc200';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
-import { networkService } from '@/services/network';
+import { NetworkService } from '@/services/network';
+const networkService = NetworkService.getInstance();
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { lapseEpoch } from '@/services/auth/flowLapse';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
@@ -83,8 +84,9 @@ jest.mock(
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       getName: async () => null,
       configureForNetwork: jest.fn(),
     }),

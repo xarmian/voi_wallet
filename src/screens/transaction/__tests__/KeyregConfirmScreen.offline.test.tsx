@@ -48,6 +48,7 @@ jest.mock('@/hooks/useThemedStyles', () => ({
   useThemeColors: () => require('@/constants/themes').lightTheme.colors,
 }));
 jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
   getNetworkConfig: () => ({ name: 'Voi', currency: 'VOI' }),
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);

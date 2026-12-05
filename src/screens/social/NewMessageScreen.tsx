@@ -1,3 +1,4 @@
+import { networkWithCapability } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -19,7 +20,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import algosdk from 'algosdk';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import EnvoiService from '@/services/envoi';
+import { EnvoiService } from '@/services/envoi';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useMessagesStore } from '@/store/messagesStore';
 import { useActiveAccount } from '@/store/walletStore';
@@ -191,13 +192,11 @@ export default function NewMessageScreen() {
       setIsLoading(true);
 
       try {
-        const envoiService = EnvoiService.getInstance();
-        const wasEnabled = envoiService.isServiceEnabled();
-        envoiService.setEnabled(true);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
-        const results = await envoiService.searchNames(query);
-
-        envoiService.setEnabled(wasEnabled);
+        const results = (await envoiService?.searchNames(query)) ?? [];
 
         if (results && results.length > 0) {
           // Map to recipient options

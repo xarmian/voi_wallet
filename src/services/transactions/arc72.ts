@@ -1,9 +1,7 @@
+import { networkWithCapability } from '@/services/network/config';
 import algosdk from 'algosdk';
-import {
-  networkService as defaultNetworkService,
-  NetworkService,
-} from '@/services/network';
-import MimirApiService from '@/services/mimir';
+import { NetworkService } from '@/services/network';
+import { MimirApiService } from '@/services/mimir';
 import { redactError } from '@/utils/logRedaction';
 import type { NetworkId } from '@/types/network';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
@@ -74,8 +72,12 @@ export class Arc72TransactionService {
       }
 
       // Fallback to MimirApiService for backwards compatibility
-      const assets =
-        await MimirApiService.getAllAccountAssets(recipientAddress);
+      const mimirService = MimirApiService.forNetwork(
+        networkWithCapability('mimir')
+      );
+      if (!mimirService)
+        throw new Error('Mimir is unavailable on this network');
+      const assets = await mimirService.getAllAccountAssets(recipientAddress);
 
       // Find any ARC-72 token for this contract.
       // Note: MimirAsset.assetType is statically typed as 'arc200' | 'asa',
@@ -110,10 +112,10 @@ export class Arc72TransactionService {
     params: Arc72TransferParams
   ): Promise<Arc72TransactionGroup> {
     try {
-      // Use the networkId from params, or default to defaultNetworkService for backwards compatibility
+      // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
       // Both members are signed by `from`: each pays its signer's fee.
       const fee = await senderFeeParams(
         networkService,
@@ -343,10 +345,10 @@ export class Arc72TransactionService {
     needsMbrPayment: boolean;
   }> {
     try {
-      // Use the networkId from params, or default to defaultNetworkService for backwards compatibility
+      // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
-        : defaultNetworkService;
+        : NetworkService.getInstance();
 
       const baseFee = await networkService.estimateTransactionFee(params.from);
       const hasTokens = await this.checkRecipientBalance(

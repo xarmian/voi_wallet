@@ -1,3 +1,8 @@
+import {
+  NETWORK_REGISTRY,
+  chainIdFor,
+  networkByChainId,
+} from '@/services/network/config';
 import { Buffer } from 'buffer';
 import { isValidAddress } from 'algosdk';
 import {
@@ -10,28 +15,20 @@ import type { WalletConnectV1PeerMeta } from './v1/types';
 import { AccountType, AccountMetadata } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import {
-  VOI_CHAIN_DATA,
-  ALGORAND_MAINNET_CHAIN_DATA,
+  CHAIN_DATA,
   ALGORAND_METHODS,
   WALLETCONNECT_HANDLED_METHODS,
 } from './config';
 
 const GENESIS_HASH_NETWORK_MAP: Record<
   string,
-  {
-    chainId: string;
-    networkId: NetworkId;
-  }
-> = {
-  af6d1f49023c8167bf90567388da2748f0972f0710987fe7c513af9e7b9e58e9: {
-    chainId: VOI_CHAIN_DATA.chainId,
-    networkId: NetworkId.VOI_MAINNET,
-  },
-  c061c4d8fc1dbdded2d7604be4568e3f6d041987ac37bde4b620b5ab39248adf: {
-    chainId: ALGORAND_MAINNET_CHAIN_DATA.chainId,
-    networkId: NetworkId.ALGORAND_MAINNET,
-  },
-};
+  { chainId: string; networkId: NetworkId }
+> = Object.fromEntries(
+  NETWORK_REGISTRY.map((cfg) => [
+    Buffer.from(cfg.genesisHash, 'base64').toString('hex'),
+    { chainId: chainIdFor(cfg), networkId: cfg.id },
+  ])
+);
 
 export function parseWalletConnectUri(uri: string): {
   topic?: string;
@@ -349,9 +346,7 @@ export function getProposalChains(
         ]),
       ]
     : detectRequestedChains(proposal);
-  return chains.length
-    ? chains
-    : [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId];
+  return chains.length ? chains : NETWORK_REGISTRY.map(chainIdFor);
 }
 
 /**
@@ -469,28 +464,14 @@ export function normalizeV1Metadata(
  * Get network ID from WalletConnect chain ID
  */
 export function getNetworkByChainId(chainId: string): NetworkId | null {
-  switch (chainId) {
-    case VOI_CHAIN_DATA.chainId:
-      return NetworkId.VOI_MAINNET;
-    case ALGORAND_MAINNET_CHAIN_DATA.chainId:
-      return NetworkId.ALGORAND_MAINNET;
-    default:
-      return null;
-  }
+  return networkByChainId(chainId)?.id ?? null;
 }
 
 /**
  * Get chain data by chain ID
  */
 export function getChainDataByChainId(chainId: string) {
-  switch (chainId) {
-    case VOI_CHAIN_DATA.chainId:
-      return VOI_CHAIN_DATA;
-    case ALGORAND_MAINNET_CHAIN_DATA.chainId:
-      return ALGORAND_MAINNET_CHAIN_DATA;
-    default:
-      return null;
-  }
+  return CHAIN_DATA.find((chain) => chain.chainId === chainId) ?? null;
 }
 
 /**
@@ -505,15 +486,7 @@ export function getNetworkNameByChainId(chainId: string): string {
  * Get network currency from chain ID
  */
 export function getNetworkCurrencyByChainId(chainId: string): string {
-  const networkId = getNetworkByChainId(chainId);
-  switch (networkId) {
-    case NetworkId.VOI_MAINNET:
-      return 'VOI';
-    case NetworkId.ALGORAND_MAINNET:
-      return 'ALGO';
-    default:
-      return 'TOKEN';
-  }
+  return networkByChainId(chainId)?.nativeToken ?? 'TOKEN';
 }
 
 /**
@@ -522,10 +495,7 @@ export function getNetworkCurrencyByChainId(chainId: string): string {
  */
 export function detectRequestedChains(proposal: SessionProposal): string[] {
   const chains = new Set<string>();
-  const supportedChains = [
-    VOI_CHAIN_DATA.chainId,
-    ALGORAND_MAINNET_CHAIN_DATA.chainId,
-  ];
+  const supportedChains = NETWORK_REGISTRY.map(chainIdFor);
 
   // Required then optional chains (array or chain key), only if supported.
   for (const chain of [
@@ -555,10 +525,7 @@ export function detectRequestedChains(proposal: SessionProposal): string[] {
 export function areAllRequiredChainsSupported(
   proposal: SessionProposal
 ): boolean {
-  const supportedChains = [
-    VOI_CHAIN_DATA.chainId,
-    ALGORAND_MAINNET_CHAIN_DATA.chainId,
-  ];
+  const supportedChains = NETWORK_REGISTRY.map(chainIdFor);
 
   // Every chain in every required namespace, listed in `chains` or given as
   // the namespace key, must be supported. No required chain -> true.

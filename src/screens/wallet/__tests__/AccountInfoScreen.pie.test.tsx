@@ -44,7 +44,11 @@ jest.mock('@/store/walletStore', () => ({
 }));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
-jest.mock('@/services/envoi', () => ({ __esModule: true, default: {} }));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
   default: () => null,

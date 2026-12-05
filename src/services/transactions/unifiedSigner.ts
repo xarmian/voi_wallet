@@ -15,7 +15,11 @@ import {
 } from '@/types/wallet';
 import { NetworkId, TransactionPendingError } from '@/types/network';
 import type { NetworkService } from '@/services/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  NETWORK_CONFIGURATIONS,
+  NETWORK_REGISTRY,
+  chainIdFor,
+} from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
@@ -54,12 +58,7 @@ export function signsSequentially(request: UnifiedTransactionRequest): boolean {
  * Used by the DR-7 sign-time chain binding below.
  */
 const GENESIS_HASH_HEX_TO_NETWORK: ReadonlyMap<string, NetworkId> = new Map(
-  (
-    Object.values(NETWORK_CONFIGURATIONS) as {
-      id: NetworkId;
-      genesisHash: string;
-    }[]
-  ).map(
+  NETWORK_REGISTRY.map(
     (config) =>
       [
         Buffer.from(config.genesisHash, 'base64').toString('hex').toLowerCase(),
@@ -1021,7 +1020,7 @@ export class UnifiedTransactionSigner {
       );
     }
 
-    if (binding && expected.chainId !== binding.chainId) {
+    if (binding && chainIdFor(expected) !== binding.chainId) {
       // Defence in depth: the boundary is supposed to derive networkId FROM
       // chainId, so a disagreement means the handoff was tampered with.
       throw new Error(

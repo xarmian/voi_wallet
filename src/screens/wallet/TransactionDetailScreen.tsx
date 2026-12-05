@@ -12,7 +12,7 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { TransactionInfo } from '@/types/wallet';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
-import EnvoiService, { EnvoiNameInfo } from '@/services/envoi';
+import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
@@ -102,12 +102,13 @@ export default function TransactionDetailScreen() {
   // Load Envoi names for transaction addresses
   useEffect(() => {
     const loadEnvoiNames = async () => {
-      const envoiService = EnvoiService.getInstance();
+      const envoiService = getEnvoi();
 
       // Load from address name
       if (transaction.from) {
         try {
-          const fromName = await envoiService.getName(transaction.from);
+          const fromName =
+            (await envoiService?.getName(transaction.from)) ?? null;
           setFromNameInfo(fromName);
         } catch (error) {
           console.warn('Failed to load from address name:', error);
@@ -117,7 +118,7 @@ export default function TransactionDetailScreen() {
       // Load to address name
       if (transaction.to) {
         try {
-          const toName = await envoiService.getName(transaction.to);
+          const toName = (await envoiService?.getName(transaction.to)) ?? null;
           setToNameInfo(toName);
         } catch (error) {
           console.warn('Failed to load to address name:', error);

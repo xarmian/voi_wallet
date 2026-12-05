@@ -1,3 +1,4 @@
+import { networkWithCapability } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -20,7 +21,7 @@ import type { RouteProp } from '@react-navigation/native';
 import algosdk from 'algosdk';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import EnvoiService, { EnvoiSearchResult } from '@/services/envoi';
+import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
 import { useFriendsStore } from '@/store/friendsStore';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
@@ -94,13 +95,11 @@ export default function AddFriendScreen() {
       setHasSearched(true);
 
       try {
-        const envoiService = EnvoiService.getInstance();
-        const wasEnabled = envoiService.isServiceEnabled();
-        envoiService.setEnabled(true);
+        const envoiService = EnvoiService.forNetwork(
+          networkWithCapability('messaging')
+        );
 
-        const results = await envoiService.searchNames(query);
-
-        envoiService.setEnabled(wasEnabled);
+        const results = (await envoiService?.searchNames(query)) ?? [];
 
         if (results && results.length > 0) {
           // Deduplicate by name

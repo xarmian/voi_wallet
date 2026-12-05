@@ -21,7 +21,8 @@ import {
 } from '../snowball/types';
 import { DeflexSwapService } from '../deflex';
 import { NetworkId } from '@/types/network';
-import { useNetworkStore } from '@/store/networkStore';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
 
 /**
  * Adapter to make SnowballApiService conform to SwapProvider interface
@@ -169,45 +170,34 @@ class SnowballSwapAdapter implements SwapProvider {
  * Unified SwapService that routes to the appropriate provider based on network
  */
 export class SwapService {
-  private static voiProvider: SnowballSwapAdapter | null = null;
-  private static algorandProvider: DeflexSwapService | null = null;
+  private static providers = new Map<NetworkId, SwapProvider>();
 
   /**
    * Get the swap provider for a given network
    */
-  static getProvider(networkId?: NetworkId): SwapProvider {
-    const currentNetwork =
-      networkId || useNetworkStore.getState().currentNetwork;
-
-    switch (currentNetwork) {
-      case NetworkId.VOI_MAINNET:
-        if (!this.voiProvider) {
-          this.voiProvider = new SnowballSwapAdapter();
-        }
-        return this.voiProvider;
-
-      case NetworkId.ALGORAND_MAINNET:
-        if (!this.algorandProvider) {
-          this.algorandProvider = DeflexSwapService.getInstance();
-        }
-        return this.algorandProvider;
-
+  static getProvider(id: NetworkId = getActiveNetworkId()): SwapProvider {
+    const cached = this.providers.get(id);
+    if (cached) return cached;
+    let provider: SwapProvider;
+    switch (getNetworkConfig(id).capabilities.swap?.provider) {
+      case 'snowball':
+        provider = new SnowballSwapAdapter();
+        break;
+      case 'deflex':
+        provider = DeflexSwapService.getInstance(id);
+        break;
       default:
-        throw new SwapServiceError(
-          `Swap not supported on network: ${currentNetwork}`
-        );
+        throw new SwapServiceError(`Swap not supported on network: ${id}`);
     }
+    this.providers.set(id, provider);
+    return provider;
   }
 
   /**
    * Check if swap is available on a given network
    */
-  static isSwapAvailable(networkId?: NetworkId): boolean {
-    const currentNetwork =
-      networkId || useNetworkStore.getState().currentNetwork;
-    return [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET].includes(
-      currentNetwork
-    );
+  static isSwapAvailable(id: NetworkId = getActiveNetworkId()): boolean {
+    return !!getNetworkConfig(id).capabilities.swap;
   }
 
   /**
@@ -218,18 +208,17 @@ export class SwapService {
     url: string;
     provider: 'snowball' | 'deflex';
   } {
-    const currentNetwork =
-      networkId || useNetworkStore.getState().currentNetwork;
+    const currentNetwork = networkId || getActiveNetworkId();
 
-    switch (currentNetwork) {
-      case NetworkId.ALGORAND_MAINNET:
+    switch (getNetworkConfig(currentNetwork).capabilities.swap?.provider) {
+      case 'deflex':
         return {
           name: 'Deflex',
           url: 'https://deflex.fi',
           provider: 'deflex',
         };
 
-      case NetworkId.VOI_MAINNET:
+      case 'snowball':
       default:
         return {
           name: 'SnowballSwap',
@@ -243,8 +232,7 @@ export class SwapService {
    * Clear all provider caches
    */
   static clearAllCaches(): void {
-    this.voiProvider?.clearCache();
-    this.algorandProvider?.clearCache();
+    this.providers.forEach((provider) => provider.clearCache());
   }
 }
 

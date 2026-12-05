@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
@@ -36,7 +37,6 @@ import {
   TransactionPendingError,
 } from '@/types/network';
 import { truncateAddress } from '@/services/walletconnect/utils';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -246,7 +246,7 @@ const b64 = (txn: algosdk.Transaction): string =>
   Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64');
 
 const chainIdOf = (networkId: NetworkId): string =>
-  NETWORK_CONFIGURATIONS[networkId].chainId;
+  chainIdFor(NETWORK_CONFIGURATIONS[networkId]);
 
 let mockBeforeRemove: (() => void)[] = [];
 const navigationStub = {

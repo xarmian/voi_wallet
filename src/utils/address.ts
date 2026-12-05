@@ -1,6 +1,6 @@
 import algosdk from 'algosdk';
-import EnvoiService, { EnvoiNameInfo } from '@/services/envoi';
-import { networkService } from '@/services/network';
+import { EnvoiService, getEnvoi, EnvoiNameInfo } from '@/services/envoi';
+import { NetworkService } from '@/services/network';
 
 // Cache for formatted address results to maintain stable references
 const formatCache = new Map<
@@ -48,9 +48,9 @@ export const formatAddressWithName = async (
 
   // Try to get name from Envoi if it's enabled on current network
   let nameInfo: EnvoiNameInfo | null = null;
-  if (networkService.isFeatureAvailable('envoi')) {
-    const envoiService = EnvoiService.getInstance();
-    nameInfo = await envoiService.getName(address);
+  if (NetworkService.getInstance().isFeatureAvailable('envoi')) {
+    const envoiService = getEnvoi();
+    nameInfo = (await envoiService?.getName(address)) ?? null;
   }
 
   // Check cache for stable reference
@@ -169,10 +169,10 @@ export const resolveAddressOrName = async (
   // If it looks like an Envoi name and Envoi is enabled, try to resolve it
   if (
     EnvoiService.isValidNameFormat(trimmed) &&
-    networkService.isFeatureAvailable('envoi')
+    NetworkService.getInstance().isFeatureAvailable('envoi')
   ) {
-    const envoiService = EnvoiService.getInstance();
-    const nameInfo = await envoiService.getAddress(trimmed);
+    const envoiService = getEnvoi();
+    const nameInfo = (await envoiService?.getAddress(trimmed)) ?? null;
     return nameInfo?.address || null;
   }
 
@@ -189,7 +189,7 @@ export const isLikelyEnvoiName = (input: string): boolean => {
   }
 
   // If Envoi is not enabled on current network, no input can be an Envoi name
-  if (!networkService.isFeatureAvailable('envoi')) {
+  if (!NetworkService.getInstance().isFeatureAvailable('envoi')) {
     return false;
   }
 

@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 // batchGetArc200Balances collapses the per-(contract, owner) fan-out into one
 // request per contract via the server's `accountIds` batch parameter (F-20 /
 // PLAN-279 Phase E), while preserving two contracts established by TASK-188:
@@ -14,7 +15,7 @@
 
 import { MimirApiService } from '../index';
 
-const service = MimirApiService.getInstance();
+const service = MimirApiService.forNetwork(DEFAULT_NETWORK_ID)!;
 
 describe('MimirApiService.batchGetArc200Balances (F-20 fan-out collapse)', () => {
   let fetchForOwners: jest.SpyInstance;

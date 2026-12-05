@@ -8,7 +8,7 @@ import {
   NetworkAuthAccount,
   LedgerAccountDiscoveryResult,
 } from '@/types/wallet';
-import { NetworkId } from '@/types/network';
+import { AVAILABLE_NETWORKS, networkByAlias } from '@/services/network/config';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import AuthAccountDiscoveryService from '@/services/auth-account-discovery';
@@ -69,7 +69,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
     try {
       const request: AuthAccountDiscoveryRequest = {
         ledgerAddresses,
-        networks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
+        networks: AVAILABLE_NETWORKS,
         includeExisting: false, // Don't include already imported accounts
       };
 
@@ -95,15 +95,16 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
       setHasSearched(true);
 
       // Show summary alert
-      const { totalFound, voiAccounts, algorandAccounts, errors } = result;
+      const { totalFound, byNetwork, errors } = result;
       if (totalFound === 0) {
         Alert.alert(
           'No Rekeyed Accounts Found',
           'No accounts were found that are rekeyed to your Ledger accounts on Voi or Algorand networks.'
         );
       } else {
-        const voiCount = voiAccounts.length;
-        const algoCount = algorandAccounts.length;
+        const voiCount = byNetwork[networkByAlias('voi')!.id]?.length ?? 0;
+        const algoCount =
+          byNetwork[networkByAlias('algorand')!.id]?.length ?? 0;
         let message = `Found ${totalFound} rekeyed account${totalFound === 1 ? '' : 's'}`;
 
         if (voiCount > 0 && algoCount > 0) {

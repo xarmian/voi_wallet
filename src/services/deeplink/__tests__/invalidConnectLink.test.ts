@@ -64,6 +64,7 @@ jest.mock('@/store/networkStore', () => ({
   },
 }));
 jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
   getNetworkConfig: (networkId: string) => ({
     name: networkId === 'algorand-mainnet' ? 'Algorand' : 'Voi',
   }),
