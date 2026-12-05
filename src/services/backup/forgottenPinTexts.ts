@@ -10,4 +10,4 @@ export const NO_KEYS_TEXT =
 /** The removal refused: a record in the file is a found key the removal would
  *  take off this phone's account list. */
 export const FOUND_KEY_IN_BACKUP_TEXT =
-  "This backup has an account that this phone found from an earlier install. To keep that account's key safe, nothing was changed, and your old PIN was not removed. Enter your PIN to restore this backup.";
+  "This backup has an account that this phone found from an earlier install. To keep that account's key safe, nothing was changed, and your old PIN was not removed. Enter your PIN to restore this backup, or recover that account from its recovery phrase.";

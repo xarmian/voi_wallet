@@ -266,10 +266,11 @@ export class PinRemovalRefusedError extends AccountStorageError {
 /**
  * The forgotten-PIN removal was refused because an id a following restore would
  * write is a found key this removal would take off the account list (a listed
- * id the quarantine registry vouches for): the restore would then write over
- * that key's records, and the key opens only with the PIN being removed. A
- * registry id the list does not name is not a reason to refuse. Nothing was
- * changed.
+ * id the quarantine registry vouches for). Where that key's slot reads without
+ * the PIN, the restore could write the file's record over the found id's
+ * metadata in place; refusing keeps the found slot, its metadata and its
+ * registry entry untouched. A registry id the list does not name is not a
+ * reason to refuse. Nothing was changed.
  */
 export class FoundKeyInBackupError extends PinRemovalRefusedError {
   constructor() {

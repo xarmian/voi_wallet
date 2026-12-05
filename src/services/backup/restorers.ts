@@ -572,10 +572,10 @@ export function planRestore(backupAccounts: BackupAccountData[]): RestorePlan {
  * account list takes a listed quarantined key (or a listed id with no secret)
  * off the list and refuses a list that names anything else. A record id in the
  * file that is one of those listed quarantined keys refuses with
- * FOUND_KEY_IN_BACKUP_TEXT, since the restore would write over that key's
- * records. A record id that is only in the quarantine registry does not refuse
- * (the restore stores that record under a fresh id and leaves the found slot
- * alone), and with an empty list the registry is not read.
+ * FOUND_KEY_IN_BACKUP_TEXT, so that the restore cannot write the file's record
+ * over that found key's metadata (where its slot reads without the PIN). A
+ * record id that is only in the quarantine registry does not refuse and is
+ * restored as without the flag; with an empty list the registry is not read.
  */
 export async function removeOldPinForRestore(
   backupAccounts: BackupAccountData[]
