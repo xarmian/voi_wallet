@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { scopedNavigation } from '@/services/navigation/scopedNavigation';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { CommonActions, RouteProp } from '@react-navigation/native';
@@ -53,6 +53,15 @@ export default function QRScannerScreen({ navigation, route }: Props) {
     [navigation, route.key]
   );
   const closedRef = useRef(false);
+  // Any removal of the scanner closes it, including a swipe-down or hardware
+  // back that never calls handleClose, so a late result is ignored.
+  useEffect(
+    () =>
+      navigation.addListener('beforeRemove', () => {
+        closedRef.current = true;
+      }),
+    [navigation]
+  );
   const handleClose = () => {
     if (closedRef.current) return;
     closedRef.current = true;

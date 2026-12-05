@@ -162,6 +162,19 @@ it('ignores a result that arrives after the user closed the scanner', async () =
   expect(tree.send().params).toEqual(priorParams);
 });
 
+it('ignores a result that arrives after the scanner was dismissed without its close button', async () => {
+  const tree = await mount();
+  const key = await tree.openSendScanner();
+  const callbacks = mockScannerProps;
+  // A swipe-down or hardware back removes the route without calling onClose.
+  await act(async () => tree.ref.goBack());
+  tree.expectOnlyMain();
+  await act(async () => callbacks.onSuccess(ADDRESS));
+  tree.expectOnlyMain();
+  expect(tree.send().key).toBe(key);
+  expect(tree.send().params).toEqual(priorParams);
+});
+
 it('asks the scanner to hand back address-only links only when it has an opener', async () => {
   const fromSend = await mount();
   await fromSend.openSendScanner();
