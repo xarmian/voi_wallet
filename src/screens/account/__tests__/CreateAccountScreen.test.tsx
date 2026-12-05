@@ -127,7 +127,7 @@ afterEach(() => {
 /** Generate the account and advance to the backup step. */
 async function renderAtBackupStep() {
   const screen = await render(<CreateAccountScreen />);
-  await fireEvent.press(screen.getByText('Generate New Account'));
+  await fireEvent.press(screen.getByText('Create Account'));
   return screen;
 }
 
@@ -352,7 +352,7 @@ describe('standard create draft lifetime', () => {
         await fireEvent.press(screen.getByTestId('backup-continue'));
       await act(() => AppLockSignal.setUnlocked(false));
       await act(() => AppLockSignal.setUnlocked(true));
-      expect(screen.getByText('Generate New Account')).toBeTruthy();
+      expect(screen.getByText('Create Account')).toBeTruthy();
       expect(screen.queryByTestId('mnemonic-display')).toBeNull();
       expect(mockImportAccount).not.toHaveBeenCalled();
     }
@@ -374,7 +374,7 @@ describe('standard create draft lifetime', () => {
 
     await act(() => AppLockSignal.setUnlocked(false));
     await act(() => AppLockSignal.setUnlocked(true));
-    await fireEvent.press(screen.getByText('Generate New Account'));
+    await fireEvent.press(screen.getByText('Create Account'));
     await act(async () => {
       finishImport({ id: 'stored-before-lock' });
     });
