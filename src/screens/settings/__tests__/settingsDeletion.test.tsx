@@ -555,3 +555,161 @@ describe('deleting a post-quantum account', () => {
     expect(mockGuard).not.toHaveBeenCalled();
   });
 });
+
+// The guard reads the network and can take seconds: the Delete row shows it
+// is working until the guard answers, and nothing else changes.
+describe('progress while the post-quantum check runs', () => {
+  const pq = () =>
+    account({
+      id: 'pq',
+      address: 'PQ_ADDRESS',
+      type: AccountType.FALCON,
+      label: 'Savings key',
+    });
+  const holdGuard = () => {
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: unknown) => void;
+    mockGuard.mockReturnValue(
+      new Promise((done, fail) => {
+        resolve = done;
+        reject = fail;
+      })
+    );
+    return {
+      resolve: (value: unknown) => resolve(value),
+      reject: (error: unknown) => reject(error),
+    };
+  };
+
+  it('shows the indicator until the guard passes, then the phrase warning', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    const guard = holdGuard();
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+    expect(view.getByText('Checking the network…')).toBeTruthy();
+    expect(alert).not.toHaveBeenCalled();
+
+    await act(async () => guard.resolve(null));
+    await act(async () => {});
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText('Checking the network…')).toBeNull();
+    expect(alert.mock.calls.at(-1)?.[0]).toBe(
+      'Back up your recovery phrase first'
+    );
+  });
+
+  it('clears the indicator before showing a refusal', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    const guard = holdGuard();
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+
+    await act(async () =>
+      guard.resolve({
+        title: "Can't delete this key",
+        message: 'm',
+        controlled: [],
+      })
+    );
+    await act(async () => {});
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText('Checking the network…')).toBeNull();
+    expect(alert).toHaveBeenLastCalledWith("Can't delete this key", 'm');
+  });
+
+  it('clears the indicator when the guard throws', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    const guard = holdGuard();
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+
+    await act(async () => guard.reject(new Error('unexpected')));
+    await act(async () => {});
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText('Checking the network…')).toBeNull();
+    expect(alert).toHaveBeenLastCalledWith('Delete Failed', expect.any(String));
+  });
+
+  it('ignores a second press while the check runs', async () => {
+    mockActive = pq();
+    mockAccounts = [mockActive];
+    const guard = holdGuard();
+    const { view } = await open();
+    await act(async () => {});
+    await fireEvent.press(view.getByText(/^Delete "/));
+    await act(async () => {});
+    expect(mockGuard).toHaveBeenCalledTimes(1);
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+    await act(async () => guard.resolve(null));
+  });
+
+  it('never shows the indicator for another kind of account, even while its key check is pending', async () => {
+    mockActive = account({ label: 'Joint' });
+    mockAccounts = [mockActive];
+    let finishProbe!: (present: boolean) => void;
+    probe.mockReturnValue(
+      new Promise<boolean>((done) => {
+        finishProbe = done;
+      })
+    );
+    const alert = jest.spyOn(Alert, 'alert');
+    const view = await render(<SettingsScreen />);
+    await act(async () => {});
+    // The screen may probe this account on mount: count from the press.
+    const probesBefore = probe.mock.calls.length;
+    await fireEvent.press(view.getByText(/^Delete "/));
+    await act(async () => {});
+    expect(probe.mock.calls.length).toBeGreaterThan(probesBefore);
+    expect(alert).not.toHaveBeenCalled();
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText(/^Checking /)).toBeNull();
+    await act(async () => finishProbe(false));
+    expect(mockGuard).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing the check, naming its account, after a switch to another account', async () => {
+    const checked = pq();
+    const other = account({
+      id: 'alice',
+      address: 'ALICE_ADDRESS',
+      type: AccountType.STANDARD,
+      label: 'Alice',
+    });
+    mockActive = checked;
+    mockAccounts = [checked, other];
+    const guard = holdGuard();
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(view.getByText('Checking the network…')).toBeTruthy();
+
+    mockActive = other;
+    await view.rerender(<SettingsScreen />);
+    expect(view.getByText('Delete "Alice"')).toBeTruthy();
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+    expect(
+      view.getByText('Checking "Savings key" on the network…')
+    ).toBeTruthy();
+    // Delete is still busy with the first check: a press starts nothing.
+    await fireEvent.press(view.getByText('Delete "Alice"'));
+    await act(async () => {});
+    expect(mockGuard).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+
+    mockActive = checked;
+    await view.rerender(<SettingsScreen />);
+    expect(view.getByText('Checking the network…')).toBeTruthy();
+    await act(async () => guard.resolve(null));
+    await act(async () => {});
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText(/^Checking /)).toBeNull();
+    expect(alert.mock.calls.at(-1)?.[0]).toBe(
+      'Back up your recovery phrase first'
+    );
+  });
+});
