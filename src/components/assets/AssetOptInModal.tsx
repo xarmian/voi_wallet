@@ -16,7 +16,7 @@ import {
   submitAsaOptIn,
   validateAsaOptIn,
 } from '../../services/transactions/asa';
-import { NetworkService } from '../../services/network';
+import { NetworkService, AssetSearchResult } from '../../services/network';
 import UnifiedAuthModal from '../UnifiedAuthModal';
 import { useWalletStore, useActiveAccount } from '../../store';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -26,27 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkId } from '@/types/network';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
-
-interface AssetInfo {
-  assetId: number;
-  name: string;
-  unitName: string;
-  total: number;
-  decimals: number;
-  creator: string;
-  verified?: boolean;
-}
-
-interface SearchResult {
-  index: number;
-  params: {
-    name?: string;
-    'unit-name'?: string;
-    total: number;
-    decimals: number;
-    creator: string;
-  };
-}
+import { formatBaseUnitsToAmount } from '@/utils/bigint';
 
 interface AssetOptInModalProps {
   visible: boolean;
@@ -68,8 +48,10 @@ export default function AssetOptInModal({
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
-  const [selectedAsset, setSelectedAsset] = useState<AssetInfo | null>(null);
+  const [searchResults, setSearchResults] = useState<AssetSearchResult[]>([]);
+  const [selectedAsset, setSelectedAsset] = useState<AssetSearchResult | null>(
+    null
+  );
   const [mbrCost, setMbrCost] = useState<number>(0);
   const [error, setError] = useState<string>('');
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -178,7 +160,7 @@ export default function AssetOptInModal({
     }
   };
 
-  const selectAsset = async (result: SearchResult) => {
+  const selectAsset = async (result: AssetSearchResult) => {
     setError('');
 
     if (!activeAccount) {
@@ -187,21 +169,12 @@ export default function AssetOptInModal({
     }
 
     try {
-      const asset: AssetInfo = {
-        assetId: result.index,
-        name: result.params.name || `Asset ${result.index}`,
-        unitName: result.params['unit-name'] || '',
-        total: result.params.total,
-        decimals: result.params.decimals,
-        creator: result.params.creator,
-      };
-
-      setSelectedAsset(asset);
+      setSelectedAsset(result);
 
       // Validate opt-in possibility
       const validation = await validateAsaOptIn(
         activeAccount.address,
-        result.index,
+        result.assetId,
         selectedNetworkId
       );
 
@@ -281,12 +254,6 @@ export default function AssetOptInModal({
     if (!isProcessing) {
       setShowAuthModal(false);
     }
-  };
-
-  const formatAmount = (amount: number, decimals: number) => {
-    if (decimals === 0) return amount.toString();
-    const divisor = Math.pow(10, decimals);
-    return (amount / divisor).toLocaleString();
   };
 
   return (
@@ -424,21 +391,19 @@ export default function AssetOptInModal({
               </Text>
               {searchResults.map((result) => (
                 <TouchableOpacity
-                  key={result.index}
+                  key={result.assetId}
                   style={styles.searchResultItem}
                   onPress={() => selectAsset(result)}
                 >
                   <View style={styles.searchResultContent}>
-                    <Text style={styles.searchResultName}>
-                      {result.params.name || `Asset ${result.index}`}
-                    </Text>
-                    {result.params['unit-name'] && (
+                    <Text style={styles.searchResultName}>{result.name}</Text>
+                    {result.unitName && (
                       <Text style={styles.searchResultSymbol}>
-                        {result.params['unit-name']}
+                        {result.unitName}
                       </Text>
                     )}
                     <Text style={styles.searchResultId}>
-                      ID: {result.index}
+                      ID: {result.assetId}
                     </Text>
                   </View>
                   <Ionicons
@@ -496,7 +461,10 @@ export default function AssetOptInModal({
                 <View style={styles.detailRow}>
                   <Text style={styles.detailLabel}>Total Supply</Text>
                   <Text style={styles.detailValue}>
-                    {formatAmount(selectedAsset.total, selectedAsset.decimals)}
+                    {formatBaseUnitsToAmount(
+                      selectedAsset.total,
+                      selectedAsset.decimals
+                    )}
                   </Text>
                 </View>
                 <View style={styles.detailRow}>
