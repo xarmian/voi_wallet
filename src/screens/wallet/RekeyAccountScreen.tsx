@@ -204,11 +204,13 @@ export default function RekeyAccountScreen() {
   // We can reverse rekey if we hold the auth signer AND the source's own key
   const canReverseRekey = !!authSignerAccount && sourceSignsAfterwards;
 
-  // The post-quantum upgrade and the repair: never on a signer (airgap)
-  // device, which holds no post-quantum account. Elsewhere they need a device
-  // that passed the Falcon self-test, started here on mount (it runs when the
-  // app is idle, once per process). The upgrade is for an account whose own
-  // key is usable and that isn't rekeyed on this network.
+  // The post-quantum upgrade and repair both read the network, so they are
+  // never offered in signer mode, the offline device. The wallet may still
+  // hold a post-quantum account there; a hint points to Wallet Mode instead.
+  // Elsewhere they need a device that passed the Falcon self-test, started
+  // here on mount (it runs when the app is idle, once per process). The
+  // upgrade is for an account whose own key is usable and that isn't rekeyed
+  // on this network.
   const isSignerMode = useIsSignerMode();
   const falconState = useFalconReadyState();
   useEffect(() => {
@@ -251,6 +253,17 @@ export default function RekeyAccountScreen() {
           : recordsAtAuth[0].type === AccountType.WATCH
             ? 'watch'
             : null;
+  // Signer mode's hint (no keygen there): a post-quantum record that names
+  // another account as its source is never this account's key, as the repair
+  // check also finds.
+  const authRecord = recordsAtAuth[0];
+  const signerHintApplies =
+    repairKind !== null &&
+    !(
+      authRecord?.type === AccountType.FALCON &&
+      authRecord.derivedFrom &&
+      authRecord.derivedFrom.address !== sourceAccount?.address
+    );
   const repairCheck =
     postQuantumOffered &&
     sourceKeyUsable &&
@@ -1181,6 +1194,28 @@ export default function RekeyAccountScreen() {
                   </Text>
                 </View>
               ) : null}
+              {/* The same records the repair checks (signerHintApplies): none,
+                  one post-quantum record (its key may be missing; signer mode
+                  doesn't probe it) or one watch account. Signer mode runs no
+                  keygen, so the hint can't know the repair applies: it says
+                  when it does. */}
+              {isSignerMode &&
+                sourceKeyUsable &&
+                isSourceRekeyed &&
+                !!networkAuthAddress &&
+                signerHintApplies &&
+                !loadingRekeyInfo && (
+                  <Text
+                    testID="signer-mode-pq-hint"
+                    style={[
+                      styles.signerModeHint,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    If this is the account&apos;s own post-quantum key and
+                    it&apos;s missing, Wallet Mode can restore it.
+                  </Text>
+                )}
               {showRepair && !loadingRekeyInfo ? (
                 <TouchableOpacity
                   style={[
@@ -2087,6 +2122,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginLeft: 6,
     fontFamily: 'monospace',
+  },
+  // Lines up under the status text: its 14px icon plus that text's margin.
+  signerModeHint: {
+    fontSize: 12,
+    marginLeft: 20,
+    marginTop: 4,
   },
   rekeyTypeContainer: {
     gap: 12,

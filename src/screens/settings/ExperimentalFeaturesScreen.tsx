@@ -232,7 +232,8 @@ export default function ExperimentalFeaturesScreen() {
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
-  // A signer (airgap) device holds no post-quantum account: no self-test row.
+  // Signer mode offers no post-quantum features, so there is no self-test row,
+  // though the wallet may still hold a post-quantum account there.
   const isSignerMode = useIsSignerMode();
 
   return (
