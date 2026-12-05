@@ -441,7 +441,9 @@ it.each([false, true])(
       expect.objectContaining({ backupVerified: false, originalOwner: false }),
       0,
       'restore',
-      undefined
+      undefined,
+      undefined,
+      { noInPlaceForQuarantined: false }
     );
   }
 );
