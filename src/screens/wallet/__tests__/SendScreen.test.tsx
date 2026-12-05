@@ -703,6 +703,23 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(noteInput.props.editable).toBe(true);
   });
 
+  it('re-estimates the fee when the new link carries the same amount', async () => {
+    // The estimate resolves to 0.001 (beforeEach). Both links ask for 2, so the
+    // amount field does not change between them; the fee must still be shown
+    // for the new request rather than left at the reset value.
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '2000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '2'
+    );
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
   it('keeps the typed amount and note when a scanned address comes back', async () => {
     mockRouteParams = {
       recipient: RECIPIENT_A,

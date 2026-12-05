@@ -1121,13 +1121,16 @@ export default function SendScreen() {
   // change alone would be a no-op (no amount to price). `updateFeeEstimate` is a
   // fresh closure each render and is declared below by design; adding it to the
   // deps would re-run this effect every render.
+  // A new payment request also re-estimates: the prefill resets the fee to 0,
+  // and a request carrying the same amount as the previous one leaves `amount`
+  // unchanged, so keying on `amount` alone would leave the fee at 0.
   useEffect(() => {
     if (amount && parseFloat(amount) > 0) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` only (see the item-3 note above); updateFeeEstimate omitted on purpose.
-  }, [amount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` and the request (see the notes above); updateFeeEstimate omitted on purpose.
+  }, [amount, optionRouteKey]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
