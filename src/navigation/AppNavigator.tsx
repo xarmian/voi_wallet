@@ -206,7 +206,7 @@ export type RootStackParamList = {
      * store (`storeMnemonicSecret` in `@/utils/accountQRParser`). The raw
      * mnemonic is deliberately NOT a route param: params are serializable nav
      * state. SecuritySetupScreen consumes the id at import time and clears it
-     * on consume (success or failure) and on unmount.
+     * on successful finalization and on unmount; import errors retain it for retry.
      */
     mnemonicSecretId?: string;
     accounts?: ScannedAccount[];
@@ -220,7 +220,7 @@ export type RootStackParamList = {
      * completed the recovery-phrase verification quiz on CreateWalletScreen.
      * Consumed by SecuritySetupScreen at import time. A BOOLEAN, not key
      * material: it does not widen the DR-9 mnemonic-in-nav-state exposure.
-     * Absent/false persists a created account as un-backed-up (the safe
+     * Absent/false refuses account creation (the safe
      * default). Ignored for every other source.
      */
     backupVerified?: boolean;
@@ -737,6 +737,7 @@ function SettingsStackNavigator() {
         <SettingsStack.Screen
           name="CreateAccount"
           component={CreateAccountScreen}
+          options={{ gestureEnabled: false }}
         />
         <SettingsStack.Screen
           name="MnemonicImport"
@@ -867,6 +868,7 @@ function AirgapStackNavigator() {
         <AirgapStack.Screen
           name="CreateAccount"
           component={CreateAccountScreen}
+          options={{ gestureEnabled: false }}
         />
         <AirgapStack.Screen
           name="MnemonicImport"

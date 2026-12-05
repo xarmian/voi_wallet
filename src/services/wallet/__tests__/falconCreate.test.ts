@@ -149,9 +149,24 @@ afterEach(() => {
   falconKeys.falconSelfTestHooks.record(true);
 });
 
-describe('createFalconAccount', () => {
+async function commitPhrase(request: { label?: string }) {
+  const entropy = new Uint8Array(32);
+  const generated = algosdk.generateAccount();
+  entropy.set(generated.sk.subarray(0, 32));
+  generated.sk.fill(0);
+  const mnemonic = algosdk.mnemonicFromSeed(entropy);
+  entropy.fill(0);
+  const { account } = await Service.importFalconAccountFromMnemonic({
+    ...request,
+    mnemonic,
+    backupVerified: true,
+  });
+  return { account, mnemonic };
+}
+
+describe('committing a prepared Falcon phrase', () => {
   it('stores exactly 32 bytes, and the record names the address they derive', async () => {
-    const { account, mnemonic } = await Service.createFalconAccount({
+    const { account, mnemonic } = await commitPhrase({
       label: 'Post-quantum',
     });
 
@@ -165,7 +180,7 @@ describe('createFalconAccount', () => {
         salt: derived.salt,
         scheme: 'f1',
         label: 'Post-quantum',
-        backupVerified: false,
+        backupVerified: true,
       });
       expect(account.publicKey).toBe(
         Buffer.from(algosdk.decodeAddress(derived.address).publicKey).toString(
@@ -190,7 +205,7 @@ describe('createFalconAccount', () => {
   });
 
   it('stores the Falcon public key the key derives, and a metadata update never changes it', async () => {
-    const { account } = await Service.createFalconAccount({ label: 'PQ' });
+    const { account } = await commitPhrase({ label: 'PQ' });
     const key = await storedKey(account.id);
     let expected: string;
     try {
@@ -220,22 +235,6 @@ describe('createFalconAccount', () => {
       falconPublicKey: undefined,
     });
     expect(stored().falconPublicKey).toBe(expected);
-  });
-
-  it('zeroes the generated 64-byte key', async () => {
-    const generate = algosdk.generateAccount;
-    const issued: Uint8Array[] = [];
-    jest.spyOn(algosdk, 'generateAccount').mockImplementation(() => {
-      const account = generate();
-      issued.push(account.sk);
-      return account;
-    });
-
-    await Service.createFalconAccount({});
-
-    expect(issued).toHaveLength(1);
-    expect(issued[0]).toHaveLength(64);
-    expect(issued[0].every((b) => b === 0)).toBe(true);
   });
 
   it.each([
@@ -268,28 +267,13 @@ describe('createFalconAccount', () => {
       jest
         .spyOn(falconKeys, 'deriveFalcon')
         .mockImplementationOnce((entropy) => real(entropy))
+        .mockImplementationOnce((entropy) => real(entropy))
         .mockImplementationOnce((entropy) => alter(real(entropy)));
 
-      await expect(Service.createFalconAccount({})).rejects.toThrow();
+      await expect(commitPhrase({})).rejects.toThrow();
       expectNothingStored();
     }
   );
-
-  it('refuses without post-quantum support and stores nothing', async () => {
-    falconKeys.falconSelfTestHooks.record(false);
-    await expect(Service.createFalconAccount({})).rejects.toThrow(
-      "This device can't use post-quantum accounts."
-    );
-    expectNothingStored();
-  });
-
-  it('refuses on a wallet without a PIN and stores nothing', async () => {
-    jest.spyOn(AccountSecureStorage, 'hasPinStrict').mockResolvedValue(false);
-    await expect(Service.createFalconAccount({})).rejects.toThrow(
-      'Set a PIN first'
-    );
-    expectNothingStored();
-  });
 });
 
 describe('beginSaltRescan', () => {
@@ -298,7 +282,7 @@ describe('beginSaltRescan', () => {
   const blob = () => mockKv.get(WALLET_KEY);
 
   async function withSummary(saltScan?: FalconAccountMetadata['saltScan']) {
-    const { account } = await Service.createFalconAccount({ label: 'PQ' });
+    const { account } = await commitPhrase({ label: 'PQ' });
     if (saltScan)
       await Service.updateAccountMetadata({ id: account.id, saltScan });
     return account.id;
@@ -415,9 +399,7 @@ describe('a post-quantum creation that races a wipe', () => {
   it('is refused inside the wipe window and writes nothing', async () => {
     startWipe();
     await clearStores();
-    await expect(Service.createFalconAccount({})).rejects.toBeInstanceOf(
-      ResetRacedError
-    );
+    await expect(commitPhrase({})).rejects.toBeInstanceOf(ResetRacedError);
     expect(mockKv.has(WALLET_KEY)).toBe(false);
     expect(secretKeys()).toEqual([]);
     expect(journal()).toEqual({});
@@ -437,7 +419,7 @@ describe('a post-quantum creation that races a wipe', () => {
         release = resolve;
       }),
     };
-    const created = Service.createFalconAccount({});
+    const created = commitPhrase({});
     await started;
     closeWipeWindow();
     release();

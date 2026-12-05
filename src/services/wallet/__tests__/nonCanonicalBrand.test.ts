@@ -12,7 +12,7 @@ const mockWallet = {
     address: req.address,
   })),
   importAuthAccount: jest.fn(),
-  createFalconAccount: jest.fn(),
+  prepareFalconAccount: jest.fn(),
   importFalconAccountFromMnemonic: jest.fn(),
   importStandardAccount: jest.fn(),
   updateAccountMetadata: jest.fn(),
@@ -91,7 +91,7 @@ function expectOnlyWatched(addresses: string[]) {
   }
   const everything = [
     mockWallet.importAuthAccount,
-    mockWallet.createFalconAccount,
+    mockWallet.prepareFalconAccount,
     mockWallet.importFalconAccountFromMnemonic,
     mockWallet.importStandardAccount,
     mockTransactions.buildRekeyTransaction,

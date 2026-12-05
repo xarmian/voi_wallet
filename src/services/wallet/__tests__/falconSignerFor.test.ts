@@ -446,7 +446,8 @@ describe('createFalconSignerFor with a repair', () => {
 
   it("never overwrites a slot that holds another key, or one that doesn't open", async () => {
     const { source, signer } = await signerWithEmptySlot();
-    const { account: other } = await Service.createFalconAccount({
+    const { account: other } = await Service.importFalconAccountFromMnemonic({
+      ...(await Service.prepareFalconAccount()),
       label: 'Other',
     });
     const otherPayload = mockSecure.get(`${SECRET_PREFIX}${other.id}`)!;

@@ -35,6 +35,7 @@ import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
 import { enterLockedState } from '@/services/secure/sessionTeardown';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { UserActivitySignal } from '@/services/secure/userActivity';
 import {
   isPinSetupPending,
   clearPinSetupPending,
@@ -1275,6 +1276,61 @@ describe('AuthContext — inactivity timeout lock', () => {
     expect(result.current.authState.sessionId).toBeNull();
     // Single teardown path must have fired (session vault / caches).
     expect(mockEnterLocked).toHaveBeenCalled();
+  });
+
+  it('a touch reported by a create screen is activity', async () => {
+    UserActivitySignal.resetForTests();
+    const { result } = await mountAuth();
+    await act(async () => {
+      await result.current.unlock(TEST_PIN);
+    });
+
+    // Four minutes writing a phrase, then a touch on the screen.
+    await act(async () => {
+      jest.advanceTimersByTime(4 * 60 * 1000);
+      UserActivitySignal.report();
+      await Promise.resolve();
+    });
+    // Six minutes after unlock, two after the touch: still unlocked.
+    await act(async () => {
+      jest.advanceTimersByTime(2 * 60 * 1000);
+      await Promise.resolve();
+    });
+    expect(result.current.authState.isLocked).toBe(false);
+
+    // With no further touch, the timeout runs out from the last one.
+    await act(async () => {
+      jest.advanceTimersByTime(3 * 60 * 1000 + 31 * 1000);
+      await Promise.resolve();
+    });
+    expect(result.current.authState.isLocked).toBe(true);
+  });
+
+  it('setting the first PIN after a long setup is activity, so it does not lock at once', async () => {
+    mockHasWalletStrict.mockResolvedValue(false);
+    mockHasPinStrict.mockResolvedValue(false);
+    const { result } = await mountAuth();
+    expect(result.current.authState.isAuthenticated).toBe(true);
+
+    // A slow onboarding: the phrase is written down for longer than the
+    // 5-minute timeout while no PIN exists, so nothing can lock yet.
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await result.current.setupPin(TEST_PIN);
+    });
+    // The next activity checks run with a PIN set; the timeout starts now.
+    await act(async () => {
+      jest.advanceTimersByTime(60 * 1000);
+      await Promise.resolve();
+    });
+
+    expect(result.current.authState.hasPin).toBe(true);
+    expect(result.current.authState.isLocked).toBe(false);
+    expect(result.current.authState.isAuthenticated).toBe(true);
   });
 
   it('does NOT lock while activity keeps getting refreshed', async () => {

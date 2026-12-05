@@ -1,12 +1,5 @@
-/**
- * The post-quantum option on Create Account. It shows on every device except
- * a signer (airgap) device; it waits for the shared Falcon self-test and a
- * PIN. The account is created first, then its phrase
- * goes through the usual backup step: a passed quiz marks it verified, and
- * backing out keeps the account and points to Settings for the phrase.
- *
- * SECURITY NOTE: the phrase comes from a mocked store action; nothing real.
- */
+// A prepared post-quantum phrase is committed only after its backup quiz.
+// Services and storage are mocked; the phrase is an inert test fixture.
 
 import React from 'react';
 import { Alert } from 'react-native';
@@ -20,9 +13,12 @@ let mockSignerMode = false;
 let mockReadyState = 'pending';
 const mockReadyListeners = new Set<() => void>();
 
-const mockCreateFalcon = jest.fn(async (_request: { label?: string }) => ({
+const mockPrepareFalcon = jest.fn(async (_request: { label?: string }) => ({
   account: { id: 'pq-id', address: 'PQ_ADDRESS', type: 'falcon' },
   mnemonic: MOCK_MNEMONIC,
+}));
+const mockImportFalcon = jest.fn(async (_request: unknown) => ({
+  account: { id: 'pq-id', address: 'PQ_ADDRESS' },
 }));
 const mockMarkVerified = jest.fn(async (_id: string, _address: string) => {});
 const mockSetActiveAccount = jest.fn(async (_id: string) => {});
@@ -31,6 +27,9 @@ const mockHasPin = jest.fn(async () => true);
 const mockStartSelfTest = jest.fn(async () => true);
 
 jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    prepareFalconAccount: () => mockPrepareFalcon({}),
+  },
   WalletService: {
     generateWallet: jest.fn(() => ({ mnemonic: 'unused' })),
     assertMnemonicNotInWalletStrict: jest.fn(),
@@ -40,7 +39,7 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (state: unknown) => unknown) =>
     selector({
       importAccount: mockImportAccount,
-      createFalconAccount: mockCreateFalcon,
+      importFalconAccount: mockImportFalcon,
       markBackupVerified: mockMarkVerified,
       setActiveAccount: mockSetActiveAccount,
       wallet: { accounts: [{ label: 'Main Account' }, { label: 'Account 2' }] },
@@ -61,12 +60,8 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
   },
 }));
 
-const mockNavigation = {
-  getState: jest.fn(() => ({ type: 'stack', index: 0, routes: [] })),
-  reset: jest.fn(),
-  goBack: jest.fn(),
-  navigate: jest.fn(),
-};
+const mockNavigation =
+  require('@/__tests__/fixtures/createNavigation').createNavigation();
 // A focus effect runs when the screen mounts (its first focus); a test can
 // focus the screen again with focusScreen().
 const mockFocusEffects = new Set<() => void | (() => void)>();
@@ -163,7 +158,7 @@ beforeEach(() => {
   mockReadyState = 'pending';
   mockReadyListeners.clear();
   mockHasPin.mockReset().mockResolvedValue(true);
-  mockCreateFalcon.mockClear();
+  mockPrepareFalcon.mockClear();
   mockFocusEffects.clear();
   mockNavigation.reset.mockClear();
   mockNavigation.goBack.mockClear();
@@ -209,7 +204,7 @@ describe('CreateAccountScreen: the post-quantum option', () => {
     expect(await view.findByText('Set a PIN first')).toBeTruthy();
     expect(option(view)).toBeDisabled();
     await fireEvent.press(option(view));
-    expect(mockCreateFalcon).not.toHaveBeenCalled();
+    expect(mockPrepareFalcon).not.toHaveBeenCalled();
   });
 
   it('is disabled with the unavailable copy when the self-test failed', async () => {
@@ -223,12 +218,13 @@ describe('CreateAccountScreen: the post-quantum option', () => {
 });
 
 describe('CreateAccountScreen: creating a post-quantum account', () => {
-  it('creates it, shows its phrase, and a passed quiz marks it verified', async () => {
+  it('prepares without importing, then commits the shown phrase after the quiz', async () => {
     const view = await renderReady();
     await fireEvent.press(option(view));
 
-    await waitFor(() => expect(mockCreateFalcon).toHaveBeenCalledTimes(1));
-    expect(mockCreateFalcon).toHaveBeenCalledWith({ label: 'Account 3' });
+    await waitFor(() => expect(mockPrepareFalcon).toHaveBeenCalledTimes(1));
+    expect(mockImportFalcon).not.toHaveBeenCalled();
+    expect(mockMarkVerified).not.toHaveBeenCalled();
     expect(await view.findByTestId('mnemonic-display')).toHaveTextContent(
       MOCK_MNEMONIC
     );
@@ -238,44 +234,50 @@ describe('CreateAccountScreen: creating a post-quantum account', () => {
     await pressAlertButton('Continue');
 
     await waitFor(() =>
-      expect(mockMarkVerified).toHaveBeenCalledWith('pq-id', 'PQ_ADDRESS')
+      expect(mockImportFalcon).toHaveBeenCalledWith({
+        mnemonic: MOCK_MNEMONIC,
+        label: 'Account 3',
+        backupVerified: true,
+      })
     );
     expect(mockSetActiveAccount).toHaveBeenCalledWith('pq-id');
     expect(mockImportAccount).not.toHaveBeenCalled();
   });
 
-  it('a skipped quiz leaves it unverified', async () => {
+  it('offers no Skip control', async () => {
     const view = await renderReady();
     await fireEvent.press(option(view));
-    await view.findByTestId('mnemonic-display');
     await fireEvent.press(view.getByTestId('backup-continue'));
-    await fireEvent.press(view.getByTestId('backup-verification-skip'));
-    await pressAlertButton('Skip for now');
-
-    await waitFor(() =>
-      expect(mockSetActiveAccount).toHaveBeenCalledWith('pq-id')
-    );
-    expect(mockMarkVerified).not.toHaveBeenCalled();
+    expect(view.queryByTestId('backup-verification-skip')).toBeNull();
   });
 
-  it('backing out keeps the account and says the phrase is in Settings', async () => {
-    const view = await renderReady();
-    await fireEvent.press(option(view));
-    await view.findByTestId('mnemonic-display');
-
-    await fireEvent.press(view.getByLabelText('Go back'));
-    const calls = (Alert.alert as unknown as jest.Mock).mock.calls;
-    const [, message] = calls[calls.length - 1] as [string, string];
-    expect(message).toContain(
-      'You can view its recovery phrase later in Settings.'
-    );
-    await pressAlertButton('Leave');
-    expect(mockNavigation.goBack).toHaveBeenCalled();
-    expect(mockCreateFalcon).toHaveBeenCalledTimes(1);
-  });
+  it.each(['phrase', 'quiz'])(
+    'Keep and Discard at %s store nothing',
+    async (step) => {
+      const view = await renderReady();
+      await fireEvent.press(option(view));
+      await view.findByTestId('mnemonic-display');
+      if (step === 'quiz')
+        await fireEvent.press(view.getByTestId('backup-continue'));
+      const event = mockNavigation.remove();
+      expect(event.preventDefault).toHaveBeenCalled();
+      await pressAlertButton('Keep');
+      expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+      if (step === 'phrase')
+        expect(view.getByTestId('mnemonic-display')).toHaveTextContent(
+          MOCK_MNEMONIC
+        );
+      mockNavigation.remove();
+      await pressAlertButton('Discard');
+      expect(mockNavigation.dispatch).toHaveBeenCalledWith(event.data.action);
+      expect(mockImportFalcon).not.toHaveBeenCalled();
+      expect(mockImportAccount).not.toHaveBeenCalled();
+      expect(mockMarkVerified).not.toHaveBeenCalled();
+    }
+  );
 
   it('a failed create shows its reason and stays on the screen', async () => {
-    mockCreateFalcon.mockRejectedValueOnce(
+    mockPrepareFalcon.mockRejectedValueOnce(
       new Error(
         "Failed to create account: This device can't use post-quantum accounts."
       )
@@ -318,7 +320,7 @@ describe('CreateAccountScreen: one create at a time', () => {
       fireEvent.press(target);
     });
     await view.findByTestId('mnemonic-display');
-    expect(mockCreateFalcon).toHaveBeenCalledTimes(1);
+    expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
   });
 
   it('Generate is disabled while a post-quantum create is running', async () => {
@@ -326,7 +328,7 @@ describe('CreateAccountScreen: one create at a time', () => {
       account: { id: string; address: string; type: string };
       mnemonic: string;
     }>();
-    mockCreateFalcon.mockReturnValueOnce(pending.promise);
+    mockPrepareFalcon.mockReturnValueOnce(pending.promise);
     const view = await renderReady();
     expect(generate(view)).toBeEnabled();
     // Not awaited: the press handler waits on the pending create.
@@ -353,7 +355,7 @@ describe('CreateAccountScreen: one create at a time', () => {
       account: { id: string; address: string; type: string };
       mnemonic: string;
     }>();
-    mockCreateFalcon.mockReturnValueOnce(pending.promise);
+    mockPrepareFalcon.mockReturnValueOnce(pending.promise);
     const view = await renderReady();
     const pqOption = option(view);
     const generateButton = generate(view);
@@ -379,7 +381,7 @@ describe('CreateAccountScreen: one create at a time', () => {
   });
 
   it('a failed create enables Generate again', async () => {
-    mockCreateFalcon.mockRejectedValueOnce(new Error('boom'));
+    mockPrepareFalcon.mockRejectedValueOnce(new Error('boom'));
     jest.spyOn(console, 'error').mockImplementation(() => {});
     const view = await renderReady();
     await fireEvent.press(option(view));
@@ -430,24 +432,45 @@ describe('CreateAccountScreen: the phrase stays behind the success alert', () =>
     expect(mockNavigation.reset).not.toHaveBeenCalled();
 
     await pressAlertButton('OK');
-    expect(view.getByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(view.queryByTestId('mnemonic-display')).toBeNull();
     expect(mockNavigation.reset).toHaveBeenCalledTimes(1);
   });
+});
 
-  it('after a skipped quiz, the phrase is cleared only when OK is pressed', async () => {
+import { AppLockSignal } from '@/services/secure/appLockState';
+describe('post-quantum draft retry and lock', () => {
+  it('Retry imports the displayed phrase and double taps commit once', async () => {
+    mockImportFalcon.mockRejectedValueOnce(new Error('write failed'));
     const view = await renderReady();
     await fireEvent.press(option(view));
-    await view.findByTestId('mnemonic-display');
+    const shown = view.getByTestId('mnemonic-display').props.children;
     await fireEvent.press(view.getByTestId('backup-continue'));
-    await fireEvent.press(view.getByTestId('backup-verification-skip'));
-    await pressAlertButton('Skip for now');
-    await successAlertShown();
-
-    expect(view.queryByText(NOT_AVAILABLE)).toBeNull();
-    expect(mockNavigation.reset).not.toHaveBeenCalled();
-
-    await pressAlertButton('OK');
-    expect(view.getByText(NOT_AVAILABLE)).toBeTruthy();
-    expect(mockNavigation.reset).toHaveBeenCalledTimes(1);
+    await completeQuiz(view, 'backup-verification', MOCK_WORDS);
+    await pressAlertButton('Continue');
+    const retry = (Alert.alert as jest.Mock).mock.calls
+      .at(-1)[2]
+      .find((b: any) => b.text === 'Retry');
+    expect(retry).toBeDefined();
+    await act(async () => {
+      retry.onPress();
+      retry.onPress();
+    });
+    expect(mockImportFalcon).toHaveBeenCalledTimes(2);
+    expect(mockImportFalcon).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mnemonic: shown, backupVerified: true })
+    );
+    expect(mockPrepareFalcon).toHaveBeenCalledTimes(1);
+  });
+  it.each(['phrase', 'quiz'])('lock drops the %s draft', async (step) => {
+    AppLockSignal.setUnlocked(true);
+    const view = await renderReady();
+    await fireEvent.press(option(view));
+    if (step === 'quiz')
+      await fireEvent.press(view.getByTestId('backup-continue'));
+    await act(() => AppLockSignal.setUnlocked(false));
+    await act(() => AppLockSignal.setUnlocked(true));
+    expect(view.getByText('Generate New Account')).toBeTruthy();
+    expect(mockImportFalcon).not.toHaveBeenCalled();
+    expect(mockMarkVerified).not.toHaveBeenCalled();
   });
 });

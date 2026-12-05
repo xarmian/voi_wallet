@@ -12,9 +12,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@/components/common/Ionicons';
-import { WalletService } from '@/services/wallet';
+import { MultiAccountWalletService, WalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure';
-import { storeMnemonicSecret } from '@/utils/accountQRParser';
+import { useCreateAccountDraft } from '@/hooks/useCreateAccountDraft';
+import { reportUserActivity } from '@/services/secure/userActivity';
 import { nextNumberedAccountLabel } from '@/utils/accountLabel';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
 import { useWalletStore } from '@/store/walletStore';
@@ -34,7 +35,6 @@ import {
   POST_QUANTUM_PHRASE_RESTORE_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
 } from '@/services/secure/falcon/postQuantum';
-import { redactError } from '@/utils/logRedaction';
 
 /** The create error the user can act on, or the generic one. */
 function falconCreateErrorCopy(error: unknown): string {
@@ -62,16 +62,12 @@ export default function CreateAccountScreen() {
   useSecureScreen();
 
   const [step, setStep] = useState<'generate' | 'backup'>('generate');
-  const [mnemonic, setMnemonic] = useState<string>('');
   const [accountLabel, setAccountLabel] = useState('');
   const importAccount = useWalletStore((state) => state.importAccount);
   const setActiveAccount = useWalletStore((state) => state.setActiveAccount);
   const accounts = useWalletStore((state) => state.wallet?.accounts);
-  const createFalconAccount = useWalletStore(
-    (state) => state.createFalconAccount
-  );
-  const markBackupVerified = useWalletStore(
-    (state) => state.markBackupVerified
+  const importFalconAccount = useWalletStore(
+    (state) => state.importFalconAccount
   );
 
   // The post-quantum option: on every device but a signer (airgap) device. It
@@ -89,12 +85,13 @@ export default function CreateAccountScreen() {
   // Set once a standard phrase is generated, cleared when the user goes back
   // from its backup step, so a post-quantum create can't replace it.
   const standardPhraseShown = useRef(false);
-  // Set once a post-quantum account exists: the backup step then shows its
-  // phrase, and the quiz result marks this account.
-  const [falconAccount, setFalconAccount] = useState<{
-    id: string;
-    address: string;
-  } | null>(null);
+  const [isFalcon, setIsFalcon] = useState(false);
+  const draft = useCreateAccountDraft(navigation, () => {
+    standardPhraseShown.current = false;
+    setIsFalcon(false);
+    setStep('generate');
+  });
+  const { mnemonic, setMnemonic } = draft;
 
   useEffect(() => {
     if (!showPostQuantum) return;
@@ -176,70 +173,82 @@ export default function CreateAccountScreen() {
   };
 
   const handleBackupConfirmed = async (result: MnemonicBackupResult) => {
+    if (
+      !result.verified ||
+      !mnemonic ||
+      draft.current.current !== mnemonic ||
+      draft.inFlight.current ||
+      draft.handedOff.current ||
+      draft.committed.current
+    )
+      return;
+    draft.beginCommit();
+    const generation = draft.generation.current;
+    const stillCurrent = () => draft.generation.current === generation;
     try {
-      // Import the account with the generated mnemonic
       const normalizedLabel = accountLabel.trim();
-
-      // TASK-522: a wallet with no PIN sets one before any key is stored.
-      // SecuritySetup gets an opaque id for the phrase, never the phrase; the
-      // phrase stays here, so going back from SecuritySetup loses nothing.
-      // A failed read lands in the catch below: nothing routed or stored.
-      // The import's own duplicate check runs first, so a phrase already in
-      // the wallet fails here, as the import would, and sets no PIN.
-      if (!(await AccountSecureStorage.hasPin())) {
+      if (!isFalcon && !(await AccountSecureStorage.hasPin())) {
+        if (!stillCurrent()) return;
         await WalletService.assertMnemonicNotInWalletStrict(mnemonic);
+        if (!stillCurrent()) return;
         navigation.navigate('SecuritySetup', {
-          mnemonicSecretId: storeMnemonicSecret(mnemonic),
+          mnemonicSecretId: draft.handoff(),
           source: 'create',
           addingAccount: true,
           accountLabel: normalizedLabel || undefined,
-          backupVerified: result.verified,
+          backupVerified: true,
         });
         return;
       }
-
-      // TASK-45 / DR-11: add-account does NOT route through SecuritySetup, so the
-      // quiz outcome is carried on the import request itself. `verified` is true
-      // only when the user completed the word quiz; skipping persists the account
-      // as un-backed-up and the Home banner keeps prompting.
-      const newAccount = await importAccount({
-        type: AccountType.STANDARD,
-        label:
-          normalizedLabel ||
-          nextNumberedAccountLabel((accounts ?? []).map((a) => a.label)),
-        mnemonic,
-        backupVerified: backupVerifiedAtImport('quiz', result.verified),
-      });
-
-      // Set the new account as active
-      await setActiveAccount(newAccount.id);
-
+      if (!stillCurrent()) return;
+      const label =
+        normalizedLabel ||
+        nextNumberedAccountLabel((accounts ?? []).map((a) => a.label));
+      const newAccount = isFalcon
+        ? (await importFalconAccount({ mnemonic, label, backupVerified: true }))
+            .account
+        : await importAccount({
+            type: AccountType.STANDARD,
+            label,
+            mnemonic,
+            backupVerified: backupVerifiedAtImport('quiz', true),
+          });
+      // A lock or unmount during the write dropped this draft. The account
+      // passed its quiz and is stored; a later draft must not inherit it.
+      if (!stillCurrent()) return;
+      draft.markCommitted();
+      // A switch failure cannot turn a committed account into a second import.
+      try {
+        await setActiveAccount(newAccount.id);
+      } catch {
+        /* Account is stored. */
+      }
       Alert.alert('Success', 'New account created successfully!', [
         {
           text: 'OK',
           onPress: () => {
-            // Navigate to Home tab
-            navigation.reset({
-              index: 0,
-              routes: [
-                { name: 'Main' as never, params: { screen: 'Home' } as any },
-              ],
-            });
+            draft.clear();
+            goHome();
           },
         },
       ]);
-    } catch (error) {
-      console.error('Failed to create account:', error);
-      Alert.alert('Error', 'Failed to create new account');
+    } catch {
+      if (stillCurrent())
+        Alert.alert('Error', 'Failed to create new account', [
+          { text: 'Keep', style: 'cancel' },
+          {
+            text: 'Retry',
+            onPress: () => {
+              void handleBackupConfirmed({ verified: true });
+            },
+          },
+        ]);
+    } finally {
+      // A lock already released an overtaken commit; a later one keeps its guard.
+      if (stillCurrent()) draft.finishCommit();
     }
   };
 
-  const nextLabel = () =>
-    accountLabel.trim() ||
-    nextNumberedAccountLabel((accounts ?? []).map((a) => a.label));
-
-  // The account is created first (the service generates and stores its key),
-  // then its phrase goes through the same backup step as a standard account.
   const createPostQuantumAccount = async () => {
     if (
       falconOptionDisabled ||
@@ -250,19 +259,14 @@ export default function CreateAccountScreen() {
     }
     falconCreateInFlight.current = true;
     setCreatingFalcon(true);
+    const generation = draft.generation.current;
     try {
-      const created = await createFalconAccount({ label: nextLabel() });
-      setFalconAccount({
-        id: created.account.id,
-        address: created.account.address,
-      });
+      const created = await MultiAccountWalletService.prepareFalconAccount();
+      if (draft.generation.current !== generation) return;
+      setIsFalcon(true);
       setMnemonic(created.mnemonic);
       setStep('backup');
     } catch (error) {
-      console.error(
-        'Failed to create post-quantum account:',
-        redactError(error)
-      );
       Alert.alert('Error', falconCreateErrorCopy(error));
     } finally {
       falconCreateInFlight.current = false;
@@ -277,115 +281,35 @@ export default function CreateAccountScreen() {
     });
   };
 
-  const handleFalconBackupConfirmed = async (
-    created: { id: string; address: string },
-    result: MnemonicBackupResult
-  ) => {
-    // The account already exists; only the quiz result is recorded here.
-    let verificationSaved = true;
-    if (result.verified) {
-      try {
-        await markBackupVerified(created.id, created.address);
-      } catch (error) {
-        verificationSaved = false;
-        console.error(
-          'Failed to record the backup verification:',
-          redactError(error)
-        );
-      }
-    }
-    try {
-      await setActiveAccount(created.id);
-    } catch (error) {
-      console.error('Failed to switch account:', redactError(error));
-    }
-    // The phrase is cleared when the alert is dismissed, not before: the
-    // screen behind the alert must not change while it is up.
-    Alert.alert(
-      'Success',
-      verificationSaved
-        ? 'New account created successfully!'
-        : "New account created. Its backup couldn't be marked as verified; you can verify it later in Settings.",
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            setMnemonic('');
-            goHome();
-          },
-        },
-      ]
-    );
-  };
-
-  const handleBack = () => {
-    if (step === 'backup' && falconAccount) {
-      // Going back can't undo the account: say where the phrase is.
-      Alert.alert(
-        'Your account is saved',
-        'Your post-quantum account was created. You can view its recovery phrase later in Settings.',
-        [
-          { text: 'Stay', style: 'cancel' },
-          {
-            text: 'Leave',
-            onPress: () => {
-              setMnemonic('');
-              navigation.goBack();
-            },
-          },
-        ]
-      );
-    } else if (step === 'backup') {
-      Alert.alert(
-        'Warning',
-        'If you go back now, you will lose this recovery phrase. Are you sure?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Go Back',
-            style: 'destructive',
-            onPress: () => {
-              standardPhraseShown.current = false;
-              setStep('generate');
-            },
-          },
-        ]
-      );
-    } else {
-      navigation.goBack();
-    }
-  };
+  const handleBack = () => navigation.goBack();
 
   if (step === 'backup') {
     return (
-      <MnemonicBackupFlow
-        mnemonic={mnemonic}
-        onBackupConfirmed={(result) => {
-          if (falconAccount) {
-            void handleFalconBackupConfirmed(falconAccount, result);
-          } else {
-            void handleBackupConfirmed(result);
+      <View style={styles.touchArea} onTouchStart={reportUserActivity}>
+        <MnemonicBackupFlow
+          mnemonic={mnemonic}
+          onBackupConfirmed={handleBackupConfirmed}
+          title="Backup New Account"
+          subtitle={
+            isFalcon
+              ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
+              : BACKUP_SUBTITLE
           }
-        }}
-        title="Backup New Account"
-        subtitle={
-          falconAccount
-            ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
-            : BACKUP_SUBTITLE
-        }
-        showCopyOption={true}
-        // TASK-45 / DR-2: the quiz was fully built but dead — every consumer
-        // passed false. Enabled here (after the DR-12 duplicate-word fix), with
-        // an explicit skip escape rather than a hard gate.
-        requireVerification={true}
-        allowSkipVerification={true}
-        onBack={handleBack}
-      />
+          showCopyOption={false}
+          requireVerification={true}
+          allowSkipVerification={false}
+          onBack={handleBack}
+        />
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView
+      style={styles.container}
+      edges={['top']}
+      onTouchStart={reportUserActivity}
+    >
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
@@ -551,6 +475,9 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
+    },
+    touchArea: {
+      flex: 1,
     },
     header: {
       flexDirection: 'row',

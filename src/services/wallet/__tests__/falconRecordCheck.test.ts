@@ -107,7 +107,9 @@ afterEach(() => {
 
 describe('verifyFalconRecord', () => {
   it('passes a record whose key derives its address, once per session', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
 
     await expect(verifyFalconRecord(account.id)).resolves.toBe('ok');
@@ -126,7 +128,9 @@ describe('verifyFalconRecord', () => {
   });
 
   it('a check that spans a lock is not a pass and is not remembered', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     const realInspect =
       AccountSecureStorage.inspectSecretSlot.bind(AccountSecureStorage);
     const inspect = jest
@@ -146,8 +150,16 @@ describe('verifyFalconRecord', () => {
   });
 
   it('blocks a record whose key derives another address, and does not remember it', async () => {
-    const a = (await Service.createFalconAccount({})).account;
-    const b = (await Service.createFalconAccount({})).account;
+    const a = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
+    const b = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
     // A's slot now holds B's entropy.
     mockSecure.set(SECRET(a.id), mockSecure.get(SECRET(b.id))!);
     const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
@@ -158,8 +170,16 @@ describe('verifyFalconRecord', () => {
   });
 
   it('a record that is not at the expected address reads mismatch, reads no slot and is never a pass', async () => {
-    const a = (await Service.createFalconAccount({})).account;
-    const b = (await Service.createFalconAccount({})).account;
+    const a = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
+    const b = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
     const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
 
     // Checked for B's address, A's record is a mismatch, slot unread.
@@ -177,8 +197,16 @@ describe('verifyFalconRecord', () => {
   });
 
   it('the copy gate checks the address it is given against the record', async () => {
-    const a = (await Service.createFalconAccount({})).account;
-    const b = (await Service.createFalconAccount({})).account;
+    const a = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
+    const b = (
+      await Service.importFalconAccountFromMnemonic(
+        await Service.prepareFalconAccount()
+      )
+    ).account;
     await expect(
       falconAddressCopyRefusal({ ...a, address: b.address })
     ).resolves.toBe(FALCON_RECORD_CHECK_COPY.mismatch);
@@ -186,7 +214,9 @@ describe('verifyFalconRecord', () => {
   });
 
   it('blocks when this device cannot use post-quantum accounts', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     falconSelfTestHooks.record(false);
     const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
     await expect(verifyFalconRecord(account.id)).resolves.toBe('unavailable');
@@ -194,19 +224,25 @@ describe('verifyFalconRecord', () => {
   });
 
   it('reports a missing key', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     mockSecure.delete(SECRET(account.id));
     await expect(verifyFalconRecord(account.id)).resolves.toBe('missing');
   });
 
   it('cannot check with the vault locked', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     SessionKeyVault.clear();
     await expect(verifyFalconRecord(account.id)).resolves.toBe('unreadable');
   });
 
   it('reports a 64-byte value in a post-quantum slot as unreadable, never a pass', async () => {
-    const { account } = await Service.createFalconAccount({});
+    const { account } = await Service.importFalconAccountFromMnemonic(
+      await Service.prepareFalconAccount()
+    );
     // Replace the slot with a full ed25519 key under the same id.
     const kp = (await import('algosdk')).default.generateAccount();
     mockSecure.delete(SECRET(account.id));
