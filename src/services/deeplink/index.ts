@@ -89,6 +89,10 @@ export interface DeepLinkRoute {
   params?: any;
 }
 
+const INVALID_LINK_TITLE = 'Invalid Link';
+const INVALID_LINK_MESSAGE =
+  'This link could not be read. It may be incomplete or damaged.';
+
 // Cross-platform alert helper
 const showAlert = (
   title: string,
@@ -882,6 +886,7 @@ export class DeepLinkService {
       // Check if it's a valid ARC-0090 URI
       if (!isArc0090Uri(url)) {
         console.log('[DeepLink] handleArc0090Uri - not a valid ARC-0090 URI');
+        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -892,6 +897,7 @@ export class DeepLinkService {
           '[DeepLink] Unknown ARC-0090 URI type:',
           redactSensitiveForLog(url)
         );
+        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -912,6 +918,7 @@ export class DeepLinkService {
           '[DeepLink] Failed to parse ARC-0090 URI:',
           redactSensitiveForLog(url)
         );
+        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -970,6 +977,7 @@ export class DeepLinkService {
             'Unhandled ARC-0090 URI type:',
             redactSensitiveForLog(uriType)
           );
+          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
       }
     } catch (error) {
