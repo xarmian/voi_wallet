@@ -189,9 +189,11 @@ export default function SendScreen() {
 
       if (mapping) {
         // Find the token for the selected network
-        const tokenForNetwork = mapping.tokens.find(
-          (t) => t.networkId === selectedNetworkId
-        );
+        const tokenForNetwork =
+          mapping.tokens.find(
+            (t) =>
+              t.networkId === selectedNetworkId && t.assetId === initialAssetId
+          ) || mapping.tokens.find((t) => t.networkId === selectedNetworkId);
 
         if (tokenForNetwork) {
           setNetworkSpecificAssetId(tokenForNetwork.assetId);
@@ -759,10 +761,12 @@ export default function SendScreen() {
           const routeNetworkId = routeParams?.networkId as NetworkId;
 
           if (initialAssetId === undefined) {
-            // No asset context: default to current network's native token
+            // No asset context: default to the route or current network's native token
             const defaultOption =
               options.find(
-                (o) => o.networkId === currentNetwork && o.assetId === 0
+                (o) =>
+                  o.networkId === (routeNetworkId || currentNetwork) &&
+                  o.assetId === 0
               ) || options[0];
 
             setSelectedAsset({
@@ -770,28 +774,18 @@ export default function SendScreen() {
               assetId: defaultOption.assetId,
             });
           } else {
-            // Has asset context: match both networkId AND assetId
-            let matchingOption = routeNetworkId
-              ? options.find(
-                  (o) =>
-                    o.networkId === routeNetworkId &&
-                    o.assetId === initialAssetId
-                )
-              : null;
-
-            // If no route networkId specified, use the current network
-            if (!matchingOption && !routeNetworkId) {
-              matchingOption = options.find(
-                (o) =>
-                  o.networkId === currentNetwork && o.assetId === initialAssetId
-              );
-            }
-
-            // Fallback to first option only if no match found
-            const selected = matchingOption || {
-              networkId: options[0].networkId,
-              assetId: options[0].assetId,
-            };
+            // A named network limits automatic selection to that network.
+            const preferredNetwork = routeNetworkId || currentNetwork;
+            const matchingOption = options.find(
+              (o) =>
+                o.networkId === preferredNetwork && o.assetId === initialAssetId
+            );
+            const selected =
+              matchingOption ||
+              (routeNetworkId
+                ? options.find((o) => o.networkId === routeNetworkId)
+                : options[0]) ||
+              null;
 
             setSelectedAsset(selected);
           }
@@ -1556,7 +1550,18 @@ export default function SendScreen() {
       }
 
       if (!selectedAsset) {
-        Alert.alert('Error', 'Asset not selected');
+        const routeNetwork = routeParams?.networkId as NetworkId | undefined;
+        if (
+          routeNetwork &&
+          !assetOptions.some((o) => o.networkId === routeNetwork)
+        ) {
+          Alert.alert(
+            'Not available',
+            `You don't hold this asset on ${getNetworkConfig(routeNetwork).name}.`
+          );
+        } else {
+          Alert.alert('Error', 'Asset not selected');
+        }
         return;
       }
 

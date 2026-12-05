@@ -318,7 +318,7 @@ export default function AssetDetailScreen() {
     const checkSwappable = async () => {
       try {
         const effectiveNetworkId =
-          (networkId as NetworkId) || NetworkId.VOI_MAINNET;
+          (networkId as NetworkId | undefined) ?? currentNetwork;
 
         // Check if swap is available on this network
         if (!SwapService.isSwapAvailable(effectiveNetworkId)) {
@@ -344,7 +344,7 @@ export default function AssetDetailScreen() {
     };
 
     checkSwappable();
-  }, [assetId, networkId]);
+  }, [assetId, networkId, currentNetwork]);
 
   // Build effective balance based on context
   const effectiveBalance = useMemo(() => {
@@ -1296,7 +1296,7 @@ export default function AssetDetailScreen() {
                 assetName,
                 assetId,
                 accountId,
-                networkId,
+                networkId: networkId ?? currentNetwork,
               })
             }
             style={styles.actionButton}

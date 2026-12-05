@@ -1,4 +1,6 @@
 import React from 'react';
+import { Alert } from 'react-native';
+import { resolveAddressOrName } from '@/utils/address';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { render, act, fireEvent } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
@@ -20,10 +22,10 @@ const mockButtonPress = new Map<string, () => unknown>();
 
 const mockNetworkConfigs: Record<
   string,
-  { nativeToken: string; features: { envoi: boolean } }
+  { name: string; nativeToken: string; features: { envoi: boolean } }
 > = {
-  [VOI]: { nativeToken: 'VOI', features: { envoi: true } },
-  [ALGO]: { nativeToken: 'ALGO', features: { envoi: false } },
+  [VOI]: { name: 'Voi', nativeToken: 'VOI', features: { envoi: true } },
+  [ALGO]: { name: 'Algorand', nativeToken: 'ALGO', features: { envoi: false } },
 };
 
 jest.mock('@/services/network', () => ({
@@ -328,75 +330,191 @@ it('a payment request for an Algorand asset opened on Voi still offers its mappe
   await screen.unmount();
 });
 
-it('resolves the fee asset through the route mapping when an id collides', async () => {
-  const mappings: TokenMapping[] = [
-    {
-      mappingId: 'other',
-      name: 'Other',
-      verified: true,
-      tokens: [
-        {
-          networkId: NetworkId.VOI_MAINNET,
-          assetId: 5,
-          symbol: 'OTHER',
-          decimals: 0,
-        },
-      ],
-    },
-    {
-      mappingId: 'wanted',
-      name: 'Wanted',
-      verified: true,
-      tokens: [
-        {
-          networkId: NetworkId.ALGORAND_MAINNET,
-          assetId: 5,
-          symbol: 'WANTED',
-          decimals: 0,
-        },
-        {
-          networkId: NetworkId.VOI_MAINNET,
-          assetId: 7,
-          symbol: 'WANTED',
-          decimals: 0,
-        },
-      ],
-    },
-  ];
+const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+
+const setMappedBalances = (mappings: TokenMapping[]) => {
   jest
     .spyOn(tokenMappingService, 'getTokenMappings')
     .mockResolvedValue(mappings);
-  mockBalances[VOI].assets = [
-    {
-      assetId: 5,
-      amount: 100n,
-      decimals: 0,
-      symbol: 'OTHER',
-      assetType: 'asa',
-    },
-    {
-      assetId: 7,
-      amount: 100n,
-      decimals: 0,
-      symbol: 'WANTED',
-      assetType: 'asa',
-    },
-  ];
+  jest
+    .spyOn(tokenMappingService, 'getCachedMappings')
+    .mockReturnValue(mappings);
   mockMultiNetworkBalance = {
     minBalance: 0n,
     assets: combineAssets(
-      [{ networkId: NetworkId.VOI_MAINNET, balance: mockBalances[VOI] }],
+      [
+        { networkId: NetworkId.ALGORAND_MAINNET, balance: mockBalances[ALGO] },
+        { networkId: NetworkId.VOI_MAINNET, balance: mockBalances[VOI] },
+      ],
       mappings
     ),
   };
-  mockRouteParams = { assetId: 5, mappingId: 'wanted', networkId: VOI };
-  const screen = await render(<SendScreen />);
-  await act(async () => {});
-  mockEstimateTransactionCost.mockClear();
+};
+
+const token = (networkId: NetworkId, assetId: number) => ({
+  networkId,
+  assetId,
+  symbol: 'TOKEN',
+  decimals: 0,
+});
+const holding = (assetId: number) => ({
+  assetId,
+  amount: 100n,
+  decimals: 0,
+  symbol: 'TOKEN',
+  assetType: 'asa' as const,
+});
+const mapping = (
+  mappingId: string,
+  tokens: TokenMapping['tokens']
+): TokenMapping => ({
+  mappingId,
+  name: mappingId,
+  verified: true,
+  tokens,
+});
+
+const prepareSend = async (screen: Awaited<ReturnType<typeof render>>) => {
+  jest.mocked(resolveAddressOrName).mockResolvedValue(PAYEE);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 550));
+  });
   await fireEvent.changeText(screen.getByPlaceholderText('0.'), '1');
   await act(async () => {});
+};
+
+it.each([
+  ['only another network', undefined, VOI, 'undefined:undefined'],
+  ['the exact route asset', 302190, VOI, `${VOI}:302190`],
+  ['another mapped token on the route network', 7, VOI, `${VOI}:7`],
+  ['no route network', undefined, undefined, `${ALGO}:31566704`],
+] as const)(
+  'auto-selects for %s',
+  async (_name, voiAsset, networkId, selected) => {
+    mockBalances[ALGO].assets = [holding(31566704)];
+    mockBalances[VOI].assets =
+      voiAsset === undefined ? [] : [holding(voiAsset)];
+    setMappedBalances([
+      mapping('usdc', [
+        token(NetworkId.ALGORAND_MAINNET, 31566704),
+        token(NetworkId.VOI_MAINNET, 302190),
+        token(NetworkId.VOI_MAINNET, 7),
+      ]),
+    ]);
+    mockRouteParams = { asset: '302190', networkId };
+    const screen = await render(<SendScreen />);
+    await act(async () => {});
+    expect(screen.getByTestId('selected-asset').props.children).toBe(selected);
+    await screen.unmount();
+  }
+);
+
+it('refuses Send when the asset is unavailable on the route network', async () => {
+  mockBalances[ALGO].assets = [holding(31566704)];
+  setMappedBalances([
+    mapping('usdc', [
+      token(NetworkId.ALGORAND_MAINNET, 31566704),
+      token(NetworkId.VOI_MAINNET, 302190),
+    ]),
+  ]);
+  mockRouteParams = { asset: '302190', networkId: VOI, recipient: PAYEE };
+  const alert = jest.spyOn(Alert, 'alert');
+  const screen = await render(<SendScreen />);
+  await prepareSend(screen);
+  await act(async () => {
+    await mockButtonPress.get('Send Transaction')!();
+  });
+  expect(alert).toHaveBeenCalledWith(
+    'Not available',
+    "You don't hold this asset on Voi."
+  );
+  expect(mockNavigate).not.toHaveBeenCalled();
+  await screen.unmount();
+});
+
+it('defaults a native payment request to the route network', async () => {
+  mockCurrentNetwork = ALGO;
+  mockRouteParams = { networkId: VOI, recipient: PAYEE, amount: '1000000' };
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:0`);
+  await screen.unmount();
+});
+
+it('resolves the route asset before another token on the same network', async () => {
+  mockBalances[VOI].assets = [holding(5), holding(7)];
+  setMappedBalances([
+    mapping('wanted', [
+      token(NetworkId.VOI_MAINNET, 5),
+      token(NetworkId.VOI_MAINNET, 7),
+    ]),
+  ]);
+  mockRouteParams = { assetId: 7, mappingId: 'wanted', networkId: VOI };
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  await fireEvent.changeText(screen.getByPlaceholderText('0.'), '1');
   expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
     expect.objectContaining({ assetId: 7, networkId: VOI })
   );
+  await screen.unmount();
+});
+
+it('uses the route mapping for an asset detail send when asset ids collide', async () => {
+  const otherTokens = [
+    token(NetworkId.VOI_MAINNET, 5),
+    token(NetworkId.ALGORAND_MAINNET, 9),
+  ];
+  const other = mapping('other', otherTokens);
+  const mappings = [
+    other,
+    mapping('wanted', [
+      token(NetworkId.VOI_MAINNET, 5),
+      token(NetworkId.ALGORAND_MAINNET, 7),
+    ]),
+  ];
+  mockBalances[VOI].assets = [holding(5)];
+  mockBalances[ALGO].assets = [holding(7), holding(9)];
+  setMappedBalances(mappings);
+  mockMultiNetworkBalance = {
+    minBalance: 0n,
+    assets: combineAssets(
+      [
+        { networkId: NetworkId.VOI_MAINNET, balance: mockBalances[VOI] },
+        { networkId: NetworkId.ALGORAND_MAINNET, balance: mockBalances[ALGO] },
+      ],
+      [mappings[1]]
+    ),
+  };
+  // AssetDetail passes the displayed network's asset id, network and mapping.
+  mockRouteParams = {
+    assetId: 5,
+    mappingId: 'wanted',
+    networkId: VOI,
+    recipient: PAYEE,
+  };
+  Object.defineProperty(other, 'tokens', {
+    configurable: true,
+    get: () => otherTokens,
+  });
+  const otherTokensRead = jest.spyOn(other, 'tokens', 'get');
+  const screen = await render(<SendScreen />);
+  await act(async () => {});
+  expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:5`);
+  expect(screen.getByTestId(`asset-option-${ALGO}-7`)).toBeTruthy();
+  expect(screen.queryByTestId(`asset-option-${ALGO}-9`)).toBeNull();
+  await prepareSend(screen);
+  expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
+    expect.objectContaining({ assetId: 5, networkId: VOI })
+  );
+  await act(async () => {
+    await mockButtonPress.get('Send Transaction')!();
+  });
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'TransactionConfirmation',
+    expect.objectContaining({ assetId: 5, networkId: VOI, mappingId: 'wanted' })
+  );
+  // Identical network/id pairs resolve to the same fee asset. Also verify that
+  // resolving an explicit mapping never searches the competing mapping.
+  expect(otherTokensRead).not.toHaveBeenCalled();
   await screen.unmount();
 });

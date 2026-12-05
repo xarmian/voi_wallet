@@ -5,6 +5,8 @@ import type { MappedAsset } from '@/services/token-mapping/types';
 import AssetDetailScreen from '../AssetDetailScreen';
 import MultiNetworkAssetScreen from '../MultiNetworkAssetScreen';
 
+const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
+let mockSwapEnabled = false;
 const mockNavigate = jest.fn();
 const mockLoad = jest.fn(async () => {});
 const mockAccounts = [{ id: 'account', address: 'ADDR' }];
@@ -57,10 +59,12 @@ jest.mock('@/hooks/useThemedStyles', () => ({
   useThemeColors: () => ({}),
 }));
 jest.mock('@/store/experimentalStore', () => ({
-  useIsSwapEnabled: () => false,
+  useIsSwapEnabled: () => mockSwapEnabled,
 }));
 jest.mock('@/services/swap', () => ({
-  SwapService: { isSwapAvailable: () => false },
+  SwapService: {
+    isSwapAvailable: (networkId: NetworkId) => mockIsSwapAvailable(networkId),
+  },
 }));
 jest.mock('@/services/transactions/asa', () => ({}));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
@@ -129,6 +133,8 @@ beforeEach(() => {
   mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
   mockAssets = [];
   mockMultiView = false;
+  mockSwapEnabled = false;
+  mockIsSwapAvailable.mockReturnValue(false);
 });
 
 it.each([undefined, NetworkId.VOI_MAINNET])(
@@ -208,3 +214,21 @@ it.each([7, 5])(
     }
   }
 );
+
+it('checks and opens Swap on the current Algorand network without a route network', async () => {
+  mockSwapEnabled = true;
+  mockIsSwapAvailable.mockImplementation(
+    (networkId) => networkId === NetworkId.ALGORAND_MAINNET
+  );
+  const screen = await render(<AssetDetailScreen />);
+  await act(async () => {});
+  expect(mockIsSwapAvailable).toHaveBeenCalledWith(NetworkId.ALGORAND_MAINNET);
+  await fireEvent.press(screen.getByText('Swap'));
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'Swap',
+    expect.objectContaining({
+      assetId: 7,
+      networkId: NetworkId.ALGORAND_MAINNET,
+    })
+  );
+});

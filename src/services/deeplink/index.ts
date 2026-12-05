@@ -925,6 +925,14 @@ export class DeepLinkService {
         targetNetwork
       );
 
+      if (parsed.network.type !== 'none' && !targetNetwork) {
+        await showAlert(
+          'Unsupported Network',
+          "This link is for a network this wallet doesn't support."
+        );
+        return false;
+      }
+
       // Check network compatibility and prompt for switch if needed
       const networkOk = await this.ensureCorrectNetwork(targetNetwork);
       console.log('[DeepLink] handleArc0090Uri - networkOk:', networkOk);
