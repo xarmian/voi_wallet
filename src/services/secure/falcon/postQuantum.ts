@@ -200,12 +200,19 @@ export class PostQuantumUnsupportedError extends Error {
  */
 export const FALCON_FEE_MULTIPLIER = 3n;
 
-/** Limits shown when choosing a post-quantum account. */
+/**
+ * Limits shown when choosing a post-quantum account: one line per refusal
+ * path above (swap, WalletConnect, signer mode, claim, messaging, rekey) and
+ * the fee floor. The surcharge is added to the network's own fee, so the
+ * total is at least, not exactly, the multiple of the minimum.
+ */
 export const POST_QUANTUM_LIMITS_COPY: readonly string[] = [
   "Swaps aren't available.",
   "WalletConnect isn't available.",
   "Signer (airgap) mode isn't available.",
-  `Each transaction costs ${FALCON_FEE_MULTIPLIER.toString()}x the network minimum fee.`,
+  "Claims and messaging aren't available.",
+  "It can't be rekeyed to another account.",
+  `Each transaction costs at least ${FALCON_FEE_MULTIPLIER.toString()}x the network minimum fee.`,
   POST_QUANTUM_PHRASE_RESTORE_COPY,
 ];
 

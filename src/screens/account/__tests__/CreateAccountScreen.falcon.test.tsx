@@ -315,7 +315,7 @@ describe('CreateAccountScreen: account type explanation', () => {
       expect(view.getByText(copy, { exact: false })).toBeTruthy();
     }
     expect(view.getByTestId('post-quantum-limits')).toHaveTextContent(
-      `${FALCON_FEE_MULTIPLIER.toString()}x`,
+      `at least ${FALCON_FEE_MULTIPLIER.toString()}x`,
       { exact: false }
     );
     await fireEvent.press(view.getByRole('button', { name: 'Hide details' }));
