@@ -180,7 +180,12 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
       screen: 'Home',
       params: {
         screen: 'Send',
-        params: { recipient: ADDRESS, amount: '5', note: undefined },
+        params: {
+          recipient: ADDRESS,
+          amount: '5',
+          note: undefined,
+          networkId: 'voi-mainnet',
+        },
       },
     });
   });

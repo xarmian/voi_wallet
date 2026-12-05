@@ -1328,6 +1328,8 @@ export class DeepLinkService {
                   recipient: parsed.params.to,
                   amount: parsed.params.amount,
                   note: parsed.params.note,
+                  // voi://send pays native VOI, whatever network is current.
+                  networkId: NetworkId.VOI_MAINNET,
                 },
               },
             },
