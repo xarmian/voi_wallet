@@ -104,7 +104,6 @@ const NOT_STORAGE_KEYS = new Set([
   'KEY_UNREADABLE_TEXT', // user-facing copy
   'KEY_PROBLEM_TEXT', // user-facing copy
   'KEY_UNREADABLE_ADVICE', // user-facing copy
-  'FOUND_KEY_IN_BACKUP_TEXT', // user-facing copy
   'IPFS_SCHEME_PREFIX', // a URL scheme
   'SUPABASE_ANON_KEY', // an API key
 ]);

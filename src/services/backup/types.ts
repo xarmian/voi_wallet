@@ -499,6 +499,8 @@ export interface RestoreOptions {
   /**
    * The forgotten-PIN step (DOC-507 section 5): remove the old PIN credential
    * first (step B), then restore add-only. Never together with `oldPinSession`.
+   * The accounts step's writers then store a record that carries a found key's
+   * id (one in the quarantine registry) under a fresh id, never over that id.
    */
   removeOldPin?: boolean;
   /**

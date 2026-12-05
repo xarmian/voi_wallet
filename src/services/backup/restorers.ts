@@ -11,18 +11,14 @@ import * as Crypto from 'expo-crypto';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
   AccountSecureStorage,
-  FoundKeyInBackupError,
   VaultChangedDuringReadError,
 } from '@/services/secure/AccountSecureStorage';
 import type {
   MetadataOnlyUndo,
   RepairResult,
+  RestoreWriteGuard,
 } from '@/services/secure/AccountSecureStorage';
-import {
-  FOUND_KEY_IN_BACKUP_TEXT,
-  NOTHING_TO_ADD_TEXT,
-  NO_KEYS_TEXT,
-} from './forgottenPinTexts';
+import { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT } from './forgottenPinTexts';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { markPinSetupPending } from '@/services/secure/pinSetupPending';
 import {
@@ -570,12 +566,11 @@ export function planRestore(backupAccounts: BackupAccountData[]): RestorePlan {
  * The removal runs with the found-key flag: inside the key mutex it re-reads
  * the wallet blob on every call (a corrupt blob fails), and with a non-empty
  * account list takes a listed quarantined key (or a listed id with no secret)
- * off the list and refuses a list that names anything else. A record id in the
- * file that is one of those listed quarantined keys refuses with
- * FOUND_KEY_IN_BACKUP_TEXT, so that the restore cannot write the file's record
- * over that found key's metadata (where its slot reads without the PIN). A
- * record id that is only in the quarantine registry does not refuse and is
- * restored as without the flag; with an empty list the registry is not read.
+ * off the list and refuses a list that names anything else; with an empty list
+ * the registry is not read. A file record that carries a found key's id is not
+ * a reason to refuse: the restore that follows runs with `removeOldPin`, so its
+ * writers never write over a quarantined id (each such record is stored under
+ * a fresh id), and the found key's slot, metadata and registry entry are kept.
  */
 export async function removeOldPinForRestore(
   backupAccounts: BackupAccountData[]
@@ -610,14 +605,8 @@ export async function removeOldPinForRestore(
       allowQuarantinedListed: true,
       readWalletAccounts: async () =>
         (await MultiAccountWalletService.readWalletStrict())?.accounts ?? [],
-      refuseIfQuarantined: backupAccounts
-        .map((a) => a.id)
-        .filter((id): id is string => typeof id === 'string' && id !== ''),
     });
   } catch (error) {
-    if (error instanceof FoundKeyInBackupError) {
-      throw new BackupError(FOUND_KEY_IN_BACKUP_TEXT, 'RESTORE_FAILED');
-    }
     throw new BackupError(
       `Failed to remove the old PIN: ${error instanceof Error ? error.message : 'Unknown error'}`,
       'RESTORE_FAILED'
@@ -695,6 +684,14 @@ async function restoreAccountsNow(
   // so a reset that runs before this step starts is caught too.
   const creationGen =
     options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
+  // The forgotten-PIN restore runs with the PIN gone and the vault empty, where
+  // a found key's slot can still read as this record's key (a device-key
+  // envelope). Every writer below then stores a record that carries a found
+  // key's id under a fresh id, so the found key's slot, metadata and registry
+  // entry are never written.
+  const guard: RestoreWriteGuard = {
+    noInPlaceForQuarantined: options.removeOldPin === true,
+  };
   // Slots this attempt wrote (journaled, with the ownership token).
   const pendingCreates: { id: string; token: string }[] = [];
   // Metadata this attempt wrote without writing a slot, by stored id, with
@@ -859,7 +856,8 @@ async function restoreAccountsNow(
                 creationGen,
                 'restore',
                 options.oldPinSession,
-                asWatch
+                asWatch,
+                guard
               );
             stored = { ...keyless, inPlace: keyless.bound === true };
             noteMetadataOnly(keyless.undo);
@@ -908,7 +906,9 @@ async function restoreAccountsNow(
             const written = await AccountSecureStorage.storeAccountForRestore(
               standardAccount,
               algoAccount.sk,
-              creationGen
+              creationGen,
+              'restore',
+              guard
             );
             if (written.kind === 'occupied-other') {
               // A different key is stored under this id: not ours to re-id,
@@ -955,7 +955,11 @@ async function restoreAccountsNow(
           const keyless =
             await AccountSecureStorage.storeKeylessAccountForRestore(
               watchAccount,
-              creationGen
+              creationGen,
+              'restore',
+              undefined,
+              undefined,
+              guard
             );
           stored = keyless;
           noteMetadataOnly(keyless.undo);
@@ -993,7 +997,9 @@ async function restoreAccountsNow(
               const written = await AccountSecureStorage.storeAccountForRestore(
                 rekeyedAccount,
                 derived.sk,
-                creationGen
+                creationGen,
+                'restore',
+                guard
               );
               if (written.kind === 'occupied-other') {
                 record.outcome = 'rejected-slot-occupied';
@@ -1020,7 +1026,9 @@ async function restoreAccountsNow(
                 rekeyedAccount,
                 creationGen,
                 'restore',
-                options.oldPinSession
+                options.oldPinSession,
+                undefined,
+                guard
               );
             // A bound record is listed under its own id over a key already on
             // the device: reported like any key already in place.
@@ -1057,7 +1065,11 @@ async function restoreAccountsNow(
           const keyless =
             await AccountSecureStorage.storeKeylessAccountForRestore(
               ledgerAccount,
-              creationGen
+              creationGen,
+              'restore',
+              undefined,
+              undefined,
+              guard
             );
           stored = keyless;
           noteMetadataOnly(keyless.undo);
@@ -1090,7 +1102,11 @@ async function restoreAccountsNow(
           const keyless =
             await AccountSecureStorage.storeKeylessAccountForRestore(
               remoteSignerAccount,
-              creationGen
+              creationGen,
+              'restore',
+              undefined,
+              undefined,
+              guard
             );
           stored = keyless;
           noteMetadataOnly(keyless.undo);
@@ -1119,7 +1135,11 @@ async function restoreAccountsNow(
             const keyless =
               await AccountSecureStorage.storeKeylessAccountForRestore(
                 asWatch,
-                creationGen
+                creationGen,
+                'restore',
+                undefined,
+                undefined,
+                guard
               );
             stored = keyless;
             noteMetadataOnly(keyless.undo);
@@ -1170,7 +1190,9 @@ async function restoreAccountsNow(
             const written = await AccountSecureStorage.storeAccountForRestore(
               falconAccount,
               entropy,
-              creationGen
+              creationGen,
+              'restore',
+              guard
             );
             if (written.kind === 'occupied-other') {
               record.outcome = 'rejected-slot-occupied';

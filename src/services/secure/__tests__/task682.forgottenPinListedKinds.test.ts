@@ -28,7 +28,6 @@ import algosdk from 'algosdk';
 import * as platform from '@/platform';
 import {
   AccountSecureStorage,
-  FoundKeyInBackupError,
   PinRemovalRefusedError,
 } from '../AccountSecureStorage';
 import { removePinKeptForFoundAccounts } from '../orphanPin';
@@ -518,15 +517,23 @@ describe('removeCredentialForForgottenPin: the listed population', () => {
     await expectNothingChanged(before);
   });
 
-  it('refuseIfQuarantined naming a registry id throws FoundKeyInBackupError with a non-empty list, and nothing changed', async () => {
+  it('a restore whose backup holds a listed vouched id unlists it from both copies and removes the PIN, and the found records are kept', async () => {
     await vouchedDevice();
+    mirrorLegacyList();
     const before = snapshot();
+    const records = foundRecords();
 
-    const removal = remove({ refuseIfQuarantined: ['file-1', 'orphan-v2'] });
-    await expect(removal).rejects.toBeInstanceOf(FoundKeyInBackupError);
-    await expect(removal).rejects.toBeInstanceOf(PinRemovalRefusedError);
+    await expect(
+      removeOldPinForRestore([
+        backupRecord('file-1'),
+        backupRecord('orphan-v2'),
+      ])
+    ).resolves.toBeUndefined();
 
-    await expectNothingChanged(before);
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expectOnlyCredentialRemoved(before, [LIST_KEY]);
+    expect(listCopies()).toEqual({ primary: [], legacy: [] });
+    expect(foundRecords()).toEqual(records);
   });
 
   it('with an empty list (registry only), a restore whose backup holds the registry id removes the PIN as without the flag, and the found records are kept', async () => {
@@ -624,7 +631,7 @@ describe('removeCredentialForForgottenPin: the listed population', () => {
     }
   );
 
-  it('with an empty list, a corrupt registry, no refuseIfQuarantined and a Ledger in the blob, removes the PIN as today', async () => {
+  it('with an empty list, a corrupt registry and a Ledger in the blob, removes the PIN as today', async () => {
     await AccountSecureStorage.setupPin(PIN, 'pin');
     await addLedger();
     seedSaltAndThrottle();
@@ -663,7 +670,6 @@ describe('removeCredentialForForgottenPin: the listed population', () => {
         AccountSecureStorage.removeCredentialForForgottenPin({
           allowQuarantinedListed: false,
           readWalletAccounts: reader,
-          refuseIfQuarantined: ['orphan-v2'],
         }),
     ]) {
       const removal = call();

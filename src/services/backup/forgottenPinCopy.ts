@@ -6,13 +6,9 @@
 import { formatAddress } from '@/utils/address';
 import { LEFT_OUT_REASON_TEXT } from './backupReport';
 import type { BackupInfo } from './types';
-import {
-  FOUND_KEY_IN_BACKUP_TEXT,
-  NOTHING_TO_ADD_TEXT,
-  NO_KEYS_TEXT,
-} from './forgottenPinTexts';
+import { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT } from './forgottenPinTexts';
 
-export { FOUND_KEY_IN_BACKUP_TEXT, NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT };
+export { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT };
 
 export const FORGOT_LINK_TEXT = "I don't remember it";
 /** Back from the forgotten-PIN step to PIN entry. Wording is the seat's, not
