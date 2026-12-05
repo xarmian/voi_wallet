@@ -15,6 +15,7 @@ import {
   fireEvent,
   waitFor,
 } from './helpers/reviewOutcomeHarness';
+import { LedgerUserRejectedError } from '@/types/wallet';
 
 setupOutcomeHarness();
 
@@ -91,7 +92,11 @@ it.each(
     }
     if (route === 'systemClose') await h.systemBack();
     if (route === 'deviceReject' && ledger)
-      await act(async () => reject(new Error('Transaction rejected by user')));
+      await act(async () =>
+        reject(
+          new LedgerUserRejectedError('Transaction rejected on Ledger device')
+        )
+      );
     if (route === 'screenLeave') {
       await h.leave();
       await h.view.unmount();

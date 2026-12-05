@@ -458,11 +458,9 @@ describe.each([AccountType.STANDARD, AccountType.LEDGER])(
 );
 
 it.each([
-  'action rejected',
-  'user rejected',
-  'user denied',
   'Transaction rejected on Ledger device',
-  'Transaction rejected by user',
+  'Action rejected on Ledger device',
+  'Ledger device rejected the request',
 ])('Ledger rejection text still cancels: %s', async (message) => {
   const { controller } = newController();
   signerReportsError(controller, new Error(message));
@@ -471,4 +469,45 @@ it.each([
 
   expect(controller.getState().state).toBe('error');
   expect(controller.getState().error?.message).toBe(CANCELLED_BY_USER);
+});
+
+it.each([
+  'action rejected',
+  'user rejected',
+  'user denied',
+  'Transaction rejected by user',
+])('loose rejection text remains an error: %s', async (message) => {
+  const { controller, errorMessages } = newController();
+  signerThrows(new Error(message));
+
+  await runFlow(AccountType.LEDGER, controller);
+
+  expect(controller.getState().state).toBe('error');
+  expect(controller.getState().error?.message).toBe(message);
+  expect(errorMessages).not.toContain(CANCELLED_BY_USER);
+  expect(controller['isUserRejectedOutcome'](new Error(message))).toBe(false);
+});
+
+it.each([
+  new LedgerUserRejectedError('Some custom text'),
+  Object.assign(new Error('anything'), { code: 'LEDGER_USER_REJECTED' }),
+])('sanitizes a typed or coded user rejection: %s', (error) => {
+  const { controller } = newController();
+
+  expect(controller['sanitizeLedgerError'](error)).toBe(CANCELLED_BY_USER);
+});
+
+it('preserves loose rejection text when sanitizing a Ledger error', () => {
+  const { controller } = newController();
+
+  expect(controller['sanitizeLedgerError'](new Error('user denied'))).toBe(
+    'user denied'
+  );
+});
+
+it('preserves a network rejection containing timeout when sanitizing', () => {
+  const { controller } = newController();
+  const error = new TransactionRejectedError('TXID', 'timeout');
+
+  expect(controller['sanitizeLedgerError'](error)).toBe(error.message);
 });

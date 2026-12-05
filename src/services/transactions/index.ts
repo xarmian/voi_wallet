@@ -4,7 +4,8 @@ import {
   networkService as defaultNetworkService,
   NetworkService,
 } from '@/services/network';
-import { NetworkId, TransactionRejectedError } from '@/types/network';
+import { NetworkId } from '@/types/network';
+import { isUserRejection } from '@/services/auth/userRejection';
 import {
   WalletAccount,
   LedgerSigningInfo,
@@ -935,7 +936,7 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
-      const userRejected = TransactionService.isLedgerUserRejected(error);
+      const userRejected = isUserRejection(error);
       console.error('Failed to send transaction:', redactError(error));
       if (!userRejected) {
         try {
@@ -1957,7 +1958,7 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
-      const userRejected = TransactionService.isLedgerUserRejected(error);
+      const userRejected = isUserRejection(error);
       console.error('Failed to send rekey transaction:', redactError(error));
       if (!userRejected) {
         try {
@@ -2136,7 +2137,7 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
-      const userRejected = TransactionService.isLedgerUserRejected(error);
+      const userRejected = isUserRejection(error);
       console.error(
         'Failed to send reverse rekey transaction:',
         redactError(error)
@@ -2159,27 +2160,6 @@ export class TransactionService {
         `Reverse rekey transaction failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
-  }
-
-  private static isLedgerUserRejected(error: unknown): boolean {
-    if (error instanceof TransactionRejectedError) return false;
-    if (!error) return false;
-    if (error instanceof LedgerUserRejectedError) {
-      return true;
-    }
-    if (error instanceof Error) {
-      const lower = (error.message || '').toLowerCase();
-      return (
-        /\bledger device rejected\b/.test(lower) ||
-        /\btransaction rejected on ledger device\b/.test(lower) ||
-        /\btransaction rejected by user\b/.test(lower) ||
-        /\baction rejected\b/.test(lower) ||
-        /\btransaction cancelled by user\b/.test(lower) ||
-        /\buser rejected\b/.test(lower) ||
-        /\buser denied\b/.test(lower)
-      );
-    }
-    return false;
   }
 
   /**

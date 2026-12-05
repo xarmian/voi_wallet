@@ -153,12 +153,40 @@ describe.each([
   );
 
   it.each([
-    new LedgerUserRejectedError('Transaction rejected on Ledger device'),
-    new Error('Transaction rejected on Ledger device'),
     new Error('Transaction rejected by user'),
     new Error('action rejected'),
     new Error('user rejected'),
     new Error('user denied'),
+    new Error('Build failed: user denied access to the asset'),
+  ])('preserves a non-rejection and notifies failure: %s', async (failure) => {
+    jest
+      .spyOn(svc, 'signTransactionWithRecovery')
+      .mockRejectedValueOnce(failure);
+
+    const error = await svc[method](params, ACCT).catch((e: unknown) => e);
+
+    expect(error).not.toBeInstanceOf(LedgerUserRejectedError);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toContain(failure.message);
+    expect(error.message).not.toContain('Transaction cancelled by user');
+    expect(svc.notifyTransactionFailure).toHaveBeenCalledTimes(1);
+    expect(svc.notifyTransactionFailure).toHaveBeenCalledWith(
+      ACCOUNT.addr,
+      ACCOUNT.addr,
+      failure.message
+    );
+    if (method === 'sendRekeyTransaction') {
+      expect(error.cause).toBe(failure);
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    new LedgerUserRejectedError('Transaction rejected on Ledger device'),
+    new Error('Transaction rejected on Ledger device'),
+    new Error('Action rejected on Ledger device'),
+    new Error('Ledger device rejected the request'),
+    Object.assign(new Error('anything'), { code: 'LEDGER_USER_REJECTED' }),
   ])('preserves a Ledger rejection: %s', async (rejection) => {
     jest
       .spyOn(svc, 'signTransactionWithRecovery')

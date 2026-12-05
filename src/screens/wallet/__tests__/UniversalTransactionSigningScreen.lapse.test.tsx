@@ -12,6 +12,7 @@ import {
   waitFor,
 } from './helpers/reviewOutcomeHarness';
 import { SecureKeyManager } from '@/services/secure/keyManager';
+import { LedgerUserRejectedError } from '@/types/wallet';
 
 setupOutcomeHarness();
 
@@ -192,7 +193,9 @@ async function pendingLedger(locked = false) {
     },
     rejectDevice: async () => {
       await act(async () => {
-        reject(new Error('Transaction rejected by user'));
+        reject(
+          new LedgerUserRejectedError('Transaction rejected on Ledger device')
+        );
         await Promise.allSettled(h.signerRuns);
       });
     },

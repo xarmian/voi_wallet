@@ -243,7 +243,7 @@ it.each(accounts)(
   async (_label, accountType) => {
     const controller = new TransactionAuthController();
     controllers.push(controller);
-    const error = new Error('Transaction rejected by user');
+    const error = new Error('Transaction rejected on Ledger device');
     signer.mockImplementationOnce(
       async (
         _request: UnifiedTransactionRequest,
@@ -260,6 +260,35 @@ it.each(accounts)(
     expect(controller.getState().error?.message).toBe(
       'Transaction cancelled by user'
     );
+  }
+);
+
+it.each(accounts)(
+  '%s preserves a loose rejection phrase as a pre-submit failure',
+  async (_label, accountType) => {
+    const controller = new TransactionAuthController();
+    controllers.push(controller);
+    const error = new Error('Transaction rejected by user');
+    signer.mockImplementationOnce(
+      async (
+        _request: UnifiedTransactionRequest,
+        callbacks: UnifiedSigningCallbacks
+      ) => {
+        callbacks.onError?.(error);
+        callbacks.onComplete?.({ success: false, error });
+      }
+    );
+
+    await runFlow(accountType, controller);
+
+    expect(controller.getState().state).toBe('authenticating');
+    const message =
+      accountType === AccountType.LEDGER
+        ? controller.getState().ledgerError
+        : controller.getState().error?.message;
+    expect(message).toBe(error.message);
+    expect(message).not.toBe('Transaction cancelled by user');
+    expect(controller['isUserRejectedOutcome'](error)).toBe(false);
   }
 );
 
