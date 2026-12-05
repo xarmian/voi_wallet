@@ -568,9 +568,10 @@ export function planRestore(backupAccounts: BackupAccountData[]): RestorePlan {
  * account list takes a listed quarantined key (or a listed id with no secret)
  * off the list and refuses a list that names anything else; with an empty list
  * the registry is not read. A file record that carries a found key's id is not
- * a reason to refuse: the restore that follows runs with `removeOldPin`, so its
- * writers never write over a quarantined id (each such record is stored under
- * a fresh id), and the found key's slot, metadata and registry entry are kept.
+ * a reason to refuse: every restore on a device with no PIN, and the
+ * forgotten-PIN restore with `removeOldPin`, protects quarantined ids. Each
+ * such record is stored under a fresh id, and the found key's slot, metadata
+ * and registry entry are kept.
  */
 export async function removeOldPinForRestore(
   backupAccounts: BackupAccountData[]
@@ -684,11 +685,12 @@ async function restoreAccountsNow(
   // so a reset that runs before this step starts is caught too.
   const creationGen =
     options.resetGeneration ?? AccountSecureStorage.getResetGeneration();
-  // The forgotten-PIN restore runs with the PIN gone and the vault empty, where
-  // a found key's slot can still read as this record's key (a device-key
-  // envelope). Every writer below then stores a record that carries a found
-  // key's id under a fresh id, so the found key's slot, metadata and registry
-  // entry are never written.
+  // Every restore on a device with no PIN, and the forgotten-PIN restore,
+  // protects found ids even when a slot reads as this record's key (a device-key
+  // envelope). Every writer below stores such a record under a fresh id, so
+  // the found key's slot, metadata and registry entry are never written. The
+  // option explicitly enables the guard for the forgotten-PIN restore; the
+  // writers also decide it from the device's PIN state.
   const guard: RestoreWriteGuard = {
     noInPlaceForQuarantined: options.removeOldPin === true,
   };

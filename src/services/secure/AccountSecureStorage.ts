@@ -166,7 +166,8 @@ export type MetadataOnlyUndo = {
 /**
  * The restore writers' guard. `noInPlaceForQuarantined`: a record whose id is
  * in the quarantine registry (a found key) is stored under a fresh id rather
- * than written over that id. The forgotten-PIN restore sets it.
+ * than written over that id. This applies to every restore on a device with
+ * no PIN, and to the forgotten-PIN restore, which sets this option.
  */
 export type RestoreWriteGuard = { noInPlaceForQuarantined?: boolean };
 
@@ -1956,16 +1957,17 @@ export class AccountSecureStorage {
    *    a payload no reader accepts, a surviving legacy blob): the record is
    *    stored under a fresh id whose own slot reads empty first (`written`,
    *    `reassigned`), and the occupied slot is not touched.
-   * With `opts.noInPlaceForQuarantined` (the forgotten-PIN restore), the
-   * record's id is first checked against the quarantine registry, read in this
-   * same task: nothing is ever written under a found key's id, whether its slot
+   * For every restore on a device with no PIN, and for the forgotten-PIN
+   * restore (`opts.noInPlaceForQuarantined`), the record's id is checked
+   * against the quarantine registry, read in this same task: nothing is ever
+   * written under a found key's id, whether its slot
    * reads key-matches (its metadata and list entry would be overwritten, and
    * the next setupPin would rewrap its slot) or empty (the restored key would
    * sit under an id the registry still names as found). That record takes the
    * fresh-id route too; a found id whose slot holds another key still writes
-   * nothing. Without the option the registry is not read.
-   * A slot read, list read, registry read or metadata read that cannot complete
-   * throws and writes nothing.
+   * nothing. On a device with a PIN, without the option the registry is not read.
+   * A PIN, slot, list, registry or metadata read that cannot complete throws
+   * and writes nothing.
    */
   static async storeAccountForRestore(
     account: AccountMetadata,
@@ -2309,16 +2311,17 @@ export class AccountSecureStorage {
    * key-less rekeyed). An id in a file proves nothing about what the secret slot
    * of that id holds on this device, so the record keeps its file id only when
    * the slot reads EMPTY at this write; otherwise it is stored under a fresh id
-   * whose own slot reads empty first. With `opts.noInPlaceForQuarantined` (the
-   * forgotten-PIN restore) the quarantine registry is read in this same task
-   * too, and a found key's id never keeps the record, whatever its slot holds:
-   * that record is stored under a fresh id, and the found id's metadata, list
+   * whose own slot reads empty first. For every restore on a device with no
+   * PIN, and for the forgotten-PIN restore (`opts.noInPlaceForQuarantined`),
+   * the quarantine registry is read in this same task too, and a found key's
+   * id never keeps the record, whatever its slot holds. That record is stored
+   * under a fresh id, and the found id's metadata, list
    * entry and slot are not touched. Nothing here writes or deletes a secret
    * slot: the slot read and the metadata write share one mutex task, and the
    * writer is metadata-only (TASK-504). Returns the id the record was stored
    * under and `undo`: whether that id was listed and its raw metadata, read in
-   * this task just before the write, for removeAccountMetadataOnly. A slot
-   * read, list read, registry read or metadata read that cannot complete throws
+   * this task just before the write, for removeAccountMetadataOnly. A PIN,
+   * slot, list, registry or metadata read that cannot complete throws
    * and writes nothing.
    */
   static async storeKeylessAccountForRestore(
@@ -2405,17 +2408,20 @@ export class AccountSecureStorage {
   }
 
   /**
-   * The restore writers' found-key guard (`noInPlaceForQuarantined`): whether
-   * `id` is in the quarantine registry. A strict read, bounded, in the caller's
-   * key-mutation task, before any write; a read that fails, times out or finds
-   * the registry corrupt throws, so the caller writes nothing. Without the
-   * guard nothing is read and the answer is false.
+   * The found-key guard applies to every restore on a device with no PIN,
+   * and to the forgotten-PIN restore (`noInPlaceForQuarantined`). It checks
+   * whether `id` is in the quarantine registry. PIN and registry reads are
+   * strict and bounded, in the caller's key-mutation task, before any write;
+   * a failed read, timeout or corrupt registry throws, so the caller writes
+   * nothing. With a PIN and without the option, the registry is not read and
+   * the answer is false.
    */
   private static async isQuarantinedUnderGuardLocked(
     id: string,
     opts: RestoreWriteGuard | undefined
   ): Promise<boolean> {
-    if (opts?.noInPlaceForQuarantined !== true) return false;
+    if (opts?.noInPlaceForQuarantined !== true && (await this.hasPin()))
+      return false;
     const registry = await this.readQuarantinedIdsStrict({
       timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
     });
