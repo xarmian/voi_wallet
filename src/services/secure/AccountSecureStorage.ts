@@ -250,6 +250,19 @@ export class FoundKeyNeedsPinError extends AccountStorageError {
   }
 }
 
+/**
+ * The forgotten-PIN removal was refused for a reason a retry cannot change:
+ * the wallet holds key-bearing accounts, or the account list names an id the
+ * removal is not allowed to pass. Nothing was deleted. A failed read is never
+ * this error.
+ */
+export class PinRemovalRefusedError extends AccountStorageError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PinRemovalRefusedError';
+  }
+}
+
 /** TASK-478: the id is not (or no longer) a quarantined key. */
 export class FoundAccountNotQuarantinedError extends Error {
   constructor() {
@@ -6406,7 +6419,8 @@ export class AccountSecureStorage {
 
   /**
    * TASK-504 (DOC-507 5.4, step B): remove the PIN credential for the
-   * forgotten-PIN step, and nothing else. Deletes credential items by name only,
+   * forgotten-PIN step, and nothing else (apart from the list entries below).
+   * Deletes credential items by name only,
    * in the ruled order: (1) the PIN credential, both copies; (2) SALT_KEY, both
    * copies; (3) the persisted throttle record, LAST, so a kill between them can
    * never leave the old PIN with its lockout cleared. It never calls deletePin or
@@ -6417,22 +6431,45 @@ export class AccountSecureStorage {
    * Preconditions, checked here as well as by the caller: a credential exists
    * (otherwise there is nothing to remove) and the account list is EMPTY (the
    * step is for a device with no accounts; with accounts the wallet's own Change
-   * PIN is the route). A read that fails throws and nothing is deleted.
+   * PIN is the route). With `allowQuarantinedListed` (onboarding's found-key
+   * exit, only when the wallet holds no account) the list may also name ids
+   * that are ALL in the quarantine registry, read strictly: boot reconcile
+   * quarantines an orphan secret by registry only, so the list can still name
+   * it. Those ids are then taken off each account-list copy that exists
+   * (unlistIdsLocked) BEFORE any delete, because setupPin's rewrap walks the
+   * list and would abort on a key wrapped under the removed PIN. A failed list
+   * write, or a copy that still names an id on read-back, throws an ordinary
+   * error and nothing is deleted. A non-empty list that does not pass throws
+   * PinRemovalRefusedError (a retry cannot change it). A read that fails, a
+   * corrupt registry included, throws and nothing is deleted. It never touches
+   * a secret slot, metadata or the quarantine registry, and without the flag
+   * never the account list either. A kill after the unlist leaves the list read
+   * empty, so a retry takes the empty-list path.
    * Re-running after a kill finishes the deletes only while a PIN credential
    * copy is left; once both copies are gone it throws "There is no PIN to
    * remove" and the step is not offered. A salt or throttle record left by a kill
    * after the credential is gone is harmless: the salt is overwritten by the next
    * setupPin, and setupPin clears the throttle when it finds no credential.
    */
-  static async removeCredentialForForgottenPin(): Promise<void> {
+  static async removeCredentialForForgottenPin(opts?: {
+    allowQuarantinedListed?: boolean;
+  }): Promise<void> {
     return this.runKeyMutationExclusive(async () => {
       if (!(await this.hasPinStrict())) {
         throw new AccountStorageError('There is no PIN to remove');
       }
-      if ((await this.readAccountListStrict()).length > 0) {
-        throw new AccountStorageError(
-          'The PIN cannot be removed while accounts are listed'
-        );
+      const listed = await this.readAccountListStrict();
+      if (listed.length > 0) {
+        const refused = () =>
+          new PinRemovalRefusedError(
+            'The PIN cannot be removed while accounts are listed'
+          );
+        if (opts?.allowQuarantinedListed !== true) throw refused();
+        const quarantined = new Set(await this.readQuarantinedIdsStrict());
+        if (!listed.every((id) => quarantined.has(id))) throw refused();
+        // (0) take the vouched ids off the list, so the next setupPin's
+        // rewrap does not meet a key wrapped under the removed PIN.
+        await this.unlistIdsLocked(listed);
       }
       // (1) the PIN credential: both copies.
       await this.boundedSecureDelete(this.PIN_KEY);
@@ -6444,6 +6481,56 @@ export class AccountSecureStorage {
       await this.clearThrottleConfirmed();
       this.legacyCheckRequired = undefined;
     });
+  }
+
+  /**
+   * Filter `ids` out of each account-list copy that exists: the primary in
+   * AsyncStorage and the legacy secure-store copy the strict read falls back
+   * to. An absent copy is never created; an emptied copy is written as `[]`,
+   * as removeFromAccountList writes one. The legacy copy goes first, so a kill
+   * between the two leaves the primary naming the ids and a retry takes the
+   * same path. Each copy is read back afterwards and must name none of the ids.
+   * A failed or timed-out read or write, or a copy that still names an id,
+   * throws (never PinRemovalRefusedError); the caller then deletes nothing.
+   * The caller holds the key-mutation lock.
+   */
+  private static async unlistIdsLocked(ids: string[]): Promise<void> {
+    const drop = new Set(ids);
+    const copies = [
+      {
+        name: 'Legacy account list',
+        read: () => secureStorage.getItem(this.METADATA_LIST_KEY),
+        write: (value: string) =>
+          this.boundedSecureSet(this.METADATA_LIST_KEY, value, 'presence'),
+      },
+      {
+        name: 'Account list',
+        read: () => storage.getItem(this.METADATA_LIST_KEY),
+        write: (value: string) =>
+          this.boundedStorageSet(this.METADATA_LIST_KEY, value),
+      },
+    ];
+    const readCopy = async (copy: (typeof copies)[number]) => {
+      const raw = await this.withTimeout(
+        copy.read(),
+        this.KEYCHAIN_READ_TIMEOUT_MS,
+        `${copy.name} read`
+      );
+      return raw == null ? null : this.parseAccountListStrict(raw);
+    };
+    for (const copy of copies) {
+      const current = await readCopy(copy);
+      if (current === null || !current.some((id) => drop.has(id))) continue;
+      await copy.write(JSON.stringify(current.filter((id) => !drop.has(id))));
+    }
+    for (const copy of copies) {
+      const current = await readCopy(copy);
+      if (current?.some((id) => drop.has(id))) {
+        throw new AccountStorageError(
+          `${copy.name} still names a quarantined account`
+        );
+      }
+    }
   }
 
   // Biometric Settings

@@ -16,6 +16,7 @@ import {
 
 jest.mock('../AccountSecureStorage', () => ({
   FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
+  PinRemovalRefusedError: class PinRemovalRefusedError extends Error {},
   AccountSecureStorage: {
     deletePin: jest.fn(),
     hasPinStrict: jest.fn(),
