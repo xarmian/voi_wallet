@@ -21,3 +21,31 @@ export function findMappingForRouteAsset(
   if (onNetwork || assetId === 0 || routeNamesNetwork) return onNetwork;
   return mappings.find((m) => m.tokens.some((t) => t.assetId === assetId));
 }
+
+/**
+ * The network holding a route's exact asset. A request names an exact asset,
+ * and ids repeat across networks, so prefer the given network when it holds
+ * the id. Only when the route names no network may a nonzero id resolve to
+ * another network in the mapping; native id 0 stays on the given network.
+ */
+export function findRouteAssetNetwork(
+  mapping: TokenMapping | undefined,
+  assetId: number | undefined,
+  networkId: NetworkId,
+  routeNamesNetwork: boolean
+): NetworkId {
+  if (
+    routeNamesNetwork ||
+    assetId === undefined ||
+    assetId === 0 ||
+    !mapping ||
+    mapping.tokens.some(
+      (t) => t.networkId === networkId && t.assetId === assetId
+    )
+  ) {
+    return networkId;
+  }
+  return (
+    mapping.tokens.find((t) => t.assetId === assetId)?.networkId ?? networkId
+  );
+}

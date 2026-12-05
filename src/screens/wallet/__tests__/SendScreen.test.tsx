@@ -243,10 +243,14 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
     __esModule: true,
     default: ({
       options,
+      selectedAssetId,
+      selectedNetworkId,
       onSelect,
       disabled,
     }: {
       options: { networkId: string; assetId: number }[];
+      selectedAssetId?: number;
+      selectedNetworkId?: string;
       onSelect: (networkId: string, assetId: number) => void;
       disabled?: boolean;
     }) => (
@@ -255,6 +259,11 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
           <Pressable
             key={`${o.networkId}-${o.assetId}`}
             testID={`asset-option-${o.networkId}-${o.assetId}`}
+            accessibilityState={{
+              selected:
+                o.networkId === selectedNetworkId &&
+                o.assetId === selectedAssetId,
+            }}
             onPress={() => !disabled && onSelect(o.networkId, o.assetId)}
           >
             <Text>{`${o.networkId}:${o.assetId}`}</Text>
@@ -627,6 +636,120 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     expect(assetInfoNetworks).not.toContain(ALGO);
     expect(screen.getByDisplayValue('1')).toBeTruthy();
     await settle();
+  });
+});
+
+describe('a payment request naming an asset on another network', () => {
+  const sourceBalances = [
+    {
+      networkId: VOI,
+      balance: {
+        assetId: 302190,
+        amount: 5_000_000n,
+        decimals: 6,
+        symbol: 'aUSDC',
+        name: 'Voi aUSDC',
+      },
+    },
+    {
+      networkId: ALGO,
+      balance: {
+        assetId: 31566704,
+        amount: 3_000_000n,
+        decimals: 6,
+        symbol: 'USDC',
+        name: 'Algorand USDC',
+      },
+    },
+  ];
+
+  beforeEach(() => {
+    mockCurrentNetwork = VOI;
+    mockTokenMappings = [
+      {
+        mappingId: 'usdc',
+        tokens: [
+          { networkId: VOI, assetId: 302190 },
+          { networkId: ALGO, assetId: 31566704 },
+        ],
+      },
+    ];
+    mockMultiNetworkBalance = {
+      assets: [{ isMapped: true, mappingId: 'usdc', sourceBalances }],
+    };
+    mockGetAssetInfo.mockImplementation(async (networkId: string) => ({
+      params: { decimals: networkId === ALGO ? 6 : 2 },
+    }));
+  });
+
+  it('selects and estimates the exact requested asset on its network', async () => {
+    mockRouteParams = { asset: '31566704' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    expect(
+      screen.getByTestId(`asset-option-${ALGO}-31566704`).props
+        .accessibilityState.selected
+    ).toBe(true);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '1'
+    );
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
+      expect.objectContaining({ networkId: ALGO, assetId: 31566704 })
+    );
+  });
+
+  it('prefills the amount using decimals from the requested asset network', async () => {
+    mockRouteParams = { asset: '31566704', amount: '1500000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    expect(mockGetAssetInfo).toHaveBeenCalledWith(ALGO, 31566704);
+    expect(mockGetAssetInfo.mock.calls.map((call) => call[0])).not.toContain(
+      VOI
+    );
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '1.5'
+    );
+  });
+
+  it('keeps the route network when it is explicitly named', async () => {
+    mockRouteParams = {
+      networkId: VOI,
+      asset: '31566704',
+      amount: '1500000',
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    expect(mockGetAssetInfo).toHaveBeenCalledWith(VOI, 31566704);
+    expect(mockGetAssetInfo.mock.calls.map((call) => call[0])).not.toContain(
+      ALGO
+    );
+    expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('15000');
+  });
+
+  it('falls back to the only option when the requested asset is not held', async () => {
+    mockMultiNetworkBalance = {
+      assets: [
+        {
+          isMapped: true,
+          mappingId: 'usdc',
+          sourceBalances: [sourceBalances[0]],
+        },
+      ],
+    };
+    mockRouteParams = { asset: '31566704' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    expect(
+      screen.getByTestId(`asset-option-${VOI}-302190`).props.accessibilityState
+        .selected
+    ).toBe(true);
+    expect(screen.queryByTestId(`asset-option-${ALGO}-31566704`)).toBeNull();
   });
 });
 

@@ -9,13 +9,14 @@ export function chooseSendOption({
   options,
   routeNetworkId,
   initialAssetId,
-  currentNetwork,
+  defaultNetwork,
   userPick,
 }: {
   options: SendOption[];
   routeNetworkId?: NetworkId;
   initialAssetId?: number;
-  currentNetwork: NetworkId;
+  /** The network to prefer when the route names none: where the requested asset lives, else the current network. */
+  defaultNetwork: NetworkId;
   userPick?: SendOption | null;
 }): SendOption | null {
   const manualOption =
@@ -29,7 +30,7 @@ export function chooseSendOption({
 
   const preferred = options.find(
     (option) =>
-      option.networkId === (routeNetworkId ?? currentNetwork) &&
+      option.networkId === (routeNetworkId ?? defaultNetwork) &&
       option.assetId === (initialAssetId ?? 0)
   );
   return preferred ?? (routeNetworkId ? null : (options[0] ?? null));
