@@ -260,6 +260,12 @@ export default function SendScreen() {
   // Bumped when a new request resets the form, so the fee is re-estimated on
   // the following render, from the new request's values.
   const [feeRequestNonce, setFeeRequestNonce] = useState(0);
+  // Clears the fee and discards any estimate still in flight, so a fee priced
+  // for the previous selection cannot land after the clear.
+  const clearFeeEstimate = () => {
+    feeEstimateSeq.current += 1;
+    setEstimatedFee(0);
+  };
 
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
@@ -1182,6 +1188,9 @@ export default function SendScreen() {
   // Adding `isEnvoiEnabled` to the deps would only re-trigger identical
   // resolutions (churn) without any correctness benefit, so it is left out.
   useEffect(() => {
+    // A resolution still in flight when the input or a new payment request
+    // changes is superseded: its result must not become the send target.
+    let cancelled = false;
     const resolveRecipient = async () => {
       if (!recipientInput.trim()) {
         setRecipientAddress('');
@@ -1189,6 +1198,7 @@ export default function SendScreen() {
         setNameResolutionError(null);
         setSearchResults([]);
         setIsSearchingNames(false);
+        setIsResolvingName(false);
         return;
       }
 
@@ -1201,6 +1211,7 @@ export default function SendScreen() {
           input === recipientAddress ||
           (resolvedName && input === resolvedName)
         ) {
+          setIsResolvingName(false);
           return;
         }
       }
@@ -1210,6 +1221,7 @@ export default function SendScreen() {
         setNameResolutionError(null);
 
         const resolvedAddress = await resolveAddressOrName(input);
+        if (cancelled) return;
 
         if (resolvedAddress) {
           setRecipientAddress(resolvedAddress);
@@ -1230,12 +1242,17 @@ export default function SendScreen() {
           }
         }
       } catch (error) {
+        if (cancelled) return;
         console.error('Failed to resolve recipient:', error);
         setRecipientAddress('');
         setResolvedName(null);
         setNameResolutionError('Failed to resolve');
       } finally {
-        setIsResolvingName(false);
+        // A superseded run leaves the flag to the run that replaced it, which
+        // clears it on every exit path.
+        if (!cancelled) {
+          setIsResolvingName(false);
+        }
       }
     };
 
@@ -1243,6 +1260,7 @@ export default function SendScreen() {
     const timeoutId = setTimeout(resolveRecipient, 500);
 
     return () => {
+      cancelled = true;
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` intentionally omitted; see the item-4 decision note above this effect.
@@ -1747,6 +1765,7 @@ export default function SendScreen() {
     setShowAssetSelector(false);
     // Clear amount when asset changes to avoid confusion
     setAmount('');
+    clearFeeEstimate();
   };
 
   const getAvailableAssets = () => {
@@ -1854,7 +1873,7 @@ export default function SendScreen() {
                   userPick.current = { networkId, assetId };
                   setSelectedAsset(userPick.current);
                   setAmount(''); // Clear amount when switching assets
-                  setEstimatedFee(0); // Reset fee estimate
+                  clearFeeEstimate();
                 }}
                 disabled={isSending}
               />

@@ -767,6 +767,61 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
   });
 
+  it("never sends to the previous link's recipient when its resolution finishes late", async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    // Link 1's recipient resolves only when the test says so.
+    const lateA = makeDeferred<string>();
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation((input: string) =>
+        input === RECIPIENT_A ? lateA.promise : Promise.resolve(input)
+      );
+
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    // The debounce fires and link 1's resolution starts, still pending.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
+    // Link 1's resolution finishes after link 2 arrived.
+    await act(async () => {
+      lateA.resolve(RECIPIENT_A);
+    });
+    await settle();
+
+    const pressSend = async () => {
+      const send = mockButtonPress.get('Send Transaction');
+      expect(send).toBeDefined();
+      await act(async () => {
+        await send!();
+      });
+    };
+    const confirmedRecipients = () =>
+      mockNavigate.mock.calls
+        .filter((c) => c[0] === 'TransactionConfirmation')
+        .map((c) => (c[1] as { recipient: string }).recipient);
+
+    await pressSend();
+    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+  });
+
   it('re-resolves the recipient when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
@@ -827,6 +882,53 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     await settle();
 
     expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
+  it('never shows a fee estimated before an asset switch', async () => {
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    // Estimates on VOI finish late, with 0.009; on ALGO at once, with 0.001.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(
+      (p: { networkId?: string }) =>
+        p.networkId === VOI ? late.promise : Promise.resolve({ fee: 1000 })
+    );
+
+    const screen = await render(<SendScreen />);
+    await settle();
+    await screen.findByLabelText(MAX_LABEL);
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '1'
+    );
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenCalledWith(
+      expect.objectContaining({ networkId: VOI })
+    );
+
+    // Switch to the ALGO asset while the VOI estimate is still pending.
+    await act(async () => {
+      await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-0`));
+    });
+    await settle();
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+    expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
+
+    // An amount on the new asset is priced on its own network.
+    await fireEvent.changeText(
+      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
+      '0.5'
+    );
+    await settle();
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
   });
 
