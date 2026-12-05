@@ -254,6 +254,12 @@ export default function SendScreen() {
   ]);
   // The request the prefill below last ran for (null before the first run).
   const prefilledRouteKey = useRef<string | null>(null);
+  // Fee estimates are asynchronous: only the most recently started one may
+  // write the fee, and a new request discards any still in flight.
+  const feeEstimateSeq = useRef(0);
+  // Bumped when a new request resets the form, so the fee is re-estimated on
+  // the following render, from the new request's values.
+  const [feeRequestNonce, setFeeRequestNonce] = useState(0);
 
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
@@ -273,6 +279,8 @@ export default function SendScreen() {
         setIsNoteReadOnly(false);
         setResolvedName(null);
         setEstimatedFee(0);
+        feeEstimateSeq.current += 1;
+        setFeeRequestNonce((n) => n + 1);
       }
     }
     if (routeParams) {
@@ -1123,14 +1131,17 @@ export default function SendScreen() {
   // deps would re-run this effect every render.
   // A new payment request also re-estimates: the prefill resets the fee to 0,
   // and a request carrying the same amount as the previous one leaves `amount`
-  // unchanged, so keying on `amount` alone would leave the fee at 0.
+  // unchanged, so keying on `amount` alone would leave the fee at 0. The
+  // prefill bumps `feeRequestNonce` rather than this effect keying on the
+  // request itself, so the estimate runs one render later and prices the new
+  // request's amount and note, not the previous one's.
   useEffect(() => {
     if (amount && parseFloat(amount) > 0) {
       // eslint-disable-next-line react-hooks/immutability -- updateFeeEstimate is declared later (see note above); the effect runs post-commit when the binding exists.
       updateFeeEstimate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: keyed on `amount` and the request (see the notes above); updateFeeEstimate omitted on purpose.
-  }, [amount, optionRouteKey]);
+  }, [amount, feeRequestNonce]);
 
   // Fee estimation for NFT transfers. Same item-3 decision: keyed on the token +
   // recipient (an NFT transfer has no user-entered amount), not on the asset/
@@ -1437,6 +1448,9 @@ export default function SendScreen() {
   );
 
   const updateFeeEstimate = async () => {
+    // Only the newest estimate may write the fee (see feeEstimateSeq).
+    feeEstimateSeq.current += 1;
+    const seq = feeEstimateSeq.current;
     try {
       if (!activeAccount) return;
 
@@ -1460,7 +1474,9 @@ export default function SendScreen() {
           tokenId: contextNftToken.tokenId,
           networkId: contextNftToken.networkId as NetworkId,
         });
-        setEstimatedFee(cost.fee);
+        if (seq === feeEstimateSeq.current) {
+          setEstimatedFee(cost.fee);
+        }
         return;
       }
 
@@ -1488,7 +1504,9 @@ export default function SendScreen() {
         networkId: effectiveNetworkId,
       });
 
-      setEstimatedFee(cost.fee);
+      if (seq === feeEstimateSeq.current) {
+        setEstimatedFee(cost.fee);
+      }
     } catch (error) {
       console.error('Failed to estimate fee:', redactError(error));
     }

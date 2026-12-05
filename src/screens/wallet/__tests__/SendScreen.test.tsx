@@ -720,6 +720,32 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
   });
 
+  it("never shows a fee estimated for the previous request's inputs", async () => {
+    // Any estimate priced on link 1's amount (100) finishes late, with 0.009;
+    // estimates for link 2's amount (2) finish at once with 0.001.
+    const late = makeDeferred<{ fee: number }>();
+    mockEstimateTransactionCost.mockImplementation(
+      (p: { amount?: bigint | number }) =>
+        p.amount !== undefined && BigInt(p.amount) === 100000000n
+          ? late.promise
+          : Promise.resolve({ fee: 1000 })
+    );
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+
+    await act(async () => {
+      late.resolve({ fee: 9000 });
+    });
+    await settle();
+
+    expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
+    expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
+  });
+
   it('keeps the typed amount and note when a scanned address comes back', async () => {
     mockRouteParams = {
       recipient: RECIPIENT_A,
