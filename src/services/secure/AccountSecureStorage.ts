@@ -164,6 +164,13 @@ export type MetadataOnlyUndo = {
 };
 
 /**
+ * The restore writers' guard. `noInPlaceForQuarantined`: a record whose id is
+ * in the quarantine registry (a found key) is stored under a fresh id rather
+ * than written over that id. The forgotten-PIN restore sets it.
+ */
+export type RestoreWriteGuard = { noInPlaceForQuarantined?: boolean };
+
+/**
  * TASK-504: the session vault was locked, unlocked or replaced while a restore's
  * slot check was reading. A result taken across that change was not taken under
  * ONE vault state (a healthy PIN-wrapped key reads occupied-unreadable once the
@@ -1964,16 +1971,22 @@ export class AccountSecureStorage {
    *  - holds something no reader opens (a PIN-wrapped key with the vault empty,
    *    a payload no reader accepts, a surviving legacy blob): the record is
    *    stored under a fresh id whose own slot reads empty first (`written`,
-   *    `reassigned`), and the occupied slot is not touched. This is the only
-   *    state that takes the new-id route.
-   * A slot read, list read or metadata read that cannot complete throws and
-   * writes nothing.
+   *    `reassigned`), and the occupied slot is not touched.
+   * With `opts.noInPlaceForQuarantined` (the forgotten-PIN restore), a slot that
+   * reads key-matches is first checked against the quarantine registry, read in
+   * this same task: a found key's id is never written in place (its metadata
+   * and list entry would be overwritten, and the next setupPin would rewrap its
+   * slot), so that record takes the fresh-id route too. Those two are the only
+   * states that take it. Without the option the registry is not read.
+   * A slot read, list read, registry read or metadata read that cannot complete
+   * throws and writes nothing.
    */
   static async storeAccountForRestore(
     account: AccountMetadata,
     privateKey: Uint8Array,
     creationGen: number,
-    context: WriteContext = 'restore'
+    context: WriteContext = 'restore',
+    opts?: RestoreWriteGuard
   ): Promise<
     | { kind: 'written'; id: string; token: string; reassigned: boolean }
     | { kind: 'in-place'; id: string; undo: MetadataOnlyUndo }
@@ -2003,7 +2016,10 @@ export class AccountSecureStorage {
           reassigned: false,
         };
       }
-      if (own.state === 'key-matches') {
+      if (
+        own.state === 'key-matches' &&
+        !(await this.isQuarantinedUnderGuardLocked(account.id, opts))
+      ) {
         const undo = await this.readMetadataOnlyUndoLocked(
           account.id,
           creationGen
@@ -2020,7 +2036,8 @@ export class AccountSecureStorage {
       if (own.state === 'key-other') {
         return { kind: 'occupied-other' as const, id: account.id };
       }
-      // Only 'occupied-unreadable' is left: the new-id route.
+      // 'occupied-unreadable', or a found key's id under the guard: the new-id
+      // route.
       const id = await this.freshAccountId();
       const fresh = await this.inspectSlotUnderOneVaultState(
         id,
@@ -2304,20 +2321,25 @@ export class AccountSecureStorage {
    * key-less rekeyed). An id in a file proves nothing about what the secret slot
    * of that id holds on this device, so the record keeps its file id only when
    * the slot reads EMPTY at this write; otherwise it is stored under a fresh id
-   * whose own slot reads empty first. Nothing here writes or deletes a secret
+   * whose own slot reads empty first. With `opts.noInPlaceForQuarantined` (the
+   * forgotten-PIN restore) the quarantine registry is read in this same task
+   * too, and a found key's id never keeps the record, whatever its slot holds:
+   * that record is stored under a fresh id, and the found id's metadata, list
+   * entry and slot are not touched. Nothing here writes or deletes a secret
    * slot: the slot read and the metadata write share one mutex task, and the
    * writer is metadata-only (TASK-504). Returns the id the record was stored
    * under and `undo`: whether that id was listed and its raw metadata, read in
    * this task just before the write, for removeAccountMetadataOnly. A slot
-   * read, list read or metadata read that cannot complete throws and writes
-   * nothing.
+   * read, list read, registry read or metadata read that cannot complete throws
+   * and writes nothing.
    */
   static async storeKeylessAccountForRestore(
     account: AccountMetadata,
     creationGen: number,
     context: WriteContext = 'restore',
     bind?: { epoch: number },
-    unboundAs?: AccountMetadata
+    unboundAs?: AccountMetadata,
+    opts?: RestoreWriteGuard
   ): Promise<{
     id: string;
     reassigned: boolean;
@@ -2338,6 +2360,8 @@ export class AccountSecureStorage {
         account.address,
         kind
       );
+      // Read before either branch below can keep the file id.
+      const quarantined = await this.isQuarantinedUnderGuardLocked(id, opts);
       // DOC-507 4.1 item 9, the one exception to "a key-less record never binds
       // to an occupied slot". All of it holds at THIS write, each read now:
       // the old-PIN screen's session (the caller passes the epoch recorded at the
@@ -2346,6 +2370,7 @@ export class AccountSecureStorage {
       // slot reading key-matches for the record's OWN id and OWN address. Only
       // metadata is written; the slot is never touched.
       if (
+        !quarantined &&
         own.state === 'key-matches' &&
         bind !== undefined &&
         (account.type === AccountType.REKEYED ||
@@ -2356,7 +2381,7 @@ export class AccountSecureStorage {
         startEpoch === bind.epoch
       ) {
         bound = true;
-      } else if (own.state !== 'empty') {
+      } else if (quarantined || own.state !== 'empty') {
         id = await this.freshAccountId();
         const fresh = await this.inspectSlotUnderOneVaultState(
           id,
@@ -2389,6 +2414,24 @@ export class AccountSecureStorage {
       }
       throw error;
     });
+  }
+
+  /**
+   * The restore writers' found-key guard (`noInPlaceForQuarantined`): whether
+   * `id` is in the quarantine registry. A strict read, bounded, in the caller's
+   * key-mutation task, before any write; a read that fails, times out or finds
+   * the registry corrupt throws, so the caller writes nothing. Without the
+   * guard nothing is read and the answer is false.
+   */
+  private static async isQuarantinedUnderGuardLocked(
+    id: string,
+    opts: RestoreWriteGuard | undefined
+  ): Promise<boolean> {
+    if (opts?.noInPlaceForQuarantined !== true) return false;
+    const registry = await this.readQuarantinedIdsStrict({
+      timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
+    });
+    return registry.includes(id);
   }
 
   /**
