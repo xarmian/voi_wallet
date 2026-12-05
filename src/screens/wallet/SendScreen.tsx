@@ -29,7 +29,10 @@ import { NetworkService } from '@/services/network';
 import tokenMappingService from '@/services/token-mapping';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import type { TokenMapping } from '@/services/token-mapping/types';
-import { findMappingForRouteAsset } from '@/utils/routeAssetMapping';
+import {
+  findMappingForRouteAsset,
+  findRouteAssetNetwork,
+} from '@/utils/routeAssetMapping';
 import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
 import {
   formatNativeBalance,
@@ -193,13 +196,20 @@ export default function SendScreen() {
             routeNamesNetwork
           );
 
+      const requestNetworkId = findRouteAssetNetwork(
+        mapping,
+        initialAssetId,
+        contextNetworkId,
+        routeNamesNetwork
+      );
+
       if (mapping) {
         // Find the token for the selected network
         const tokenForNetwork =
           mapping.tokens.find(
             (t) =>
-              t.networkId === selectedNetworkId && t.assetId === initialAssetId
-          ) || mapping.tokens.find((t) => t.networkId === selectedNetworkId);
+              t.networkId === requestNetworkId && t.assetId === initialAssetId
+          ) || mapping.tokens.find((t) => t.networkId === requestNetworkId);
 
         if (tokenForNetwork) {
           setNetworkSpecificAssetId(tokenForNetwork.assetId);
@@ -216,7 +226,6 @@ export default function SendScreen() {
       cancelled = true;
     };
   }, [
-    selectedNetworkId,
     contextMappingId,
     routeParams?.assetId,
     routeParams?.asset,
@@ -328,10 +337,37 @@ export default function SendScreen() {
         // magnitude bug this fixes: e.g. asset 12345 at 6 decimals on the
         // link's network vs 2 on the stale one turns a "1" into "10000". Falls
         // back to the global current network only when the link omits one.
-        const prefillNetworkId: NetworkId =
+        let prefillNetworkId: NetworkId =
           (routeParams.networkId as NetworkId) || currentNetwork;
 
         (async () => {
+          if (
+            !routeParams.networkId &&
+            assetIdRaw !== undefined &&
+            !isNaN(assetIdRaw) &&
+            assetIdRaw !== 0
+          ) {
+            try {
+              const mappings = await tokenMappingService.getTokenMappings();
+              const mapping = routeParams.mappingId
+                ? mappings.find((m) => m.mappingId === routeParams.mappingId)
+                : findMappingForRouteAsset(
+                    mappings,
+                    assetIdRaw,
+                    currentNetwork,
+                    false
+                  );
+              prefillNetworkId = findRouteAssetNetwork(
+                mapping,
+                assetIdRaw,
+                currentNetwork,
+                false
+              );
+            } catch {
+              // Don't guess the network and prefill a wrong-magnitude amount.
+              return;
+            }
+          }
           let decimals: number;
           if (assetIdRaw === undefined || assetIdRaw === 0) {
             decimals = 6;
@@ -682,6 +718,7 @@ export default function SendScreen() {
         // the mapping lookup below stays consistent with the pre-narrowed slice.
         const mappings = tokenMappings;
         const options = [];
+        let defaultNetwork = currentNetwork;
 
         // When no asset context is provided, show all network tokens (native + bridged)
         if (initialAssetId === undefined) {
@@ -720,6 +757,14 @@ export default function SendScreen() {
                 routeNamesNetwork
               );
 
+          const requestNetworkId = findRouteAssetNetwork(
+            mapping,
+            initialAssetId,
+            contextNetworkId,
+            routeNamesNetwork
+          );
+          defaultNetwork = requestNetworkId;
+
           if (mapping) {
             // Find the mapped asset in the narrowed multi-network balance
             const mappedAsset = relevantMappedAssets.find(
@@ -749,8 +794,7 @@ export default function SendScreen() {
               }
             } else {
               // Mapped but no balance data - fetch directly from network
-              const networkId =
-                (routeParams?.networkId as NetworkId) || currentNetwork;
+              const networkId = requestNetworkId;
               const networkService = NetworkService.getInstance(networkId);
               const accountInfo = await networkService
                 .getAlgodClient()
@@ -803,8 +847,7 @@ export default function SendScreen() {
             // info, and a per-holding metadata loop) just to locate one asset.
             // getSingleAssetBalance still discovers unmapped ARC-200 assets via
             // Mimir, so this doesn't regress ARC-200 support.
-            const networkId =
-              (routeParams?.networkId as NetworkId) || currentNetwork;
+            const networkId = requestNetworkId;
             const networkService = NetworkService.getInstance(networkId);
 
             const asset = initialAssetId
@@ -862,7 +905,7 @@ export default function SendScreen() {
             options,
             routeNetworkId: routeParams?.networkId as NetworkId | undefined,
             initialAssetId,
-            currentNetwork,
+            defaultNetwork,
             userPick: userPick.current,
           })
         );
@@ -885,6 +928,8 @@ export default function SendScreen() {
     contextMappingId,
     contextAssetName,
     currentNetwork,
+    contextNetworkId,
+    routeNamesNetwork,
     tokenMappings,
     // Content-stable slice of the balance (see relevantBalanceKey) — replaces
     // the whole multiNetworkBalance.assets array so the builder doesn't re-run

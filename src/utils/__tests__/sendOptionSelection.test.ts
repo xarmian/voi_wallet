@@ -8,7 +8,7 @@ const algoNative = { networkId: NetworkId.ALGORAND_MAINNET, assetId: 0 };
 const otherAlgo = { ...algo, assetId: 7 };
 const defaults = {
   options: [voi, algo],
-  currentNetwork: NetworkId.VOI_MAINNET,
+  defaultNetwork: NetworkId.VOI_MAINNET,
 };
 
 type Input = Parameters<typeof chooseSendOption>[0];
@@ -86,6 +86,15 @@ const cases: {
     name: '5: prefers the current network exact asset',
     input: { options: [algo, voi], initialAssetId: voi.assetId },
     expected: voi,
+  },
+  {
+    name: '5: prefers the network holding the requested asset when the route names none',
+    input: {
+      options: [voi, algo],
+      initialAssetId: 31566704,
+      defaultNetwork: NetworkId.ALGORAND_MAINNET,
+    },
+    expected: algo,
   },
   {
     name: '5: falls back to the first option without a network',
