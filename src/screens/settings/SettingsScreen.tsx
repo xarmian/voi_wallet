@@ -277,8 +277,13 @@ export default function SettingsScreen() {
   const [deletionTarget, setDeletionTarget] = useState<AccountMetadata | null>(
     null
   );
-  // Shown on the Delete row while the post-quantum guard reads the network.
-  const [deletionChecking, setDeletionChecking] = useState(false);
+  // The account whose post-quantum deletion guard is reading the network.
+  // The Delete row shows progress only while that account is the active one.
+  const [deletionCheckingId, setDeletionCheckingId] = useState<string | null>(
+    null
+  );
+  const deletionChecking =
+    deletionCheckingId !== null && deletionCheckingId === activeAccount?.id;
   const accounts = useAccounts();
   const deleteAccount = useWalletStore((state) => state.deleteAccount);
   // TASK-478: keys found on this device (read on focus; no key is read).
@@ -468,7 +473,7 @@ export default function SettingsScreen() {
     deletionBusy.current = false;
     deletionConfirming.current = false;
     setDeletionTarget(null);
-    setDeletionChecking(false);
+    setDeletionCheckingId(null);
   };
 
   const confirmDeletion = async (
@@ -543,7 +548,7 @@ export default function SettingsScreen() {
     // Loaded on demand: the guard pulls in the wallet service and the
     // indexer search, which this screen needs only for this.
     if (target.type === AccountType.FALCON) {
-      setDeletionChecking(true);
+      setDeletionCheckingId(target.id);
       const { falconDeletionRefusal } =
         await import('@/services/wallet/falconDeletionGuard');
       const refusal = await falconDeletionRefusal(target);
@@ -554,7 +559,7 @@ export default function SettingsScreen() {
       }
     }
     const keyHolding = await isListDeletionProtected(target);
-    setDeletionChecking(false);
+    setDeletionCheckingId(null);
     if (keyHolding) {
       // A post-quantum account's phrase restores it here too, so it gets the
       // same warning, plus what other wallets make of its phrase.

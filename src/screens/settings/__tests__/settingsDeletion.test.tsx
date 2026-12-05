@@ -649,9 +649,50 @@ describe('progress while the post-quantum check runs', () => {
     await act(async () => guard.resolve(null));
   });
 
-  it('never shows the indicator for a standard account', async () => {
+  it('never shows the indicator for another kind of account, even while its key check is pending', async () => {
+    mockActive = account({ label: 'Joint' });
+    mockAccounts = [mockActive];
+    let finishProbe!: (present: boolean) => void;
+    probe.mockReturnValue(
+      new Promise<boolean>((done) => {
+        finishProbe = done;
+      })
+    );
+    const { view, alert } = await open();
+    await act(async () => {});
+    expect(probe).toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText('Checking the network…')).toBeNull();
+    await act(async () => finishProbe(false));
+    expect(mockGuard).not.toHaveBeenCalled();
+  });
+
+  it('shows the indicator only while the account being checked is active', async () => {
+    const checked = pq();
+    const other = account({
+      id: 'alice',
+      address: 'ALICE_ADDRESS',
+      type: AccountType.STANDARD,
+      label: 'Alice',
+    });
+    mockActive = checked;
+    mockAccounts = [checked, other];
+    const guard = holdGuard();
     const { view } = await open();
     await act(async () => {});
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+
+    mockActive = other;
+    await view.rerender(<SettingsScreen />);
+    expect(view.getByText('Delete "Alice"')).toBeTruthy();
+    expect(view.queryByTestId('delete-account-checking')).toBeNull();
+    expect(view.queryByText('Checking the network…')).toBeNull();
+
+    mockActive = checked;
+    await view.rerender(<SettingsScreen />);
+    expect(view.getByTestId('delete-account-checking')).toBeTruthy();
+    await act(async () => guard.resolve(null));
     expect(view.queryByTestId('delete-account-checking')).toBeNull();
   });
 });
