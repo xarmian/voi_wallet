@@ -157,9 +157,10 @@ export async function foundAccountsNeedExistingPin(): Promise<boolean> {
 // The found keys stay wrapped under the removed PIN. Refuses, changing
 // nothing, while the wallet holds a key-bearing account (PinRemovalRefusedError)
 // or while that cannot be read. The storage call then decides inside the key
-// mutex, reading the wallet blob there itself: it refuses while the blob holds
-// any account of a type that may hold a key, and classifies each id the account
-// list names. A quarantined id (boot reconcile quarantines an orphan secret by
+// mutex, reading the wallet blob there itself on every call (a read that
+// fails, or a corrupt blob, is an ordinary error and nothing changes). When the
+// account list names ids, it also refuses while the blob holds any account of
+// a type that may hold a key, and classifies each listed id. A quarantined id (boot reconcile quarantines an orphan secret by
 // registry only, so the list can still name the found key) and a listed id with
 // no secret are taken off the list before the PIN is removed, so the new PIN's
 // setup does not meet them; a key-less wallet account (Ledger, watch, remote

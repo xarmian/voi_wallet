@@ -32,6 +32,8 @@ import {
   PinRemovalRefusedError,
 } from '../AccountSecureStorage';
 import { removePinKeptForFoundAccounts } from '../orphanPin';
+import { removeOldPinForRestore } from '@/services/backup/restorers';
+import type { BackupAccountData } from '@/services/backup/types';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountStorageError, AccountType } from '@/types/wallet';
 import {
@@ -56,6 +58,7 @@ const SALT_ITEM = 'voi_wallet_salt';
 const THROTTLE = 'voi_pin_throttle';
 const LIST_KEY = 'voi_account_list';
 const JOURNAL_KEY = 'voi_pending_account_creates';
+const WALLET_KEY = 'voi_wallet_metadata';
 const METADATA = (id: string) => `voi_account_metadata_${id}`;
 const CREDENTIAL_ITEMS = [PIN_ITEM, SALT_ITEM, THROTTLE];
 const LISTED_REFUSAL = 'The PIN cannot be removed while accounts are listed';
@@ -79,6 +82,26 @@ const remove = (
     readWalletAccounts: readWallet,
     ...extra,
   });
+
+/** A backup record of a STANDARD account whose phrase is in the file. */
+function backupRecord(id: string): BackupAccountData {
+  const kp = algosdk.generateAccount();
+  const address = kp.addr.toString();
+  return {
+    id,
+    address,
+    publicKey: Buffer.from(algosdk.decodeAddress(address).publicKey).toString(
+      'hex'
+    ),
+    type: AccountType.STANDARD,
+    label: id,
+    color: '#000000',
+    isHidden: false,
+    createdAt: new Date().toISOString(),
+    mnemonic: algosdk.secretKeyToMnemonic(kp.sk),
+    hasBackup: true,
+  } as BackupAccountData;
+}
 
 /** A pre-credential-salt SALT_KEY (both copies) and a throttle record, so the
  *  removal of each is observable. */
@@ -506,19 +529,100 @@ describe('removeCredentialForForgottenPin: the listed population', () => {
     await expectNothingChanged(before);
   });
 
-  it('refuseIfQuarantined naming a registry id throws FoundKeyInBackupError with an empty list (registry only), and nothing changed', async () => {
+  it('with an empty list (registry only), a restore whose backup holds the registry id removes the PIN as without the flag, and the found records are kept', async () => {
     await AccountSecureStorage.setupPin(PIN, 'pin');
     unlock();
     await pinWrappedRegistryOnlyOrphan();
     seedSaltAndThrottle();
     expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+    expect(readRegistry()).toEqual(['orphan-v2']);
+    const before = snapshot();
+    const records = foundRecords();
+
+    await expect(
+      removeOldPinForRestore([backupRecord('orphan-v2')])
+    ).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expectOnlyCredentialRemoved(before);
+    expect(foundRecords()).toEqual(records);
+  });
+
+  it('a restore whose backup holds a registry-only id, beside a listed vouched id it does not hold, unlists the vouched id and keeps the registry-only records', async () => {
+    await vouchedDevice();
+    await pinWrappedRegistryOnlyOrphan('orphan-y');
+    expect(readRegistry().sort()).toEqual(['orphan-v2', 'orphan-y']);
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([
+      'orphan-v2',
+    ]);
+    const before = snapshot();
+    const registryOnly = () => ({
+      slot: mockPlatform.__secure.get(SECRET('orphan-y')),
+      metadata: metadataOf('orphan-y'),
+      registry: mockPlatform.__kv.get(REGISTRY_KEY),
+    });
+    const kept = registryOnly();
+    expect(typeof kept.slot).toBe('string');
+
+    await expect(
+      removeOldPinForRestore([backupRecord('orphan-y')])
+    ).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expectOnlyCredentialRemoved(before, [LIST_KEY]);
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+    expect(registryOnly()).toEqual(kept);
+  });
+
+  it('with an empty list and a corrupt registry, a restore removes the PIN without reading the registry', async () => {
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    seedSaltAndThrottle();
+    mockPlatform.__kv.set(REGISTRY_KEY, 'not json');
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
     const before = snapshot();
 
-    const removal = remove({ refuseIfQuarantined: ['orphan-v2'] });
-    await expect(removal).rejects.toBeInstanceOf(FoundKeyInBackupError);
+    await expect(
+      removeOldPinForRestore([backupRecord('file-1')])
+    ).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expectOnlyCredentialRemoved(before);
+  });
+
+  it('with an empty list, a wallet read that fails is an ordinary error, and nothing changed', async () => {
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    seedSaltAndThrottle();
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+    const before = snapshot();
+
+    await expectOrdinaryError(
+      remove({
+        readWalletAccounts: async () => {
+          throw new Error('wallet unavailable');
+        },
+      })
+    );
 
     await expectNothingChanged(before);
   });
+
+  it.each([
+    ['accounts is not an array', '{"accounts":{}}'],
+    ['unparseable', 'not json'],
+  ])(
+    'the onboarding exit with an empty list and a wallet blob whose %s fails, and nothing changed',
+    async (_label, blob) => {
+      await AccountSecureStorage.setupPin(PIN, 'pin');
+      seedSaltAndThrottle();
+      mockPlatform.__kv.set(WALLET_KEY, blob);
+      expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+      const before = snapshot();
+
+      await expectOrdinaryError(removePinKeptForFoundAccounts());
+
+      await expectNothingChanged(before);
+    }
+  );
 
   it('with an empty list, a corrupt registry, no refuseIfQuarantined and a Ledger in the blob, removes the PIN as today', async () => {
     await AccountSecureStorage.setupPin(PIN, 'pin');

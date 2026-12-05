@@ -568,11 +568,14 @@ export function planRestore(backupAccounts: BackupAccountData[]): RestorePlan {
  * must not carry a verified old PIN past B.
  *
  * The removal runs with the found-key flag: inside the key mutex it re-reads
- * the wallet blob, takes a listed quarantined key (or a listed id with no
- * secret) off the account list, and refuses a list that names anything else.
- * A record id in the file that is a quarantined key refuses with
+ * the wallet blob on every call (a corrupt blob fails), and with a non-empty
+ * account list takes a listed quarantined key (or a listed id with no secret)
+ * off the list and refuses a list that names anything else. A record id in the
+ * file that is one of those listed quarantined keys refuses with
  * FOUND_KEY_IN_BACKUP_TEXT, since the restore would write over that key's
- * records.
+ * records. A record id that is only in the quarantine registry does not refuse
+ * (the restore stores that record under a fresh id and leaves the found slot
+ * alone), and with an empty list the registry is not read.
  */
 export async function removeOldPinForRestore(
   backupAccounts: BackupAccountData[]
