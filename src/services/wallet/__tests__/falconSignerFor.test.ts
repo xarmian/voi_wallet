@@ -204,6 +204,31 @@ afterEach(() => {
   AccountSecureStorage.clearPrivateKeyCache();
 });
 
+it('importFalconAccountFromMnemonic resolves with the stored account when journal finishing fails', async () => {
+  const mnemonic = algosdk.secretKeyToMnemonic(algosdk.generateAccount().sk);
+  jest
+    .spyOn(AccountSecureStorage, 'commitPendingCreate')
+    .mockRejectedValueOnce(new Error('journal commit failed'));
+  const rollback = jest.spyOn(
+    AccountSecureStorage,
+    'deleteAccountIfAttemptMatches'
+  );
+
+  const { account } = await Service.importFalconAccountFromMnemonic({
+    mnemonic,
+  });
+
+  expect(falconRecords()).toEqual([account]);
+  expect(mockSecure.has(`${SECRET_PREFIX}${account.id}`)).toBe(true);
+  expect(rollback).not.toHaveBeenCalled();
+  expect(console.warn).toHaveBeenCalledWith(
+    'Account stored but its create journal could not be finished:',
+    'journal commit failed'
+  );
+  expect(internals.scheduleV2UpgradeAfterStore).not.toHaveBeenCalled();
+  await expect(holdsUsableFalconKey(account)).resolves.toBe(true);
+});
+
 describe('createFalconSignerFor', () => {
   it("creates the record for the key derived from the account's own entropy", async () => {
     const { account: source, sk } = await standardAccount({
@@ -840,24 +865,21 @@ describe('restorePostQuantumSigner: a failure is reported from the wallet read a
     }
   });
 
-  it('a journal write failing after the record committed reads as saved, unchecked', async () => {
+  it('a journal write failing after the record committed reports a successful signer repair', async () => {
     for (const kind of ['missing', 'watch'] as Kind[]) {
       const { source, F } = await rekeyedWith(kind);
       const commit = jest
         .spyOn(AccountSecureStorage, 'commitPendingCreate')
         .mockRejectedValueOnce(new Error('journal write failed'));
 
-      await restoreFailsWith(
-        source.id,
-        F,
-        POST_QUANTUM_REPAIR_SAVED_UNCHECKED_COPY
-      );
+      const account = await restorePostQuantumSigner(source.id, NET, F);
       expect(commit).toHaveBeenCalledTimes(1);
       const held = atF(F);
       expect(held).toEqual([
-        expect.objectContaining({ type: AccountType.FALCON }),
+        expect.objectContaining({ id: account.id, type: AccountType.FALCON }),
       ]);
       expect(secretAt(held[0].id)).toBe(true);
+      await expect(holdsUsableFalconKey(account)).resolves.toBe(true);
       commit.mockRestore();
     }
   });

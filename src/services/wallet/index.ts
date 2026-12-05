@@ -205,11 +205,7 @@ export class MultiAccountWalletService {
         backupVerified: false,
       };
 
-      await this.persistNewKeyedAccount(
-        accountMetadata,
-        account.sk,
-        creationGen
-      );
+      await this.storeNewKeyedAccount(accountMetadata, account.sk, creationGen);
       return accountMetadata;
     } catch (error) {
       // Preserve ResetRacedError so the UI can show "wallet was reset — creation
@@ -488,7 +484,7 @@ export class MultiAccountWalletService {
         backupVerified: fields.backupVerified,
         ...(fields.derivedFrom ? { derivedFrom: fields.derivedFrom } : {}),
       };
-      await this.persistNewKeyedAccount(account, entropy, creationGen);
+      await this.storeNewKeyedAccount(account, entropy, creationGen);
       return { account, publicKey: first.publicKey };
     } finally {
       entropy.fill(0);
@@ -631,8 +627,9 @@ export class MultiAccountWalletService {
    * Any other record is refused. A refusal made before anything is written
    * throws PostQuantumRefusedError. A key put back that then reads back as
    * another key, or can't be read back, throws PostQuantumRepairUnconfirmedError.
-   * Any other failure is passed on as it is, for the restore to word from the
-   * wallet it reads afterwards. `entropy` is the caller's to zero.
+   * A journal finishing failure after the new record committed is logged;
+   * other failures are passed on as they are, for the restore to word from
+   * the wallet it reads afterwards. `entropy` is the caller's to zero.
    */
   private static async repairFalconSignerRecord(
     source: AccountMetadata,
@@ -941,11 +938,7 @@ export class MultiAccountWalletService {
         backupVerified: !!request.mnemonic && request.backupVerified === true,
       };
 
-      await this.persistNewKeyedAccount(
-        accountMetadata,
-        account.sk,
-        creationGen
-      );
+      await this.storeNewKeyedAccount(accountMetadata, account.sk, creationGen);
       return accountMetadata;
     } catch (error) {
       if (
@@ -1024,6 +1017,36 @@ export class MultiAccountWalletService {
   }
 
   /**
+   * Once the account is in the wallet, only the journal's finishing step can
+   * fail. Report it as stored: boot reconcile drops the entry as a completed
+   * create. The v2 upgrade that commitPendingCreate would have scheduled is
+   * not scheduled by this attempt when that step fails.
+   */
+  private static async storeNewKeyedAccount(
+    accountMetadata: StandardAccountMetadata | FalconAccountMetadata,
+    secretKey: Uint8Array,
+    creationGen: number
+  ): Promise<void> {
+    let committed = false;
+    try {
+      await this.persistNewKeyedAccount(
+        accountMetadata,
+        secretKey,
+        creationGen,
+        () => {
+          committed = true;
+        }
+      );
+    } catch (error) {
+      if (!committed) throw error;
+      console.warn(
+        'Account stored but its create journal could not be finished:',
+        redactError(error)
+      );
+    }
+  }
+
+  /**
    * The journaled create shared by create, import and a found-key restore
    * (TASK-220): the secret is written under a journal entry, the account is
    * added to the wallet, then the entry is committed. Any failure before the
@@ -1031,7 +1054,8 @@ export class MultiAccountWalletService {
    * raced reset wins; audit 10-29: a strict-read failure, a corrupt blob or a
    * duplicate too), ownership-checked, so neither store keeps a half-created
    * account. After that commit a failure keeps the secret: deleting it would
-   * leave a keyless record. `secretKey` is zeroed on every path.
+   * leave a keyless record. The caller decides how to report that failure.
+   * `secretKey` is zeroed on every path.
    */
   private static async persistNewKeyedAccount(
     accountMetadata: StandardAccountMetadata | FalconAccountMetadata,
