@@ -271,22 +271,6 @@ export class PinRemovalRefusedError extends AccountStorageError {
 }
 
 /**
- * The forgotten-PIN removal was refused because an id a following restore would
- * write is a found key this removal would take off the account list (a listed
- * id the quarantine registry vouches for). Where that key's slot reads without
- * the PIN, the restore could write the file's record over the found id's
- * metadata in place; refusing keeps the found slot, its metadata and its
- * registry entry untouched. A registry id the list does not name is not a
- * reason to refuse. Nothing was changed.
- */
-export class FoundKeyInBackupError extends PinRemovalRefusedError {
-  constructor() {
-    super('A backup account is a found key on this device');
-    this.name = 'FoundKeyInBackupError';
-  }
-}
-
-/**
  * Account types that hold no key on this device (a Ledger's key stays on the
  * Ledger, a remote signer's on its air-gapped device, and a watch account has
  * none). An allow-list: any other type, including one this build does not know,
@@ -6511,7 +6495,7 @@ export class AccountSecureStorage {
    *   - The wallet blob, bounded, on every call: a read that fails, times out
    *     or is not an array (a corrupt blob) throws an ordinary error.
    *   - An empty list then goes straight to the deletes; nothing else is read
-   *     (not the registry, and `refuseIfQuarantined` is not consulted).
+   *     (not the registry).
    *   - Otherwise the registry and, at most once, the pending-creation journal
    *     are read. Any blob account whose type is not in KEYLESS_ACCOUNT_TYPES
    *     refuses. Each listed id is then classified, first match wins: in the
@@ -6520,11 +6504,6 @@ export class AccountSecureStorage {
    *     holds no key material and refuses when it does; in the journal refuses;
    *     otherwise a presence probe finding no secret makes it a ghost, which is
    *     unlisted, and a secret refuses.
-   *   - After that classification, `refuseIfQuarantined` (the ids a following
-   *     restore will write): any that is one of the vouched ids this call would
-   *     unlist throws FoundKeyInBackupError, because the restore would write
-   *     over that found key's records. A registry id the list does not name
-   *     does not refuse.
    *   The ids to unlist are taken off each account-list copy that exists
    *   (unlistIdsLocked) BEFORE any delete, because setupPin's rewrap walks the
    *   list and would abort on a key wrapped under the removed PIN. Key-less ids
@@ -6552,8 +6531,6 @@ export class AccountSecureStorage {
     allowQuarantinedListed?: boolean;
     /** Strict read of the wallet blob's accounts (id and type). Required with the flag. */
     readWalletAccounts?: () => Promise<readonly { id: string; type: string }[]>;
-    /** Ids a following restore will write; any that is a listed, registry-vouched id this call would unlist refuses. */
-    refuseIfQuarantined?: readonly string[];
   }): Promise<void> {
     const vouching = opts?.allowQuarantinedListed === true;
     const readWalletAccounts = opts?.readWalletAccounts;
@@ -6574,8 +6551,7 @@ export class AccountSecureStorage {
       } else {
         const unlist = await this.idsToUnlistForForgottenPinLocked(
           listed,
-          readWalletAccounts!,
-          opts?.refuseIfQuarantined ?? []
+          readWalletAccounts!
         );
         // (0) take the vouched ids and ghosts off the list, so the next
         // setupPin's rewrap does not meet a key wrapped under the removed PIN.
@@ -6599,16 +6575,13 @@ export class AccountSecureStorage {
    * the removal may pass and which listed ids to take off the list. The wallet
    * blob is read on every call, so a corrupt blob fails closed even with an
    * empty list; the type allow-list, the registry and the per-id
-   * classification apply only when the list names ids, and `refuseIfQuarantined`
-   * is checked against the vouched ids being unlisted, after classification.
-   * Throws PinRemovalRefusedError (or FoundKeyInBackupError) for a refusal and
-   * an ordinary error for a failed read. Writes nothing. The caller holds the
-   * key-mutation lock.
+   * classification apply only when the list names ids. Throws
+   * PinRemovalRefusedError for a refusal and an ordinary error for a failed
+   * read. Writes nothing. The caller holds the key-mutation lock.
    */
   private static async idsToUnlistForForgottenPinLocked(
     listed: string[],
-    readWalletAccounts: () => Promise<readonly { id: string; type: string }[]>,
-    refuseIfQuarantined: readonly string[]
+    readWalletAccounts: () => Promise<readonly { id: string; type: string }[]>
   ): Promise<string[]> {
     const walletAccounts = await this.withTimeout(
       readWalletAccounts(),
@@ -6638,11 +6611,9 @@ export class AccountSecureStorage {
     let journal: Record<string, string> | undefined;
 
     const unlist: string[] = [];
-    const vouched = new Set<string>();
     for (const id of listed) {
       if (registry.has(id)) {
         if (inWallet.has(id)) throw listedRefusal();
-        vouched.add(id);
         unlist.push(id);
         continue;
       }
@@ -6660,9 +6631,6 @@ export class AccountSecureStorage {
       }
       if (await this.probeSecretPresenceStrict(id)) throw listedRefusal();
       unlist.push(id); // a ghost: listed with no secret behind it
-    }
-    if (refuseIfQuarantined.some((id) => vouched.has(id))) {
-      throw new FoundKeyInBackupError();
     }
     return unlist;
   }

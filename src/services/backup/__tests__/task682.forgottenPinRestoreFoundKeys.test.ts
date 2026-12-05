@@ -1,9 +1,10 @@
-// The forgotten-PIN restore on a device whose account list still names a
-// PIN-wrapped found key: the removal unlists the key and the restore runs; a
-// backup that holds that same id is refused with nothing changed. And the
-// consent copy for a device with found accounts. Real storage, wallet service,
-// encryption and restorers; only the platform layer and the file system are
-// faked.
+// The forgotten-PIN restore on a device with found keys: the removal unlists a
+// listed found key and the restore runs. A backup record that carries a found
+// key's id is stored under a fresh id, so the found slot, its metadata and its
+// registry entry stay byte-identical, through the restore and the next
+// setupPin. And the consent copy for a device with found accounts. Real
+// storage, wallet service, encryption and restorers; only the platform layer
+// and the file system are faked.
 //
 // SECURITY NOTE: throwaway keys only; nothing is logged.
 
@@ -67,6 +68,7 @@ import {
 import { idsNeedingScan } from '@/services/secure/foundAccountsCount';
 import { AccountType } from '@/types/wallet';
 import {
+  LEGACY,
   PIN,
   REGISTRY_KEY,
   SECRET,
@@ -76,16 +78,16 @@ import {
   mockPlatform,
   readRegistry,
   resetAll,
+  slotState,
   unlock,
   writeUnboundKey,
+  type Orphan,
 } from '../../secure/__tests__/fixtures/task478Helpers';
 import { BackupService } from '../index';
 import { encryptBackup } from '../encryption';
-import { BackupError } from '../types';
 import type { BackupAccountData } from '../types';
 import {
   FOUND_ACCOUNTS_SENTENCE,
-  FOUND_KEY_IN_BACKUP_TEXT,
   forgottenPinConsentText,
 } from '../forgottenPinCopy';
 
@@ -94,10 +96,14 @@ jest.setTimeout(30000);
 const PASSWORD = 'correct horse battery staple backup!';
 const NEW_PIN = '654321';
 const LIST_KEY = 'voi_account_list';
+const JOURNAL_KEY = 'voi_pending_account_creates';
 const METADATA = (id: string) => `voi_account_metadata_${id}`;
 
-function standard(id: string) {
-  const kp = algosdk.generateAccount();
+/** A STANDARD backup record whose phrase is in the file; `sk` picks the key. */
+function standard(id: string, sk?: Uint8Array) {
+  const kp = sk
+    ? algosdk.mnemonicToSecretKey(algosdk.secretKeyToMnemonic(sk))
+    : algosdk.generateAccount();
   const address = kp.addr.toString();
   const record = {
     id,
@@ -117,7 +123,16 @@ function standard(id: string) {
 }
 
 let fileSeq = 0;
+/** An encrypted backup of `accounts`. A record flagged `withoutKey` gets its
+ *  left-out entry, as the collector writes one. */
 async function backupFile(accounts: BackupAccountData[]): Promise<string> {
+  const leftOut = accounts
+    .filter((account) => account.withoutKey === true)
+    .map((account) => ({
+      address: account.address,
+      label: account.label,
+      reason: 'key-unreadable',
+    }));
   const envelope = await encryptBackup(
     JSON.stringify({
       version: 1,
@@ -127,8 +142,15 @@ async function backupFile(accounts: BackupAccountData[]): Promise<string> {
       settings: {},
       friends: [],
       experimental: {},
+      ...(leftOut.length > 0 ? { incomplete: { leftOut } } : {}),
     }),
-    PASSWORD
+    PASSWORD,
+    {
+      incomplete: leftOut.length > 0,
+      postQuantum: accounts.some(
+        (account) => account.type === AccountType.FALCON
+      ),
+    }
   );
   const uri = `file:///test/${++fileSeq}`;
   mockFiles.set(uri, JSON.stringify(envelope));
@@ -141,7 +163,7 @@ async function backupFile(accounts: BackupAccountData[]): Promise<string> {
 async function foundKeyDevice(list: 'primary' | 'legacy') {
   await AccountSecureStorage.setupPin(PIN, 'pin');
   unlock();
-  await writeUnboundKey('orphan-v2');
+  const orphan = await writeUnboundKey('orphan-v2');
   await AccountSecureStorage.migrateAccountToV2('orphan-v2', PIN, 'pin');
   await boot();
   expect(readRegistry()).toEqual(['orphan-v2']);
@@ -154,20 +176,72 @@ async function foundKeyDevice(list: 'primary' | 'legacy') {
   }
   SessionKeyVault.clear();
   AccountSecureStorage.clearPrivateKeyCache();
+  return orphan;
 }
 
-/** The found slot, its metadata and the registry, byte for byte. */
-const foundRecords = () => ({
-  slot: mockPlatform.__secure.get(SECRET('orphan-v2')),
-  metadataKv: mockPlatform.__kv.get(METADATA('orphan-v2')),
-  metadataSecure: mockPlatform.__secure.get(METADATA('orphan-v2')),
+/**
+ * A PIN device whose boot quarantined each of `v2` (rewrapped under the PIN)
+ * and `formatA` (device-key envelopes, which read without the PIN). Each stays
+ * on the account list unless `registryOnly`, which takes every found id off the
+ * list and the journal. The wallet blob is empty and the vault locked.
+ */
+async function foundKeysDevice(opts: {
+  v2?: string[];
+  formatA?: string[];
+  registryOnly?: boolean;
+}) {
+  await AccountSecureStorage.setupPin(PIN, 'pin');
+  unlock();
+  const orphans: Record<string, Orphan> = {};
+  for (const id of opts.v2 ?? []) {
+    orphans[id] = await writeUnboundKey(id);
+    await AccountSecureStorage.migrateAccountToV2(id, PIN, 'pin');
+  }
+  for (const id of opts.formatA ?? []) {
+    orphans[id] = await writeUnboundKey(id);
+  }
+  await boot();
+  const ids = Object.keys(orphans);
+  expect(readRegistry().sort()).toEqual([...ids].sort());
+  if (opts.registryOnly) {
+    mockPlatform.__kv.set(LIST_KEY, '[]');
+    mockPlatform.__kv.set(JOURNAL_KEY, '{}');
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+  } else {
+    expect((await AccountSecureStorage.readAccountListStrict()).sort()).toEqual(
+      [...ids].sort()
+    );
+  }
+  SessionKeyVault.clear();
+  AccountSecureStorage.clearPrivateKeyCache();
+  return orphans;
+}
+
+/** A found id's slot, its metadata and the registry, byte for byte. */
+const foundRecordsOf = (id: string) => ({
+  slot: mockPlatform.__secure.get(SECRET(id)),
+  legacySlot: mockPlatform.__secure.get(LEGACY(id)),
+  metadataKv: mockPlatform.__kv.get(METADATA(id)),
+  metadataSecure: mockPlatform.__secure.get(METADATA(id)),
   registry: mockPlatform.__kv.get(REGISTRY_KEY),
 });
+const foundRecords = () => foundRecordsOf('orphan-v2');
 
-const snapshot = () => ({
-  secure: new Map(mockPlatform.__secure),
-  kv: new Map(mockPlatform.__kv),
-});
+/** setupPin with a new PIN, then the vault opened with it. */
+async function setNewPin() {
+  await expect(
+    AccountSecureStorage.setupPin(NEW_PIN, 'pin')
+  ).resolves.toBeUndefined();
+  expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+  SessionKeyVault.set(NEW_PIN, 'pin');
+  AccountSecureStorage.clearPrivateKeyCache();
+}
+
+/** The key stored under `id` is `sk`. */
+async function expectKey(id: string, sk: Uint8Array) {
+  const key = await AccountSecureStorage.getPrivateKey(id);
+  expect(Buffer.from(key).equals(Buffer.from(sk))).toBe(true);
+}
 
 beforeEach(() => {
   resetAll();
@@ -238,24 +312,203 @@ describe('forgotten-PIN restore beside a listed found key', () => {
     }
   );
 
-  it('a backup holding a record with the found key id is refused with the found-key text, and nothing changed', async () => {
-    await foundKeyDevice('primary');
-    const before = snapshot();
+  it.each(['primary', 'legacy'] as const)(
+    'from a %s account list: a backup record with the found key id and phrase is stored under a fresh id, and the found records stay identical through setupPin',
+    async (list) => {
+      const orphan = await foundKeyDevice(list);
+      const records = foundRecords();
+      expect(typeof records.slot).toBe('string');
+      const one = standard('file-1');
+      const found = standard('orphan-v2', orphan.sk);
+      expect(found.record.address).toBe(orphan.address);
+      const uri = await backupFile([one.record, found.record]);
+
+      const result = await BackupService.restoreBackup(uri, PASSWORD, {
+        removeOldPin: true,
+      });
+
+      expect(result.records.map((r) => [r.id, r.outcome])).toEqual([
+        ['file-1', 'added'],
+        ['orphan-v2', 'added-new-id'],
+      ]);
+      const storedId = result.records[1].storedId!;
+      expect(typeof storedId).toBe('string');
+      expect(storedId).not.toBe('orphan-v2');
+      expect(foundRecords()).toEqual(records);
+      expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+
+      await setNewPin();
+      expect(foundRecords()).toEqual(records);
+      await expectKey('file-1', one.sk);
+      await expectKey(storedId, orphan.sk);
+      expect(
+        (await AccountSecureStorage.readAccountListStrict()).sort()
+      ).toEqual(['file-1', storedId].sort());
+      expect(readRegistry()).toEqual(['orphan-v2']);
+    }
+  );
+
+  it('a listed found key whose slot reads without the PIN (key-matches) gets a fresh id, and its records stay identical through setupPin', async () => {
+    const { 'orphan-a': orphan } = await foundKeysDevice({
+      formatA: ['orphan-a'],
+    });
+    const records = foundRecordsOf('orphan-a');
+    const one = standard('file-1');
     const uri = await backupFile([
-      standard('file-1').record,
-      standard('orphan-v2').record,
+      one.record,
+      standard('orphan-a', orphan.sk).record,
     ]);
 
-    const error = await BackupService.restoreBackup(uri, PASSWORD, {
+    const result = await BackupService.restoreBackup(uri, PASSWORD, {
       removeOldPin: true,
-    }).catch((e: unknown) => e);
+    });
 
-    expect(error).toBeInstanceOf(BackupError);
-    expect((error as BackupError).message).toBe(FOUND_KEY_IN_BACKUP_TEXT);
-    expect((error as BackupError).code).toBe('RESTORE_FAILED');
-    expect(snapshot()).toEqual(before);
-    expect(await AccountSecureStorage.hasPinStrict()).toBe(true);
-    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+    // The vault is empty and the PIN gone, and the found slot still reads as
+    // this record's key: the in-place route was open to it.
+    expect(SessionKeyVault.isUnlocked()).toBe(false);
+    expect(await slotState('orphan-a', orphan.address)).toBe('key-matches');
+    expect(result.records.map((r) => [r.id, r.outcome])).toEqual([
+      ['file-1', 'added'],
+      ['orphan-a', 'added-new-id'],
+    ]);
+    const storedId = result.records[1].storedId!;
+    expect(storedId).not.toBe('orphan-a');
+    expect(foundRecordsOf('orphan-a')).toEqual(records);
+
+    await setNewPin();
+    expect(foundRecordsOf('orphan-a')).toEqual(records);
+    await expectKey(storedId, orphan.sk);
+    expect((await AccountSecureStorage.readAccountListStrict()).sort()).toEqual(
+      ['file-1', storedId].sort()
+    );
+  });
+
+  it('a registry-only found key whose slot reads without the PIN gets a fresh id, and its records stay identical through setupPin', async () => {
+    const { 'orphan-a': orphan } = await foundKeysDevice({
+      formatA: ['orphan-a'],
+      registryOnly: true,
+    });
+    const records = foundRecordsOf('orphan-a');
+    const uri = await backupFile([
+      standard('file-1').record,
+      standard('orphan-a', orphan.sk).record,
+    ]);
+
+    const result = await BackupService.restoreBackup(uri, PASSWORD, {
+      removeOldPin: true,
+    });
+
+    // With the PIN gone and the vault empty, the found slot reads as this
+    // record's key: the in-place route was open to it.
+    expect(await slotState('orphan-a', orphan.address)).toBe('key-matches');
+    expect(result.records.map((r) => [r.id, r.outcome])).toEqual([
+      ['file-1', 'added'],
+      ['orphan-a', 'added-new-id'],
+    ]);
+    expect(foundRecordsOf('orphan-a')).toEqual(records);
+    await setNewPin();
+    expect(foundRecordsOf('orphan-a')).toEqual(records);
+    await expectKey(result.records[1].storedId!, orphan.sk);
+  });
+
+  it('a mixed backup (a new id, a PIN-wrapped found id, a key-matches found id, a watch record on a found id) leaves every found record identical through setupPin', async () => {
+    const orphans = await foundKeysDevice({
+      v2: ['orphan-v2', 'orphan-w'],
+      formatA: ['orphan-a'],
+    });
+    const ids = ['orphan-v2', 'orphan-a', 'orphan-w'];
+    const before = Object.fromEntries(
+      ids.map((id) => [id, foundRecordsOf(id)])
+    );
+    const one = standard('file-1');
+    const watch = {
+      ...standard('orphan-w').record,
+      type: AccountType.WATCH,
+      mnemonic: undefined,
+    } as BackupAccountData;
+    const uri = await backupFile([
+      one.record,
+      standard('orphan-v2', orphans['orphan-v2'].sk).record,
+      standard('orphan-a', orphans['orphan-a'].sk).record,
+      watch,
+    ]);
+
+    const result = await BackupService.restoreBackup(uri, PASSWORD, {
+      removeOldPin: true,
+    });
+
+    expect(result.records.map((r) => [r.id, r.outcome])).toEqual([
+      ['file-1', 'added'],
+      ['orphan-v2', 'added-new-id'],
+      ['orphan-a', 'added-new-id'],
+      ['orphan-w', 'added-new-id'],
+    ]);
+    const after = () =>
+      Object.fromEntries(ids.map((id) => [id, foundRecordsOf(id)]));
+    expect(after()).toEqual(before);
+    await setNewPin();
+    expect(after()).toEqual(before);
+    await expectKey('file-1', one.sk);
+    await expectKey(result.records[1].storedId!, orphans['orphan-v2'].sk);
+    await expectKey(result.records[2].storedId!, orphans['orphan-a'].sk);
+    const listed = await AccountSecureStorage.readAccountListStrict();
+    for (const id of ids) expect(listed).not.toContain(id);
+  });
+
+  it('a key-less record of every kind on a registry id whose slot is empty is stored under a fresh id, and that id keeps its metadata and registry entry', async () => {
+    const kinds = {
+      'found-watch': { type: AccountType.WATCH },
+      'found-ledger': {
+        type: AccountType.LEDGER,
+        deviceId: 'ledger-device',
+        derivationIndex: 0,
+      },
+      'found-signer': {
+        type: AccountType.REMOTE_SIGNER,
+        signerDeviceId: 'signer-device',
+        pairedAt: new Date().toISOString(),
+      },
+      'found-rekeyed': {
+        type: AccountType.REKEYED,
+        authAddress: algosdk.generateAccount().addr.toString(),
+      },
+      'found-flagged': { type: AccountType.STANDARD, withoutKey: true },
+      'found-pq-flagged': { type: AccountType.FALCON, withoutKey: true },
+    } as const;
+    const ids = Object.keys(kinds);
+    await foundKeysDevice({ formatA: ids, registryOnly: true });
+    // The registry still names each id, but its slot is gone.
+    for (const id of ids) mockPlatform.__secure.delete(SECRET(id));
+    const before = Object.fromEntries(
+      ids.map((id) => [id, foundRecordsOf(id)])
+    );
+    const one = standard('file-1');
+    const keyless = Object.entries(kinds).map(
+      ([id, extra]) =>
+        ({
+          ...standard(id).record,
+          mnemonic: undefined,
+          ...extra,
+        }) as unknown as BackupAccountData
+    );
+    const uri = await backupFile([one.record, ...keyless]);
+
+    const result = await BackupService.restoreBackup(uri, PASSWORD, {
+      removeOldPin: true,
+    });
+
+    expect(result.records.map((r) => [r.id, r.outcome])).toEqual([
+      ['file-1', 'added'],
+      ...ids.map((id) => [id, 'added-new-id']),
+    ]);
+    for (const record of result.records.slice(1)) {
+      expect(record.storedId).not.toBe(record.id);
+    }
+    expect(
+      Object.fromEntries(ids.map((id) => [id, foundRecordsOf(id)]))
+    ).toEqual(before);
+    const listed = await AccountSecureStorage.readAccountListStrict();
+    for (const id of ids) expect(listed).not.toContain(id);
   });
 });
 
@@ -288,12 +541,6 @@ describe('forgotten-PIN restore copy', () => {
     );
     expect(forgottenPinConsentText(SOME, true)).toBe(
       `${SOME_TEXT} ${FOUND_ACCOUNTS_SENTENCE}`
-    );
-  });
-
-  it('the found-key refusal text', () => {
-    expect(FOUND_KEY_IN_BACKUP_TEXT).toBe(
-      "This backup has an account that this phone found from an earlier install. To keep that account's key safe, nothing was changed, and your old PIN was not removed. Enter your PIN to restore this backup, or recover that account from its recovery phrase."
     );
   });
 });
