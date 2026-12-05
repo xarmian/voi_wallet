@@ -261,8 +261,8 @@ export class MultiAccountWalletService {
    * and nothing else is written. A slot that already holds the key keeps the
    * duplicate error; any other slot, a locked vault or an unconfirmed write
    * (a write whose outcome is unknown included) throws the repair's
-   * PostQuantumRefusedError or PostQuantumRepairUnconfirmedError. Any other record at that address keeps
-   * the duplicate error.
+   * PostQuantumRefusedError or PostQuantumRepairUnconfirmedError. Any other
+   * record at that address keeps the duplicate error.
    */
   static async importFalconAccountFromMnemonic(
     request: ImportFalconAccountRequest
@@ -342,8 +342,9 @@ export class MultiAccountWalletService {
    * the phrase owns (falconRecordForPhraseRepair), the phrase's entropy goes
    * into that record's slot through repairFalconRecordSlot. A slot that
    * already holds the key, a record the phrase doesn't own, or a failed read
-   * rethrows `duplicate` unchanged, with nothing written. `entropy` is the
-   * caller's to zero.
+   * rethrows `duplicate` unchanged, with nothing written. A write whose
+   * outcome is unknown throws PostQuantumRepairUnconfirmedError, as the
+   * rekey screen's repair reports it. `entropy` is the caller's to zero.
    */
   private static async repairFalconSlotOnImport(
     entropy: Uint8Array,
