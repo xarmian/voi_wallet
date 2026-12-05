@@ -356,6 +356,37 @@ describe('standard create draft lifetime', () => {
       expect(mockImportAccount).not.toHaveBeenCalled();
     }
   );
+
+  it('a write that a lock overtook does not mark the next draft committed', async () => {
+    AppLockSignal.setUnlocked(true);
+    let finishImport: (value: { id: string }) => void = () => {};
+    mockImportAccount.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishImport = resolve;
+      })
+    );
+    const screen = await renderAtBackupStep();
+    await fireEvent.press(screen.getByTestId('backup-continue'));
+    await completeQuiz(screen, 'backup-verification', MOCK_WORDS);
+    await pressAlertButton('Continue');
+    await waitFor(() => expect(mockImportAccount).toHaveBeenCalledTimes(1));
+
+    await act(() => AppLockSignal.setUnlocked(false));
+    await act(() => AppLockSignal.setUnlocked(true));
+    await fireEvent.press(screen.getByText('Generate New Account'));
+    await act(async () => {
+      finishImport({ id: 'stored-before-lock' });
+    });
+
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Success',
+      expect.anything(),
+      expect.anything()
+    );
+    // The new phrase is still an uncommitted draft: leaving asks first.
+    const event = mockNavigation.remove();
+    expect(event.preventDefault).toHaveBeenCalled();
+  });
 });
 
 it('does not offer copying an uncommitted phrase to the system clipboard', async () => {

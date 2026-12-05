@@ -212,6 +212,9 @@ export default function CreateAccountScreen() {
             mnemonic,
             backupVerified: backupVerifiedAtImport('quiz', true),
           });
+      // A lock or unmount during the write dropped this draft. The account
+      // passed its quiz and is stored; a later draft must not inherit it.
+      if (!stillCurrent()) return;
       draft.markCommitted();
       // A switch failure cannot turn a committed account into a second import.
       try {

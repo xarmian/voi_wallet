@@ -198,6 +198,9 @@ async function setNewPin(screen: Awaited<ReturnType<typeof render>>) {
   await fireEvent.press(screen.getByTestId('complete-setup'));
 }
 
+// A finished onboarding create replaces the stack, so no back reaches the phrase.
+const MAIN_RESET = { index: 0, routes: [{ name: 'Main' }] };
+
 describe("SecuritySetup: I don't know the existing PIN", () => {
   it('asks first; Cancel removes nothing and stays on the step', async () => {
     const slot = await deviceWithFoundKey();
@@ -242,7 +245,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     await setNewPin(screen);
 
     await waitFor(() =>
-      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
     );
     expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
     const wallet = await MultiAccountWalletService.readWalletStrict();
@@ -310,7 +313,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     expect(alertSpy).not.toHaveBeenCalled();
 
     await waitFor(() =>
-      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
     );
     expect(setupSpy).toHaveBeenCalledTimes(1);
     expect(setupSpy).toHaveBeenCalledWith(NEW_PIN, 'pin');
@@ -402,7 +405,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     );
     expect(verifySpy).toHaveBeenCalledTimes(2);
     expect(importSpy).toHaveBeenCalledTimes(1);
-    expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
+    expect(navigation.reset).not.toHaveBeenCalledWith(MAIN_RESET);
     expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
     expect(
       (await MultiAccountWalletService.readWalletStrict())?.accounts ?? []
@@ -419,7 +422,7 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     alertSpy.mockClear();
     await setNewPin(screen);
     await waitFor(() =>
-      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
     );
     expect(alertSpy).not.toHaveBeenCalled();
     expect(importSpy).toHaveBeenCalledTimes(2);

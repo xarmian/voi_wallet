@@ -373,7 +373,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         routes: [{ name: 'Main', params: { screen: 'Home' } }],
       });
       Alert.alert('Success', 'New account created successfully!');
-    } else navigation.navigate('Main');
+    } else {
+      // Reset, not navigate: a pushed Main would leave CreateWallet, still
+      // holding the phrase, under Home where back could reach it.
+      navigation.reset({ index: 0, routes: [{ name: 'Main' }] });
+    }
   };
 
   const showCreateRetry = (retry: () => Promise<void>, error?: unknown) => {

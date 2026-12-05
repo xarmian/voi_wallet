@@ -78,11 +78,10 @@ export function useCreateAccountDraft(
         ]);
       }
     });
+    // Back from SecuritySetup: the phrase may be handed off again. A commit
+    // still in flight keeps its guard.
     const focus = navigation.addListener('focus', () => {
-      if (!committed.current) {
-        inFlight.current = false;
-        handedOff.current = false;
-      }
+      if (!committed.current) handedOff.current = false;
     });
     let wasUnlocked = AppLockSignal.isUnlocked();
     let discardedOnLock = false;

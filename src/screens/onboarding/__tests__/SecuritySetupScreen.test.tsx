@@ -342,6 +342,17 @@ afterEach(() => {
   mockImportStandardAccount.mockReset();
 });
 
+// A finished onboarding create replaces the stack, so no back reaches the phrase.
+const MAIN_RESET = { index: 0, routes: [{ name: 'Main' }] };
+function expectMain(
+  navigation: { navigate: jest.Mock; reset: jest.Mock },
+  source: string | undefined
+) {
+  if (source === 'create')
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
+  else expect(navigation.navigate).toHaveBeenCalledWith('Main');
+}
+
 describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
   it('imports the stored phrase and clears the secret on success', async () => {
     const id = storeMnemonicSecret(FAKE_MNEMONIC);
@@ -364,7 +375,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
     // Cleared on consume — while the screen is still mounted, so this is the
     // import-path clear, not the unmount cleanup.
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -492,7 +503,7 @@ describe('SecuritySetupScreen — mnemonic secret carrier (TASK-224)', () => {
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC })
     );
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -737,7 +748,7 @@ describe('SecuritySetupScreen — import-time backupVerified (TASK-556)', () => 
     expect(mockImportStandardAccount.mock.calls[0][0]).toEqual(
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC, backupVerified: want })
     );
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expectMain(navigation, params.source);
     await screen.unmount();
   });
 
@@ -871,7 +882,7 @@ describe('SecuritySetupScreen — orphan PIN healing (TASK-413)', () => {
         });
         expect(mockImportStandardAccount).not.toHaveBeenCalled();
       }
-      expect(navigation.navigate).toHaveBeenCalledWith('Main');
+      expectMain(navigation, source);
       await screen.unmount();
     }
   );
@@ -1034,6 +1045,9 @@ describe('TASK-514: refresh before leaving security setup', () => {
       navigation.navigate.mockImplementation(() => {
         events.push('navigate');
       });
+      navigation.reset.mockImplementation(() => {
+        events.push('navigate');
+      });
       await enterPin(screen);
       await act(async () => {
         void mockCompleteOnPress.current!();
@@ -1045,11 +1059,12 @@ describe('TASK-514: refresh before leaving security setup', () => {
           : ['setup', 'import', 'refresh']
       );
       expect(navigation.navigate).not.toHaveBeenCalled();
+      expect(navigation.reset).not.toHaveBeenCalled();
       expect(navigation.emitBeforeRemove()).toBe(true);
       await act(async () => {
         pending.resolve();
       });
-      expect(navigation.navigate).toHaveBeenCalledWith('Main');
+      expectMain(navigation, source);
       expect(events).toEqual(
         source === 'restore'
           ? ['setup', 'refresh', 'navigate']
@@ -1516,7 +1531,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
       expect.objectContaining({ mnemonic: FAKE_MNEMONIC })
     );
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -1604,7 +1619,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     );
     expectNothingStored();
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -1640,7 +1655,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expectNothingStored();
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 
@@ -1673,7 +1688,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     expect(mockAuthSetupPin).toHaveBeenCalledTimes(1);
     expect(mockImportStandardAccount).toHaveBeenCalledTimes(1);
     expect(getAccountSecret(id)).toBeUndefined();
-    expect(navigation.navigate).toHaveBeenCalledWith('Main');
+    expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET);
     await screen.unmount();
   });
 

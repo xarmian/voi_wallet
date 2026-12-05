@@ -1418,9 +1418,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // persist: it re-wraps any pre-existing device-key accounts under the new
     // secret (verify-before-delete) so first-time setup can never strand keys.
     await AccountSecureStorage.setupPin(secret, source);
+    // Setting the first PIN is activity: without this the inactivity check
+    // measures from app launch and can lock mid-setup, which discards a
+    // create flow's phrase before its account is stored.
     setAuthState((prev) => ({
       ...prev,
       hasPin: true,
+      lastActivity: Date.now(),
     }));
   };
 

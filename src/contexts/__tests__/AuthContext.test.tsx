@@ -1277,6 +1277,33 @@ describe('AuthContext — inactivity timeout lock', () => {
     expect(mockEnterLocked).toHaveBeenCalled();
   });
 
+  it('setting the first PIN after a long setup is activity, so it does not lock at once', async () => {
+    mockHasWalletStrict.mockResolvedValue(false);
+    mockHasPinStrict.mockResolvedValue(false);
+    const { result } = await mountAuth();
+    expect(result.current.authState.isAuthenticated).toBe(true);
+
+    // A slow onboarding: the phrase is written down for longer than the
+    // 5-minute timeout while no PIN exists, so nothing can lock yet.
+    await act(async () => {
+      jest.advanceTimersByTime(10 * 60 * 1000);
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      await result.current.setupPin(TEST_PIN);
+    });
+    // The next activity checks run with a PIN set; the timeout starts now.
+    await act(async () => {
+      jest.advanceTimersByTime(60 * 1000);
+      await Promise.resolve();
+    });
+
+    expect(result.current.authState.hasPin).toBe(true);
+    expect(result.current.authState.isLocked).toBe(false);
+    expect(result.current.authState.isAuthenticated).toBe(true);
+  });
+
   it('does NOT lock while activity keeps getting refreshed', async () => {
     const { result } = await mountAuth();
 
