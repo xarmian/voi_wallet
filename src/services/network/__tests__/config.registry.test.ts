@@ -1,0 +1,112 @@
+import { NetworkId } from '@/types/network';
+import {
+  NETWORK_REGISTRY,
+  DEFAULT_NETWORK_ID,
+  validateRegistry,
+  chainIdFor,
+  networkByAlias,
+  networkByChainId,
+  networkByGenesisHashHex,
+  explorerUrl,
+} from '../config';
+import { Buffer } from 'buffer';
+
+describe('network registry', () => {
+  it('validates the built-in registry and derives the default from its order', () => {
+    expect(() => validateRegistry()).not.toThrow();
+    expect(DEFAULT_NETWORK_ID).toBe(NETWORK_REGISTRY[0].id);
+    expect(NETWORK_REGISTRY.map(chainIdFor)).toEqual([
+      'algorand:r20fSQI8gWe_kFZziNonSPCXLwcQmH_n',
+      'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k',
+    ]);
+  });
+
+  it.each(['id', 'genesisHash'] as const)('rejects duplicate %s', (field) => {
+    const [first, second] = NETWORK_REGISTRY;
+    expect(() =>
+      validateRegistry([first, { ...second, [field]: first[field] }])
+    ).toThrow();
+  });
+
+  it('rejects colliding derived chain ids even with distinct full hashes', () => {
+    const [first, second] = NETWORK_REGISTRY;
+    const bytes = Buffer.from(first.genesisHash, 'base64');
+    bytes[31] ^= 1;
+    expect(() =>
+      validateRegistry([
+        first,
+        { ...second, genesisHash: bytes.toString('base64') },
+      ])
+    ).toThrow();
+  });
+
+  it.each([
+    { claims: true },
+    { messaging: { storageScope: '' } },
+    {
+      messaging: { storageScope: '' },
+      mimir: { apiUrl: 'https://example.com' },
+    },
+  ])('rejects capabilities with missing dependencies: %j', (capabilities) => {
+    expect(() =>
+      validateRegistry([
+        {
+          ...NETWORK_REGISTRY[0],
+          capabilities,
+        } as (typeof NETWORK_REGISTRY)[number],
+      ])
+    ).toThrow();
+  });
+
+  it('rejects insecure endpoint and capability URLs', () => {
+    const cfg = NETWORK_REGISTRY[0];
+    expect(() =>
+      validateRegistry([
+        { ...cfg, algod: { ...cfg.algod, url: 'http://example.com' } },
+      ])
+    ).toThrow();
+    expect(() =>
+      validateRegistry([
+        { ...cfg, capabilities: { mimir: { apiUrl: 'http://example.com' } } },
+      ])
+    ).toThrow();
+    expect(() =>
+      validateRegistry([
+        {
+          ...cfg,
+          explorer: { ...cfg.explorer, tx: 'http://example.com/{id}' },
+        },
+      ])
+    ).toThrow();
+  });
+
+  it.each([
+    ['voi-mainnet', NetworkId.VOI_MAINNET],
+    ['voimain-v1.0', NetworkId.VOI_MAINNET],
+    ['voi', NetworkId.VOI_MAINNET],
+    ['algorand-mainnet', NetworkId.ALGORAND_MAINNET],
+    ['algorand', NetworkId.ALGORAND_MAINNET],
+    ['mainnet-v1.0', NetworkId.ALGORAND_MAINNET],
+  ])('resolves alias %s', (alias, id) => {
+    expect(networkByAlias(alias)?.id).toBe(id);
+  });
+
+  it('derives identity lookups and preserves explorer paths', () => {
+    for (const cfg of NETWORK_REGISTRY) {
+      expect(networkByChainId(chainIdFor(cfg))).toBe(cfg);
+      expect(
+        networkByGenesisHashHex(
+          Buffer.from(cfg.genesisHash, 'base64').toString('hex')
+        )
+      ).toBe(cfg);
+    }
+    expect(networkByAlias('unknown')).toBeUndefined();
+    expect(networkByChainId('unknown')).toBeUndefined();
+    expect(explorerUrl(NetworkId.VOI_MAINNET, 'tx', 'TX')).toBe(
+      'https://block.voi.network/explorer/transaction/TX'
+    );
+    expect(explorerUrl(NetworkId.ALGORAND_MAINNET, 'address', 'ADDR')).toBe(
+      'https://allo.info/account/ADDR'
+    );
+  });
+});
