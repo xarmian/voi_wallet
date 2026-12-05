@@ -718,7 +718,16 @@ export function resolveNetworkFromAuthority(
   defaultForScheme?: Arc0090Scheme
 ): NetworkId | null {
   if (authority.type === 'genesis-hash' && authority.value) {
-    return GENESIS_HASH_MAP[authority.value] || null;
+    const hash = authority.value
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '');
+    if (hash.length > 43) return null;
+    return (
+      Object.entries(GENESIS_HASH_MAP).find(([prefix]) =>
+        hash.startsWith(prefix)
+      )?.[1] ?? null
+    );
   }
 
   if (authority.type === 'network-alias' && authority.value) {
