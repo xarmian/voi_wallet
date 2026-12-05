@@ -147,6 +147,35 @@ describe('walletStore and a post-quantum account', () => {
       expect.objectContaining({ messages: false, voiPayments: true })
     );
   });
+
+  it('importFalconAccount keeps the account state of a record whose key it put back', async () => {
+    const account = {
+      id: 'pq-3',
+      address: ADDRESS,
+      type: AccountType.FALCON,
+    };
+    const existing = { marker: 'existing state' };
+    useWalletStore.setState({
+      accountStates: { 'pq-3': existing } as never,
+    });
+    mockImportFalconAccount.mockResolvedValue({
+      account,
+      publicKey: new Uint8Array(0),
+      repaired: true,
+    });
+    mockGetCurrentWallet.mockResolvedValue({ accounts: [account] });
+
+    const result = await useWalletStore.getState().importFalconAccount({
+      mnemonic: 'phrase',
+    });
+
+    expect(result).toMatchObject({ repaired: true });
+    expect(useWalletStore.getState().accountStates['pq-3']).toBe(existing);
+    expect(useWalletStore.getState().wallet!.accounts).toEqual([account]);
+    // Its subscription was already set up: an upsert with the defaults would
+    // overwrite the preferences the user chose for it.
+    expect(mockSubscribeAccount).not.toHaveBeenCalled();
+  });
 });
 
 it('has no create-before-backup store action', () => {

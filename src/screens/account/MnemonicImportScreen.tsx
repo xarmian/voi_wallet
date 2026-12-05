@@ -712,7 +712,8 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             },
           });
           partialFailure = result.postQuantumFailed;
-          addedCount = result.added.length;
+          // A key put back counts as imported, never as "0 added".
+          addedCount = result.added.length + result.keyRestored.length;
         } else {
           await importAccount({
             type: AccountType.STANDARD,

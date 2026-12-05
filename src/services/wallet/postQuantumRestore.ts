@@ -38,9 +38,12 @@ export interface PhraseImporters {
   importStandard: (
     request: ImportAccountRequest
   ) => Promise<{ id: string; address: string }>;
-  importPostQuantum: (
-    request: ImportFalconAccountRequest
-  ) => Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }>;
+  /** `repaired`: the record was already here and its key was put back. */
+  importPostQuantum: (request: ImportFalconAccountRequest) => Promise<{
+    account: FalconAccountMetadata;
+    publicKey: Uint8Array;
+    repaired?: true;
+  }>;
 }
 
 export interface ImportResolvedPhraseInput {
@@ -56,6 +59,8 @@ export interface ImportResolvedPhraseInput {
 export interface ImportResolvedPhraseResult {
   added: RestoreNoticeAccount[];
   alreadyPresent: RestoreNoticeAccount[];
+  /** Already in the wallet with an empty key slot; the key was put back. */
+  keyRestored: RestoreNoticeAccount[];
   /** Why the post-quantum account wasn't added after the standard one was. */
   postQuantumFailed?: string;
 }
@@ -127,9 +132,10 @@ async function postQuantumTakenError(
 /**
  * Imports the accounts `plan` names. An account already in the wallet is
  * reported, not refused, unless every planned account is already here (then
- * AccountExistsError, the existing duplicate copy). A post-quantum failure
- * after the standard account was added is a partial success. Any other
- * failure is thrown.
+ * AccountExistsError, the existing duplicate copy). A post-quantum account
+ * already here whose key the import put back is reported as a key restored,
+ * a success with no salt scan. A post-quantum failure after the standard
+ * account was added is a partial success. Any other failure is thrown.
  */
 export async function importResolvedPhrase(
   input: ImportResolvedPhraseInput
@@ -139,6 +145,7 @@ export async function importResolvedPhrase(
   const epoch = wipeEpoch();
   const added: RestoreNoticeAccount[] = [];
   const alreadyPresent: RestoreNoticeAccount[] = [];
+  const keyRestored: RestoreNoticeAccount[] = [];
   let postQuantumFailed: string | undefined;
   let falcon:
     { account: FalconAccountMetadata; publicKey: Uint8Array } | undefined;
@@ -164,7 +171,7 @@ export async function importResolvedPhrase(
 
   if (plan !== 'standard') {
     try {
-      falcon = await importers.importPostQuantum({
+      const imported = await importers.importPostQuantum({
         mnemonic,
         // With both, the name goes to the standard account; this one gets
         // the numbered post-quantum default.
@@ -172,7 +179,17 @@ export async function importResolvedPhrase(
         backupVerified,
       });
       postQuantumInWallet = true;
-      added.push({ kind: 'post-quantum', address: falcon.account.address });
+      const entry: RestoreNoticeAccount = {
+        kind: 'post-quantum',
+        address: imported.account.address,
+      };
+      // A record that was already here keeps its scan summary: none started.
+      if (imported.repaired) {
+        keyRestored.push(entry);
+      } else {
+        falcon = imported;
+        added.push(entry);
+      }
     } catch (error) {
       // Already present only when the record at F is a post-quantum one; a
       // watch account (say) at F holds no key, so it is a failure.
@@ -195,7 +212,7 @@ export async function importResolvedPhrase(
     }
   }
 
-  if (added.length === 0) {
+  if (added.length + keyRestored.length === 0) {
     throw new AccountExistsError('Account already exists in wallet');
   }
 
@@ -203,6 +220,7 @@ export async function importResolvedPhrase(
     source: 'phrase',
     added,
     alreadyPresent,
+    keyRestored,
     postQuantumFailed,
     postQuantumUnavailable: resolution?.postQuantumUnavailable ?? false,
     // Offered once the account they're rekeyed to is in the wallet, so the
@@ -217,7 +235,9 @@ export async function importResolvedPhrase(
     scans: [],
   };
   // A wipe removed what was added: nothing to show or scan.
-  if (wipedSince(epoch)) return { added, alreadyPresent, postQuantumFailed };
+  if (wipedSince(epoch)) {
+    return { added, alreadyPresent, keyRestored, postQuantumFailed };
+  }
   const store = useRestoreNoticeStore.getState();
   // The notice this replaces leaves its scans nowhere to report, so they
   // stop. A restore that starts a scan also stops a background re-run (which
@@ -236,7 +256,7 @@ export async function importResolvedPhrase(
     }).catch(() => {});
   }
 
-  return { added, alreadyPresent, postQuantumFailed };
+  return { added, alreadyPresent, keyRestored, postQuantumFailed };
 }
 
 function setOfferState(address: string, state: OfferState): void {
