@@ -4,6 +4,7 @@ import { resolveAddressOrName } from '@/utils/address';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { render, act, fireEvent } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
+import { TransactionService } from '@/services/transactions';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -36,6 +37,7 @@ jest.mock('@/services/network', () => ({
         mockGetAccountBalance(networkId, address),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
       getSingleAssetBalance: mockGetSingleAssetBalance,
+      estimateTransactionFee: async () => 1000,
       getAlgodClient: () => ({
         accountInformation: () => ({
           do: async () => ({ amount: 0, assets: [] }),
@@ -56,6 +58,21 @@ jest.mock('@/services/transactions', () => ({
     estimateTransactionCost: (...args: unknown[]) =>
       mockEstimateTransactionCost(...args),
     validateTransaction: jest.fn(async () => []),
+  },
+}));
+
+// Native boundaries unused by validation.
+jest.mock('@/services/ledger/transport', () => ({
+  ledgerTransportService: {},
+}));
+jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
+jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
+jest.mock('@/services/security/transactionTracker', () => ({
+  TransactionTracker: { validateNewTransaction: async () => [] },
+}));
+jest.mock('@/services/transactions/arc200', () => ({
+  Arc200TransactionService: {
+    estimateArc200TransferCost: async () => ({ total: 1000 }),
   },
 }));
 
@@ -273,6 +290,7 @@ beforeEach(async () => {
   );
   mockEstimateTransactionCost.mockResolvedValue({ fee: 1000 });
   mockGetSingleAssetBalance.mockResolvedValue(null);
+  jest.mocked(TransactionService.validateTransaction).mockResolvedValue([]);
   jest.mocked(SecureKeyManager.getSigningInfo).mockResolvedValue({
     canSign: false,
     signingAddress: 'ADDR',
@@ -602,5 +620,122 @@ it('uses the generic selection error until the current route options finish load
   });
   expect(alert).toHaveBeenCalledWith('Error', 'Asset not selected');
   expect(alert).not.toHaveBeenCalledWith('Not available', expect.anything());
+  await screen.unmount();
+});
+
+it.each(['asset mapping', 'native mapping'] as const)(
+  'sends a held mapped ARC-200 through %s as ARC-200 without ASA opt-in',
+  async (path) => {
+    mockActiveAccount = { id: 'a1', address: PAYEE };
+    mockBalances[VOI].assets = [
+      {
+        assetId: 302190,
+        contractId: 302190,
+        assetType: 'arc200',
+        amount: 3_000_000n,
+        decimals: 6,
+        symbol: 'aUSDC',
+      },
+    ];
+    const mappings = [
+      mapping('usdc', [
+        token(NetworkId.VOI_MAINNET, 302190),
+        token(NetworkId.ALGORAND_MAINNET, 31566704),
+        ...(path === 'native mapping' ? [token(NetworkId.VOI_MAINNET, 0)] : []),
+      ]),
+    ];
+    setMappedBalances(mappings);
+    mockRouteParams =
+      path === 'asset mapping'
+        ? {
+            assetId: 302190,
+            networkId: VOI,
+            mappingId: 'usdc',
+            recipient: PAYEE,
+          }
+        : { networkId: VOI, recipient: PAYEE };
+    jest.mocked(SecureKeyManager.getSigningInfo).mockResolvedValue({
+      canSign: true,
+      signingAddress: PAYEE,
+      isRekeyed: false,
+      scheme: 'ed25519',
+    });
+    // Exercise the real validation branches with only external services mocked.
+    const realTransactions = jest.requireActual<
+      typeof import('@/services/transactions')
+    >('@/services/transactions');
+    jest
+      .mocked(TransactionService.validateTransaction)
+      .mockImplementation(
+        realTransactions.TransactionService.validateTransaction
+      );
+    const alert = jest.spyOn(Alert, 'alert');
+    const screen = await render(<SendScreen />);
+    await act(async () => {});
+    if (path === 'native mapping') {
+      await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-302190`));
+    }
+    expect(screen.getByTestId('selected-asset').props.children).toBe(
+      `${VOI}:302190`
+    );
+    await prepareSend(screen);
+    await act(async () => {
+      await mockButtonPress.get('Send Transaction')!();
+    });
+    expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        assetType: 'arc200',
+        contractId: 302190,
+        assetId: undefined,
+        networkId: VOI,
+      }),
+      expect.anything()
+    );
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({
+        assetType: 'arc200',
+        contractId: 302190,
+        assetId: 302190,
+        networkId: VOI,
+      })
+    );
+    await screen.unmount();
+  }
+);
+
+it('keeps a mapped ASA send as an ASA', async () => {
+  mockBalances[ALGO].assets = [holding(31566704)];
+  setMappedBalances([
+    mapping('usdc', [
+      token(NetworkId.ALGORAND_MAINNET, 31566704),
+      token(NetworkId.VOI_MAINNET, 302190),
+    ]),
+  ]);
+  mockRouteParams = { assetId: 31566704, networkId: ALGO, recipient: PAYEE };
+  const screen = await render(<SendScreen />);
+  await prepareSend(screen);
+  await act(async () => {
+    await mockButtonPress.get('Send Transaction')!();
+  });
+  expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+    expect.objectContaining({
+      assetType: 'asa',
+      assetId: 31566704,
+      contractId: undefined,
+      networkId: ALGO,
+    }),
+    expect.anything()
+  );
+  expect(mockNavigate).toHaveBeenCalledWith(
+    'TransactionConfirmation',
+    expect.objectContaining({
+      assetType: 'asa',
+      assetId: 31566704,
+      contractId: undefined,
+      networkId: ALGO,
+    })
+  );
   await screen.unmount();
 });

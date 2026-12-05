@@ -559,6 +559,8 @@ export default function SendScreen() {
       sourceBalances: (a.sourceBalances ?? []).map((s) => ({
         networkId: s.networkId,
         assetId: s.balance.assetId,
+        assetType: s.balance.assetType,
+        contractId: s.balance.contractId,
         // bigint amounts don't survive JSON; keep as string and BigInt() later.
         amount: s.balance.amount.toString(),
         decimals: s.balance.decimals,
@@ -586,6 +588,8 @@ export default function SendScreen() {
         sourceBalances: {
           networkId: NetworkId;
           assetId: number;
+          assetType?: 'asa' | 'arc200' | 'arc72';
+          contractId?: number;
           amount: string;
           decimals: number;
           symbol: string;
@@ -628,7 +632,15 @@ export default function SendScreen() {
             for (const source of mappedAsset.sourceBalances) {
               options.push({
                 networkId: source.networkId,
-                assetId: source.assetId,
+                assetId:
+                  source.assetType === 'arc200'
+                    ? (source.contractId ?? source.assetId)
+                    : source.assetId,
+                assetType: source.assetType,
+                contractId:
+                  source.assetType === 'arc200'
+                    ? (source.contractId ?? source.assetId)
+                    : undefined,
                 balance: BigInt(source.amount),
                 decimals: source.decimals,
                 symbol: source.symbol,
@@ -660,7 +672,15 @@ export default function SendScreen() {
               for (const source of mappedAsset.sourceBalances) {
                 options.push({
                   networkId: source.networkId,
-                  assetId: source.assetId,
+                  assetId:
+                    source.assetType === 'arc200'
+                      ? (source.contractId ?? source.assetId)
+                      : source.assetId,
+                  assetType: source.assetType,
+                  contractId:
+                    source.assetType === 'arc200'
+                      ? (source.contractId ?? source.assetId)
+                      : undefined,
                   balance: BigInt(source.amount),
                   decimals: source.decimals,
                   symbol: source.symbol || contextAssetName || '',
