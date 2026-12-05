@@ -656,6 +656,7 @@ export class DeepLinkService {
   private async handleWalletConnectUri(url: string): Promise<boolean> {
     try {
       if (!isWalletConnectUri(url)) {
+        await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
       }
 
@@ -1371,6 +1372,7 @@ export class DeepLinkService {
             'Unknown Voi URI action:',
             redactSensitiveForLog(parsed.action)
           );
+          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
       }
     } catch (error) {
@@ -1411,6 +1413,7 @@ export class DeepLinkService {
             'No WalletConnect URI found in universal link:',
             redactSensitiveForLog(url)
           );
+          await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
           return false;
         }
       }

@@ -79,9 +79,11 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   const covered = useCoverPaused();
   const wasCovered = useRef(covered);
   const scanInFlight = useRef(false);
-  // A link the wallet just declined to act on. The camera
-  // keeps reporting the code it is pointed at, so without this the same
-  // alert would reopen as soon as it is dismissed.
+  // A code the scanner just declined to act on. The camera keeps reporting
+  // the code it is pointed at, so without this the same alert or screen would
+  // come straight back. Ignore it until the camera reads a different code,
+  // and keep it across a refocus because a declined code's own error screen
+  // returns focus to the scanner.
   const lastRejectedScan = useRef<string | null>(null);
   useEffect(() => {
     if (wasCovered.current && !covered && !scanInFlight.current) {
@@ -262,10 +264,9 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
     }
   };
 
-  // Reset scanner state when component gains focus
+  // Rearm scanning on focus while keeping the last declined code.
   useFocusEffect(
     React.useCallback(() => {
-      lastRejectedScan.current = null;
       setScanned(false);
       setIsProcessing(false);
     }, [])
@@ -291,6 +292,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
       scanInFlight.current = false;
       setScanned(false);
       setIsProcessing(false);
+      lastRejectedScan.current = rawValue;
       showAlert(
         'QR Code Error',
         'QR code data is empty. Please try scanning again.',
@@ -311,6 +313,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
     try {
       const arcImportResult = parseArc0300AccountImportUri(rawValue);
       if (arcImportResult) {
+        lastRejectedScan.current = rawValue;
         showAlert(
           'Account Import QR Code',
           'This is an account import QR code. Please use the Account Import feature from Settings → Import Account → QR Code to import accounts.',
@@ -347,6 +350,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         errorMessage = error.message;
       }
 
+      lastRejectedScan.current = rawValue;
       showAlert('QR Code Error', errorMessage, [
         {
           text: 'Try Again',
@@ -367,7 +371,8 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   const handleCameraScan = (event: { type: string; data: string }) => {
     if (isCovered()) return;
     const value = typeof event.data === 'string' ? event.data.trim() : '';
-    if (value && value === lastRejectedScan.current) return;
+    if (lastRejectedScan.current !== null && value === lastRejectedScan.current)
+      return;
     lastRejectedScan.current = null;
     return handleBarCodeScanned(event);
   };
@@ -385,6 +390,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         // If handled is false, it means an error screen was already shown
         // Don't throw an error here to avoid showing an additional alert
         // Reset scanner state so user can try again
+        lastRejectedScan.current = uri;
         setScanned(false);
         setIsProcessing(false);
       }
@@ -491,6 +497,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
 
     // Check if it's a URL
     if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+      lastRejectedScan.current = cleaned;
       showAlert(
         'URL Detected',
         'This appears to be a web URL. This QR scanner is designed for WalletConnect and Voi URIs.',
