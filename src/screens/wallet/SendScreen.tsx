@@ -1399,7 +1399,12 @@ export default function SendScreen() {
   };
 
   const handleQRScan = () => {
-    (navigation as any).navigate('QRScanner');
+    (navigation as any).navigate('QRScanner', {
+      returnTo: {
+        routeKey: route.key,
+        navigatorKey: navigation.getState()!.key,
+      },
+    });
   };
 
   const handleAccountRecipientSelect = (

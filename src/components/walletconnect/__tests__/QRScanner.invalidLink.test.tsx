@@ -84,3 +84,21 @@ it('after a rejected ARC-0090 scan, adds no alert, ignores the same code, and sc
   expect(mockDeepLink).toHaveBeenNthCalledWith(3, bad);
   expect(alert).not.toHaveBeenCalled();
 });
+
+it('routes a legacy payment once without success or close callbacks', async () => {
+  const uri =
+    'voi://send?to=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ&amount=1000';
+  mockDeepLink.mockResolvedValueOnce(true);
+  const onSuccess = jest.fn();
+  const onClose = jest.fn();
+  const view = await render(
+    <QRScanner onSuccess={onSuccess} onClose={onClose} />
+  );
+  await act(async () =>
+    view.getByTestId('camera').props.onBarcodeScanned({ type: 'qr', data: uri })
+  );
+  expect(mockDeepLink).toHaveBeenCalledTimes(1);
+  expect(mockDeepLink).toHaveBeenCalledWith(uri);
+  expect(onSuccess).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});

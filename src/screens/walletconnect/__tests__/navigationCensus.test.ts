@@ -11,8 +11,10 @@ const directories = [
 const signingFile = 'src/screens/wallet/UniversalTransactionSigningScreen.tsx';
 const bootstrap = 'src/navigation/serviceBootstrap.ts';
 const deeplink = 'src/services/deeplink/index.ts';
-// WalletConnect request/proposal delivery and the scan-driven replace only.
+const send = 'src/screens/wallet/SendScreen.tsx';
+// WalletConnect delivery and scanner navigation entry points only.
 const DELIVERY_FUNCTIONS: Record<string, string[]> = {
+  [send]: ['handleQRScan'],
   [bootstrap]: ['onProposal', 'onRequest'],
   [deeplink]: [
     'onV1CallRequest',
@@ -165,7 +167,28 @@ const ALLOWLIST = new Map([
     'handleSuccess',
     'navigate',
     'navigation',
-    'Payment/address scan opens the Send feature on Home.'
+    'Payment or opener-less value scan pops the root modal back to Main and opens Home Send.'
+  ),
+  allow(
+    qr,
+    'handleSuccess',
+    'dispatch',
+    'navigation',
+    'Value hand-back targets the opener route and navigator before closing the scanner.'
+  ),
+  allow(
+    qr,
+    'handleSuccess',
+    'setParams',
+    'CommonActions',
+    'Creates the qrResult merge action, preserving the opener request params.'
+  ),
+  allow(
+    send,
+    'handleQRScan',
+    'navigate',
+    '(navigation as any)',
+    'Opens the root scanner with the Send route and navigator keys for value hand-back.'
   ),
   allow(
     helperFile,
@@ -207,7 +230,7 @@ const ALLOWLIST = new Map([
     'navigateToRoute',
     'dispatch',
     'this.navigationRef',
-    'Scan replace targets QRScanner when present; optional push stacks proposals.'
+    'Scan replace targets QRScanner when present; optional push stacks proposals; default Main delivery pops only a focused scanner.'
   ),
   allow(
     deeplink,
@@ -228,7 +251,14 @@ const ALLOWLIST = new Map([
     'navigateToRoute',
     'navigate',
     '(this.navigationRef as any)',
-    'Default deep-link routing; only explicit replace/push options alter delivery.'
+    'Default deep-link routing stays unchanged unless Main is requested while the root scanner is focused.'
+  ),
+  allow(
+    deeplink,
+    'navigateToRoute',
+    'navigate',
+    'CommonActions',
+    'Creates Main navigation with pop to remove the focused root scanner instead of pushing a second Main.'
   ),
   allow(
     sessions,
@@ -294,13 +324,15 @@ const COUNTS: Record<string, number> = {
   'src/components/walletconnect/ConnectionStatus.tsx': 0,
   'src/components/walletconnect/DAppInfo.tsx': 0,
   'src/components/walletconnect/LockedRequestGate.tsx': 0,
+  // ARC-0090 and legacy payments delegate to the service without navigation callbacks.
   'src/components/walletconnect/QRScanner.tsx': 0,
   'src/components/walletconnect/RequestAgeLabel.tsx': 0,
   [signingFile]: 7,
-  [qr]: 3,
+  [qr]: 5,
+  [send]: 1,
   'src/screens/walletconnect/SessionProposalScreen.tsx': 10,
   [bootstrap]: 1,
-  [deeplink]: 10,
+  [deeplink]: 12,
   [sessions]: 3,
   [error]: 4,
   'src/screens/walletconnect/WalletConnectPairingScreen.tsx': 1,

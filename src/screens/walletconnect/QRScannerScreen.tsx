@@ -1,7 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { scopedNavigation } from '@/services/navigation/scopedNavigation';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { RouteProp } from '@react-navigation/native';
+import { CommonActions, RouteProp } from '@react-navigation/native';
 import algosdk from 'algosdk';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
@@ -123,14 +123,30 @@ export default function QRScannerScreen({ navigation, route }: Props) {
         ? { qrResult: resolvedAddress ?? sanitized }
         : null);
 
-    if (sendParams) {
-      navigation.navigate('Main', {
-        screen: 'Home',
-        params: {
-          screen: 'Send',
-          params: sendParams,
-        },
+    const returnTo = route.params?.returnTo;
+    if (sendParams && !paymentParams && returnTo) {
+      navigation.dispatch({
+        ...CommonActions.setParams({ qrResult: resolvedAddress ?? sanitized }),
+        source: returnTo.routeKey,
+        target: returnTo.navigatorKey,
       });
+      handleClose();
+      return;
+    }
+
+    if (sendParams) {
+      closedRef.current = true;
+      navigation.navigate(
+        'Main',
+        {
+          screen: 'Home',
+          params: {
+            screen: 'Send',
+            params: sendParams,
+          },
+        },
+        { pop: true }
+      );
 
       return;
     }

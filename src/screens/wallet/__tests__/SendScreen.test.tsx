@@ -143,9 +143,10 @@ jest.mock('@/store/networkStore', () => ({
 }));
 
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: mockRouteParams }),
+  useRoute: () => ({ key: 'send-route', params: mockRouteParams }),
   useNavigation: () => ({
     navigate: mockNavigate,
+    getState: () => ({ key: 'home-stack' }),
     goBack: jest.fn(),
     setParams: jest.fn(),
     dispatch: jest.fn(),
@@ -1435,5 +1436,14 @@ describe('post-quantum send', () => {
       '4.099'
     );
     await settle();
+  });
+});
+
+it('passes its route and navigator keys when scanning a recipient', async () => {
+  const view = await render(<SendScreen />);
+  await settle();
+  await fireEvent.press(view.getByLabelText('Scan recipient QR code'));
+  expect(mockNavigate).toHaveBeenCalledWith('QRScanner', {
+    returnTo: { routeKey: 'send-route', navigatorKey: 'home-stack' },
   });
 });
