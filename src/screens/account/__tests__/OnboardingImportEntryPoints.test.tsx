@@ -42,6 +42,7 @@ jest.mock('@/services/wallet', () => ({
 }));
 jest.mock('@/services/secure', () => ({
   FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
+  PinRemovalRefusedError: class PinRemovalRefusedError extends Error {},
   AccountSecureStorage: {
     hasPin: jest.fn(),
     hasPinStrict: jest.fn(),
