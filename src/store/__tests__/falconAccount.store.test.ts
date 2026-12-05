@@ -172,6 +172,9 @@ describe('walletStore and a post-quantum account', () => {
     expect(result).toMatchObject({ repaired: true });
     expect(useWalletStore.getState().accountStates['pq-3']).toBe(existing);
     expect(useWalletStore.getState().wallet!.accounts).toEqual([account]);
+    // Its subscription was already set up: an upsert with the defaults would
+    // overwrite the preferences the user chose for it.
+    expect(mockSubscribeAccount).not.toHaveBeenCalled();
   });
 });
 

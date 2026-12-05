@@ -1068,8 +1068,10 @@ export const useWalletStore = create<WalletState>()(
           });
         }
 
-        // No messaging key derives from a post-quantum account.
-        if (notificationService.getDeviceId()) {
+        // No messaging key derives from a post-quantum account. A record whose
+        // key was put back keeps the subscription it had: subscribing again
+        // would reset the preferences chosen for it to the defaults.
+        if (!imported.repaired && notificationService.getDeviceId()) {
           notificationService
             .subscribeAccount(imported.account.address, {
               ...DEFAULT_NOTIFICATION_PREFERENCES,
