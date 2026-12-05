@@ -1146,6 +1146,40 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
   });
 
+  it('keeps the edited amount and the scanned recipient when qrResult is merged into the open request', async () => {
+    const request = {
+      recipient: RECIPIENT_A,
+      amount: '100000000',
+      note: 'invoice 7',
+    };
+    mockRouteParams = request;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+
+    // The user edits the amount the request prefilled.
+    await fireEvent.changeText(screen.getByDisplayValue('100'), '5');
+    await settle();
+
+    // The scanner merges a bare scanned address into the open request.
+    await deliver(screen, { ...request, qrResult: RECIPIENT_B });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('5')).toBeTruthy();
+    expect(screen.queryByDisplayValue('100')).toBeNull();
+
+    // Send then clears the consumed qrResult; the request params are unchanged.
+    await deliver(screen, { ...request, qrResult: undefined });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('5')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+  });
+
   it("never writes the previous link's late amount into the new request", async () => {
     const decimals = makeDeferred<{ params: { decimals: number } }>();
     mockGetAssetInfo.mockReturnValue(decimals.promise);

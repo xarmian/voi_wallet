@@ -436,10 +436,16 @@ export default function SendScreen() {
     return () => {
       cancelled = true;
     };
-    // `currentNetwork` is the fallback network for the decimals lookup when the
-    // deep link omits one (see prefillNetworkId above); it must be a dependency
-    // so the prefill re-resolves if that fallback changes.
-  }, [routeParams, currentNetwork, optionRouteKey]);
+    // Keyed on the request, not on the params object: every request field the
+    // prefill reads is part of optionRouteKey, while a scanned `qrResult`
+    // merged into the open request (and its later clear) changes only the
+    // params object and must not re-apply the request's recipient, amount,
+    // note or fee over the user's edits. The same request delivered again
+    // therefore leaves the form as the user left it. `currentNetwork` is the fallback network for the decimals
+    // lookup when the deep link omits one (see prefillNetworkId above); it must
+    // be a dependency so the prefill re-resolves if that fallback changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- routeParams is read at the commit where optionRouteKey (which covers every request field read here) or currentNetwork changed; a qrResult-only params change must not re-run the prefill.
+  }, [optionRouteKey, currentNetwork]);
 
   const activeAccount = useActiveAccount();
 
