@@ -87,6 +87,7 @@ interface SendScreenRouteParams {
   asset?: string;
   fee?: string; // Transaction fee in microunits from URI
   isXnote?: boolean; // Whether the note is non-modifiable (xnote)
+  qrResult?: string; // Scanned data handed back by the QR scanner
 }
 
 export default function SendScreen() {
@@ -235,9 +236,45 @@ export default function SendScreen() {
   // Track if note is non-modifiable (xnote from ARC-0090)
   const [isNoteReadOnly, setIsNoteReadOnly] = useState(false);
 
+  // Identifies the request Send was opened for. A new payment request for the
+  // same asset and network is still a new request, so its prefill fields are
+  // part of the key: a manual pick never carries over from an earlier one.
+  // qrResult is left out because Send clears it after reading it.
+  const optionRouteKey = JSON.stringify([
+    routeParams?.asset,
+    routeParams?.assetId,
+    routeParams?.networkId,
+    contextMappingId,
+    routeParams?.recipient,
+    routeParams?.amount,
+    routeParams?.note,
+    routeParams?.label,
+    routeParams?.fee,
+    routeParams?.isXnote,
+  ]);
+  // The request the prefill below last ran for (null before the first run).
+  const prefilledRouteKey = useRef<string | null>(null);
+
   // Pre-fill form fields from payment request parameters
   useEffect(() => {
     let cancelled = false;
+    if (prefilledRouteKey.current !== optionRouteKey) {
+      const isFirstRun = prefilledRouteKey.current === null;
+      prefilledRouteKey.current = optionRouteKey;
+      // React Navigation updates the params of an already-open Send in place,
+      // so the previous request's values would otherwise stay next to the new
+      // one. A QR hand-back (`qrResult`) is the user scanning a recipient into
+      // the request they are filling in, not a new request: their amount and
+      // note stay.
+      if (!isFirstRun && !routeParams?.qrResult) {
+        setRecipientInput('');
+        setAmount('');
+        setNote('');
+        setIsNoteReadOnly(false);
+        setResolvedName(null);
+        setEstimatedFee(0);
+      }
+    }
     if (routeParams) {
       if (
         routeParams.recipient &&
@@ -339,7 +376,7 @@ export default function SendScreen() {
     // `currentNetwork` is the fallback network for the decimals lookup when the
     // deep link omits one (see prefillNetworkId above); it must be a dependency
     // so the prefill re-resolves if that fallback changes.
-  }, [routeParams, currentNetwork]);
+  }, [routeParams, currentNetwork, optionRouteKey]);
 
   const activeAccount = useActiveAccount();
 
@@ -365,22 +402,6 @@ export default function SendScreen() {
   } | null>(null);
 
   const userPick = useRef<SendOption | null>(null);
-  // Identifies the request Send was opened for. A new payment request for the
-  // same asset and network is still a new request, so its prefill fields are
-  // part of the key: a manual pick never carries over from an earlier one.
-  // qrResult is left out because Send clears it after reading it.
-  const optionRouteKey = JSON.stringify([
-    routeParams?.asset,
-    routeParams?.assetId,
-    routeParams?.networkId,
-    contextMappingId,
-    routeParams?.recipient,
-    routeParams?.amount,
-    routeParams?.note,
-    routeParams?.label,
-    routeParams?.fee,
-    routeParams?.isXnote,
-  ]);
   const [completedOptionRoute, setCompletedOptionRoute] = useState<
     string | null
   >(null);

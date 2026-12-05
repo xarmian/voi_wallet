@@ -146,7 +146,12 @@ jest.mock('@react-navigation/native', () => ({
     dispatch: jest.fn(),
   }),
   CommonActions: { navigate: jest.fn() },
-  useFocusEffect: () => {},
+  // The screen is always focused here: run the focus callback as an effect,
+  // re-running when the callback changes, as the real hook does while focused.
+  useFocusEffect: (callback: () => void | (() => void)) => {
+    const { useEffect } = require('react');
+    useEffect(() => callback(), [callback]);
+  },
 }));
 
 jest.mock('@/hooks/useThemedStyles', () => ({
@@ -616,6 +621,138 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     expect(assetInfoNetworks).not.toContain(ALGO);
     expect(screen.getByDisplayValue('1')).toBeTruthy();
     await settle();
+  });
+});
+
+describe('SendScreen: a new payment request replaces the previous one', () => {
+  const RECIPIENT_A = require('algosdk').generateAccount().addr.toString();
+  const RECIPIENT_B = require('algosdk').generateAccount().addr.toString();
+  const NOTE_PLACEHOLDER = 'Add a note...';
+  const RECIPIENT_PLACEHOLDER = 'Enter address';
+  const LINK_1 = {
+    recipient: RECIPIENT_A,
+    amount: '100000000',
+    note: 'invoice 7',
+    isXnote: true,
+    label: 'Shop',
+    fee: '5000',
+  };
+
+  /** Deliver a new set of route params to the already-mounted screen. */
+  const deliver = async (
+    screen: Awaited<ReturnType<typeof render>>,
+    params: Record<string, unknown> | undefined
+  ) => {
+    mockRouteParams = params;
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
+    await settle();
+  };
+
+  it('clears the previous amount, note, label and fee when the new link carries none', async () => {
+    // Keep the link's own fee on screen: an estimate that never settles cannot
+    // replace it.
+    mockEstimateTransactionCost.mockImplementation(() => new Promise(() => {}));
+    mockRouteParams = LINK_1;
+    const screen = await render(<SendScreen />);
+    await settle();
+
+    // Link 1 prefilled everything it carries.
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_A
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+    expect(screen.getByPlaceholderText(NOTE_PLACEHOLDER).props.editable).toBe(
+      false
+    );
+    expect(screen.getByText(/Estimated Fee: 0\.005/)).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.queryByDisplayValue('100')).toBeNull();
+    expect(screen.queryByDisplayValue('invoice 7')).toBeNull();
+    expect(screen.getByPlaceholderText(NOTE_PLACEHOLDER).props.editable).toBe(
+      true
+    );
+    expect(screen.queryByText(/Fixed/)).toBeNull();
+    expect(screen.queryByText(/Shop/)).toBeNull();
+    expect(screen.queryByText(/Estimated Fee/)).toBeNull();
+  });
+
+  it("applies the new link's amount and clears the previous note", async () => {
+    mockRouteParams = LINK_1;
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '2000000' });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '2'
+    );
+    const noteInput = screen.getByPlaceholderText(NOTE_PLACEHOLDER);
+    expect(noteInput.props.value).toBe('');
+    expect(noteInput.props.editable).toBe(true);
+  });
+
+  it('keeps the typed amount and note when a scanned address comes back', async () => {
+    mockRouteParams = {
+      recipient: RECIPIENT_A,
+      amount: '100000000',
+      note: 'invoice 7',
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+
+    // The scanner hands a bare address back as `qrResult` only.
+    await deliver(screen, { qrResult: RECIPIENT_B });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+
+    // Send then clears the consumed qrResult from its params.
+    await deliver(screen, { qrResult: undefined });
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.getByDisplayValue('100')).toBeTruthy();
+    expect(screen.getByDisplayValue('invoice 7')).toBeTruthy();
+  });
+
+  it("never writes the previous link's late amount into the new request", async () => {
+    const decimals = makeDeferred<{ params: { decimals: number } }>();
+    mockGetAssetInfo.mockReturnValue(decimals.promise);
+    mockRouteParams = { networkId: VOI, asset: '12345', amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockGetAssetInfo).toHaveBeenCalledWith(VOI, 12345);
+
+    await deliver(screen, { recipient: RECIPIENT_B });
+
+    // Link 1's decimals lookup finishes only after link 2 arrived.
+    await act(async () => {
+      decimals.resolve({ params: { decimals: 6 } });
+    });
+    await settle();
+
+    expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(
+      RECIPIENT_B
+    );
+    expect(screen.queryByDisplayValue('1')).toBeNull();
+    expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('');
   });
 });
 
