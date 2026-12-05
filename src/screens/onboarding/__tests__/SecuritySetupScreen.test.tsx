@@ -45,6 +45,7 @@ jest.mock('@/services/wallet', () => ({
 
 jest.mock('@/services/secure', () => ({
   FoundKeyNeedsPinError: class FoundKeyNeedsPinError extends Error {},
+  PinRemovalRefusedError: class PinRemovalRefusedError extends Error {},
   AccountSecureStorage: {
     PASSPHRASE_MIN_LENGTH: 12,
     hasPinStrict: jest.fn(),
@@ -1760,7 +1761,7 @@ describe('SecuritySetupScreen — found accounts need the existing PIN', () => {
     ).not.toHaveBeenCalled();
     expect(Alert.alert).toHaveBeenLastCalledWith(
       'Error',
-      'The PIN was not removed. Try again.'
+      "Nothing was changed. The PIN can't be removed on this device. Enter the existing PIN to continue, or recover the accounts from their recovery phrase or a backup."
     );
     expect(screen.getByText(STEP_COPY)).toBeTruthy();
     expectNothingStored();

@@ -17,7 +17,8 @@ import ts from 'typescript';
 // one bounded remove each: 71. deleteAccount's two registry writes moved into
 // dropQuarantineRecordsLocked unchanged. The metadata-only undo writes back the
 // prior metadata of an id that was listed before the restore (one bounded
-// set): 72.
+// set): 72. The forgotten-PIN step's unlist of quarantined ids writes each
+// account-list copy (one bounded secure set, one bounded storage set): 74.
 // 35 now call bounded wrappers, one
 // delegates to saveSecret, and 32 remain raw. The unknown journal adds one
 // three raw journal sites (write, late-write repair, reset). Counts prevent a
@@ -43,6 +44,7 @@ const IN_SCOPE = new Set([
   'clearThrottleConfirmed',
   'writeQuarantineScanLocked',
   'writeFoundNoticeSeenLocked',
+  'unlistIdsLocked',
 ]);
 const OUT_OF_SCOPE_CLASSIFIED: Record<string, number> = {
   // The unknown-write journal itself uses its own bounded storage operation.
@@ -111,8 +113,8 @@ test('all original and removal-record write sites stay classified', () => {
   const pending = sites('pinSetupPending.ts');
   const raw = [...secure.raw, ...pending.raw];
   const bounded = [...secure.bounded, ...pending.bounded];
-  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(72);
-  expect(bounded.length).toBe(40);
+  expect(raw.length - 3 + bounded.length + secure.delegated.length).toBe(74);
+  expect(bounded.length).toBe(42);
   expect(secure.delegated).toEqual(['migrateLegacyAccountDataLocked']);
   expect(bounded.every((method) => IN_SCOPE.has(method))).toBe(true);
   const actual = raw.reduce<Record<string, number>>((counts, method) => {

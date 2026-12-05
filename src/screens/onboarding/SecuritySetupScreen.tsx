@@ -9,7 +9,10 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure';
-import { FoundKeyNeedsPinError } from '@/services/secure/AccountSecureStorage';
+import {
+  FoundKeyNeedsPinError,
+  PinRemovalRefusedError,
+} from '@/services/secure/AccountSecureStorage';
 import {
   clearOrphanPin,
   foundAccountsNeedExistingPin,
@@ -76,6 +79,12 @@ const existingSecretMessage = (source: SecretSource) =>
 const unknownSecretMessage = (source: SecretSource) => {
   const noun = secretNoun(source);
   return `Accounts found on this device can only be opened with this device's current ${noun}. If you set a new ${noun}, they won't open in this app, even if you remember the old ${noun} later. Recover them from their recovery phrase or a backup instead.`;
+};
+
+// The removal was refused for a reason a retry cannot change.
+const secretNotRemovableMessage = (source: SecretSource) => {
+  const noun = secretNoun(source);
+  return `Nothing was changed. The ${noun} can't be removed on this device. Enter the existing ${noun} to continue, or recover the accounts from their recovery phrase or a backup.`;
 };
 
 // The kind of the stored credential, to show the right field. A failed read
@@ -238,9 +247,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
     setSubmitting(true);
     try {
       let removed = true;
+      let refused = false;
       try {
         await removePinKeptForFoundAccounts();
-      } catch {
+      } catch (error) {
+        refused = error instanceof PinRemovalRefusedError;
         // A removal that failed part way may still have removed it.
         removed = await withStrictReadTimeout(
           AccountSecureStorage.hasPinStrict()
@@ -260,7 +271,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
       if (!removed) {
         Alert.alert(
           'Error',
-          `The ${secretNoun(existing)} was not removed. Try again.`
+          refused
+            ? secretNotRemovableMessage(existing)
+            : `The ${secretNoun(existing)} was not removed. Try again.`
         );
         return;
       }

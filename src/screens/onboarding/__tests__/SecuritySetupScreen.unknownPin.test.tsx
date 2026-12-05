@@ -98,8 +98,16 @@ jest.mock('@/components/common/GlassButton', () => {
 });
 
 import { Alert, type AlertButton } from 'react-native';
-import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import {
+  AccountSecureStorage,
+  PinRemovalRefusedError,
+} from '@/services/secure/AccountSecureStorage';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
+import {
+  readFoundAccountsSummary,
+  scanFoundAccounts,
+} from '@/services/secure/foundAccounts';
+import { idsNeedingScan } from '@/services/secure/foundAccountsCount';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountType } from '@/types/wallet';
 import { storeMnemonicSecret } from '@/utils/accountQRParser';
@@ -107,11 +115,15 @@ import {
   PIN,
   SECRET,
   addLedger,
+  authed,
+  boot,
+  installPrompter,
   mockPlatform,
   pinWrappedRegistryOnlyOrphan,
   readRegistry,
   resetAll,
   unlock,
+  writeUnboundKey,
 } from '@/services/secure/__tests__/fixtures/task478Helpers';
 import SecuritySetupScreen from '../SecuritySetupScreen';
 
@@ -120,6 +132,10 @@ import SecuritySetupScreen from '../SecuritySetupScreen';
 jest.setTimeout(15000);
 
 const NEW_PIN = '654321';
+const LIST_KEY = 'voi_account_list';
+const TRY_AGAIN = 'The PIN was not removed. Try again.';
+const NO_RETRY =
+  "Nothing was changed. The PIN can't be removed on this device. Enter the existing PIN to continue, or recover the accounts from their recovery phrase or a backup.";
 const STEP_COPY = /already has a PIN, and accounts found on this device/;
 const MNEMONIC = require('algosdk').secretKeyToMnemonic(
   require('algosdk').generateAccount().sk
@@ -148,6 +164,22 @@ async function deviceWithFoundKey(withLedger = false) {
   if (withLedger) await addLedger();
   await pinWrappedRegistryOnlyOrphan();
   return mockPlatform.__secure.get(SECRET('orphan-v2'));
+}
+
+/** PIN set, the given wallet setup, and a PIN-wrapped key that boot
+ *  quarantined while the account list still names it. */
+async function deviceWithListedFoundKey(withLedger = false) {
+  await AccountSecureStorage.setupPin(PIN, 'pin');
+  unlock();
+  if (withLedger) await addLedger();
+  await writeUnboundKey('orphan-v2');
+  await AccountSecureStorage.migrateAccountToV2('orphan-v2', PIN, 'pin');
+  await boot();
+  unlock();
+  expect(readRegistry()).toEqual(['orphan-v2']);
+  expect(await AccountSecureStorage.readAccountListStrict()).toEqual([
+    'orphan-v2',
+  ]);
 }
 
 async function renderAtStep(params: Record<string, unknown>) {
@@ -493,4 +525,175 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
     expect(screen.getByPlaceholderText('Confirm PIN')).toBeTruthy();
     await screen.unmount();
   });
+});
+
+describe("SecuritySetup: I don't know the existing PIN, and it can't be removed", () => {
+  const snapshot = () => ({
+    secure: new Map(mockPlatform.__secure),
+    kv: new Map(mockPlatform.__kv),
+  });
+
+  async function confirmExit(screen: Awaited<ReturnType<typeof render>>) {
+    const [, confirm] = await openExit(screen);
+    alertSpy.mockClear();
+    await act(async () => {
+      await confirm.onPress?.();
+    });
+  }
+
+  it('beside a Ledger account and a listed found key: nothing changes, and the message offers no retry', async () => {
+    await deviceWithListedFoundKey(true);
+    const { screen, navigation } = await renderAtStep({ source: 'ledger' });
+    const before = snapshot();
+
+    await confirmExit(screen);
+
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenLastCalledWith('Error', NO_RETRY);
+    expect(String(alertSpy.mock.calls[0][1])).not.toMatch(/Try again/);
+    expect(snapshot()).toEqual(before);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
+    await screen.unmount();
+  });
+
+  it('a refusal with the PIN still present shows the no-retry message', async () => {
+    await deviceWithFoundKey();
+    const { screen } = await renderAtStep({
+      mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+      source: 'create',
+      backupVerified: true,
+    });
+    removeSpy.mockRejectedValueOnce(
+      new PinRemovalRefusedError(
+        'The PIN cannot be removed while accounts are listed'
+      )
+    );
+
+    await confirmExit(screen);
+
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenLastCalledWith('Error', NO_RETRY);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    await screen.unmount();
+  });
+
+  it('any other failure with the PIN still present keeps the retry message', async () => {
+    await deviceWithFoundKey();
+    const { screen } = await renderAtStep({
+      mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+      source: 'create',
+      backupVerified: true,
+    });
+    removeSpy.mockRejectedValueOnce(new Error('keystore busy'));
+
+    await confirmExit(screen);
+
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).toHaveBeenLastCalledWith('Error', TRY_AGAIN);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+    expect(screen.getByText(STEP_COPY)).toBeTruthy();
+    await screen.unmount();
+  });
+
+  it('a refusal after which the PIN reads as removed takes the success path', async () => {
+    await deviceWithFoundKey();
+    const { screen, navigation } = await renderAtStep({
+      mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+      source: 'create',
+      backupVerified: true,
+    });
+    removeSpy.mockImplementationOnce(async () => {
+      // The once-implementation is spent, so this runs the real removal.
+      await AccountSecureStorage.removeCredentialForForgottenPin();
+      throw new PinRemovalRefusedError('refused');
+    });
+
+    await confirmExit(screen);
+
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+    await setNewPin(screen);
+    await waitFor(() =>
+      expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
+    );
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+    await screen.unmount();
+  });
+});
+
+describe("SecuritySetup: I don't know the existing PIN, beside a listed found key", () => {
+  it.each(['primary', 'legacy'] as const)(
+    'from a %s account list: the exit unlists the key, a new PIN is set, the account created, and the key reads as unreadable',
+    async (copy) => {
+      await deviceWithListedFoundKey();
+      const slot = mockPlatform.__secure.get(SECRET('orphan-v2'));
+      const { screen, navigation } = await renderAtStep({
+        mnemonicSecretId: storeMnemonicSecret(MNEMONIC),
+        source: 'create',
+        backupVerified: true,
+      });
+      if (copy === 'legacy') {
+        // Only the legacy secure-store copy, which the strict read falls back to.
+        mockPlatform.__secure.set(LIST_KEY, mockPlatform.__kv.get(LIST_KEY)!);
+        mockPlatform.__kv.delete(LIST_KEY);
+      }
+
+      const [, confirm] = await openExit(screen);
+      alertSpy.mockClear();
+      await act(async () => {
+        await confirm.onPress?.();
+      });
+
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(removeSpy).toHaveBeenCalledWith({ allowQuarantinedListed: true });
+      expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+      // Each copy that existed is now empty; no absent copy was created.
+      const [written, absent] =
+        copy === 'primary'
+          ? [mockPlatform.__kv, mockPlatform.__secure]
+          : [mockPlatform.__secure, mockPlatform.__kv];
+      expect(written.get(LIST_KEY)).toBe('[]');
+      expect(absent.has(LIST_KEY)).toBe(false);
+
+      await setNewPin(screen);
+      await waitFor(() =>
+        expect(navigation.reset).toHaveBeenCalledWith(MAIN_RESET)
+      );
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+      const wallet = await MultiAccountWalletService.readWalletStrict();
+      expect(wallet?.accounts.map((account) => account.type)).toEqual([
+        AccountType.STANDARD,
+      ]);
+      const created = wallet!.accounts[0].id;
+      expect(await AccountSecureStorage.readAccountListStrict()).toEqual([
+        created,
+      ]);
+      expect(await AccountSecureStorage.getAllAccountIds()).toEqual([created]);
+      expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+      expect(readRegistry()).toEqual(['orphan-v2']);
+
+      SessionKeyVault.set(NEW_PIN, 'pin');
+      const { unregister } = installPrompter(true);
+      try {
+        const summary = await readFoundAccountsSummary();
+        expect(summary.unscannedIds).toEqual(['orphan-v2']);
+        await authed('scan_found_accounts', (cap) =>
+          scanFoundAccounts(idsNeedingScan(summary), cap)
+        );
+        const after = await readFoundAccountsSummary();
+        expect(after.unreadableIds).toEqual(['orphan-v2']);
+        expect(after.rows).toEqual([]);
+      } finally {
+        unregister();
+      }
+      await screen.unmount();
+    }
+  );
 });
