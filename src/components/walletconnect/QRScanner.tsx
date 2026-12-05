@@ -79,7 +79,7 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
   const covered = useCoverPaused();
   const wasCovered = useRef(covered);
   const scanInFlight = useRef(false);
-  // A link the wallet just rejected (its alert already shown). The camera
+  // A link the wallet just declined to act on. The camera
   // keeps reporting the code it is pointed at, so without this the same
   // alert would reopen as soon as it is dismissed.
   const lastRejectedScan = useRef<string | null>(null);
@@ -409,8 +409,9 @@ export default function QRScanner({ onClose, onSuccess }: Props) {
         // Calling onSuccess() would trigger handleSuccess in QRScannerScreen
         // which has a setTimeout that calls goBack(), dismissing the new screen.
       } else {
-        // The service has already shown why. Ignore this same code until the
-        // camera reads a different one, then let the user scan again.
+        // The service did not act on this link (it usually says why in an
+        // alert or prompt). Ignore this same code until the camera reads a
+        // different one, then let the user scan again.
         lastRejectedScan.current = uri;
         setScanned(false);
         setIsProcessing(false);
