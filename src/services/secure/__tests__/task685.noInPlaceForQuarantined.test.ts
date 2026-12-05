@@ -237,6 +237,38 @@ describe('storeAccountForRestore with noInPlaceForQuarantined', () => {
     expect(await slotState('acct-1', key.address)).toBe('key-matches');
   });
 
+  it('a registry id whose slot is empty is stored under a fresh id, and that id keeps its metadata, empty slot and registry entry', async () => {
+    const orphan = await forgottenPinDevice();
+    mockPlatform.__secure.delete(SECRET('orphan-a'));
+    // A key found from an earlier install has no pending-create entry: that
+    // journal is plain storage, which a reinstall clears. The helper planted
+    // the key as an interrupted create, so drop its entry.
+    mockPlatform.__kv.delete('voi_pending_account_creates');
+    const records = recordsOf('orphan-a');
+    expect(records.slot).toBeUndefined();
+    expect(records.legacySlot).toBeUndefined();
+    const registryRead = spyRegistryRead();
+
+    const result = await AccountSecureStorage.storeAccountForRestore(
+      standardMeta('orphan-a', orphan.address),
+      orphan.sk.slice(),
+      AccountSecureStorage.getResetGeneration(),
+      'restore',
+      GUARD
+    );
+
+    expect(result.kind).toBe('written');
+    const written = result as Extract<typeof result, { kind: 'written' }>;
+    expect(written.reassigned).toBe(true);
+    expect(written.id).not.toBe('orphan-a');
+    expect(registryRead).toHaveBeenCalledTimes(1);
+    expect(recordsOf('orphan-a')).toEqual(records);
+    expect(await slotState(written.id, orphan.address)).toBe('key-matches');
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([
+      written.id,
+    ]);
+  });
+
   it('without the guard a registry id whose slot reads key-matches is written in place as before, and the registry is not read', async () => {
     const orphan = await forgottenPinDevice();
     const registryRead = spyRegistryRead();

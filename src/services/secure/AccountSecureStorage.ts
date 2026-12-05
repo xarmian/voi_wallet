@@ -1956,12 +1956,14 @@ export class AccountSecureStorage {
    *    a payload no reader accepts, a surviving legacy blob): the record is
    *    stored under a fresh id whose own slot reads empty first (`written`,
    *    `reassigned`), and the occupied slot is not touched.
-   * With `opts.noInPlaceForQuarantined` (the forgotten-PIN restore), a slot that
-   * reads key-matches is first checked against the quarantine registry, read in
-   * this same task: a found key's id is never written in place (its metadata
-   * and list entry would be overwritten, and the next setupPin would rewrap its
-   * slot), so that record takes the fresh-id route too. Those two are the only
-   * states that take it. Without the option the registry is not read.
+   * With `opts.noInPlaceForQuarantined` (the forgotten-PIN restore), the
+   * record's id is first checked against the quarantine registry, read in this
+   * same task: nothing is ever written under a found key's id, whether its slot
+   * reads key-matches (its metadata and list entry would be overwritten, and
+   * the next setupPin would rewrap its slot) or empty (the restored key would
+   * sit under an id the registry still names as found). That record takes the
+   * fresh-id route too; a found id whose slot holds another key still writes
+   * nothing. Without the option the registry is not read.
    * A slot read, list read, registry read or metadata read that cannot complete
    * throws and writes nothing.
    */
@@ -1986,7 +1988,12 @@ export class AccountSecureStorage {
         account.address,
         kind
       );
-      if (own.state === 'empty') {
+      // Read before any branch below can write under the file id.
+      const quarantined = await this.isQuarantinedUnderGuardLocked(
+        account.id,
+        opts
+      );
+      if (own.state === 'empty' && !quarantined) {
         const token = await this.storeAccountForCreationLocked(
           account,
           privateKey,
@@ -2000,10 +2007,7 @@ export class AccountSecureStorage {
           reassigned: false,
         };
       }
-      if (
-        own.state === 'key-matches' &&
-        !(await this.isQuarantinedUnderGuardLocked(account.id, opts))
-      ) {
+      if (own.state === 'key-matches' && !quarantined) {
         const undo = await this.readMetadataOnlyUndoLocked(
           account.id,
           creationGen
@@ -2020,8 +2024,8 @@ export class AccountSecureStorage {
       if (own.state === 'key-other') {
         return { kind: 'occupied-other' as const, id: account.id };
       }
-      // 'occupied-unreadable', or a found key's id under the guard: the new-id
-      // route.
+      // 'occupied-unreadable', or a found key's id under the guard (empty or
+      // key-matches): the new-id route.
       const id = await this.freshAccountId();
       const fresh = await this.inspectSlotUnderOneVaultState(
         id,
