@@ -83,6 +83,9 @@ import type { BackupAccountData } from '../types';
 const OLD_PIN = '123456';
 const GONE_SLOT = 'voi_account_secret_gone-1';
 const ORPHAN_SLOT = 'voi_account_secret_orphan-1';
+const GONE_METADATA = 'voi_account_metadata_gone-1';
+const LIST_KEY = 'voi_account_list';
+const REGISTRY_KEY = 'voi_reconcile_quarantined_ids';
 const mockPlatform = platform as unknown as {
   __secure: Map<string, string>;
   __kv: Map<string, string>;
@@ -168,13 +171,38 @@ describe('TASK-504 removed-last-account: an orphan quarantined by boot reconcile
     expect(typeof mockPlatform.__secure.get(GONE_SLOT)).toBe('string');
   });
 
-  it('while the account list still names the key the step is refused, nothing changed', async () => {
+  it('while the account list still names the key the step runs: the key leaves both list copies, and its slot, metadata and registry entry are byte-identical', async () => {
     await removedLastAccountDevice();
-    const before = snapshot();
-    await expect(removeOldPinForRestore([standard('file-1')])).rejects.toThrow(
-      /accounts are listed/
+    // Both list copies name the key.
+    mockPlatform.__secure.set(LIST_KEY, mockPlatform.__kv.get(LIST_KEY)!);
+    expect(await AccountSecureStorage.readAccountListStrict()).toContain(
+      'gone-1'
     );
-    expect(snapshot()).toEqual(before);
+    const kept = () => ({
+      slot: mockPlatform.__secure.get(GONE_SLOT),
+      metadataKv: mockPlatform.__kv.get(GONE_METADATA),
+      metadataSecure: mockPlatform.__secure.get(GONE_METADATA),
+      registry: mockPlatform.__kv.get(REGISTRY_KEY),
+    });
+    const before = kept();
+    expect(typeof before.slot).toBe('string');
+    expect(before.registry).toBe(JSON.stringify(['gone-1']));
+
+    await expect(
+      removeOldPinForRestore([standard('file-1')])
+    ).resolves.toBeUndefined();
+
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    for (const copy of [mockPlatform.__kv, mockPlatform.__secure]) {
+      expect(JSON.parse(copy.get(LIST_KEY)!)).not.toContain('gone-1');
+    }
+    expect(await AccountSecureStorage.readAccountListStrict()).not.toContain(
+      'gone-1'
+    );
+    expect(await AccountSecureStorage.getAllAccountIds()).not.toContain(
+      'gone-1'
+    );
+    expect(kept()).toEqual(before);
   });
 
   it('the step runs over it: the quarantined slot, the registry and the unlisted orphan are byte-identical through B and an add-only restore', async () => {

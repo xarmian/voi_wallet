@@ -11,13 +11,18 @@ import * as Crypto from 'expo-crypto';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
   AccountSecureStorage,
+  FoundKeyInBackupError,
   VaultChangedDuringReadError,
 } from '@/services/secure/AccountSecureStorage';
 import type {
   MetadataOnlyUndo,
   RepairResult,
 } from '@/services/secure/AccountSecureStorage';
-import { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT } from './forgottenPinTexts';
+import {
+  FOUND_KEY_IN_BACKUP_TEXT,
+  NOTHING_TO_ADD_TEXT,
+  NO_KEYS_TEXT,
+} from './forgottenPinTexts';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { markPinSetupPending } from '@/services/secure/pinSetupPending';
 import {
@@ -561,6 +566,13 @@ export function planRestore(backupAccounts: BackupAccountData[]): RestorePlan {
  * keep: B, then performFullRestore (which decides "fresh", then sets the
  * breadcrumb, then writes keys). The session vault is emptied first: the step
  * must not carry a verified old PIN past B.
+ *
+ * The removal runs with the found-key flag: inside the key mutex it re-reads
+ * the wallet blob, takes a listed quarantined key (or a listed id with no
+ * secret) off the account list, and refuses a list that names anything else.
+ * A record id in the file that is a quarantined key refuses with
+ * FOUND_KEY_IN_BACKUP_TEXT, since the restore would write over that key's
+ * records.
  */
 export async function removeOldPinForRestore(
   backupAccounts: BackupAccountData[]
@@ -591,8 +603,18 @@ export async function removeOldPinForRestore(
   }
   SessionKeyVault.clear();
   try {
-    await AccountSecureStorage.removeCredentialForForgottenPin();
+    await AccountSecureStorage.removeCredentialForForgottenPin({
+      allowQuarantinedListed: true,
+      readWalletAccounts: async () =>
+        (await MultiAccountWalletService.readWalletStrict())?.accounts ?? [],
+      refuseIfQuarantined: backupAccounts
+        .map((a) => a.id)
+        .filter((id): id is string => typeof id === 'string' && id !== ''),
+    });
   } catch (error) {
+    if (error instanceof FoundKeyInBackupError) {
+      throw new BackupError(FOUND_KEY_IN_BACKUP_TEXT, 'RESTORE_FAILED');
+    }
     throw new BackupError(
       `Failed to remove the old PIN: ${error instanceof Error ? error.message : 'Unknown error'}`,
       'RESTORE_FAILED'

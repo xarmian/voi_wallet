@@ -528,11 +528,6 @@ describe("SecuritySetup: I don't know the existing PIN", () => {
 });
 
 describe("SecuritySetup: I don't know the existing PIN, and it can't be removed", () => {
-  const snapshot = () => ({
-    secure: new Map(mockPlatform.__secure),
-    kv: new Map(mockPlatform.__kv),
-  });
-
   async function confirmExit(screen: Awaited<ReturnType<typeof render>>) {
     const [, confirm] = await openExit(screen);
     alertSpy.mockClear();
@@ -541,22 +536,29 @@ describe("SecuritySetup: I don't know the existing PIN, and it can't be removed"
     });
   }
 
-  it('beside a Ledger account and a listed found key: nothing changes, and the message offers no retry', async () => {
+  it('beside a Ledger account and a listed found key: the key is unlisted, the PIN removed, and setup continues', async () => {
     await deviceWithListedFoundKey(true);
+    const slot = mockPlatform.__secure.get(SECRET('orphan-v2'));
     const { screen, navigation } = await renderAtStep({ source: 'ledger' });
-    const before = snapshot();
 
     await confirmExit(screen);
 
     expect(removeSpy).toHaveBeenCalledTimes(1);
-    expect(alertSpy).toHaveBeenCalledTimes(1);
-    expect(alertSpy).toHaveBeenLastCalledWith('Error', NO_RETRY);
-    expect(String(alertSpy.mock.calls[0][1])).not.toMatch(/Try again/);
-    expect(snapshot()).toEqual(before);
-    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
-    expect(screen.getByText(STEP_COPY)).toBeTruthy();
-    expect(screen.queryByPlaceholderText('Confirm PIN')).toBeNull();
-    expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+    expect(await AccountSecureStorage.readAccountListStrict()).toEqual([]);
+    expect(screen.queryByText(STEP_COPY)).toBeNull();
+
+    await setNewPin(screen);
+
+    await waitFor(() =>
+      expect(navigation.navigate).toHaveBeenCalledWith('Main')
+    );
+    expect(await AccountSecureStorage.verifyPin(NEW_PIN)).toBe(true);
+    const wallet = await MultiAccountWalletService.readWalletStrict();
+    expect(wallet?.accounts.map((account) => account.id)).toEqual(['ledger-1']);
+    expect(mockPlatform.__secure.get(SECRET('orphan-v2'))).toBe(slot);
+    expect(readRegistry()).toEqual(['orphan-v2']);
     await screen.unmount();
   });
 
@@ -651,7 +653,10 @@ describe("SecuritySetup: I don't know the existing PIN, beside a listed found ke
       });
 
       expect(alertSpy).not.toHaveBeenCalled();
-      expect(removeSpy).toHaveBeenCalledWith({ allowQuarantinedListed: true });
+      expect(removeSpy).toHaveBeenCalledWith({
+        allowQuarantinedListed: true,
+        readWalletAccounts: expect.any(Function),
+      });
       expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
       // Each copy that existed is now empty; no absent copy was created.
       const [written, absent] =

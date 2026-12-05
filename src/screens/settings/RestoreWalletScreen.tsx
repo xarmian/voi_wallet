@@ -30,7 +30,10 @@ import OldPinStep from '@/components/backup/OldPinStep';
 import ForgottenPinConsent from '@/components/backup/ForgottenPinConsent';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { ENTER_PIN_INSTEAD_TEXT } from '@/services/backup/forgottenPinCopy';
-import { ORPHAN_PIN_UNVERIFIABLE_MESSAGE } from '@/services/secure/orphanPin';
+import {
+  ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
+  withStrictReadTimeout,
+} from '@/services/secure/orphanPin';
 import { useFalconReadyState } from '@/hooks/useFalconReadyState';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
@@ -114,6 +117,9 @@ export default function RestoreWalletScreen() {
     'checking' | 'none' | 'needed' | 'verified' | 'forgotten'
   >(isOnboarding ? 'checking' : 'none');
   const [showForgottenConsent, setShowForgottenConsent] = useState(false);
+  // On the forgotten step: whether a found key on this phone opens only with
+  // the old PIN. null until the read settles; the consent waits for it.
+  const [foundAccounts, setFoundAccounts] = useState<boolean | null>(null);
   const oldPinEpoch = useRef<number | null>(null);
   const restoreInFlight = useRef(false);
   const validationGeneration = useRef(0);
@@ -182,6 +188,27 @@ export default function RestoreWalletScreen() {
       cancelled = true;
     };
   }, [isOnboarding]);
+
+  // Each entry to the forgotten step reads afresh; leaving drops the answer. A
+  // read that fails or times out shows the warning.
+  const inForgottenStep = oldPin === 'forgotten';
+  useEffect(() => {
+    if (!inForgottenStep) return;
+    let cancelled = false;
+    withStrictReadTimeout(
+      AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict()
+    )
+      .then((found) => {
+        if (!cancelled) setFoundAccounts(found !== false);
+      })
+      .catch(() => {
+        if (!cancelled) setFoundAccounts(true);
+      });
+    return () => {
+      cancelled = true;
+      setFoundAccounts(null);
+    };
+  }, [inForgottenStep]);
 
   // The vault is cleared when the user leaves, the app leaves the foreground,
   // or the session times out; the step returns. One exception: the OS
@@ -639,13 +666,17 @@ export default function RestoreWalletScreen() {
           />
         )}
 
-        {oldPin === 'forgotten' && showForgottenConsent && backupInfo && (
-          <ForgottenPinConsent
-            info={backupInfo}
-            onConfirm={handleConfirmRestore}
-            onCancel={handleCancelConfirmation}
-          />
-        )}
+        {oldPin === 'forgotten' &&
+          showForgottenConsent &&
+          backupInfo &&
+          foundAccounts !== null && (
+            <ForgottenPinConsent
+              info={backupInfo}
+              foundAccounts={foundAccounts}
+              onConfirm={handleConfirmRestore}
+              onCancel={handleCancelConfirmation}
+            />
+          )}
 
         {oldPin === 'forgotten' && !showForgottenConsent && (
           <TouchableOpacity

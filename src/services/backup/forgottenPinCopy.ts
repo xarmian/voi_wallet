@@ -6,9 +6,13 @@
 import { formatAddress } from '@/utils/address';
 import { LEFT_OUT_REASON_TEXT } from './backupReport';
 import type { BackupInfo } from './types';
-import { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT } from './forgottenPinTexts';
+import {
+  FOUND_KEY_IN_BACKUP_TEXT,
+  NOTHING_TO_ADD_TEXT,
+  NO_KEYS_TEXT,
+} from './forgottenPinTexts';
 
-export { NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT };
+export { FOUND_KEY_IN_BACKUP_TEXT, NOTHING_TO_ADD_TEXT, NO_KEYS_TEXT };
 
 export const FORGOT_LINK_TEXT = "I don't remember it";
 /** Back from the forgotten-PIN step to PIN entry. Wording is the seat's, not
@@ -23,6 +27,11 @@ export const CONFIRM_WORD_HINT = `Type ${CONFIRM_WORD} to continue`;
 const LOCKED_KEYS_SENTENCE =
   "Any other key on this phone that's locked with your old PIN, such as an account added after this backup, can't be opened by the app.";
 
+/** Added to the consent text when this phone has found accounts that only the
+ *  old PIN opens. */
+export const FOUND_ACCOUNTS_SENTENCE =
+  "Accounts found on this phone from an earlier install can only be opened with your old PIN. Once it's removed, they won't open in this app, even if you remember the old PIN later. Recover them from their recovery phrase or a backup instead.";
+
 export const NOT_ADDED_REASON_TEXT =
   'Not added. The backup is missing details this account needs.';
 
@@ -35,15 +44,20 @@ export function forgottenPinUnavailable(plan: Plan): string | null {
   return null;
 }
 
-/** The consent text above the list (5.3). */
-export function forgottenPinConsentText(plan: Plan): string {
+/** The consent text above the list (5.3). `foundAccounts`: this phone has
+ *  found accounts that only the old PIN opens. */
+export function forgottenPinConsentText(
+  plan: Plan,
+  foundAccounts = false
+): string {
   const n = plan.addable;
   const accounts = n === 1 ? 'account' : 'accounts';
   const first =
     n === plan.total
       ? `${n} ${accounts} from your backup will be restored, and you'll set a new PIN.`
       : `${n} of the ${plan.total} accounts in your backup will be restored, and you'll set a new PIN. The rest are listed below, with the reason.`;
-  return `Restore without your PIN? ${first} ${LOCKED_KEYS_SENTENCE}`;
+  const text = `Restore without your PIN? ${first} ${LOCKED_KEYS_SENTENCE}`;
+  return foundAccounts ? `${text} ${FOUND_ACCOUNTS_SENTENCE}` : text;
 }
 
 export interface ForgottenPinRow {

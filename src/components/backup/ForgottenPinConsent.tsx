@@ -29,12 +29,15 @@ import {
 
 interface Props {
   info: BackupInfo;
+  /** This phone has found accounts that only the old PIN opens. */
+  foundAccounts?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
 export default function ForgottenPinConsent({
   info,
+  foundAccounts = false,
   onConfirm,
   onCancel,
 }: Props) {
@@ -60,7 +63,7 @@ export default function ForgottenPinConsent({
   return (
     <View style={styles.container}>
       <Text style={styles.text}>
-        {forgottenPinConsentText(info.restorePlan)}
+        {forgottenPinConsentText(info.restorePlan, foundAccounts)}
       </Text>
       {rows.map((row, i) => (
         <Text key={`n-${i}`} style={styles.row}>
