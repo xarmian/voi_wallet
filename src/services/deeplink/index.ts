@@ -961,13 +961,7 @@ export class DeepLinkService {
         case 'payment':
           return await this.handlePaymentUri(
             parsed as Arc0090PaymentUri,
-            // Only a network the URI states (an authority, or the algorand or
-            // voi scheme) is passed on. perawallet:// without an authority
-            // defaults to Voi by guess, so Send may then look for the asset
-            // on any network.
-            parsed.network.type !== 'none' || parsed.scheme !== 'perawallet'
-              ? (targetNetwork ?? undefined)
-              : undefined
+            targetNetwork ?? undefined
           );
         case 'keyreg':
           return await this.handleKeyregUri(parsed as Arc0090KeyregUri);

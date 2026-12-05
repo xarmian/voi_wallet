@@ -712,6 +712,7 @@ function parseAssetQueryUri(uri: string): Arc0090AssetQueryUri | null {
 /**
  * Resolves network authority to a NetworkId
  * Returns null if network cannot be determined or is unsupported
+ * Pera is Algorand-only, so perawallet:// names Algorand like algorand://.
  */
 export function resolveNetworkFromAuthority(
   authority: NetworkAuthority,
@@ -733,7 +734,8 @@ export function resolveNetworkFromAuthority(
   if (authority.type === 'network-alias' && authority.value) {
     const alias = authority.value.toLowerCase();
     if (alias === 'mainnet') {
-      return defaultForScheme === 'algorand'
+      return defaultForScheme === 'algorand' ||
+        defaultForScheme === 'perawallet'
         ? NetworkId.ALGORAND_MAINNET
         : NetworkId.VOI_MAINNET;
     }
@@ -742,10 +744,10 @@ export function resolveNetworkFromAuthority(
 
   // No authority - use default based on scheme
   if (authority.type === 'none') {
-    if (defaultForScheme === 'algorand') {
+    if (defaultForScheme === 'algorand' || defaultForScheme === 'perawallet') {
       return NetworkId.ALGORAND_MAINNET;
     }
-    // Default to Voi for voi:// and perawallet:// in this wallet
+    // Default to Voi for voi:// or when no scheme is provided.
     return NetworkId.VOI_MAINNET;
   }
 
@@ -1011,7 +1013,7 @@ export function createPaymentSummary(parsed: Arc0090PaymentUri): string {
     );
 
     if (isNativeToken) {
-      const tokenName = parsed.scheme === 'algorand' ? 'Algos' : 'VOI';
+      const tokenName = parsed.scheme === 'voi' ? 'VOI' : 'Algos';
       parts.push(`${displayAmount} ${tokenName}`);
     } else {
       parts.push(`${displayAmount} units of asset ${parsed.params.asset}`);

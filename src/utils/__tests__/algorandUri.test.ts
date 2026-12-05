@@ -341,14 +341,14 @@ describe('algorandUri', () => {
       expect(summary).toBe('Send to Bob 1 Algos');
     });
 
-    it('labels the native token "VOI" for the perawallet scheme', () => {
+    it('labels the native token "Algos" for the perawallet scheme', () => {
       const summary = createPaymentSummary(
         base({
           scheme: 'perawallet',
           params: { amount: '3000000', label: 'Bo' },
         })
       );
-      expect(summary).toBe('Send to Bo 3 VOI');
+      expect(summary).toBe('Send to Bo 3 Algos');
     });
 
     it('describes an ASA amount with 0 decimals and the asset id', () => {

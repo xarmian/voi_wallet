@@ -187,10 +187,7 @@ export function createPaymentSummary(parsed: ParsedAlgorandUri): string {
     );
 
     if (isNativeToken) {
-      const tokenName =
-        parsed.scheme === 'voi' || parsed.scheme === 'perawallet'
-          ? 'VOI'
-          : 'Algos';
+      const tokenName = parsed.scheme === 'voi' ? 'VOI' : 'Algos';
       parts.push(`${displayAmount} ${tokenName}`);
     } else {
       parts.push(`${displayAmount} units of asset ${parsed.params.asset}`);
