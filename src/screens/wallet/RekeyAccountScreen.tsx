@@ -1183,11 +1183,13 @@ export default function RekeyAccountScreen() {
                   </Text>
                 </View>
               ) : null}
+              {/* The same records the repair checks (repairKind): none, one
+                  post-quantum record (its key may be missing; signer mode
+                  doesn't probe it) or one watch account. */}
               {isSignerMode &&
                 sourceKeyUsable &&
                 isSourceRekeyed &&
                 !!networkAuthAddress &&
-                !canReverseRekey &&
                 repairKind !== null &&
                 !loadingRekeyInfo && (
                   <Text
@@ -1197,8 +1199,8 @@ export default function RekeyAccountScreen() {
                       { color: theme.colors.textSecondary },
                     ]}
                   >
-                    If this is the account&apos;s post-quantum key, Wallet Mode
-                    can restore it.
+                    Restoring a missing post-quantum key is available in Wallet
+                    Mode.
                   </Text>
                 )}
               {showRepair && !loadingRekeyInfo ? (

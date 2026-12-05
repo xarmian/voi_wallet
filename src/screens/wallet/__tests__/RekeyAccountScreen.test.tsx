@@ -1525,7 +1525,7 @@ describe('RekeyAccountScreen — signer-mode post-quantum hint', () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
     expect(screen.getByTestId('signer-mode-pq-hint').props.children).toBe(
-      "If this is the account's post-quantum key, Wallet Mode can restore it."
+      'Restoring a missing post-quantum key is available in Wallet Mode.'
     );
     expect(mockStartSelfTest).not.toHaveBeenCalled();
     expect(mockRepairCandidate).not.toHaveBeenCalled();
@@ -1538,12 +1538,21 @@ describe('RekeyAccountScreen — signer-mode post-quantum hint', () => {
     expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();
   });
 
-  it('does not render when a reverse rekey is available', async () => {
+  it('renders when a post-quantum record sits at the auth address, whose key signer mode does not probe', async () => {
     mockWalletState.wallet.accounts.push({
       id: 'pq',
       address: 'MISSING_PQ_ADDR',
       type: AccountType.FALCON,
     });
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByTestId('signer-mode-pq-hint')).toBeTruthy();
+    expect(mockStartSelfTest).not.toHaveBeenCalled();
+    expect(mockRepairCandidate).not.toHaveBeenCalled();
+  });
+
+  it("does not render when the auth address is one of this wallet's own-key accounts", async () => {
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'TARGET_ADDR' };
     const screen = await render(<RekeyAccountScreen />);
     await settle();
     expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();

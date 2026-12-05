@@ -130,6 +130,7 @@ it('does not start the self-test in signer mode even with a post-quantum account
 });
 
 it('starts nothing for a wallet without one', async () => {
+  mockAppMode = 'wallet';
   mockWalletAccounts = [{ type: 'standard' }, { type: 'watch' }];
   const cleanupRef = await boot();
   expect(start).not.toHaveBeenCalled();
@@ -139,6 +140,7 @@ it('starts nothing for a wallet without one', async () => {
 it('a stale persisted post-quantum setting starts nothing', async () => {
   // An earlier version persisted a post-quantum setting in the experimental
   // store; hydrating it must not start the self-test at app start.
+  mockAppMode = 'wallet';
   useExperimentalStore.setState({ postQuantumEnabled: true } as never);
   mockWalletAccounts = [{ type: 'standard' }];
   const cleanupRef = await boot();
