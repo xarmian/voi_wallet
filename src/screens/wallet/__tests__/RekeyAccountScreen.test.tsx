@@ -1514,3 +1514,45 @@ describe('RekeyAccountScreen — restoring a missing post-quantum key', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('RekeyAccountScreen — signer-mode post-quantum hint', () => {
+  beforeEach(() => {
+    mockSignerMode = true;
+    mockRekeyInfo = { isRekeyed: true, authAddress: 'MISSING_PQ_ADDR' };
+  });
+
+  it('points to Wallet Mode when a usable source is rekeyed to an unheld address', async () => {
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByTestId('signer-mode-pq-hint').props.children).toBe(
+      "If this is the account's post-quantum key, Wallet Mode can restore it."
+    );
+    expect(mockStartSelfTest).not.toHaveBeenCalled();
+    expect(mockRepairCandidate).not.toHaveBeenCalled();
+  });
+
+  it('does not render in wallet mode', async () => {
+    mockSignerMode = false;
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();
+  });
+
+  it('does not render when a reverse rekey is available', async () => {
+    mockWalletState.wallet.accounts.push({
+      id: 'pq',
+      address: 'MISSING_PQ_ADDR',
+      type: AccountType.FALCON,
+    });
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();
+  });
+
+  it('does not render when the source is not rekeyed', async () => {
+    mockRekeyInfo = { isRekeyed: false };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();
+  });
+});

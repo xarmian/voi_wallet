@@ -1,7 +1,7 @@
 // App start and the Falcon self-test. The self-test runs on the JS thread, so
-// boot never runs it inline: it starts the shared idle-scheduled run only when
-// the wallet it loaded holds a post-quantum account. The screens that offer
-// post-quantum accounts start it themselves on mount.
+// boot never runs it inline: in wallet mode it starts the shared idle-scheduled
+// run only when the wallet it loaded holds a post-quantum account. The screens
+// that offer post-quantum accounts start it themselves on mount.
 // Also the launch reconcile of post-quantum upgrade markers: in the
 // background once the wallet has loaded, never in signer mode, and never
 // holding up or breaking boot. The same for wiring the post-quantum salt
@@ -111,11 +111,21 @@ beforeEach(() => {
   mockWalletInitialize.mockClear();
 });
 
-it('starts the self-test when the loaded wallet holds a post-quantum account', async () => {
+it('starts the self-test in wallet mode when the loaded wallet holds a post-quantum account', async () => {
+  mockAppMode = 'wallet';
   mockWalletAccounts = [{ type: 'standard' }, { type: 'falcon' }];
   const cleanupRef = await boot();
   expect(mockWalletInitialize).toHaveBeenCalledTimes(1);
   expect(start).toHaveBeenCalledTimes(1);
+  cleanupRef.current?.();
+});
+
+it('does not start the self-test in signer mode even with a post-quantum account', async () => {
+  mockAppMode = 'signer';
+  mockWalletAccounts = [{ type: 'standard' }, { type: 'falcon' }];
+  const cleanupRef = await boot();
+  expect(mockWalletInitialize).toHaveBeenCalledTimes(1);
+  expect(start).not.toHaveBeenCalled();
   cleanupRef.current?.();
 });
 

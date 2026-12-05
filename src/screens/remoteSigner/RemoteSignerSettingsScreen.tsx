@@ -37,6 +37,7 @@ import {
 } from '@/store/remoteSignerStore';
 import { useAccounts, useWalletStore } from '@/store/walletStore';
 import { AppMode } from '@/types/remoteSigner';
+import { AccountType } from '@/types/wallet';
 import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
 import {
   filterTransferableAccounts,
@@ -47,6 +48,9 @@ import AccountListModal from '@/components/account/AccountListModal';
 import { TransferToAirgapFlow } from '@/components/remoteSigner/TransferToAirgapFlow';
 
 const NO_ACCOUNTS: OwnKeyAccount[] = [];
+
+export const SIGNER_MODE_POST_QUANTUM_NOTICE =
+  'This wallet holds a post-quantum account. Signer Mode offers no post-quantum features (upgrade, key repair, self-test). Switch back to Wallet Mode to use them; your keys stay on this device.';
 
 // Cross-platform alert helper
 const showAlert = (
@@ -90,6 +94,10 @@ export default function RemoteSignerSettingsScreen() {
   const pairedSigners = usePairedSignersArray();
   const accounts = useAccounts();
   const refresh = useWalletStore((state) => state.refresh);
+  const hasPostQuantumAccount = useWalletStore(
+    (state) =>
+      state.wallet?.accounts.some((a) => a.type === AccountType.FALCON) ?? false
+  );
 
   // The accounts whose own key we hold and which that key controls, so they
   // can be transferred to airgap (TASK-425 U2: an undone rekey included).
@@ -149,8 +157,18 @@ export default function RemoteSignerSettingsScreen() {
 
     if (newMode === 'signer' && !signerConfig) {
       // First time switching to signer mode - show setup modal
-      setSetupDeviceName('');
-      setShowSetupModal(true);
+      const openSetup = () => {
+        setSetupDeviceName('');
+        setShowSetupModal(true);
+      };
+      if (hasPostQuantumAccount) {
+        showAlert('Post-Quantum Account', SIGNER_MODE_POST_QUANTUM_NOTICE, [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Continue', onPress: openSetup },
+        ]);
+      } else {
+        openSetup();
+      }
       return;
     }
 
@@ -158,7 +176,10 @@ export default function RemoteSignerSettingsScreen() {
     showAlert(
       'Restart Required',
       newMode === 'signer'
-        ? 'Switching to Signer Mode will restart the app. Network services will be disabled for enhanced security.'
+        ? 'Switching to Signer Mode will restart the app. Network services will be disabled for enhanced security.' +
+            (hasPostQuantumAccount
+              ? `\n\n${SIGNER_MODE_POST_QUANTUM_NOTICE}`
+              : '')
         : 'Switching to Wallet Mode will restart the app. Network services will be enabled for full functionality.',
       [
         { text: 'Cancel', style: 'cancel' },

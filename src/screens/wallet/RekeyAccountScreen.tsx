@@ -204,11 +204,13 @@ export default function RekeyAccountScreen() {
   // We can reverse rekey if we hold the auth signer AND the source's own key
   const canReverseRekey = !!authSignerAccount && sourceSignsAfterwards;
 
-  // The post-quantum upgrade and the repair: never on a signer (airgap)
-  // device, which holds no post-quantum account. Elsewhere they need a device
-  // that passed the Falcon self-test, started here on mount (it runs when the
-  // app is idle, once per process). The upgrade is for an account whose own
-  // key is usable and that isn't rekeyed on this network.
+  // The post-quantum upgrade and repair both read the network, so they are
+  // never offered in signer mode, the offline device. The wallet may still
+  // hold a post-quantum account there; a hint points to Wallet Mode instead.
+  // Elsewhere they need a device that passed the Falcon self-test, started
+  // here on mount (it runs when the app is idle, once per process). The
+  // upgrade is for an account whose own key is usable and that isn't rekeyed
+  // on this network.
   const isSignerMode = useIsSignerMode();
   const falconState = useFalconReadyState();
   useEffect(() => {
@@ -1181,6 +1183,24 @@ export default function RekeyAccountScreen() {
                   </Text>
                 </View>
               ) : null}
+              {isSignerMode &&
+                sourceKeyUsable &&
+                isSourceRekeyed &&
+                !!networkAuthAddress &&
+                !canReverseRekey &&
+                repairKind !== null &&
+                !loadingRekeyInfo && (
+                  <Text
+                    testID="signer-mode-pq-hint"
+                    style={[
+                      styles.rekeyStatusText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    If this is the account&apos;s post-quantum key, Wallet Mode
+                    can restore it.
+                  </Text>
+                )}
               {showRepair && !loadingRekeyInfo ? (
                 <TouchableOpacity
                   style={[

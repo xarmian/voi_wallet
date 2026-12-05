@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, cleanup, fireEvent, render } from '@testing-library/react-native';
+import { AccountType } from '@/types/wallet';
 import { resetCoverForTests, setCovered } from '@/utils/lockCover';
 
 let mockModalVisible: boolean | undefined;
@@ -18,6 +19,9 @@ jest.mock('react-native', () => {
   return Object.defineProperties({}, descriptors);
 });
 
+let mockAppMode = 'wallet';
+let mockSignerConfig: { deviceName: string } | null = null;
+
 const mockInitializeSignerConfig = jest.fn<Promise<void>, [string]>();
 const mockSetAppMode = jest.fn<Promise<void>, [string]>();
 const mockRemoteSignerState = {
@@ -31,12 +35,15 @@ jest.mock('@/store/remoteSignerStore', () => ({
     selector: (state: typeof mockRemoteSignerState) => unknown
   ) => selector(mockRemoteSignerState),
   useRemoteSignerInitialized: () => true,
-  useAppMode: () => 'wallet',
-  useSignerConfig: () => null,
+  useAppMode: () => mockAppMode,
+  useSignerConfig: () => mockSignerConfig,
   usePairedSignersArray: () => [],
 }));
 const mockAccounts: never[] = [];
-const mockWalletState = { refresh: jest.fn() };
+const mockWalletState = {
+  refresh: jest.fn(),
+  wallet: { accounts: [] as { type: AccountType }[] },
+};
 jest.mock('@/store/walletStore', () => ({
   useAccounts: () => mockAccounts,
   useWalletStore: (selector: (state: typeof mockWalletState) => unknown) =>
@@ -70,6 +77,9 @@ import RemoteSignerSettingsScreen from '../RemoteSignerSettingsScreen';
 beforeEach(() => {
   resetCoverForTests();
   mockModalVisible = undefined;
+  mockAppMode = 'wallet';
+  mockSignerConfig = null;
+  mockWalletState.wallet.accounts = [];
   mockInitializeSignerConfig.mockResolvedValue(undefined);
   mockSetAppMode.mockResolvedValue(undefined);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -156,4 +166,91 @@ it('REGRESSION: pending setup survives cover transitions and finishes exactly on
   expect(view.queryByText('Set Up Signer Mode')).toBeNull();
   expect(mockInitializeSignerConfig).toHaveBeenCalledTimes(1);
   expect(mockSetAppMode).toHaveBeenCalledTimes(1);
+});
+
+describe('post-quantum mode-switch notice', () => {
+  const notice =
+    'This wallet holds a post-quantum account. Signer Mode offers no post-quantum features (upgrade, key repair, self-test). Switch back to Wallet Mode to use them; your keys stay on this device.';
+  const signerRestart =
+    'Switching to Signer Mode will restart the app. Network services will be disabled for enhanced security.';
+
+  it('includes the notice after the restart message when a Falcon record is held', async () => {
+    mockSignerConfig = { deviceName: 'Test signer' };
+    mockWalletState.wallet.accounts = [{ type: AccountType.FALCON }];
+    const view = await render(<RemoteSignerSettingsScreen />);
+    await fireEvent.press(view.getByText('Signer Mode'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Restart Required',
+      `${signerRestart}\n\n${notice}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Restart', onPress: expect.any(Function) },
+      ]
+    );
+    expect(mockModalVisible).toBe(false);
+  });
+
+  it('preserves the exact restart message without a Falcon record', async () => {
+    mockSignerConfig = { deviceName: 'Test signer' };
+    mockWalletState.wallet.accounts = [{ type: AccountType.STANDARD }];
+    const view = await render(<RemoteSignerSettingsScreen />);
+    await fireEvent.press(view.getByText('Signer Mode'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Restart Required',
+      signerRestart,
+      expect.any(Array)
+    );
+  });
+
+  it.each(['Continue', 'Cancel'])(
+    'shows the notice before first-time setup and handles %s',
+    async (choice) => {
+      mockWalletState.wallet.accounts = [{ type: AccountType.FALCON }];
+      const view = await render(<RemoteSignerSettingsScreen />);
+      await fireEvent.press(view.getByText('Signer Mode'));
+      expect(Alert.alert).toHaveBeenCalledTimes(1);
+      expect(Alert.alert).toHaveBeenCalledWith('Post-Quantum Account', notice, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', onPress: expect.any(Function) },
+      ]);
+      expect(mockModalVisible).toBe(false);
+      const buttons = jest.mocked(Alert.alert).mock.calls[0][2]!;
+      await act(() =>
+        buttons.find((button) => button.text === choice)!.onPress?.()
+      );
+      expect(mockModalVisible).toBe(choice === 'Continue');
+      if (choice === 'Continue') {
+        expect(view.getByText('Set Up Signer Mode')).toBeTruthy();
+        expect(
+          view.getByPlaceholderText('e.g., My Secure Phone').props.value
+        ).toBe('');
+      } else {
+        expect(view.queryByText('Set Up Signer Mode')).toBeNull();
+      }
+      expect(mockSetAppMode).not.toHaveBeenCalled();
+    }
+  );
+
+  it('opens first-time setup directly without a Falcon record', async () => {
+    mockWalletState.wallet.accounts = [{ type: AccountType.STANDARD }];
+    const view = await render(<RemoteSignerSettingsScreen />);
+    await fireEvent.press(view.getByText('Signer Mode'));
+    expect(mockModalVisible).toBe(true);
+    expect(view.getByText('Set Up Signer Mode')).toBeTruthy();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it('preserves the wallet-mode restart message even with a Falcon record', async () => {
+    mockAppMode = 'signer';
+    mockSignerConfig = { deviceName: 'Test signer' };
+    mockWalletState.wallet.accounts = [{ type: AccountType.FALCON }];
+    const view = await render(<RemoteSignerSettingsScreen />);
+    await fireEvent.press(view.getByText('Wallet Mode'));
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Restart Required',
+      'Switching to Wallet Mode will restart the app. Network services will be enabled for full functionality.',
+      expect.any(Array)
+    );
+    expect(mockModalVisible).toBe(false);
+  });
 });

@@ -113,10 +113,13 @@ export const initializeServices = async ({
     // The Falcon self-test runs on the JS thread, so it is never run inline
     // here: a wallet holding a post-quantum account starts the one shared run
     // when the app is idle. Otherwise the screens that offer post-quantum
-    // accounts start it on mount. initialize() resolves even when the load
-    // fails.
+    // accounts start it on mount. Signer mode offers no post-quantum features,
+    // so it doesn't run the self-test. initialize() resolves even when the
+    // load fails.
     void walletLoaded.then(() => {
-      startFalconSelfTestIfHeld(useWalletStore.getState().wallet?.accounts);
+      if (!isSignerMode) {
+        startFalconSelfTestIfHeld(useWalletStore.getState().wallet?.accounts);
+      }
     });
 
     // Settle post-quantum upgrade markers from chain state, in the background
