@@ -89,9 +89,12 @@ import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import {
   POST_QUANTUM_REPAIR_LOCKED_COPY,
   POST_QUANTUM_REPAIR_SLOT_OCCUPIED_COPY,
+  POST_QUANTUM_REPAIR_UNCONFIRMED_COPY,
   PostQuantumRefusedError,
+  PostQuantumRepairUnconfirmedError,
   postQuantumAddressTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 import {
   AccountExistsError,
   AccountMetadata,
@@ -394,6 +397,24 @@ describe('phrase import that repairs nothing', () => {
       POST_QUANTUM_REPAIR_LOCKED_COPY
     );
     expect(mockSecure.has(slotKey(record.id))).toBe(false);
+  });
+
+  it('a write whose outcome is unknown gives the unconfirmed copy, as the rekey repair does', async () => {
+    const p = newPhrase();
+    await keylessImportedF(p);
+    jest
+      .spyOn(AccountSecureStorage, 'repairMissingKeyForRestore')
+      .mockRejectedValue(new WriteOutcomeUnknownError(true, 'restore'));
+
+    const error = await Service.importFalconAccountFromMnemonic({
+      mnemonic: p.mnemonic,
+    }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(PostQuantumRepairUnconfirmedError);
+    expect((error as Error).message).toBe(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    const result = await importPhrase(p);
+    expect(result.postQuantumFailed).toBe(POST_QUANTUM_REPAIR_UNCONFIRMED_COPY);
+    expect(result.keyRestored).toEqual([]);
   });
 
   it('a record whose derivedFrom names another standard address keeps the duplicate error', async () => {

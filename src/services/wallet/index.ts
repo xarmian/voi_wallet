@@ -81,6 +81,7 @@ import {
   postQuantumAddressTakenCopy,
   postQuantumRepairTakenCopy,
 } from '@/services/secure/falcon/postQuantum';
+import { WriteOutcomeUnknownError } from '@/services/secure/boundedWrites';
 
 /**
  * F-22 (TASK-179) — getCurrentWallet() memoization.
@@ -259,8 +260,8 @@ export class MultiAccountWalletService {
    * slot when the slot is empty: the record is returned with `repaired: true`
    * and nothing else is written. A slot that already holds the key keeps the
    * duplicate error; any other slot, a locked vault or an unconfirmed write
-   * throws the repair's PostQuantumRefusedError or
-   * PostQuantumRepairUnconfirmedError. Any other record at that address keeps
+   * (a write whose outcome is unknown included) throws the repair's
+   * PostQuantumRefusedError or PostQuantumRepairUnconfirmedError. Any other record at that address keeps
    * the duplicate error.
    */
   static async importFalconAccountFromMnemonic(
@@ -379,13 +380,24 @@ export class MultiAccountWalletService {
     ) {
       throw new Error('The post-quantum key did not derive consistently');
     }
-    const outcome = await this.repairFalconRecordSlot(
-      record,
-      standardAddress,
-      entropy,
-      derived.address,
-      creationGen
-    );
+    let outcome: 'repaired' | 'key-matches';
+    try {
+      outcome = await this.repairFalconRecordSlot(
+        record,
+        standardAddress,
+        entropy,
+        derived.address,
+        creationGen
+      );
+    } catch (error) {
+      // The key may be in the slot: unconfirmed, as the rekey screen says.
+      if (error instanceof WriteOutcomeUnknownError) {
+        throw new PostQuantumRepairUnconfirmedError(
+          POST_QUANTUM_REPAIR_UNCONFIRMED_COPY
+        );
+      }
+      throw error;
+    }
     // Already holds this key: truthfully already present.
     if (outcome === 'key-matches') throw duplicate;
     return { account: record, publicKey: derived.publicKey, repaired: true };
