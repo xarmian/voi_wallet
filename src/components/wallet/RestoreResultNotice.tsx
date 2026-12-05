@@ -149,6 +149,11 @@ export default function RestoreResultNotice() {
             .join(' and ')}.`}
         </Text>
       )}
+      {(notice.keyRestored ?? []).map((a) => (
+        <Text key={`restored:${a.address}`} style={styles.line}>
+          {`Restored the key for the ${KIND_NAME[a.kind]}.`}
+        </Text>
+      ))}
       {notice.postQuantumFailed && (
         <Text style={styles.line}>
           {phrasePartialImportCopy(notice.postQuantumFailed)}

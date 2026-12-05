@@ -337,9 +337,12 @@ interface WalletState {
    * Import a post-quantum account from its phrase. Resolves the record and
    * its Falcon public key (for the restore's salt scan).
    */
-  importFalconAccount: (
-    request: ImportFalconAccountRequest
-  ) => Promise<{ account: FalconAccountMetadata; publicKey: Uint8Array }>;
+  importFalconAccount: (request: ImportFalconAccountRequest) => Promise<{
+    account: FalconAccountMetadata;
+    publicKey: Uint8Array;
+    /** The record was already here; its key was put back. */
+    repaired?: true;
+  }>;
   addWatchAccount: (
     request: AddWatchAccountRequest
   ) => Promise<WatchAccountMetadata>;
@@ -1052,13 +1055,18 @@ export const useWalletStore = create<WalletState>()(
           );
         const wallet = await MultiAccountWalletService.getCurrentWallet();
 
-        const { accountStates } = get();
-        accountStates[imported.account.id] = createInitialAccountState();
+        if (imported.repaired) {
+          // The record and its state were already here: keep the state.
+          set({ wallet });
+        } else {
+          const { accountStates } = get();
+          accountStates[imported.account.id] = createInitialAccountState();
 
-        set({
-          wallet,
-          accountStates: { ...accountStates },
-        });
+          set({
+            wallet,
+            accountStates: { ...accountStates },
+          });
+        }
 
         // No messaging key derives from a post-quantum account.
         if (notificationService.getDeviceId()) {

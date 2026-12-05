@@ -318,6 +318,7 @@ describe('any other device', () => {
         { kind: 'post-quantum', address: 'F_ADDR' },
       ],
       alreadyPresent: [],
+      keyRestored: [],
     });
     const { screen } = await open({});
     await fireEvent.press(screen.getByText('Import'));
@@ -335,6 +336,25 @@ describe('any other device', () => {
     );
   });
 
+  it('with a PIN: a key put back counts with the accounts imported', async () => {
+    mockResolve.mockResolvedValue(
+      resolution({ kind: 'import', plan: 'both', why: 'both-have-state' })
+    );
+    mockImportResolved.mockResolvedValue({
+      added: [{ kind: 'standard', address: 'A_ADDR' }],
+      alreadyPresent: [],
+      keyRestored: [{ kind: 'post-quantum', address: 'F_ADDR' }],
+    });
+    const { screen } = await open({});
+    await fireEvent.press(screen.getByText('Import'));
+    await waitFor(() =>
+      expect(Alert.alert).toHaveBeenCalledWith(
+        'Success',
+        'Accounts imported successfully!'
+      )
+    );
+  });
+
   it('with a PIN: a pasted phrase imports with backupVerified false', async () => {
     mockResolve.mockResolvedValue(
       resolution({ kind: 'import', plan: 'standard', why: 'standard-only' })
@@ -342,6 +362,7 @@ describe('any other device', () => {
     mockImportResolved.mockResolvedValue({
       added: [{ kind: 'standard', address: 'A_ADDR' }],
       alreadyPresent: [],
+      keyRestored: [],
     });
     const { screen } = await open({});
     // Several words in one onChangeText: a paste or autofill.
@@ -384,6 +405,7 @@ describe('any other device', () => {
     mockImportResolved.mockResolvedValue({
       added: [{ kind: 'standard', address: 'A_ADDR' }],
       alreadyPresent: [],
+      keyRestored: [],
       postQuantumFailed: 'no support',
     });
     const { screen } = await open({});

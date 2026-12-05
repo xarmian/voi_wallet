@@ -49,6 +49,8 @@ export interface RestoreNotice {
   source: 'phrase' | 'file' | 'rescan';
   added: RestoreNoticeAccount[];
   alreadyPresent: RestoreNoticeAccount[];
+  /** Already in the wallet with an empty key slot; a phrase put the key back. */
+  keyRestored?: RestoreNoticeAccount[];
   /** Set when the standard account was added but the post-quantum one not. */
   postQuantumFailed?: string;
   /** This device couldn't check the phrase for a post-quantum account. */

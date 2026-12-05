@@ -126,3 +126,25 @@ describe('the title', () => {
     expect(view.getByText(title)).toBeTruthy();
   });
 });
+
+describe('a key restored', () => {
+  it('reads as one line per account, apart from the added ones', async () => {
+    const notice = useRestoreNoticeStore.getState().notice!;
+    useRestoreNoticeStore.getState().publish({
+      ...notice,
+      added: [{ kind: 'standard', address: 'A_ADDRESS' }],
+      keyRestored: [{ kind: 'post-quantum', address: 'F_ADDRESS' }],
+    });
+    const view = await render(<RestoreResultNotice />);
+    expect(view.getByText('Added: standard account.')).toBeTruthy();
+    expect(
+      view.getByText('Restored the key for the post-quantum account.')
+    ).toBeTruthy();
+    expect(view.queryByText(/Already in this wallet/)).toBeNull();
+  });
+
+  it('shows no such line for a notice without one', async () => {
+    const view = await render(<RestoreResultNotice />);
+    expect(view.queryByText(/Restored the key/)).toBeNull();
+  });
+});
