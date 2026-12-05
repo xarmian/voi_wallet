@@ -1,0 +1,189 @@
+import React from 'react';
+import algosdk from 'algosdk';
+import { Alert } from 'react-native';
+import { fireEvent, render } from '@testing-library/react-native';
+import { NetworkService } from '@/services/network';
+import { NetworkId } from '@/types/network';
+import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { validateAsaOptIn, submitAsaOptIn } from '@/services/transactions/asa';
+import AssetOptInModal from '../AssetOptInModal';
+
+const mockAddress = algosdk.encodeAddress(new Uint8Array(32));
+const mockRefreshAllBalances = jest.fn();
+jest.mock('@/store', () => ({
+  useActiveAccount: () => ({ address: mockAddress }),
+  useWalletStore: (
+    selector: (state: {
+      refreshAllBalances: typeof mockRefreshAllBalances;
+    }) => unknown
+  ) => selector({ refreshAllBalances: mockRefreshAllBalances }),
+}));
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: { getState: () => ({}) },
+}));
+jest.mock('@/hooks/useThemedStyles', () => ({
+  useThemedStyles: () => ({}),
+  useThemeColors: () => ({}),
+}));
+jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
+}));
+jest.mock(
+  '@/components/common/KeyboardAwareScrollView',
+  () => require('react-native').ScrollView
+);
+jest.mock('@/components/UnifiedAuthModal', () => ({
+  __esModule: true,
+  default: ({
+    visible,
+    onSuccess,
+  }: {
+    visible: boolean;
+    onSuccess: () => void;
+  }) =>
+    visible
+      ? require('react').createElement(require('react-native').Button, {
+          title: 'Authenticate',
+          onPress: () => onSuccess(),
+        })
+      : null,
+}));
+jest.mock('@/services/transactions/asa', () => ({
+  validateAsaOptIn: jest.fn(),
+  submitAsaOptIn: jest.fn(),
+}));
+jest.mock('@/services/secure/keyManager', () => ({ SecureKeyManager: {} }));
+
+const networkId = NetworkId.ALGORAND_MAINNET;
+let service: NetworkService;
+let getAssetByID: jest.SpyInstance;
+
+beforeEach(() => {
+  service = NetworkService.getInstance(networkId);
+  // Keep real searchAssets/getAssetInfo so both response shapes cross the
+  // service boundary, while all node and indexer requests stay mocked.
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue(service);
+  getAssetByID = jest.spyOn(service.getAlgodClient(), 'getAssetByID');
+  jest.spyOn(service, 'waitForConfirmation').mockResolvedValue({});
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest
+    .mocked(validateAsaOptIn)
+    .mockResolvedValue({ valid: true, mbrCost: 100000 });
+  jest.mocked(submitAsaOptIn).mockResolvedValue('TXID');
+});
+afterEach(() => jest.restoreAllMocks());
+
+function mockSdkAsset(decimals: number) {
+  getAssetByID.mockReturnValue({
+    do: async () =>
+      new algosdk.modelsv2.Asset({
+        index: 31566704n,
+        params: new algosdk.modelsv2.AssetParams({
+          total: 18446744073709551615n,
+          decimals,
+          unitName: 'USDC',
+          name: 'USD Coin',
+          creator: mockAddress,
+        }),
+      }),
+  });
+}
+
+async function search(query: string) {
+  const view = await render(
+    <AssetOptInModal visible onClose={jest.fn()} onSuccess={jest.fn()} />
+  );
+  await fireEvent.press(view.getByText(NETWORK_CONFIGURATIONS[networkId].name));
+  await fireEvent.changeText(
+    view.getByPlaceholderText('Enter Asset ID or name'),
+    query
+  );
+  await fireEvent.press(view.getByRole('button', { name: 'Search assets' }));
+  return view;
+}
+
+it.each([
+  [4, '1844674407370955.1615'],
+  [0, '18446744073709551615'],
+] as const)(
+  'renders an ID lookup with %i decimals and passes numeric IDs',
+  async (decimals, total) => {
+    mockSdkAsset(decimals);
+    const view = await search('31566704');
+    expect(getAssetByID).toHaveBeenCalledWith(31566704);
+    await fireEvent.press(view.getByText('USD Coin'));
+    expect(view.getByText(total)).toBeTruthy();
+    expect(view.getByText(String(decimals))).toBeTruthy();
+    expect(validateAsaOptIn).toHaveBeenCalledWith(
+      mockAddress,
+      31566704,
+      networkId
+    );
+    expect(view.getByText('USDC')).toBeTruthy();
+    await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+    await fireEvent.press(view.getByText('Authenticate'));
+    expect(submitAsaOptIn).toHaveBeenCalledWith(
+      31566704,
+      mockAddress,
+      networkId,
+      undefined
+    );
+  }
+);
+
+it('renders the indexer unit name in the result and selected asset', async () => {
+  jest.spyOn(global, 'fetch').mockResolvedValue({
+    ok: true,
+    text: async () =>
+      JSON.stringify({
+        assets: [
+          {
+            index: 302190,
+            params: {
+              total: 10000000000,
+              decimals: 6,
+              'unit-name': 'aUSDC',
+              name: 'Wrapped USDC',
+              creator: mockAddress,
+            },
+          },
+        ],
+      }),
+  } as Response);
+  const view = await search('Wrapped USDC');
+  expect(view.getByText('aUSDC')).toBeTruthy();
+  await fireEvent.press(view.getByText('Wrapped USDC'));
+  expect(view.getByText('aUSDC')).toBeTruthy();
+  expect(view.getByText('10000')).toBeTruthy();
+  expect(validateAsaOptIn).toHaveBeenCalledWith(mockAddress, 302190, networkId);
+});
+
+it('detects an existing bigint holding after selecting an ID lookup', async () => {
+  mockSdkAsset(0);
+  const realValidate = jest.requireActual<
+    typeof import('@/services/transactions/asa')
+  >('@/services/transactions/asa').validateAsaOptIn;
+  jest.mocked(validateAsaOptIn).mockImplementation(realValidate);
+  jest.spyOn(service.getAlgodClient(), 'accountInformation').mockReturnValue({
+    do: async () => ({
+      amount: 10000000n,
+      minBalance: 100000n,
+      assets: [{ assetId: 31566704n, amount: 0n }],
+    }),
+  } as ReturnType<algosdk.Algodv2['accountInformation']>);
+  const view = await search('31566704');
+  await fireEvent.press(view.getByText('USD Coin'));
+  expect(view.getByText('Already opted into this asset')).toBeTruthy();
+  expect(validateAsaOptIn).toHaveBeenCalledWith(
+    mockAddress,
+    31566704,
+    networkId
+  );
+  expect(await realValidate(mockAddress, 31566704, networkId)).toEqual({
+    valid: false,
+    error: 'Already opted into this asset',
+  });
+  expect(view.queryByRole('button', { name: 'Opt In' })).toBeNull();
+});

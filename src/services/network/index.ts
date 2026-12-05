@@ -25,6 +25,10 @@ import {
 } from '@/types/network';
 import { getNetworkConfig, DEFAULT_NETWORK_ID } from './config';
 import { isAlreadySubmittedError } from './alreadySubmitted';
+import {
+  toAssetSearchResult,
+  type AssetSearchResult,
+} from './assetSearchResult';
 import { MimirApiService, MimirAsset } from '@/services/mimir';
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
@@ -34,6 +38,9 @@ import {
   redactError,
   redactSensitiveForLog,
 } from '@/utils/logRedaction';
+
+export { toAssetSearchResult } from './assetSearchResult';
+export type { AssetSearchResult } from './assetSearchResult';
 
 export interface RekeyInfo {
   isRekeyed: boolean;
@@ -2023,13 +2030,13 @@ export class NetworkService {
     query: string,
     limit = 20,
     nextToken?: string
-  ): Promise<{ assets: any[]; nextToken?: string }> {
+  ): Promise<{ assets: AssetSearchResult[]; nextToken?: string }> {
     try {
       // Try to parse as asset ID first
       const assetId = parseInt(query.trim());
       if (!isNaN(assetId)) {
         const assetInfo = await this.getAssetInfo(assetId);
-        return { assets: assetInfo ? [assetInfo] : [] };
+        return { assets: assetInfo ? [toAssetSearchResult(assetInfo)] : [] };
       }
 
       // Build URL parameters manually since algosdk isn't working properly
@@ -2086,14 +2093,14 @@ export class NetworkService {
           const unitData = await unitResponse.json();
 
           return {
-            assets: unitData.assets || [],
+            assets: (unitData.assets || []).map(toAssetSearchResult),
             nextToken: unitData.nextToken,
           };
         }
       }
 
       return {
-        assets: data.assets || [],
+        assets: (data.assets || []).map(toAssetSearchResult),
         nextToken: data.nextToken,
       };
     } catch (error) {
