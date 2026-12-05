@@ -156,17 +156,18 @@ export async function foundAccountsNeedExistingPin(): Promise<boolean> {
 // and throttle record; no secret slot, metadata or biometric item is touched).
 // The found keys stay wrapped under the removed PIN. Refuses, changing
 // nothing, while the wallet holds a key-bearing account (PinRemovalRefusedError)
-// or while that, or whether the wallet holds any account, cannot be read. The
-// storage call refuses while the account list names any id, except that with
-// no wallet account at all it lets through a list whose ids are all
-// quarantined, and takes those ids off the list before removing the PIN (so the
-// new PIN's setup does not meet them): boot reconcile quarantines an orphan
-// secret by registry only, so the list can still name the found key. The slots
-// and the registry are kept. Wallet accounts that hold no key
-// (Ledger, imported before this step) keep today's rule: an empty list passes.
+// or while that cannot be read. The storage call then decides inside the key
+// mutex, reading the wallet blob there itself on every call (a read that
+// fails, or a corrupt blob, is an ordinary error and nothing changes). When the
+// account list names ids, it also refuses while the blob holds any account of
+// a type that may hold a key, and classifies each listed id. A quarantined id (boot reconcile quarantines an orphan secret by
+// registry only, so the list can still name the found key) and a listed id with
+// no secret are taken off the list before the PIN is removed, so the new PIN's
+// setup does not meet them; a key-less wallet account (Ledger, watch, remote
+// signer) stays listed; any other id refuses. A read that fails there is an
+// ordinary error. The slots and the registry are kept.
 export async function removePinKeptForFoundAccounts(): Promise<void> {
   let keyBearing: boolean;
-  let noWalletAccounts: boolean;
   try {
     keyBearing = await withStrictReadTimeout(
       MultiAccountWalletService.hasKeyBearingAccountStrict()
@@ -179,17 +180,11 @@ export async function removePinKeptForFoundAccounts(): Promise<void> {
       'The PIN is not removed while accounts hold keys'
     );
   }
-  try {
-    noWalletAccounts =
-      (await withStrictReadTimeout(
-        MultiAccountWalletService.hasWalletWithAccountsStrict()
-      )) === false;
-  } catch {
-    throw new Error(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
-  }
   SessionKeyVault.clear();
   await AccountSecureStorage.removeCredentialForForgottenPin({
-    allowQuarantinedListed: noWalletAccounts,
+    allowQuarantinedListed: true,
+    readWalletAccounts: async () =>
+      (await MultiAccountWalletService.readWalletStrict())?.accounts ?? [],
   });
 }
 

@@ -263,6 +263,34 @@ export class PinRemovalRefusedError extends AccountStorageError {
   }
 }
 
+/**
+ * The forgotten-PIN removal was refused because an id a following restore would
+ * write is a found key this removal would take off the account list (a listed
+ * id the quarantine registry vouches for). Where that key's slot reads without
+ * the PIN, the restore could write the file's record over the found id's
+ * metadata in place; refusing keeps the found slot, its metadata and its
+ * registry entry untouched. A registry id the list does not name is not a
+ * reason to refuse. Nothing was changed.
+ */
+export class FoundKeyInBackupError extends PinRemovalRefusedError {
+  constructor() {
+    super('A backup account is a found key on this device');
+    this.name = 'FoundKeyInBackupError';
+  }
+}
+
+/**
+ * Account types that hold no key on this device (a Ledger's key stays on the
+ * Ledger, a remote signer's on its air-gapped device, and a watch account has
+ * none). An allow-list: any other type, including one this build does not know,
+ * is treated as key-bearing.
+ */
+const KEYLESS_ACCOUNT_TYPES: readonly string[] = [
+  AccountType.LEDGER,
+  AccountType.WATCH,
+  AccountType.REMOTE_SIGNER,
+];
+
 /** TASK-478: the id is not (or no longer) a quarantined key. */
 export class FoundAccountNotQuarantinedError extends Error {
   constructor() {
@@ -6428,23 +6456,49 @@ export class AccountSecureStorage {
    * reinstall, so their "no key held" checks pass only because the keys are
    * invisible), and it touches no secret slot, no device id and no metadata.
    *
-   * Preconditions, checked here as well as by the caller: a credential exists
-   * (otherwise there is nothing to remove) and the account list is EMPTY (the
-   * step is for a device with no accounts; with accounts the wallet's own Change
-   * PIN is the route). With `allowQuarantinedListed` (onboarding's found-key
-   * exit, only when the wallet holds no account) the list may also name ids
-   * that are ALL in the quarantine registry, read strictly: boot reconcile
-   * quarantines an orphan secret by registry only, so the list can still name
-   * it. Those ids are then taken off each account-list copy that exists
-   * (unlistIdsLocked) BEFORE any delete, because setupPin's rewrap walks the
-   * list and would abort on a key wrapped under the removed PIN. A failed list
-   * write, or a copy that still names an id on read-back, throws an ordinary
-   * error and nothing is deleted. A non-empty list that does not pass throws
-   * PinRemovalRefusedError (a retry cannot change it). A read that fails, a
-   * corrupt registry included, throws and nothing is deleted. It never touches
-   * a secret slot, metadata or the quarantine registry, and without the flag
-   * never the account list either. A kill after the unlist leaves the list read
-   * empty, so a retry takes the empty-list path.
+   * A credential must exist (otherwise "There is no PIN to remove").
+   *
+   * Without `allowQuarantinedListed` the account list must be EMPTY; a non-empty
+   * list throws PinRemovalRefusedError and the list is never written.
+   *
+   * With `allowQuarantinedListed` (onboarding's found-key exit and the
+   * forgotten-PIN restore) a `readWalletAccounts` callback is required (a
+   * strict read of the wallet blob's accounts; without it this throws before
+   * any read). Every read below runs inside the key mutex before any write:
+   *   - The wallet blob, bounded, on every call: a read that fails, times out
+   *     or is not an array (a corrupt blob) throws an ordinary error.
+   *   - An empty list then goes straight to the deletes; nothing else is read
+   *     (not the registry, and `refuseIfQuarantined` is not consulted).
+   *   - Otherwise the registry and, at most once, the pending-creation journal
+   *     are read. Any blob account whose type is not in KEYLESS_ACCOUNT_TYPES
+   *     refuses. Each listed id is then classified, first match wins: in the
+   *     registry AND the blob refuses; in the registry (a vouched found key) is
+   *     unlisted; in the blob (a key-less account) stays listed when its slot
+   *     holds no key material and refuses when it does; in the journal refuses;
+   *     otherwise a presence probe finding no secret makes it a ghost, which is
+   *     unlisted, and a secret refuses.
+   *   - After that classification, `refuseIfQuarantined` (the ids a following
+   *     restore will write): any that is one of the vouched ids this call would
+   *     unlist throws FoundKeyInBackupError, because the restore would write
+   *     over that found key's records. A registry id the list does not name
+   *     does not refuse.
+   *   The ids to unlist are taken off each account-list copy that exists
+   *   (unlistIdsLocked) BEFORE any delete, because setupPin's rewrap walks the
+   *   list and would abort on a key wrapped under the removed PIN. Key-less ids
+   *   stay listed: the rewrap skips a slot with no key material.
+   *
+   * A refusal (PinRemovalRefusedError) is one a retry cannot change, and
+   * nothing is changed. A read that fails or times out, a corrupt blob,
+   * registry or journal included, throws an ordinary error and nothing is
+   * changed. The list write is the first write: it writes the legacy copy,
+   * then the primary, then reads both back. A failure after the first of those
+   * (the second write, or a read-back that fails or still names an id) throws
+   * an ordinary error with the PIN, salt, throttle, secret slots, metadata and
+   * registry untouched, but a list copy may already be filtered; a retry
+   * classifies what is left and takes the same path. Secret slots, metadata
+   * and the quarantine registry are never written. A kill after the unlist
+   * leaves the unlisted ids off the list read, so a retry classifies only what
+   * is left.
    * Re-running after a kill finishes the deletes only while a PIN credential
    * copy is left; once both copies are gone it throws "There is no PIN to
    * remove" and the step is not offered. A salt or throttle record left by a kill
@@ -6453,23 +6507,36 @@ export class AccountSecureStorage {
    */
   static async removeCredentialForForgottenPin(opts?: {
     allowQuarantinedListed?: boolean;
+    /** Strict read of the wallet blob's accounts (id and type). Required with the flag. */
+    readWalletAccounts?: () => Promise<readonly { id: string; type: string }[]>;
+    /** Ids a following restore will write; any that is a listed, registry-vouched id this call would unlist refuses. */
+    refuseIfQuarantined?: readonly string[];
   }): Promise<void> {
+    const vouching = opts?.allowQuarantinedListed === true;
+    const readWalletAccounts = opts?.readWalletAccounts;
+    if (vouching && !readWalletAccounts) {
+      throw new AccountStorageError('A wallet reader is required');
+    }
     return this.runKeyMutationExclusive(async () => {
       if (!(await this.hasPinStrict())) {
         throw new AccountStorageError('There is no PIN to remove');
       }
       const listed = await this.readAccountListStrict();
-      if (listed.length > 0) {
-        const refused = () =>
-          new PinRemovalRefusedError(
+      if (!vouching) {
+        if (listed.length > 0) {
+          throw new PinRemovalRefusedError(
             'The PIN cannot be removed while accounts are listed'
           );
-        if (opts?.allowQuarantinedListed !== true) throw refused();
-        const quarantined = new Set(await this.readQuarantinedIdsStrict());
-        if (!listed.every((id) => quarantined.has(id))) throw refused();
-        // (0) take the vouched ids off the list, so the next setupPin's
-        // rewrap does not meet a key wrapped under the removed PIN.
-        await this.unlistIdsLocked(listed);
+        }
+      } else {
+        const unlist = await this.idsToUnlistForForgottenPinLocked(
+          listed,
+          readWalletAccounts!,
+          opts?.refuseIfQuarantined ?? []
+        );
+        // (0) take the vouched ids and ghosts off the list, so the next
+        // setupPin's rewrap does not meet a key wrapped under the removed PIN.
+        if (unlist.length > 0) await this.unlistIdsLocked(unlist);
       }
       // (1) the PIN credential: both copies.
       await this.boundedSecureDelete(this.PIN_KEY);
@@ -6481,6 +6548,136 @@ export class AccountSecureStorage {
       await this.clearThrottleConfirmed();
       this.legacyCheckRequired = undefined;
     });
+  }
+
+  /**
+   * The read-only half of the flagged forgotten-PIN removal (see
+   * removeCredentialForForgottenPin): decide, from strict reads only, whether
+   * the removal may pass and which listed ids to take off the list. The wallet
+   * blob is read on every call, so a corrupt blob fails closed even with an
+   * empty list; the type allow-list, the registry and the per-id
+   * classification apply only when the list names ids, and `refuseIfQuarantined`
+   * is checked against the vouched ids being unlisted, after classification.
+   * Throws PinRemovalRefusedError (or FoundKeyInBackupError) for a refusal and
+   * an ordinary error for a failed read. Writes nothing. The caller holds the
+   * key-mutation lock.
+   */
+  private static async idsToUnlistForForgottenPinLocked(
+    listed: string[],
+    readWalletAccounts: () => Promise<readonly { id: string; type: string }[]>,
+    refuseIfQuarantined: readonly string[]
+  ): Promise<string[]> {
+    const walletAccounts = await this.withTimeout(
+      readWalletAccounts(),
+      this.KEYCHAIN_READ_TIMEOUT_MS,
+      'Wallet read'
+    );
+    if (!Array.isArray(walletAccounts)) {
+      throw new AccountStorageError('Wallet accounts could not be read');
+    }
+    if (listed.length === 0) return [];
+
+    const listedRefusal = () =>
+      new PinRemovalRefusedError(
+        'The PIN cannot be removed while accounts are listed'
+      );
+    const registry = new Set(await this.readQuarantinedIdsStrict());
+    if (
+      walletAccounts.some(
+        (account) => !KEYLESS_ACCOUNT_TYPES.includes(account?.type)
+      )
+    ) {
+      throw new PinRemovalRefusedError(
+        'The PIN is not removed while accounts hold keys'
+      );
+    }
+    const inWallet = new Set(walletAccounts.map((account) => account.id));
+    let journal: Record<string, string> | undefined;
+
+    const unlist: string[] = [];
+    const vouched = new Set<string>();
+    for (const id of listed) {
+      if (registry.has(id)) {
+        if (inWallet.has(id)) throw listedRefusal();
+        vouched.add(id);
+        unlist.push(id);
+        continue;
+      }
+      if (inWallet.has(id)) {
+        // A key-less wallet account: it stays listed unless its slot holds a
+        // key, which the next setupPin's rewrap could not open.
+        if (await this.slotHoldsKeyMaterialStrictLocked(id)) {
+          throw listedRefusal();
+        }
+        continue;
+      }
+      journal ??= await this.readPendingCreatesStrict();
+      if (Object.prototype.hasOwnProperty.call(journal, id)) {
+        throw listedRefusal();
+      }
+      if (await this.probeSecretPresenceStrict(id)) throw listedRefusal();
+      unlist.push(id); // a ghost: listed with no secret behind it
+    }
+    if (refuseIfQuarantined.some((id) => vouched.has(id))) {
+      throw new FoundKeyInBackupError();
+    }
+    return unlist;
+  }
+
+  /**
+   * READ-ONLY: whether an account id's secret slot holds key material, as the
+   * rewrap would find it (a v2 blob, or a Format-A key). The primary item, when
+   * present, must parse; a value that does not throws. With no primary item the
+   * presence probe's legacy rule applies: a legacy blob counts as key material
+   * unless a wipe tombstone is set. Each read is bounded; a failure or timeout
+   * throws. It never migrates, writes or decrypts, and nothing read is kept.
+   * The caller holds the key-mutation lock.
+   */
+  private static async slotHoldsKeyMaterialStrictLocked(
+    accountId: string
+  ): Promise<boolean> {
+    const timeoutMs = this.KEYCHAIN_READ_TIMEOUT_MS;
+    const raw = await this.withTimeout(
+      secureStorage.getItem(this.secretKey(accountId)),
+      timeoutMs,
+      'Secret slot read'
+    );
+    if (raw) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        // Not the parser's message: it can quote the stored text.
+        throw new AccountStorageError('Secret slot could not be read');
+      }
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed)
+      ) {
+        throw new AccountStorageError('Secret slot could not be read');
+      }
+      const { blobs, encryptedPrivateKey } = parsed as {
+        blobs?: unknown;
+        encryptedPrivateKey?: unknown;
+      };
+      return (
+        (Array.isArray(blobs) && blobs.length > 0) || !!encryptedPrivateKey
+      );
+    }
+    const wiped = await this.withTimeout(
+      storage.getItem(this.SECURE_WIPE_TOMBSTONE_KEY),
+      timeoutMs,
+      'Wipe tombstone read'
+    );
+    if (wiped != null) return false;
+    return Boolean(
+      await this.withTimeout(
+        secureStorage.getItem(`${this.LEGACY_STORAGE_KEY_PREFIX}${accountId}`),
+        timeoutMs,
+        'Legacy secret slot read'
+      )
+    );
   }
 
   /**

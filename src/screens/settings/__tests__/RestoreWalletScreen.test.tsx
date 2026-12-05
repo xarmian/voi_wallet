@@ -48,6 +48,8 @@ jest.mock('@/contexts/AuthContext', () => ({
 }));
 let mockHasPin = false;
 let mockLockedUntil: number | null = null;
+// Whether a quarantined key is wrapped under the PIN, read on the forgotten step.
+const mockFoundKeyRead = jest.fn(async () => false);
 // The bounded read the Settings landing makes after a restore (TASK-522).
 const mockHasPinAfterRestore = jest.fn(async () => true);
 // The strict key-bearing probe the Settings landing makes when no PIN is set
@@ -63,6 +65,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {
     hasPin: () => mockHasPinAfterRestore(),
     hasPinStrict: async () => mockHasPin,
+    hasPinWrappedQuarantinedKeyStrict: () => mockFoundKeyRead(),
     getPinThrottleState: async () => ({
       lockedUntil: mockLockedUntil,
       attemptsRemaining: 5,
@@ -223,6 +226,7 @@ beforeEach(() => {
   mockUnlockWithBiometrics.mockReset();
   mockHasPinAfterRestore.mockReset().mockResolvedValue(true);
   mockKeyBearing.mockReset().mockResolvedValue(true);
+  mockFoundKeyRead.mockReset().mockResolvedValue(false);
   mockFalconState = 'idle';
   mockFalconListeners.clear();
   jest.restoreAllMocks();
@@ -831,6 +835,65 @@ describe('restore screen: the forgotten-PIN step', () => {
     expect(await view.findByText(/doesn't hold any account keys/)).toBeTruthy();
     expect(view.queryByText('Remove old PIN and restore')).toBeNull();
     expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+  });
+
+  describe('found accounts on this phone', () => {
+    const FOUND = /Accounts found on this phone from an earlier install/;
+
+    it('the consent adds the found-accounts sentence when a found key needs the old PIN', async () => {
+      mockFoundKeyRead.mockResolvedValue(true);
+      const view = await chooseForgotten();
+      await toConsent(view);
+      expect(view.getByText(FOUND)).toBeTruthy();
+      expect(mockFoundKeyRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('the consent has no found-accounts sentence when none does', async () => {
+      const view = await chooseForgotten();
+      await toConsent(view);
+      expect(
+        view.getByText(/^Restore without your PIN\? 2 accounts/)
+      ).toBeTruthy();
+      expect(view.queryByText(FOUND)).toBeNull();
+      expect(mockFoundKeyRead).toHaveBeenCalledTimes(1);
+    });
+
+    it('the consent adds the sentence when the read fails', async () => {
+      mockFoundKeyRead.mockRejectedValue(new Error('keychain unavailable'));
+      const view = await chooseForgotten();
+      await toConsent(view);
+      expect(view.getByText(FOUND)).toBeTruthy();
+    });
+
+    it('the consent waits for the read', async () => {
+      let answer: (value: boolean) => void = () => {};
+      mockFoundKeyRead.mockImplementation(
+        () => new Promise<boolean>((resolve) => (answer = resolve))
+      );
+      const view = await chooseForgotten();
+      await fireEvent.press(await view.findByText('Select Backup File'));
+      await fireEvent.press(await view.findByText('Confirm password'));
+      await waitFor(() =>
+        expect(BackupService.validateBackupFile).toHaveBeenCalledTimes(1)
+      );
+      expect(view.queryByText('Remove old PIN and restore')).toBeNull();
+      await act(async () => {
+        answer(true);
+      });
+      expect(await view.findByText('Remove old PIN and restore')).toBeTruthy();
+      expect(view.getByText(FOUND)).toBeTruthy();
+    });
+
+    it('leaving the step drops the answer, and coming back reads again', async () => {
+      mockFoundKeyRead.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+      const view = await chooseForgotten();
+      await waitFor(() => expect(mockFoundKeyRead).toHaveBeenCalledTimes(1));
+      await fireEvent.press(await view.findByText('Enter my PIN instead'));
+      await fireEvent.press(await view.findByText("I don't remember it"));
+      await waitFor(() => expect(mockFoundKeyRead).toHaveBeenCalledTimes(2));
+      await toConsent(view);
+      expect(view.queryByText(FOUND)).toBeNull();
+    });
   });
 
   it('"Enter my PIN instead" returns to PIN entry', async () => {

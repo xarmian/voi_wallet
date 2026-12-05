@@ -1,9 +1,9 @@
 // The onboarding exit for a found key whose PIN the user doesn't know: boot
 // reconcile quarantines an orphan secret by registry only, so the account list
-// may still name it. With no wallet accounts, the exit takes such ids off the
-// account list (each copy) while every listed id is quarantined, then removes
-// the PIN; every other listed id, and any wallet account, still refuses with a
-// class a retry cannot change.
+// may still name it. While the wallet holds no key-bearing account, the exit
+// takes such ids off the account list (each copy), then removes the PIN; a
+// listed id that is not quarantined still refuses with a class a retry cannot
+// change.
 // Real AccountSecureStorage, wallet service and reconcile; only the platform is
 // in memory.
 
@@ -30,10 +30,7 @@ import {
   AccountSecureStorage,
   PinRemovalRefusedError,
 } from '../AccountSecureStorage';
-import {
-  ORPHAN_PIN_UNVERIFIABLE_MESSAGE,
-  removePinKeptForFoundAccounts,
-} from '../orphanPin';
+import { removePinKeptForFoundAccounts } from '../orphanPin';
 import { SessionKeyVault } from '../SessionKeyVault';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountStorageError } from '@/types/wallet';
@@ -170,6 +167,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin({
         allowQuarantinedListed: true,
+        readWalletAccounts: async () => [],
       })
     ).resolves.toBeUndefined();
 
@@ -191,6 +189,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin({
         allowQuarantinedListed: true,
+        readWalletAccounts: async () => [],
       })
     ).resolves.toBeUndefined();
 
@@ -213,6 +212,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin({
         allowQuarantinedListed: true,
+        readWalletAccounts: async () => [],
       })
     ).resolves.toBeUndefined();
 
@@ -238,6 +238,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
 
     const removal = AccountSecureStorage.removeCredentialForForgottenPin({
       allowQuarantinedListed: true,
+      readWalletAccounts: async () => [],
     });
     await expect(removal).rejects.toThrow();
     await expect(removal).rejects.not.toBeInstanceOf(PinRemovalRefusedError);
@@ -269,6 +270,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
 
       const removal = AccountSecureStorage.removeCredentialForForgottenPin({
         allowQuarantinedListed: true,
+        readWalletAccounts: async () => [],
       });
       await expect(removal).rejects.toThrow();
       await expect(removal).rejects.not.toBeInstanceOf(PinRemovalRefusedError);
@@ -289,6 +291,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
 
     const removal = AccountSecureStorage.removeCredentialForForgottenPin({
       allowQuarantinedListed: true,
+      readWalletAccounts: async () => [],
     });
     await expect(removal).rejects.toThrow(AccountStorageError);
     await expect(removal).rejects.not.toBeInstanceOf(PinRemovalRefusedError);
@@ -305,6 +308,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
 
     const removal = AccountSecureStorage.removeCredentialForForgottenPin({
       allowQuarantinedListed: true,
+      readWalletAccounts: async () => [],
     });
     await expect(removal).rejects.toBeInstanceOf(PinRemovalRefusedError);
     await expect(removal).rejects.toThrow(LISTED_REFUSAL);
@@ -321,6 +325,7 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
     await expect(
       AccountSecureStorage.removeCredentialForForgottenPin({
         allowQuarantinedListed: true,
+        readWalletAccounts: async () => [],
       })
     ).rejects.toThrow();
 
@@ -360,7 +365,12 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
 
       await expect(
         AccountSecureStorage.removeCredentialForForgottenPin(
-          flag === undefined ? undefined : { allowQuarantinedListed: flag }
+          flag === undefined
+            ? undefined
+            : {
+                allowQuarantinedListed: flag,
+                ...(flag ? { readWalletAccounts: async () => [] } : {}),
+              }
         )
       ).resolves.toBeUndefined();
 
@@ -368,7 +378,12 @@ describe('removeCredentialForForgottenPin with allowQuarantinedListed', () => {
       expectOnlyCredentialRemoved(before);
       await expect(
         AccountSecureStorage.removeCredentialForForgottenPin(
-          flag === undefined ? undefined : { allowQuarantinedListed: flag }
+          flag === undefined
+            ? undefined
+            : {
+                allowQuarantinedListed: flag,
+                ...(flag ? { readWalletAccounts: async () => [] } : {}),
+              }
         )
       ).rejects.toThrow(/no PIN to remove/);
     }
@@ -387,7 +402,10 @@ describe('removePinKeptForFoundAccounts beside a listed quarantined id', () => {
     await expect(removePinKeptForFoundAccounts()).resolves.toBeUndefined();
 
     expect(remove).toHaveBeenCalledTimes(1);
-    expect(remove).toHaveBeenCalledWith({ allowQuarantinedListed: true });
+    expect(remove).toHaveBeenCalledWith({
+      allowQuarantinedListed: true,
+      readWalletAccounts: expect.any(Function),
+    });
     expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
     expect(SessionKeyVault.isUnlocked()).toBe(false);
     expectOnlyCredentialRemoved(before, [LIST_KEY]);
@@ -396,7 +414,7 @@ describe('removePinKeptForFoundAccounts beside a listed quarantined id', () => {
   });
 
   it.each(['watch', 'ledger'] as const)(
-    'with a %s account in the wallet, refuses with the refusal class and deletes nothing (flag off)',
+    'with a %s account in the wallet, which holds no key, unlists the found key and removes the PIN',
     async (kind) => {
       await listedQuarantinedDevice(kind);
       const remove = jest.spyOn(
@@ -404,15 +422,19 @@ describe('removePinKeptForFoundAccounts beside a listed quarantined id', () => {
         'removeCredentialForForgottenPin'
       );
       const before = snapshot();
+      const records = foundRecords();
 
-      const removal = removePinKeptForFoundAccounts();
-      await expect(removal).rejects.toBeInstanceOf(PinRemovalRefusedError);
-      await expect(removal).rejects.toThrow(LISTED_REFUSAL);
+      await expect(removePinKeptForFoundAccounts()).resolves.toBeUndefined();
 
       expect(remove).toHaveBeenCalledTimes(1);
-      expect(remove).toHaveBeenCalledWith({ allowQuarantinedListed: false });
-      expect(snapshot()).toEqual(before);
-      expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
+      expect(remove).toHaveBeenCalledWith({
+        allowQuarantinedListed: true,
+        readWalletAccounts: expect.any(Function),
+      });
+      expect(await AccountSecureStorage.hasPinStrict()).toBe(false);
+      expectOnlyCredentialRemoved(before, [LIST_KEY]);
+      expect(foundRecords()).toEqual(records);
+      await expectUnlisted('orphan-v2');
       const wallet = await MultiAccountWalletService.readWalletStrict();
       expect(wallet?.accounts).toHaveLength(1);
     }
@@ -440,10 +462,10 @@ describe('removePinKeptForFoundAccounts beside a listed quarantined id', () => {
     expect(snapshot()).toEqual(before);
   });
 
-  it('a failed wallet-accounts read refuses as unverifiable; storage is not called', async () => {
+  it('a failed wallet read inside the removal is an ordinary error, deleting nothing', async () => {
     await listedQuarantinedDevice();
     jest
-      .spyOn(MultiAccountWalletService, 'hasWalletWithAccountsStrict')
+      .spyOn(MultiAccountWalletService, 'readWalletStrict')
       .mockRejectedValue(new Error('store unavailable'));
     const remove = jest.spyOn(
       AccountSecureStorage,
@@ -452,30 +474,38 @@ describe('removePinKeptForFoundAccounts beside a listed quarantined id', () => {
     const before = snapshot();
 
     const removal = removePinKeptForFoundAccounts();
-    await expect(removal).rejects.toThrow(ORPHAN_PIN_UNVERIFIABLE_MESSAGE);
+    await expect(removal).rejects.toThrow('store unavailable');
     await expect(removal).rejects.not.toBeInstanceOf(PinRemovalRefusedError);
 
-    expect(remove).not.toHaveBeenCalled();
-    expect(SessionKeyVault.isUnlocked()).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
     expect(snapshot()).toEqual(before);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
   });
 
-  it('a wallet-accounts read that never answers times out as unverifiable; storage is not called', async () => {
+  it('a wallet read inside the removal that never answers times out as an ordinary error, deleting nothing', async () => {
     await listedQuarantinedDevice();
     jest
-      .spyOn(MultiAccountWalletService, 'hasWalletWithAccountsStrict')
-      .mockImplementation(() => new Promise<boolean>(() => {}));
-    const remove = jest.spyOn(
-      AccountSecureStorage,
-      'removeCredentialForForgottenPin'
-    );
+      .spyOn(MultiAccountWalletService, 'readWalletStrict')
+      .mockImplementation(() => new Promise<never>(() => {}));
     const before = snapshot();
 
-    await expect(removePinKeptForFoundAccounts()).rejects.toThrow(
-      ORPHAN_PIN_UNVERIFIABLE_MESSAGE
-    );
+    jest.useFakeTimers();
+    let outcome: unknown;
+    try {
+      const settled = removePinKeptForFoundAccounts().then(
+        () => 'resolved',
+        (error: unknown) => error
+      );
+      await jest.advanceTimersByTimeAsync(5001);
+      outcome = await settled;
+    } finally {
+      jest.useRealTimers();
+    }
 
-    expect(remove).not.toHaveBeenCalled();
+    expect(outcome).toBeInstanceOf(Error);
+    expect(outcome).not.toBeInstanceOf(PinRemovalRefusedError);
+    expect((outcome as Error).message).toMatch(/timed out/);
     expect(snapshot()).toEqual(before);
+    expect(await AccountSecureStorage.verifyPin(PIN)).toBe(true);
   });
 });
