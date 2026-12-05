@@ -1,10 +1,15 @@
-import { parseArc0090Uri, resolveNetworkFromAuthority } from '../arc0090Uri';
+import {
+  createPaymentSummary,
+  parseArc0090Uri,
+  resolveNetworkFromAuthority,
+} from '../arc0090Uri';
 import { NetworkId } from '@/types/network';
 
 it.each([
   ['algorand', NetworkId.ALGORAND_MAINNET],
   ['voi', NetworkId.VOI_MAINNET],
-  ['perawallet', NetworkId.VOI_MAINNET],
+  ['perawallet', NetworkId.ALGORAND_MAINNET],
+  [undefined, NetworkId.VOI_MAINNET],
 ] as const)('resolves net:mainnet relative to %s', (scheme, network) => {
   expect(
     resolveNetworkFromAuthority(
@@ -13,6 +18,51 @@ it.each([
     )
   ).toBe(network);
 });
+
+it.each([
+  ['algorand', NetworkId.ALGORAND_MAINNET],
+  ['voi', NetworkId.VOI_MAINNET],
+  ['perawallet', NetworkId.ALGORAND_MAINNET],
+  [undefined, NetworkId.VOI_MAINNET],
+] as const)('resolves no authority relative to %s', (scheme, network) => {
+  expect(resolveNetworkFromAuthority({ type: 'none' }, scheme)).toBe(network);
+});
+
+it.each([
+  ['algorand', NetworkId.ALGORAND_MAINNET],
+  ['voi', NetworkId.VOI_MAINNET],
+  ['perawallet', NetworkId.ALGORAND_MAINNET],
+  [undefined, NetworkId.VOI_MAINNET],
+] as const)(
+  'resolves a mixed-case mainnet alias relative to %s',
+  (scheme, network) => {
+    expect(
+      resolveNetworkFromAuthority(
+        { type: 'network-alias', value: 'MaInNeT' },
+        scheme
+      )
+    ).toBe(network);
+  }
+);
+
+it.each([
+  ['algorand', 'Algos'],
+  ['perawallet', 'Algos'],
+  ['voi', 'VOI'],
+] as const)(
+  'labels the native token for %s in payment summaries',
+  (scheme, token) => {
+    expect(
+      createPaymentSummary({
+        type: 'payment',
+        scheme,
+        network: { type: 'none' },
+        address: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ',
+        params: { amount: '1000000', label: 'Alice' },
+      })
+    ).toBe(`Send to Alice 1 ${token}`);
+  }
+);
 
 const genesisHashes = [
   {
