@@ -508,16 +508,12 @@ export class TransactionAuthController {
   }
 
   /**
-   * A signing outcome is a user rejection only by type or by an exact known
-   * message (see isUserRejection), or when sanitizeLedgerError maps its text
-   * to the cancelled-by-user message. Never by the words "cancel", "reject",
-   * "denied" or "refused" alone: a build or custody error can carry them.
+   * A signing outcome is a user rejection only by type, code or an exact known
+   * message (see isUserRejection). A build or custody error that merely
+   * contains rejection words is not a user rejection.
    */
   private isUserRejectedOutcome(error: unknown): boolean {
-    return (
-      isUserRejection(error) ||
-      this.sanitizeLedgerError(error) === 'Transaction cancelled by user'
-    );
+    return isUserRejection(error);
   }
 
   /**
@@ -2811,6 +2807,7 @@ export class TransactionAuthController {
    */
   private sanitizeLedgerError(error: unknown): string {
     if (error instanceof TransactionRejectedError) return error.message;
+    if (isUserRejection(error)) return 'Transaction cancelled by user';
     if (!error) {
       return 'Unknown connection error occurred';
     }
@@ -2822,16 +2819,6 @@ export class TransactionAuthController {
     if (error instanceof Error) {
       const message = error.message || 'Connection failed';
       const lower = message.toLowerCase();
-
-      if (
-        /\btransaction rejected on ledger device\b/.test(lower) ||
-        /\btransaction rejected by user\b/.test(lower) ||
-        /\baction rejected\b/.test(lower) ||
-        /\buser rejected\b/.test(lower) ||
-        /\buser denied\b/.test(lower)
-      ) {
-        return 'Transaction cancelled by user';
-      }
 
       if (lower.includes('timeout')) {
         return 'Connection timeout. Please ensure your Ledger device is unlocked and the Algorand app is open.';
