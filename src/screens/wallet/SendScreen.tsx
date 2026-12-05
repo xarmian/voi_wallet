@@ -61,7 +61,7 @@ import {
 } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { toErrorAlert } from '@/utils/errorMapping';
-import { getEnvoi, EnvoiSearchResult } from '@/services/envoi';
+import { EnvoiService, EnvoiSearchResult } from '@/services/envoi';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
@@ -1360,7 +1360,8 @@ export default function SendScreen() {
     const runSearch = async () => {
       try {
         setIsSearchingNames(true);
-        const envoiService = getEnvoi();
+        // The same network that gates the search (the send's, not the active one).
+        const envoiService = EnvoiService.forNetwork(selectedNetworkId);
         const results = (await envoiService?.searchNames(normalized)) ?? [];
         if (cancelled) {
           return;
@@ -1393,7 +1394,7 @@ export default function SendScreen() {
       clearTimeout(timeoutId);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` intentionally omitted (item-4 decision above the name-resolution effect): a network switch does not re-run the type-ahead search, but Envoi is a single global registry so a stale search/resolution never changes the sent address.
-  }, [recipientInput, resolvedName]);
+  }, [recipientInput, resolvedName, selectedNetworkId]);
 
   const handleSearchResultSelect = (result: EnvoiSearchResult) => {
     setRecipientInput(result.name);

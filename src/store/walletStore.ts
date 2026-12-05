@@ -3274,13 +3274,12 @@ export const useWalletStore = create<WalletState>()(
             });
           }
         } else {
-          // Clear all single-network cache
-          await enqueueBalanceCacheOp(() =>
-            AsyncStorage.removeItem(BALANCE_CACHE_KEY)
-          );
-
-          // Also clear ALL single-network account balances from state immediately
-          // BUT preserve multi-network balance since that's network-independent
+          // Clear ALL single-network account balances from state first,
+          // synchronously, BUT preserve multi-network balance since that's
+          // network-independent. The network store publishes the new network
+          // just before calling this, so the old network's balances must be
+          // gone in the same tick, before any await, or a render in between
+          // shows them under the new network's token and icon.
           const { accountStates } = get();
           const updatedStates: Record<string, AccountUIState> = {};
           Object.keys(accountStates).forEach((id) => {
@@ -3294,6 +3293,11 @@ export const useWalletStore = create<WalletState>()(
             };
           });
           set({ accountStates: updatedStates });
+
+          // Then clear the persisted single-network cache.
+          await enqueueBalanceCacheOp(() =>
+            AsyncStorage.removeItem(BALANCE_CACHE_KEY)
+          );
         }
 
         console.log(

@@ -92,12 +92,15 @@ describe('single network source of truth', () => {
         );
       }
     );
+    // The switch swallows errors thrown by the cache clear, so record what the
+    // clear saw and assert after the switch.
+    let activeAtClear: string | undefined;
     mockClearCache.mockImplementationOnce(async () => {
-      expect(NetworkService.getInstance().getCurrentNetworkId()).toBe(
-        NetworkId.ALGORAND_MAINNET
-      );
+      activeAtClear = NetworkService.getInstance().getCurrentNetworkId();
     });
     await useNetworkStore.getState().switchNetwork(NetworkId.ALGORAND_MAINNET);
+    expect(mockClearCache).toHaveBeenCalledTimes(1);
+    expect(activeAtClear).toBe(NetworkId.ALGORAND_MAINNET);
   });
   it('active optional services and signing assertions follow the resolver', async () => {
     expect(getMimir()).toBe(MimirApiService.forNetwork(NetworkId.VOI_MAINNET));

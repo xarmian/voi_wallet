@@ -327,6 +327,21 @@ describe('balance-cache clears vs deferred writes (TASK-59)', () => {
     expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
   });
 
+  it('the switch clear empties in-memory balances before its first await', async () => {
+    await commitBalance();
+    expect(stateOf('acc-1')?.balance?.amount).toBe(7n);
+
+    // The network store publishes the new network, then calls the clear.
+    switchNetwork('algorand-mainnet');
+    const clearing = useWalletStore.getState().clearSingleNetworkCache();
+
+    // Same tick: no render can show the old balance under the new network.
+    expect(stateOf('acc-1')?.balance).toBeUndefined();
+    expect(stateOf('acc-1')?.balanceNetworkId).toBeUndefined();
+    await clearing;
+    await settle();
+  });
+
   it('the switch clear keeps a load already issued for the NEW network', async () => {
     // networkStore.switchNetwork: invalidate, switch the service, then clear.
     // A load issued between the switch and the clear is for the new network

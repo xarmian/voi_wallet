@@ -52,7 +52,11 @@ import {
   LedgerUserRejectedError,
   RemoteSignerRequiredError,
 } from '@/types/wallet';
-import { NetworkError, NetworkUnavailableError } from '@/types/network';
+import {
+  NetworkError,
+  NetworkIdentityError,
+  NetworkUnavailableError,
+} from '@/types/network';
 import { FriendError } from '@/types/social';
 
 // ---------------------------------------------------------------------------
@@ -774,6 +778,15 @@ function ruleFromTypedError(error: unknown): Rule | undefined {
       message: 'This network is currently unavailable.',
       retryable: true,
       userAction: 'Try again shortly, or switch networks.',
+    };
+  }
+  if (error instanceof NetworkIdentityError) {
+    return {
+      type: 'server_error',
+      message:
+        'The node answered for a different network. Nothing was signed or sent.',
+      retryable: false,
+      userAction: 'Try again later, or switch networks.',
     };
   }
   if (error instanceof NetworkError) return OFFLINE;
