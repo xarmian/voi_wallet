@@ -46,6 +46,7 @@ import {
 import { phrasePartialImportCopy } from '@/services/secure/falcon/postQuantum';
 import { completeCreateCommit } from '@/utils/createAccountHandoff';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { reportUserActivity } from '@/services/secure/userActivity';
 
 const PASSPHRASE_MIN = AccountSecureStorage.PASSPHRASE_MIN_LENGTH;
 
@@ -833,7 +834,11 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={styles.container}
+        edges={['top', 'bottom']}
+        onTouchStart={reportUserActivity}
+      >
         <UniversalHeader
           title="Security Setup"
           showBackButton={!submitting}

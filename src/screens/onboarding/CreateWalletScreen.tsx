@@ -6,6 +6,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { WalletService } from '@/services/wallet';
 import { useCreateAccountDraft } from '@/hooks/useCreateAccountDraft';
+import { reportUserActivity } from '@/services/secure/userActivity';
 import MnemonicDisplay from '@/components/wallet/MnemonicDisplay';
 import MnemonicVerification from '@/components/wallet/MnemonicVerification';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
@@ -124,7 +125,11 @@ export default function CreateWalletScreen({ navigation }: Props) {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={styles.container}
+        edges={['top', 'bottom']}
+        onTouchStart={reportUserActivity}
+      >
         <UniversalHeader
           title="Create New Wallet"
           showBackButton

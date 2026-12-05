@@ -125,6 +125,7 @@ type Listener = (event: {
 function makeNavigation() {
   const listeners: Record<string, Listener[]> = {};
   return {
+    isFocused: jest.fn(() => true),
     navigate: jest.fn(),
     goBack: jest.fn(),
     dispatch: jest.fn(),
@@ -342,6 +343,34 @@ it.each(['phrase', 'quiz'])(
     expect(navigation.navigate).not.toHaveBeenCalled();
   }
 );
+
+it('an unlock under SecuritySetup waits for focus to start a new phrase, so the commit reset is not blocked', async () => {
+  AppLockSignal.setUnlocked(true);
+  const navigation = makeNavigation();
+  const screen = await render(
+    <CreateWalletScreen navigation={navigation as never} />
+  );
+  await fireEvent.press(screen.getByTestId('saved-phrase-button'));
+  await completeQuiz(screen, 'create-wallet-verification', MOCK_WORDS);
+  expect(navigation.navigate).toHaveBeenCalledWith(
+    'SecuritySetup',
+    expect.objectContaining({ source: 'create' })
+  );
+  // SecuritySetup is on top, its import in flight, when a lock lands.
+  navigation.isFocused.mockReturnValue(false);
+  const count = jest.mocked(WalletService.generateWallet).mock.calls.length;
+  await act(() => AppLockSignal.setUnlocked(false));
+  await act(() => AppLockSignal.setUnlocked(true));
+  expect(WalletService.generateWallet).toHaveBeenCalledTimes(count);
+  // The stack reset after that import's commit removes CreateWallet freely.
+  expect(navigation.emitBeforeRemove().prevented).toBe(false);
+
+  // Back on this screen instead, the fresh phrase is made then.
+  navigation.isFocused.mockReturnValue(true);
+  await act(() => navigation.emitFocus());
+  expect(WalletService.generateWallet).toHaveBeenCalledTimes(count + 1);
+  expect(screen.getByTestId('mnemonic-display')).toBeTruthy();
+});
 
 it.each(['phrase', 'quiz'])(
   'onboarding Keep and Discard at %s never hand off a phrase',

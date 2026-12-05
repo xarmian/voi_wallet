@@ -15,6 +15,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { MultiAccountWalletService, WalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure';
 import { useCreateAccountDraft } from '@/hooks/useCreateAccountDraft';
+import { reportUserActivity } from '@/services/secure/userActivity';
 import { nextNumberedAccountLabel } from '@/utils/accountLabel';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
 import { useWalletStore } from '@/store/walletStore';
@@ -243,7 +244,8 @@ export default function CreateAccountScreen() {
           },
         ]);
     } finally {
-      draft.finishCommit();
+      // A lock already released an overtaken commit; a later one keeps its guard.
+      if (stillCurrent()) draft.finishCommit();
     }
   };
 
@@ -283,25 +285,31 @@ export default function CreateAccountScreen() {
 
   if (step === 'backup') {
     return (
-      <MnemonicBackupFlow
-        mnemonic={mnemonic}
-        onBackupConfirmed={handleBackupConfirmed}
-        title="Backup New Account"
-        subtitle={
-          isFalcon
-            ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
-            : BACKUP_SUBTITLE
-        }
-        showCopyOption={false}
-        requireVerification={true}
-        allowSkipVerification={false}
-        onBack={handleBack}
-      />
+      <View style={styles.touchArea} onTouchStart={reportUserActivity}>
+        <MnemonicBackupFlow
+          mnemonic={mnemonic}
+          onBackupConfirmed={handleBackupConfirmed}
+          title="Backup New Account"
+          subtitle={
+            isFalcon
+              ? `${BACKUP_SUBTITLE}\n\n${POST_QUANTUM_PHRASE_RESTORE_COPY}`
+              : BACKUP_SUBTITLE
+          }
+          showCopyOption={false}
+          requireVerification={true}
+          allowSkipVerification={false}
+          onBack={handleBack}
+        />
+      </View>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <SafeAreaView
+      style={styles.container}
+      edges={['top']}
+      onTouchStart={reportUserActivity}
+    >
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
@@ -467,6 +475,9 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
       backgroundColor: theme.colors.background,
+    },
+    touchArea: {
+      flex: 1,
     },
     header: {
       flexDirection: 'row',

@@ -6,6 +6,7 @@ export function createNavigation() {
     goBack: jest.fn(),
     navigate: jest.fn(),
     dispatch: jest.fn(),
+    isFocused: jest.fn(() => true),
     addListener: jest.fn((name: string, listener: (event: any) => void) => {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name)!.add(listener);

@@ -11,7 +11,7 @@ import { registerCreateCommit } from '@/utils/createAccountHandoff';
 
 type Navigation = Pick<
   NativeStackNavigationProp<RootStackParamList>,
-  'addListener' | 'dispatch'
+  'addListener' | 'dispatch' | 'isFocused'
 >;
 
 export function useCreateAccountDraft(
@@ -78,10 +78,19 @@ export function useCreateAccountDraft(
         ]);
       }
     });
+    // A fresh draft after a lock waits until this screen is the one shown: one
+    // made under SecuritySetup would block the stack reset that follows a
+    // commit already in flight.
+    let regenerateOnFocus = false;
+    const regenerate = () => callbacks.current.onUnlock?.(replaceMnemonic);
     // Back from SecuritySetup: the phrase may be handed off again. A commit
     // still in flight keeps its guard.
     const focus = navigation.addListener('focus', () => {
       if (!committed.current) handedOff.current = false;
+      if (regenerateOnFocus) {
+        regenerateOnFocus = false;
+        regenerate();
+      }
     });
     let wasUnlocked = AppLockSignal.isUnlocked();
     let discardedOnLock = false;
@@ -92,7 +101,8 @@ export function useCreateAccountDraft(
         clear();
       } else if (unlocked && discardedOnLock) {
         discardedOnLock = false;
-        callbacks.current.onUnlock?.(replaceMnemonic);
+        if (navigation.isFocused()) regenerate();
+        else regenerateOnFocus = true;
       }
       wasUnlocked = unlocked;
     });

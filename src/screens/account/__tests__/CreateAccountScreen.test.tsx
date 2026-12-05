@@ -269,6 +269,7 @@ describe('CreateAccountScreen — a wallet with no PIN (TASK-522)', () => {
 });
 
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { UserActivitySignal } from '@/services/secure/userActivity';
 
 describe('standard create draft lifetime', () => {
   it.each(['phrase', 'quiz', 'security'])(
@@ -386,6 +387,38 @@ describe('standard create draft lifetime', () => {
     // The new phrase is still an uncommitted draft: leaving asks first.
     const event = mockNavigation.remove();
     expect(event.preventDefault).toHaveBeenCalled();
+  });
+});
+
+it('a touch on the phrase step counts as activity for the auto-lock', async () => {
+  const report = jest.spyOn(UserActivitySignal, 'report');
+  const screen = await renderAtBackupStep();
+  await fireEvent(screen.getByTestId('mnemonic-display'), 'touchStart');
+  expect(report).toHaveBeenCalled();
+});
+
+it('returning to the screen during a write keeps the exit blocked until it settles', async () => {
+  let finishImport: (value: { id: string }) => void = () => {};
+  mockImportAccount.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishImport = resolve;
+    })
+  );
+  const screen = await renderAtBackupStep();
+  await fireEvent.press(screen.getByTestId('backup-continue'));
+  await completeQuiz(screen, 'backup-verification', MOCK_WORDS);
+  await pressAlertButton('Continue');
+  await waitFor(() => expect(mockImportAccount).toHaveBeenCalledTimes(1));
+  (Alert.alert as jest.Mock).mockClear();
+
+  await act(() => mockNavigation.focus());
+  const event = mockNavigation.remove();
+  expect(event.preventDefault).toHaveBeenCalled();
+  // In flight: no discard question, no exit.
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(mockNavigation.dispatch).not.toHaveBeenCalled();
+  await act(async () => {
+    finishImport({ id: 'stored' });
   });
 });
 

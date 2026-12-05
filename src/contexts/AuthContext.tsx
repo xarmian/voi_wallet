@@ -5,6 +5,7 @@ import React, {
   useEffect,
   useRef,
   useCallback,
+  useLayoutEffect,
 } from 'react';
 import { AppState, Platform, AppStateStatus } from 'react-native';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -20,6 +21,7 @@ import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { unlockVaultWithBiometrics } from '@/services/secure/biometricUnlock';
 import { enterLockedState } from '@/services/secure/sessionTeardown';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { UserActivitySignal } from '@/services/secure/userActivity';
 import { SecurityUtils } from '@/utils/security';
 import { DeepLinkService } from '@/services/deeplink';
 import { redactError } from '@/utils/logRedaction';
@@ -1106,6 +1108,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       lock();
     }, timeoutMs);
   };
+
+  // Touches reported by screens without tab presses (the create flows) count
+  // as activity while unlocked. The listener is registered once and calls the
+  // latest updateActivity through a ref.
+  const updateActivityRef = useRef(updateActivity);
+  useLayoutEffect(() => {
+    updateActivityRef.current = updateActivity;
+  });
+  useEffect(
+    () =>
+      UserActivitySignal.setListener(() => {
+        if (AppLockSignal.isUnlocked()) updateActivityRef.current();
+      }),
+    []
+  );
 
   // TASK-469: a pending wipe request blocks EVERY unlock. Without this the user
   // could unlock the half-wiped wallet a failed Delete Everything leaves behind,
