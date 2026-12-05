@@ -720,6 +720,90 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
   });
 
+  it("sends only to the new link's recipient, never the previous one", async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation(async (input: string) => input);
+
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    // Let the debounced recipient resolver settle on link 1's address.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    const pressSend = async () => {
+      const send = mockButtonPress.get('Send Transaction');
+      expect(send).toBeDefined();
+      await act(async () => {
+        await send!();
+      });
+    };
+    const confirmedRecipients = () =>
+      mockNavigate.mock.calls
+        .filter((c) => c[0] === 'TransactionConfirmation')
+        .map((c) => (c[1] as { recipient: string }).recipient);
+
+    // Link 2 arrives; Send is pressed before the resolver's debounce runs.
+    await deliver(screen, { recipient: RECIPIENT_B, amount: '100000' });
+    await pressSend();
+    expect(confirmedRecipients()).not.toContain(RECIPIENT_A);
+
+    // Once the resolver has run, Send goes to link 2's recipient.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+    await pressSend();
+    expect(confirmedRecipients()).toEqual([RECIPIENT_B]);
+  });
+
+  it('re-resolves the recipient when the new link names the same one', async () => {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockMultiNetworkBalance = dualNativeMultiBalance({
+      voi: 5_000_000n,
+      algo: 3_000_000n,
+    });
+    mockTokenMappings = dualNativeMappings;
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockImplementation(async (input: string) => input);
+    mockRouteParams = { recipient: RECIPIENT_A, amount: '100000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    await deliver(screen, { recipient: RECIPIENT_A, amount: '200000' });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+    });
+    await settle();
+
+    // The address is resolved again, so Send is not left without a target.
+    const send = mockButtonPress.get('Send Transaction');
+    expect(send).toBeDefined();
+    await act(async () => {
+      await send!();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient: RECIPIENT_A, amount: '0.2' })
+    );
+  });
+
   it("never shows a fee estimated for the previous request's inputs", async () => {
     // Any estimate priced on link 1's amount (100) finishes late, with 0.009;
     // estimates for link 2's amount (2) finish at once with 0.001.
@@ -746,7 +830,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
   });
 
-  it('keeps the typed amount and note when a scanned address comes back', async () => {
+  it('keeps the amount and note when qrResult-only params reach an open Send', async () => {
     mockRouteParams = {
       recipient: RECIPIENT_A,
       amount: '100000000',
@@ -756,7 +840,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     await settle();
     expect(screen.getByDisplayValue('100')).toBeTruthy();
 
-    // The scanner hands a bare address back as `qrResult` only.
+    // A bare scanned address delivered in place, as `qrResult` only.
     await deliver(screen, { qrResult: RECIPIENT_B });
 
     expect(screen.getByPlaceholderText(RECIPIENT_PLACEHOLDER).props.value).toBe(

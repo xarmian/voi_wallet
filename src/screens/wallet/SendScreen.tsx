@@ -269,15 +269,21 @@ export default function SendScreen() {
       prefilledRouteKey.current = optionRouteKey;
       // React Navigation updates the params of an already-open Send in place,
       // so the previous request's values would otherwise stay next to the new
-      // one. A QR hand-back (`qrResult`) is the user scanning a recipient into
-      // the request they are filling in, not a new request: their amount and
-      // note stay.
+      // one. Params carrying only a scanned `qrResult` fill in a recipient for
+      // the request being edited rather than starting a new one: when they
+      // reach an open Send, its amount and note stay.
       if (!isFirstRun && !routeParams?.qrResult) {
         setRecipientInput('');
         setAmount('');
         setNote('');
         setIsNoteReadOnly(false);
         setResolvedName(null);
+        // The resolved address is what Send actually sends to: clear it with
+        // the field, or the previous request's address stays the target until
+        // the debounced resolver catches up. Clearing it also re-runs the
+        // resolver when the new request names the same recipient.
+        setRecipientAddress('');
+        setNameResolutionError(null);
         setEstimatedFee(0);
         feeEstimateSeq.current += 1;
         setFeeRequestNonce((n) => n + 1);
