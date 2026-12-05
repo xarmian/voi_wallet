@@ -979,7 +979,12 @@ export default function HomeScreen() {
   );
 
   const handleAssetPress = useCallback(
-    (assetName: string, assetId: number, mappingId?: string) => {
+    (
+      assetName: string,
+      assetId: number,
+      mappingId?: string,
+      networkId?: NetworkId
+    ) => {
       if (!activeAccount) return;
 
       // In multi-network view, always navigate to MultiNetworkAssetScreen
@@ -990,6 +995,7 @@ export default function HomeScreen() {
           assetId,
           accountId: activeAccount.id,
           mappingId,
+          networkId,
         });
         return;
       }
@@ -1060,7 +1066,8 @@ export default function HomeScreen() {
             handleAssetPress(
               asset.name || asset.symbol || `Asset ${asset.assetId}`,
               asset.assetId,
-              asset.mappingId
+              asset.mappingId,
+              asset.primaryNetwork
             )
           }
         />

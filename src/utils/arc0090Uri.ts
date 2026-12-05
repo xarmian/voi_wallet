@@ -125,7 +125,6 @@ const GENESIS_HASH_MAP: Record<string, NetworkId> = {
 
 // Network alias to NetworkId mapping
 const NETWORK_ALIAS_MAP: Record<string, NetworkId> = {
-  mainnet: NetworkId.VOI_MAINNET, // Default mainnet for voi:// scheme
   'voi-mainnet': NetworkId.VOI_MAINNET,
   'voimain-v1.0': NetworkId.VOI_MAINNET, // Official Voi network alias
   voi: NetworkId.VOI_MAINNET,
@@ -719,11 +718,26 @@ export function resolveNetworkFromAuthority(
   defaultForScheme?: Arc0090Scheme
 ): NetworkId | null {
   if (authority.type === 'genesis-hash' && authority.value) {
-    return GENESIS_HASH_MAP[authority.value] || null;
+    const hash = authority.value
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '');
+    if (hash.length > 43) return null;
+    return (
+      Object.entries(GENESIS_HASH_MAP).find(([prefix]) =>
+        hash.startsWith(prefix)
+      )?.[1] ?? null
+    );
   }
 
   if (authority.type === 'network-alias' && authority.value) {
-    return NETWORK_ALIAS_MAP[authority.value.toLowerCase()] || null;
+    const alias = authority.value.toLowerCase();
+    if (alias === 'mainnet') {
+      return defaultForScheme === 'algorand'
+        ? NetworkId.ALGORAND_MAINNET
+        : NetworkId.VOI_MAINNET;
+    }
+    return NETWORK_ALIAS_MAP[alias] || null;
   }
 
   // No authority - use default based on scheme

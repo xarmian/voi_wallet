@@ -35,7 +35,10 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import TransactionAddressDisplay from '@/components/transaction/TransactionAddressDisplay';
-import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useCurrentNetwork,
+  useCurrentNetworkConfig,
+} from '@/store/networkStore';
 import { getNetworkConfig } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
 import { serializeTransactionForNavigation } from '@/utils/navigationParams';
@@ -67,6 +70,22 @@ interface AssetDetailRouteParams {
   networkId?: string; // Optional network filter for multi-network context
 }
 
+function findMappedAsset(
+  assets: MappedAsset[],
+  mappingId: string | undefined,
+  assetId: number,
+  currentNetwork: NetworkId
+): MappedAsset | undefined {
+  return assets.find((a) =>
+    mappingId
+      ? a.mappingId === mappingId && a.isMapped
+      : a.isMapped &&
+        a.sourceBalances.some(
+          (s) => s.networkId === currentNetwork && s.balance.assetId === assetId
+        )
+  );
+}
+
 // Stable empty reference so a scope mismatch does not churn list identity.
 const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
 
@@ -86,6 +105,7 @@ export default function AssetDetailScreen() {
   const { assetName, assetId, accountId, mappingId, networkId } =
     route.params as AssetDetailRouteParams;
   const currentNetworkConfig = useCurrentNetworkConfig();
+  const currentNetwork = useCurrentNetwork();
 
   // If networkId is provided, get that network's config; otherwise use current
   const specificNetworkConfig = networkId
@@ -298,7 +318,7 @@ export default function AssetDetailScreen() {
     const checkSwappable = async () => {
       try {
         const effectiveNetworkId =
-          (networkId as NetworkId) || NetworkId.VOI_MAINNET;
+          (networkId as NetworkId | undefined) ?? currentNetwork;
 
         // Check if swap is available on this network
         if (!SwapService.isSwapAvailable(effectiveNetworkId)) {
@@ -324,7 +344,7 @@ export default function AssetDetailScreen() {
     };
 
     checkSwappable();
-  }, [assetId, networkId]);
+  }, [assetId, networkId, currentNetwork]);
 
   // Build effective balance based on context
   const effectiveBalance = useMemo(() => {
@@ -393,10 +413,11 @@ export default function AssetDetailScreen() {
 
     // If multi-network view, show all networks this asset exists on
     if (isMultiNetworkView && multiNetworkBalance) {
-      const mappedAsset = multiNetworkBalance.assets.find((a) =>
-        mappingId
-          ? a.mappingId === mappingId && a.isMapped
-          : a.assetId === assetId && a.isMapped
+      const mappedAsset = findMappedAsset(
+        multiNetworkBalance.assets,
+        mappingId,
+        assetId,
+        currentNetwork
       );
       if (mappedAsset && mappedAsset.sourceBalances.length > 0) {
         const uniqueNetworks = Array.from(
@@ -415,7 +436,14 @@ export default function AssetDetailScreen() {
     }
 
     return undefined;
-  }, [networkId, isMultiNetworkView, multiNetworkBalance, mappingId, assetId]);
+  }, [
+    networkId,
+    isMultiNetworkView,
+    multiNetworkBalance,
+    mappingId,
+    assetId,
+    currentNetwork,
+  ]);
 
   // Identity of what this screen is currently showing.
   const loadKey = `${accountId}|${assetId}|${networkId ?? ''}`;
@@ -1167,11 +1195,12 @@ export default function AssetDetailScreen() {
         isMultiNetworkView &&
         multiNetworkBalance &&
         (() => {
-          // Find mapped asset by mappingId if provided, otherwise by assetId
-          const mappedAsset = multiNetworkBalance.assets.find((a) =>
-            mappingId
-              ? a.mappingId === mappingId && a.isMapped
-              : a.assetId === assetId && a.isMapped
+          // Find the mapping or the asset on the current network.
+          const mappedAsset = findMappedAsset(
+            multiNetworkBalance.assets,
+            mappingId,
+            assetId,
+            currentNetwork
           );
 
           if (mappedAsset && mappedAsset.sourceBalances.length >= 1) {
@@ -1247,7 +1276,7 @@ export default function AssetDetailScreen() {
               assetName,
               assetId,
               accountId,
-              networkId,
+              networkId: networkId ?? currentNetwork,
               mappingId,
             })
           }
@@ -1267,7 +1296,7 @@ export default function AssetDetailScreen() {
                 assetName,
                 assetId,
                 accountId,
-                networkId,
+                networkId: networkId ?? currentNetwork,
               })
             }
             style={styles.actionButton}

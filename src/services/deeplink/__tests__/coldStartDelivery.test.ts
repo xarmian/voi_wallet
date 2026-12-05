@@ -14,6 +14,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * handling are the real (unchanged) code; only their leaves are mocked.
  */
 
+import { Alert } from 'react-native';
 import type { NavigationContainerRef } from '@react-navigation/native';
 
 type UrlListener = (event: { url: string }) => void;
@@ -71,11 +72,19 @@ jest.mock('@/store/walletStore', () => ({
     getState: () => ({ wallet: null, setActiveAccount: jest.fn() }),
   },
 }));
+const mockSwitchNetwork = jest.fn(async () => {});
 jest.mock('@/store/networkStore', () => ({
-  useNetworkStore: { getState: () => ({ currentNetwork: 'voi-mainnet' }) },
+  useNetworkStore: {
+    getState: () => ({
+      currentNetwork: 'voi-mainnet',
+      switchNetwork: mockSwitchNetwork,
+    }),
+  },
 }));
 jest.mock('@/services/network/config', () => ({
-  getNetworkConfig: () => ({ name: 'Voi' }),
+  getNetworkConfig: (networkId: string) => ({
+    name: networkId === 'algorand-mainnet' ? 'Algorand' : 'Voi',
+  }),
 }));
 
 // Spy on deliver() while keeping the real queue behaviour.
@@ -180,7 +189,12 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
       screen: 'Home',
       params: {
         screen: 'Send',
-        params: { recipient: ADDRESS, amount: '5', note: undefined },
+        params: {
+          recipient: ADDRESS,
+          amount: '5',
+          note: undefined,
+          networkId: 'voi-mainnet',
+        },
       },
     });
   });
@@ -366,3 +380,125 @@ it.each([true, false])(
     service.cleanup();
   }
 );
+
+describe('payment links pass on only a network the URI states', () => {
+  // A valid address, so the payment URI passes validation.
+  const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  let service: DeepLinkService;
+  let nav: ReturnType<typeof makeNavRef>;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockUrlListeners.length = 0;
+    mockLinking.getInitialURL.mockResolvedValue(null);
+    service = new DeepLinkService();
+    nav = makeNavRef();
+    service.setNavigationRef(nav.ref);
+  });
+
+  afterEach(() => {
+    service.cleanup();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  const sendParams = async (url: string) => {
+    await service.initialize();
+    nav.becomeReady();
+    mockUrlListeners.forEach((listener) => listener({ url }));
+    await flush();
+    const call = nav.navigate.mock.calls.find(
+      ([name, params]) => name === 'Main' && params?.params?.screen === 'Send'
+    );
+    expect(call).toBeDefined();
+    return call![1].params.params as Record<string, unknown>;
+  };
+
+  it.each([
+    ['a network alias', `voi://net:voi-mainnet/${PAYEE}?asset=302190`],
+    ['the voi scheme', `voi://${PAYEE}?asset=302190`],
+  ])('%s is passed to Send as its network', async (_name, url) => {
+    expect((await sendParams(url)).networkId).toBe('voi-mainnet');
+  });
+
+  it('perawallet:// without an authority passes no network', async () => {
+    const params = await sendParams(`perawallet://${PAYEE}?asset=31566704`);
+    expect(params.asset).toBe('31566704');
+    expect(params).not.toHaveProperty('networkId');
+  });
+});
+
+describe('ARC-0090 network routing', () => {
+  const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+  let service: DeepLinkService;
+  let nav: ReturnType<typeof makeNavRef>;
+  let alert: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    service = new DeepLinkService();
+    nav = makeNavRef();
+    service.setNavigationRef(nav.ref);
+    nav.becomeReady();
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    service.cleanup();
+    jest.restoreAllMocks();
+  });
+
+  it('prompts to switch an Algorand payment opened on Voi and passes its network to Send', async () => {
+    const handled = service.testDeepLink(`algorand://${PAYEE}?asset=31566704`);
+    await flush();
+    expect(alert).toHaveBeenCalledWith(
+      'Switch Network?',
+      expect.stringContaining('This request is for Algorand'),
+      expect.any(Array)
+    );
+    expect(nav.navigate).not.toHaveBeenCalled();
+    alert.mock.calls[0][2]
+      .find((button: { text: string }) => button.text === 'Switch')
+      .onPress();
+    expect(await handled).toBe(true);
+    expect(mockSwitchNetwork).toHaveBeenCalledWith('algorand-mainnet');
+    expect(nav.navigate).toHaveBeenCalledWith(
+      'Main',
+      expect.objectContaining({
+        params: {
+          screen: 'Send',
+          params: expect.objectContaining({
+            asset: '31566704',
+            networkId: 'algorand-mainnet',
+          }),
+        },
+      })
+    );
+  });
+
+  it.each([
+    ['testnet payment', `algorand://net:testnet/${PAYEE}?amount=1`],
+    ['unknown genesis payment', `algorand://gh:unknown/${PAYEE}?amount=1`],
+    ['testnet key registration', `algorand://net:testnet/${PAYEE}?type=keyreg`],
+    [
+      'testnet application call',
+      `algorand://net:testnet/${PAYEE}?type=appl&app=123`,
+    ],
+    ['testnet application query', 'algorand://net:testnet/app/123'],
+    ['testnet asset query', 'algorand://net:testnet/asset/123'],
+  ])('refuses an unsupported authority for %s', async (_name, uri) => {
+    const handled = service.testDeepLink(uri);
+    await flush();
+    expect(alert).toHaveBeenCalledWith(
+      'Unsupported Network',
+      "This link is for a network this wallet doesn't support.",
+      expect.any(Array)
+    );
+    alert.mock.calls[0][2][0].onPress();
+    expect(await handled).toBe(false);
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(mockSwitchNetwork).not.toHaveBeenCalled();
+  });
+});

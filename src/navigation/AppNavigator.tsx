@@ -366,6 +366,7 @@ export type WalletStackParamList = {
     assetId: number;
     accountId: string;
     mappingId?: string;
+    networkId?: NetworkId;
   };
   TransactionDetail: {
     transaction: TransactionInfo;

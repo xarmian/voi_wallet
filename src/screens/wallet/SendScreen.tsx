@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import algosdk from 'algosdk';
 import {
   View,
@@ -27,6 +27,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import tokenMappingService from '@/services/token-mapping';
+import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
 import type { TokenMapping } from '@/services/token-mapping/types';
 import { findMappingForRouteAsset } from '@/utils/routeAssetMapping';
 import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
@@ -178,18 +179,22 @@ export default function SendScreen() {
       // Get all mappings
       const mappings = await tokenMappingService.getTokenMappings();
 
-      const mapping = findMappingForRouteAsset(
-        mappings,
-        initialAssetId,
-        contextNetworkId,
-        routeNamesNetwork
-      );
+      const mapping = contextMappingId
+        ? mappings.find((m) => m.mappingId === contextMappingId)
+        : findMappingForRouteAsset(
+            mappings,
+            initialAssetId,
+            contextNetworkId,
+            routeNamesNetwork
+          );
 
       if (mapping) {
         // Find the token for the selected network
-        const tokenForNetwork = mapping.tokens.find(
-          (t) => t.networkId === selectedNetworkId
-        );
+        const tokenForNetwork =
+          mapping.tokens.find(
+            (t) =>
+              t.networkId === selectedNetworkId && t.assetId === initialAssetId
+          ) || mapping.tokens.find((t) => t.networkId === selectedNetworkId);
 
         if (tokenForNetwork) {
           setNetworkSpecificAssetId(tokenForNetwork.assetId);
@@ -204,6 +209,7 @@ export default function SendScreen() {
     resolveAssetId();
   }, [
     selectedNetworkId,
+    contextMappingId,
     routeParams?.assetId,
     routeParams?.asset,
     contextNetworkId,
@@ -357,6 +363,35 @@ export default function SendScreen() {
     networkId: NetworkId;
     assetId: number;
   } | null>(null);
+
+  const userPick = useRef<SendOption | null>(null);
+  // Identifies the request Send was opened for. A new payment request for the
+  // same asset and network is still a new request, so its prefill fields are
+  // part of the key: a manual pick never carries over from an earlier one.
+  // qrResult is left out because Send clears it after reading it.
+  const optionRouteKey = JSON.stringify([
+    routeParams?.asset,
+    routeParams?.assetId,
+    routeParams?.networkId,
+    contextMappingId,
+    routeParams?.recipient,
+    routeParams?.amount,
+    routeParams?.note,
+    routeParams?.label,
+    routeParams?.fee,
+    routeParams?.isXnote,
+  ]);
+  const [completedOptionRoute, setCompletedOptionRoute] = useState<
+    string | null
+  >(null);
+  const optionsBuildFinished = completedOptionRoute === optionRouteKey;
+
+  useEffect(() => {
+    userPick.current = null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection and options before its asynchronous option build finishes.
+    setSelectedAsset(null);
+    setAssetOptions([]);
+  }, [optionRouteKey]);
 
   // Single-network AccountBalance for the effective transaction network, stored
   // WITH the (address, networkId) identity it was loaded for. The native
@@ -535,6 +570,8 @@ export default function SendScreen() {
       sourceBalances: (a.sourceBalances ?? []).map((s) => ({
         networkId: s.networkId,
         assetId: s.balance.assetId,
+        assetType: s.balance.assetType,
+        contractId: s.balance.contractId,
         // bigint amounts don't survive JSON; keep as string and BigInt() later.
         amount: s.balance.amount.toString(),
         decimals: s.balance.decimals,
@@ -562,6 +599,8 @@ export default function SendScreen() {
         sourceBalances: {
           networkId: NetworkId;
           assetId: number;
+          assetType?: 'asa' | 'arc200' | 'arc72';
+          contractId?: number;
           amount: string;
           decimals: number;
           symbol: string;
@@ -582,6 +621,9 @@ export default function SendScreen() {
     // the superseded run bails before any setState.
     let cancelled = false;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark each asynchronous option build pending so Send cannot report an unavailable asset while it loads.
+    setCompletedOptionRoute(null);
+
     const fetchAssetOptions = async () => {
       if (!activeAccount) {
         return;
@@ -601,7 +643,15 @@ export default function SendScreen() {
             for (const source of mappedAsset.sourceBalances) {
               options.push({
                 networkId: source.networkId,
-                assetId: source.assetId,
+                assetId:
+                  source.assetType === 'arc200'
+                    ? (source.contractId ?? source.assetId)
+                    : source.assetId,
+                assetType: source.assetType,
+                contractId:
+                  source.assetType === 'arc200'
+                    ? (source.contractId ?? source.assetId)
+                    : undefined,
                 balance: BigInt(source.amount),
                 decimals: source.decimals,
                 symbol: source.symbol,
@@ -633,7 +683,15 @@ export default function SendScreen() {
               for (const source of mappedAsset.sourceBalances) {
                 options.push({
                   networkId: source.networkId,
-                  assetId: source.assetId,
+                  assetId:
+                    source.assetType === 'arc200'
+                      ? (source.contractId ?? source.assetId)
+                      : source.assetId,
+                  assetType: source.assetType,
+                  contractId:
+                    source.assetType === 'arc200'
+                      ? (source.contractId ?? source.assetId)
+                      : undefined,
                   balance: BigInt(source.amount),
                   decimals: source.decimals,
                   symbol: source.symbol || contextAssetName || '',
@@ -751,50 +809,16 @@ export default function SendScreen() {
 
         setAssetOptions(options);
 
-        // Auto-select based on route params or default to current network's native token
-        if (options.length > 0) {
-          const routeNetworkId = routeParams?.networkId as NetworkId;
-
-          if (initialAssetId === undefined) {
-            // No asset context: default to current network's native token
-            const defaultOption =
-              options.find(
-                (o) => o.networkId === currentNetwork && o.assetId === 0
-              ) || options[0];
-
-            setSelectedAsset({
-              networkId: defaultOption.networkId,
-              assetId: defaultOption.assetId,
-            });
-          } else {
-            // Has asset context: match both networkId AND assetId
-            let matchingOption = routeNetworkId
-              ? options.find(
-                  (o) =>
-                    o.networkId === routeNetworkId &&
-                    o.assetId === initialAssetId
-                )
-              : null;
-
-            // If no route networkId specified, use the current network
-            if (!matchingOption && !routeNetworkId) {
-              matchingOption = options.find(
-                (o) =>
-                  o.networkId === currentNetwork && o.assetId === initialAssetId
-              );
-            }
-
-            // Fallback to first option only if no match found
-            const selected = matchingOption || {
-              networkId: options[0].networkId,
-              assetId: options[0].assetId,
-            };
-
-            setSelectedAsset(selected);
-          }
-        } else {
-          console.log('[SendScreen] No options - selectedAsset not set');
-        }
+        setSelectedAsset(
+          chooseSendOption({
+            options,
+            routeNetworkId: routeParams?.networkId as NetworkId | undefined,
+            initialAssetId,
+            currentNetwork,
+            userPick: userPick.current,
+          })
+        );
+        setCompletedOptionRoute(optionRouteKey);
       } catch (error) {
         console.error('Failed to fetch asset options:', error);
       }
@@ -818,6 +842,7 @@ export default function SendScreen() {
     // the whole multiNetworkBalance.assets array so the builder doesn't re-run
     // on every balance refresh.
     relevantMappedAssets,
+    optionRouteKey,
   ]);
 
   // Balance is already in assetOptions - no need to fetch separately
@@ -1553,7 +1578,15 @@ export default function SendScreen() {
       }
 
       if (!selectedAsset) {
-        Alert.alert('Error', 'Asset not selected');
+        const routeNetwork = routeParams?.networkId as NetworkId | undefined;
+        if (optionsBuildFinished && routeNetwork) {
+          Alert.alert(
+            'Not available',
+            `You don't hold this asset on ${getNetworkConfig(routeNetwork).name}.`
+          );
+        } else {
+          Alert.alert('Error', 'Asset not selected');
+        }
         return;
       }
 
@@ -1770,7 +1803,8 @@ export default function SendScreen() {
                 selectedAssetId={selectedAsset?.assetId}
                 selectedNetworkId={selectedAsset?.networkId}
                 onSelect={(networkId, assetId) => {
-                  setSelectedAsset({ networkId, assetId });
+                  userPick.current = { networkId, assetId };
+                  setSelectedAsset(userPick.current);
                   setAmount(''); // Clear amount when switching assets
                   setEstimatedFee(0); // Reset fee estimate
                 }}

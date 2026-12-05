@@ -925,6 +925,14 @@ export class DeepLinkService {
         targetNetwork
       );
 
+      if (parsed.network.type !== 'none' && !targetNetwork) {
+        await showAlert(
+          'Unsupported Network',
+          "This link is for a network this wallet doesn't support."
+        );
+        return false;
+      }
+
       // Check network compatibility and prompt for switch if needed
       const networkOk = await this.ensureCorrectNetwork(targetNetwork);
       console.log('[DeepLink] handleArc0090Uri - networkOk:', networkOk);
@@ -939,7 +947,16 @@ export class DeepLinkService {
       );
       switch (parsed.type) {
         case 'payment':
-          return await this.handlePaymentUri(parsed as Arc0090PaymentUri);
+          return await this.handlePaymentUri(
+            parsed as Arc0090PaymentUri,
+            // Only a network the URI states (an authority, or the algorand or
+            // voi scheme) is passed on. perawallet:// without an authority
+            // defaults to Voi by guess, so Send may then look for the asset
+            // on any network.
+            parsed.network.type !== 'none' || parsed.scheme !== 'perawallet'
+              ? (targetNetwork ?? undefined)
+              : undefined
+          );
         case 'keyreg':
           return await this.handleKeyregUri(parsed as Arc0090KeyregUri);
         case 'appl':
@@ -1018,7 +1035,10 @@ export class DeepLinkService {
   /**
    * Handle payment URI
    */
-  private async handlePaymentUri(parsed: Arc0090PaymentUri): Promise<boolean> {
+  private async handlePaymentUri(
+    parsed: Arc0090PaymentUri,
+    statedNetwork?: NetworkId
+  ): Promise<boolean> {
     try {
       // Validate payment URI
       const validation = validatePaymentUri(parsed);
@@ -1035,6 +1055,10 @@ export class DeepLinkService {
       }
 
       const params: Record<string, any> = {};
+
+      if (statedNetwork) {
+        params.networkId = statedNetwork;
+      }
 
       if (parsed.address) {
         params.recipient = parsed.address;
@@ -1312,6 +1336,8 @@ export class DeepLinkService {
                   recipient: parsed.params.to,
                   amount: parsed.params.amount,
                   note: parsed.params.note,
+                  // voi://send pays native VOI, whatever network is current.
+                  networkId: NetworkId.VOI_MAINNET,
                 },
               },
             },
