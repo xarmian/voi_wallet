@@ -1,3 +1,5 @@
+import { Buffer } from 'buffer';
+import { getActiveNetworkId } from './activeNetwork';
 import { withTimeout } from '@/utils/withTimeout';
 import { fetchBuffered } from '@/utils/fetchBuffered';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
@@ -18,12 +20,14 @@ import {
   NetworkConfiguration,
   NetworkStatus,
   NetworkError,
+  NetworkIdentityError,
+  NetworkFeatures,
   TransactionRejectedError,
   TransactionExpiredError,
   TransactionMaybeSubmittedError,
   TransactionPendingError,
 } from '@/types/network';
-import { getNetworkConfig, DEFAULT_NETWORK_ID } from './config';
+import { getNetworkConfig, isFeatureAvailable } from './config';
 import { isAlreadySubmittedError } from './alreadySubmitted';
 import {
   toAssetSearchResult,
@@ -32,7 +36,6 @@ import {
 import { MimirApiService, MimirAsset } from '@/services/mimir';
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
-import EnvoiService from '@/services/envoi';
 import {
   redactAddress,
   redactError,
@@ -40,6 +43,7 @@ import {
 } from '@/utils/logRedaction';
 
 export { toAssetSearchResult } from './assetSearchResult';
+export { NetworkIdentityError } from '@/types/network';
 export type { AssetSearchResult } from './assetSearchResult';
 
 export interface RekeyInfo {
@@ -83,39 +87,24 @@ export type {
 
 export class NetworkService {
   private static instances: Map<NetworkId, NetworkService> = new Map();
-  private static activeNetworkId: NetworkId = DEFAULT_NETWORK_ID;
-  private currentNetworkId: NetworkId;
+  private readonly currentNetworkId: NetworkId;
   private algodClient!: algosdk.Algodv2;
   private indexerClient!: algosdk.Indexer;
-  private config: NetworkConfiguration;
+  private readonly config: NetworkConfiguration;
   private networkStatus: NetworkStatus;
   private mimirService?: MimirApiService;
   private rekeyInfoCache: Map<string, { info: RekeyInfo; timestamp: number }> =
     new Map();
   private rekeyCacheEpoch = getRekeyStatusEpoch();
   private rekeyInfoCacheTTL: number = 10000; // 10 second cache
-  // Cache of immutable ASA params (decimals/name/unitName). Cleared on
-  // switchNetwork (this instance is reused across networks). Keyed by the asset
-  // ID as a string so uint64 IDs above Number.MAX_SAFE_INTEGER can't collide.
+  // Immutable ASA params belong to this fixed network instance. Keys are
+  // strings so uint64 IDs above Number.MAX_SAFE_INTEGER cannot collide.
   private assetParamsCache: Map<
     string,
     { decimals: number; name?: string; unitName?: string }
   > = new Map();
 
-  // Bumped on every network switch (when assetParamsCache is cleared). An
-  // in-flight asset-params fetch captures the generation before awaiting and
-  // discards its result if the generation changed — so a response that lands
-  // after a switch (or a switch-and-back) can't poison the cleared cache with
-  // another network's decimals.
-  private assetCacheGeneration = 0;
-
-  // Short-TTL cache + in-flight dedup for checkNetworkHealth, KEYED BY
-  // NetworkId. On cold boot the store's init refresh and HomeScreen's account
-  // load both probe health within the same window; without this each call
-  // issued 2 fresh HTTP requests (~15s worst case each). Keying by NetworkId
-  // stops a stale result from one network being served for another;
-  // switchNetwork clears both maps so a switched-to network never reuses
-  // pre-switch data.
+  // Each network owns its health TTL cache and in-flight probes.
   private static readonly HEALTH_CHECK_TTL_MS = 5000;
   private healthCheckCache: Map<
     NetworkId,
@@ -124,25 +113,17 @@ export class NetworkService {
   private healthCheckInFlight: Map<NetworkId, Promise<NetworkStatus>> =
     new Map();
 
-  // Bumped on every switchNetwork. A probe captures this before its (up to
-  // ~15s) requests; on settle it commits to networkStatus/cache only if the
-  // generation is unchanged. This instance is mutated in place across switches,
-  // so a late-settling probe for a previous network must not clobber the
-  // current network's status or re-populate the cache switchNetwork cleared.
-  private healthCheckGeneration = 0;
-
   // Incremented for every ACTUAL probe (not cache/in-flight reuse). A probe
   // commits only if it is still the latest issued — so a forced refresh that
   // supersedes an older concurrent probe is never overwritten by that older
   // probe settling later (last-issued wins, not last-settled).
   private healthCheckSeq = 0;
 
-  private constructor(networkId: NetworkId = DEFAULT_NETWORK_ID) {
+  private constructor(networkId: NetworkId) {
     this.currentNetworkId = networkId;
     this.config = getNetworkConfig(networkId);
     this.initializeClients();
-    this.initializeMimirService();
-    this.configureEnvoiService();
+    this.mimirService = MimirApiService.forNetwork(networkId) ?? undefined;
 
     this.networkStatus = {
       isConnected: false,
@@ -154,129 +135,26 @@ export class NetworkService {
     };
   }
 
-  static getInstance(requestedNetworkId?: NetworkId): NetworkService {
-    const targetNetworkId =
-      requestedNetworkId !== undefined
-        ? requestedNetworkId
-        : NetworkService.activeNetworkId;
-
-    const existingInstance = NetworkService.instances.get(targetNetworkId);
-
-    if (existingInstance) {
-      // When callers explicitly request a network, ensure the cached instance actually matches it.
-      if (
-        requestedNetworkId !== undefined &&
-        existingInstance.getCurrentNetworkId() !== targetNetworkId
-      ) {
-        const refreshedInstance = new NetworkService(targetNetworkId);
-        NetworkService.instances.set(targetNetworkId, refreshedInstance);
-        return refreshedInstance;
-      }
-
-      return existingInstance;
+  static getInstance(id: NetworkId = getActiveNetworkId()): NetworkService {
+    let instance = this.instances.get(id);
+    if (!instance) {
+      instance = new NetworkService(id);
+      this.instances.set(id, instance);
     }
-
-    const newInstance = new NetworkService(targetNetworkId);
-    NetworkService.instances.set(targetNetworkId, newInstance);
-    return newInstance;
+    return instance;
   }
 
   private initializeClients(): void {
     this.algodClient = new algosdk.Algodv2(
-      this.config.token,
-      this.config.algodUrl,
-      this.config.port
+      this.config.algod.token,
+      this.config.algod.url,
+      this.config.algod.port
     );
     this.indexerClient = new algosdk.Indexer(
-      this.config.token,
-      this.config.indexerUrl,
-      this.config.port
+      this.config.indexer.token,
+      this.config.indexer.url,
+      this.config.indexer.port
     );
-  }
-
-  private initializeMimirService(): void {
-    if (this.config.features.mimir && this.config.mimirApiUrl) {
-      this.mimirService = MimirApiService.getInstance();
-      this.mimirService.updateConfig({ baseUrl: this.config.mimirApiUrl });
-    } else {
-      this.mimirService = undefined;
-    }
-  }
-
-  private configureEnvoiService(): void {
-    const envoiService = EnvoiService.getInstance();
-    envoiService.configureForNetwork(this.currentNetworkId);
-  }
-
-  /**
-   * Switch to a different network
-   */
-  async switchNetwork(networkId: NetworkId): Promise<void> {
-    if (this.currentNetworkId === networkId) {
-      return; // Already on this network
-    }
-
-    const previousNetworkId = this.currentNetworkId;
-
-    try {
-      const newConfig = getNetworkConfig(networkId);
-
-      // Update internal state
-      this.currentNetworkId = networkId;
-      this.config = newConfig;
-
-      // This instance is reused across networks (instances.set below), so drop
-      // the per-network asset-params cache to avoid serving another network's
-      // decimals for a colliding asset ID.
-      this.assetParamsCache.clear();
-      this.assetCacheGeneration++;
-
-      // Reinitialize clients with new configuration
-      this.initializeClients();
-      this.initializeMimirService();
-      this.configureEnvoiService();
-
-      // Reset network status
-      this.networkStatus = {
-        isConnected: false,
-        lastSync: 0,
-        algodHeight: 0,
-        indexerHealth: false,
-        mimirHealth: undefined,
-        envoiHealth: undefined,
-      };
-
-      // Invalidate the health-check TTL/in-flight caches so the switched-to
-      // network can never be served a status probed before the switch, and bump
-      // the generation so any probe already in flight for the previous network
-      // discards its result instead of clobbering the new network's status.
-      this.healthCheckCache.clear();
-      this.healthCheckInFlight.clear();
-      this.healthCheckGeneration++;
-
-      // Kick off an initial health check but do NOT block the switch on it: the
-      // client reconfiguration above is the only real prerequisite for callers
-      // (cold-boot WalletConnect startup + queued txn-request navigation), and
-      // every caller re-refreshes status right after this returns. Awaiting a
-      // ~15s-timeout probe here stalled cold boot on a slow/unavailable node.
-      // checkNetworkHealth never rejects, so this is safe to leave unawaited.
-      void this.checkNetworkHealth();
-
-      // Cache this instance under the new network ID and mark it active
-      NetworkService.instances.set(networkId, this);
-      NetworkService.activeNetworkId = networkId;
-
-      console.log(`Switched to network: ${newConfig.name} (${networkId})`);
-    } catch {
-      // Restore previous network configuration on failure
-      this.currentNetworkId = previousNetworkId;
-      this.config = getNetworkConfig(previousNetworkId);
-      this.initializeClients();
-      this.initializeMimirService();
-      this.configureEnvoiService();
-      NetworkService.activeNetworkId = previousNetworkId;
-      throw new NetworkError(`Failed to switch to ${networkId}`, networkId);
-    }
   }
 
   /**
@@ -296,8 +174,8 @@ export class NetworkService {
   /**
    * Check if a feature is available on current network
    */
-  isFeatureAvailable(feature: keyof NetworkConfiguration['features']): boolean {
-    return this.config.features[feature];
+  isFeatureAvailable(feature: keyof NetworkFeatures): boolean {
+    return isFeatureAvailable(this.currentNetworkId, feature);
   }
 
   // algod/indexer clients have no built-in timeout/abort (unlike the Mimir
@@ -335,7 +213,6 @@ export class NetworkService {
     force?: boolean;
   }): Promise<NetworkStatus> {
     const networkId = this.currentNetworkId;
-    const generation = this.healthCheckGeneration;
 
     if (!options?.force) {
       const cached = this.healthCheckCache.get(networkId);
@@ -355,15 +232,8 @@ export class NetworkService {
     const seq = ++this.healthCheckSeq;
     const request = (async () => {
       const status = await this.performNetworkHealthCheck();
-      // Commit to the shared status + cache only if this probe is still current:
-      // no network switch since it started (generation), and no newer probe has
-      // superseded it (seq). Otherwise it's for a network we've left, or a stale
-      // result that a forced refresh already replaced — return it to our own
-      // caller but don't let it clobber current state or the just-cleared cache.
-      if (
-        this.healthCheckGeneration === generation &&
-        this.healthCheckSeq === seq
-      ) {
+      // A forced refresh supersedes older probes on this same network.
+      if (this.healthCheckSeq === seq) {
         this.networkStatus = status;
         this.healthCheckCache.set(networkId, { status, timestamp: Date.now() });
       }
@@ -375,7 +245,7 @@ export class NetworkService {
       return await request;
     } finally {
       // Only clear the entry if it is still ours — a concurrent force refresh or
-      // a switchNetwork()-triggered clear may have replaced/removed it.
+      // another refresh may have replaced it.
       if (this.healthCheckInFlight.get(networkId) === request) {
         this.healthCheckInFlight.delete(networkId);
       }
@@ -384,7 +254,7 @@ export class NetworkService {
 
   // Runs the raw algod/indexer probes and returns the computed status. Pure with
   // respect to instance state: committing to networkStatus/cache is the
-  // caller's (checkNetworkHealth) job, gated on generation + seq.
+  // caller's (checkNetworkHealth) job, gated on the request sequence.
   private async performNetworkHealthCheck(): Promise<NetworkStatus> {
     try {
       const [algodStatus, indexerHealth] = await Promise.allSettled([
@@ -450,16 +320,11 @@ export class NetworkService {
         throw new Error(`Failed to fetch account info: ${accountInfo.reason}`);
       }
 
-      // Guard the cache writes below against a network switch during this
-      // refresh: switchNetwork clears assetParamsCache and bumps the
-      // generation, so a stale response can't repopulate the cleared cache
-      // (holds even across a switch-and-back within the loop).
-      const requestGeneration = this.assetCacheGeneration;
       const accountAssets = accountInfo.value.assets ?? [];
 
       // Resolve a single ASA holding to an AssetBalance, or null to omit it.
       // Cache hits skip the network entirely; misses fetch the immutable params
-      // and populate the cache (guarded against a mid-refresh network switch).
+      // and populate this network's cache.
       //
       // Lookups are bounded in time and in LIVE requests (TASK-489): each one
       // carries an AbortController (a timed-out lookup is aborted, not left
@@ -528,9 +393,7 @@ export class NetworkService {
             name: assetInfo.params?.name,
             unitName: assetInfo.params?.unitName,
           };
-          if (this.assetCacheGeneration === requestGeneration) {
-            this.assetParamsCache.set(assetKey, params);
-          }
+          this.assetParamsCache.set(assetKey, params);
           return {
             assetId,
             amount: asset.amount,
@@ -618,14 +481,7 @@ export class NetworkService {
         amount: accountInfo.value.amount,
         minBalance: accountInfo.value.minBalance,
         assets,
-        voiPrice:
-          this.currentNetworkId === NetworkId.VOI_MAINNET
-            ? pricing.nativePrice
-            : undefined,
-        algoPrice:
-          this.currentNetworkId === NetworkId.ALGORAND_MAINNET
-            ? pricing.nativePrice
-            : undefined,
+        nativePrice: pricing.nativePrice,
         rekeyInfo:
           rekeyInfo.status === 'fulfilled'
             ? rekeyInfo.value
@@ -847,11 +703,11 @@ export class NetworkService {
     }
 
     try {
-      if (this.currentNetworkId === NetworkId.VOI_MAINNET) {
+      if (this.config.capabilities.pricing?.provider === 'voirewards') {
         // For Voi, just get the native VOI price
-        const voiPrice = await VoiPriceService.getVoiPrice();
-        return { nativePrice: voiPrice };
-      } else if (this.currentNetworkId === NetworkId.ALGORAND_MAINNET) {
+        const nativePrice = await VoiPriceService.getVoiPrice();
+        return { nativePrice: nativePrice };
+      } else if (this.config.capabilities.pricing?.provider === 'vestige') {
         // For Algorand, get prices for ALGO and all user's assets. Reuse the
         // caller's in-flight account request when provided so this path doesn't
         // issue a duplicate accountInformation call for the same address; fall
@@ -872,9 +728,9 @@ export class NetworkService {
 
         // Fetch prices for ALGO and all user assets
         const assetPrices = await AlgorandPriceService.getAssetPrices(assetIds);
-        const algoPrice = assetPrices.get(0) || 0;
+        const nativePrice = assetPrices.get(0) || 0;
 
-        return { nativePrice: algoPrice, assetPrices };
+        return { nativePrice: nativePrice, assetPrices };
       }
 
       return {};
@@ -957,7 +813,10 @@ export class NetworkService {
     assets: AssetBalance[],
     assetPrices?: Map<number, number>
   ): AssetBalance[] {
-    if (!assetPrices || this.currentNetworkId !== NetworkId.ALGORAND_MAINNET) {
+    if (
+      !assetPrices ||
+      this.config.capabilities.pricing?.provider !== 'vestige'
+    ) {
       return assets;
     }
 
@@ -1251,13 +1110,29 @@ export class NetworkService {
     return estimateFeeFor(this, sender);
   }
 
+  private async fetchValidatedParams(
+    label: string
+  ): Promise<algosdk.SuggestedParams> {
+    const params = await this.withTimeout(
+      this.algodClient.getTransactionParams().do(),
+      label
+    );
+    const hash =
+      typeof params.genesisHash === 'string'
+        ? params.genesisHash
+        : params.genesisHash
+          ? Buffer.from(params.genesisHash).toString('base64')
+          : undefined;
+    if (hash !== this.config.genesisHash)
+      throw new NetworkIdentityError(this.currentNetworkId);
+    return params;
+  }
+
   async getSuggestedParams(): Promise<algosdk.SuggestedParams> {
     try {
-      return await this.withTimeout(
-        this.algodClient.getTransactionParams().do(),
-        'suggested params'
-      );
+      return await this.fetchValidatedParams('suggested params');
     } catch (error) {
+      if (error instanceof NetworkIdentityError) throw error;
       console.error('Failed to get suggested params:', error);
       throw new Error(
         `Failed to get network parameters: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -1782,15 +1657,7 @@ export class NetworkService {
       }
 
       const networkId = this.currentNetworkId;
-      const generation = this.assetCacheGeneration;
       const cacheKey = `${networkId}:${address}`;
-      const assertCurrentNetwork = () => {
-        if (
-          networkId !== this.currentNetworkId ||
-          generation !== this.assetCacheGeneration
-        )
-          throw new Error('Network changed during rekey lookup');
-      };
       const epoch = getRekeyStatusEpoch();
       if (this.rekeyCacheEpoch !== epoch) {
         this.rekeyInfoCache.clear();
@@ -1831,8 +1698,6 @@ export class NetworkService {
         this.algodClient.accountInformation(address).do(),
         'rekey account info'
       );
-
-      assertCurrentNetwork();
 
       // Check if account has auth-addr field (indicating it's been rekeyed)
       let authAddress: string | undefined;
@@ -1897,7 +1762,6 @@ export class NetworkService {
         observation
       );
 
-      assertCurrentNetwork();
       cacheIfNewest(result);
 
       return result;
@@ -1964,18 +1828,9 @@ export class NetworkService {
       return cached;
     }
 
-    // Capture the switch generation before the fetch. switchNetwork() clears
-    // this cache and bumps the generation, so if it changed while we awaited,
-    // this response belongs to a network we've since left — discard it (don't
-    // cache OR return it) so callers never see another network's params.
-    const requestGeneration = this.assetCacheGeneration;
-
     try {
       const assetInfo = await this.getAssetInfo(assetId);
       if (!assetInfo?.params) {
-        return null;
-      }
-      if (this.assetCacheGeneration !== requestGeneration) {
         return null;
       }
       const params: AssetParams = {
@@ -2050,14 +1905,14 @@ export class NetworkService {
         params.set('next', nextToken);
       }
 
-      const url = `${this.config.indexerUrl}/v2/assets?${params.toString()}`;
+      const url = `${this.config.indexer.url}/v2/assets?${params.toString()}`;
 
       // Make direct HTTP request
       const response = await fetchBuffered(
         url,
         {
           headers: {
-            'X-API-Key': this.config.token || '',
+            'X-API-Key': this.config.indexer.token || '',
           },
         },
         NetworkService.REQUEST_TIMEOUT_MS
@@ -2077,13 +1932,13 @@ export class NetworkService {
           'unit-name': query,
         });
 
-        const unitUrl = `${this.config.indexerUrl}/v2/assets?${unitParams.toString()}`;
+        const unitUrl = `${this.config.indexer.url}/v2/assets?${unitParams.toString()}`;
 
         const unitResponse = await fetchBuffered(
           unitUrl,
           {
             headers: {
-              'X-API-Key': this.config.token || '',
+              'X-API-Key': this.config.indexer.token || '',
             },
           },
           NetworkService.REQUEST_TIMEOUT_MS
@@ -2204,18 +2059,10 @@ export class NetworkService {
    */
   async getTransactionParams(): Promise<algosdk.SuggestedParams> {
     try {
-      const params = await this.withTimeout(
-        this.algodClient.getTransactionParams().do(),
-        'transaction params'
-      );
-      return params;
+      return await this.fetchValidatedParams('transaction params');
     } catch (error) {
+      if (error instanceof NetworkError) throw error;
       console.error('Failed to fetch transaction params:', error);
-
-      if (error instanceof NetworkError) {
-        throw error;
-      }
-
       throw new Error(
         `Failed to fetch transaction params: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
@@ -2244,9 +2091,3 @@ export class NetworkService {
     return info;
   }
 }
-
-// Singleton NetworkService instance for the currently selected network.
-// Lowercase name = the instance (matching the `rekeyManager` convention);
-// the `NetworkService` class is exported by name above for callers that need
-// a per-network instance via `NetworkService.getInstance(networkId)`.
-export const networkService = NetworkService.getInstance();

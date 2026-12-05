@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 /**
  * TASK-259 — the ONE eligibility rule shared by the review screen and the
  * signer.
@@ -13,7 +14,6 @@
 
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import type { WalletTransaction } from '@/services/walletconnect/types';
 
 import {
@@ -23,7 +23,7 @@ import {
   type WalletConnectSessionBinding,
 } from '../batchEligibility';
 
-const CHAIN = NETWORK_CONFIGURATIONS[NetworkId.VOI_MAINNET].chainId;
+const CHAIN = chainIdFor(NETWORK_CONFIGURATIONS[NetworkId.VOI_MAINNET]);
 
 const A = makeAccount('elig-a').addr;
 const B = makeAccount('elig-b').addr;
@@ -140,8 +140,9 @@ describe('evaluateBatchEntryEligibility', () => {
   });
 
   it('compares the FULL CAIP-10 string, not the bare address', () => {
-    const otherChain =
-      NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET].chainId;
+    const otherChain = chainIdFor(
+      NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET]
+    );
     const binding: WalletConnectSessionBinding = {
       topic: 't',
       chainId: CHAIN,

@@ -19,7 +19,7 @@ import {
 } from '@/services/transactions/arc200MbrRace';
 import { useArc200Confirmation } from '@/hooks/useArc200Confirmation';
 import { formatAddress } from '@/utils/address';
-import EnvoiService, { EnvoiNameInfo } from '@/services/envoi';
+import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import TransactionVerification from '@/components/ledger/TransactionVerification';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -179,8 +179,8 @@ export default function TransactionConfirmationScreen() {
 
     setIsLoadingProfile(true);
     try {
-      const envoi = EnvoiService.getInstance();
-      const profile = await envoi.getName(params.recipient);
+      const envoi = getEnvoi();
+      const profile = (await envoi?.getName(params.recipient)) ?? null;
       setEnvoiProfile(profile);
     } catch (error) {
       console.error('Failed to load Envoi profile:', error);

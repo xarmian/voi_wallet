@@ -127,8 +127,9 @@ const mockEnvoiLookup: {
 } = {};
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       isServiceEnabled: () => true,
       setEnabled: () => {},
       getAddress: () =>

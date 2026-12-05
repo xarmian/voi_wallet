@@ -1,3 +1,4 @@
+import { nativeTokenImage } from '@/utils/nativeTokenImage';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
@@ -173,7 +174,7 @@ export default function MultiNetworkAssetItem({
       const nativeNetworkConfig = getNetworkConfig(getNativeIconNetwork(asset));
       return (
         <Image
-          source={nativeNetworkConfig.nativeTokenImage}
+          source={nativeTokenImage(nativeNetworkConfig.nativeTokenImage)}
           style={styles.assetImage}
         />
       );

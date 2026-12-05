@@ -22,7 +22,8 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/mimir', () => ({ __esModule: true, default: {} }));
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: { getInstance: () => ({}) },
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: { forNetwork: () => ({}) },
 }));
 
 import AsyncStorage from '@react-native-async-storage/async-storage';

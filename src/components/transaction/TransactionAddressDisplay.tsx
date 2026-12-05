@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Text } from 'react-native';
-import EnvoiService, { EnvoiNameInfo } from '@/services/envoi';
+import { getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import { formatAddressSync, formatAddress } from '@/utils/address';
 
 interface TransactionAddressDisplayProps {
@@ -29,8 +29,8 @@ export default function TransactionAddressDisplay({
       if (!address) return;
 
       try {
-        const envoiService = EnvoiService.getInstance();
-        const result = await envoiService.getName(address);
+        const envoiService = getEnvoi();
+        const result = (await envoiService?.getName(address)) ?? null;
 
         if (mounted) {
           setNameInfo(result);

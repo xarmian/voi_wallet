@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 /**
  * Claimable Tokens Store
  *
@@ -8,8 +9,8 @@
 import { create } from 'zustand';
 import { subscribeWithSelector } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import MimirApiService, { Arc200Approval } from '@/services/mimir';
-import EnvoiService from '@/services/envoi';
+import { MimirApiService, Arc200Approval } from '@/services/mimir';
+import { EnvoiService } from '@/services/envoi';
 import { ClaimableItem, TokenApproval } from '@/types/claimable';
 import { dedupeLatestApprovals } from '@/utils/arc200Approvals';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
@@ -418,8 +419,10 @@ async function runFetchApprovals(
 
   try {
     // Fetch approvals where user is the spender
+    const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+    if (!mimirService) throw new Error('Mimir is unavailable on this network');
     const response =
-      await MimirApiService.getArc200ApprovalsForSpender(accountAddress);
+      await mimirService.getArc200ApprovalsForSpender(accountAddress);
 
     // GH #20: one claimable item per (contract, owner -> spender), from the
     // latest approval event. Dedupe BEFORE the zero filter, so a newer zero
@@ -467,7 +470,7 @@ async function runFetchApprovals(
     if (contractIds.length > 0) {
       try {
         const metadataResponse =
-          await MimirApiService.getArc200TokensMetadata(contractIds);
+          await mimirService.getArc200TokensMetadata(contractIds);
         for (const token of metadataResponse.tokens) {
           tokenMetadata.set(token.contractId, {
             name: token.name,
@@ -494,8 +497,7 @@ async function runFetchApprovals(
     const failedBalanceIds = new Set<string>();
     if (balancePairs.length > 0) {
       try {
-        const result =
-          await MimirApiService.batchGetArc200Balances(balancePairs);
+        const result = await mimirService.batchGetArc200Balances(balancePairs);
         ownerBalances = result.balances;
         for (const id of result.failed) {
           failedBalanceIds.add(id);
@@ -515,17 +517,9 @@ async function runFetchApprovals(
     const ownerNames = new Map<string, string | null>();
     if (uniqueOwners.length > 0) {
       try {
-        const envoiService = EnvoiService.getInstance();
-        // Claimable tokens are always on Voi, so temporarily enable Envoi
-        const wasEnabled = envoiService.isServiceEnabled();
-        if (!wasEnabled) {
-          envoiService.setEnabled(true);
-        }
-        const nameResults = await envoiService.getNames(uniqueOwners);
-        // Restore previous state
-        if (!wasEnabled) {
-          envoiService.setEnabled(false);
-        }
+        const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
+        const nameResults =
+          (await envoiService?.getNames(uniqueOwners)) ?? new Map();
         for (const [address, nameInfo] of nameResults) {
           ownerNames.set(address, nameInfo?.name || null);
         }

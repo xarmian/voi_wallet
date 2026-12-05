@@ -155,8 +155,7 @@ describe('non-canonical addresses are watch-only', () => {
         ledgerAddresses: [],
         searchedNetworks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
         totalFound: 0,
-        voiAccounts: [],
-        algorandAccounts: [],
+        byNetwork: {},
       }),
     });
     expect(r.legacy?.status).toBe('state');

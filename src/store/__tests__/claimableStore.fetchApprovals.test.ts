@@ -17,19 +17,22 @@ const mockBatchBalances = jest.fn();
 const mockGetNames = jest.fn();
 
 jest.mock('@/services/mimir', () => ({
-  __esModule: true,
-  default: {
-    getArc200ApprovalsForSpender: (...args: unknown[]) =>
-      mockGetApprovals(...args),
-    getArc200TokensMetadata: (...args: unknown[]) => mockGetMetadata(...args),
-    batchGetArc200Balances: (...args: unknown[]) => mockBatchBalances(...args),
+  MimirApiService: {
+    forNetwork: () => ({
+      getArc200ApprovalsForSpender: (...args: unknown[]) =>
+        mockGetApprovals(...args),
+      getArc200TokensMetadata: (...args: unknown[]) => mockGetMetadata(...args),
+      batchGetArc200Balances: (...args: unknown[]) =>
+        mockBatchBalances(...args),
+    }),
   },
 }));
 
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       isServiceEnabled: () => true,
       setEnabled: jest.fn(),
       getNames: (...args: unknown[]) => mockGetNames(...args),

@@ -40,7 +40,11 @@ jest.mock('@/services/wallet/rekeyManager', () => ({
   __esModule: true,
   default: {},
 }));
-jest.mock('@/services/envoi', () => ({ __esModule: true, default: {} }));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
 jest.mock('@/services/token-mapping', () => ({
   __esModule: true,

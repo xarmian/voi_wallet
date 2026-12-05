@@ -1,3 +1,4 @@
+import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, {
   useCallback,
   useEffect,
@@ -184,12 +185,14 @@ export default function FriendProfileScreen() {
     }
   }, [friend?.address]);
 
+  const explorerUrl = networkConfig
+    ? getBlockExplorerUrl(networkConfig.id)
+    : undefined;
   const handleOpenExplorer = useCallback(() => {
     if (!friend?.address) {
       return;
     }
 
-    const explorerUrl = networkConfig?.blockExplorerUrl;
     if (!explorerUrl) {
       Alert.alert('Unavailable', 'No explorer configured for this network.');
       return;
@@ -200,7 +203,7 @@ export default function FriendProfileScreen() {
       console.error('Failed to open explorer:', error);
       Alert.alert('Error', 'Unable to open explorer link.');
     });
-  }, [friend?.address, networkConfig?.blockExplorerUrl]);
+  }, [friend?.address, explorerUrl]);
 
   const handleMessage = useCallback(() => {
     if (!friend?.address) {

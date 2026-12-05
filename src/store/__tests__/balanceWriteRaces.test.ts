@@ -71,7 +71,11 @@ jest.mock('@/services/wallet/rekeyManager', () => ({
   default: {},
 }));
 
-jest.mock('@/services/envoi', () => ({ __esModule: true, default: {} }));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
 jest.mock('@/services/token-mapping', () => ({
   __esModule: true,
@@ -512,3 +516,30 @@ describe('refreshAllBalances (TASK-59)', () => {
     expect(stateOf('acc-2')?.balance?.amount).toBe(5n);
   });
 });
+
+it.each([
+  ['voi-mainnet', 'voiPrice', 0.001],
+  ['algorand-mainnet', 'algoPrice', 0.25],
+])(
+  'hydrates legacy native pricing on %s without changing the amount',
+  async (network, field, price) => {
+    mockNetworkId = network as string;
+    useWalletStore.setState({ viewMode: 'multi-network' });
+    mockStorage['@voi_wallet_balance_cache_v2'] = JSON.stringify({
+      [`acc-1_single_${network}`]: {
+        balance: {
+          address: 'ADDR-acc-1',
+          amount: { __bigint: '9007199254740993' },
+          minBalance: 0,
+          assets: [],
+          [field]: price,
+        },
+        networkId: network,
+        lastUpdated: Date.now(),
+      },
+    });
+    await useWalletStore.getState().setViewMode('single-network');
+    expect(stateOf('acc-1').balance?.nativePrice).toBe(price);
+    expect(stateOf('acc-1').balance?.amount).toBe(9007199254740993n);
+  }
+);

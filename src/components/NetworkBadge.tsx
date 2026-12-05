@@ -49,7 +49,7 @@ const NetworkBadge: React.FC<NetworkBadgeProps> = ({
         style={[textStyles[variant], sizeTextStyles[size]]}
         numberOfLines={1}
       >
-        {networkConfig.currency}
+        {networkConfig.nativeToken}
       </Text>
     </View>
   );

@@ -1,3 +1,4 @@
+import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, { useState, useCallback } from 'react';
 import {
   View,
@@ -90,8 +91,10 @@ export default function MessageBubble({
     setShowDetails((prev) => !prev);
   }, [isPending, isFailed]);
 
+  const explorerUrl = networkConfig
+    ? getBlockExplorerUrl(networkConfig.id)
+    : undefined;
   const handleOpenExplorer = useCallback(() => {
-    const explorerUrl = networkConfig?.blockExplorerUrl;
     if (!explorerUrl || !message.id) {
       Alert.alert('Unavailable', 'Cannot open explorer for this message.');
       return;
@@ -111,7 +114,7 @@ export default function MessageBubble({
       console.error('Failed to open explorer:', error);
       Alert.alert('Error', 'Unable to open explorer link.');
     });
-  }, [networkConfig?.blockExplorerUrl, message.id]);
+  }, [explorerUrl, message.id]);
 
   const handleCopyTxId = useCallback(async () => {
     if (!message.id || message.id.startsWith('pending-')) {

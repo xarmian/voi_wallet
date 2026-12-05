@@ -61,7 +61,7 @@ import {
 } from '@/utils/address';
 import { isAlgorandPaymentUri, parseAlgorandUri } from '@/utils/algorandUri';
 import { toErrorAlert } from '@/utils/errorMapping';
-import EnvoiService, { EnvoiSearchResult } from '@/services/envoi';
+import { getEnvoi, EnvoiSearchResult } from '@/services/envoi';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AccountRecipientModal from '@/components/account/AccountRecipientModal';
@@ -1037,7 +1037,7 @@ export default function SendScreen() {
   }, [effectiveNetworkId]);
 
   // Check if Envoi is available on the selected network
-  const isEnvoiEnabled = selectedNetworkConfig.features.envoi;
+  const isEnvoiEnabled = selectedNetworkConfig.capabilities.envoi;
 
   // Helper functions for asset context
   const getCurrentAssetOption = () => {
@@ -1360,8 +1360,8 @@ export default function SendScreen() {
     const runSearch = async () => {
       try {
         setIsSearchingNames(true);
-        const envoiService = EnvoiService.getInstance();
-        const results = await envoiService.searchNames(normalized);
+        const envoiService = getEnvoi();
+        const results = (await envoiService?.searchNames(normalized)) ?? [];
         if (cancelled) {
           return;
         }

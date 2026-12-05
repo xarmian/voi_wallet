@@ -11,6 +11,9 @@ const HEALTHY: NetworkStatus = {
 };
 
 describe('NetworkService.checkNetworkHealth TTL cache + dedup (F-04, TASK-178)', () => {
+  beforeEach(() => {
+    (NetworkService as any).instances.clear();
+  });
   afterEach(() => {
     jest.restoreAllMocks();
   });
@@ -73,34 +76,24 @@ describe('NetworkService.checkNetworkHealth TTL cache + dedup (F-04, TASK-178)',
     expect(spy).toHaveBeenCalledTimes(3);
   });
 
-  it('invalidates the health-check cache on switchNetwork', async () => {
-    const service = NetworkService.getInstance(NetworkId.VOI_MAINNET);
-    (service as any).healthCheckCache.clear();
-    (service as any).healthCheckInFlight.clear();
-
+  it('keeps health caches separate for fixed per-network instances', async () => {
+    const voi = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    const algo = NetworkService.getInstance(NetworkId.ALGORAND_MAINNET);
     jest
-      .spyOn(service as any, 'performNetworkHealthCheck')
+      .spyOn(voi as any, 'performNetworkHealthCheck')
       .mockResolvedValue(HEALTHY);
-
-    await service.checkNetworkHealth();
-    expect((service as any).healthCheckCache.has(NetworkId.VOI_MAINNET)).toBe(
-      true
-    );
-
-    await service.switchNetwork(NetworkId.ALGORAND_MAINNET);
-
-    // The pre-switch entry (keyed by the old network) must be gone so the
-    // switched-to network can never be served a stale result.
-    expect((service as any).healthCheckCache.has(NetworkId.VOI_MAINNET)).toBe(
-      false
-    );
-    expect(service.getCurrentNetworkId()).toBe(NetworkId.ALGORAND_MAINNET);
-
-    // Let the fire-and-forget post-switch probe settle to avoid dangling work.
-    await new Promise((resolve) => setImmediate(resolve));
+    const algoProbe = jest
+      .spyOn(algo as any, 'performNetworkHealthCheck')
+      .mockResolvedValue({ ...HEALTHY, algodHeight: 200 });
+    await voi.checkNetworkHealth();
+    expect((algo as any).healthCheckCache.size).toBe(0);
+    expect((await algo.checkNetworkHealth()).algodHeight).toBe(200);
+    expect(algoProbe).toHaveBeenCalledTimes(1);
+    expect((await voi.checkNetworkHealth()).algodHeight).toBe(100);
+    expect(voi.getCurrentNetworkId()).toBe(NetworkId.VOI_MAINNET);
   });
 
-  it('discards a post-switch stale probe (does not clobber status or re-add the cache)', async () => {
+  it('a late probe cannot clobber another network status or cache', async () => {
     const service = NetworkService.getInstance(NetworkId.VOI_MAINNET);
     (service as any).healthCheckCache.clear();
     (service as any).healthCheckInFlight.clear();
@@ -111,7 +104,8 @@ describe('NetworkService.checkNetworkHealth TTL cache + dedup (F-04, TASK-178)',
       algodHeight: 0,
       indexerHealth: false,
     };
-    (service as any).networkStatus = { ...baseline };
+    const other = NetworkService.getInstance(NetworkId.ALGORAND_MAINNET);
+    (other as any).networkStatus = { ...baseline };
 
     // Deferred raw algod client so the probe can settle AFTER we simulate a
     // switch. Exercises the REAL performNetworkHealthCheck (not a stub).
@@ -128,23 +122,14 @@ describe('NetworkService.checkNetworkHealth TTL cache + dedup (F-04, TASK-178)',
       makeHealthCheck: () => ({ do: async () => ({}) }),
     };
 
-    // Probe starts on VOI, capturing the current generation.
     const probe = service.checkNetworkHealth();
-
-    // Simulate switchNetwork's invalidation while the probe is in flight.
-    (service as any).healthCheckCache.clear();
-    (service as any).healthCheckInFlight.clear();
-    (service as any).healthCheckGeneration++;
 
     resolveAlgod({ lastRound: 42 });
     await probe;
 
-    // The stale (previous-network) result must neither overwrite the current
-    // shared status nor re-populate the cache switchNetwork deliberately cleared.
-    expect((service as any).networkStatus).toEqual(baseline);
-    expect((service as any).healthCheckCache.has(NetworkId.VOI_MAINNET)).toBe(
-      false
-    );
+    expect((other as any).networkStatus).toEqual(baseline);
+    expect((other as any).healthCheckCache.size).toBe(0);
+    expect((service as any).networkStatus.algodHeight).toBe(42);
   });
 
   it('lets the latest-issued probe win: a forced refresh is not overwritten by an older concurrent probe settling later', async () => {
@@ -187,21 +172,16 @@ describe('NetworkService.checkNetworkHealth TTL cache + dedup (F-04, TASK-178)',
     );
   });
 
-  it('does not block switchNetwork (cold launch to a non-default network) on a hung health probe', async () => {
+  it('constructing another network never waits for an existing health probe', () => {
     const service = NetworkService.getInstance(NetworkId.VOI_MAINNET);
-    (service as any).healthCheckCache.clear();
-    (service as any).healthCheckInFlight.clear();
-
-    // Simulate an unavailable/hung node: the probe never settles.
     jest
       .spyOn(service as any, 'performNetworkHealthCheck')
       .mockImplementation(() => new Promise<NetworkStatus>(() => {}));
-
-    // The switch performs client reconfiguration synchronously and must resolve
-    // WITHOUT awaiting the health probe — otherwise a slow node stalls cold boot.
-    await expect(
-      service.switchNetwork(NetworkId.ALGORAND_MAINNET)
-    ).resolves.toBeUndefined();
-    expect(service.getCurrentNetworkId()).toBe(NetworkId.ALGORAND_MAINNET);
+    void service.checkNetworkHealth();
+    expect(
+      NetworkService.getInstance(
+        NetworkId.ALGORAND_MAINNET
+      ).getCurrentNetworkId()
+    ).toBe(NetworkId.ALGORAND_MAINNET);
   });
 });

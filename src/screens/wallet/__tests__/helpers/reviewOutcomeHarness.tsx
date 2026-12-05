@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import React from 'react';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import { render, waitFor, fireEvent, act } from '@testing-library/react-native';
@@ -6,7 +7,6 @@ import { Buffer } from 'buffer';
 
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 
 const VOI = NetworkId.VOI_MAINNET;
 
@@ -273,9 +273,11 @@ jest.mock('@/services/walletconnect', () => ({
       getApprovedAccountsForChain: () =>
         mockAccounts.map(
           (a) =>
-            require('@/services/network/config').NETWORK_CONFIGURATIONS[
-              require('@/types/network').NetworkId.VOI_MAINNET
-            ].chainId +
+            require('@/services/network/config').chainIdFor(
+              require('@/services/network/config').NETWORK_CONFIGURATIONS[
+                require('@/types/network').NetworkId.VOI_MAINNET
+              ]
+            ) +
             ':' +
             a.address
         ),
@@ -524,7 +526,7 @@ export async function openOutcome(
             transactions: Array(options.entries ?? 1).fill(bytes),
             account,
             networkId: VOI,
-            chainId: config.chainId,
+            chainId: chainIdFor(config),
             onSuccess,
             onReject,
             walletConnect: options.inApp
@@ -537,9 +539,9 @@ export async function openOutcome(
                   ),
                   binding: {
                     topic: 'topic',
-                    chainId: config.chainId,
+                    chainId: chainIdFor(config),
                     networkId: VOI,
-                    approvedAccounts: [config.chainId + ':' + address],
+                    approvedAccounts: [chainIdFor(config) + ':' + address],
                   },
                 },
           },

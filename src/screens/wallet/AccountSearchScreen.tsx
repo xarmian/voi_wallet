@@ -20,7 +20,7 @@ import algosdk from 'algosdk';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { EnvoiService } from '@/services/envoi';
+import { getEnvoi } from '@/services/envoi';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { useFriendsStore } from '@/store/friendsStore';
@@ -60,12 +60,12 @@ export default function AccountSearchScreen() {
     setHasSearched(true);
 
     try {
-      const envoiService = EnvoiService.getInstance();
+      const envoiService = getEnvoi();
 
       // Check if it's a valid Algorand address (58 characters)
       if (algosdk.isValidAddress(trimmedQuery)) {
         // Search by exact address
-        const nameInfo = await envoiService.getName(trimmedQuery);
+        const nameInfo = (await envoiService?.getName(trimmedQuery)) ?? null;
 
         if (nameInfo) {
           setSearchResults([
@@ -86,7 +86,8 @@ export default function AccountSearchScreen() {
         }
       } else {
         // Use search pattern endpoint for partial name matches
-        const searchResults = await envoiService.searchNames(trimmedQuery);
+        const searchResults =
+          (await envoiService?.searchNames(trimmedQuery)) ?? [];
 
         if (searchResults && searchResults.length > 0) {
           // Deduplicate by name
@@ -98,7 +99,8 @@ export default function AccountSearchScreen() {
           // Fetch full profile info for each search result to get bio
           const resultsWithBio = await Promise.all(
             uniqueResults.slice(0, 10).map(async (result) => {
-              const fullInfo = await envoiService.getName(result.address);
+              const fullInfo =
+                (await envoiService?.getName(result.address)) ?? null;
               return {
                 address: result.address,
                 name: result.name,

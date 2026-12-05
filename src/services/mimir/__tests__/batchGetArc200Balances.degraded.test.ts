@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 // A failed batch must not turn into serial per-owner retries against a service
 // that is already struggling (TASK-488, audit 10-29 medium #16).
 //
@@ -10,7 +11,7 @@
 
 import { MimirApiError, MimirApiService } from '../index';
 
-const service = MimirApiService.getInstance();
+const service = MimirApiService.forNetwork(DEFAULT_NETWORK_ID)!;
 
 describe('MimirApiService.batchGetArc200Balances under a degraded service (TASK-488)', () => {
   let fetchForOwners: jest.SpyInstance;

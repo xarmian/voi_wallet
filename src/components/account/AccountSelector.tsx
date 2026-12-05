@@ -108,7 +108,7 @@ export default function AccountSelector({
             <Text style={styles.balance} numberOfLines={1}>
               {isBalanceLoading
                 ? 'Loading...'
-                : `${formatBalance(displayBalance)} ${getCurrencySymbol(currentNetworkConfig.currency)}`}
+                : `${formatBalance(displayBalance)} ${getCurrencySymbol(currentNetworkConfig.nativeToken)}`}
             </Text>
           )}
         </View>

@@ -1,6 +1,10 @@
+import {
+  chainIdFor,
+  NETWORK_CONFIGURATIONS,
+  getNetworkConfig,
+} from '@/services/network/config';
 import { Buffer } from 'buffer';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS, getNetworkConfig } from '../config';
 
 // Genesis identity is what the airgap signer stamps onto the payload it signs.
 // A wrong/stale value = a wrong-chain signed transaction, so these constants are
@@ -42,7 +46,7 @@ describe('network config genesis identity', () => {
         // genesis ref (algorand:<ref>). It must never be used as the genesis
         // hash the raw key signs over.
         const config = getNetworkConfig(networkId);
-        const chainRef = config.chainId.split(':')[1];
+        const chainRef = chainIdFor(config).split(':')[1];
         const chainRefBytes = Buffer.from(
           chainRef.replace(/-/g, '+').replace(/_/g, '/'),
           'base64'

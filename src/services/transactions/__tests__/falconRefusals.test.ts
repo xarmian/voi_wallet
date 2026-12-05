@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 /**
  * The paths that stay refused for a post-quantum signer once post-quantum
  * signing exists: they pass no opt-in, so the real SecureKeyManager refuses
@@ -99,7 +100,6 @@ import {
   describeDeclineReason,
   evaluateBatchEntryEligibility,
 } from '../batchEligibility';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { SimplifiedKeyManager } from '@/services/secure/simplifiedKeyManager';
 import { RemoteSignerService } from '@/services/remoteSigner';
@@ -172,9 +172,9 @@ const b64 = (t: algosdk.Transaction) =>
 
 const binding = (...senders: string[]) => ({
   topic: 'topic-1',
-  chainId: VOI.chainId,
+  chainId: chainIdFor(VOI),
   networkId: NetworkId.VOI_MAINNET,
-  approvedAccounts: senders.map((s) => `${VOI.chainId}:${s}`),
+  approvedAccounts: senders.map((s) => `${chainIdFor(VOI)}:${s}`),
 });
 
 beforeEach(() => {
@@ -191,7 +191,7 @@ beforeEach(() => {
   mockSubmit.mockReset();
   mockLiveApproved.mockReset();
   mockLiveApproved.mockImplementation(() =>
-    [F, S, E].map((s) => `${VOI.chainId}:${s}`)
+    [F, S, E].map((s) => `${chainIdFor(VOI)}:${s}`)
   );
 });
 

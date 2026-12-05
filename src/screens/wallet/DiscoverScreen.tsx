@@ -1,3 +1,4 @@
+import { NETWORK_REGISTRY } from '@/services/network/config';
 import React, { useRef, useEffect } from 'react';
 import { StyleSheet, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,7 +10,9 @@ import ThemedWebView, {
 } from '@/components/common/ThemedWebView';
 import { redactSensitiveForLog } from '@/utils/logRedaction';
 
-const DISCOVER_BASE_URL = 'https://voirewards.com/discover';
+const DISCOVER_BASE_URL =
+  NETWORK_REGISTRY.find((cfg) => cfg.capabilities.discover)?.capabilities
+    .discover?.url ?? '';
 
 type DiscoverScreenRouteProp = RouteProp<MainTabParamList, 'Discover'>;
 

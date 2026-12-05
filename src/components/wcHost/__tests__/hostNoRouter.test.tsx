@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
@@ -9,7 +10,6 @@ import { Buffer } from 'buffer';
 
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 
 const VOI = NetworkId.VOI_MAINNET;
 
@@ -283,7 +283,7 @@ beforeEach(async () => {
   session.presentReview({
     transactions: transactions.map((entry) => entry.txn),
     account: account as never,
-    chainId: config.chainId,
+    chainId: chainIdFor(config),
     networkId: VOI,
     title: 'fixture request',
     callbackId,
@@ -293,9 +293,9 @@ beforeEach(async () => {
       requestKey: 'fixture-key',
       binding: {
         topic: ref.topic,
-        chainId: config.chainId,
+        chainId: chainIdFor(config),
         networkId: VOI,
-        approvedAccounts: [config.chainId + ':' + owner],
+        approvedAccounts: [chainIdFor(config) + ':' + owner],
       },
       dapp: { name: 'fixture dApp' },
     },

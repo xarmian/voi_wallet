@@ -1,11 +1,5 @@
-/**
- * A network switch that fails after the service has already moved leaves the
- * service and the store on the same network (TASK-486).
- *
- * networkStore.switchNetwork switches the service first and only then persists
- * the preference. A rejected save used to leave the service on the NEW network
- * while the store (and so the UI) stayed on the old one.
- */
+/** A rejected preference write never changes the active network. Switch turns
+ * remain serialized; slow health probes do not hold the queue. */
 
 import { NetworkId } from '@/types/network';
 import {
@@ -50,9 +44,7 @@ const TARGET = AVAILABLE_NETWORKS.find(
 ) as NetworkId;
 
 describe('networkStore.switchNetwork rollback (TASK-486)', () => {
-  let serviceNetwork: NetworkId;
   let fakeService: {
-    switchNetwork: jest.Mock;
     checkNetworkHealth: jest.Mock;
   };
 
@@ -65,14 +57,16 @@ describe('networkStore.switchNetwork rollback (TASK-486)', () => {
       currentNetwork: DEFAULT_NETWORK_ID,
       isSwitching: false,
     });
-    serviceNetwork = DEFAULT_NETWORK_ID;
     fakeService = {
-      switchNetwork: jest.fn(async (id: NetworkId) => {
-        serviceNetwork = id;
-      }),
       checkNetworkHealth: jest.fn().mockResolvedValue({ isConnected: true }),
     };
-    (NetworkService.getInstance as jest.Mock).mockReturnValue(fakeService);
+    (NetworkService.getInstance as jest.Mock).mockImplementation(
+      (id?: NetworkId) => ({
+        ...fakeService,
+        getCurrentNetworkId: () =>
+          id ?? useNetworkStore.getState().currentNetwork,
+      })
+    );
     (AppStorage.saveSelectedNetwork as jest.Mock).mockResolvedValue(undefined);
   });
   afterEach(() => jest.restoreAllMocks());
@@ -88,55 +82,46 @@ describe('networkStore.switchNetwork rollback (TASK-486)', () => {
 
     expect(useNetworkStore.getState().currentNetwork).toBe(DEFAULT_NETWORK_ID);
     expect(useNetworkStore.getState().isSwitching).toBe(false);
-    expect(serviceNetwork).toBe(DEFAULT_NETWORK_ID);
-    expect(fakeService.switchNetwork).toHaveBeenLastCalledWith(
+    expect(NetworkService.getInstance().getCurrentNetworkId()).toBe(
       DEFAULT_NETWORK_ID
     );
+    expect(AppStorage.saveSelectedNetwork).toHaveBeenCalledWith(TARGET);
   });
 
-  it('balance fetches that started on the new network are invalidated again after the rollback', async () => {
+  it('invalidates old balance requests before attempting the preference save', async () => {
     (AppStorage.saveSelectedNetwork as jest.Mock).mockRejectedValue(
       new Error('disk full')
     );
-
-    await expect(
-      useNetworkStore.getState().switchNetwork(TARGET)
-    ).rejects.toThrow();
-
-    expect(mockInvalidateBalanceRequests).toHaveBeenCalledTimes(2);
-    const rollbackCall = fakeService.switchNetwork.mock.invocationCallOrder[1];
-    expect(
-      mockInvalidateBalanceRequests.mock.invocationCallOrder[1]
-    ).toBeGreaterThan(rollbackCall);
-  });
-
-  it('a failed rollback does not mask the original error and still resets isSwitching', async () => {
-    (AppStorage.saveSelectedNetwork as jest.Mock).mockRejectedValue(
-      new Error('disk full')
-    );
-    fakeService.switchNetwork
-      .mockImplementationOnce(async (id: NetworkId) => {
-        serviceNetwork = id;
-      })
-      .mockRejectedValueOnce(new Error('rollback failed'));
-
     await expect(
       useNetworkStore.getState().switchNetwork(TARGET)
     ).rejects.toThrow(/Failed to switch/);
+    expect(mockInvalidateBalanceRequests).toHaveBeenCalledTimes(1);
+    expect(
+      mockInvalidateBalanceRequests.mock.invocationCallOrder[0]
+    ).toBeLessThan(
+      (AppStorage.saveSelectedNetwork as jest.Mock).mock.invocationCallOrder[0]
+    );
+    expect(useNetworkStore.getState().currentNetwork).toBe(DEFAULT_NETWORK_ID);
+  });
 
+  it('a failed save resets isSwitching without constructing or rolling back a service', async () => {
+    (AppStorage.saveSelectedNetwork as jest.Mock).mockRejectedValue(
+      new Error('disk full')
+    );
+    await expect(
+      useNetworkStore.getState().switchNetwork(TARGET)
+    ).rejects.toThrow(/Failed to switch/);
+    expect(NetworkService.getInstance).not.toHaveBeenCalled();
     expect(useNetworkStore.getState().isSwitching).toBe(false);
     expect(useNetworkStore.getState().currentNetwork).toBe(DEFAULT_NETWORK_ID);
   });
 
-  it('a service switch that fails by itself is not "rolled back" (the service restores itself)', async () => {
-    fakeService.switchNetwork.mockRejectedValue(new Error('bad config'));
-
+  it('an unavailable network is refused before saving or changing the active network', async () => {
     await expect(
-      useNetworkStore.getState().switchNetwork(TARGET)
-    ).rejects.toThrow();
-
-    expect(fakeService.switchNetwork).toHaveBeenCalledTimes(1);
+      useNetworkStore.getState().switchNetwork('unknown')
+    ).rejects.toThrow(/not available/);
     expect(AppStorage.saveSelectedNetwork).not.toHaveBeenCalled();
+    expect(NetworkService.getInstance).not.toHaveBeenCalled();
     expect(useNetworkStore.getState().currentNetwork).toBe(DEFAULT_NETWORK_ID);
   });
 
@@ -164,13 +149,12 @@ describe('networkStore.switchNetwork rollback (TASK-486)', () => {
       saves[0].reject(new Error('disk full'));
       await expect(first).rejects.toThrow();
       await tick();
-      // The second switch only starts after the first has finished, so it sees
-      // the restored network and performs a real switch of its own.
+      // The second switch starts after the failed write, still on the old network.
       saves[1].resolve();
       await second;
 
       expect(useNetworkStore.getState().currentNetwork).toBe(TARGET);
-      expect(serviceNetwork).toBe(TARGET);
+      expect(NetworkService.getInstance().getCurrentNetworkId()).toBe(TARGET);
     });
 
     it('the second switch does not touch the service until the first has finished', async () => {
@@ -181,15 +165,17 @@ describe('networkStore.switchNetwork rollback (TASK-486)', () => {
         .switchNetwork(DEFAULT_NETWORK_ID);
       await tick();
 
-      // Only the first switch has reached the service so far.
-      expect(fakeService.switchNetwork).toHaveBeenCalledTimes(1);
+      // Only the first switch has reached the preference write so far.
+      expect(AppStorage.saveSelectedNetwork).toHaveBeenCalledTimes(1);
       saves[0].resolve();
       await first;
       await tick();
       saves[1].resolve();
       await second; // the store is on TARGET by now, so this really switches back
 
-      expect(serviceNetwork).toBe(DEFAULT_NETWORK_ID);
+      expect(NetworkService.getInstance().getCurrentNetworkId()).toBe(
+        DEFAULT_NETWORK_ID
+      );
       expect(useNetworkStore.getState().currentNetwork).toBe(
         DEFAULT_NETWORK_ID
       );
@@ -204,7 +190,7 @@ describe('networkStore.switchNetwork rollback (TASK-486)', () => {
       await first;
       await second;
 
-      expect(fakeService.switchNetwork).toHaveBeenCalledTimes(1);
+      expect(AppStorage.saveSelectedNetwork).toHaveBeenCalledTimes(1);
       expect(saves).toHaveLength(1);
     });
 

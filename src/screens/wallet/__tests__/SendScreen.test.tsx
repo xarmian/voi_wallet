@@ -60,10 +60,10 @@ const mockButtonPress = new Map<string, () => unknown>();
 
 const mockNetworkConfigs: Record<
   string,
-  { nativeToken: string; features: { envoi: boolean } }
+  { nativeToken: string; capabilities: { envoi: boolean } }
 > = {
-  [VOI]: { nativeToken: 'VOI', features: { envoi: true } },
-  [ALGO]: { nativeToken: 'ALGO', features: { envoi: false } },
+  [VOI]: { nativeToken: 'VOI', capabilities: { envoi: true } },
+  [ALGO]: { nativeToken: 'ALGO', capabilities: { envoi: false } },
 };
 
 // ---------------------------------------------------------------------------
@@ -123,7 +123,10 @@ jest.mock('@/services/secure/keyManager', () => ({
 
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: { getInstance: () => ({ searchNames: jest.fn(async () => []) }) },
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({ searchNames: jest.fn(async () => []) }),
+  },
 }));
 
 jest.mock('@/utils/address', () => ({

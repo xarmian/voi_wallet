@@ -55,6 +55,7 @@ jest.mock('@/store/networkStore', () => ({
   useNetworkStore: { getState: () => ({ currentNetwork: 'voi-mainnet' }) },
 }));
 jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
   getNetworkConfig: () => ({ name: 'Voi' }),
 }));
 jest.mock('react-native-toast-message', () => ({

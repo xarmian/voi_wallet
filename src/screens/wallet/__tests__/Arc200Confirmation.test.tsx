@@ -12,7 +12,8 @@ import { makeAddress, SUGGESTED_PARAMS } from '@/__tests__/fixtures/algorand';
 import { Arc200TransactionService as Arc } from '@/services/transactions/arc200';
 import { TransactionService } from '@/services/transactions';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
-import { networkService } from '@/services/network';
+import { NetworkService } from '@/services/network';
+const networkService = NetworkService.getInstance();
 import {
   TransactionExpiredError,
   TransactionMaybeSubmittedError,
@@ -105,8 +106,9 @@ jest.mock(
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       getName: async () => null,
       configureForNetwork: jest.fn(),
     }),

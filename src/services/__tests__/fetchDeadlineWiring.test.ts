@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import { VoiPriceService, VoiPriceError } from '@/services/price';
 import { MimirApiService, MimirApiError } from '@/services/mimir';
 import { NFTService } from '@/services/nft';
@@ -55,7 +56,8 @@ describe('HTTP deadlines cover the response body (TASK-440 #9)', () => {
   });
 
   it('MimirApiService.getAccountAssets rejects instead of hanging', async () => {
-    const result = MimirApiService.getInstance().getAccountAssets(ADDRESS);
+    const result =
+      MimirApiService.forNetwork(DEFAULT_NETWORK_ID)!.getAccountAssets(ADDRESS);
     const assertion = expect(result).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
     });
@@ -87,7 +89,8 @@ describe('HTTP deadlines cover the response body (TASK-440 #9)', () => {
       })
     );
 
-    const result = MimirApiService.getInstance().getAccountAssets(ADDRESS);
+    const result =
+      MimirApiService.forNetwork(DEFAULT_NETWORK_ID)!.getAccountAssets(ADDRESS);
     const assertion = expect(result).rejects.toMatchObject({ status: 429 });
     await jest.advanceTimersByTimeAsync(LADDER_MS);
     await assertion;

@@ -1,76 +1,65 @@
-export enum NetworkId {
-  VOI_MAINNET = 'voi-mainnet',
-  ALGORAND_MAINNET = 'algorand-mainnet',
+import type { ImageSourcePropType } from 'react-native';
+
+export type NetworkId = string;
+// eslint-disable-next-line @typescript-eslint/no-redeclare -- Intentional shared type/value name keeps persisted ids and existing callers compatible.
+export const NetworkId = {
+  VOI_MAINNET: 'voi-mainnet',
+  ALGORAND_MAINNET: 'algorand-mainnet',
+} as const;
+
+export interface Endpoint {
+  url: string;
+  token: string;
+  port: number;
+}
+export interface NetworkCapabilities {
+  arc200?: true;
+  mimir?: { apiUrl: string };
+  envoi?: { apiUrl: string };
+  pricing?: { provider: 'voirewards' | 'vestige'; apiUrl: string };
+  swap?: { provider: 'snowball' | 'deflex'; defaultOutputAssetId: number };
+  nfts?: { arc72IndexerUrl: string };
+  claims?: true;
+  messaging?: { storageScope: '' };
+  discover?: { url: string };
 }
 
+// Kept for existing UI feature selectors; derived from capabilities in config.
 export interface NetworkFeatures {
-  /** Mimir API support for ARC-200/ASA data */
   mimir: boolean;
-  /** Envoi naming service support */
   envoi: boolean;
-  /** ARC-200 token support */
   arc200: boolean;
-  /** ARC-72 NFT support */
   arc72: boolean;
-  /** Price data availability */
   pricing: boolean;
-  /** Swap functionality (SnowballSwap for VOI, Deflex for Algorand) */
   swap: boolean;
 }
-
 export interface NetworkConfiguration {
-  /** Unique network identifier */
   id: NetworkId;
-  /** Display name for the network */
   name: string;
-  /** Native currency symbol */
-  currency: string;
-  /** Currency display name */
-  currencyName: string;
-  /** Network icon/logo URL */
-  iconUrl?: string;
-  /** Primary brand color */
+  kind: 'mainnet' | 'testnet' | 'custom';
   color: string;
-  /** Native token symbol (e.g., 'VOI', 'ALGO') */
   nativeToken: string;
-  /** Native token image source (local require or URI) */
-  nativeTokenImage: any;
-
-  // Core blockchain endpoints
-  /** Algod API endpoint */
-  algodUrl: string;
-  /** Indexer API endpoint */
-  indexerUrl: string;
-  /** API token (empty for public endpoints) */
-  token: string;
-  /** API port */
-  port: number;
-
-  // Optional service endpoints
-  /** Mimir API endpoint for ARC-200/ASA data */
-  mimirApiUrl?: string;
-  /** Envoi naming service endpoint */
-  envoiApiUrl?: string;
-  /** Price API endpoint */
-  priceApiUrl?: string;
-  /** Block explorer base URL */
-  blockExplorerUrl: string;
-  /** Discover/DApp directory URL */
-  discoverUrl?: string;
-
-  // WalletConnect integration
-  /** WalletConnect chain identifier */
-  chainId: string;
-
-  // Chain identity (used for airgap/offline transaction construction)
-  /** Genesis ID of the network (e.g., 'voimain-v1.0') */
+  nativeTokenName: string;
+  nativeDecimals: number;
+  nativeTokenImage?: ImageSourcePropType;
+  algod: Endpoint;
+  indexer: Endpoint;
   genesisId: string;
-  /** Base64-encoded genesis hash of the network */
   genesisHash: string;
-
-  // Feature flags
-  /** Available features on this network */
-  features: NetworkFeatures;
+  explorer: {
+    name: string;
+    tx: string;
+    address: string;
+    asset: string;
+    block: string;
+  };
+  uriAliases: string[];
+  walletConnectV1ChainIds?: number[];
+  scanOnRestore: boolean;
+  capabilities: NetworkCapabilities;
+  // Presentation metadata retained for the current screens and WC sessions.
+  iconUrl?: string;
+  walletConnect?: { name: string; logo: string; rgb: string };
 }
 
 export interface NetworkStatus {
@@ -192,5 +181,16 @@ export class NetworkSwitchError extends NetworkError {
       toNetwork,
       'SWITCH_FAILED'
     );
+  }
+}
+
+export class NetworkIdentityError extends NetworkError {
+  constructor(networkId: NetworkId) {
+    super(
+      `Node identity does not match ${networkId}. Nothing was signed or sent.`,
+      networkId,
+      'NETWORK_IDENTITY_MISMATCH'
+    );
+    this.name = 'NetworkIdentityError';
   }
 }

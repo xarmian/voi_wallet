@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 /**
  * Offline gating of the four retry ladders (TASK-191).
  *
@@ -40,10 +41,14 @@ import {
   getReachability,
   resetOfflineGate,
 } from '../offline';
-import MimirApiService, { MimirApiError } from '@/services/mimir';
+import {
+  MimirApiService as MimirServiceClass,
+  MimirApiError,
+} from '@/services/mimir';
+const MimirApiService = MimirServiceClass.forNetwork(DEFAULT_NETWORK_ID)!;
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
-import EnvoiService from '@/services/envoi';
+import { EnvoiService } from '@/services/envoi';
 import tokenMappingService from '@/services/token-mapping';
 import snowballService from '@/services/snowball';
 
@@ -75,7 +80,7 @@ const jsonResponse = (body: unknown) => ({
   text: async () => JSON.stringify(body),
 });
 
-const envoi = EnvoiService.getInstance();
+const envoi = EnvoiService.forNetwork(DEFAULT_NETWORK_ID)!;
 const snowball = snowballService;
 
 describe('offline gating of retry ladders (TASK-191)', () => {
@@ -108,7 +113,7 @@ describe('offline gating of retry ladders (TASK-191)', () => {
     jest.spyOn(console, 'log').mockImplementation(() => {});
 
     // Short ladders so the ONLINE cases never sleep for real.
-    MimirApiService.updateConfig({
+    Object.assign((MimirApiService as any).config, {
       retryAttempts: 3,
       retryDelay: 0,
       timeout: 50,

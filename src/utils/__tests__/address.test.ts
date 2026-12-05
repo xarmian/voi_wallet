@@ -4,17 +4,17 @@ import algosdk from 'algosdk';
 // No live Envoi resolution, no live network calls. isFeatureAvailable /
 // isValidNameFormat are pure synchronous gates we can steer per-test; the
 // getName/getAddress resolvers exist but we never exercise real resolution.
-jest.mock('@/services/network', () => ({
-  __esModule: true,
-  networkService: { isFeatureAvailable: jest.fn(() => false) },
-}));
+jest.mock('@/services/network', () => {
+  const instance = { isFeatureAvailable: jest.fn(() => false) };
+  return { NetworkService: { getInstance: () => instance } };
+});
 
 jest.mock('@/services/envoi', () => {
   const instance = { getName: jest.fn(), getAddress: jest.fn() };
   return {
     __esModule: true,
-    default: {
-      getInstance: jest.fn(() => instance),
+    getEnvoi: jest.fn(() => instance),
+    EnvoiService: {
       isValidNameFormat: jest.fn(() => false),
     },
   };
@@ -28,17 +28,17 @@ import {
   isLikelyEnvoiName,
   clearFormatCache,
 } from '../address';
-import { networkService } from '@/services/network';
-import EnvoiService from '@/services/envoi';
+import { NetworkService } from '@/services/network';
+const networkService = NetworkService.getInstance();
+import { EnvoiService, getEnvoi } from '@/services/envoi';
 
 const mockNetwork = networkService as unknown as {
   isFeatureAvailable: jest.Mock;
 };
 const mockEnvoi = EnvoiService as unknown as {
-  getInstance: jest.Mock;
   isValidNameFormat: jest.Mock;
 };
-const envoiInstance = mockEnvoi.getInstance() as unknown as {
+const envoiInstance = getEnvoi() as unknown as {
   getName: jest.Mock;
   getAddress: jest.Mock;
 };

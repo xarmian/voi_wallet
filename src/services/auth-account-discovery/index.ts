@@ -46,9 +46,6 @@ export class AuthAccountDiscoveryService {
       throw new Error('At least one Ledger address is required');
     }
 
-    const networkService = NetworkService.getInstance();
-    const originalNetworkId = networkService.getCurrentNetworkId();
-
     // Validate all addresses
     for (const address of ledgerAddresses) {
       if (!algosdk.isValidAddress(address)) {
@@ -59,72 +56,56 @@ export class AuthAccountDiscoveryService {
     const authAccounts: NetworkAuthAccount[] = [];
     const errors: AuthAccountDiscoveryError[] = [];
 
-    try {
-      // Search each network in parallel
-      const networkPromises = networks.map(async (networkId) => {
-        try {
-          const networkAccounts = await this.searchNetworkForAuthAccounts(
+    // Search each network in parallel
+    const networkPromises = networks.map(async (networkId) => {
+      try {
+        const networkAccounts = await this.searchNetworkForAuthAccounts(
+          networkId,
+          ledgerAddresses,
+          includeExisting,
+          strict
+        );
+        return networkAccounts;
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error ? error.message : 'Unknown error';
+
+        // Log error for each Ledger address on this network
+        ledgerAddresses.forEach((address) => {
+          errors.push({
             networkId,
-            ledgerAddresses,
-            includeExisting,
-            strict
-          );
-          return networkAccounts;
-        } catch (error) {
-          const errorMessage =
-            error instanceof Error ? error.message : 'Unknown error';
-
-          // Log error for each Ledger address on this network
-          ledgerAddresses.forEach((address) => {
-            errors.push({
-              networkId,
-              ledgerAddress: address,
-              error: errorMessage,
-              code: 'NETWORK_SEARCH_FAILED',
-            });
+            ledgerAddress: address,
+            error: errorMessage,
+            code: 'NETWORK_SEARCH_FAILED',
           });
+        });
 
-          return [];
-        }
-      });
-
-      const networkResults = await Promise.all(networkPromises);
-
-      // Flatten all results
-      networkResults.forEach((accounts) => {
-        authAccounts.push(...accounts);
-      });
-
-      // Separate by network for convenience
-      const voiAccounts = authAccounts.filter(
-        (acc) => acc.networkId === NetworkId.VOI_MAINNET
-      );
-      const algorandAccounts = authAccounts.filter(
-        (acc) => acc.networkId === NetworkId.ALGORAND_MAINNET
-      );
-
-      return {
-        authAccounts,
-        ledgerAddresses,
-        searchedNetworks: networks,
-        totalFound: authAccounts.length,
-        voiAccounts,
-        algorandAccounts,
-        errors: errors.length > 0 ? errors : undefined,
-      };
-    } finally {
-      const currentNetworkId = networkService.getCurrentNetworkId();
-      if (currentNetworkId !== originalNetworkId) {
-        try {
-          await networkService.switchNetwork(originalNetworkId);
-        } catch (restoreError) {
-          console.warn(
-            '[AuthDiscovery] Failed to restore original network after discovery',
-            restoreError
-          );
-        }
+        return [];
       }
-    }
+    });
+
+    const networkResults = await Promise.all(networkPromises);
+
+    // Flatten all results
+    networkResults.forEach((accounts) => {
+      authAccounts.push(...accounts);
+    });
+
+    const byNetwork = Object.fromEntries(
+      networks.map((id) => [
+        id,
+        authAccounts.filter((acc) => acc.networkId === id),
+      ])
+    );
+
+    return {
+      authAccounts,
+      ledgerAddresses,
+      searchedNetworks: networks,
+      totalFound: authAccounts.length,
+      byNetwork,
+      errors: errors.length > 0 ? errors : undefined,
+    };
   }
 
   /**
@@ -230,14 +211,14 @@ export class AuthAccountDiscoveryService {
           params.set('next', nextToken);
         }
 
-        const url = `${config.indexerUrl}/v2/accounts?${params.toString()}`;
+        const url = `${config.indexer.url}/v2/accounts?${params.toString()}`;
 
         // TASK-440 #9: the 30 s deadline covers the body read too.
         const response = await fetchBuffered(
           url,
           {
             headers: {
-              'X-API-Key': config.token || '',
+              'X-API-Key': config.indexer.token || '',
             },
           },
           30000

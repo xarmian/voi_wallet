@@ -1,3 +1,4 @@
+import { nativeTokenImage } from '@/utils/nativeTokenImage';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
@@ -77,7 +78,7 @@ export default function AssetItem({
     if (isNative) {
       return (
         <Image
-          source={currentNetworkConfig.nativeTokenImage}
+          source={nativeTokenImage(currentNetworkConfig.nativeTokenImage)}
           style={styles.assetImage}
         />
       );

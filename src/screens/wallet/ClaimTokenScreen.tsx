@@ -52,7 +52,7 @@ import {
   PENDING_TRANSACTION_ALERT,
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
-import EnvoiService, { EnvoiSearchResult } from '@/services/envoi';
+import { getEnvoi, EnvoiSearchResult } from '@/services/envoi';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import {
   resolveAddressOrName,
@@ -130,7 +130,7 @@ export default function ClaimTokenScreen() {
   const hasSubmittedRef = useRef(false);
 
   const currentNetworkConfig = useCurrentNetworkConfig();
-  const isEnvoiEnabled = currentNetworkConfig?.features?.envoi ?? false;
+  const isEnvoiEnabled = currentNetworkConfig?.capabilities?.envoi ?? false;
 
   const finalRecipientAddress = sendToSelf
     ? activeAccount?.address || ''
@@ -230,8 +230,8 @@ export default function ClaimTokenScreen() {
     const runSearch = async () => {
       try {
         setIsSearchingNames(true);
-        const envoiService = EnvoiService.getInstance();
-        const results = await envoiService.searchNames(normalized);
+        const envoiService = getEnvoi();
+        const results = (await envoiService?.searchNames(normalized)) ?? [];
         if (cancelled) return;
 
         // Deduplicate by address and limit to 5 results

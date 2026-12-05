@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
@@ -28,7 +29,7 @@ import {
 import { MultiAccountWalletService } from '../services/wallet';
 import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
-import EnvoiService, { EnvoiNameInfo } from '../services/envoi';
+import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
 import tokenMappingService from '../services/token-mapping';
 import { isExcludedMappingToken } from '../services/token-mapping/excludedTokens';
@@ -524,6 +525,18 @@ const loadPersistedBalanceCache = async (): Promise<
       return JSON.parse(cached, (key, value) => {
         if (value && typeof value === 'object' && value.__bigint) {
           return BigInt(value.__bigint);
+        }
+        // Read caches written before nativePrice replaced the per-chain fields.
+        if (
+          value &&
+          typeof value === 'object' &&
+          ('voiPrice' in value || 'algoPrice' in value)
+        ) {
+          const { voiPrice, algoPrice, ...balance } = value;
+          return {
+            ...balance,
+            nativePrice: balance.nativePrice ?? voiPrice ?? algoPrice,
+          };
         }
         return value;
       });
@@ -2438,8 +2451,9 @@ export const useWalletStore = create<WalletState>()(
           },
         });
 
-        const envoiService = EnvoiService.getInstance();
-        const envoiName = await envoiService.getName(account.address);
+        const envoiService = getEnvoi();
+        const envoiName =
+          (await envoiService?.getName(account.address)) ?? null;
         if (wipedSince(epoch)) return;
 
         const nextAvatarUrl = envoiName?.avatar ?? undefined;
@@ -2565,9 +2579,9 @@ export const useWalletStore = create<WalletState>()(
         set({ accountStates: updatedStates });
 
         // Batch resolve names
-        const envoiService = EnvoiService.getInstance();
+        const envoiService = getEnvoi();
         const addresses = accountsToLoad.map((acc) => acc.address);
-        const results = await envoiService.getNames(addresses);
+        const results = (await envoiService?.getNames(addresses)) ?? new Map();
 
         console.log('[WalletStore] loadEnvoiNamesBatch results', {
           count: results.size,
@@ -2743,7 +2757,9 @@ export const useWalletStore = create<WalletState>()(
         });
 
         // Fetch token metadata
-        const mimirService = MimirApiService.getInstance();
+        const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+        if (!mimirService)
+          throw new Error('Mimir is unavailable on this network');
         const response =
           await mimirService.getArc200TokensMetadata(uncachedContractIds);
 

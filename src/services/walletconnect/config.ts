@@ -1,3 +1,9 @@
+import {
+  NETWORK_REGISTRY,
+  chainIdFor,
+  networkByAlias,
+} from '@/services/network/config';
+import { NetworkConfiguration } from '@/types/network';
 import Constants from 'expo-constants';
 import { WalletConnectConfig, WalletConnectChainData } from './types';
 
@@ -25,23 +31,26 @@ const resolveWalletConnectProjectId = (): string => {
 
 export const WALLET_CONNECT_PROJECT_ID = resolveWalletConnectProjectId();
 
-export const VOI_CHAIN_DATA: WalletConnectChainData = {
-  chainId: 'algorand:r20fSQI8gWe_kFZziNonSPCXLwcQmH_n',
-  name: 'Voi Network',
-  logo: 'https://voi.network/voi-logo.svg',
-  rgb: '0, 122, 255',
-  rpc: 'https://mainnet-api.voi.nodely.dev',
-  namespace: 'algorand',
-};
-
-export const ALGORAND_MAINNET_CHAIN_DATA: WalletConnectChainData = {
-  chainId: 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k',
-  name: 'Algorand Mainnet',
-  logo: 'https://algorand.co/hubfs/Website-2024/Typography/algorand-logo-dark.svg',
-  rgb: '0, 0, 0',
-  rpc: 'https://mainnet-api.4160.nodely.dev',
-  namespace: 'algorand',
-};
+export function chainDataFor(
+  cfg: NetworkConfiguration
+): WalletConnectChainData {
+  return {
+    chainId: chainIdFor(cfg),
+    name: cfg.walletConnect?.name ?? cfg.name,
+    logo: cfg.walletConnect?.logo ?? cfg.iconUrl ?? '',
+    rgb: cfg.walletConnect?.rgb ?? '0, 0, 0',
+    rpc: cfg.algod.url,
+    namespace: 'algorand',
+  };
+}
+export const CHAIN_DATA = NETWORK_REGISTRY.map(chainDataFor);
+// Named exports remain for existing protocol callers and tests.
+export const VOI_CHAIN_DATA = CHAIN_DATA.find(
+  (chain) => chain.chainId === chainIdFor(networkByAlias('voi')!)
+)!;
+export const ALGORAND_MAINNET_CHAIN_DATA = CHAIN_DATA.find(
+  (chain) => chain.chainId === chainIdFor(networkByAlias('algorand')!)
+)!;
 
 export const WALLET_METADATA = {
   name: 'Voi Wallet',
@@ -68,7 +77,7 @@ export const ALGORAND_EVENTS = ['accountsChanged', 'chainChanged'];
 export const WALLETCONNECT_CONFIG: WalletConnectConfig = {
   projectId: WALLET_CONNECT_PROJECT_ID,
   metadata: WALLET_METADATA,
-  chains: [VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA],
+  chains: CHAIN_DATA,
 };
 
 export const DEFAULT_NAMESPACES = {
@@ -76,6 +85,6 @@ export const DEFAULT_NAMESPACES = {
     methods: ALGORAND_METHODS,
     events: ALGORAND_EVENTS,
     accounts: [],
-    chains: [VOI_CHAIN_DATA.chainId, ALGORAND_MAINNET_CHAIN_DATA.chainId],
+    chains: NETWORK_REGISTRY.map(chainIdFor),
   },
 };

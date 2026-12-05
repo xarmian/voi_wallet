@@ -1,3 +1,5 @@
+import { getNetworkConfig } from '@/services/network/config';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import algosdk from 'algosdk';
 import { NetworkId } from '@/types/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
@@ -14,15 +16,14 @@ import {
 import { redactAddress, redactError } from '@/utils/logRedaction';
 
 export class EnvoiService {
-  private static instance: EnvoiService;
+  private static instances = new Map<NetworkId, EnvoiService>();
   private config: EnvoiApiConfig;
   private cache: EnvoiCache;
-  private isEnabled: boolean;
   private pendingNameRequests: Map<string, Promise<EnvoiNameInfo | null>>;
 
-  private constructor() {
+  private constructor(baseUrl: string) {
     this.config = {
-      baseUrl: 'https://api.envoi.sh',
+      baseUrl,
       timeout: 10000,
       retryAttempts: 3,
       retryDelay: 1000,
@@ -33,39 +34,18 @@ export class EnvoiService {
       addressesByName: new Map(),
     };
 
-    // Envoi is only enabled on Voi network by default
-    this.isEnabled = true;
     this.pendingNameRequests = new Map();
   }
 
-  static getInstance(): EnvoiService {
-    if (!EnvoiService.instance) {
-      EnvoiService.instance = new EnvoiService();
+  static forNetwork(id: NetworkId): EnvoiService | null {
+    const capability = getNetworkConfig(id).capabilities.envoi;
+    if (!capability) return null;
+    let instance = this.instances.get(id);
+    if (!instance) {
+      instance = new EnvoiService(capability.apiUrl);
+      this.instances.set(id, instance);
     }
-    return EnvoiService.instance;
-  }
-
-  /**
-   * Enable or disable Envoi service (should only be enabled on Voi network)
-   */
-  setEnabled(enabled: boolean): void {
-    this.isEnabled = enabled;
-    console.log(`Envoi service ${enabled ? 'enabled' : 'disabled'}`);
-  }
-
-  /**
-   * Check if Envoi service is currently enabled
-   */
-  isServiceEnabled(): boolean {
-    return this.isEnabled;
-  }
-
-  /**
-   * Configure Envoi service for a specific network
-   */
-  configureForNetwork(networkId: NetworkId): void {
-    // Envoi is only available on Voi Network
-    this.setEnabled(networkId === NetworkId.VOI_MAINNET);
+    return instance;
   }
 
   /**
@@ -77,14 +57,6 @@ export class EnvoiService {
     const results = new Map<string, EnvoiNameInfo | null>();
 
     if (!addresses.length) {
-      return results;
-    }
-
-    // Return empty results if Envoi service is disabled
-    if (!this.isEnabled) {
-      for (const address of addresses) {
-        results.set(address, null);
-      }
       return results;
     }
 
@@ -221,11 +193,6 @@ export class EnvoiService {
       return null;
     }
 
-    // Return null if Envoi service is disabled
-    if (!this.isEnabled) {
-      return null;
-    }
-
     const cached = this.cache.namesByAddress.get(address);
     if (cached && !this.isCacheExpired(cached)) {
       if (!cached.isLoading) {
@@ -353,11 +320,6 @@ export class EnvoiService {
   async getAddress(name: string): Promise<EnvoiNameInfo | null> {
     try {
       if (!name || !name.trim()) {
-        return null;
-      }
-
-      // Return null if Envoi service is disabled
-      if (!this.isEnabled) {
         return null;
       }
 
@@ -647,5 +609,7 @@ export class EnvoiService {
   }
 }
 
-export default EnvoiService;
+export function getEnvoi(): EnvoiService | null {
+  return EnvoiService.forNetwork(getActiveNetworkId());
+}
 export * from './types';

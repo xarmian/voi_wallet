@@ -1,3 +1,4 @@
+import { AVAILABLE_NETWORKS } from '@/services/network/config';
 import {
   AccountMetadata,
   AccountType,
@@ -6,7 +7,6 @@ import {
   RekeyedAccountMetadata,
   StandardAccountMetadata,
 } from '@/types/wallet';
-import { NetworkId } from '@/types/network';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { NetworkService } from '@/services/network';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
@@ -294,7 +294,7 @@ export async function canTransferOwnKey(
 ): Promise<boolean> {
   if (!(await holdsOwnKey(account))) return false;
   try {
-    for (const networkId of Object.values(NetworkId)) {
+    for (const networkId of AVAILABLE_NETWORKS) {
       const info = await NetworkService.getInstance(
         networkId
       ).getAccountRekeyInfo(account.address, true, fresh);

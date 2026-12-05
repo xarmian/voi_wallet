@@ -84,18 +84,18 @@ const NetworkItem: React.FC<NetworkItemProps> = ({
             {config.name}
           </Text>
           <Text style={styles.networkCurrency}>
-            {config.currencyName} ({config.currency})
+            {config.nativeTokenName} ({config.nativeToken})
           </Text>
 
           {/* Network Features */}
           <View style={styles.featuresRow}>
-            {config.features.mimir && (
+            {config.capabilities.mimir && (
               <Text style={styles.featureTag}>ARC-200</Text>
             )}
-            {config.features.envoi && (
+            {config.capabilities.envoi && (
               <Text style={styles.featureTag}>Names</Text>
             )}
-            {config.features.pricing && (
+            {config.capabilities.pricing && (
               <Text style={styles.featureTag}>Pricing</Text>
             )}
           </View>

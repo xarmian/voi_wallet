@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -32,7 +33,7 @@ import { MimirApiService } from '@/services/mimir';
 import { NetworkId } from '@/types/network';
 import { accountKeyTypeLabel } from '@/utils/accountKeyType';
 import { MappedAsset } from '@/services/token-mapping/types';
-import EnvoiService from '@/services/envoi';
+import { EnvoiService } from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -177,17 +178,11 @@ export default function AccountInfoScreen() {
       const loadOtherAccountEnvoi = async () => {
         setIsLoadingOtherAccountEnvoi(true);
         try {
-          const envoiService = EnvoiService.getInstance();
-          // Temporarily enable Envoi service for profile lookups (Envoi is Voi-specific)
-          const wasEnabled = envoiService.isServiceEnabled();
-          envoiService.setEnabled(true);
+          const envoiService = EnvoiService.forNetwork(DEFAULT_NETWORK_ID);
 
-          const info = await envoiService.getName(displayAddress);
+          const info = (await envoiService?.getName(displayAddress)) ?? null;
           console.log('Loaded Envoi info for other account:', info);
           setOtherAccountEnvoiInfo(info);
-
-          // Restore previous state
-          envoiService.setEnabled(wasEnabled);
         } catch (error) {
           console.error('Failed to load Envoi info for other account:', error);
         } finally {
@@ -212,7 +207,9 @@ export default function AccountInfoScreen() {
   const calculateAndSetAccountAge = useCallback(async (address: string) => {
     try {
       // Get account creation round from MimirAPI
-      const mimirService = MimirApiService.getInstance();
+      const mimirService = MimirApiService.forNetwork(DEFAULT_NETWORK_ID);
+      if (!mimirService)
+        throw new Error('Mimir is unavailable on this network');
       setKeyTypeLabel(null);
       const accountData = await mimirService.getAccountInfo(address);
       // Mimir serves Voi only.

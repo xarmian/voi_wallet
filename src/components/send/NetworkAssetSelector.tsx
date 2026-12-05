@@ -1,3 +1,4 @@
+import { nativeTokenImage } from '@/utils/nativeTokenImage';
 import React, { useState } from 'react';
 import {
   View,
@@ -58,7 +59,7 @@ export default function NetworkAssetSelector({
     if (option.assetId === 0) {
       return (
         <Image
-          source={config.nativeTokenImage}
+          source={nativeTokenImage(config.nativeTokenImage)}
           style={styles.singleOptionImage}
         />
       );

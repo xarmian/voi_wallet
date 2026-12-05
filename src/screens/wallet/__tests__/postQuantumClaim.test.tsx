@@ -84,8 +84,9 @@ jest.mock(
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
 jest.mock('@/services/envoi', () => ({
   __esModule: true,
-  default: {
-    getInstance: () => ({
+  getEnvoi: () => require('@/services/envoi').EnvoiService.forNetwork(),
+  EnvoiService: {
+    forNetwork: () => ({
       getName: async () => null,
       configureForNetwork: jest.fn(),
     }),

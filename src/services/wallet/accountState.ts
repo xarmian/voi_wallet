@@ -1,3 +1,4 @@
+import { NETWORK_REGISTRY } from '@/services/network/config';
 /**
  * Whether an address has any on-chain state, read from algod on a given
  * network regardless of the active one. Used by the phrase restore (which
@@ -8,12 +9,11 @@ import { NetworkId } from '@/types/network';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 
 /** The networks a phrase restore and the salt scan look at. */
-export type ChainNetwork = NetworkId.VOI_MAINNET | NetworkId.ALGORAND_MAINNET;
+export type ChainNetwork = NetworkId;
 
-export const CHAIN_NETWORKS: readonly ChainNetwork[] = [
-  NetworkId.VOI_MAINNET,
-  NetworkId.ALGORAND_MAINNET,
-];
+export const CHAIN_NETWORKS: readonly ChainNetwork[] = NETWORK_REGISTRY.filter(
+  (cfg) => cfg.scanOnRestore
+).map((cfg) => cfg.id);
 
 /** The algod account fields that decide "has state". */
 export interface AccountStateFacts {

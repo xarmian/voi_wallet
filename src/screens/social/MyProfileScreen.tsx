@@ -1,3 +1,4 @@
+import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
@@ -81,12 +82,14 @@ export default function MyProfileScreen() {
     }
   }, [activeAccount]);
 
+  const explorerUrl = networkConfig
+    ? getBlockExplorerUrl(networkConfig.id)
+    : undefined;
   const handleOpenExplorer = useCallback(() => {
     if (!activeAccount?.address) {
       return;
     }
 
-    const explorerUrl = networkConfig?.blockExplorerUrl;
     if (!explorerUrl) {
       Alert.alert('Unavailable', 'No explorer configured for this network.');
       return;
@@ -97,7 +100,7 @@ export default function MyProfileScreen() {
       console.error('Failed to open explorer:', error);
       Alert.alert('Error', 'Unable to open explorer link.');
     });
-  }, [activeAccount?.address, networkConfig?.blockExplorerUrl]);
+  }, [activeAccount?.address, explorerUrl]);
 
   const handleShareProfile = useCallback(async () => {
     if (!activeAccount) {

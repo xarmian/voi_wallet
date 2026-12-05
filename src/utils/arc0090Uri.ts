@@ -1,3 +1,8 @@
+import {
+  NETWORK_REGISTRY,
+  chainIdFor,
+  networkByAlias,
+} from '@/services/network/config';
 import algosdk from 'algosdk';
 import { NetworkId } from '@/types/network';
 import { redactAddress } from '@/utils/logRedaction';
@@ -117,26 +122,12 @@ export type Arc0090UriType =
 // Constants
 // =============================================================================
 
-// Genesis hash to NetworkId mapping (base64url encoded, without padding)
-const GENESIS_HASH_MAP: Record<string, NetworkId> = {
-  r20fSQI8gWe_kFZziNonSPCXLwcQmH_n: NetworkId.VOI_MAINNET, // Voi Mainnet
-  wGHE2Pwdvd7S12BL5FaOP20EGYesN73k: NetworkId.ALGORAND_MAINNET, // Algorand Mainnet
-};
-
-// Network alias to NetworkId mapping
-const NETWORK_ALIAS_MAP: Record<string, NetworkId> = {
-  'voi-mainnet': NetworkId.VOI_MAINNET,
-  'voimain-v1.0': NetworkId.VOI_MAINNET, // Official Voi network alias
-  voi: NetworkId.VOI_MAINNET,
-  'algorand-mainnet': NetworkId.ALGORAND_MAINNET,
-  algorand: NetworkId.ALGORAND_MAINNET,
-};
-
-// NetworkId to genesis hash mapping (for generating URIs)
-const NETWORK_ID_TO_GENESIS: Record<NetworkId, string> = {
-  [NetworkId.VOI_MAINNET]: 'r20fSQI8gWe_kFZziNonSPCXLwcQmH_n',
-  [NetworkId.ALGORAND_MAINNET]: 'wGHE2Pwdvd7S12BL5FaOP20EGYesN73k',
-};
+const GENESIS_HASH_MAP: Record<string, NetworkId> = Object.fromEntries(
+  NETWORK_REGISTRY.map((cfg) => [chainIdFor(cfg).split(':')[1], cfg.id])
+);
+const NETWORK_ID_TO_GENESIS: Record<NetworkId, string> = Object.fromEntries(
+  NETWORK_REGISTRY.map((cfg) => [cfg.id, chainIdFor(cfg).split(':')[1]])
+);
 
 // Algorand zero address (used as template placeholder)
 const ZERO_ADDRESS =
@@ -736,19 +727,19 @@ export function resolveNetworkFromAuthority(
     if (alias === 'mainnet') {
       return defaultForScheme === 'algorand' ||
         defaultForScheme === 'perawallet'
-        ? NetworkId.ALGORAND_MAINNET
-        : NetworkId.VOI_MAINNET;
+        ? networkByAlias('algorand')!.id
+        : networkByAlias('voi')!.id;
     }
-    return NETWORK_ALIAS_MAP[alias] || null;
+    return networkByAlias(alias)?.id ?? null;
   }
 
   // No authority - use default based on scheme
   if (authority.type === 'none') {
     if (defaultForScheme === 'algorand' || defaultForScheme === 'perawallet') {
-      return NetworkId.ALGORAND_MAINNET;
+      return networkByAlias('algorand')!.id;
     }
     // Default to Voi for voi:// or when no scheme is provided.
-    return NetworkId.VOI_MAINNET;
+    return networkByAlias('voi')!.id;
   }
 
   return null;

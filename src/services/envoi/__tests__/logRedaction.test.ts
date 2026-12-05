@@ -1,3 +1,4 @@
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 /**
  * Envoi name resolution must not put a full wallet address into a surviving
  * log level (TASK-290). babel.config.js strips console.log from release bundles
@@ -10,9 +11,9 @@ jest.mock('@/services/network/offline', () => ({
   shouldSkipForOffline: () => false,
 }));
 
-import EnvoiService from '@/services/envoi';
+import { EnvoiService } from '@/services/envoi';
 
-const envoi = EnvoiService.getInstance();
+const envoi = EnvoiService.forNetwork(DEFAULT_NETWORK_ID)!;
 
 // Flatten every console argument (including an Error's message and stack) so
 // an address hidden inside a logged error is caught too.

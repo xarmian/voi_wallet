@@ -1,3 +1,4 @@
+import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 // Unit tests for the PR6.1 biometric-sign fix in TransactionAuthController.
 //
 // Regression fixed: the modal fired Face ID whenever the DEVICE had biometrics
@@ -153,7 +154,6 @@ import {
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { NetworkService } from '@/services/network';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { getRekeyStateStrict } from '@/store/walletStore';
 import { NetworkId } from '@/types/network';
 import { AccountType } from '@/types/wallet';
@@ -511,7 +511,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
 
   beforeEach(() => {
     mockApprovedAccounts = [
-      `${NETWORK_CONFIGURATIONS[netId as NetworkId].chainId}:${owner.addr}`,
+      `${chainIdFor(NETWORK_CONFIGURATIONS[netId as NetworkId])}:${owner.addr}`,
     ];
     (NetworkService.getInstance as jest.Mock).mockReturnValue(net);
     (SecureKeyManager.getSigningInfo as jest.Mock).mockResolvedValue({
@@ -539,7 +539,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
           ? {
               topic: 'dapp',
               networkId: netId,
-              chainId: NETWORK_CONFIGURATIONS[netId as NetworkId].chainId,
+              chainId: chainIdFor(NETWORK_CONFIGURATIONS[netId as NetworkId]),
               approvedAccounts: mockApprovedAccounts,
             }
           : null,

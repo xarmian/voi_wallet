@@ -80,8 +80,10 @@ function discovery(
     ledgerAddresses: [],
     searchedNetworks: [VOI, ALGO],
     totalFound: accounts.length,
-    voiAccounts: accounts.filter((a) => a.networkId === VOI),
-    algorandAccounts: accounts.filter((a) => a.networkId === ALGO),
+    byNetwork: {
+      [VOI]: accounts.filter((a) => a.networkId === VOI),
+      [ALGO]: accounts.filter((a) => a.networkId === ALGO),
+    },
     errors: failed
       ? [{ networkId: ALGO, ledgerAddress: 'X', error: 'down' }]
       : undefined,
