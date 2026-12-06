@@ -50,7 +50,6 @@ import {
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
-import { getNetworkConfig } from '@/services/network/config';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
@@ -945,12 +944,11 @@ export class DeepLinkService {
         return false;
       }
 
-      // Check network compatibility and prompt for switch if needed
-      const networkOk = await this.ensureCorrectNetwork(targetNetwork);
-      console.log('[DeepLink] handleArc0090Uri - networkOk:', networkOk);
-      if (!networkOk) {
-        return false;
-      }
+      // The screen the link opens gets the link's network. When that isn't
+      // the active network, the screen itself offers switch-or-reject; the
+      // link never switches on its own.
+      const linkNetwork =
+        targetNetwork ?? useNetworkStore.getState().currentNetwork;
 
       // Route to appropriate handler based on URI type
       console.log(
@@ -961,16 +959,28 @@ export class DeepLinkService {
         case 'payment':
           return await this.handlePaymentUri(
             parsed as Arc0090PaymentUri,
-            targetNetwork ?? undefined
+            linkNetwork
           );
         case 'keyreg':
-          return await this.handleKeyregUri(parsed as Arc0090KeyregUri);
+          return await this.handleKeyregUri(
+            parsed as Arc0090KeyregUri,
+            linkNetwork
+          );
         case 'appl':
-          return await this.handleApplUri(parsed as Arc0090ApplUri);
+          return await this.handleApplUri(
+            parsed as Arc0090ApplUri,
+            linkNetwork
+          );
         case 'app-query':
-          return await this.handleAppQueryUri(parsed as Arc0090AppQueryUri);
+          return await this.handleAppQueryUri(
+            parsed as Arc0090AppQueryUri,
+            linkNetwork
+          );
         case 'asset-query':
-          return await this.handleAssetQueryUri(parsed as Arc0090AssetQueryUri);
+          return await this.handleAssetQueryUri(
+            parsed as Arc0090AssetQueryUri,
+            linkNetwork
+          );
         default:
           console.warn(
             'Unhandled ARC-0090 URI type:',
@@ -990,61 +1000,11 @@ export class DeepLinkService {
   }
 
   /**
-   * Ensures the app is on the correct network for the URI
-   * Prompts user to switch if necessary
-   */
-  private async ensureCorrectNetwork(
-    targetNetwork: NetworkId | null
-  ): Promise<boolean> {
-    if (!targetNetwork) {
-      // No specific network required, use current
-      return true;
-    }
-
-    const networkStore = useNetworkStore.getState();
-    const currentNetwork = networkStore.currentNetwork;
-
-    if (currentNetwork === targetNetwork) {
-      return true;
-    }
-
-    // Get network display names
-    const currentConfig = getNetworkConfig(currentNetwork);
-    const targetConfig = getNetworkConfig(targetNetwork);
-
-    // Prompt user to switch networks
-    const shouldSwitch = await showAlert(
-      'Switch Network?',
-      `This request is for ${targetConfig.name}, but you're currently on ${currentConfig.name}. Would you like to switch networks?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Switch', style: 'default' },
-      ]
-    );
-
-    if (!shouldSwitch) {
-      return false;
-    }
-
-    try {
-      await networkStore.switchNetwork(targetNetwork);
-      return true;
-    } catch (error) {
-      console.error('Failed to switch network:', redactError(error));
-      await showAlert(
-        'Network Switch Failed',
-        `Failed to switch to ${targetConfig.name}. Please try again.`
-      );
-      return false;
-    }
-  }
-
-  /**
    * Handle payment URI
    */
   private async handlePaymentUri(
     parsed: Arc0090PaymentUri,
-    statedNetwork?: NetworkId
+    networkId: NetworkId
   ): Promise<boolean> {
     try {
       // Validate payment URI
@@ -1061,11 +1021,7 @@ export class DeepLinkService {
         return false;
       }
 
-      const params: Record<string, any> = {};
-
-      if (statedNetwork) {
-        params.networkId = statedNetwork;
-      }
+      const params: Record<string, any> = { networkId };
 
       if (parsed.address) {
         params.recipient = parsed.address;
@@ -1122,7 +1078,10 @@ export class DeepLinkService {
   /**
    * Handle key registration URI
    */
-  private async handleKeyregUri(parsed: Arc0090KeyregUri): Promise<boolean> {
+  private async handleKeyregUri(
+    parsed: Arc0090KeyregUri,
+    networkId: NetworkId
+  ): Promise<boolean> {
     try {
       // Redacted summary only: parsed carries the address plus participation/
       // vote/selection keys, fee and note, none of which belong in logs.
@@ -1153,12 +1112,6 @@ export class DeepLinkService {
         return false;
       }
 
-      const currentNetwork = useNetworkStore.getState().currentNetwork;
-      console.log(
-        '[DeepLink] handleKeyregUri - currentNetwork:',
-        currentNetwork
-      );
-
       const navParams = {
         address: parsed.address,
         votekey: parsed.params.votekey,
@@ -1176,7 +1129,7 @@ export class DeepLinkService {
         fee: parsed.params.fee ? parseInt(parsed.params.fee) : undefined,
         note: parsed.params.xnote || parsed.params.note,
         isOnline: parsed.isOnline,
-        networkId: currentNetwork,
+        networkId,
       };
       // Redacted: navParams carries the address, participation keys, fee and
       // note. Log only the non-sensitive routing/round fields.
@@ -1215,7 +1168,10 @@ export class DeepLinkService {
   /**
    * Handle application call URI
    */
-  private async handleApplUri(parsed: Arc0090ApplUri): Promise<boolean> {
+  private async handleApplUri(
+    parsed: Arc0090ApplUri,
+    networkId: NetworkId
+  ): Promise<boolean> {
     try {
       // Validate appl URI
       const validation = validateApplUri(parsed);
@@ -1230,8 +1186,6 @@ export class DeepLinkService {
         );
         return false;
       }
-
-      const currentNetwork = useNetworkStore.getState().currentNetwork;
 
       // Use replace to dismiss the QRScanner and show AppCallConfirm in its place
       await this.navigateToRoute(
@@ -1248,7 +1202,7 @@ export class DeepLinkService {
             foreignAccounts: parsed.params.account,
             fee: parsed.params.fee ? parseInt(parsed.params.fee) : undefined,
             note: parsed.params.xnote || parsed.params.note,
-            networkId: currentNetwork,
+            networkId,
           },
         },
         { replace: true }
@@ -1265,18 +1219,17 @@ export class DeepLinkService {
    * Handle application query URI
    */
   private async handleAppQueryUri(
-    parsed: Arc0090AppQueryUri
+    parsed: Arc0090AppQueryUri,
+    networkId: NetworkId
   ): Promise<boolean> {
     try {
-      const currentNetwork = useNetworkStore.getState().currentNetwork;
-
       // Use replace to dismiss the QRScanner and show AppInfoModal in its place
       await this.navigateToRoute(
         {
           screen: 'AppInfoModal',
           params: {
             appId: parseInt(parsed.appId),
-            networkId: currentNetwork,
+            networkId,
             queryParams: parsed.params,
           },
         },
@@ -1294,10 +1247,10 @@ export class DeepLinkService {
    * Handle asset query URI
    */
   private async handleAssetQueryUri(
-    parsed: Arc0090AssetQueryUri
+    parsed: Arc0090AssetQueryUri,
+    networkId: NetworkId
   ): Promise<boolean> {
     try {
-      const currentNetwork = useNetworkStore.getState().currentNetwork;
       const walletStore = useWalletStore.getState();
       const activeAccountId = walletStore.wallet?.activeAccountId;
 
@@ -1309,7 +1262,7 @@ export class DeepLinkService {
             assetId: parseInt(parsed.assetId),
             assetName: `Asset ${parsed.assetId}`,
             accountId: activeAccountId,
-            networkId: currentNetwork,
+            networkId,
           },
         },
         { replace: true }
@@ -1343,8 +1296,12 @@ export class DeepLinkService {
                   recipient: parsed.params.to,
                   amount: parsed.params.amount,
                   note: parsed.params.note,
-                  // voi://send pays native VOI, whatever network is current.
-                  networkId: NetworkId.VOI_MAINNET,
+                  // voi://send pays native VOI, whatever network is current;
+                  // Send offers the switch when Voi isn't active.
+                  networkId: resolveNetworkFromAuthority(
+                    { type: 'none' },
+                    'voi'
+                  ),
                 },
               },
             },
