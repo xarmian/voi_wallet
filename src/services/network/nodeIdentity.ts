@@ -105,25 +105,48 @@ const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * One request, never started once `signal` (the check's time bound) has
- * aborted. A network error is `undefined`; an abort, a refused redirect, a
- * final address on http and a 401 or 403 throw, since a retry can't change
- * them.
+ * One node's time bound: its abort signal, the time (ms) it ends, and the
+ * status of a busy answer whose retry is still out.
+ */
+interface Bound {
+  signal: AbortSignal;
+  deadline: number;
+  busy?: number;
+}
+
+/**
+ * The error for a bound that ended: `unavailable` with its status when the
+ * node had answered busy and its retry didn't come back in time, else
+ * `unreachable`.
+ */
+function ended(service: NodeService, bound: Bound): NodeCheckError {
+  return bound.busy === undefined
+    ? new NodeCheckError('unreachable', service)
+    : new NodeCheckError('unavailable', service, undefined, bound.busy);
+}
+
+/**
+ * One request, never started once the check's time bound has ended: by its
+ * abort, or by the clock, since timers can run out of order after the app is
+ * suspended. A network error is `undefined`; an ended bound, a refused
+ * redirect, a final address on http and a 401 or 403 throw, since a retry
+ * can't change them.
  */
 async function request(
   service: NodeService,
   url: string,
   headers: Record<string, string>,
-  signal: AbortSignal
+  bound: Bound
 ): Promise<NoRedirectResponse | undefined> {
-  if (signal.aborted) throw new NodeCheckError('unreachable', service);
+  const { signal, deadline } = bound;
+  if (signal.aborted || Date.now() >= deadline) throw ended(service, bound);
   let response: NoRedirectResponse;
   try {
     response = await fetchNoRedirect(url, { headers, signal });
   } catch (error) {
     if (error instanceof RedirectRefusedError)
       throw new NodeCheckError('redirect', service);
-    if (signal.aborted) throw new NodeCheckError('unreachable', service);
+    if (signal.aborted) throw ended(service, bound);
     return undefined;
   }
   if (response.url && !response.url.startsWith('https:'))
@@ -138,12 +161,6 @@ async function request(
   return response;
 }
 
-/** One node's time bound: its abort signal and the time (ms) it ends. */
-interface Bound {
-  signal: AbortSignal;
-  deadline: number;
-}
-
 /**
  * A request, sent once more after a pause when the node wasn't reached or
  * answered 502, 503 or 504, if the pause ends inside the check's time bound.
@@ -155,13 +172,16 @@ async function get(
   headers: Record<string, string>,
   bound: Bound
 ): Promise<NoRedirectResponse> {
-  let response = await request(service, url, headers, bound.signal);
+  let response = await request(service, url, headers, bound);
   if (
     (response === undefined || RETRIED_STATUSES.has(response.status)) &&
     Date.now() + NODE_RETRY_DELAY_MS < bound.deadline
   ) {
+    bound.busy = response?.status;
     await pause(NODE_RETRY_DELAY_MS);
-    response = await request(service, url, headers, bound.signal);
+    response = await request(service, url, headers, bound);
+    if (response === undefined) throw ended(service, bound);
+    bound.busy = undefined;
   }
   if (response === undefined) throw new NodeCheckError('unreachable', service);
   if (response.status >= 500)
@@ -261,21 +281,22 @@ async function checkIndexer(
 /**
  * One node's check, bounded at NODE_CHECK_TIMEOUT_MS. The bound aborts the
  * request in flight and stops any later one (a retry, the indexer's block),
- * so a check that has ended sends nothing more.
+ * so a check that has ended sends nothing more. A finished check aborts too,
+ * releasing any answer it didn't read.
  */
 function bounded(
   service: NodeService,
   check: (bound: Bound) => Promise<void>
 ): Promise<void> {
   const controller = new AbortController();
-  const bound = {
+  const bound: Bound = {
     signal: controller.signal,
     deadline: Date.now() + NODE_CHECK_TIMEOUT_MS,
   };
   return withTimeout(check(bound), NODE_CHECK_TIMEOUT_MS, () => {
     controller.abort();
-    return new NodeCheckError('unreachable', service);
-  });
+    return ended(service, bound);
+  }).finally(() => controller.abort());
 }
 
 /**

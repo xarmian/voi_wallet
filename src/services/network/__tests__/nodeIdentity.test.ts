@@ -395,6 +395,65 @@ describe('a busy node gets one retry', () => {
     expect(requestsTo('/v2/transactions/params')).toBe(1);
   });
 
+  it('sends no retry once the time bound has passed, even when the pause ends first (an app suspended and resumed)', async () => {
+    jest.useFakeTimers();
+    let first = true;
+    answering((url) => {
+      if (!url.endsWith('/v2/transactions/params') || !first) return undefined;
+      first = false;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve(fakeResponse({}, 504)), 8_500)
+      );
+    });
+    const result = checkNodeIdentity(input).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(8_500);
+    // Suspended: the wall clock moves on, and no timer runs until it resumes.
+    jest.setSystemTime(Date.now() + 20_000);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(requestsTo('/v2/transactions/params')).toBe(1);
+    await jest.advanceTimersByTimeAsync(1_000);
+    const error = (await result) as NodeCheckError;
+    expect([error.reason, error.service, error.status]).toEqual([
+      'unavailable',
+      'algod',
+      504,
+    ]);
+    expect(requestsTo('/v2/transactions/params')).toBe(1);
+  });
+
+  it('a busy answer whose retry runs out of time is unavailable with its status', async () => {
+    jest.useFakeTimers();
+    let first = true;
+    answering((url) => {
+      if (!url.endsWith('/v2/transactions/params')) return undefined;
+      if (!first) return new Promise(() => {});
+      first = false;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve(fakeResponse({}, 503)), 8_950)
+      );
+    });
+    const result = checkNodeIdentity(input).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(10_000);
+    const error = (await result) as NodeCheckError;
+    expect(requestsTo('/v2/transactions/params')).toBe(2);
+    expect([error.reason, error.service, error.status]).toEqual([
+      'unavailable',
+      'algod',
+      503,
+    ]);
+  });
+
+  it('a finished check releases its requests', async () => {
+    answering((url) =>
+      url.endsWith('/v2/transactions/params')
+        ? fakeResponse({}, 401)
+        : undefined
+    );
+    await failure();
+    for (const [, init] of mockFetch.mock.calls)
+      expect((init as { signal: AbortSignal }).signal.aborted).toBe(true);
+  });
+
   it('the time bound aborts the request in flight, which is not retried', async () => {
     jest.useFakeTimers();
     answering((url, init) =>
