@@ -20,7 +20,7 @@ interface NetworkListProps {
 
 /**
  * The networks the person can use, one row each: its name and token, its
- * features, its health, and the active one checked. The network pill's sheet
+ * features, its health (neutral until checked), and the active one checked. The network pill's sheet
  * and Settings > Network both show this list.
  */
 export default function NetworkList({
@@ -40,7 +40,15 @@ export default function NetworkList({
         const isSelected = networkId === currentNetwork;
         const isTestNetwork = config.kind !== 'mainnet';
         const health = status?.[networkId];
+        // Every check stamps lastSync; until one has run the network is
+        // unknown, not unhealthy, and its dot stays neutral.
+        const isChecked = !!health && health.lastSync > 0;
         const isHealthy = !!health?.isConnected && !!health?.indexerHealth;
+        const healthColor = !isChecked
+          ? themeColors.textMuted
+          : isHealthy
+            ? themeColors.success
+            : themeColors.error;
         return (
           <TouchableOpacity
             key={networkId}
@@ -87,14 +95,8 @@ export default function NetworkList({
             </View>
             <View style={styles.status}>
               <View
-                style={[
-                  styles.healthDot,
-                  {
-                    backgroundColor: isHealthy
-                      ? themeColors.success
-                      : themeColors.error,
-                  },
-                ]}
+                testID={`network-health-${networkId}`}
+                style={[styles.healthDot, { backgroundColor: healthColor }]}
               />
               {isSelected && (
                 <Ionicons
@@ -154,7 +156,12 @@ const createStyles = (theme: Theme) =>
     testnetTag: {
       fontSize: 10,
       fontWeight: '700',
-      color: TEST_NETWORK_COLOR,
+      color: theme.colors.text,
+      backgroundColor: theme.colors.warningLight,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
+      overflow: 'hidden',
     },
     currency: {
       fontSize: 14,
