@@ -47,6 +47,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { verifyRemoteSignerResponse } from '@/utils/signatureVerification';
 import { NetworkId, TransactionRejectedError } from '@/types/network';
 import { NetworkService } from '@/services/network';
+import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import { getRekeyStateStrict } from '@/store/walletStore';
 import { errorKind, redactError } from '@/utils/logRedaction';
@@ -570,6 +571,8 @@ export class TransactionAuthController {
     });
 
     try {
+      // A request for a network that isn't active never reaches authentication.
+      assertActiveNetwork(this.getRequestNetworkId());
       // Determine authentication requirements BEFORE transitioning to authenticating state
       // This ensures the correct flow flags are set before the UI renders
       await this.determineAuthRequirements(request.account);
@@ -1900,6 +1903,14 @@ export class TransactionAuthController {
 
     if (reviewKey && this.reviewSigningStarted) return;
     if (this.refuseWhileSignerAlive()) return;
+    // A switch since the flow started ends it before any key is read.
+    try {
+      assertActiveNetwork(this.getRequestNetworkId());
+    } catch (error) {
+      this.settleReviewCapability();
+      this.updateState({ state: 'error', error: error as Error });
+      return;
+    }
     if (
       !this.currentState.isLedgerFlow &&
       !this.currentState.isRemoteSignerFlow
@@ -3170,6 +3181,11 @@ export class TransactionAuthController {
         await TransactionService.assertSignsAfterRekey(receiver);
         if (isStale()) return;
       }
+
+      // Submitted only on the active network: a switch during the QR round
+      // trip ends the flow with nothing sent.
+      assertActiveNetwork(request.net as NetworkId);
+      assertActiveNetwork(this.getRequestNetworkId());
 
       // Submit the signed transactions
       const { txId: transactionId, confirmed } =
