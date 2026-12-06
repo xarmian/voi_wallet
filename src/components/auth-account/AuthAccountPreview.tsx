@@ -12,7 +12,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { NetworkAuthAccount } from '@/types/wallet';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import NetworkBadge from '@/components/NetworkBadge';
+import NetworkTokenChip from '@/components/NetworkTokenChip';
 
 interface AuthAccountPreviewProps {
   account?: NetworkAuthAccount;
@@ -75,7 +75,7 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
     <View style={styles.previewContainer}>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Auth Account Details</Text>
-        <NetworkBadge networkId={account.networkId} size="medium" />
+        <NetworkTokenChip networkId={account.networkId} size="medium" />
       </View>
 
       <View style={styles.row}>

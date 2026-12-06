@@ -12,7 +12,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { NetworkAuthAccount } from '@/types/wallet';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import NetworkBadge from '@/components/NetworkBadge';
+import NetworkTokenChip from '@/components/NetworkTokenChip';
 
 interface AuthAccountListProps {
   accounts: NetworkAuthAccount[];
@@ -121,7 +121,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
               <Text style={styles.accountAddress}>
                 {formatAddress(item.address)}
               </Text>
-              <NetworkBadge networkId={item.networkId} size="small" />
+              <NetworkTokenChip networkId={item.networkId} size="small" />
             </View>
 
             <View style={styles.accountDetails}>
