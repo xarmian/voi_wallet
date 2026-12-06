@@ -11,7 +11,7 @@ const mockNavigate = jest.fn();
 const mockLoad = jest.fn(async () => {});
 const mockAccounts = [{ id: 'account', address: 'ADDR' }];
 let mockParams: Record<string, unknown>;
-let mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
+let mockCurrentNetwork: NetworkId = NetworkId.ALGORAND_MAINNET;
 let mockAssets: MappedAsset[] = [];
 let mockMultiView = false;
 const mockBalance = {
@@ -323,6 +323,60 @@ describe('the multi-network asset screen opens Send and Swap', () => {
       expect.objectContaining({
         assetId: 5,
         networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+  });
+
+  it('on the network holding funds when the active, primary one holds only an empty opt-in', async () => {
+    mockCurrentNetwork = NetworkId.VOI_MAINNET;
+    const fundedElsewhere = held(
+      [NetworkId.VOI_MAINNET, 5],
+      [NetworkId.ALGORAND_MAINNET, 7]
+    );
+    fundedElsewhere.sourceBalances[0].balance.amount = 0n;
+    mockAssets = [fundedElsewhere];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Send'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Send',
+      expect.objectContaining({
+        assetId: 7,
+        networkId: NetworkId.ALGORAND_MAINNET,
+      })
+    );
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 7,
+        networkId: NetworkId.ALGORAND_MAINNET,
+      })
+    );
+  });
+
+  it('on the active network when no network holds funds', async () => {
+    const emptyEverywhere = held(
+      [NetworkId.VOI_MAINNET, 5],
+      [NetworkId.ALGORAND_MAINNET, 7]
+    );
+    emptyEverywhere.sourceBalances[0].balance.amount = 0n;
+    emptyEverywhere.sourceBalances[1].balance.amount = 0n;
+    mockAssets = [emptyEverywhere];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Send'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Send',
+      expect.objectContaining({
+        assetId: 7,
+        networkId: NetworkId.ALGORAND_MAINNET,
+      })
+    );
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 7,
+        networkId: NetworkId.ALGORAND_MAINNET,
       })
     );
   });
