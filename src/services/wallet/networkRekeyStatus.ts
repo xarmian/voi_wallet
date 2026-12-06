@@ -2,6 +2,8 @@ import { createStore } from 'zustand/vanilla';
 import { NetworkService } from '@/services/network';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
+import type { RekeyInfo } from '@/services/network';
+import { recordRekeyObservation } from '@/store/rekeyDisplayStatus';
 import { subscribeRekeyInvalidation } from './rekeyStatusInvalidation';
 import {
   classifyNetworkRekey,
@@ -81,13 +83,17 @@ export class NetworkRekeyStatusService {
       delegatedEverywhere: aggregateNetworkRekey(Object.values(perNetwork)),
     };
   }
-  async ensure(address: string): Promise<void> {
+  /**
+   * Fetch the status on `networks` (by default every watched network). Each
+   * read is also recorded into the display status (rekeyDisplayStatus), so it
+   * is the feed that shows an external rekey on a network that is not active.
+   */
+  async ensure(
+    address: string,
+    networks: NetworkId[] = this.store.getState().networks
+  ): Promise<void> {
     if (!address) return;
-    await Promise.all(
-      this.store
-        .getState()
-        .networks.map((network) => this.load(address, network))
-    );
+    await Promise.all(networks.map((network) => this.load(address, network)));
   }
   private load(address: string, network: NetworkId): Promise<void> {
     const key = keyFor(address, network);
@@ -104,16 +110,19 @@ export class NetworkRekeyStatusService {
             if (generation !== this.generation) return;
             const expires = Date.now() + REKEY_STATUS_TTL;
             let value = UNKNOWN;
+            let info: RekeyInfo | null = null;
             try {
-              value = classifyNetworkRekey(
-                address,
-                await this.lookup(address, network)
-              );
+              info = await this.lookup(address, network);
+              value = classifyNetworkRekey(address, info);
             } catch {
               // Also yield for synchronous failures, before pending is registered.
               await Promise.resolve();
             }
+            // A load begun before an invalidation (a wipe, a rekey, a network
+            // list change) records nothing, even if its read was issued after.
             if (generation !== this.generation) return;
+            // Display only (TASK-458): null records unknown where nothing is known.
+            recordRekeyObservation(address, network, info);
             const result = { value, expires };
             this.store.setState((state) => ({
               entries: { ...state.entries, [key]: result },

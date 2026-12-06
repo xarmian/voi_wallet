@@ -1,9 +1,10 @@
 import { NetworkId } from '@/types/network';
-import type { RekeyInfo } from '@/services/network';
+import { NetworkService, type RekeyInfo } from '@/services/network';
 import {
   NetworkRekeyStatusService,
   classifyNetworkRekey,
   aggregateNetworkRekey,
+  networkRekeyStatus,
   REKEY_STATUS_TTL,
 } from '../networkRekeyStatus';
 import {
@@ -12,6 +13,11 @@ import {
 } from '../rekeyStatusInvalidation';
 jest.mock('@/services/network', () => ({
   NetworkService: { getInstance: jest.fn() },
+}));
+// The display feed: each read the service makes is recorded here.
+const mockRecord = jest.fn();
+jest.mock('@/store/rekeyDisplayStatus', () => ({
+  recordRekeyObservation: (...args: unknown[]) => mockRecord(...args),
 }));
 const networks = [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET];
 const delegated = { isRekeyed: true, authAddress: 'AUTH' };
@@ -129,4 +135,57 @@ it('advances the shared invalidation epoch for lower-layer cache rejection', () 
   const before = getRekeyStatusEpoch();
   invalidateRekeyStatus();
   expect(getRekeyStatusEpoch()).toBe(before + 1);
+});
+
+describe('the display feed', () => {
+  it('records each read: the result on success, unknown (null) on failure', async () => {
+    const algoInfo = { isRekeyed: true, authAddress: 'AUTH' };
+    const lookup = jest.fn(async (_a: string, n: NetworkId) => {
+      if (n === networks[0]) throw new Error('offline');
+      return algoInfo;
+    });
+    service = new NetworkRekeyStatusService(lookup);
+    await service.ensure('SOURCE');
+    expect(mockRecord).toHaveBeenCalledTimes(2);
+    expect(mockRecord).toHaveBeenCalledWith('SOURCE', networks[0], null);
+    expect(mockRecord).toHaveBeenCalledWith('SOURCE', networks[1], algoInfo);
+  });
+  it('fetches and records only the networks it is asked for', async () => {
+    const lookup = jest.fn(async () => ({ isRekeyed: false }));
+    service = new NetworkRekeyStatusService(lookup);
+    await service.ensure('SOURCE', [NetworkId.ALGORAND_MAINNET]);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(lookup).toHaveBeenCalledWith('SOURCE', NetworkId.ALGORAND_MAINNET);
+    expect(mockRecord).toHaveBeenCalledTimes(1);
+    expect(mockRecord).toHaveBeenCalledWith(
+      'SOURCE',
+      NetworkId.ALGORAND_MAINNET,
+      { isRekeyed: false }
+    );
+    expect(service.get('SOURCE').perNetwork[NetworkId.VOI_MAINNET].status).toBe(
+      'unknown'
+    );
+  });
+  it('records nothing from a load begun before invalidateRekeyStatus', async () => {
+    const held = deferred();
+    (NetworkService.getInstance as jest.Mock).mockReturnValue({
+      getAccountRekeyInfo: () => held.promise,
+    });
+    const load = networkRekeyStatus.ensure('SOURCE', [NetworkId.VOI_MAINNET]);
+    invalidateRekeyStatus();
+    held.resolve(delegated);
+    await load;
+    expect(mockRecord).not.toHaveBeenCalled();
+    // A load begun after the invalidation records its read.
+    (NetworkService.getInstance as jest.Mock).mockReturnValue({
+      getAccountRekeyInfo: async () => delegated,
+    });
+    await networkRekeyStatus.ensure('SOURCE', [NetworkId.VOI_MAINNET]);
+    expect(mockRecord).toHaveBeenCalledWith(
+      'SOURCE',
+      NetworkId.VOI_MAINNET,
+      delegated
+    );
+    networkRekeyStatus.invalidate();
+  });
 });
