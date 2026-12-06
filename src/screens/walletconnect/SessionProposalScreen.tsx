@@ -61,6 +61,15 @@ import {
   useAppSwitcherProtection,
   useSecureScreen,
 } from '@/hooks/useSecureScreen';
+import {
+  POST_QUANTUM_DAPP_WARNING_BODY,
+  POST_QUANTUM_DAPP_WARNING_TITLE,
+  postQuantumProposalNote,
+} from '@/services/secure/falcon/postQuantum';
+import {
+  acknowledgePostQuantumDappWarning,
+  isPostQuantumDappWarningAcknowledged,
+} from '@/services/walletconnect/postQuantumDappWarning';
 
 /** What the host hands a connect review: a v2 proposal, or a v1 session request. */
 export interface ConnectParams {
@@ -296,6 +305,9 @@ export function ConnectReview({
     }
   };
 
+  // The post-quantum warning's Continue runs the latest handleApprove, so
+  // every check reruns on the current state.
+  const handleApproveRef = useRef<() => Promise<void>>(async () => {});
   const handleApprove = async () => {
     if (approvingRef.current) return;
     // TASK-438: connecting shares account addresses, so it needs review access.
@@ -307,6 +319,35 @@ export function ConnectReview({
 
     if (selectedAccountIds.size === 0) {
       Alert.alert('Error', 'Please select at least one account to connect');
+      return;
+    }
+
+    // The one-time warning before a post-quantum account connects to a dApp,
+    // shown only once Connect is tapped. Cancel sends and records nothing:
+    // the proposal stays open.
+    const selectsPostQuantum = eligibility.some(
+      (entry) =>
+        selectedAccountIds.has(entry.account.id) &&
+        entry.postQuantumChains.length > 0
+    );
+    if (selectsPostQuantum && !(await isPostQuantumDappWarningAcknowledged())) {
+      Alert.alert(
+        POST_QUANTUM_DAPP_WARNING_TITLE,
+        POST_QUANTUM_DAPP_WARNING_BODY,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Continue',
+            onPress: () => {
+              if (decidedRef.current) return;
+              void (async () => {
+                await acknowledgePostQuantumDappWarning();
+                await handleApproveRef.current();
+              })();
+            },
+          },
+        ]
+      );
       return;
     }
 
@@ -370,6 +411,10 @@ export function ConnectReview({
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    handleApproveRef.current = handleApprove;
+  });
 
   const handleReject = async () => {
     setIsLoading(true);
@@ -579,28 +624,33 @@ export function ConnectReview({
           </TouchableOpacity>
         </View>
       )}
-      {accounts.map((account) => (
-        <View key={account.id}>
-          <AccountSelectionItem
-            account={account}
-            isSelected={selectedAccountIds.has(account.id)}
-            onToggleSelection={handleToggleAccountSelection}
-            networkIds={requestedNetworkIds}
-          />
-          {(() => {
-            const chains =
-              eligibility.find((entry) => entry.account.id === account.id)
-                ?.eligibleChains ?? [];
-            return (
-              chains.length < approvedChains.length && (
-                <Text style={styles.permissionText}>
-                  Only on {chains.map(getNetworkNameByChainId).join(', ')}
-                </Text>
-              )
-            );
-          })()}
-        </View>
-      ))}
+      {accounts.map((account) => {
+        const entry = eligibility.find((e) => e.account.id === account.id);
+        const chains = entry?.eligibleChains ?? [];
+        const postQuantumChains = entry?.postQuantumChains ?? [];
+        return (
+          <View key={account.id}>
+            <AccountSelectionItem
+              account={account}
+              isSelected={selectedAccountIds.has(account.id)}
+              onToggleSelection={handleToggleAccountSelection}
+              networkIds={requestedNetworkIds}
+            />
+            {chains.length < approvedChains.length && (
+              <Text style={styles.permissionText}>
+                Only on {chains.map(getNetworkNameByChainId).join(', ')}
+              </Text>
+            )}
+            {postQuantumChains.length > 0 && (
+              <Text style={styles.permissionText}>
+                {postQuantumProposalNote(
+                  postQuantumChains.map(getNetworkNameByChainId)
+                )}
+              </Text>
+            )}
+          </View>
+        );
+      })}
     </View>
   );
 

@@ -2,10 +2,11 @@
  * Post-quantum signing is default-deny: SecureKeyManager.signTransaction
  * refuses a falcon route unless the caller opts in. Only the paths the design
  * supports may opt in (TransactionService send/sign/rekey, ASA opt-in/out,
- * unifiedSigner transfers, rekeys, keyreg and app calls). This walks every
- * source file's syntax tree and maps each use of the opt-in key to its file
- * and enclosing function, so a new opt-in anywhere else (a WalletConnect
- * batch, the remote signer, messaging) fails here.
+ * unifiedSigner transfers, rekeys, keyreg, app calls, and the batch signer
+ * for a session-bound dApp batch only). This walks every source file's syntax
+ * tree and maps each use of the opt-in key to its file and enclosing
+ * function, so a new opt-in anywhere else (the remote signer, messaging, the
+ * batch planner) fails here.
  *
  * The key must appear only as an identifier: a string or computed key would
  * hide from this check, so the raw text count must equal the identifier
@@ -35,6 +36,8 @@ const ALLOWED: Record<string, string[]> = {
     'signRekeyTransaction',
     'signKeyregTransaction',
     'signApplTransaction',
+    // Only for a batch bound to a dApp session; in-app batches refuse whole.
+    'signWalletConnectBatch',
   ],
 };
 
@@ -143,7 +146,7 @@ describe('post-quantum opt-in allow-list', () => {
     expect(text).not.toMatch(new RegExp(`${KEY}\\s*:\\s*true`));
   });
 
-  it('the WalletConnect batch, the remote signer and messaging never opt in', () => {
+  it('the WalletConnect service, the remote signer, messaging and the batch planner never opt in', () => {
     const banned = uses.filter(
       (u) =>
         u.file.startsWith('services/walletconnect/') ||
@@ -151,10 +154,20 @@ describe('post-quantum opt-in allow-list', () => {
         u.file.startsWith('services/messaging/') ||
         u.file.startsWith('screens/') ||
         (u.file === 'services/transactions/unifiedSigner.ts' &&
-          ['signWalletConnectBatch', 'planBatch', 'planBatchEntry'].includes(
-            u.fn
-          ))
+          ['planBatch', 'planBatchEntry'].includes(u.fn))
     );
     expect(banned).toEqual([]);
+  });
+
+  it('the batch signer opts in only for a session-bound batch', () => {
+    const text = fs.readFileSync(
+      path.join(root, 'services/transactions/unifiedSigner.ts'),
+      'utf8'
+    );
+    expect(text).toMatch(
+      new RegExp(
+        `params\\.sessionBinding\\s*\\?\\s*\\(\\{\\s*${KEY}\\s*:\\s*true\\s*\\}\\s*as const\\)\\s*:\\s*undefined`
+      )
+    );
   });
 });

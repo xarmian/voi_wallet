@@ -224,13 +224,22 @@ describe('the signing route', () => {
     expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
 
-  it('WalletConnect eligibility excludes a post-quantum account and one rekeyed to it', async () => {
+  it('WalletConnect eligibility includes a post-quantum account and one rekeyed to it, marked post-quantum', async () => {
+    // The unknown-chain fallback still never offers a post-quantum record.
     expect(getSignableAccounts([falcon])).toEqual([]);
     const eligibility = await resolveProposalEligibility(
       [falcon, rekeyedToFalcon],
       [VOI_CHAIN_DATA.chainId]
     );
-    expect(eligibility.map((e) => e.eligibleChains)).toEqual([[], []]);
+    expect(eligibility.map((e) => e.eligibleChains)).toEqual([
+      [VOI_CHAIN_DATA.chainId],
+      [VOI_CHAIN_DATA.chainId],
+    ]);
+    expect(eligibility.map((e) => e.postQuantumChains)).toEqual([
+      [VOI_CHAIN_DATA.chainId],
+      [VOI_CHAIN_DATA.chainId],
+    ]);
+    expect(mockStorageGetPrivateKey).not.toHaveBeenCalled();
   });
 });
 

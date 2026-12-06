@@ -26,13 +26,26 @@ import {
   assertActiveNetwork,
   getActiveNetworkId,
 } from '@/services/network/activeNetwork';
-import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
+import {
+  FalconFeeTooLowError,
+  FalconSigningCheckError,
+  PostQuantumDappFeeError,
+  PostQuantumFeeChangedError,
+  PostQuantumUnsupportedError,
+} from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
   evaluateBatchEntryEligibility,
   type WalletConnectSessionBinding,
 } from './batchEligibility';
-import { applyFalconPerByteFee, senderFeeParams, surchargeOf } from './pqFees';
+import {
+  applyFalconPerByteFee,
+  networkFeeQuote,
+  senderFeeParams,
+  surchargeOf,
+  type FeeQuote,
+} from './pqFees';
+import { planPostQuantumFees } from './pqGroupFees';
 
 /**
  * Error thrown when attempting to sign with a remote signer account directly.
@@ -108,7 +121,13 @@ export type { WalletConnectSessionBinding };
  *  - `passthrough` — a genuine, validly-authorized pre-signed blob (DR-8/DR-16).
  */
 type BatchEntryPlan =
-  | { action: 'sign'; txn: algosdk.Transaction; sender: string }
+  | {
+      action: 'sign';
+      txn: algosdk.Transaction;
+      sender: string;
+      /** Signed with a Falcon (post-quantum) key. */
+      falcon?: true;
+    }
   | { action: 'decline' }
   | { action: 'passthrough'; value: string };
 
@@ -223,6 +242,13 @@ export interface UnifiedTransactionRequest {
   // For WalletConnect batch signing
   walletConnectParams?: {
     transactions: WalletTransaction[];
+    /**
+     * The entries as the dApp sent them; absent means `transactions` are the
+     * dApp's own. Set when the review raised post-quantum fees: the signer
+     * recomputes that plan from these and signs `transactions` only when they
+     * equal it byte for byte.
+     */
+    dappTransactions?: WalletTransaction[];
     /**
      * Every account the review screen NAMED as a signer for this request.
      *
@@ -574,6 +600,11 @@ export class UnifiedTransactionSigner {
 
       // Track signing progress for each transaction. `null` = declined (DR-1).
       const signedTxns: (string | null)[] = [];
+      // Post-quantum signing only for a batch bound to a dApp session; an
+      // in-app batch with a post-quantum signer was refused in planBatch.
+      const pq = params.sessionBinding
+        ? ({ allowPostQuantum: true } as const)
+        : undefined;
 
       // Ledger requires sequential signing (a hardware device cannot serve
       // concurrent requests). `request.account` only describes the FIRST
@@ -621,7 +652,8 @@ export class UnifiedTransactionSigner {
               plan.sender,
               request.pin, // optional; controller supplies for software keys, undefined for Ledger
               boundNetworkId,
-              signal
+              signal,
+              pq
             );
 
             signedTxns.push(Buffer.from(signedTxnBlob).toString('base64'));
@@ -649,6 +681,32 @@ export class UnifiedTransactionSigner {
         // Parallel signing for standard accounts (much faster!)
         callbacks?.onLedgerPrompt?.({ index: 1, total });
 
+        // Falcon signatures run one at a time: each regenerates its secret
+        // key in native code, and concurrent use of that module is not
+        // known to be safe. ed25519 entries stay parallel. A queued Falcon
+        // entry doesn't start after an earlier one failed, or after Cancel.
+        let falconChain: Promise<unknown> = Promise.resolve();
+        const signPlan = (
+          plan: Extract<BatchEntryPlan, { action: 'sign' }>
+        ): Promise<Uint8Array> => {
+          const sign = () =>
+            SecureKeyManager.signTransaction(
+              plan.txn,
+              plan.sender,
+              request.pin,
+              boundNetworkId,
+              signal,
+              pq
+            );
+          if (!plan.falcon) return sign();
+          const run = falconChain.then(() => {
+            if (signal?.aborted) throw new Error('Signing cancelled');
+            return sign();
+          });
+          falconChain = run;
+          return run;
+        };
+
         const signingPromises = plans.map(
           async (plan, i): Promise<string | null> => {
             if (plan.action !== 'sign') {
@@ -658,13 +716,7 @@ export class UnifiedTransactionSigner {
             try {
               // See the TASK-163 note on the Ledger branch above: the SENDER is
               // always the address handed to SecureKeyManager.
-              const signedTxnBlob = await SecureKeyManager.signTransaction(
-                plan.txn,
-                plan.sender,
-                request.pin,
-                boundNetworkId,
-                signal
-              );
+              const signedTxnBlob = await signPlan(plan);
 
               return Buffer.from(signedTxnBlob).toString('base64');
             } catch (error) {
@@ -761,47 +813,112 @@ export class UnifiedTransactionSigner {
     // is touched, so one bad entry fails the WHOLE batch with no partial
     // signatures and no partially-signed response handed back to a dApp.
     // ---------------------------------------------------------------------
-    const plans = params.transactions.map((wtxn, index) =>
-      this.planBatchEntry(wtxn, index, params, effectiveBinding, boundNetworkId)
-    );
 
-    // Post-quantum signers sign no batch in this version (no opt-in here).
-    // Resolve each sender's route on the bound network, before any key.
-    const postQuantumSenders = await this.postQuantumSenders(
+    // The entries as the dApp sent them. The post-quantum fee plan is
+    // recomputed from these, never taken from the review.
+    const dapp = params.dappTransactions ?? params.transactions;
+    if (dapp.length !== params.transactions.length) {
+      throw new PostQuantumFeeChangedError();
+    }
+    // The decoded cache describes `transactions`; it is used only when those
+    // are the dApp's own entries.
+    const dappParams =
+      dapp === params.transactions
+        ? params
+        : { ...params, transactions: dapp, decodedTransactions: undefined };
+    const planAll = (
+      source: typeof params,
+      unavailablePostQuantum: readonly string[] = []
+    ) =>
+      source.transactions.map((wtxn, index) =>
+        this.planBatchEntry(
+          wtxn,
+          index,
+          source,
+          effectiveBinding,
+          boundNetworkId,
+          unavailablePostQuantum
+        )
+      );
+    let plans = planAll(dappParams);
+
+    // Post-quantum signers, from each sender's route on the bound network,
+    // before any key.
+    const { falcon, unavailable } = await this.postQuantumSenders(
       plans,
       boundNetworkId
     );
-    if (postQuantumSenders.length === 0) {
-      return plans;
-    }
     // An in-app batch (a swap or claim group) can't drop one member: the
     // group would be incomplete. Refuse it whole.
-    if (!effectiveBinding) {
+    if ((falcon.length > 0 || unavailable.length > 0) && !effectiveBinding) {
       throw new PostQuantumUnsupportedError();
     }
-    // A dApp batch declines those entries (ARC-0001 `null`), decided by the
-    // same eligibility rule the review screen showed.
-    return params.transactions.map((wtxn, index) =>
-      this.planBatchEntry(
-        wtxn,
-        index,
-        params,
-        effectiveBinding,
-        boundNetworkId,
-        postQuantumSenders
-      )
+    // A post-quantum signer that can't sign here is declined (ARC-0001
+    // `null`), by the same eligibility rule the review screen showed.
+    if (unavailable.length > 0) {
+      plans = planAll(dappParams, unavailable);
+    }
+
+    // The Falcon fee plan from the dApp's bytes, these routes and a fresh fee
+    // quote (none without a Falcon signer). The reviewed bytes must equal it
+    // byte for byte: a changed network fee, or any other change, signs
+    // nothing.
+    let target = dapp;
+    if (falcon.length > 0) {
+      let quote: FeeQuote;
+      try {
+        const { NetworkService } = await import('@/services/network');
+        quote = await networkFeeQuote(
+          NetworkService.getInstance(boundNetworkId)
+        );
+      } catch {
+        throw new FalconSigningCheckError(
+          "Couldn't check the network fee. Try again."
+        );
+      }
+      const expected = planPostQuantumFees({
+        transactions: dapp,
+        slots: plans.map((plan) => ({
+          signs: plan.action === 'sign',
+          falcon: plan.action === 'sign' && falcon.includes(plan.sender),
+        })),
+        quote,
+      });
+      if (expected.kind === 'blocked') {
+        throw new PostQuantumDappFeeError(expected.reason);
+      }
+      if (expected.kind === 'adjusted') {
+        target = expected.transactions;
+      }
+    }
+    if (target.some((wtxn, i) => wtxn.txn !== params.transactions[i].txn)) {
+      throw new PostQuantumFeeChangedError();
+    }
+    if (target !== dapp) {
+      plans = planAll(
+        { ...params, transactions: target, decodedTransactions: undefined },
+        unavailable
+      );
+    }
+    if (falcon.length === 0) {
+      return plans;
+    }
+    return plans.map((plan) =>
+      plan.action === 'sign' && falcon.includes(plan.sender)
+        ? { ...plan, falcon: true as const }
+        : plan
     );
   }
 
   /**
    * The senders of `plans` whose signer is post-quantum on `networkId`: a
-   * falcon route, or a post-quantum signer that can't sign here. A lookup
-   * error fails the batch.
+   * falcon route (`falcon`), or a post-quantum signer that can't sign here
+   * (`unavailable`). A lookup error fails the batch.
    */
   private async postQuantumSenders(
     plans: readonly BatchEntryPlan[],
     networkId: NetworkId | undefined
-  ): Promise<string[]> {
+  ): Promise<{ falcon: string[]; unavailable: string[] }> {
     const senders = [
       ...new Set(
         plans.flatMap((plan) => (plan.action === 'sign' ? [plan.sender] : []))
@@ -812,13 +929,13 @@ export class UnifiedTransactionSigner {
         SecureKeyManager.resolveSigningRoute(sender, networkId)
       )
     );
-    return senders.filter((_, i) => {
-      const route = routes[i];
-      return (
-        route.kind === 'falcon' ||
-        (route.kind === 'unavailable' && route.postQuantum === true)
-      );
-    });
+    return {
+      falcon: senders.filter((_, i) => routes[i].kind === 'falcon'),
+      unavailable: senders.filter((_, i) => {
+        const route = routes[i];
+        return route.kind === 'unavailable' && route.postQuantum === true;
+      }),
+    };
   }
 
   /**
@@ -873,7 +990,7 @@ export class UnifiedTransactionSigner {
     params: NonNullable<UnifiedTransactionRequest['walletConnectParams']>,
     binding: WalletConnectSessionBinding | null,
     boundNetworkId: NetworkId | undefined,
-    postQuantumSenders: readonly string[] = []
+    unavailablePostQuantumSenders: readonly string[] = []
   ): BatchEntryPlan {
     const txnBytes = Buffer.from(wtxn.txn, 'base64');
 
@@ -934,7 +1051,7 @@ export class UnifiedTransactionSigner {
       wtxn,
       binding,
       reviewedSigners: params.reviewedSigners,
-      postQuantumSenders,
+      unavailablePostQuantumSenders,
     });
     if (!eligibility.eligible) {
       return { action: 'decline' };
@@ -1613,6 +1730,17 @@ export class UnifiedTransactionSigner {
 
     // A refusal by account type, not a device problem: keep it as it is.
     if (error instanceof PostQuantumUnsupportedError) {
+      return error;
+    }
+
+    // Post-quantum fee and signing checks, refused before any key was read:
+    // their own messages, and their classes for the review's fee alert.
+    if (
+      error instanceof FalconFeeTooLowError ||
+      error instanceof FalconSigningCheckError ||
+      error instanceof PostQuantumFeeChangedError ||
+      error instanceof PostQuantumDappFeeError
+    ) {
       return error;
     }
 

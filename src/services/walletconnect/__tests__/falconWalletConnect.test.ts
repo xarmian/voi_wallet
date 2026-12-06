@@ -1,8 +1,9 @@
 /**
- * WalletConnect stays closed to post-quantum signers: session eligibility
- * excludes a signer whose scheme is falcon (even when it can sign in-app), and
- * the legacy signTransactions path passes no opt-in, so the key manager's
- * refusal reaches the caller with the WalletConnect copy.
+ * Session eligibility for post-quantum signers: an account whose signer is
+ * falcon is eligible on each chain where it can sign, and reported as
+ * post-quantum there. The legacy signTransactions path (no callers) still
+ * passes no opt-in, so the key manager's refusal reaches the caller with the
+ * WalletConnect copy.
  */
 import algosdk from 'algosdk';
 import { AccountMetadata, AccountType } from '@/types/wallet';
@@ -78,16 +79,36 @@ beforeEach(() => {
 });
 
 describe('session eligibility', () => {
-  it('excludes an account whose signer is post-quantum, even when it can sign in-app', async () => {
+  it('includes an account whose signer is post-quantum, and reports its post-quantum chains', async () => {
     const eligibility = await resolveProposalEligibility(
       [mockAccounts[0], mockAccounts[1], mockAccounts[2]],
       [VOI_CHAIN_DATA.chainId]
     );
     expect(eligibility.map((e) => e.eligibleChains)).toEqual([
-      [],
-      [],
+      [VOI_CHAIN_DATA.chainId],
+      [VOI_CHAIN_DATA.chainId],
       [VOI_CHAIN_DATA.chainId],
     ]);
+    expect(eligibility.map((e) => e.postQuantumChains)).toEqual([
+      [VOI_CHAIN_DATA.chainId],
+      [VOI_CHAIN_DATA.chainId],
+      [],
+    ]);
+  });
+
+  it('a post-quantum signer that cannot sign on a chain is not eligible there', async () => {
+    getSigningInfo.mockImplementation(async () => ({
+      canSign: false,
+      signingAddress: F,
+      isRekeyed: false,
+      scheme: 'falcon',
+    }));
+    const eligibility = await resolveProposalEligibility(
+      [mockAccounts[0]],
+      [VOI_CHAIN_DATA.chainId]
+    );
+    expect(eligibility[0].eligibleChains).toEqual([]);
+    expect(eligibility[0].postQuantumChains).toEqual([]);
   });
 });
 

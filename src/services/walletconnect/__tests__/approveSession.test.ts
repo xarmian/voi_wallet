@@ -283,7 +283,12 @@ describe('proposal signing authority', () => {
       };
     });
     expect(await resolveProposalEligibility([rekeyed], [VOI, ALGO])).toEqual([
-      { account: rekeyed, eligibleChains: [VOI], errorChains: [ALGO] },
+      {
+        account: rekeyed,
+        eligibleChains: [VOI],
+        errorChains: [ALGO],
+        postQuantumChains: [],
+      },
     ]);
     await WalletConnectService.getInstance().approveSession(
       proposalWith([VOI], [ALGO]),

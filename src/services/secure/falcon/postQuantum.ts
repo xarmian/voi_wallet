@@ -6,6 +6,7 @@
  * rekey metadata) refuses it by type before any key is read.
  */
 import { AccountType } from '@/types/wallet';
+import type { PostQuantumFeeBlockReason } from '@/services/transactions/pqGroupFees';
 
 /** The default refusal: a path that doesn't opt in to post-quantum signing. */
 export const POST_QUANTUM_UNSUPPORTED_COPY =
@@ -202,13 +203,13 @@ export const FALCON_FEE_MULTIPLIER = 3n;
 
 /**
  * Limits shown when choosing a post-quantum account: one line per refusal
- * path above (swap, WalletConnect, signer mode, claim, messaging, rekey) and
+ * path above (swap, signer mode, claim, messaging, rekey), dApp support, and
  * the fee floor. The surcharge is added to the network's own fee, so the
  * total is at least, not exactly, the multiple of the minimum.
  */
 export const POST_QUANTUM_LIMITS_COPY: readonly string[] = [
   "Swaps aren't available.",
-  "WalletConnect isn't available.",
+  "Many dApps don't support it yet, and a dApp's fee may be raised to the post-quantum minimum.",
   "Signer (airgap) mode isn't available.",
   "Claims and messaging aren't available.",
   "It can't be rekeyed to another account.",
@@ -246,6 +247,99 @@ export class FalconSigningCheckError extends Error {
     super(message);
     this.name = 'FalconSigningCheckError';
   }
+}
+
+// --- dApps (WalletConnect) ---
+
+/** The one-time warning before a post-quantum account works with a dApp. */
+export const POST_QUANTUM_DAPP_WARNING_TITLE =
+  'Post-quantum accounts with dApps';
+export const POST_QUANTUM_DAPP_WARNING_BODY = `Post-quantum accounts are new, and many dApps don't support them yet. A dApp request may fail, or cost more than the dApp shows: a post-quantum signature needs at least ${String(FALCON_FEE_MULTIPLIER)}x the network minimum fee, and the wallet raises a lower fee when it can. If a dApp doesn't work with this account, ask its team to add post-quantum support, or connect a standard account.`;
+
+/** Under an account that signs with a post-quantum key on `names`. */
+export const postQuantumProposalNote = (names: readonly string[]): string =>
+  `Signs with a post-quantum key on ${names.join(', ')}. Many dApps don't support these yet.`;
+
+/** A dApp fee the wallet raised for a post-quantum signature. */
+export const POST_QUANTUM_FEE_ADJUSTED_LABEL = 'Adjusted';
+export const POST_QUANTUM_FEE_ADJUSTED_TITLE =
+  'Fees raised for post-quantum signing';
+export const POST_QUANTUM_FEE_ADJUSTED_COPY =
+  'The dApp set a fee below what a post-quantum signature needs, so the wallet raised it. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.';
+export const postQuantumRequestedFeeCopy = (fee: string): string =>
+  `Requested by the dApp: ${fee}`;
+
+const BLOCKED_REASON_COPY: Record<PostQuantumFeeBlockReason, string> = {
+  'other-signer': ', because another signer signs part of the same group.',
+  'incomplete-group':
+    ", because the request doesn't hold the whole transaction group.",
+  'fee-overflow': ', because the fee it needs is too large.',
+  unreadable: ", because the wallet can't read part of the request.",
+};
+
+/** A dApp fee below the post-quantum floor that the wallet can't raise. */
+export const postQuantumFeeBlockedCopy = (
+  reason: PostQuantumFeeBlockReason
+): string =>
+  "This request can't be signed with a post-quantum account. Its fee is below what a post-quantum signature needs, and the wallet can't raise it" +
+  BLOCKED_REASON_COPY[reason] +
+  ' The dApp may not support post-quantum accounts. Reject this request, or use a standard account with this dApp.';
+
+export const POST_QUANTUM_FEE_CHANGED_COPY =
+  'The network fee changed after you reviewed this request, so nothing was signed. Try again in the dApp.';
+export const POST_QUANTUM_DAPP_FEE_TOO_LOW_COPY =
+  "This dApp's fee is too low for a post-quantum signature, so nothing was signed. The dApp may not support post-quantum accounts.";
+export const POST_QUANTUM_FEE_QUOTE_FAILED_COPY =
+  "Couldn't read the network fee for the post-quantum signature.";
+export const POST_QUANTUM_FEE_ALERT_TITLE = 'Post-quantum fee';
+/** A post-quantum signer that can't sign on this request's network now. */
+export const POST_QUANTUM_SIGNER_UNAVAILABLE_COPY =
+  "this account's post-quantum signer can't sign here right now";
+
+/**
+ * The bytes reviewed for a dApp request aren't the bytes the signer's own
+ * fee plan gives at sign time (the network fee changed, or the request did).
+ * Refused before any key is read.
+ */
+export class PostQuantumFeeChangedError extends Error {
+  constructor() {
+    super(POST_QUANTUM_FEE_CHANGED_COPY);
+    this.name = 'PostQuantumFeeChangedError';
+  }
+}
+
+/**
+ * A dApp request whose post-quantum fee can't be raised (the plan is
+ * blocked). Refused before any key is read.
+ */
+export class PostQuantumDappFeeError extends Error {
+  readonly reason: PostQuantumFeeBlockReason;
+
+  constructor(reason: PostQuantumFeeBlockReason) {
+    super(POST_QUANTUM_DAPP_FEE_TOO_LOW_COPY);
+    this.name = 'PostQuantumDappFeeError';
+    this.reason = reason;
+  }
+}
+
+/** The alert for a post-quantum fee refusal at sign time; null for any other error. */
+export function postQuantumFeeAlert(
+  error: unknown
+): { title: string; message: string } | null {
+  const title = POST_QUANTUM_FEE_ALERT_TITLE;
+  if (
+    error instanceof FalconFeeTooLowError ||
+    error instanceof PostQuantumDappFeeError
+  ) {
+    return { title, message: POST_QUANTUM_DAPP_FEE_TOO_LOW_COPY };
+  }
+  if (error instanceof PostQuantumFeeChangedError) {
+    return { title, message: POST_QUANTUM_FEE_CHANGED_COPY };
+  }
+  if (error instanceof FalconSigningCheckError) {
+    return { title, message: error.message };
+  }
+  return null;
 }
 
 /** True only for a post-quantum record (a positive check). */

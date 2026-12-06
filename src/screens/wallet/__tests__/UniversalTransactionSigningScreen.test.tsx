@@ -570,7 +570,7 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
     expect(screen.getAllByText(/rekeyed to/i).length).toBeGreaterThan(0);
   });
 
-  it('declines a post-quantum signer with the WalletConnect copy and still signs the ed25519 entry', async () => {
+  it('names a post-quantum signer with its post-quantum key, beside the ed25519 entry', async () => {
     const pq = makeAccount('signer-pq').addr;
     const ed = makeAccount('signer-ed').addr;
     mockAccounts = [walletAccount('Quantum', pq), walletAccount('Alpha', ed)];
@@ -590,13 +590,15 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
 
     await waitFor(() => {
       expect(
-        screen.getAllByText(
-          /WalletConnect signing isn't available for post-quantum accounts yet\./
-        ).length
+        screen.getAllByText(/Signs with Quantum .* Post-quantum key/).length
       ).toBeGreaterThan(0);
     });
-    expect(screen.queryByText(/Signs with Quantum/)).toBeNull();
-    expect(screen.getAllByText(/Signs with Alpha/).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText(/Signs with Alpha .* Software key/).length
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/WalletConnect signing isn't available/)
+    ).toBeNull();
   });
 
   it('reports that nothing is signable rather than silently signing nothing', async () => {
