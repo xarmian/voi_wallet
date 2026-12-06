@@ -27,13 +27,16 @@ const MIMIR_NOT_READ: MimirKeyType = Object.freeze({ read: false });
 
 /**
  * The key type Mimir's account info reports ("pqsig" is a post-quantum
- * Falcon key). Read defensively: it never throws, and a body without an
- * account object, or with a key type that is neither a string nor null, is
- * not a read.
+ * Falcon key). Read defensively: it never throws. An account of null is
+ * Mimir's "no record" answer, a read with no key type, as is an account
+ * without a key type. A body that is not an object, one without an account,
+ * an account that is neither an object nor null, or a key type that is
+ * neither a string nor null, is not a read.
  */
 export function mimirKeyTypeOf(data: unknown): MimirKeyType {
   if (!data || typeof data !== 'object') return MIMIR_NOT_READ;
   const account = (data as { account?: unknown }).account;
+  if (account === null) return { read: true, keyType: null };
   if (!account || typeof account !== 'object') return MIMIR_NOT_READ;
   const keyType = (account as { key_type?: unknown }).key_type;
   if (keyType === undefined || keyType === null) {

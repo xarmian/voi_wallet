@@ -162,6 +162,15 @@ describe('mimirKeyTypeOf', () => {
     ).toEqual({ read: true, keyType: 'pqsig' });
   });
 
+  // Mimir types account as nullable: null is its "no record" answer (an
+  // address it hasn't indexed), a read with no key type, as for an absent
+  // key_type.
+  it('reads a null account as a read with no key type: "Standard"', () => {
+    const mimir = mimirKeyTypeOf({ account: null });
+    expect(mimir).toEqual({ read: true, keyType: null });
+    expect(label({ status: 'self' }, { mimir })).toBe('Standard');
+  });
+
   it.each([
     ['sig', { account: { key_type: 'sig' } }],
     ['msig', { account: { key_type: 'msig' } }],
@@ -175,7 +184,8 @@ describe('mimirKeyTypeOf', () => {
 
   it.each([
     ['a number', { account: { key_type: 7 } }],
-    ['a null account', { account: null }],
+    ['a string account', { account: 'pqsig' }],
+    ['a number account', { account: 7 }],
     ['no account', {}],
     ['null data', null],
     ['undefined data', undefined],
