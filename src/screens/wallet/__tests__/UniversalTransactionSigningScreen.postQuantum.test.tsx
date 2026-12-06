@@ -163,6 +163,7 @@ import {
   reviewGrant,
   walletConnectReviewDigest,
 } from '@/services/auth/reviewGrant';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import UniversalTransactionSigningScreen from '../UniversalTransactionSigningScreen';
 
 const config = NETWORK_CONFIGURATIONS[VOI];
@@ -260,6 +261,8 @@ const pressSign = async (view: Awaited<ReturnType<typeof renderScreen>>) => {
 };
 
 beforeEach(() => {
+  // The mocked auth state is unlocked; AuthContext mirrors it here.
+  AppLockSignal.setUnlocked(true);
   useNetworkStore.setState({ currentNetwork: VOI });
   mockModalProps = undefined;
   mockOpenedRequests = [];
@@ -490,6 +493,30 @@ describe('post-quantum fees on the review', () => {
     expect(mockModalProps.visible).toBe(true);
     expect(mockOpenedRequests).toHaveLength(1);
     expect(reads).toHaveLength(1);
+  });
+
+  it('the app locking while the acknowledgement is read shows no warning and opens nothing', async () => {
+    const reads: ((value: boolean) => void)[] = [];
+    mockReadAcknowledged = () =>
+      new Promise<boolean>((resolve) => reads.push(resolve));
+    const alert = jest.spyOn(Alert, 'alert');
+    const view = await renderScreen([{ txn: b64(pay(F, 3000)) }], F);
+    await waitFor(() =>
+      expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+    );
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    await act(async () => {
+      fireEvent.press(view.getByText('Sign with PIN'));
+    });
+    // The inactivity lock fires during the read; the review grant is not valid.
+    AppLockSignal.setUnlocked(false);
+    for (const resolve of [...reads]) {
+      await act(async () => resolve(false));
+    }
+    expect(alert).not.toHaveBeenCalled();
+    expect(mockOpenedRequests).toHaveLength(0);
   });
 
   it("the warning's Continue opens nothing once the plan is blocked", async () => {

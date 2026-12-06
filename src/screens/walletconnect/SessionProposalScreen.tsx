@@ -56,6 +56,7 @@ import {
   walletConnectProposalKey,
   walletConnectV1ProposalKey,
 } from '@/services/auth/reviewGrant';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import LockedRequestGate from '@/components/walletconnect/LockedRequestGate';
 import {
   useAppSwitcherProtection,
@@ -312,6 +313,15 @@ export function ConnectReview({
   // every check reruns on the current state.
   const handleApproveRef = useRef<() => Promise<void>>(async () => {});
   /**
+   * Read after an await, when this render's values may be stale: the
+   * proposal closed (the app went to the background, or it was decided), or
+   * the app locked and the review access has ended. AppLockSignal is written
+   * synchronously on every lock transition.
+   */
+  const closedOrLocked = () =>
+    decidedRef.current ||
+    (!AppLockSignal.isUnlocked() && !reviewGrant.isValid(requestKey));
+  /**
    * The checks before Connect, including the one-time post-quantum warning;
    * false when Connect stops here (the warning shown, or a check failed).
    */
@@ -337,6 +347,9 @@ export function ConnectReview({
         entry.postQuantumChains.length > 0
     );
     if (selectsPostQuantum && !(await isPostQuantumDappWarningAcknowledged())) {
+      // The read awaited: show nothing if the proposal closed or the app
+      // locked meanwhile.
+      if (closedOrLocked()) return false;
       Alert.alert(
         POST_QUANTUM_DAPP_WARNING_TITLE,
         POST_QUANTUM_DAPP_WARNING_BODY,
@@ -372,10 +385,9 @@ export function ConnectReview({
       checkingRef.current = false;
     }
     if (!ready) return;
-    // The checks may have awaited: the proposal may have closed (the app went
-    // to the background) or the review access ended meanwhile.
-    if (decidedRef.current) return;
-    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return;
+    // The checks may have awaited: the proposal may have closed or the app
+    // locked meanwhile.
+    if (closedOrLocked()) return;
     approvingRef.current = true;
 
     setIsLoading(true);

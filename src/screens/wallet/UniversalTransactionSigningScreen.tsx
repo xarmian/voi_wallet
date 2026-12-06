@@ -1345,28 +1345,39 @@ export function TransactionReview({
     // whose session was approved before it was shown (rekeyed since, or a
     // wiped wallet). Shown only after Approve is tapped. A pre-signed entry
     // is passed through, never signed, so it doesn't count.
-    if (
-      walletConnect &&
-      reviewedPostQuantumSigners.length > 0 &&
-      !(await isPostQuantumDappWarningAcknowledged())
-    ) {
-      Alert.alert(
-        POST_QUANTUM_DAPP_WARNING_TITLE,
-        POST_QUANTUM_DAPP_WARNING_BODY,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Continue',
-            onPress: () => {
-              void (async () => {
-                await acknowledgePostQuantumDappWarning();
-                await handleApproveRef.current();
-              })();
+    if (walletConnect && reviewedPostQuantumSigners.length > 0) {
+      const acknowledged = await isPostQuantumDappWarningAcknowledged();
+      // The read awaited, so this render's values may be stale: stop if the
+      // request ended or is being rejected, is no longer live, or the app
+      // locked and the review access ended meanwhile.
+      if (
+        rejecting.current ||
+        endedRef.current ||
+        (walletConnect.ref &&
+          !RequestCoordinator.getInstance().isLive(walletConnect.ref)) ||
+        (!AppLockSignal.isUnlocked() && !reviewGrant.isValid(requestKey))
+      ) {
+        return;
+      }
+      if (!acknowledged) {
+        Alert.alert(
+          POST_QUANTUM_DAPP_WARNING_TITLE,
+          POST_QUANTUM_DAPP_WARNING_BODY,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Continue',
+              onPress: () => {
+                void (async () => {
+                  await acknowledgePostQuantumDappWarning();
+                  await handleApproveRef.current();
+                })();
+              },
             },
-          },
-        ]
-      );
-      return;
+          ]
+        );
+        return;
+      }
     }
 
     // The account handed to the auth controller must be one of the accounts the

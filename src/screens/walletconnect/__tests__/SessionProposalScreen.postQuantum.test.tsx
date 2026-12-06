@@ -84,6 +84,17 @@ jest.mock('@/contexts/AuthContext', () => ({
     authState: { isLocked: false, isAuthenticated: true },
   }),
 }));
+// AuthContext writes the unlock state here on every transition. The app is
+// unlocked when the screen renders; a test can lock it mid-flow, as the
+// inactivity lock does.
+let mockUnlocked = true;
+jest.mock('@/services/secure/appLockState', () => ({
+  AppLockSignal: {
+    isUnlocked: () => mockUnlocked,
+    setUnlocked: () => {},
+    subscribe: () => () => {},
+  },
+}));
 jest.mock('@/services/auth/reviewGrant', () => ({
   reviewGrant: {
     subscribe: () => () => {},
@@ -160,6 +171,7 @@ let coordinator: RequestCoordinator;
 beforeEach(async () => {
   await AsyncStorage.clear();
   mockAcknowledged = false;
+  mockUnlocked = true;
   mockReadAcknowledged = async () => mockAcknowledged;
   mockAcknowledge.mockClear();
   const store = new HandledStore();
@@ -329,6 +341,60 @@ it('backgrounding while the acknowledgement read is pending closes the proposal,
     listeners.forEach((listener) => listener('background'));
   });
   expect(settle).toHaveBeenCalledWith(proposalRefFor(proposal), 'background');
+  await act(async () => {
+    resolveRead(true);
+  });
+  expect(decide).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+});
+
+it('backgrounding while the acknowledgement read is pending, then reading false, shows no warning', async () => {
+  let resolveRead!: (value: boolean) => void;
+  mockReadAcknowledged = () =>
+    new Promise<boolean>((resolve) => {
+      resolveRead = resolve;
+    });
+  const listeners: ((state: string) => void)[] = [];
+  jest.mocked(AppState.addEventListener).mockImplementation((_, handler) => {
+    listeners.push(handler as (state: string) => void);
+    return { remove: jest.fn() };
+  });
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const decide = jest.spyOn(coordinator, 'decide');
+  const view = await render(<Screen />);
+  await waitFor(() =>
+    expect(view.getByRole('button', { name: 'Connect' })).toBeEnabled()
+  );
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+  });
+  await act(async () => {
+    listeners.forEach((listener) => listener('background'));
+  });
+  await act(async () => {
+    resolveRead(false);
+  });
+  expect(alert).not.toHaveBeenCalled();
+  expect(decide).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+});
+
+it('the app locking while the acknowledgement read is pending stops Connect', async () => {
+  let resolveRead!: (value: boolean) => void;
+  mockReadAcknowledged = () =>
+    new Promise<boolean>((resolve) => {
+      resolveRead = resolve;
+    });
+  const decide = jest.spyOn(coordinator, 'decide');
+  const view = await render(<Screen />);
+  await waitFor(() =>
+    expect(view.getByRole('button', { name: 'Connect' })).toBeEnabled()
+  );
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+  });
+  // The inactivity lock fires during the read; the review grant is not valid.
+  mockUnlocked = false;
   await act(async () => {
     resolveRead(true);
   });

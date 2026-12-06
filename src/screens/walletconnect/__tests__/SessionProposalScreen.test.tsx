@@ -108,6 +108,15 @@ jest.mock('@/contexts/AuthContext', () => ({
     },
   }),
 }));
+// AuthContext writes the unlock state here on every transition; mirror the
+// mocked auth state.
+jest.mock('@/services/secure/appLockState', () => ({
+  AppLockSignal: {
+    isUnlocked: () => !mockLocked,
+    setUnlocked: () => {},
+    subscribe: () => () => {},
+  },
+}));
 jest.mock('@/services/auth/reviewGrant', () => ({
   reviewGrant: {
     subscribe: () => () => {},
