@@ -51,6 +51,7 @@ export default function AppCallConfirmScreen() {
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   return (
     <RouteNetworkGate
+      padBottom
       networkId={route.params?.networkId}
       title="Application Call"
       cancelLabel="Reject"

@@ -47,6 +47,7 @@ export default function KeyregConfirmScreen() {
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   return (
     <RouteNetworkGate
+      padBottom
       networkId={route.params?.networkId}
       title="Key Registration"
       cancelLabel="Reject"

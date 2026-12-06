@@ -173,6 +173,11 @@ interface RouteNetworkGateProps {
   cancelLabel: string;
   /** The way out. Optional: by default leaveRoute (back, or Home). */
   onCancel?: () => void;
+  /**
+   * Pad the prompt's button bar clear of the gesture bar: for root-stack
+   * screens, which have no tab bar beneath them.
+   */
+  padBottom?: boolean;
   children: React.ReactNode;
 }
 
@@ -186,6 +191,7 @@ export function RouteNetworkGate({
   title,
   cancelLabel,
   onCancel,
+  padBottom = false,
   children,
 }: RouteNetworkGateProps) {
   const styles = useThemedStyles(createStyles);
@@ -212,7 +218,7 @@ export function RouteNetworkGate({
         onSwitch={() => void switchNow()}
         onCancel={leave}
         switching={switching}
-        padBottom
+        padBottom={padBottom}
       />
     </SafeAreaView>
   );

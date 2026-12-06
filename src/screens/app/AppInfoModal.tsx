@@ -63,6 +63,7 @@ export default function AppInfoModal() {
   const route = useRoute<AppInfoModalRouteProp>();
   return (
     <RouteNetworkGate
+      padBottom
       networkId={route.params?.networkId}
       title="Application Info"
       cancelLabel="Cancel"
