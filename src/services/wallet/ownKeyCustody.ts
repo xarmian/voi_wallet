@@ -1,4 +1,4 @@
-import { AVAILABLE_NETWORKS } from '@/services/network/config';
+import { NETWORK_REGISTRY } from '@/services/network/config';
 import {
   AccountMetadata,
   AccountType,
@@ -280,7 +280,7 @@ export async function findUsableOwnKey(
 /**
  * Airgap transfer hands the account's own key to the signer and converts the
  * record to REMOTE_SIGNER, so that key must be the account's authority. Any
- * record qualifies only while chain state shows no rekey on any network: a
+ * record qualifies only while chain state shows no rekey on any mainnet: a
  * REKEYED one once its rekey is undone, and a STANDARD one too, because the
  * persisted type can lag the chain (a rekey made elsewhere, or one that was
  * still pending when the app finished and landed later, TASK-452). A lookup
@@ -294,7 +294,11 @@ export async function canTransferOwnKey(
 ): Promise<boolean> {
   if (!(await holdsOwnKey(account))) return false;
   try {
-    for (const networkId of AVAILABLE_NETWORKS) {
+    // Mainnets only, whatever "Show test networks" says: a rekey on a test
+    // network guards no real funds, and a test node outage must not refuse.
+    for (const { id: networkId } of NETWORK_REGISTRY.filter(
+      (cfg) => cfg.kind === 'mainnet'
+    )) {
       const info = await NetworkService.getInstance(
         networkId
       ).getAccountRekeyInfo(account.address, true, fresh);
