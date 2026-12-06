@@ -12,6 +12,7 @@ import React from 'react';
 import { Alert } from 'react-native';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import type { AccountBalance, AssetBalance } from '@/types/wallet';
+import type { useActiveAccountBalance } from '@/store/walletStore';
 import { TransactionService } from '@/services/transactions';
 
 const VOI = 'voi-mainnet';
@@ -25,8 +26,10 @@ let mockActiveAccount: { id: string; address: string; type?: string } | null;
 let mockCurrentNetwork: string;
 let mockRouteParams: Record<string, unknown> | undefined;
 // The wallet store's balance for the active account (on the active network),
-// and its load state.
-let mockStoreBalance: AccountBalance | null;
+// and its load state. Typed from the store's hook: with no balance it gives
+// undefined, never null.
+type StoreBalanceView = ReturnType<typeof useActiveAccountBalance>;
+let mockStoreBalance: StoreBalanceView['balance'];
 let mockStoreLoading: boolean;
 let mockStoreError: string | null;
 const mockReloadBalance = jest.fn(async () => {});
@@ -36,13 +39,7 @@ const mockLoadAccountBalance = jest.fn(
 // The store hands out one object per state, like its cached selector.
 let mockBalanceView: {
   key: unknown[];
-  value: {
-    balance: AccountBalance | null;
-    isLoading: boolean;
-    isBackgroundRefreshing: boolean;
-    error: string | null;
-    reload: typeof mockReloadBalance;
-  };
+  value: StoreBalanceView;
 } | null = null;
 function mockActiveBalanceView() {
   const key = [mockStoreBalance, mockStoreLoading, mockStoreError];
@@ -563,7 +560,7 @@ describe('options from the active account balance', () => {
   it('refuses a native request when the active network has no native option', async () => {
     // With the balance unavailable there is no option at all, native included.
     mockCurrentNetwork = ALGO;
-    mockStoreBalance = null;
+    mockStoreBalance = undefined;
     mockStoreError = 'algod down';
     mockRouteParams = { networkId: ALGO, recipient: PAYEE };
     const screen = await render(<SendScreen />);
@@ -593,7 +590,7 @@ describe('options from the active account balance', () => {
   });
 
   it('uses the generic selection error until the balance has loaded', async () => {
-    mockStoreBalance = null;
+    mockStoreBalance = undefined;
     mockStoreLoading = true;
     mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
     const screen = await render(<SendScreen />);
@@ -661,7 +658,7 @@ describe('options from the active account balance', () => {
     const screen = await render(<SendScreen />);
     await settle();
     expect(selectedOf(screen)).toBe(`${VOI}:0`);
-    mockStoreBalance = null;
+    mockStoreBalance = undefined;
     mockStoreLoading = true;
     mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
     await screen.rerender(<SendScreen />);
@@ -699,7 +696,7 @@ describe('options from the active account balance', () => {
   });
 
   it('loads the balance when the store has none for the account', async () => {
-    mockStoreBalance = null;
+    mockStoreBalance = undefined;
     await render(<SendScreen />);
     await settle();
     expect(mockReloadBalance).toHaveBeenCalledTimes(1);

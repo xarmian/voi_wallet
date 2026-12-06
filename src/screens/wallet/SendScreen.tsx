@@ -407,10 +407,11 @@ function SendForm() {
     return [native, ...held];
   }, [storeBalance, currentNetwork, currentNetworkConfig]);
 
-  // The options are known once the balance has loaded. Until then nothing is
+  // The options are known once the balance has loaded. Until then (the store
+  // gives undefined while it loads, or after a failed load) nothing is
   // selected, and Send reports a generic selection error rather than "Not
   // available".
-  const optionsBuildFinished = storeBalance !== null;
+  const optionsBuildFinished = !!storeBalance;
 
   // With no balance in the store yet (Send opened from a link at launch, or
   // right after a switch), load it. A failed load is not retried here.
