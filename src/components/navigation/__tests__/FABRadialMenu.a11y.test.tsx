@@ -26,6 +26,12 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => null,
 }));
 
+// The FAB's items follow the active network: Voi, which has them all.
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig('voi-mainnet'),
+}));
+
 jest.mock('@/store/messagesStore', () => ({
   useTotalUnreadCount: () => mockUnreadCount,
 }));

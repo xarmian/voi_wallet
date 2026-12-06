@@ -33,12 +33,14 @@ import { springConfigs } from '@/utils/animations';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useActiveAccount } from '@/store/walletStore';
 import { useTotalUnreadCount } from '@/store/messagesStore';
+import { useCurrentNetworkConfig } from '@/store/networkStore';
+import { visibleFabItems, type FabItemId } from '@/navigation/tabVisibility';
 import { buildStackScreenParams } from './fabMenuParams';
 import { FAB_SIZE, fabBottomOffset } from './fabGeometry';
 
 // Menu item configuration
 interface MenuItem {
-  id: string;
+  id: FabItemId;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   screen: string;
@@ -48,7 +50,7 @@ interface MenuItem {
 const MENU_ITEMS: MenuItem[] = [
   {
     id: 'discover',
-    label: 'Discover Voi',
+    label: 'Discover',
     icon: 'compass',
     screen: 'Discover',
   },
@@ -199,15 +201,16 @@ export const FABRadialMenu: React.FC = () => {
   // Experimental feature flags
   const swapEnabled = useIsSwapEnabled();
   const messagingEnabled = useIsMessagingEnabled();
+  const networkConfig = useCurrentNetworkConfig();
 
-  // Filter menu items based on enabled experimental features
+  // The items the active network has, behind their experimental flags
   const visibleMenuItems = useMemo(() => {
-    return MENU_ITEMS.filter((item) => {
-      if (item.id === 'swap' && !swapEnabled) return false;
-      if (item.id === 'messages' && !messagingEnabled) return false;
-      return true;
+    const shown = visibleFabItems(networkConfig, {
+      swapEnabled,
+      messagingEnabled,
     });
-  }, [swapEnabled, messagingEnabled]);
+    return MENU_ITEMS.filter((item) => shown.includes(item.id));
+  }, [networkConfig, swapEnabled, messagingEnabled]);
 
   // Animation shared values
   const menuProgress = useSharedValue(0);
