@@ -232,3 +232,90 @@ it('checks and opens Swap on the current Algorand network without a route networ
     })
   );
 });
+
+describe('the multi-network asset screen opens Send and Swap', () => {
+  const held = (...networks: [NetworkId, number][]): MappedAsset => ({
+    ...asset(networks[0][0], 'Mapped'),
+    assetId: networks[0][1],
+    isMapped: true,
+    mappingId: 'usdc',
+    sourceBalances: networks.map(([networkId, assetId]) => ({
+      networkId,
+      balance: { assetId, amount: 100n, decimals: 0 },
+    })),
+  });
+
+  beforeEach(() => {
+    mockSwapEnabled = true;
+    mockIsSwapAvailable.mockReturnValue(true);
+    mockParams = {
+      assetName: 'Mapped',
+      assetId: 5,
+      accountId: 'account',
+      mappingId: 'usdc',
+    };
+  });
+
+  it('on the active network when the asset is held there', async () => {
+    mockAssets = [
+      held([NetworkId.VOI_MAINNET, 5], [NetworkId.ALGORAND_MAINNET, 7]),
+    ];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Send'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Send',
+      expect.objectContaining({
+        assetId: 7,
+        mappingId: 'usdc',
+        networkId: NetworkId.ALGORAND_MAINNET,
+      })
+    );
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 7,
+        networkId: NetworkId.ALGORAND_MAINNET,
+      })
+    );
+  });
+
+  it('on its own network when the asset is not held on the active one', async () => {
+    mockAssets = [held([NetworkId.VOI_MAINNET, 5])];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Send'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Send',
+      expect.objectContaining({
+        assetId: 5,
+        networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 5,
+        networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+  });
+
+  it('Swap on a network that swaps when the active one does not', async () => {
+    mockIsSwapAvailable.mockImplementation(
+      (networkId) => networkId === NetworkId.VOI_MAINNET
+    );
+    mockAssets = [
+      held([NetworkId.VOI_MAINNET, 5], [NetworkId.ALGORAND_MAINNET, 7]),
+    ];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 5,
+        networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+  });
+});
