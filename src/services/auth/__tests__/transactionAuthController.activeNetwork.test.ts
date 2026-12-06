@@ -218,60 +218,109 @@ it('a switch after the flow started stops signing before any key is read', async
   expect(controller.getState().error?.message).toBe(changedTo(ALGO));
 });
 
-it('a switch during the remote signer exchange stops the submit', async () => {
-  active = ALGO;
-  const sender = makeAccount('active-net-sender');
-  const auth = makeAccount('active-net-auth');
-  const txn = paymentTxn(sender.addr, {
-    suggestedParams: {
-      ...SUGGESTED_PARAMS,
-      genesisHash: new Uint8Array(
-        Buffer.from(NETWORK_CONFIGURATIONS[ALGO].genesisHash, 'base64')
-      ),
-    },
-  });
-  const { TransactionService } = require('@/services/transactions');
-  TransactionService.buildTransaction.mockResolvedValue({ txn });
-  (SecureKeyManager.getSigningInfo as jest.Mock).mockResolvedValue({
-    signingAddress: auth.addr,
-  });
-  (MultiAccountWalletService.getAllAccounts as jest.Mock).mockResolvedValue([
-    { address: auth.addr, type: AccountType.REMOTE_SIGNER },
-  ]);
-  (getRekeyStateStrict as jest.Mock).mockResolvedValue({
-    isRekeyed: true,
-    authAddress: auth.addr,
-    canSign: true,
-  });
-  const controller = new TransactionAuthController();
-  await controller.initializeSigningFlow({
-    type: 'voi_transfer',
-    account: {
-      address: sender.addr,
-      type: AccountType.REKEYED,
+it.each(['before the response arrives', 'while the response is verified'])(
+  'a switch during the remote signer exchange (%s) stops the submit',
+  async (when) => {
+    active = ALGO;
+    const sender = makeAccount('active-net-sender');
+    const auth = makeAccount('active-net-auth');
+    const txn = paymentTxn(sender.addr, {
+      suggestedParams: {
+        ...SUGGESTED_PARAMS,
+        genesisHash: new Uint8Array(
+          Buffer.from(NETWORK_CONFIGURATIONS[ALGO].genesisHash, 'base64')
+        ),
+      },
+    });
+    const { TransactionService } = require('@/services/transactions');
+    TransactionService.buildTransaction.mockResolvedValue({ txn });
+    (SecureKeyManager.getSigningInfo as jest.Mock).mockResolvedValue({
+      signingAddress: auth.addr,
+    });
+    (MultiAccountWalletService.getAllAccounts as jest.Mock).mockResolvedValue([
+      { address: auth.addr, type: AccountType.REMOTE_SIGNER },
+    ]);
+    (getRekeyStateStrict as jest.Mock).mockResolvedValue({
+      isRekeyed: true,
       authAddress: auth.addr,
-      canSign: false,
-    },
-    transferParams: { networkId: ALGO },
-  } as any);
-  const request = controller.getState().remoteSignerRequest!;
-  expect(controller.getState().isRemoteSignerFlow).toBe(true);
-  const net = NetworkService.getInstance(request.net as NetworkId);
-  (NetworkService.getInstance as jest.Mock).mockReturnValue(net);
-  (net.getAccountRekeyInfo as jest.Mock).mockResolvedValue({
-    isRekeyed: true,
-    authAddress: auth.addr,
-  });
-  active = VOI;
-  await controller.processRemoteSignerResponse({
-    v: request.v,
-    t: 'res',
-    id: request.id,
-    ts: Date.now(),
-    ok: true,
-    sigs: [{ i: 0, b: Buffer.from(txn.signTxn(auth.sk)).toString('base64') }],
-  });
-  expect(net.submitTransaction).not.toHaveBeenCalled();
+      canSign: true,
+    });
+    const controller = new TransactionAuthController();
+    await controller.initializeSigningFlow({
+      type: 'voi_transfer',
+      account: {
+        address: sender.addr,
+        type: AccountType.REKEYED,
+        authAddress: auth.addr,
+        canSign: false,
+      },
+      transferParams: { networkId: ALGO },
+    } as any);
+    const request = controller.getState().remoteSignerRequest!;
+    expect(controller.getState().isRemoteSignerFlow).toBe(true);
+    const net = NetworkService.getInstance(request.net as NetworkId);
+    (NetworkService.getInstance as jest.Mock).mockReturnValue(net);
+    (net.getAccountRekeyInfo as jest.Mock).mockImplementation(async () => {
+      // The last await before the submit: the response's signer lookup.
+      if (when === 'while the response is verified') active = VOI;
+      return { isRekeyed: true, authAddress: auth.addr };
+    });
+    if (when === 'before the response arrives') active = VOI;
+    await controller.processRemoteSignerResponse({
+      v: request.v,
+      t: 'res',
+      id: request.id,
+      ts: Date.now(),
+      ok: true,
+      sigs: [{ i: 0, b: Buffer.from(txn.signTxn(auth.sk)).toString('base64') }],
+    });
+    expect(net.submitTransaction).not.toHaveBeenCalled();
+    expect(controller.getState().state).toBe('error');
+    expect(controller.getState().error?.message).toBe(changedTo(VOI));
+  }
+);
+
+it('a switch while the PIN check is pending stops signing before the signer', async () => {
+  const controller = new TransactionAuthController();
+  await controller.initializeSigningFlow(transfer(VOI));
+  await flush();
+  expect(controller.getState().state).toBe('authenticating');
+  let releasePin: ((hasPin: boolean) => void) | undefined;
+  (AccountSecureStorage.hasPin as jest.Mock).mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        releasePin = resolve;
+      })
+  );
+  const authenticating = controller.authenticateWithPin('123456');
+  await flush();
+  expect(releasePin).toBeDefined();
+  active = ALGO;
+  releasePin!(true);
+  await authenticating;
+  await flush();
+  expect(mockSignTransaction).not.toHaveBeenCalled();
   expect(controller.getState().state).toBe('error');
-  expect(controller.getState().error?.message).toBe(changedTo(VOI));
+  expect(controller.getState().error?.message).toBe(changedTo(ALGO));
+});
+
+it('a Ledger flow: a switch during the confirmation prompt stops signing before the signer', async () => {
+  const controller = new TransactionAuthController();
+  await controller.initializeSigningFlow(transfer(VOI));
+  await flush();
+  const internal = controller as any;
+  internal.currentState.biometricAvailable = true;
+  internal.currentState.isLedgerFlow = true;
+  internal.currentState.ledgerStatus = 'ready';
+  (LocalAuthentication.authenticateAsync as jest.Mock).mockImplementationOnce(
+    async () => {
+      active = ALGO;
+      return { success: true };
+    }
+  );
+  await controller.authenticateWithBiometrics();
+  await flush();
+  expect(mockSignTransaction).not.toHaveBeenCalled();
+  expect(controller.getState().state).toBe('error');
+  expect(controller.getState().error?.message).toBe(changedTo(ALGO));
 });

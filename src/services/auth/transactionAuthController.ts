@@ -1926,6 +1926,15 @@ export class TransactionAuthController {
       }
     }
     if (flowGeneration !== this.cancelledFlowGeneration) return;
+    // Checked again after the last await before the signer: a switch while the
+    // PIN check ran ends the flow too. Nothing below awaits until the signer.
+    try {
+      assertActiveNetwork(this.getRequestNetworkId());
+    } catch (error) {
+      this.settleReviewCapability();
+      this.updateState({ state: 'error', error: error as Error });
+      return;
+    }
     const digest = reviewKey ? this.getReviewDigest() : null;
     if (
       reviewKey &&
