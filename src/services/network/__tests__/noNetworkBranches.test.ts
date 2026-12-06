@@ -4,17 +4,13 @@ import path from 'path';
 // Files that still name a network outside the registry. The set only shrinks:
 // removing a file's last branch must remove its entry, and a new branch fails.
 const PENDING_FILES = new Set([
-  'components/assets/AssetOptInModal.tsx',
   'components/auth-account/AuthAccountDiscovery.tsx',
   'screens/wallet/AccountInfoScreen.tsx',
-  'screens/wallet/AssetDetailScreen.tsx',
-  'screens/wallet/NFTScreen.tsx',
   'services/walletconnect/config.ts',
   'services/walletconnect/v1/config.ts',
   'types/network.ts',
   'utils/accountKeyType.ts',
   'utils/arc0090Uri.ts',
-  'utils/tokenImages.ts',
 ]);
 const src = path.resolve(__dirname, '../../..');
 // Only the registry itself may name a network. Other files named config.ts

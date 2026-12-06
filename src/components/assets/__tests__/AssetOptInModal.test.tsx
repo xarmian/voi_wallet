@@ -4,7 +4,6 @@ import { Alert } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { NetworkService } from '@/services/network';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { validateAsaOptIn, submitAsaOptIn } from '@/services/transactions/asa';
 import AssetOptInModal from '../AssetOptInModal';
 
@@ -20,6 +19,10 @@ jest.mock('@/store', () => ({
 }));
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({}) },
+}));
+// The modal searches and opts in on the active network: Algorand here.
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'algorand-mainnet',
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
@@ -95,7 +98,6 @@ async function search(query: string) {
   const view = await render(
     <AssetOptInModal visible onClose={jest.fn()} onSuccess={jest.fn()} />
   );
-  await fireEvent.press(view.getByText(NETWORK_CONFIGURATIONS[networkId].name));
   await fireEvent.changeText(
     view.getByPlaceholderText('Enter Asset ID or name'),
     query
@@ -186,4 +188,31 @@ it('detects an existing bigint holding after selecting an ID lookup', async () =
     error: 'Already opted into this asset',
   });
   expect(view.queryByRole('button', { name: 'Opt In' })).toBeNull();
+});
+
+it('has no network picker: it searches and opts in on the active network', async () => {
+  mockSdkAsset(0);
+  const view = await search('31566704');
+  expect(view.queryByText('Network')).toBeNull();
+  expect(view.queryByText('Voi Network')).toBeNull();
+  expect(view.getByLabelText('Network: Algorand')).toBeTruthy();
+  expect(NetworkService.getInstance).toHaveBeenCalledWith(networkId);
+  expect(NetworkService.getInstance).not.toHaveBeenCalledWith(
+    NetworkId.VOI_MAINNET
+  );
+  await fireEvent.press(view.getByText('USD Coin'));
+  expect(validateAsaOptIn).toHaveBeenCalledWith(
+    mockAddress,
+    31566704,
+    networkId
+  );
+  await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+  await fireEvent.press(view.getByText('Authenticate'));
+  expect(submitAsaOptIn).toHaveBeenCalledWith(
+    31566704,
+    mockAddress,
+    networkId,
+    undefined
+  );
+  expect(service.waitForConfirmation).toHaveBeenCalledWith('TXID', 4);
 });

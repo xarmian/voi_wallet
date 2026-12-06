@@ -7,6 +7,10 @@ const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
 let mockSwapEnabled = false;
 const mockNavigate = jest.fn();
 const mockLoad = jest.fn(async () => {});
+const mockGetAccountBalance = jest.fn(async () => mockBalance);
+const mockGetAssetTransactionHistory = jest.fn(async () => ({
+  transactions: [],
+}));
 const mockAccounts = [{ id: 'account', address: 'ADDR' }];
 let mockParams: Record<string, unknown>;
 let mockCurrentNetwork: NetworkId = NetworkId.ALGORAND_MAINNET;
@@ -62,8 +66,8 @@ jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
-      getAccountBalance: async () => mockBalance,
-      getAssetTransactionHistory: async () => ({ transactions: [] }),
+      getAccountBalance: mockGetAccountBalance,
+      getAssetTransactionHistory: mockGetAssetTransactionHistory,
     }),
   },
 }));
@@ -109,23 +113,38 @@ jest.mock('@/components/common/UniversalHeader', () => {
   const { Text } = require('react-native');
   return {
     __esModule: true,
-    default: ({ subtitle }: { subtitle: string }) => (
-      <Text testID="network-subtitle">{subtitle}</Text>
+    default: ({
+      subtitle,
+      rightAction,
+    }: {
+      subtitle: string;
+      rightAction?: React.ReactNode;
+    }) => (
+      <>
+        <Text testID="network-subtitle">{subtitle}</Text>
+        {rightAction}
+      </>
     ),
   };
 });
 
 beforeEach(() => {
+  jest.clearAllMocks();
   mockParams = { assetName: 'Asset', assetId: 7, accountId: 'account' };
   mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
   mockSwapEnabled = false;
   mockIsSwapAvailable.mockReturnValue(false);
 });
 
-it.each([undefined, NetworkId.VOI_MAINNET])(
+// A route network is the active one here; one that isn't gets the prompt.
+it.each([
+  [undefined, NetworkId.ALGORAND_MAINNET],
+  [NetworkId.VOI_MAINNET, NetworkId.VOI_MAINNET],
+])(
   'Send carries the asset network with route network %s',
-  async (networkId) => {
+  async (networkId, active) => {
     mockParams.networkId = networkId;
+    mockCurrentNetwork = active;
     const screen = await render(<AssetDetailScreen />);
     await act(async () => {});
     await fireEvent.press(screen.getByText('Send'));
@@ -154,4 +173,27 @@ it('checks and opens Swap on the current Algorand network without a route networ
       networkId: NetworkId.ALGORAND_MAINNET,
     })
   );
+});
+
+it('opened for a network that is not active, shows the switch prompt and no asset', async () => {
+  // Home and links name the asset's network; another network's asset id is
+  // never shown on the active one.
+  mockParams.networkId = NetworkId.VOI_MAINNET;
+  const screen = await render(<AssetDetailScreen />);
+  await act(async () => {});
+  expect(
+    screen.getByText('This request is for Voi Network; you are on Algorand.')
+  ).toBeTruthy();
+  expect(screen.getByText('Switch')).toBeTruthy();
+  expect(screen.queryByText('Send')).toBeNull();
+  expect(screen.queryByText('Balance')).toBeNull();
+  expect(mockGetAccountBalance).not.toHaveBeenCalled();
+  expect(mockGetAssetTransactionHistory).not.toHaveBeenCalled();
+  expect(mockLoad).not.toHaveBeenCalled();
+});
+
+it('shows the active network badge in the header', async () => {
+  const screen = await render(<AssetDetailScreen />);
+  await act(async () => {});
+  expect(screen.getByLabelText('Network: Algorand')).toBeTruthy();
 });

@@ -1,5 +1,5 @@
 import { nativeTokenImage } from '@/utils/nativeTokenImage';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { TransactionInfo, AccountBalance, AssetBalance } from '@/types/wallet';
+import { TransactionInfo, AssetBalance } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   assetTransactionsScope,
@@ -27,7 +27,6 @@ import {
 } from '@/store/walletStore';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import { formatCurrency } from '@/utils/formatting';
-import { dedupeTransactions } from '@/utils/transactions';
 import {
   toErrorAlert,
   toUnsettledTransactionAlert,
@@ -57,6 +56,8 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { SwapService } from '@/services/swap';
 import { GlassButton } from '@/components/common/GlassButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useIsSwapEnabled } from '@/store/experimentalStore';
 import { redactError } from '@/utils/logRedaction';
 
@@ -64,13 +65,36 @@ interface AssetDetailRouteParams {
   assetName: string;
   assetId: number;
   accountId: string;
-  networkId?: string; // Optional: the network the asset is shown on
+  // The network the asset belongs to. Asset ids repeat across networks, so a
+  // screen opened for one that isn't active offers the switch first.
+  networkId?: string;
 }
 
 // Stable empty reference so a scope mismatch does not churn list identity.
 const EMPTY_TRANSACTIONS: TransactionInfo[] = [];
 
+/**
+ * An asset on the active network. Opened for another network (from a link, or
+ * left open behind a switch made in another flow), it offers the switch in
+ * place of the asset; the content is keyed on the network, so it starts again
+ * on a switch.
+ */
 export default function AssetDetailScreen() {
+  const route = useRoute();
+  const { assetName, networkId } = route.params as AssetDetailRouteParams;
+  const currentNetwork = useCurrentNetwork();
+  return (
+    <RouteNetworkGate
+      networkId={networkId as NetworkId | undefined}
+      title={assetName}
+      cancelLabel="Cancel"
+    >
+      <AssetDetailContent key={currentNetwork} />
+    </RouteNetworkGate>
+  );
+}
+
+function AssetDetailContent() {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const { theme } = useTheme();
@@ -83,15 +107,10 @@ export default function AssetDetailScreen() {
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const isSwapEnabled = useIsSwapEnabled();
-  const { assetName, assetId, accountId, networkId } =
+  const { assetName, assetId, accountId } =
     route.params as AssetDetailRouteParams;
   const currentNetworkConfig = useCurrentNetworkConfig();
   const currentNetwork = useCurrentNetwork();
-
-  // If networkId is provided, get that network's config; otherwise use current
-  const specificNetworkConfig = networkId
-    ? getNetworkConfig(networkId as NetworkId)
-    : currentNetworkConfig;
 
   const { updateActivity } = useAuth();
   // NOTE: `loadAllTransactions` / `loadMoreTransactions` used to be selected
@@ -109,18 +128,6 @@ export default function AssetDetailScreen() {
   const allAccounts = useAccounts();
   const currentAccount = allAccounts.find((acc) => acc.id === accountId);
 
-  // If networkId is provided, the balance is fetched from that network (the
-  // effect below).
-  const [networkSpecificBalance, setNetworkSpecificBalance] =
-    useState<AccountBalance | null>(null);
-  const [networkSpecificTransactions, setNetworkSpecificTransactions] =
-    useState<TransactionInfo[]>([]);
-  const [isLoadingNetworkTransactions, setIsLoadingNetworkTransactions] =
-    useState(false);
-  // The networkId path fetches outside the store, so it needs its own error
-  // slot; without it a failure rendered as an empty list (TASK-40 / U-03).
-  const [networkTransactionsError, setNetworkTransactionsError] =
-    useState<unknown>(null);
   // Distinguishes "this screen has not fetched yet" from "this asset has no
   // activity". The scope gate below starts the list empty, and the store only
   // flips `isTransactionsLoading` after an await, so without this the
@@ -131,74 +138,27 @@ export default function AssetDetailScreen() {
   // frame in which a newly-selected asset still looked "already loaded".
   const [attemptedLoadKey, setAttemptedLoadKey] = useState<string | null>(null);
 
-  // The synchronous branch of the old effect — clear the fetched balance when
-  // there is no network context — is adjusted during render off the tracked
-  // networkId (TASK-247). Only the async network fetch stays in the effect
-  // below.
-  const [prevBalanceNetworkId, setPrevBalanceNetworkId] = useState(networkId);
-  if (networkId !== prevBalanceNetworkId) {
-    setPrevBalanceNetworkId(networkId);
-    if (!networkId) {
-      setNetworkSpecificBalance(null);
-    }
-  }
-
-  useEffect(() => {
-    // Fetch when we have a network context and an account.
-    if (!networkId || !currentAccount) {
-      return;
-    }
-
-    let isMounted = true;
-
-    const fetchNetworkBalance = async () => {
-      try {
-        const networkService = NetworkService.getInstance(
-          networkId as NetworkId
-        );
-        const balance = await networkService.getAccountBalance(
-          currentAccount.address
-        );
-        if (isMounted) {
-          setNetworkSpecificBalance(balance);
-        }
-      } catch (error) {
-        console.error(
-          `Failed to fetch balance from ${networkId}:`,
-          redactError(error)
-        );
-      }
-    };
-
-    fetchNetworkBalance();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [networkId, currentAccount]);
-
-  // Check if token is swappable (VOI via SnowballSwap, Algorand via Deflex)
+  // Check if the token is swappable on the active network's swap provider
   useEffect(() => {
     const checkSwappable = async () => {
       try {
-        const effectiveNetworkId =
-          (networkId as NetworkId | undefined) ?? currentNetwork;
-
-        // Check if swap is available on this network
-        if (!SwapService.isSwapAvailable(effectiveNetworkId)) {
+        // A network without a swap capability offers no Swap
+        if (!SwapService.isSwapAvailable(currentNetwork)) {
           setIsSwappable(false);
           return;
         }
 
-        // For Algorand, enable swap for all ASA tokens without lookup
-        // Deflex handles routing for most tokens
-        if (effectiveNetworkId === NetworkId.ALGORAND_MAINNET) {
+        // Deflex routes most ASAs: every token is offered without a lookup
+        if (
+          getNetworkConfig(currentNetwork).capabilities.swap?.provider ===
+          'deflex'
+        ) {
           setIsSwappable(true);
           return;
         }
 
-        // For VOI, check with SnowballSwap API
-        const provider = SwapService.getProvider(effectiveNetworkId);
+        // Otherwise ask the provider (SnowballSwap)
+        const provider = SwapService.getProvider(currentNetwork);
         const swappable = await provider.isTokenSwappable(assetId);
         setIsSwappable(swappable);
       } catch (error) {
@@ -208,36 +168,14 @@ export default function AssetDetailScreen() {
     };
 
     checkSwappable();
-  }, [assetId, networkId, currentNetwork]);
+  }, [assetId, currentNetwork]);
 
-  // Build effective balance based on context
-  const effectiveBalance = useMemo(() => {
-    // If viewing a specific network, use network-specific balance
-    if (networkId) {
-      return networkSpecificBalance;
-    }
+  // The account's balance on the active network
+  const effectiveBalance = accountBalance.balance;
 
-    // Default: use single-network balance
-    return accountBalance.balance;
-  }, [networkId, networkSpecificBalance, accountBalance.balance]);
-
-  // Compute network subtitle for header
-  const networkSubtitle = useMemo(() => {
-    // If viewing a specific network, show that network name
-    if (networkId) {
-      const specificConfig = getNetworkConfig(networkId as NetworkId);
-      return specificConfig.name
-        .replace(' Network', '')
-        .replace(' Mainnet', '')
-        .replace(' Testnet', '')
-        .trim();
-    }
-
-    return undefined;
-  }, [networkId]);
-
-  // Identity of what this screen is currently showing.
-  const loadKey = `${accountId}|${assetId}|${networkId ?? ''}`;
+  // Identity of what this screen is currently showing (the content is keyed
+  // on the network).
+  const loadKey = `${accountId}|${assetId}`;
   const hasAttemptedLoad = attemptedLoadKey === loadKey;
 
   const loadTransactions = React.useCallback(async () => {
@@ -250,90 +188,28 @@ export default function AssetDetailScreen() {
       );
       const isArc200 = asset?.assetType === 'arc200';
 
-      // If networkId is provided, fetch transactions from that specific network
-      if (networkId && currentAccount) {
-        setIsLoadingNetworkTransactions(true);
-        setNetworkTransactionsError(null);
-        try {
-          const networkService = NetworkService.getInstance(
-            networkId as NetworkId
-          );
-          const result = await networkService.getAssetTransactionHistory(
-            currentAccount.address,
-            assetId,
-            isArc200
-          );
-          setNetworkSpecificTransactions(
-            dedupeTransactions(result.transactions)
-          );
-          setNetworkTransactionsError(null);
-        } catch (error) {
-          console.error(
-            `Failed to load transactions from ${networkId}:`,
-            redactError(error)
-          );
-          // Clear the list: this path also runs on a network switch, and
-          // leaving the previous network's rows up would attribute them to the
-          // wrong chain. The error state (not the empty state) is what renders
-          // for the now-empty list, so the failure is still explicit.
-          setNetworkSpecificTransactions([]);
-          setNetworkTransactionsError(error);
-        } finally {
-          setIsLoadingNetworkTransactions(false);
-        }
-      } else {
-        // Use wallet store for current network (records its own error)
-        await loadAssetTransactions(accountId, assetId, isArc200);
-      }
+      // The wallet store loads them on the active network (and records its
+      // own error)
+      await loadAssetTransactions(accountId, assetId, isArc200);
     } catch (error) {
       console.error('Failed to load transactions:', redactError(error));
-      setNetworkTransactionsError(error);
     } finally {
       // Always set, even on failure, so a spinner can never wedge.
       setAttemptedLoadKey(loadKey);
     }
-  }, [
-    accountId,
-    assetId,
-    effectiveBalance,
-    networkId,
-    currentAccount,
-    loadAssetTransactions,
-    loadKey,
-  ]);
+  }, [accountId, assetId, effectiveBalance, loadAssetTransactions, loadKey]);
 
   useEffect(() => {
     loadTransactions();
     updateActivity();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror loadTransactions' inputs (accountId, assetId, effectiveBalance, networkId) plus currentAccount; loadTransactions & updateActivity are read at the current commit, so listing them would only re-run on their identity. Mirror any new read added to loadTransactions here.
-  }, [accountId, assetId, effectiveBalance, networkId, currentAccount]);
-
-  // Re-fetch the balance on the route's network (the networkId context).
-  const reloadNetworkSpecificBalance = async () => {
-    if (!networkId || !currentAccount) return;
-    try {
-      const balance = await NetworkService.getInstance(
-        networkId as NetworkId
-      ).getAccountBalance(currentAccount.address);
-      setNetworkSpecificBalance(balance);
-    } catch (error) {
-      console.error(
-        `Failed to refresh balance from ${networkId}:`,
-        redactError(error)
-      );
-    }
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps hand-mirror loadTransactions' inputs (accountId, assetId, effectiveBalance) plus currentAccount; loadTransactions & updateActivity are read at the current commit, so listing them would only re-run on their identity. Mirror any new read added to loadTransactions here.
+  }, [accountId, assetId, effectiveBalance, currentAccount]);
 
   const onRefresh = async () => {
     setRefreshing(true);
     const refreshPromises: Promise<any>[] = [];
 
-    // Reload balance based on context
-    if (networkId) {
-      refreshPromises.push(reloadNetworkSpecificBalance());
-    } else {
-      refreshPromises.push(accountBalance.reload());
-    }
+    refreshPromises.push(accountBalance.reload());
 
     // Determine if this is an ARC-200 token
     const asset = effectiveBalance?.assets?.find(
@@ -343,37 +219,8 @@ export default function AssetDetailScreen() {
     );
     const isArc200 = asset?.assetType === 'arc200';
 
-    // Load transactions based on context
-    if (networkId && currentAccount) {
-      // Reload network-specific transactions
-      refreshPromises.push(
-        (async () => {
-          try {
-            const networkService = NetworkService.getInstance(
-              networkId as NetworkId
-            );
-            const result = await networkService.getAssetTransactionHistory(
-              currentAccount.address,
-              assetId,
-              isArc200
-            );
-            setNetworkSpecificTransactions(
-              dedupeTransactions(result.transactions)
-            );
-            setNetworkTransactionsError(null);
-          } catch (error) {
-            console.error(
-              `Failed to refresh transactions from ${networkId}:`,
-              redactError(error)
-            );
-            setNetworkTransactionsError(error);
-          }
-        })()
-      );
-    } else {
-      // Use loadAssetTransactions for all assets (including native VOI)
-      refreshPromises.push(loadAssetTransactions(accountId, assetId, isArc200));
-    }
+    // Use loadAssetTransactions for all assets (including native VOI)
+    refreshPromises.push(loadAssetTransactions(accountId, assetId, isArc200));
 
     await Promise.allSettled(refreshPromises);
     setRefreshing(false);
@@ -469,7 +316,7 @@ export default function AssetDetailScreen() {
   };
 
   const formatBalance = (amount: number | bigint) => {
-    return formatNativeBalance(amount, specificNetworkConfig.nativeToken);
+    return formatNativeBalance(amount, currentNetworkConfig.nativeToken);
   };
 
   const getAsset = (): AssetBalance | null => {
@@ -546,12 +393,7 @@ export default function AssetDetailScreen() {
   };
 
   const getFilteredTransactions = (scope: string) => {
-    // If viewing a specific network, use network-specific transactions
-    if (networkId) {
-      return networkSpecificTransactions;
-    }
-
-    // Otherwise use transactions from wallet store. The store keeps ONE array
+    // Transactions from the wallet store. The store keeps ONE array
     // shared with the account-wide history, so only read it while it actually
     // holds THIS asset's transactions — otherwise Home's account-wide history
     // would render here as if it were the asset's, and a failed asset fetch
@@ -575,7 +417,7 @@ export default function AssetDetailScreen() {
     const validation = await validateAsaOptOut(
       currentAccount.address,
       assetId,
-      specificNetworkConfig.id
+      currentNetwork
     );
     if (!validation.valid) {
       Alert.alert(
@@ -616,27 +458,23 @@ export default function AssetDetailScreen() {
         throw new Error('No active account');
       }
 
+      // On the active network only: submitAsaOptOut refuses if it changed
+      // before signing or before submitting.
       const txId = await submitAsaOptOut(
         assetId,
         currentAccount.address,
-        specificNetworkConfig.id,
+        currentNetwork,
         pin
       );
 
-      // Wait for confirmation on the same network the opt-out was submitted to
-      // (not the globally active network) so we don't poll the wrong chain.
-      await NetworkService.getInstance(
-        specificNetworkConfig.id
-      ).waitForConfirmation(txId, 4);
+      // Wait for confirmation on the network the opt-out was submitted to.
+      await NetworkService.getInstance(currentNetwork).waitForConfirmation(
+        txId,
+        4
+      );
 
-      // Refresh balances. refreshAllBalances only refreshes the globally active
-      // network, so also reload the context balance for the opted-out network
-      // (which may differ from the active one) — mirrors onRefresh.
       const { refreshAllBalances } = useWalletStore.getState();
-      await Promise.all([
-        refreshAllBalances(),
-        networkId ? reloadNetworkSpecificBalance() : accountBalance.reload(),
-      ]);
+      await Promise.all([refreshAllBalances(), accountBalance.reload()]);
 
       Alert.alert(
         'Success',
@@ -702,13 +540,8 @@ export default function AssetDetailScreen() {
 
   const filteredTransactions = getFilteredTransactions(assetKey);
 
-  // `isLoadingNetworkTransactions` was another write-only flag; it is what
-  // distinguishes "still fetching" from "nothing to show" on the networkId path.
   const isLoadingTransactions =
-    !hasAttemptedLoad ||
-    (networkId
-      ? isLoadingNetworkTransactions
-      : accountState.isTransactionsLoading);
+    !hasAttemptedLoad || accountState.isTransactionsLoading;
 
   const handleLoadMore = React.useCallback(() => {
     // The store only flips `isLoadingMore` after an await, so guard on an
@@ -728,25 +561,16 @@ export default function AssetDetailScreen() {
     });
   }, [assetId, accountId, pagination, isArc200, loadMoreAssetTransactions]);
 
-  // The networkId path fetches outside the store and keeps its own error. The
-  // default path reads the store error only when it belongs to THIS asset —
-  // the account-wide history loader writes into the same field, and rendering
-  // its failure here would blame the wrong list (TASK-40).
-  const transactionsError = networkId
-    ? networkTransactionsError
-    : accountState.transactionsError?.scope === assetKey
+  // The store error, only when it belongs to THIS asset — the account-wide
+  // history loader writes into the same field, and rendering its failure here
+  // would blame the wrong list (TASK-40).
+  const transactionsError =
+    accountState.transactionsError?.scope === assetKey
       ? accountState.transactionsError.message
       : null;
 
-  // Only the store path paginates. On the networkId path the whole list is one
-  // fetch, so "try again" means reloading it.
-  const retryMoreTransactions = React.useCallback(() => {
-    if (networkId) {
-      void loadTransactions();
-    } else {
-      handleLoadMore();
-    }
-  }, [networkId, loadTransactions, handleLoadMore]);
+  // "Try again" on a failed page loads that page again.
+  const retryMoreTransactions = handleLoadMore;
 
   // Index-suffixed for the same reason as TransactionHistoryScreen: indexer
   // payloads can repeat an id, and duplicate keys drop rows from a FlatList.
@@ -873,7 +697,7 @@ export default function AssetDetailScreen() {
                 {assetId === 0 ? (
                   <Image
                     source={nativeTokenImage(
-                      specificNetworkConfig.nativeTokenImage
+                      currentNetworkConfig.nativeTokenImage
                     )}
                     style={styles.assetImage}
                   />
@@ -967,7 +791,7 @@ export default function AssetDetailScreen() {
               assetName,
               assetId,
               accountId,
-              networkId: networkId ?? currentNetwork,
+              networkId: currentNetwork,
             })
           }
           style={styles.actionButton}
@@ -986,7 +810,7 @@ export default function AssetDetailScreen() {
                 assetName,
                 assetId,
                 accountId,
-                networkId: networkId ?? currentNetwork,
+                networkId: currentNetwork,
               })
             }
             style={styles.actionButton}
@@ -1109,11 +933,11 @@ export default function AssetDetailScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           title={assetName}
-          subtitle={networkSubtitle}
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
+          rightAction={<NetworkBadge />}
         />
 
         <FlatList

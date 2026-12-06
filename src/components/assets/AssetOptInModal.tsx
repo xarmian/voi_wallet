@@ -24,7 +24,9 @@ import { Theme } from '@/constants/themes';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
 import { formatBaseUnitsToAmount } from '@/utils/bigint';
 
@@ -43,15 +45,40 @@ export default function AssetOptInModal({
   const themeColors = useThemeColors();
   const insets = useSafeAreaInsets();
   const activeAccount = useActiveAccount();
-  const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(
-    NetworkId.VOI_MAINNET
-  );
+  // Assets are searched and opted into on the active network only.
+  const currentNetwork = useCurrentNetwork();
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
-  const [searchResults, setSearchResults] = useState<AssetSearchResult[]>([]);
+  // The results and the network they were found on: asset ids repeat across
+  // networks, so results from a network that is no longer active are dropped.
+  const [searchState, setSearchState] = useState<{
+    networkId: NetworkId;
+    results: AssetSearchResult[];
+  }>({ networkId: currentNetwork, results: [] });
+  const searchNetworkId = searchState.networkId;
+  const searchResults =
+    searchNetworkId === currentNetwork ? searchState.results : [];
+  const setSearchResults = (
+    update:
+      | AssetSearchResult[]
+      | ((previous: AssetSearchResult[]) => AssetSearchResult[]),
+    networkId: NetworkId = currentNetwork
+  ) =>
+    setSearchState((previous) => ({
+      networkId,
+      results:
+        typeof update === 'function'
+          ? update(previous.networkId === networkId ? previous.results : [])
+          : update,
+    }));
   const [selectedAsset, setSelectedAsset] = useState<AssetSearchResult | null>(
     null
   );
+  // The network the selected asset was found on. Validation, the opt-in and
+  // its confirmation use it, so a switch after selecting makes the opt-in
+  // refuse rather than act on another network's asset with the same id.
+  const [selectedNetworkId, setSelectedNetworkId] =
+    useState<NetworkId>(currentNetwork);
   const [mbrCost, setMbrCost] = useState<number>(0);
   const [error, setError] = useState<string>('');
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -65,7 +92,7 @@ export default function AssetOptInModal({
 
   const reset = useCallback(() => {
     setSearchQuery('');
-    setSearchResults([]);
+    setSearchState((previous) => ({ ...previous, results: [] }));
     setSelectedAsset(null);
     setError('');
     setMbrCost(0);
@@ -101,7 +128,8 @@ export default function AssetOptInModal({
     try {
       // Use the new search functionality with pagination
       const tokenToUse = loadMore ? nextToken : undefined;
-      const networkService = NetworkService.getInstance(selectedNetworkId);
+      const networkId = currentNetwork;
+      const networkService = NetworkService.getInstance(networkId);
       const response = await networkService.searchAssets(
         searchQuery.trim(),
         20,
@@ -114,9 +142,9 @@ export default function AssetOptInModal({
       }
 
       if (loadMore) {
-        setSearchResults((prev) => [...prev, ...response.assets]);
+        setSearchResults((prev) => [...prev, ...response.assets], networkId);
       } else {
-        setSearchResults(response.assets);
+        setSearchResults(response.assets, networkId);
       }
 
       setNextToken(response.nextToken);
@@ -170,12 +198,13 @@ export default function AssetOptInModal({
 
     try {
       setSelectedAsset(result);
+      setSelectedNetworkId(searchNetworkId);
 
       // Validate opt-in possibility
       const validation = await validateAsaOptIn(
         activeAccount.address,
         result.assetId,
-        selectedNetworkId
+        searchNetworkId
       );
 
       if (!validation.valid) {
@@ -289,52 +318,9 @@ export default function AssetOptInModal({
           scrollEventThrottle={400}
           extraScrollHeight={50}
         >
-          {/* Network Selector */}
+          {/* The network the search and the opt-in use: the active one */}
           <View style={styles.networkSection}>
-            <Text style={styles.inputLabel}>Network</Text>
-            <View style={styles.networkSelectorContainer}>
-              {Object.values(NETWORK_CONFIGURATIONS).map((config) => (
-                <TouchableOpacity
-                  key={config.id}
-                  style={[
-                    styles.networkOption,
-                    selectedNetworkId === config.id &&
-                      styles.networkOptionSelected,
-                  ]}
-                  onPress={() => {
-                    setSelectedNetworkId(config.id);
-                    // Reset search results when network changes
-                    setSearchResults([]);
-                    setSelectedAsset(null);
-                    setError('');
-                  }}
-                  disabled={isProcessing}
-                >
-                  <View
-                    style={[
-                      styles.networkDot,
-                      { backgroundColor: config.color },
-                    ]}
-                  />
-                  <Text
-                    style={[
-                      styles.networkOptionText,
-                      selectedNetworkId === config.id &&
-                        styles.networkOptionTextSelected,
-                    ]}
-                  >
-                    {config.name}
-                  </Text>
-                  {selectedNetworkId === config.id && (
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={20}
-                      color={themeColors.primary}
-                    />
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
+            <NetworkBadge />
           </View>
 
           {/* Search Input */}
@@ -484,8 +470,9 @@ export default function AssetOptInModal({
                     color={themeColors.warning}
                   />
                   <Text style={styles.warningText}>
-                    Opting in requires {(mbrCost / 1000000).toFixed(1)} VOI to
-                    be locked for minimum balance
+                    Opting in requires {(mbrCost / 1000000).toFixed(1)}{' '}
+                    {getNetworkConfig(selectedNetworkId).nativeToken} to be
+                    locked for minimum balance
                   </Text>
                 </View>
               </View>
@@ -571,40 +558,6 @@ const createStyles = (theme: Theme) =>
     },
     networkSection: {
       marginBottom: theme.spacing.lg,
-    },
-    networkSelectorContainer: {
-      flexDirection: 'row',
-      gap: theme.spacing.xs,
-    },
-    networkOption: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.md,
-      borderWidth: 2,
-      borderColor: 'transparent',
-      gap: theme.spacing.sm,
-    },
-    networkOptionSelected: {
-      borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.surface,
-    },
-    networkDot: {
-      width: 10,
-      height: 10,
-      borderRadius: 5,
-    },
-    networkOptionText: {
-      flex: 1,
-      fontSize: 16,
-      color: theme.colors.text,
-      fontWeight: '500',
-    },
-    networkOptionTextSelected: {
-      color: theme.colors.primary,
-      fontWeight: '600',
     },
     searchSection: {
       marginBottom: theme.spacing.xl,
