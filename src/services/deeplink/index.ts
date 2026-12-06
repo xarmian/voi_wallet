@@ -1686,14 +1686,14 @@ export class DeepLinkService {
         );
       } else {
         if (
-          route.screen === 'Main' &&
-          rootState?.routes.some((entry) => entry.name === 'Main') &&
-          rootState.routes[rootState.index]?.name !== 'Main'
+          rootState?.routes[rootState.index]?.name === 'QRScanner' &&
+          route.screen === 'Main'
         ) {
-          // Another root screen (the scanner, an import flow, a link's
-          // screen) is over Main: without pop, a second Main is pushed above
-          // it. With pop, the app goes back to the Main already there. No
-          // review is popped: one would have refused the link or tap first.
+          // The scanner is a root modal: without pop, a second Main is pushed
+          // above it and the scanner stays in the stack. Only the scanner is
+          // popped: another root screen over Main (an import or setup flow)
+          // holds work in progress, so Main is pushed over it and back
+          // returns to it.
           this.navigationRef.dispatch(
             CommonActions.navigate(route.screen, route.params, { pop: true })
           );

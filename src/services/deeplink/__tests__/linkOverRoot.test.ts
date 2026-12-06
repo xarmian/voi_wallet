@@ -400,19 +400,20 @@ describe('links over the root stack', () => {
     });
   });
 
-  it('with another root screen over Main, a payment link pops back to that Main', async () => {
-    const nav = open(['Main', 'WalletConnectSessions']);
-    expect(await service.testDeepLink(PAYMENT)).toBe(true);
-    expect(alert).not.toHaveBeenCalled();
-    const action = dispatched(nav);
-    expect(action.type).toBe('NAVIGATE');
-    expect(action.payload.name).toBe('Main');
-    expect(action.payload.pop).toBe(true);
-    expect(action.payload.params).toEqual({
-      screen: 'Home',
-      params: { screen: 'Send', params: expect.any(Object) },
-    });
-  });
+  it.each(['MnemonicImport', 'LedgerAccountImport', 'WalletConnectSessions'])(
+    'with %s over Main, a payment link keeps that screen (no pop)',
+    async (screen) => {
+      const nav = open(['Main', screen]);
+      expect(await service.testDeepLink(PAYMENT)).toBe(true);
+      expect(alert).not.toHaveBeenCalled();
+      expect(nav.dispatch).not.toHaveBeenCalled();
+      expect(nav.navigate).toHaveBeenCalledTimes(1);
+      expect(nav.navigate).toHaveBeenCalledWith('Main', {
+        screen: 'Home',
+        params: { screen: 'Send', params: expect.any(Object) },
+      });
+    }
+  );
 
   it('over Onboarding a legacy receive link is refused', async () => {
     const nav = open(['Onboarding']);
