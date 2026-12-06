@@ -136,17 +136,207 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
 ];
 
 export const DEFAULT_NETWORK_ID = NETWORK_REGISTRY[0].id;
+/**
+ * The built-in networks by id. Built-ins only: custom networks are found with
+ * getNetworkConfig/findNetworkConfig.
+ */
 export const NETWORK_CONFIGURATIONS: Record<NetworkId, NetworkConfiguration> =
   Object.fromEntries(NETWORK_REGISTRY.map((cfg) => [cfg.id, cfg]));
 /**
- * Every registry id, test networks included. What the person can use now is
- * getAvailableNetworks().
+ * Every built-in id, test networks included (no custom networks). What the
+ * person can use now is getAvailableNetworks() and getSelectableNetworks().
  */
 export const AVAILABLE_NETWORKS = NETWORK_REGISTRY.map((cfg) => cfg.id);
+
+/** Networks the person added (Settings > Network), in the order added. */
+let customNetworks: readonly NetworkConfiguration[] = [];
+let allCache: readonly NetworkConfiguration[] = NETWORK_REGISTRY;
+const customListeners = new Set<() => void>();
+
+/** The built-in networks, then the custom ones in the order added. */
+export function allNetworks(): readonly NetworkConfiguration[] {
+  return allCache;
+}
+export function findNetworkConfig(
+  id: NetworkId
+): NetworkConfiguration | undefined {
+  return allCache.find((network) => network.id === id);
+}
 export function getNetworkConfig(id: NetworkId): NetworkConfiguration {
-  const cfg = NETWORK_REGISTRY.find((network) => network.id === id);
+  const cfg = findNetworkConfig(id);
   if (!cfg) throw new Error(`Network configuration not found for ${id}`);
   return cfg;
+}
+
+export const MAX_CUSTOM_NETWORKS = 5;
+/** Every sentence that names a custom network carries this. */
+export const UNVERIFIED_SUFFIX = ' (Unverified)';
+export const CUSTOM_NETWORK_COLOR = '#64748B';
+
+/** What a custom network is built from (no tokens: they live elsewhere). */
+export interface CustomNetworkEntry {
+  id: NetworkId;
+  /** The label the person gave it. */
+  name: string;
+  nativeToken: string;
+  genesisId: string;
+  genesisHash: string;
+  algodUrl: string;
+  indexerUrl: string;
+}
+
+/** A custom network's id: fixed by its genesis hash, so re-adding keeps it. */
+export function customNetworkId(genesisHashB64: string): NetworkId {
+  return (
+    'custom-' +
+    Buffer.from(genesisHashB64, 'base64').toString('hex').slice(0, 16)
+  );
+}
+
+/** Standard base64 of exactly 32 bytes that re-encodes to itself. */
+export function isCanonicalGenesisHash(value: string): boolean {
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(value)) return false;
+  const bytes = Buffer.from(value, 'base64');
+  return bytes.length === 32 && bytes.toString('base64') === value;
+}
+
+const MAX_NODE_URL_LENGTH = 200;
+/**
+ * A node URL as it is stored (origin + path, no trailing slash), or null when
+ * it isn't https, carries credentials, a query or a fragment, or is too long.
+ */
+export function normalizeNodeUrl(raw: string): string | null {
+  if (raw.length > MAX_NODE_URL_LENGTH) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (url.username || url.password || url.search || url.hash) return null;
+  // Some URL implementations keep a bare '?' or '#' out of search/hash.
+  if (/[?#@]/.test(raw.slice(url.protocol.length + 2))) return null;
+  const normalized = (url.origin + url.pathname).replace(/\/+$/, '');
+  return normalized.length > MAX_NODE_URL_LENGTH ? null : normalized;
+}
+
+function nodePort(url: string): number {
+  return Number(new URL(url).port || 443);
+}
+
+/** The label rules; a message when `label` breaks one, else undefined. */
+export function customLabelProblem(
+  label: string,
+  others: readonly string[] = []
+): string | undefined {
+  if (label.length === 0) return 'Enter a name.';
+  if (label !== label.trim() || label.length > 24)
+    return 'Use 1 to 24 characters.';
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(label))
+    return 'Use letters, numbers and punctuation.';
+  const taken = [
+    ...NETWORK_REGISTRY.flatMap((cfg) => [cfg.name, cfg.shortName]),
+    ...others,
+  ].map((name) => name.toLowerCase());
+  if (taken.includes(label.toLowerCase())) return 'That name is taken.';
+  return undefined;
+}
+
+/** The configuration of a custom network. Tokens are never part of it. */
+export function buildCustomNetworkConfig(
+  entry: CustomNetworkEntry
+): NetworkConfiguration {
+  return {
+    id: entry.id,
+    name: `${entry.name}${UNVERIFIED_SUFFIX}`,
+    shortName: entry.name,
+    kind: 'custom',
+    color: CUSTOM_NETWORK_COLOR,
+    nativeToken: entry.nativeToken,
+    nativeTokenName: entry.nativeToken,
+    nativeDecimals: 6,
+    algod: { url: entry.algodUrl, token: '', port: nodePort(entry.algodUrl) },
+    indexer: {
+      url: entry.indexerUrl,
+      token: '',
+      port: nodePort(entry.indexerUrl),
+    },
+    genesisId: entry.genesisId,
+    genesisHash: entry.genesisHash,
+    explorer: { name: '', tx: '', address: '', asset: '', block: '' },
+    uriAliases: [],
+    uriSchemes: [],
+    scanOnRestore: false,
+    capabilities: {},
+  };
+}
+
+/**
+ * Throws unless `list` is a valid set of custom networks beside the built-ins:
+ * at most five, each with no capabilities, routes in or explorer, a derived id,
+ * a canonical hash, https node URLs, an untaken label, and an identity (id,
+ * genesis hash, chain id) no other network has.
+ */
+export function validateCustomNetworks(
+  list: readonly NetworkConfiguration[]
+): void {
+  if (list.length > MAX_CUSTOM_NETWORKS)
+    throw new Error(`Up to ${MAX_CUSTOM_NETWORKS} custom networks`);
+  const labels: string[] = [];
+  for (const cfg of list) {
+    if (cfg.kind !== 'custom') throw new Error('Not a custom network');
+    if (!isCanonicalGenesisHash(cfg.genesisHash))
+      throw new Error('Invalid genesis hash');
+    if (cfg.id !== customNetworkId(cfg.genesisHash))
+      throw new Error('Custom network id does not match its genesis hash');
+    if (
+      Object.keys(cfg.capabilities).length > 0 ||
+      cfg.uriAliases.length > 0 ||
+      cfg.uriSchemes.length > 0 ||
+      cfg.walletConnect !== undefined ||
+      cfg.walletConnectV1ChainIds !== undefined ||
+      cfg.nativeTokenImage !== undefined ||
+      cfg.iconUrl !== undefined
+    )
+      throw new Error('A custom network has no capabilities or routes in');
+    if (Object.values(cfg.explorer).some((value) => value !== ''))
+      throw new Error('A custom network has no explorer');
+    if (customLabelProblem(cfg.shortName, labels) !== undefined)
+      throw new Error('Invalid custom network name');
+    if (cfg.name !== `${cfg.shortName}${UNVERIFIED_SUFFIX}`)
+      throw new Error('A custom network is named unverified');
+    labels.push(cfg.shortName);
+    if (!/^[A-Z0-9]{1,8}$/.test(cfg.nativeToken))
+      throw new Error('Invalid token symbol');
+    if (!/^[A-Za-z0-9._-]{1,64}$/.test(cfg.genesisId))
+      throw new Error('Invalid genesis ID');
+    for (const endpoint of [cfg.algod, cfg.indexer]) {
+      if (normalizeNodeUrl(endpoint.url) !== endpoint.url)
+        throw new Error('Invalid node URL');
+      if (endpoint.token !== '')
+        throw new Error('Node tokens are never part of a configuration');
+    }
+  }
+  validateRegistry([...NETWORK_REGISTRY, ...list]);
+}
+
+/**
+ * Install the custom networks (replacing any before), then tell every
+ * listener. Throws, installing nothing, when the list is invalid.
+ */
+export function setCustomNetworks(list: readonly NetworkConfiguration[]): void {
+  validateCustomNetworks(list);
+  customNetworks = Object.freeze(list.map((cfg) => Object.freeze(cfg)));
+  allCache = Object.freeze([...NETWORK_REGISTRY, ...customNetworks]);
+  for (const listener of [...customListeners]) listener();
+}
+/** Called after every setCustomNetworks. Returns an unsubscribe function. */
+export function onCustomNetworksChanged(listener: () => void): () => void {
+  customListeners.add(listener);
+  return () => {
+    customListeners.delete(listener);
+  };
 }
 export function chainIdFor(cfg: NetworkConfiguration): string {
   return (
@@ -158,10 +348,11 @@ export function chainIdFor(cfg: NetworkConfiguration): string {
       .slice(0, 32)
   );
 }
+/** Any network, custom included, by genesis hash. */
 export function networkByGenesisHashHex(
   hex: string
 ): NetworkConfiguration | undefined {
-  return NETWORK_REGISTRY.find(
+  return allNetworks().find(
     (cfg) =>
       Buffer.from(cfg.genesisHash, 'base64').toString('hex') ===
       hex.toLowerCase()
@@ -232,14 +423,31 @@ export function setTestNetworksShownResolver(resolver: () => boolean): void {
  * not available.
  */
 export function isNetworkAvailable(id: NetworkId): boolean {
-  const kind = NETWORK_REGISTRY.find((cfg) => cfg.id === id)?.kind;
-  return kind === 'mainnet' || (kind === 'testnet' && testNetworksShown());
+  const kind = findNetworkConfig(id)?.kind;
+  return (
+    kind === 'mainnet' ||
+    kind === 'custom' ||
+    (kind === 'testnet' && testNetworksShown())
+  );
 }
-/** The networks the person can use now, in registry order. */
+/**
+ * The built-in networks the person can use now, in registry order: the ones
+ * cross-network features read (other-network balances, rekey status, account
+ * discovery) and dApps are offered. Never a custom network, so no address is
+ * sent to a node the person typed in except the active one.
+ */
 export function getAvailableNetworks(): NetworkId[] {
   return NETWORK_REGISTRY.filter((cfg) => isNetworkAvailable(cfg.id)).map(
     (cfg) => cfg.id
   );
+}
+/** What the network switcher lists: the available built-ins, then customs. */
+export function getSelectableNetworks(): NetworkId[] {
+  return [...getAvailableNetworks(), ...customNetworks.map((cfg) => cfg.id)];
+}
+/** False for a network with no block explorer (a custom network). */
+export function hasExplorer(id: NetworkId): boolean {
+  return (findNetworkConfig(id)?.explorer.tx ?? '') !== '';
 }
 export function getNetworkDisplayName(id: NetworkId): string {
   return getNetworkConfig(id).name;
@@ -280,14 +488,16 @@ export function validateRegistry(
     if (c.claims && !c.mimir) throw new Error('Claims require Mimir');
     if (c.messaging && (!c.mimir || !c.envoi))
       throw new Error('Messaging requires Mimir and Envoi');
+    [cfg.algod.url, cfg.indexer.url].forEach(https);
+    // A custom network has no explorer: its fields are empty.
     [
-      cfg.algod.url,
-      cfg.indexer.url,
       cfg.explorer.tx,
       cfg.explorer.address,
       cfg.explorer.asset,
       cfg.explorer.block,
-    ].forEach(https);
+    ].forEach((url) => {
+      if (!(cfg.kind === 'custom' && url === '')) https(url);
+    });
     [
       cfg.iconUrl,
       cfg.walletConnect?.logo,

@@ -1,0 +1,217 @@
+/**
+ * The node check for a custom network, run on add, on an edit that changes a
+ * URL or token, on every switch to it, and in the background at launch. The
+ * algod (`/v2/transactions/params`) and the indexer (the block at its
+ * `/health` round) must both answer, with no redirect, as the expected genesis
+ * ID and hash. Errors carry a fixed message: never the node's body, the URL
+ * or a token.
+ */
+import { NetworkError, type NetworkConfiguration } from '@/types/network';
+import { withTimeout } from '@/utils/withTimeout';
+import { errorKind } from '@/utils/logRedaction';
+import { getCustomNetworkTokens } from './customNetworkTokens';
+import {
+  fetchNoRedirect,
+  RedirectRefusedError,
+  type NoRedirectResponse,
+} from './noRedirectFetch';
+
+export const NODE_CHECK_TIMEOUT_MS = 10_000;
+
+export type NodeService = 'algod' | 'indexer';
+export type NodeCheckReason =
+  | 'unreachable'
+  | 'unauthorized'
+  | 'insecure-redirect'
+  | 'redirect'
+  | 'mismatch'
+  | 'no-blocks'
+  | 'bad-response'
+  | 'tokens-unreadable';
+
+export interface ReportedGenesis {
+  genesisId: string;
+  genesisHash: string;
+}
+
+function messageFor(
+  reason: NodeCheckReason,
+  service: NodeService | undefined,
+  reported: ReportedGenesis | undefined
+): string {
+  const node = `The ${service ?? 'algod'} node`;
+  switch (reason) {
+    case 'unreachable':
+      return `Couldn't reach the ${service ?? 'algod'} node. Check the URL and your connection.`;
+    case 'unauthorized':
+      return `${node} refused the token.`;
+    case 'insecure-redirect':
+      return `${node} redirected to an insecure address.`;
+    case 'redirect':
+      return `${node} redirected to another address. Enter the node's own address.`;
+    case 'mismatch':
+      return `${node} is on a different network (genesis ID ${reported?.genesisId ?? '?'}, hash ${reported?.genesisHash ?? '?'}).`;
+    case 'no-blocks':
+      return 'The indexer has no blocks yet.';
+    case 'bad-response':
+      return `${node} gave an unexpected answer.`;
+    case 'tokens-unreadable':
+      return "Couldn't read saved node tokens. Try again.";
+  }
+}
+
+/** A failed node check. `reported` is only the node's genesis ID and hash. */
+export class NodeCheckError extends NetworkError {
+  constructor(
+    public readonly reason: NodeCheckReason,
+    public readonly service?: NodeService,
+    public readonly reported?: ReportedGenesis
+  ) {
+    super(messageFor(reason, service, reported), '', reason);
+    this.name = 'NodeCheckError';
+  }
+}
+
+export interface NodeCheckInput {
+  algodUrl: string;
+  algodToken: string;
+  indexerUrl: string;
+  indexerToken: string;
+  genesisHash: string;
+  genesisId: string;
+}
+
+/** A value the node reported, cut to something safe to show. */
+function shown(value: unknown): string {
+  return typeof value === 'string'
+    ? value.replace(/[^\x21-\x7E]/g, '').slice(0, 64)
+    : '?';
+}
+
+async function get(
+  service: NodeService,
+  url: string,
+  headers: Record<string, string>
+): Promise<NoRedirectResponse> {
+  let response: NoRedirectResponse;
+  try {
+    response = await fetchNoRedirect(url, { headers });
+  } catch (error) {
+    if (error instanceof RedirectRefusedError)
+      throw new NodeCheckError('redirect', service);
+    throw new NodeCheckError('unreachable', service);
+  }
+  if (response.url && !response.url.startsWith('https:'))
+    throw new NodeCheckError('insecure-redirect', service);
+  if (response.status === 401 || response.status === 403)
+    throw new NodeCheckError('unauthorized', service);
+  return response;
+}
+
+async function jsonOf(
+  service: NodeService,
+  response: NoRedirectResponse
+): Promise<Record<string, unknown>> {
+  if (!response.ok) throw new NodeCheckError('bad-response', service);
+  try {
+    const body = await response.json();
+    if (body && typeof body === 'object')
+      return body as Record<string, unknown>;
+  } catch {
+    // Falls through to bad-response.
+  }
+  throw new NodeCheckError('bad-response', service);
+}
+
+function compare(
+  service: NodeService,
+  body: Record<string, unknown>,
+  expected: { genesisHash: string; genesisId: string }
+): void {
+  const genesisHash = body['genesis-hash'];
+  const genesisId = body['genesis-id'];
+  if (typeof genesisHash !== 'string' || typeof genesisId !== 'string')
+    throw new NodeCheckError('bad-response', service);
+  if (genesisHash !== expected.genesisHash || genesisId !== expected.genesisId)
+    throw new NodeCheckError('mismatch', service, {
+      genesisId: shown(genesisId),
+      genesisHash: shown(genesisHash),
+    });
+}
+
+async function checkAlgod(input: NodeCheckInput): Promise<void> {
+  const headers: Record<string, string> = input.algodToken
+    ? { 'X-Algo-API-Token': input.algodToken }
+    : {};
+  const response = await get(
+    'algod',
+    `${input.algodUrl}/v2/transactions/params`,
+    headers
+  );
+  compare('algod', await jsonOf('algod', response), input);
+}
+
+async function checkIndexer(input: NodeCheckInput): Promise<void> {
+  const headers: Record<string, string> = input.indexerToken
+    ? { 'X-Indexer-API-Token': input.indexerToken }
+    : {};
+  // The health round, not block 1: an indexer started after genesis holds no
+  // block 1.
+  const health = await get('indexer', `${input.indexerUrl}/health`, headers);
+  if (health.status === 404) throw new NodeCheckError('no-blocks', 'indexer');
+  const round = (await jsonOf('indexer', health)).round;
+  if (typeof round !== 'number' || !Number.isSafeInteger(round) || round <= 0)
+    throw new NodeCheckError('no-blocks', 'indexer');
+  const block = await get(
+    'indexer',
+    `${input.indexerUrl}/v2/blocks/${round}`,
+    headers
+  );
+  compare('indexer', await jsonOf('indexer', block), input);
+}
+
+function bounded(service: NodeService, check: Promise<void>): Promise<void> {
+  return withTimeout(
+    check,
+    NODE_CHECK_TIMEOUT_MS,
+    () => new NodeCheckError('unreachable', service)
+  );
+}
+
+/**
+ * Both nodes, in parallel. Throws NodeCheckError (the algod's first when both
+ * fail); logs only the error's kind.
+ */
+export async function checkNodeIdentity(input: NodeCheckInput): Promise<void> {
+  const [algod, indexer] = await Promise.allSettled([
+    bounded('algod', checkAlgod(input)),
+    bounded('indexer', checkIndexer(input)),
+  ]);
+  for (const result of [algod, indexer]) {
+    if (result.status === 'rejected') {
+      const error =
+        result.reason instanceof NodeCheckError
+          ? result.reason
+          : new NodeCheckError('bad-response');
+      console.warn('[nodeIdentity] node check failed:', error.reason);
+      if (!(result.reason instanceof NodeCheckError))
+        console.warn('[nodeIdentity] unexpected:', errorKind(result.reason));
+      throw error;
+    }
+  }
+}
+
+/** The check for an installed custom network, with its saved tokens. */
+export function assertCustomNodeIdentity(
+  cfg: NetworkConfiguration
+): Promise<void> {
+  const tokens = getCustomNetworkTokens(cfg.id);
+  return checkNodeIdentity({
+    algodUrl: cfg.algod.url,
+    algodToken: tokens.algod,
+    indexerUrl: cfg.indexer.url,
+    indexerToken: tokens.indexer,
+    genesisHash: cfg.genesisHash,
+    genesisId: cfg.genesisId,
+  });
+}

@@ -1,7 +1,7 @@
 import { Buffer } from 'buffer';
 import { getActiveNetworkId } from './activeNetwork';
 import { withTimeout } from '@/utils/withTimeout';
-import { fetchBuffered } from '@/utils/fetchBuffered';
+import { fetchBuffered, type BufferedResponse } from '@/utils/fetchBuffered';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 import {
   getRekeyObservation,
@@ -27,7 +27,14 @@ import {
   TransactionMaybeSubmittedError,
   TransactionPendingError,
 } from '@/types/network';
-import { getNetworkConfig, isFeatureAvailable } from './config';
+import {
+  findNetworkConfig,
+  getNetworkConfig,
+  isFeatureAvailable,
+  onCustomNetworksChanged,
+} from './config';
+import { getCustomNetworkTokens } from './customNetworkTokens';
+import { fetchNoRedirect, NoRedirectHTTPClient } from './noRedirectFetch';
 import { isAlreadySubmittedError } from './alreadySubmitted';
 import {
   toAssetSearchResult,
@@ -119,9 +126,22 @@ export class NetworkService {
   // probe settling later (last-issued wins, not last-settled).
   private healthCheckSeq = 0;
 
+  // A custom network's tokens come from the private token map, never from its
+  // config (whose tokens are always empty); a built-in's from its config.
+  private readonly algodToken: string;
+  private readonly indexerToken: string;
+
   private constructor(networkId: NetworkId) {
     this.currentNetworkId = networkId;
     this.config = getNetworkConfig(networkId);
+    if (this.config.kind === 'custom') {
+      const tokens = getCustomNetworkTokens(networkId);
+      this.algodToken = tokens.algod;
+      this.indexerToken = tokens.indexer;
+    } else {
+      this.algodToken = this.config.algod.token;
+      this.indexerToken = this.config.indexer.token;
+    }
     this.initializeClients();
     this.mimirService = MimirApiService.forNetwork(networkId) ?? undefined;
 
@@ -137,6 +157,12 @@ export class NetworkService {
 
   static getInstance(id: NetworkId = getActiveNetworkId()): NetworkService {
     let instance = this.instances.get(id);
+    // A custom network instance built with tokens since changed (read again
+    // after a failed launch read) is rebuilt.
+    if (instance && !instance.tokensCurrent()) {
+      this.instances.delete(id);
+      instance = undefined;
+    }
     if (!instance) {
       instance = new NetworkService(id);
       this.instances.set(id, instance);
@@ -144,14 +170,55 @@ export class NetworkService {
     return instance;
   }
 
+  private tokensCurrent(): boolean {
+    if (this.config.kind !== 'custom') return true;
+    const tokens = getCustomNetworkTokens(this.currentNetworkId);
+    return (
+      tokens.algod === this.algodToken && tokens.indexer === this.indexerToken
+    );
+  }
+
+  /**
+   * Drop cached custom network instances whose config was edited or deleted,
+   * so the next getInstance builds one from the new config.
+   */
+  static evictStaleCustomInstances(): void {
+    for (const [id, instance] of this.instances) {
+      if (
+        instance.config.kind === 'custom' &&
+        findNetworkConfig(id) !== instance.config
+      )
+        this.instances.delete(id);
+    }
+  }
+
   private initializeClients(): void {
+    if (this.config.kind === 'custom') {
+      // A custom network's nodes never redirect the wallet anywhere.
+      this.algodClient = new algosdk.Algodv2(
+        new NoRedirectHTTPClient(
+          'X-Algo-API-Token',
+          this.algodToken,
+          this.config.algod.url
+        ),
+        ''
+      );
+      this.indexerClient = new algosdk.Indexer(
+        new NoRedirectHTTPClient(
+          'X-Indexer-API-Token',
+          this.indexerToken,
+          this.config.indexer.url
+        )
+      );
+      return;
+    }
     this.algodClient = new algosdk.Algodv2(
-      this.config.algod.token,
+      this.algodToken,
       this.config.algod.url,
       this.config.algod.port
     );
     this.indexerClient = new algosdk.Indexer(
-      this.config.indexer.token,
+      this.indexerToken,
       this.config.indexer.url,
       this.config.indexer.port
     );
@@ -275,7 +342,7 @@ export class NetworkService {
         indexerHealth: isIndexerHealthy,
       };
     } catch (error) {
-      console.error('Network health check failed:', error);
+      console.error('Network health check failed:', redactError(error));
       return {
         isConnected: false,
         lastSync: Date.now(),
@@ -1879,6 +1946,37 @@ export class NetworkService {
   }
 
   /**
+   * One indexer GET for asset search, read whole within the request deadline.
+   * A custom network's goes through the no-redirect fetch with its token in
+   * the indexer token header.
+   */
+  private indexerSearchGet(url: string): Promise<BufferedResponse> {
+    if (this.config.kind !== 'custom')
+      return fetchBuffered(
+        url,
+        { headers: { 'X-API-Key': this.indexerToken || '' } },
+        NetworkService.REQUEST_TIMEOUT_MS
+      );
+    return this.withTimeout(
+      (async (): Promise<BufferedResponse> => {
+        const response = await fetchNoRedirect(url, {
+          headers: this.indexerToken
+            ? { 'X-Indexer-API-Token': this.indexerToken }
+            : {},
+        });
+        const text = await response.text();
+        return {
+          ok: response.ok,
+          status: response.status,
+          statusText: response.statusText,
+          json: async () => JSON.parse(text),
+        };
+      })(),
+      'asset search'
+    );
+  }
+
+  /**
    * Search for assets by name or unit name using the indexer
    */
   async searchAssets(
@@ -1908,15 +2006,7 @@ export class NetworkService {
       const url = `${this.config.indexer.url}/v2/assets?${params.toString()}`;
 
       // Make direct HTTP request
-      const response = await fetchBuffered(
-        url,
-        {
-          headers: {
-            'X-API-Key': this.config.indexer.token || '',
-          },
-        },
-        NetworkService.REQUEST_TIMEOUT_MS
-      );
+      const response = await this.indexerSearchGet(url);
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -1934,15 +2024,7 @@ export class NetworkService {
 
         const unitUrl = `${this.config.indexer.url}/v2/assets?${unitParams.toString()}`;
 
-        const unitResponse = await fetchBuffered(
-          unitUrl,
-          {
-            headers: {
-              'X-API-Key': this.config.indexer.token || '',
-            },
-          },
-          NetworkService.REQUEST_TIMEOUT_MS
-        );
+        const unitResponse = await this.indexerSearchGet(unitUrl);
 
         if (unitResponse.ok) {
           const unitData = await unitResponse.json();
@@ -2111,3 +2193,6 @@ export class NetworkService {
     return info;
   }
 }
+
+// An edited or deleted custom network's cached service is dropped.
+onCustomNetworksChanged(() => NetworkService.evictStaleCustomInstances());
