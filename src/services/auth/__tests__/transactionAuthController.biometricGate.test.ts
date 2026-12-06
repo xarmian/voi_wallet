@@ -596,6 +596,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
     FLOW_LAPSE_TITLE,
     FLOW_WITHHELD_BEFORE_SEND_MESSAGE,
   } = require('@/services/auth/flowLapse');
+  const activeNetworkScope = require('@/services/network/activeNetwork');
   const flowLapseScope = {
     flowLapsedSince,
     FLOW_LAPSE_TITLE,
@@ -629,6 +630,10 @@ describe('remote batch submission ownership (TASK-418)', () => {
       PENDING_TRANSACTION_ALERT,
       // The callbacks' flow-lapse withhold check (TASK-531).
       ...flowLapseScope,
+      // The callbacks' active-network check before their own submit (the
+      // real one: netId is the active network here).
+      assertActiveNetwork: activeNetworkScope.assertActiveNetwork,
+      NetworkChangedError: activeNetworkScope.NetworkChangedError,
       Toast: { show: noop },
       redactError: (e: unknown) => e,
       setIsSwapping: noop,
