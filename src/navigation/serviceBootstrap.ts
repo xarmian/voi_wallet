@@ -18,6 +18,7 @@ import {
 } from '@/services/notifications/subscribePass';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { removeRetiredNetworkPrefs } from '@/services/network/retiredPrefs';
+import { startRekeyRefill } from '@/store/rekeyRefill';
 import { reconcilePendingUpgrades } from '@/services/wallet/pendingUpgrades';
 import { startSaltRescanAfterUnlock } from '@/services/wallet/postQuantumRescan';
 import { ledgerTransportService } from '@/services/ledger/transport';
@@ -155,6 +156,11 @@ export const initializeServices = async ({
           );
         });
     }
+
+    // After a rekey invalidation clears the per-network display status, read
+    // it again for every account on the active network. A signer device
+    // reads no network.
+    const stopRekeyRefill = isSignerMode ? undefined : startRekeyRefill();
 
     // Variables for cleanup - only defined if services are initialized
     let wcService: WalletConnectService | null = null;
@@ -454,6 +460,7 @@ export const initializeServices = async ({
         // would otherwise still perform its batched write. Done ahead of the
         // unregister calls so a throw there cannot skip it.
         invalidateAccountSubscribePasses();
+        stopRekeyRefill?.();
         if (wcService && onProposal) {
           wcService.off?.('session_proposal', onProposal);
         }
