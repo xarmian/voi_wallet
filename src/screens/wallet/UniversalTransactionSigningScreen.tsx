@@ -1100,12 +1100,17 @@ export function TransactionReview({
   // blocks the request. The signer recomputes the same plan and signs only
   // these bytes.
   // -------------------------------------------------------------------------
+  // A pre-signed entry is passed through, never signed with Falcon, so it
+  // needs no quote (the signer fetches none for it either).
   const needsFeeQuote = useMemo(
     () =>
       entrySigners.some(
-        (e) => e.kind === 'sign' && e.resolution.scheme === 'falcon'
+        (e, index) =>
+          e.kind === 'sign' &&
+          e.resolution.scheme === 'falcon' &&
+          !isPreSignedEntry(walletTransactions[index])
       ),
-    [entrySigners]
+    [entrySigners, walletTransactions]
   );
   const [feeAttempt, setFeeAttempt] = useState(0);
   const feeQuoteKey = `${resolutionKey}|${feeAttempt}`;

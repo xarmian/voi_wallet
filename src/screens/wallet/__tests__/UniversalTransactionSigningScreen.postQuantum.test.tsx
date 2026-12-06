@@ -441,6 +441,8 @@ describe('post-quantum fees on the review', () => {
     const params = mockModalProps.request.walletConnectParams;
     expect(params.transactions).toBe(entries);
     expect(params).not.toHaveProperty('reviewedPostQuantumSigners');
+    // Nothing is signed with Falcon, so no fee quote is read.
+    expect(mockGetSuggestedParams).not.toHaveBeenCalled();
   });
 
   it('two taps on Approve while the acknowledgement is read from storage open the auth modal once', async () => {
