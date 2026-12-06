@@ -1,8 +1,13 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch } from 'react-native';
 import { AccountMetadata, AccountType } from '@/types/wallet';
+import type { NetworkId } from '@/types/network';
 import { useCurrentNetwork } from '@/store/networkStore';
-import { useRekeyDisplayStatus } from '@/store/rekeyDisplayStatus';
+import {
+  useRekeyDisplayStatuses,
+  type RekeyDisplayEntry,
+} from '@/store/rekeyDisplayStatus';
+import { getNetworkConfig } from '@/services/network/config';
 
 import { truncateAddress } from '@/services/walletconnect/utils';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -15,35 +20,49 @@ interface AccountSelectionItemProps {
   account: AccountMetadata;
   isSelected: boolean;
   onToggleSelection: (accountId: string) => void;
+  /** The networks the session asks for, one label each; default the active one. */
+  networkIds?: NetworkId[];
+}
+
+// A known self hides a stale REKEYED type, as the account list does. This row
+// never confirms custody, so a rekeyed label stays neutral (Codex pass C #1).
+function typeLabelFor(
+  account: AccountMetadata,
+  displayRekey: RekeyDisplayEntry | undefined
+): string {
+  return displayRekey?.status === 'delegated'
+    ? REKEYED_CHECKING
+    : displayRekey?.status === 'self'
+      ? account.type === AccountType.REKEYED
+        ? ''
+        : account.type
+      : account.type === AccountType.REKEYED
+        ? REKEYED_CHECKING
+        : account.type;
 }
 
 export default function AccountSelectionItem({
   account,
   isSelected,
   onToggleSelection,
+  networkIds,
 }: AccountSelectionItemProps) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   // TASK-458: label from the last refresh's display-only rekey status; the
   // stored type is the fallback only when that is unknown. Display only:
-  // proposal eligibility reads chain (resolveProposalEligibility).
-  const displayRekey = useRekeyDisplayStatus(
-    account.address,
-    useCurrentNetwork()
-  );
-  // A known self hides a stale REKEYED type, as the account list does. This
-  // row never confirms custody, so a rekeyed label stays neutral (Codex pass
-  // C #1).
-  const typeLabel =
-    displayRekey?.status === 'delegated'
-      ? REKEYED_CHECKING
-      : displayRekey?.status === 'self'
-        ? account.type === AccountType.REKEYED
-          ? ''
-          : account.type
-        : account.type === AccountType.REKEYED
-          ? REKEYED_CHECKING
-          : account.type;
+  // proposal eligibility reads chain (resolveProposalEligibility). Each
+  // requested network is read on its own: rekey state differs per network.
+  const activeNetwork = useCurrentNetwork();
+  const networks = networkIds?.length ? networkIds : [activeNetwork];
+  const displayRekeys = useRekeyDisplayStatuses(account.address, networks);
+  const typeLabels =
+    networks.length === 1
+      ? [typeLabelFor(account, displayRekeys[0])]
+      : networks.map((networkId, index) => {
+          const label = typeLabelFor(account, displayRekeys[index]);
+          return label ? `${getNetworkConfig(networkId).name}: ${label}` : '';
+        });
 
   const handlePress = () => {
     onToggleSelection(account.id);
@@ -53,7 +72,7 @@ export default function AccountSelectionItem({
   // as shown (label, address, type) and carries the Switch's value; an
   // unlabelled account starts with the address, announced once.
   const shortAddress = truncateAddress(account.address);
-  const rowLabel = [account.label, shortAddress, typeLabel]
+  const rowLabel = [account.label, shortAddress, ...typeLabels]
     .filter(Boolean)
     .join(', ');
 
@@ -74,7 +93,13 @@ export default function AccountSelectionItem({
           <Text style={styles.accountLabel}>{account.label}</Text>
           <Text style={styles.accountAddress}>{shortAddress}</Text>
         </View>
-        <Text style={styles.accountType}>{typeLabel}</Text>
+        <View>
+          {typeLabels.map((label, index) => (
+            <Text key={networks[index]} style={styles.accountType}>
+              {label}
+            </Text>
+          ))}
+        </View>
       </View>
 
       {/* Hidden: the row above speaks and toggles for it. A sighted tap on

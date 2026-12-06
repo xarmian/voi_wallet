@@ -41,6 +41,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import {
+  getNetworkByChainId,
   getProposalChains,
   namespaceChains,
   resolveProposalEligibility,
@@ -195,6 +196,12 @@ export function ConnectReview({
     Awaited<ReturnType<typeof resolveProposalEligibility>>
   >([]);
   const [approvedChains, setApprovedChains] = useState<string[]>([]);
+  // One account label per requested chain, each read on its own network.
+  const requestedNetworkIds = useMemo(
+    () =>
+      approvedChains.flatMap((chainId) => getNetworkByChainId(chainId) ?? []),
+    [approvedChains]
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [accounts, setAccounts] = useState<AccountMetadata[]>([]);
   const [selectedAccountIds, setSelectedAccountIds] = useState<Set<string>>(
@@ -581,6 +588,7 @@ export function ConnectReview({
             account={account}
             isSelected={selectedAccountIds.has(account.id)}
             onToggleSelection={handleToggleAccountSelection}
+            networkIds={requestedNetworkIds}
           />
           {(() => {
             const chains =
