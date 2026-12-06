@@ -8,8 +8,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * leaving the screen goes back to it; only an open scanner is replaced. A
  * signing link needs a set-up wallet (Main in the root stack), and no link
  * lands on top of an open review: both are refused with an alert. A review is
- * open when one is anywhere on the focused path: in the root stack, or in the
- * stack of the focused tab.
+ * open when one is anywhere in the navigation tree: in the root stack, or in
+ * any tab's stack, focused or not, and under a root modal too.
  */
 
 import { Alert } from 'react-native';
@@ -313,18 +313,38 @@ describe('links over the root stack', () => {
     });
   });
 
-  it('a review in a tab that is not focused does not refuse a link', async () => {
-    const nav = open([
+  describe.each([
+    [
+      'UniversalTransactionSigning in Home while Settings is focused',
       mainWith('Settings', {
         Home: stack(['HomeMain', 'Swap', 'UniversalTransactionSigning']),
         Settings: stack(['SettingsMain']),
       }),
-    ]);
-    expect(await service.testDeepLink(KEYREG)).toBe(true);
-    const action = dispatched(nav);
-    expect(action.type).toBe('PUSH');
-    expect(action.payload.name).toBe('KeyregConfirm');
-    expect(alert).not.toHaveBeenCalled();
+      [] as RouteSpec[],
+    ],
+    [
+      'TransactionConfirmation in Home while NFTs is focused',
+      mainWith('NFTs', {
+        Home: stack(['HomeMain', 'Send', 'TransactionConfirmation']),
+        NFTs: stack(['NFTMain']),
+      }),
+      [] as RouteSpec[],
+    ],
+    [
+      'RekeyAccount in Settings under a root modal',
+      mainWith('Settings', {
+        Settings: stack(['SettingsMain', 'RekeyAccount']),
+      }),
+      ['LedgerAccountImport'] as RouteSpec[],
+    ],
+  ])('with %s', (_name, main, above) => {
+    it.each([
+      ['keyreg', KEYREG],
+      ['payment', PAYMENT],
+    ])('a %s link is refused', async (_type, url) => {
+      const nav = open([main, ...above]);
+      await expectRefused(nav, url, REQUEST_OPEN);
+    });
   });
 
   it('over Onboarding a legacy receive link is refused', async () => {

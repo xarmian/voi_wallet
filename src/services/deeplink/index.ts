@@ -100,10 +100,12 @@ const INVALID_LINK_MESSAGE =
 
 // Routes that are a request the person is reviewing: a link never lands on
 // top of one, and a notification tap waits for it to close. One counts
-// anywhere on the focused path, so in the root stack (KeyregConfirm,
-// AppCallConfirm, AppInfoModal) or in the stack of the focused tab
-// (TransactionConfirmation in Home or NFTs, RekeyAccount in Settings);
-// UniversalTransactionSigning and RemoteSignerTransactionReview are in both.
+// anywhere in the navigation tree: in the root stack (KeyregConfirm,
+// AppCallConfirm, AppInfoModal) or in any tab's stack, focused or not, and
+// under a root modal too (TransactionConfirmation in Home or NFTs,
+// RekeyAccount in Settings); UniversalTransactionSigning and
+// RemoteSignerTransactionReview are in both. Links and taps that go into a tab
+// land in its stack whichever tab is focused, so an unfocused one counts.
 const REVIEW_ROUTES: readonly string[] = [
   'UniversalTransactionSigning',
   'TransactionConfirmation',
@@ -114,28 +116,20 @@ const REVIEW_ROUTES: readonly string[] = [
   'RemoteSignerTransactionReview',
 ];
 
-/** Navigator state as far as the focused-path walk reads it (may be partial). */
-type FocusedPathState = {
-  index?: number;
-  routes: readonly { name: string; state?: FocusedPathState }[];
+/** Navigator state as far as the tree walk reads it (may be partial). */
+type RouteTreeState = {
+  routes: readonly { name: string; state?: RouteTreeState }[];
 };
 
-/**
- * The names of the routes along the focused path: every route of the given
- * navigator, then of the navigator its focused route holds, down to a route
- * with no nested state. A partial state with no usable index focuses its last
- * route.
- */
-function focusedPathRouteNames(state: FocusedPathState | undefined): string[] {
+/** The names of every route in the navigation tree, nested navigators included. */
+function routeTreeNames(state: RouteTreeState | undefined): string[] {
   const names: string[] = [];
-  let current = state;
-  while (current && current.routes.length > 0) {
-    const { routes, index } = current;
-    for (const route of routes) names.push(route.name);
-    const focused =
-      (typeof index === 'number' ? routes[index] : undefined) ??
-      routes[routes.length - 1];
-    current = focused.state;
+  const pending = state ? [state] : [];
+  for (let current = pending.pop(); current; current = pending.pop()) {
+    for (const route of current.routes) {
+      names.push(route.name);
+      if (route.state) pending.push(route.state);
+    }
   }
   return names;
 }
@@ -783,14 +777,13 @@ export class DeepLinkService {
   }
 
   /**
-   * A review is open: the review host is showing, or a review route is on the
-   * focused path (the root stack, or the stack of the focused tab). A review
-   * in a tab that isn't focused doesn't count.
+   * A review is open: the review host is showing, or a review route is
+   * anywhere in the navigation tree (see REVIEW_ROUTES).
    */
   private isReviewOpen(): boolean {
     return (
       this.isReviewHostShowing() ||
-      focusedPathRouteNames(this.navigationRef?.getRootState()).some((name) =>
+      routeTreeNames(this.navigationRef?.getRootState()).some((name) =>
         REVIEW_ROUTES.includes(name)
       )
     );

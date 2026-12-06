@@ -3,8 +3,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 /**
- * A notification tap that arrives while a request is open (a review route on
- * the focused path: in the root stack, or in the focused tab's stack) waits
+ * A notification tap that arrives while a request is open (a review route
+ * anywhere in the navigation tree: the root stack, or any tab's stack) waits
  * for the person to leave it, then goes where it always went, once. It never
  * puts Main over the request, or a new Home over it.
  */
@@ -35,12 +35,12 @@ const flush = async () => {
   for (let i = 0; i < 80; i++) await Promise.resolve();
 };
 
-/** Main, Home focused, with the Home tab's stack holding `homeStack`. */
-const mainWithHome = (homeStack: string[]) => ({
+/** Main, with the Home tab's stack holding `homeStack`; Home focused unless `tab` says Settings. */
+const mainWithHome = (homeStack: string[], tab = 0) => ({
   key: 'Main-0',
   name: 'Main',
   state: {
-    index: 0,
+    index: tab,
     routes: [
       {
         key: 'Home-0',
@@ -60,6 +60,8 @@ describe('a notification tap while a review route is open', () => {
   let names: string[];
   // When set, the root stack is [Main] with this as the Home tab's stack.
   let homeStack: string[] | null;
+  // The focused tab of Main when homeStack is set: 0 Home, 1 Settings.
+  let focusedTab: number;
   const stateListeners = new Set<() => void>();
   const nav = {
     isReady: jest.fn(() => true),
@@ -68,7 +70,11 @@ describe('a notification tap while a review route is open', () => {
     getCurrentRoute: jest.fn(),
     getRootState: () =>
       homeStack
-        ? { key: 'root-stack', index: 0, routes: [mainWithHome(homeStack)] }
+        ? {
+            key: 'root-stack',
+            index: 0,
+            routes: [mainWithHome(homeStack, focusedTab)],
+          }
         : {
             key: 'root-stack',
             index: names.length - 1,
@@ -87,6 +93,7 @@ describe('a notification tap while a review route is open', () => {
   beforeEach(() => {
     names = ['Main'];
     homeStack = null;
+    focusedTab = 0;
     stateListeners.clear();
     nav.navigate.mockReset();
     nav.dispatch.mockReset();
@@ -156,5 +163,23 @@ describe('a notification tap while a review route is open', () => {
       screen: 'Home',
       params: { screen: 'HomeMain' },
     });
+  });
+
+  it('switching tabs away from the review does not release the tap', async () => {
+    const tap = tapHandler();
+
+    homeStack = ['HomeMain', 'Swap', 'UniversalTransactionSigning'];
+    await tap({ type: 'payment' }, 'n-3');
+    await flush();
+
+    focusedTab = 1;
+    emitState();
+    await flush();
+    expect(nav.navigate).not.toHaveBeenCalled();
+
+    homeStack = ['HomeMain'];
+    emitState();
+    await flush();
+    expect(nav.navigate).toHaveBeenCalledTimes(1);
   });
 });
