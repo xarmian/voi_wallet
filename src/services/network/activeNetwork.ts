@@ -19,3 +19,21 @@ export function assertActiveNetwork(id: string): void {
   const active = getActiveNetworkId();
   if (active !== id) throw new NetworkChangedError(active);
 }
+/** A signing request that names no network: it is refused, never guessed. */
+export class RequestNetworkMissingError extends Error {
+  constructor() {
+    super('This request names no network. Nothing was signed or sent.');
+    this.name = 'RequestNetworkMissingError';
+  }
+}
+/**
+ * The request's network, which must be named and must be the active one.
+ * Throws RequestNetworkMissingError when it is missing and NetworkChangedError
+ * when it isn't active.
+ */
+export function requireRequestNetwork(
+  id: string | null | undefined
+): asserts id is string {
+  if (!id) throw new RequestNetworkMissingError();
+  assertActiveNetwork(id);
+}

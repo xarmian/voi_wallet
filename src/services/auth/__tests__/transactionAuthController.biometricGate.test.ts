@@ -178,8 +178,10 @@ const mockGetLedgerSigningInfo =
 const mockSignTransaction = UnifiedTransactionSigner.getInstance()
   .signTransaction as jest.Mock;
 
+// A signing request names its network: one that doesn't is refused.
 const softwareRequest = {
   account: { address: 'ADDR', type: AccountType.STANDARD },
+  networkId: DEFAULT_NETWORK_ID,
   pin: undefined,
 } as any;
 

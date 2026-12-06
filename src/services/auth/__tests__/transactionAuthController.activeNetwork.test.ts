@@ -1,6 +1,7 @@
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import {
   NetworkChangedError,
+  RequestNetworkMissingError,
   setActiveNetworkResolver,
 } from '@/services/network/activeNetwork';
 // Signing follows the active network. A request for another network does not
@@ -323,4 +324,46 @@ it('a Ledger flow: a switch during the confirmation prompt stops signing before 
   expect(mockSignTransaction).not.toHaveBeenCalled();
   expect(controller.getState().state).toBe('error');
   expect(controller.getState().error?.message).toBe(changedTo(ALGO));
+});
+
+describe('a request that names no network', () => {
+  const unnamed = () =>
+    ({
+      type: 'voi_transfer',
+      account: { address: 'ADDR', type: AccountType.STANDARD },
+      transferParams: { from: 'ADDR', to: 'ADDR', amount: 1 },
+    }) as any;
+
+  it('is refused before authentication: no key, no signer', async () => {
+    const controller = new TransactionAuthController();
+    await controller.initializeSigningFlow(unnamed());
+    await flush();
+    expect(controller.getState().state).toBe('error');
+    expect(controller.getState().error).toBeInstanceOf(
+      RequestNetworkMissingError
+    );
+    expect(controller.getState().error?.message).toBe(
+      'This request names no network. Nothing was signed or sent.'
+    );
+    expect(SecureKeyManager.getSigningInfo).not.toHaveBeenCalled();
+    expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
+    expect(mockSignTransaction).not.toHaveBeenCalled();
+  });
+
+  it('is refused at signing too, before any key is read', async () => {
+    const controller = new TransactionAuthController();
+    const request = transfer(VOI);
+    await controller.initializeSigningFlow(request);
+    await flush();
+    expect(controller.getState().state).toBe('authenticating');
+    // The request loses its network after the flow started.
+    delete request.transferParams.networkId;
+    await controller.authenticateWithPin('123456');
+    await flush();
+    expect(mockSignTransaction).not.toHaveBeenCalled();
+    expect(controller.getState().state).toBe('error');
+    expect(controller.getState().error).toBeInstanceOf(
+      RequestNetworkMissingError
+    );
+  });
 });

@@ -46,8 +46,11 @@ import { RemoteSignerService } from '@/services/remoteSigner';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { verifyRemoteSignerResponse } from '@/utils/signatureVerification';
 import { NetworkId, TransactionRejectedError } from '@/types/network';
-import { NetworkService } from '@/services/network';
-import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import {
+  assertActiveNetwork,
+  RequestNetworkMissingError,
+  requireRequestNetwork,
+} from '@/services/network/activeNetwork';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import { getRekeyStateStrict } from '@/store/walletStore';
 import { errorKind, redactError } from '@/utils/logRedaction';
@@ -572,7 +575,7 @@ export class TransactionAuthController {
 
     try {
       // A request for a network that isn't active never reaches authentication.
-      assertActiveNetwork(this.getRequestNetworkId());
+      requireRequestNetwork(this.getRequestNetworkId());
       // Determine authentication requirements BEFORE transitioning to authenticating state
       // This ensures the correct flow flags are set before the UI renders
       await this.determineAuthRequirements(request.account);
@@ -620,7 +623,12 @@ export class TransactionAuthController {
     }
   }
 
-  private getRequestNetworkId(): NetworkId {
+  /**
+   * The network the request names, or null when it names none. There is no
+   * fallback to the active network: a request without one is refused
+   * (requireRequestNetwork), so the network check can never pass by default.
+   */
+  private getRequestNetworkId(): NetworkId | null {
     const request = this.currentRequest;
     return (
       request?.walletConnectParams?.sessionBinding?.networkId ??
@@ -629,8 +637,15 @@ export class TransactionAuthController {
       request?.keyregParams?.networkId ??
       request?.applParams?.networkId ??
       request?.networkId ??
-      NetworkService.getInstance().getCurrentNetworkId()
+      null
     );
+  }
+
+  /** The request's network; throws RequestNetworkMissingError if it has none. */
+  private requestNetworkId(): NetworkId {
+    const id = this.getRequestNetworkId();
+    if (!id) throw new RequestNetworkMissingError();
+    return id;
   }
 
   /**
@@ -647,7 +662,7 @@ export class TransactionAuthController {
 
       const signingInfo = await SecureKeyManager.getSigningInfo(
         account.address,
-        this.getRequestNetworkId()
+        this.requestNetworkId()
       );
       const allAccounts = await MultiAccountWalletService.getAllAccounts();
       const isRemoteSigner = allAccounts.some(
@@ -1905,7 +1920,7 @@ export class TransactionAuthController {
     if (this.refuseWhileSignerAlive()) return;
     // A switch since the flow started ends it before any key is read.
     try {
-      assertActiveNetwork(this.getRequestNetworkId());
+      requireRequestNetwork(this.getRequestNetworkId());
     } catch (error) {
       this.settleReviewCapability();
       this.updateState({ state: 'error', error: error as Error });
@@ -1929,7 +1944,7 @@ export class TransactionAuthController {
     // Checked again after the last await before the signer: a switch while the
     // PIN check ran ends the flow too. Nothing below awaits until the signer.
     try {
-      assertActiveNetwork(this.getRequestNetworkId());
+      requireRequestNetwork(this.getRequestNetworkId());
     } catch (error) {
       this.settleReviewCapability();
       this.updateState({ state: 'error', error: error as Error });
@@ -2902,7 +2917,7 @@ export class TransactionAuthController {
         });
         return;
       }
-      const networkId = this.getRequestNetworkId();
+      const networkId = this.requestNetworkId();
       const rekey = await getRekeyStateStrict(
         request.account.address,
         networkId
@@ -3194,7 +3209,7 @@ export class TransactionAuthController {
       // Submitted only on the active network: a switch during the QR round
       // trip ends the flow with nothing sent.
       assertActiveNetwork(request.net as NetworkId);
-      assertActiveNetwork(this.getRequestNetworkId());
+      requireRequestNetwork(this.getRequestNetworkId());
 
       // Submit the signed transactions
       const { txId: transactionId, confirmed } =
