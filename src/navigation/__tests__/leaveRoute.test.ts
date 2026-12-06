@@ -1,8 +1,9 @@
 /**
  * Leaving a screen: back when there is a screen behind it, otherwise replace
- * it with Home. A link opens some screens (Keyreg, AppCall, AppInfo) by
- * replacing Main, so the root stack holds only that screen; navigating to
- * Home from there pushes Home and keeps the screen under it.
+ * it with Home. A link pushes its screen (Keyreg, AppCall, AppInfo) over the
+ * root, so normally Main is behind it and leaving goes back. Replacing with
+ * Home guards a screen with nothing behind it; navigating to Home from there
+ * would push Home and keep the screen under it.
  */
 
 import {
@@ -23,7 +24,7 @@ const options = {
   routeGetIdList: {},
 };
 
-/** The root stack after a link replaced Main with KeyregConfirm. */
+/** A root stack holding only KeyregConfirm, with nothing behind it. */
 function linkOpenedRoot() {
   const router = StackRouter({});
   const initial = router.getInitialState(options);
