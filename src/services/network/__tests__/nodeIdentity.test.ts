@@ -360,3 +360,60 @@ describe('a node that echoes its token in an error', () => {
     for (const arg of logged) expect(textOf(arg)).not.toContain(ALGOD_TOKEN);
   });
 });
+
+describe('the failure warning', () => {
+  const FAILED = '[nodeIdentity] node check failed:';
+  const warnings = () =>
+    (console.warn as jest.Mock).mock.calls.map((call) =>
+      call.map((arg: unknown) =>
+        typeof arg === 'string' ? arg : JSON.stringify(arg)
+      )
+    );
+
+  it('names the service and the HTTP status, never the URL, body or token', async () => {
+    answering((url) =>
+      url.endsWith('/health')
+        ? fakeResponse(
+            { message: `down ${INDEXER_TOKEN} at ${FIXTURE_INDEXER_URL}` },
+            503
+          )
+        : undefined
+    );
+    const error = await failure();
+    expect([error.reason, error.service, error.status]).toEqual([
+      'bad-response',
+      'indexer',
+      503,
+    ]);
+    expect(console.warn).toHaveBeenCalledWith(
+      FAILED,
+      'bad-response',
+      'indexer',
+      503
+    );
+    for (const args of warnings())
+      for (const arg of args) {
+        expect(arg).not.toMatch(/https?:|fixture\.example|down/);
+        expect(arg).not.toContain(INDEXER_TOKEN);
+        expect(arg).not.toContain(ALGOD_TOKEN);
+      }
+  });
+
+  it('says there was no HTTP status when the node was not reached', async () => {
+    answering((url) =>
+      url.startsWith(FIXTURE_ALGOD_URL)
+        ? Promise.reject(new TypeError(`failed ${FIXTURE_ALGOD_URL}`))
+        : undefined
+    );
+    const error = await failure();
+    expect(error.status).toBeUndefined();
+    expect(console.warn).toHaveBeenCalledWith(
+      FAILED,
+      'unreachable',
+      'algod',
+      'no HTTP status'
+    );
+    for (const args of warnings())
+      for (const arg of args) expect(arg).not.toMatch(/https?:/);
+  });
+});

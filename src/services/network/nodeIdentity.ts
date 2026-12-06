@@ -60,12 +60,16 @@ function messageFor(
   }
 }
 
-/** A failed node check. `reported` is only the node's genesis ID and hash. */
+/**
+ * A failed node check. `reported` is only the node's genesis ID and hash;
+ * `status` is the HTTP status of the answer that failed it, when there was one.
+ */
 export class NodeCheckError extends NetworkError {
   constructor(
     public readonly reason: NodeCheckReason,
     public readonly service?: NodeService,
-    public readonly reported?: ReportedGenesis
+    public readonly reported?: ReportedGenesis,
+    public readonly status?: number
   ) {
     super(messageFor(reason, service, reported), '', reason);
     this.name = 'NodeCheckError';
@@ -104,39 +108,54 @@ async function get(
   if (response.url && !response.url.startsWith('https:'))
     throw new NodeCheckError('insecure-redirect', service);
   if (response.status === 401 || response.status === 403)
-    throw new NodeCheckError('unauthorized', service);
+    throw new NodeCheckError(
+      'unauthorized',
+      service,
+      undefined,
+      response.status
+    );
   return response;
+}
+
+/** A response's JSON object body, with its status kept for the log. */
+interface Answer {
+  body: Record<string, unknown>;
+  status: number;
 }
 
 async function jsonOf(
   service: NodeService,
   response: NoRedirectResponse
-): Promise<Record<string, unknown>> {
-  if (!response.ok) throw new NodeCheckError('bad-response', service);
+): Promise<Answer> {
+  const badResponse = () =>
+    new NodeCheckError('bad-response', service, undefined, response.status);
+  if (!response.ok) throw badResponse();
   try {
     const body = await response.json();
     if (body && typeof body === 'object')
-      return body as Record<string, unknown>;
+      return { body: body as Record<string, unknown>, status: response.status };
   } catch {
     // Falls through to bad-response.
   }
-  throw new NodeCheckError('bad-response', service);
+  throw badResponse();
 }
 
 function compare(
   service: NodeService,
-  body: Record<string, unknown>,
+  { body, status }: Answer,
   expected: { genesisHash: string; genesisId: string }
 ): void {
   const genesisHash = body['genesis-hash'];
   const genesisId = body['genesis-id'];
   if (typeof genesisHash !== 'string' || typeof genesisId !== 'string')
-    throw new NodeCheckError('bad-response', service);
+    throw new NodeCheckError('bad-response', service, undefined, status);
   if (genesisHash !== expected.genesisHash || genesisId !== expected.genesisId)
-    throw new NodeCheckError('mismatch', service, {
-      genesisId: shown(genesisId),
-      genesisHash: shown(genesisHash),
-    });
+    throw new NodeCheckError(
+      'mismatch',
+      service,
+      { genesisId: shown(genesisId), genesisHash: shown(genesisHash) },
+      status
+    );
 }
 
 async function checkAlgod(input: NodeCheckInput): Promise<void> {
@@ -158,10 +177,12 @@ async function checkIndexer(input: NodeCheckInput): Promise<void> {
   // The health round, not block 1: an indexer started after genesis holds no
   // block 1.
   const health = await get('indexer', `${input.indexerUrl}/health`, headers);
-  if (health.status === 404) throw new NodeCheckError('no-blocks', 'indexer');
-  const round = (await jsonOf('indexer', health)).round;
+  if (health.status === 404)
+    throw new NodeCheckError('no-blocks', 'indexer', undefined, 404);
+  const answer = await jsonOf('indexer', health);
+  const round = answer.body.round;
   if (typeof round !== 'number' || !Number.isSafeInteger(round) || round <= 0)
-    throw new NodeCheckError('no-blocks', 'indexer');
+    throw new NodeCheckError('no-blocks', 'indexer', undefined, answer.status);
   const block = await get(
     'indexer',
     `${input.indexerUrl}/v2/blocks/${round}`,
@@ -180,20 +201,28 @@ function bounded(service: NodeService, check: Promise<void>): Promise<void> {
 
 /**
  * Both nodes, in parallel. Throws NodeCheckError (the algod's first when both
- * fail); logs only the error's kind.
+ * fail); logs only the error's kind, the service and the HTTP status (fixed
+ * words and a number: never the URL, the body or a token).
  */
 export async function checkNodeIdentity(input: NodeCheckInput): Promise<void> {
-  const [algod, indexer] = await Promise.allSettled([
+  const results = await Promise.allSettled([
     bounded('algod', checkAlgod(input)),
     bounded('indexer', checkIndexer(input)),
   ]);
-  for (const result of [algod, indexer]) {
+  const services: NodeService[] = ['algod', 'indexer'];
+  for (let index = 0; index < results.length; index++) {
+    const result = results[index];
     if (result.status === 'rejected') {
       const error =
         result.reason instanceof NodeCheckError
           ? result.reason
           : new NodeCheckError('bad-response');
-      console.warn('[nodeIdentity] node check failed:', error.reason);
+      console.warn(
+        '[nodeIdentity] node check failed:',
+        error.reason,
+        error.service ?? services[index],
+        typeof error.status === 'number' ? error.status : 'no HTTP status'
+      );
       if (!(result.reason instanceof NodeCheckError))
         console.warn('[nodeIdentity] unexpected:', errorKind(result.reason));
       throw error;
