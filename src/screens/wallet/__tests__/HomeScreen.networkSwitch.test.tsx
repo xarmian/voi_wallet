@@ -323,8 +323,11 @@ let mockCrossTotal: { total: number | null; unavailable: string[] } = {
   unavailable: [],
 };
 const mockUseCrossNetworkTotal = jest.fn((_address?: string) => mockCrossTotal);
+const mockRefreshCrossNetworkTotal = jest.fn(async (_address: string) => {});
 jest.mock('@/hooks/useCrossNetworkTotal', () => ({
   useCrossNetworkTotal: (address?: string) => mockUseCrossNetworkTotal(address),
+  refreshCrossNetworkTotal: (address: string) =>
+    mockRefreshCrossNetworkTotal(address),
 }));
 
 import { NetworkId } from '@/types/network';
@@ -541,6 +544,24 @@ describe('the total across networks', () => {
       `All networks ≈ ${formatCurrency(12.5)}`
     );
     expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address);
+  });
+
+  it('pull-to-refresh reads it again for the active account', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    // RNTL 14 exposes host elements only: take onRefresh from the scroll
+    // host's refreshControl element.
+    const [scrollHost] = view.container.queryAll(
+      (node) =>
+        typeof node.props.refreshControl?.props?.onRefresh === 'function'
+    );
+    mockRefreshCrossNetworkTotal.mockClear();
+    await act(async () => {
+      await scrollHost.props.refreshControl.props.onRefresh();
+    });
+    expect(mockRefreshCrossNetworkTotal).toHaveBeenCalledWith(account.address);
   });
 
   it('names a network that could not be read', async () => {

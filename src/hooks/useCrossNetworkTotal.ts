@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { NetworkService } from '@/services/network';
 import { NETWORK_REGISTRY } from '@/services/network/config';
 import { registerWipeReset } from '@/services/wipe/gate';
@@ -63,17 +64,25 @@ registerWipeReset('crossNetworkTotal', () => {
   publish();
 });
 
-/** Read each covered network's balance for `address` unless one is kept. */
-function ensureTotals(address: string): void {
+/**
+ * Read each covered network's balance for `address` unless one is kept, or,
+ * with `force`, whatever is kept. A read already in flight is not repeated.
+ * Resolves once the reads it started have landed.
+ */
+function ensureTotals(address: string, force = false): Promise<void> {
   const now = Date.now();
+  const reads: Promise<void>[] = [];
   for (const cfg of totalNetworks()) {
     const key = keyOf(cfg.id, address);
     const kept = cache.get(key);
-    if (inFlight.has(key) || (kept && now - kept.at < CROSS_NETWORK_TOTAL_TTL))
+    if (
+      inFlight.has(key) ||
+      (!force && kept && now - kept.at < CROSS_NETWORK_TOTAL_TTL)
+    )
       continue;
     inFlight.add(key);
     const started = generation;
-    void Promise.resolve()
+    const read = Promise.resolve()
       .then(() => NetworkService.getInstance(cfg.id).getAccountBalance(address))
       .then(
         (balance) => fiatValueOfBalance(balance, cfg),
@@ -91,7 +100,19 @@ function ensureTotals(address: string): void {
         cache.set(key, { at: Date.now(), value });
         publish();
       });
+    reads.push(read);
   }
+  return Promise.all(reads).then(() => undefined);
+}
+
+/**
+ * Home's pull-to-refresh: read every covered network again for `address`,
+ * kept results and failed ones included. Nothing is read while "Show total
+ * across networks" is off.
+ */
+export function refreshCrossNetworkTotal(address: string): Promise<void> {
+  if (!useCrossNetworkTotalStore.getState().enabled) return Promise.resolve();
+  return ensureTotals(address, true);
 }
 
 function snapshotFor(address: string): CrossNetworkTotal {
@@ -118,6 +139,8 @@ function totalFor(address: string): CrossNetworkTotal {
  * The account's value across the mainnets with pricing, for Home's optional
  * "All networks" line. Nothing is read while "Show total across networks" is
  * off. A network that fails is named in `unavailable` and left out of the sum.
+ * Each focus of the screen reads again what is older than
+ * CROSS_NETWORK_TOTAL_TTL, a failed read included.
  */
 export function useCrossNetworkTotal(address?: string): CrossNetworkTotal {
   const enabled = useCrossNetworkTotalStore((state) => state.enabled);
@@ -125,8 +148,10 @@ export function useCrossNetworkTotal(address?: string): CrossNetworkTotal {
     () => (enabled && address ? snapshotFor(address) : NO_TOTAL),
     [enabled, address]
   );
-  useEffect(() => {
-    if (enabled && address) ensureTotals(address);
-  }, [enabled, address]);
+  useFocusEffect(
+    useCallback(() => {
+      if (enabled && address) void ensureTotals(address);
+    }, [enabled, address])
+  );
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }

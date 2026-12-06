@@ -87,7 +87,10 @@ import { useAppMode, useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { toErrorAlert } from '@/utils/errorMapping';
 import { useConnectivity } from '@/hooks/useConnectivity';
-import { useCrossNetworkTotal } from '@/hooks/useCrossNetworkTotal';
+import {
+  refreshCrossNetworkTotal,
+  useCrossNetworkTotal,
+} from '@/hooks/useCrossNetworkTotal';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 
 /**
@@ -868,6 +871,9 @@ export default function HomeScreen() {
       // watch several retry ladders time out. The spinner still clears below.
       if (refreshedAddress !== null) {
         if (!shouldSkipForOffline('home-refresh')) {
+          // The total across networks, read again in the background (it
+          // reads nothing while its setting is off).
+          void refreshCrossNetworkTotal(refreshedAddress);
           // Only refresh the current account, not all accounts
           await loadAccountData();
           // Also refresh claimable tokens. force: pull-to-refresh must bypass
