@@ -419,7 +419,10 @@ export default function AccountAvatar({
         </View>
       )}
 
-      {/* Rekey indicator */}
+      {/* Rekey indicator, kept to the identicon's top-right grid cell (see
+          generatePattern: marks sit on a 4x4 grid of size/4 cells). That cell
+          lies mostly outside the circle, so the badge never half-covers a mark
+          in the cells beside it. */}
       {rekeyIndicator && (
         <View
           accessible={'accessibilityLabel' in rekeyIndicator}
@@ -434,8 +437,8 @@ export default function AccountAvatar({
               width: size * 0.35,
               height: size * 0.35,
               borderRadius: size * 0.175,
-              top: -2,
-              right: -2,
+              top: -size * 0.1,
+              right: -size * 0.1,
               backgroundColor: rekeyIndicator.color,
             },
           ]}
