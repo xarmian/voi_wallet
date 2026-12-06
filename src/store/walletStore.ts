@@ -108,6 +108,11 @@ const isLatestTransactionsRequest = (
   token: number
 ): boolean => transactionsRequestSeq.get(accountId) === token;
 
+/** Move every per-account request token on, so no in-flight load can commit. */
+const supersedeAll = (seq: Map<string, number>) => {
+  for (const [accountId, token] of seq) seq.set(accountId, token + 1);
+};
+
 /**
  * Same generation guard as `transactionsRequestSeq`, for the aggregate
  * multi-network balance. Retry and pull-to-refresh both force a load, so two
@@ -3252,10 +3257,13 @@ export const useWalletStore = create<WalletState>()(
         // fetches: it discards the account's balance, so a deferred persist
         // queued behind it must skip (re-checked right before the write)
         // rather than re-add the entry. The all-accounts clear deliberately
-        // does NOT invalidate: its caller is networkStore.switchNetwork, which
-        // already invalidated every old-network fetch BEFORE switching, and
-        // runs this clear AFTER the switch — invalidating here would also drop
-        // legitimate loads already issued for the new network.
+        // does NOT invalidate balance fetches: its caller is
+        // networkStore.switchNetwork, which already invalidated every
+        // old-network fetch BEFORE switching, and runs this clear AFTER the
+        // switch — invalidating here would also drop legitimate loads already
+        // issued for the new network. Transaction loads are superseded here
+        // instead, in the same tick as the network is published, before any
+        // load for the new network can start.
         if (accountId) {
           invalidateAccountBalanceRequests(accountId);
         }
@@ -3289,12 +3297,16 @@ export const useWalletStore = create<WalletState>()(
             });
           }
         } else {
-          // Clear ALL single-network account balances from state first,
-          // synchronously, BUT preserve multi-network balance since that's
-          // network-independent. The network store publishes the new network
-          // just before calling this, so the old network's balances must be
-          // gone in the same tick, before any await, or a render in between
-          // shows them under the new network's token and icon.
+          // Clear ALL single-network account balances and transaction history
+          // from state first, synchronously, BUT preserve multi-network
+          // balance since that's network-independent. The network store
+          // publishes the new network just before calling this, so the old
+          // network's balances and transactions must be gone in the same
+          // tick, before any await, or a render in between shows them under
+          // the new network's token and icon. Every in-flight transaction load
+          // was issued on the old network, so it is superseded here and can
+          // commit nothing.
+          supersedeAll(transactionsRequestSeq);
           const { accountStates } = get();
           const updatedStates: Record<string, AccountUIState> = {};
           Object.keys(accountStates).forEach((id) => {
@@ -3304,6 +3316,13 @@ export const useWalletStore = create<WalletState>()(
               balanceNetworkId: undefined,
               balanceLastUpdated: 0,
               isBalanceLoading: false,
+              recentTransactions: [],
+              recentTransactionsScope: null,
+              transactionsPagination: { hasMore: true, isLoadingMore: false },
+              assetTransactionsPagination: undefined,
+              transactionsError: null,
+              isTransactionsLoading: false,
+              transactionsLoadScope: null,
               // Keep multiNetworkBalance and multiNetworkBalanceLastUpdated intact
             };
           });
@@ -3939,11 +3958,6 @@ export const useRekeyState = (address: string, networkId: NetworkId) => {
   return useWalletStore(
     useShallow((state) => selectRekeyState(state, address, networkId))
   );
-};
-
-/** Move every per-account request token on, so no in-flight load can commit. */
-const supersedeAll = (seq: Map<string, number>) => {
-  for (const [accountId, token] of seq) seq.set(accountId, token + 1);
 };
 
 // TASK-492: forget the previous wallet without persisting. Every in-flight

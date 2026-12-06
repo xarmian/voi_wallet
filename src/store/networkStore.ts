@@ -18,6 +18,7 @@ import {
 import { NetworkService } from '@/services/network';
 import { AppStorage } from '@/utils/storage';
 import { invalidateBalanceRequests, useWalletStore } from './walletStore';
+import { resetClaimableSession } from './claimableStore';
 
 interface NetworkStoreState extends NetworkState {
   // Actions
@@ -94,6 +95,8 @@ async function switchUnderTurn(
         cacheError
       );
     }
+    // The claimable approvals were fetched on the old network.
+    resetClaimableSession();
 
     // Update store state
     set({

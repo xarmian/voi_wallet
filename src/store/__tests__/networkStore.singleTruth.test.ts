@@ -2,6 +2,11 @@ import {
   assertActiveNetwork,
   NetworkChangedError,
 } from '@/services/network/activeNetwork';
+// networkStore resets the claimables on a switch; that store reaches
+// AsyncStorage, whose native module is absent under jest.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/utils/storage', () => ({
   AppStorage: { getSelectedNetwork: jest.fn(), saveSelectedNetwork: jest.fn() },
 }));
