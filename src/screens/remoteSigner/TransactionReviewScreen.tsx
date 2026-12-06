@@ -41,6 +41,7 @@ import { NetworkService } from '@/services/network';
 import {
   AVAILABLE_NETWORKS,
   NETWORK_CONFIGURATIONS,
+  isNetworkAvailable,
 } from '@/services/network/config';
 import type { AssetParams } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
@@ -261,6 +262,19 @@ export default function TransactionReviewScreen() {
     return { text: [...names][0], unknown: false };
   }, [decodedTransactions]);
 
+  // A network the person can't use now (a test network while "Show test
+  // networks" is off) is refused here, as it is for WalletConnect and deep
+  // links: the request names it and Sign stays closed.
+  const unavailableNetworkName = useMemo(() => {
+    for (const txn of decodedTransactions) {
+      const networkId = networkIdForGenesisHash(txn.genesisHash);
+      if (networkId && !isNetworkAvailable(networkId)) {
+        return NETWORK_CONFIGURATIONS[networkId].name;
+      }
+    }
+    return null;
+  }, [decodedTransactions]);
+
   const totalTxns = decodedTransactions.length;
   const isGroup = totalTxns > 1;
 
@@ -282,7 +296,10 @@ export default function TransactionReviewScreen() {
   const dangerList = useTransactionDangers(dangerEntries);
   const hasDanger = dangerList.length > 0;
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
-  const signBlocked = isSigning || (hasDanger && !dangerAcknowledged);
+  const signBlocked =
+    isSigning ||
+    unavailableNetworkName !== null ||
+    (hasDanger && !dangerAcknowledged);
 
   const handleReject = () => {
     showAlert(
@@ -303,6 +320,7 @@ export default function TransactionReviewScreen() {
   };
 
   const handleSign = () => {
+    if (unavailableNetworkName !== null) return;
     if (hasDanger && !dangerAcknowledged) {
       showAlert(
         'Confirmation required',
@@ -564,6 +582,11 @@ export default function TransactionReviewScreen() {
             Network: {txnNetworkLabel.text}
           </Text>
         </View>
+        {unavailableNetworkName !== null && (
+          <Text style={styles.networkUnavailableText}>
+            {`Enable test networks to sign for ${unavailableNetworkName}`}
+          </Text>
+        )}
 
         {/* Transaction Group Summary */}
         {isGroup && (
@@ -732,6 +755,12 @@ const createStyles = (theme: Theme) =>
       fontSize: 12,
       color: theme.colors.primary,
       fontWeight: '500',
+    },
+    networkUnavailableText: {
+      fontSize: 14,
+      color: theme.colors.error,
+      fontWeight: '600',
+      marginBottom: theme.spacing.md,
     },
     groupSummary: {
       flexDirection: 'row',

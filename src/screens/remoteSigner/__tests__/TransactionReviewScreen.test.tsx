@@ -87,7 +87,10 @@ import { Buffer } from 'buffer';
 
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  NETWORK_CONFIGURATIONS,
+  setTestNetworksShownResolver,
+} from '@/services/network/config';
 import TransactionReviewScreen from '../TransactionReviewScreen';
 
 const VOI = NetworkId.VOI_MAINNET;
@@ -231,4 +234,58 @@ it('keeps every authority role, unverified, when the request has an app call', a
       )
     ).toBeTruthy();
   }
+});
+
+// A network the person can't use is refused here too, as it is for
+// WalletConnect and deep links: with "Show test networks" off, a request for
+// Algorand Testnet names it and Sign stays closed.
+describe('a transaction for a test network', () => {
+  const testnet = NETWORK_CONFIGURATIONS['algorand-testnet' as NetworkId];
+  const testnetPayment = () => ({
+    txns: [
+      {
+        b: b64(
+          algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+            sender: manager,
+            receiver: attacker,
+            amount: 1,
+            suggestedParams: {
+              ...PARAMS,
+              genesisID: testnet.genesisId,
+              genesisHash: new Uint8Array(
+                Buffer.from(testnet.genesisHash, 'base64')
+              ),
+            },
+          })
+        ),
+      },
+    ],
+  });
+  afterEach(() => setTestNetworksShownResolver(() => false));
+
+  it('is refused while test networks are hidden', async () => {
+    setTestNetworksShownResolver(() => false);
+    mockRequest = testnetPayment();
+    const view = await render(<TransactionReviewScreen />);
+
+    expect(
+      view.getByText('Enable test networks to sign for Algorand Testnet')
+    ).toBeTruthy();
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: true })
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    expect(mockAuthVisible).toBe(false);
+  });
+
+  it('can be signed while test networks are shown', async () => {
+    setTestNetworksShownResolver(() => true);
+    mockRequest = testnetPayment();
+    const view = await render(<TransactionReviewScreen />);
+
+    expect(view.queryByText(/Enable test networks/)).toBeNull();
+    expect(view.getByText('Network: Algorand Testnet')).toBeTruthy();
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+  });
 });
