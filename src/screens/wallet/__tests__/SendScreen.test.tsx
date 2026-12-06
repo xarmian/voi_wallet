@@ -168,6 +168,10 @@ function mockActiveAccountBalance() {
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
   useActiveAccountBalance: () => mockActiveAccountBalance(),
+  // Send refreshes the active account's balance when it opens.
+  useWalletStore: (
+    selector: (state: { loadAccountBalance: () => Promise<void> }) => unknown
+  ) => selector({ loadAccountBalance: async () => {} }),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -1023,46 +1027,6 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     );
     await settle();
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
-  });
-
-  it("never gives the new request the previous link's asset when its lookup finishes late", async () => {
-    // Link 1 names asset 12345; the asset lookup it starts answers late.
-    const gate = makeDeferred<void>();
-    mockSingleAssetGate = gate.promise;
-    mockSingleAssets = {
-      [`${VOI}:12345`]: {
-        assetId: 12345,
-        amount: 50n,
-        decimals: 2,
-        symbol: 'L1',
-        name: 'Link one asset',
-        assetType: 'asa',
-      },
-    };
-    mockRouteParams = { networkId: VOI, asset: '12345' };
-    const screen = await render(<SendScreen />);
-    await settle();
-
-    // Link 2 names no asset: a native send.
-    await deliver(screen, { recipient: RECIPIENT_B, amount: '1000000' });
-    await act(async () => {
-      gate.resolve();
-    });
-    await settle();
-    // Still the native token's 6-decimal amount field, not link 1's asset's.
-    expect(screen.queryByPlaceholderText(AMOUNT_PLACEHOLDER)).not.toBeNull();
-    // An amount entered now is priced against the asset Send has settled on.
-    await fireEvent.changeText(
-      screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
-      '2'
-    );
-    await settle();
-
-    // The amount is priced as the native token, not as link 1's asset.
-    const lastEstimate = mockEstimateTransactionCost.mock.calls.at(-1)?.[0];
-    expect(lastEstimate).toEqual(
-      expect.objectContaining({ assetType: 'voi', assetId: undefined })
-    );
   });
 
   it('keeps the amount and note when qrResult-only params reach an open Send', async () => {

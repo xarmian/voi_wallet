@@ -27,7 +27,11 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
-import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
+import {
+  useActiveAccount,
+  useActiveAccountBalance,
+  useWalletStore,
+} from '@/store/walletStore';
 import {
   formatNativeBalance,
   formatAssetBalance,
@@ -419,6 +423,16 @@ function SendForm() {
   useEffect(() => {
     if (balanceMissing) void reloadActiveBalance();
   }, [balanceMissing, reloadActiveBalance]);
+
+  // The store's balance can be up to 30 s old: opening Send (or changing the
+  // account on it) refreshes it, so an asset that just arrived is offered.
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
+  );
+  const activeAccountId = activeAccount?.id;
+  useEffect(() => {
+    if (activeAccountId) void loadAccountBalance(activeAccountId, true);
+  }, [activeAccountId, loadAccountBalance]);
 
   // A manual pick, kept only for the request it was made on: a new request
   // starts from its own asset.

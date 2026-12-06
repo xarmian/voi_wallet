@@ -29,6 +29,7 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
+import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { formatVoiBalance } from '@/utils/bigint';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
@@ -67,6 +68,8 @@ export default function ReceiveScreen() {
   const route = useRoute();
   const routeParams = route.params as ReceiveScreenRouteParams | undefined;
   const contextAssetName = routeParams?.assetName;
+  // The active network's native token names a bare Receive and its balance.
+  const nativeToken = useCurrentNetworkConfig().nativeToken;
 
   const activeAccount = useActiveAccount();
   const activeAccountBalance = useActiveAccountBalance();
@@ -149,7 +152,9 @@ export default function ReceiveScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           title={
-            contextAssetName ? `Receive ${contextAssetName}` : 'Receive VOI'
+            contextAssetName
+              ? `Receive ${contextAssetName}`
+              : `Receive ${nativeToken}`
           }
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
@@ -176,7 +181,7 @@ export default function ReceiveScreen() {
               <Text
                 style={[styles.balanceAmount, { color: theme.colors.text }]}
               >
-                {formatBalance(accountBalance.amount)} VOI
+                {formatBalance(accountBalance.amount)} {nativeToken}
               </Text>
             </GlassCard>
           )}

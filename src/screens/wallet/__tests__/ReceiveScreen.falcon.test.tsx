@@ -23,6 +23,8 @@ jest.mock('@/store/walletStore', () => ({
 // The header's network badge reads the active network.
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
+  useCurrentNetworkConfig: () =>
+    require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),

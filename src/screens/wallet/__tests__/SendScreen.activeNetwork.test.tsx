@@ -30,6 +30,9 @@ let mockStoreBalance: AccountBalance | null;
 let mockStoreLoading: boolean;
 let mockStoreError: string | null;
 const mockReloadBalance = jest.fn(async () => {});
+const mockLoadAccountBalance = jest.fn(
+  async (_accountId: string, _force?: boolean) => {}
+);
 // The store hands out one object per state, like its cached selector.
 let mockBalanceView: {
   key: unknown[];
@@ -160,6 +163,9 @@ jest.mock('@/utils/address', () => ({
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
   useActiveAccountBalance: () => mockActiveBalanceView(),
+  useWalletStore: (
+    selector: (state: { loadAccountBalance: unknown }) => unknown
+  ) => selector({ loadAccountBalance: mockLoadAccountBalance }),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -328,6 +334,7 @@ beforeEach(() => {
   mockStoreLoading = false;
   mockStoreError = null;
   mockReloadBalance.mockClear();
+  mockLoadAccountBalance.mockClear();
   mockGetAccountBalance.mockReset();
   mockGetAccountBalance.mockImplementation(async (networkId: string) => ({
     address: 'ADDR',
@@ -475,6 +482,23 @@ describe('options from the active account balance', () => {
     jest.mocked(TransactionService.validateTransaction).mockClear();
   });
   afterEach(() => jest.restoreAllMocks());
+
+  // The store's balance can be up to 30 s old; opening Send refreshes it, so
+  // an asset that just arrived is offered.
+  it('refreshes the active account balance when it opens, so a just-received asset is offered', async () => {
+    mockRouteParams = { assetId: 7, networkId: VOI };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockLoadAccountBalance).toHaveBeenCalledTimes(1);
+    expect(mockLoadAccountBalance).toHaveBeenCalledWith('a1', true);
+    expect(screen.queryByTestId(`asset-option-${VOI}-7`)).toBeNull();
+    // The refresh lands with the new holding.
+    mockStoreBalance = storeBalance([holding(7)]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:7`);
+    expect(mockLoadAccountBalance).toHaveBeenCalledTimes(1);
+  });
 
   it('refuses Send when the asset is not held on the active network', async () => {
     mockRouteParams = { asset: '302190', networkId: VOI, recipient: PAYEE };
