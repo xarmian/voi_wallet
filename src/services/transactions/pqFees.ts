@@ -64,6 +64,31 @@ function quoteOf(params: algosdk.SuggestedParams): FeeQuote {
   };
 }
 
+/** One read of the network's fee parameters, as a quote. */
+export async function networkFeeQuote(
+  networkService: Pick<NetworkService, 'getSuggestedParams'>
+): Promise<FeeQuote> {
+  return quoteOf(await networkService.getSuggestedParams());
+}
+
+/**
+ * The lowest fee a Falcon-signed `txn` may carry under `quote`: the flat
+ * FALCON_FEE_MULTIPLIER x minFee when the per-byte fee is 0, else the larger
+ * of minFee and the per-byte cost of the signed size, plus the surcharge.
+ * The one fee rule: builders apply it through applyFalconPerByteFee, and the
+ * dApp request planner (pqGroupFees.ts) through this function.
+ */
+export function falconMinimumFee(
+  txn: algosdk.Transaction,
+  quote: FeeQuote
+): bigint {
+  if (quote.perByte <= 0n) return falconFlatFee(quote);
+  const size = BigInt(txn.toByte().length) + FALCON_SIGNATURE_BYTES;
+  const bySize = quote.perByte * size;
+  const base = bySize > quote.minFee ? bySize : quote.minFee;
+  return base + (FALCON_FEE_MULTIPLIER - 1n) * quote.minFee;
+}
+
 /** The flat Falcon fee before any per-byte adjustment. */
 function falconFlatFee(quote: FeeQuote): bigint {
   return FALCON_FEE_MULTIPLIER * quote.minFee;
@@ -133,10 +158,7 @@ export function applyFalconPerByteFee(
   fee: SenderFeeParams
 ): void {
   if (fee.scheme !== 'falcon' || fee.quote.perByte <= 0n) return;
-  const size = BigInt(txn.toByte().length) + FALCON_SIGNATURE_BYTES;
-  const bySize = fee.quote.perByte * size;
-  const base = bySize > fee.quote.minFee ? bySize : fee.quote.minFee;
-  const wanted = base + surchargeOf(fee);
+  const wanted = falconMinimumFee(txn, fee.quote);
   if (txn.fee < wanted) txn.fee = wanted;
 }
 

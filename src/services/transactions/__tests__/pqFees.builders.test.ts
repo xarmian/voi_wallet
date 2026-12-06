@@ -125,6 +125,7 @@ import { Arc200TransactionService } from '../arc200';
 import { Arc72TransactionService } from '../arc72';
 import { UnifiedTransactionSigner } from '../unifiedSigner';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
+import { falconMinimumFee } from '../pqFees';
 
 const ES = makeAddress('pq:ed25519-sender');
 const FS = makeAddress('pq:falcon-sender');
@@ -426,6 +427,28 @@ describe('per-byte fees', () => {
       },
     });
     expect(txn.fee).toBe(expected.fee);
+  });
+
+  it('falconMinimumFee parity with applyFalconPerByteFee (flat and per-byte)', async () => {
+    for (const perByte of [0n, 10n]) {
+      TransactionService.resetForWipe();
+      mockPerByte.value = perByte;
+      const { txn } = await TransactionService.buildVoiTransaction({
+        from: FS,
+        to: R,
+        amount: 1,
+        networkId: NetworkId.VOI_MAINNET,
+      });
+      // The builder's fee is the flat fee, raised by applyFalconPerByteFee
+      // when the per-byte fee is above 0; measured on the flat-fee build.
+      const measured = algosdk.decodeUnsignedTransaction(
+        algosdk.encodeUnsignedTransaction(txn)
+      );
+      measured.fee = 3000n;
+      expect(
+        falconMinimumFee(measured, { minFee: mockMinFee.value, perByte })
+      ).toBe(txn.fee);
+    }
   });
 });
 
