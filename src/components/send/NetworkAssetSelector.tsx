@@ -16,7 +16,10 @@ import { Theme } from '@/constants/themes';
 import { formatAssetBalance } from '@/utils/bigint';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
-import { networkMark } from '@/components/network/NetworkBadge';
+import {
+  customNetworkTagColor,
+  networkMark,
+} from '@/components/network/NetworkBadge';
 
 interface AssetOption {
   networkId: NetworkId;
@@ -56,9 +59,15 @@ export default function NetworkAssetSelector({
   // read as the asset itself on a USDC card), and marks a test network
   // TESTNET and a custom one UNVERIFIED.
   const renderNetworkMark = (networkId: NetworkId) => {
-    const mark = networkMark(getNetworkConfig(networkId).kind);
+    const kind = getNetworkConfig(networkId).kind;
+    const mark = networkMark(kind);
     return mark ? (
-      <Text style={[styles.testnetMark, { color: mark.color }]}>
+      <Text
+        style={[
+          styles.testnetMark,
+          kind === 'custom' ? styles.customMark : { color: mark.color },
+        ]}
+      >
         {mark.label}
       </Text>
     ) : null;
@@ -358,6 +367,10 @@ const createStyles = (theme: Theme) =>
     testnetMark: {
       fontSize: 10,
       fontWeight: '700',
+    },
+    // UNVERIFIED follows the theme, as the network badge's does.
+    customMark: {
+      color: customNetworkTagColor(theme),
     },
     singleOptionBalanceRow: {
       flexDirection: 'row',
