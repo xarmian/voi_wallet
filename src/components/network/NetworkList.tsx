@@ -10,7 +10,7 @@ import {
   useSelectableNetworks,
 } from '@/store/networkStore';
 import type { NetworkId } from '@/types/network';
-import { networkMark } from './NetworkBadge';
+import { customNetworkTagColor, networkMark } from './NetworkBadge';
 
 interface NetworkListProps {
   onSelect: (networkId: NetworkId) => void;
@@ -78,10 +78,7 @@ export default function NetworkList({
                   <Text
                     style={[
                       styles.testnetTag,
-                      config.kind === 'custom' && [
-                        styles.customTag,
-                        { borderColor: mark.color },
-                      ],
+                      config.kind === 'custom' && styles.customTag,
                     ]}
                   >
                     {mark.label}
@@ -174,9 +171,12 @@ const createStyles = (theme: Theme) =>
       borderRadius: 4,
       overflow: 'hidden',
     },
+    // A lighter slate on a dark theme; the text stays theme text on a light one.
     customTag: {
       backgroundColor: theme.colors.surface,
       borderWidth: 1,
+      borderColor: customNetworkTagColor(theme),
+      ...(theme.mode === 'dark' && { color: customNetworkTagColor(theme) }),
     },
     currency: {
       fontSize: 14,

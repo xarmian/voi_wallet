@@ -187,7 +187,11 @@ export default function CustomNetworkFormScreen() {
       <Text style={styles.label}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        style={[styles.input, options.editable === false && styles.inputLocked]}
+        // A read-only field, and every field while locked, is dimmed alike.
+        style={[
+          styles.input,
+          (options.editable === false || locked) && styles.inputLocked,
+        ]}
         value={String(input[name] ?? '')}
         onChangeText={(text) =>
           set(name, options.upperCase ? text.toUpperCase() : text)
@@ -313,7 +317,7 @@ export default function CustomNetworkFormScreen() {
               {checking && (
                 <ActivityIndicator
                   size="small"
-                  color={theme.colors.background}
+                  color={StyleSheet.flatten(styles.primaryButtonText)?.color}
                 />
               )}
               <Text style={styles.primaryButtonText}>

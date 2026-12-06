@@ -61,7 +61,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkList from '@/components/network/NetworkList';
-import { CUSTOM_NETWORK_COLOR } from '@/components/network/NetworkBadge';
+import { customNetworkTagColor } from '@/components/network/NetworkBadge';
 
 export default function NetworkSettingsScreen() {
   const navigation =
@@ -395,12 +395,16 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       color: theme.colors.text,
       flexShrink: 1,
     },
+    // A lighter slate on a dark theme; the text stays theme text on a light one.
     unverifiedTag: {
       fontSize: 10,
       fontWeight: '700',
-      color: theme.colors.text,
+      color:
+        theme.mode === 'dark'
+          ? customNetworkTagColor(theme)
+          : theme.colors.text,
       borderWidth: 1,
-      borderColor: CUSTOM_NETWORK_COLOR,
+      borderColor: customNetworkTagColor(theme),
       paddingHorizontal: 6,
       paddingVertical: 2,
       borderRadius: 4,
