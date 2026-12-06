@@ -7,7 +7,9 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * the root, so whatever is there (Main, or Onboarding) stays beneath it and
  * leaving the screen goes back to it; only an open scanner is replaced. A
  * signing link needs a set-up wallet (Main in the root stack), and no link
- * lands on top of an open review: both are refused with an alert.
+ * lands on top of an open review: both are refused with an alert. A review is
+ * open when one is anywhere on the focused path: in the root stack, or in the
+ * stack of the focused tab.
  */
 
 import { Alert } from 'react-native';
@@ -51,6 +53,7 @@ const APPL = `algorand://${PAYEE}?type=appl&app=123`;
 const APP_QUERY = 'algorand://app/123';
 const PAYMENT = `algorand://${PAYEE}?amount=1`;
 const LEGACY_SEND = `voi://send?to=${PAYEE}&amount=5`;
+const LEGACY_RECEIVE = 'voi://receive?assetName=VOI&assetId=5&x=1';
 
 const NO_WALLET = [
   'No Wallet Yet',
@@ -61,21 +64,68 @@ const REQUEST_OPEN = [
   'Finish or close the open request, then open the link again.',
 ];
 
-const REVIEW_ROUTES = [
-  'UniversalTransactionSigning',
+// The review routes the root stack itself holds.
+const ROOT_REVIEW_ROUTES = [
   'KeyregConfirm',
   'AppCallConfirm',
   'AppInfoModal',
   'RemoteSignerTransactionReview',
+  'UniversalTransactionSigning',
 ];
+
+const TABS = ['Home', 'Friends', 'NFTs', 'Discover', 'Settings'];
 
 let snapshot: { head: unknown; result: unknown } = {
   head: null,
   result: null,
 };
 
-const makeNav = (names: string[]) => {
-  const routes = names.map((name, i) => ({ key: `${name}-${i}`, name }));
+/** A route, by name, or with the state of the navigator it holds. */
+type RouteSpec = string | { name: string; state: StateSpec };
+/** A navigator's state; `index` may be missing, as in a partial state. */
+type StateSpec = { index?: number; routes: RouteSpec[] };
+
+type BuiltRoute = { key: string; name: string; state?: BuiltState };
+type BuiltState = { index?: number; routes: BuiltRoute[] };
+
+const buildRoutes = (specs: RouteSpec[], prefix: string): BuiltRoute[] =>
+  specs.map((spec, i) => {
+    if (typeof spec === 'string') {
+      return { key: `${prefix}${spec}-${i}`, name: spec };
+    }
+    const key = `${prefix}${spec.name}-${i}`;
+    return {
+      key,
+      name: spec.name,
+      state: {
+        ...(spec.state.index === undefined ? {} : { index: spec.state.index }),
+        routes: buildRoutes(spec.state.routes, `${key}/`),
+      },
+    };
+  });
+
+/** A stack's state with its last route focused. */
+const stack = (names: string[]): StateSpec => ({
+  index: names.length - 1,
+  routes: names,
+});
+
+/** Main with `focused` the focused tab, and the given tabs' stacks. */
+const mainWith = (
+  focused: string,
+  stacks: Record<string, StateSpec>
+): RouteSpec => ({
+  name: 'Main',
+  state: {
+    index: TABS.indexOf(focused),
+    routes: TABS.map((tab) =>
+      stacks[tab] ? { name: tab, state: stacks[tab] } : tab
+    ),
+  },
+});
+
+const makeNav = (specs: RouteSpec[]) => {
+  const routes = buildRoutes(specs, '');
   return {
     isReady: jest.fn(() => true),
     navigate: jest.fn(),
@@ -94,8 +144,8 @@ describe('links over the root stack', () => {
   let service: DeepLinkService;
   let alert: jest.SpyInstance;
 
-  const open = (names: string[]) => {
-    const nav = makeNav(names);
+  const open = (specs: RouteSpec[]) => {
+    const nav = makeNav(specs);
     service.setNavigationRef(nav as unknown as NavigationContainerRef<any>);
     return nav;
   };
@@ -212,7 +262,7 @@ describe('links over the root stack', () => {
     await expectRefused(nav, KEYREG, NO_WALLET);
   });
 
-  describe.each(REVIEW_ROUTES)('with %s open over Main', (review) => {
+  describe.each(ROOT_REVIEW_ROUTES)('with %s open over Main', (review) => {
     it.each([
       ['keyreg', KEYREG],
       ['payment', PAYMENT],
@@ -220,6 +270,81 @@ describe('links over the root stack', () => {
       const nav = open(['Main', review]);
       await expectRefused(nav, url, REQUEST_OPEN);
     });
+  });
+
+  describe.each([
+    [
+      'UniversalTransactionSigning over Swap in Home',
+      mainWith('Home', {
+        Home: stack(['HomeMain', 'Swap', 'UniversalTransactionSigning']),
+      }),
+    ],
+    [
+      'TransactionConfirmation over Send in Home',
+      mainWith('Home', {
+        Home: stack(['HomeMain', 'Send', 'TransactionConfirmation']),
+      }),
+    ],
+    [
+      'TransactionConfirmation in NFTs',
+      mainWith('NFTs', {
+        NFTs: stack(['NFTMain', 'NFTDetail', 'TransactionConfirmation']),
+      }),
+    ],
+    [
+      'RekeyAccount in Settings',
+      mainWith('Settings', {
+        Settings: stack(['SettingsMain', 'RekeyAccount']),
+      }),
+    ],
+    [
+      'UniversalTransactionSigning in a Home stack with no index',
+      mainWith('Home', {
+        Home: { routes: ['HomeMain', 'Swap', 'UniversalTransactionSigning'] },
+      }),
+    ],
+  ])('with %s, the focused tab', (_name, main) => {
+    it.each([
+      ['keyreg', KEYREG],
+      ['payment', PAYMENT],
+    ])('a %s link is refused', async (_type, url) => {
+      const nav = open([main]);
+      await expectRefused(nav, url, REQUEST_OPEN);
+    });
+  });
+
+  it('a review in a tab that is not focused does not refuse a link', async () => {
+    const nav = open([
+      mainWith('Settings', {
+        Home: stack(['HomeMain', 'Swap', 'UniversalTransactionSigning']),
+        Settings: stack(['SettingsMain']),
+      }),
+    ]);
+    expect(await service.testDeepLink(KEYREG)).toBe(true);
+    const action = dispatched(nav);
+    expect(action.type).toBe('PUSH');
+    expect(action.payload.name).toBe('KeyregConfirm');
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('over Onboarding a legacy receive link is refused', async () => {
+    const nav = open(['Onboarding']);
+    await expectRefused(nav, LEGACY_RECEIVE, NO_WALLET);
+  });
+
+  it("over Main a legacy receive link opens Home's Receive with the params it takes", async () => {
+    const nav = open(['Main']);
+    expect(await service.testDeepLink(LEGACY_RECEIVE)).toBe(true);
+    expect(nav.dispatch).not.toHaveBeenCalled();
+    expect(nav.navigate).toHaveBeenCalledTimes(1);
+    expect(nav.navigate).toHaveBeenCalledWith('Main', {
+      screen: 'Home',
+      params: {
+        screen: 'Receive',
+        params: { assetName: 'VOI', assetId: 5 },
+      },
+    });
+    expect(alert).not.toHaveBeenCalled();
   });
 
   it('with the review host showing a request, a keyreg link is refused', async () => {

@@ -261,9 +261,10 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
     );
     await flush();
 
+    // Receive is a Home tab route; it takes none of the link's params.
     expect(nav.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Receive',
-      params: { x: '1' },
+      screen: 'Home',
+      params: { screen: 'Receive', params: {} },
     });
   });
 
@@ -349,9 +350,10 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
     await flush();
 
     expect(remounted.navigate).toHaveBeenCalledTimes(1);
+    // Receive is a Home tab route; it takes none of the link's params.
     expect(remounted.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Receive',
-      params: { x: '1' },
+      screen: 'Home',
+      params: { screen: 'Receive', params: {} },
     });
   });
 });

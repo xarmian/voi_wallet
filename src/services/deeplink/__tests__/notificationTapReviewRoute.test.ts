@@ -3,9 +3,10 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 /**
- * A notification tap that arrives while a link's request is open (a review
- * route in the root stack) waits for the person to leave it, then goes where
- * it always went, once. It never puts Main over the request.
+ * A notification tap that arrives while a request is open (a review route on
+ * the focused path: in the root stack, or in the focused tab's stack) waits
+ * for the person to leave it, then goes where it always went, once. It never
+ * puts Main over the request, or a new Home over it.
  */
 
 import type { NavigationContainerRef } from '@react-navigation/native';
@@ -34,20 +35,45 @@ const flush = async () => {
   for (let i = 0; i < 80; i++) await Promise.resolve();
 };
 
+/** Main, Home focused, with the Home tab's stack holding `homeStack`. */
+const mainWithHome = (homeStack: string[]) => ({
+  key: 'Main-0',
+  name: 'Main',
+  state: {
+    index: 0,
+    routes: [
+      {
+        key: 'Home-0',
+        name: 'Home',
+        state: {
+          index: homeStack.length - 1,
+          routes: homeStack.map((name, i) => ({ key: `${name}-${i}`, name })),
+        },
+      },
+      { key: 'Settings-1', name: 'Settings' },
+    ],
+  },
+});
+
 describe('a notification tap while a review route is open', () => {
   let service: DeepLinkService;
   let names: string[];
+  // When set, the root stack is [Main] with this as the Home tab's stack.
+  let homeStack: string[] | null;
   const stateListeners = new Set<() => void>();
   const nav = {
     isReady: jest.fn(() => true),
     navigate: jest.fn(),
     dispatch: jest.fn(),
     getCurrentRoute: jest.fn(),
-    getRootState: () => ({
-      key: 'root-stack',
-      index: names.length - 1,
-      routes: names.map((name, i) => ({ key: `${name}-${i}`, name })),
-    }),
+    getRootState: () =>
+      homeStack
+        ? { key: 'root-stack', index: 0, routes: [mainWithHome(homeStack)] }
+        : {
+            key: 'root-stack',
+            index: names.length - 1,
+            routes: names.map((name, i) => ({ key: `${name}-${i}`, name })),
+          },
     addListener: jest.fn((type: string, cb: () => void) => {
       if (type !== 'state') return () => {};
       stateListeners.add(cb);
@@ -60,6 +86,7 @@ describe('a notification tap while a review route is open', () => {
 
   beforeEach(() => {
     names = ['Main'];
+    homeStack = null;
     stateListeners.clear();
     nav.navigate.mockReset();
     nav.dispatch.mockReset();
@@ -80,14 +107,19 @@ describe('a notification tap while a review route is open', () => {
     jest.restoreAllMocks();
   });
 
-  it('waits for the request to close, then goes home exactly once', async () => {
+  /** The tap handler the service registers. */
+  const tapHandler = () => {
     (service as any).setupNotificationHandler();
-    const tap = jest
+    return jest
       .mocked(notificationService.setNotificationTapHandler)
       .mock.calls.slice(-1)[0][0] as (
       data: unknown,
       id?: string
     ) => Promise<void>;
+  };
+
+  it('waits for the request to close, then goes home exactly once', async () => {
+    const tap = tapHandler();
 
     names = ['Main', 'KeyregConfirm'];
     await tap({ type: 'payment' }, 'n-1');
@@ -106,5 +138,23 @@ describe('a notification tap while a review route is open', () => {
     emitState();
     await flush();
     expect(nav.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a review in the focused tab to close, then goes home once', async () => {
+    const tap = tapHandler();
+
+    homeStack = ['HomeMain', 'Swap', 'UniversalTransactionSigning'];
+    await tap({ type: 'payment' }, 'n-2');
+    await flush();
+    expect(nav.navigate).not.toHaveBeenCalled();
+
+    homeStack = ['HomeMain'];
+    emitState();
+    await flush();
+    expect(nav.navigate).toHaveBeenCalledTimes(1);
+    expect(nav.navigate).toHaveBeenCalledWith('Main', {
+      screen: 'Home',
+      params: { screen: 'HomeMain' },
+    });
   });
 });

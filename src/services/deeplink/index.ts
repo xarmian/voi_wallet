@@ -98,15 +98,47 @@ const INVALID_LINK_TITLE = 'Invalid Link';
 const INVALID_LINK_MESSAGE =
   'This link could not be read. It may be incomplete or damaged.';
 
-// Root routes that are a review the person is in: a link never lands on top of
-// one, and a notification tap waits for it to close.
+// Routes that are a request the person is reviewing: a link never lands on
+// top of one, and a notification tap waits for it to close. One counts
+// anywhere on the focused path, so in the root stack (KeyregConfirm,
+// AppCallConfirm, AppInfoModal) or in the stack of the focused tab
+// (TransactionConfirmation in Home or NFTs, RekeyAccount in Settings);
+// UniversalTransactionSigning and RemoteSignerTransactionReview are in both.
 const REVIEW_ROUTES: readonly string[] = [
   'UniversalTransactionSigning',
+  'TransactionConfirmation',
   'KeyregConfirm',
   'AppCallConfirm',
   'AppInfoModal',
+  'RekeyAccount',
   'RemoteSignerTransactionReview',
 ];
+
+/** Navigator state as far as the focused-path walk reads it (may be partial). */
+type FocusedPathState = {
+  index?: number;
+  routes: readonly { name: string; state?: FocusedPathState }[];
+};
+
+/**
+ * The names of the routes along the focused path: every route of the given
+ * navigator, then of the navigator its focused route holds, down to a route
+ * with no nested state. A partial state with no usable index focuses its last
+ * route.
+ */
+function focusedPathRouteNames(state: FocusedPathState | undefined): string[] {
+  const names: string[] = [];
+  let current = state;
+  while (current && current.routes.length > 0) {
+    const { routes, index } = current;
+    for (const route of routes) names.push(route.name);
+    const focused =
+      (typeof index === 'number' ? routes[index] : undefined) ??
+      routes[routes.length - 1];
+    current = focused.state;
+  }
+  return names;
+}
 
 // The tabs a network can hide, with how to say it isn't there.
 const HIDEABLE_TABS: Partial<Record<TabName, string>> = {
@@ -751,25 +783,29 @@ export class DeepLinkService {
   }
 
   /**
-   * A review is open: the review host is showing, or a review route is in the
-   * root stack.
+   * A review is open: the review host is showing, or a review route is on the
+   * focused path (the root stack, or the stack of the focused tab). A review
+   * in a tab that isn't focused doesn't count.
    */
   private isReviewOpen(): boolean {
     return (
       this.isReviewHostShowing() ||
-      this.rootRouteNames().some((name) => REVIEW_ROUTES.includes(name))
+      focusedPathRouteNames(this.navigationRef?.getRootState()).some((name) =>
+        REVIEW_ROUTES.includes(name)
+      )
     );
   }
 
   /**
    * Refuse a routing link the app can't take now, telling the person why.
-   * True when refused. A signing link needs a set-up wallet, read as Main in
-   * the root stack (not on a fresh install, an onboarding or import flow, or
-   * PIN setup). No link lands on top of an open review: a link has no reply
-   * channel, so nothing is lost by opening it again once the review is done.
+   * True when refused. A link that needs a wallet (a signing link, or
+   * receive) needs a set-up one, read as Main in the root stack (not on a
+   * fresh install, an onboarding or import flow, or PIN setup). No link lands
+   * on top of an open review: a link has no reply channel, so nothing is lost
+   * by opening it again once the review is done.
    */
-  private async refuseLink(signing: boolean): Promise<boolean> {
-    if (signing && !this.rootRouteNames().includes('Main')) {
+  private async refuseLink(needsWallet: boolean): Promise<boolean> {
+    if (needsWallet && !this.rootRouteNames().includes('Main')) {
       await showAlert(
         'No Wallet Yet',
         'Create or import an account first, then open the link again.'
@@ -1350,7 +1386,8 @@ export class DeepLinkService {
       const walletStore = useWalletStore.getState();
       const activeAccountId = walletStore.wallet?.activeAccountId;
 
-      // Show AssetDetail: replaces an open scanner, else pushes over the root
+      // AssetDetail is a WalletStack route, not a root one: this lands only
+      // where WalletStack can take it.
       await this.navigateToRoute(
         {
           screen: 'AssetDetail',
@@ -1405,16 +1442,31 @@ export class DeepLinkService {
           });
           return true;
 
-        case 'receive':
-          if (await this.refuseLink(false)) return false;
+        case 'receive': {
+          if (await this.refuseLink(true)) return false;
+          // Receive is a WalletStack route under the Home tab; it gets only
+          // the params it takes.
+          const { assetName, assetId, accountId } = parsed.params;
+          const receiveParams: {
+            assetName?: string;
+            assetId?: number;
+            accountId?: string;
+          } = {};
+          if (assetName) receiveParams.assetName = assetName;
+          if (assetId && /^\d+$/.test(assetId)) {
+            const id = Number(assetId);
+            if (Number.isSafeInteger(id)) receiveParams.assetId = id;
+          }
+          if (accountId) receiveParams.accountId = accountId;
           await this.navigateToRoute({
             screen: 'Main',
             params: {
-              screen: 'Receive',
-              params: parsed.params,
+              screen: 'Home',
+              params: { screen: 'Receive', params: receiveParams },
             },
           });
           return true;
+        }
 
         case 'connect':
           // Handle custom wallet connection
