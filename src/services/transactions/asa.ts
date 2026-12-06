@@ -6,6 +6,7 @@ import {
   assertActiveNetwork,
   getActiveNetworkId,
 } from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -137,9 +138,8 @@ export async function validateAsaOptIn(
   networkId?: NetworkId
 ): Promise<{ valid: boolean; error?: string; mbrCost?: number }> {
   try {
-    const networkService = networkId
-      ? NetworkService.getInstance(networkId)
-      : NetworkService.getInstance(getActiveNetworkId());
+    const id = networkId ?? getActiveNetworkId();
+    const networkService = NetworkService.getInstance(id);
 
     // Check if already opted in
     const accountInfo = await networkService
@@ -202,7 +202,7 @@ export async function validateAsaOptIn(
     if (availableBalance < MBR_PER_ASSET) {
       return {
         valid: false,
-        error: `Insufficient balance for opt-in. Need ${MBR_PER_ASSET / 1000000} VOI for minimum balance requirement`,
+        error: `Insufficient balance for opt-in. Need ${MBR_PER_ASSET / 1000000} ${getNetworkConfig(id).nativeToken} for minimum balance requirement`,
         mbrCost: MBR_PER_ASSET,
       };
     }
