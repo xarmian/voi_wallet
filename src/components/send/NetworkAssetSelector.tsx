@@ -111,7 +111,7 @@ export default function NetworkAssetSelector({
                 style={[styles.networkDot, { backgroundColor: config.color }]}
               />
               <Text style={styles.singleOptionNetworkName}>
-                {config.name.replace(' Network', '').replace(' Mainnet', '')}
+                {config.nativeToken}
               </Text>
             </View>
           </View>
@@ -172,9 +172,7 @@ export default function NetworkAssetSelector({
                       !isSelected && styles.networkNameMuted,
                     ]}
                   >
-                    {config.name
-                      .replace(' Network', '')
-                      .replace(' Mainnet', '')}
+                    {config.nativeToken}
                   </Text>
                 </View>
 
