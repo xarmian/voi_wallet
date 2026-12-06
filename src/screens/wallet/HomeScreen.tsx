@@ -222,7 +222,7 @@ export default function HomeScreen() {
   const visibleClaimableCount = useVisibleClaimableCountForAccount(
     activeAccount?.address
   );
-  const { fetchApprovals } = useClaimableStore();
+  const fetchApprovals = useClaimableStore((state) => state.fetchApprovals);
 
   // Latest active account, readable from async refresh callbacks without
   // re-arming them.
