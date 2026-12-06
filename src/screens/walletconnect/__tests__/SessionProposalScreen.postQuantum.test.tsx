@@ -386,6 +386,7 @@ it('the app locking while the acknowledgement read is pending stops Connect', as
       resolveRead = resolve;
     });
   const decide = jest.spyOn(coordinator, 'decide');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const view = await render(<Screen />);
   await waitFor(() =>
     expect(view.getByRole('button', { name: 'Connect' })).toBeEnabled()
@@ -398,6 +399,7 @@ it('the app locking while the acknowledgement read is pending stops Connect', as
   await act(async () => {
     resolveRead(true);
   });
+  expect(alert).not.toHaveBeenCalled();
   expect(decide).not.toHaveBeenCalled();
   expect(mockApprove).not.toHaveBeenCalled();
 });

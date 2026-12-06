@@ -519,6 +519,28 @@ describe('post-quantum fees on the review', () => {
     expect(mockOpenedRequests).toHaveLength(0);
   });
 
+  it('the app locking while an acknowledged read is pending opens no auth modal', async () => {
+    const reads: ((value: boolean) => void)[] = [];
+    mockReadAcknowledged = () =>
+      new Promise<boolean>((resolve) => reads.push(resolve));
+    const view = await renderScreen([{ txn: b64(pay(F, 3000)) }], F);
+    await waitFor(() =>
+      expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+    );
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    await act(async () => {
+      fireEvent.press(view.getByText('Sign with PIN'));
+    });
+    // The inactivity lock fires during the read; the review grant is not valid.
+    AppLockSignal.setUnlocked(false);
+    for (const resolve of [...reads]) {
+      await act(async () => resolve(true));
+    }
+    expect(mockOpenedRequests).toHaveLength(0);
+  });
+
   it("the warning's Continue opens nothing once the plan is blocked", async () => {
     mockAcknowledged = false;
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});

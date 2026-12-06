@@ -501,6 +501,24 @@ describe('locked wallet (TASK-438)', () => {
     expect(MultiAccountWalletService.getAllAccounts).toHaveBeenCalled();
   });
 
+  it('connects while the app is locked when the review sitting covers the proposal', async () => {
+    mockGrantValid = true;
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigationStub() as unknown as ScreenProps['navigation']}
+        route={
+          { key: 'proposal-route', params: { proposal: lockedProposal } } as any
+        }
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(mockApprove).toHaveBeenCalled());
+    expect(mockApprove.mock.calls[0][0]).toBe(lockedProposal);
+  });
+
   // A hidden test network is never offered: the permissions list it only
   // once "Show test networks" is on.
   it.each([
