@@ -23,7 +23,10 @@ jest.mock('@/store/networkStore', () => ({
 jest.mock('../switchByPerson', () => ({ switchNetworkByPerson: jest.fn() }));
 
 import { Buffer } from 'buffer';
-import { memoryStores } from '@/__tests__/fixtures/memoryPlatform';
+import {
+  memoryPlatform,
+  memoryStores,
+} from '@/__tests__/fixtures/memoryPlatform';
 import {
   customEntry,
   FIXTURE_ALGOD_URL,
@@ -32,16 +35,22 @@ import {
   FIXTURE_INDEXER_URL,
 } from '@/__tests__/fixtures/customNetwork';
 import {
+  __resetCustomNetworksForTests,
   CUSTOM_NETWORKS_STORAGE_KEY,
   CUSTOM_NETWORK_TOKENS_KEY,
   customNetworkReady,
+  getCustomNetworkLoadState,
   getStoredCustomNetworks,
   installCustomNetworks,
   loadCustomNetworks,
   type CustomNetworkInput,
   type StoredCustomNetwork,
 } from '../customNetworks';
-import { addCustomNetwork, deleteCustomNetwork } from '../customNetworkActions';
+import {
+  addCustomNetwork,
+  deleteCustomNetwork,
+  editCustomNetwork,
+} from '../customNetworkActions';
 import {
   getCustomNetworkTokens,
   setAllCustomNetworkTokens,
@@ -95,10 +104,33 @@ beforeEach(async () => {
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   // Start from an empty, unlocked, readable store.
+  __resetCustomNetworksForTests();
   await loadCustomNetworks();
   installCustomNetworks([], {});
 });
 afterEach(() => jest.restoreAllMocks());
+
+const saveList = (networks: unknown[], v = 1) =>
+  memoryStores.plain.set(
+    CUSTOM_NETWORKS_STORAGE_KEY,
+    JSON.stringify({ v, networks })
+  );
+
+/** The next read of the saved list reads now and answers when released. */
+function pauseNextListRead(): () => void {
+  const getItem = memoryPlatform.storage.getItem;
+  const read = getItem.getMockImplementation()!;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  getItem.mockImplementationOnce(async (key: string) => {
+    const value = await read(key);
+    await released;
+    return value;
+  });
+  return release;
+}
 
 describe('saving', () => {
   it('keeps no token text in general storage', async () => {
@@ -238,6 +270,47 @@ describe('loading', () => {
     expect(customNetworkReady('voi-mainnet')).toBe(true);
   });
 
+  it.each([
+    ['unreadable JSON', '{not json', 'failed'],
+    ['a malformed record', '{"v":1}', 'failed'],
+    ['a missing key', null, 'loaded'],
+    ['an empty list', '{"v":1,"networks":[]}', 'loaded'],
+  ])('%s loads as %s', async (_what, raw, state) => {
+    if (raw !== null) memoryStores.plain.set(CUSTOM_NETWORKS_STORAGE_KEY, raw);
+    __resetCustomNetworksForTests();
+    await loadCustomNetworks();
+    expect(getCustomNetworkLoadState()).toBe(state);
+  });
+
+  it('a newer saved list still refuses a save when its load finishes late', async () => {
+    saveList([storedN(1)], 2);
+    __resetCustomNetworksForTests();
+    const release = pauseNextListRead();
+    const load = loadCustomNetworks();
+    const adding = addCustomNetwork(input());
+    release();
+    await load;
+    await expect(adding).rejects.toThrow(
+      'Saved by a newer version of the app.'
+    );
+    expect(memoryStores.events).toEqual([]);
+  });
+
+  it('a load whose read began before a save installs nothing over it', async () => {
+    saveList([storedN(1)]);
+    await loadCustomNetworks();
+    const release = pauseNextListRead();
+    const reload = loadCustomNetworks();
+    await addCustomNetwork(input());
+    release();
+    await reload;
+    expect(getStoredCustomNetworks().map((n) => n.id)).toEqual([
+      storedN(1).id,
+      ID,
+    ]);
+    expect(findNetworkConfig(ID)).toBeDefined();
+  });
+
   it('installs the saved tokens', async () => {
     memoryStores.plain.set(
       CUSTOM_NETWORKS_STORAGE_KEY,
@@ -254,6 +327,47 @@ describe('loading', () => {
     });
     expect(customNetworkReady(storedN(1).id)).toBe(true);
   });
+});
+
+describe('a saved list that could not be loaded', () => {
+  const LOAD_FAILED =
+    "Saved networks couldn't be loaded. Restart the app and try again.";
+  beforeEach(async () => {
+    saveList([storedN(1, true)]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [storedN(1).id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    memoryPlatform.storage.getItem.mockRejectedValueOnce(new Error('sqlite'));
+    __resetCustomNetworksForTests();
+    await loadCustomNetworks();
+  });
+
+  it('is failed, and add, edit and delete refuse with nothing written', async () => {
+    expect(getCustomNetworkLoadState()).toBe('failed');
+    const id = storedN(1).id;
+    await expect(addCustomNetwork(input())).rejects.toThrow(LOAD_FAILED);
+    await expect(
+      editCustomNetwork(id, input({ name: 'Renamed' }))
+    ).rejects.toThrow(LOAD_FAILED);
+    await expect(deleteCustomNetwork(id)).rejects.toThrow(LOAD_FAILED);
+    expect(memoryStores.events).toEqual([]);
+    expect(mockCheck).not.toHaveBeenCalled();
+  });
+});
+
+it('after a wipe reset nothing saved is held, and a save refuses until a restart', async () => {
+  await addCustomNetwork(input());
+  runWipeResets();
+  expect(getStoredCustomNetworks()).toEqual([]);
+  expect(getCustomNetworkLoadState()).toBe('wiped');
+  memoryStores.events.length = 0;
+  await expect(
+    addCustomNetwork(
+      input({ name: 'Second', genesisHash: hashOf(9), genesisId: 'second-v1' })
+    )
+  ).rejects.toThrow('Restart the app to manage custom networks.');
+  expect(memoryStores.events).toEqual([]);
 });
 
 it('the wipe reset clears the tokens held in memory', () => {

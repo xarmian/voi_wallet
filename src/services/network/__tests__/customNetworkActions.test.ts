@@ -24,7 +24,10 @@ jest.mock('../switchByPerson', () => ({
 }));
 
 import { Buffer } from 'buffer';
-import { memoryStores } from '@/__tests__/fixtures/memoryPlatform';
+import {
+  memoryPlatform,
+  memoryStores,
+} from '@/__tests__/fixtures/memoryPlatform';
 import {
   FIXTURE_ALGOD_URL,
   FIXTURE_GENESIS_HASH,
@@ -33,6 +36,7 @@ import {
 } from '@/__tests__/fixtures/customNetwork';
 import { nodesAnswering } from '@/__tests__/fixtures/nodeFetch';
 import {
+  __resetCustomNetworksForTests,
   CUSTOM_NETWORKS_STORAGE_KEY,
   CUSTOM_NETWORK_TOKENS_KEY,
   getStoredCustomNetworks,
@@ -53,6 +57,12 @@ import {
   NETWORK_REGISTRY,
 } from '../config';
 import { NodeCheckError } from '../nodeIdentity';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+  wipeWindowClosed,
+} from '@/services/wipe/gate';
 
 const ID = customNetworkId(FIXTURE_GENESIS_HASH);
 const input = (over: Partial<CustomNetworkInput> = {}): CustomNetworkInput => ({
@@ -74,10 +84,43 @@ beforeEach(async () => {
   mockSwitchByPerson.mockReset();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
+  __resetCustomNetworksForTests();
   await loadCustomNetworks();
   installCustomNetworks([], {});
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(async () => {
+  await wipeWindowClosed();
+  jest.restoreAllMocks();
+});
+
+const OTHER_HASH = Buffer.alloc(32, 9).toString('base64');
+const otherInput = () =>
+  input({ name: 'Other', genesisHash: OTHER_HASH, genesisId: 'other-v1' });
+
+/**
+ * The next write to `store` lands only after a wipe has run its resets and
+ * swept both keys; the wipe window closes a moment later.
+ */
+function wipeDuringNextWrite(store: 'secure' | 'plain') {
+  const target =
+    store === 'secure'
+      ? memoryPlatform.secureStorage.setItem
+      : memoryPlatform.storage.setItem;
+  const write = target.getMockImplementation()!;
+  target.mockImplementationOnce(async (key: string, value: string) => {
+    openWipeWindow();
+    runWipeResets();
+    memoryStores.plain.delete(CUSTOM_NETWORKS_STORAGE_KEY);
+    memoryStores.secure.delete(CUSTOM_NETWORK_TOKENS_KEY);
+    await write(key, value);
+    setTimeout(closeWipeWindow, 5);
+  });
+}
+const nothingSurvives = () => {
+  expect(memoryStores.plain.has(CUSTOM_NETWORKS_STORAGE_KEY)).toBe(false);
+  expect(memoryStores.secure.has(CUSTOM_NETWORK_TOKENS_KEY)).toBe(false);
+  expect(getStoredCustomNetworks()).toEqual([]);
+};
 
 describe('add', () => {
   it.each(NETWORK_REGISTRY.map((n) => [n.name, n.genesisHash, n.genesisId]))(
@@ -121,6 +164,17 @@ describe('add', () => {
     expect(memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY)).toBe('{}');
     expect(findNetworkConfig(ID)).toBeUndefined();
   });
+
+  it.each(['secure', 'plain'] as const)(
+    'keeps and installs nothing when a wipe runs during its %s write',
+    async (store) => {
+      wipeDuringNextWrite(store);
+      await addCustomNetwork(input()).catch(() => undefined);
+      nothingSurvives();
+      expect(findNetworkConfig(ID)).toBeUndefined();
+      expect(getCustomNetworkTokens(ID)).toEqual({ algod: '', indexer: '' });
+    }
+  );
 });
 
 describe('edit', () => {
@@ -226,6 +280,54 @@ describe('delete', () => {
     expect(findNetworkConfig(ID)).toBeDefined();
     expect(memoryStores.events).toEqual([]);
   });
+
+  it.each(['secure', 'plain'] as const)(
+    'keeps and installs nothing when a wipe runs during its %s write',
+    async (store) => {
+      mockFetch.mockImplementation(
+        nodesAnswering({ hash: OTHER_HASH, id: 'other-v1' })
+      );
+      await addCustomNetwork(otherInput());
+      wipeDuringNextWrite(store);
+      await deleteCustomNetwork(ID).catch(() => undefined);
+      nothingSurvives();
+      expect(getCustomNetworkTokens(customNetworkId(OTHER_HASH))).toEqual({
+        algod: '',
+        indexer: '',
+      });
+    }
+  );
+
+  it.each([
+    [
+      'read',
+      () => {
+        memoryStores.secureReadError = new Error('keystore desync');
+      },
+    ],
+    [
+      'write',
+      () => {
+        memoryPlatform.secureStorage.deleteItem.mockRejectedValueOnce(
+          new Error('keystore write failed')
+        );
+      },
+    ],
+  ])(
+    'rejects and changes nothing when the token record %s fails',
+    async (_kind, fail) => {
+      const list = memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY);
+      const record = memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY);
+      fail();
+      await expect(deleteCustomNetwork(ID)).rejects.toThrow(
+        "Couldn't delete this network's saved tokens. Try again."
+      );
+      expect(memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY)).toBe(list);
+      expect(memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY)).toBe(record);
+      expect(getStoredCustomNetworks().map((n) => n.id)).toEqual([ID]);
+      expect(getCustomNetworkTokens(ID).algod).toBe('algod-token');
+    }
+  );
 
   it("removes the network's tokens", async () => {
     await deleteCustomNetwork(ID);

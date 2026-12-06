@@ -16,6 +16,7 @@ let mockBeforeRemove: BeforeRemove | undefined;
 let mockFocused = true;
 const mockNavigation = {
   goBack: jest.fn(),
+  navigate: jest.fn(),
   setOptions: jest.fn(),
   isFocused: () => mockFocused,
   addListener: jest.fn((name: string, listener: BeforeRemove) => {
@@ -82,6 +83,13 @@ jest.mock('@/store/crossNetworkTotalStore', () => ({
   useCrossNetworkTotalStore: (selector: (state: object) => unknown) =>
     selector({ enabled: mockTotalEnabled, setEnabled: mockSetTotalEnabled }),
 }));
+let mockLoadState = 'loaded';
+jest.mock('@/services/network/customNetworks', () => ({
+  getCustomNetworkLoadState: () => mockLoadState,
+  subscribeCustomNetworkLoadState: () => () => {},
+  customNetworkRefusal: (state: string) =>
+    ({ failed: 'Load refusal.', wiped: 'Wipe refusal.' })[state] ?? null,
+}));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -103,6 +111,7 @@ beforeEach(() => {
   mockFocused = true;
   mockIsSwitching = false;
   mockNavigation.goBack.mockReset();
+  mockNavigation.navigate.mockReset();
   mockNavigation.setOptions.mockReset();
   mockSwitchNetwork.mockReset().mockResolvedValue(undefined);
   mockSwitchNetworkByPerson.mockReset().mockResolvedValue(undefined);
@@ -112,6 +121,7 @@ beforeEach(() => {
   mockSetTestNetworksShown.mockReset().mockResolvedValue(undefined);
   mockTotalEnabled = false;
   mockSetTotalEnabled.mockReset();
+  mockLoadState = 'loaded';
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -243,5 +253,30 @@ describe('the settings under the list', () => {
       );
     });
     expect(mockSetTotalEnabled).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('Add network', () => {
+  it('opens the form when the saved networks loaded', async () => {
+    const view = await render(<NetworkSettingsScreen />);
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith(
+      'CustomNetworkForm',
+      {}
+    );
+  });
+
+  it.each([
+    ['failed', 'Load refusal.'],
+    ['wiped', 'Wipe refusal.'],
+  ])('is disabled with the refusal when the load %s', async (state, text) => {
+    mockLoadState = state;
+    const view = await render(<NetworkSettingsScreen />);
+    expect(
+      view.getByLabelText('Add network').props.accessibilityState?.disabled
+    ).toBe(true);
+    expect(view.getByText(text)).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
 });

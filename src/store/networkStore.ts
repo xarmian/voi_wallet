@@ -25,6 +25,7 @@ import {
   customNetworkReady,
   ensureCustomNetworkTokens,
   loadCustomNetworks,
+  setCustomNetworkInstallTurn,
 } from '@/services/network/customNetworks';
 import { assertCustomNodeIdentity } from '@/services/network/nodeIdentity';
 import { NetworkService } from '@/services/network';
@@ -79,7 +80,8 @@ export const CUSTOM_NETWORKS_LOAD_WAIT_MS = 2_000;
 /**
  * Resolves once the saved custom networks have loaded, or after
  * CUSTOM_NETWORKS_LOAD_WAIT_MS. Never rejects. A load that finishes later
- * still installs them; launch has already chosen the default by then.
+ * still installs them, on its switch turn, unless a save came first; launch
+ * has already chosen the default by then.
  */
 function customNetworksLoaded(): Promise<void> {
   return withTimeout(
@@ -231,6 +233,9 @@ export async function withSwitchTurn<T>(fn: () => Promise<T>): Promise<T> {
     finishTurn();
   }
 }
+
+// A custom networks load installs on its turn too.
+setCustomNetworkInstallTurn(withSwitchTurn);
 
 /** Run one switch on its turn of the queue; true when it switched. */
 function queueSwitch(

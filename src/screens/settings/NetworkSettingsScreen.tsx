@@ -9,7 +9,12 @@
  * added, each opening its edit form, and "Add network".
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+} from 'react';
 import {
   View,
   Text,
@@ -30,6 +35,11 @@ import {
   getNetworkDisplayName,
   MAX_CUSTOM_NETWORKS,
 } from '@/services/network/config';
+import {
+  customNetworkRefusal,
+  getCustomNetworkLoadState,
+  subscribeCustomNetworkLoadState,
+} from '@/services/network/customNetworks';
 import { switchNetworkByPerson } from '@/services/network/switchByPerson';
 import { setTestNetworksShown } from '@/services/network/testNetworks';
 import { useShowTestNetworks } from '@/store/experimentalStore';
@@ -65,6 +75,15 @@ export default function NetworkSettingsScreen() {
         .filter((cfg) => cfg.kind === 'custom'),
     [selectableNetworks]
   );
+  // A list that couldn't be loaded, or a wipe, refuses adding until a restart.
+  const refusal = customNetworkRefusal(
+    useSyncExternalStore(
+      subscribeCustomNetworkLoadState,
+      getCustomNetworkLoadState
+    )
+  );
+  const addDisabled =
+    refusal !== null || customNetworks.length >= MAX_CUSTOM_NETWORKS;
   const isNetworkSwitching = useIsNetworkSwitching();
   const refreshNetworkStatus = useNetworkStore(
     (state) => state.refreshNetworkStatus
@@ -269,23 +288,24 @@ export default function NetworkSettingsScreen() {
             </TouchableOpacity>
           ))}
           <TouchableOpacity
-            style={[
-              styles.addButton,
-              customNetworks.length >= MAX_CUSTOM_NETWORKS &&
-                styles.addButtonDisabled,
-            ]}
+            style={[styles.addButton, addDisabled && styles.addButtonDisabled]}
             onPress={() => navigation.navigate('CustomNetworkForm', {})}
-            disabled={customNetworks.length >= MAX_CUSTOM_NETWORKS}
+            disabled={addDisabled}
+            accessibilityState={{ disabled: addDisabled }}
             accessibilityRole="button"
             accessibilityLabel="Add network"
           >
             <Ionicons name="add" size={20} color={theme.colors.primary} />
             <Text style={styles.addButtonText}>Add network</Text>
           </TouchableOpacity>
-          {customNetworks.length >= MAX_CUSTOM_NETWORKS && (
-            <Text style={styles.settingDescription}>
-              {`Up to ${MAX_CUSTOM_NETWORKS} custom networks`}
-            </Text>
+          {refusal !== null ? (
+            <Text style={styles.settingDescription}>{refusal}</Text>
+          ) : (
+            customNetworks.length >= MAX_CUSTOM_NETWORKS && (
+              <Text style={styles.settingDescription}>
+                {`Up to ${MAX_CUSTOM_NETWORKS} custom networks`}
+              </Text>
+            )
           )}
         </ScrollView>
 

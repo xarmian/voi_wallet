@@ -2,14 +2,20 @@
  * Saved custom networks. The list is in general storage with no token text
  * (only whether a token is set); the node tokens are one secure record, keyed
  * by network id, which a wipe deletes by name. Loading never throws: a corrupt
- * entry is skipped, a newer format loads nothing (and saving is refused), and
- * an unreadable token record still loads the list.
+ * entry is skipped, a newer format loads nothing (and saving is refused), an
+ * unreadable token record still loads the list, and a list that can't be read
+ * leaves the load state `failed` (saving is refused until a restart).
  */
 import { Buffer } from 'buffer';
 import { secureStorage, storage } from '@/platform';
 import type { NetworkConfiguration, NetworkId } from '@/types/network';
 import { errorKind } from '@/utils/logRedaction';
-import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  registerWipeReset,
+  wipeEpoch,
+  wipedSince,
+  wipeWindowClosed,
+} from '@/services/wipe/gate';
 import {
   buildCustomNetworkConfig,
   customLabelProblem,
@@ -127,6 +133,90 @@ let entries: readonly StoredCustomNetwork[] = [];
 let tokensUnreadable = false;
 let storageLocked = false;
 
+/**
+ * pending until the first load installs; failed when the saved list couldn't
+ * be read; wiped after a wipe, until the restart. Saving needs `loaded`.
+ */
+export type CustomNetworkLoadState = 'pending' | 'loaded' | 'failed' | 'wiped';
+let loadState: CustomNetworkLoadState = 'pending';
+let loadPromise: Promise<void> | null = null;
+/** Moves on every install by a save: a load that read before it installs nothing. */
+let generation = 0;
+const loadStateListeners = new Set<() => void>();
+
+type Turn = <T>(fn: () => Promise<T>) => Promise<T>;
+let installTurn: Turn = (fn) => fn();
+/**
+ * The network store passes its switch queue here (it imports this module, so
+ * this one can't import it): a load installs on its turn, never mid-switch or
+ * mid-save.
+ */
+export function setCustomNetworkInstallTurn(turn: Turn): void {
+  installTurn = turn;
+}
+
+export function getCustomNetworkLoadState(): CustomNetworkLoadState {
+  return loadState;
+}
+export function subscribeCustomNetworkLoadState(
+  listener: () => void
+): () => void {
+  loadStateListeners.add(listener);
+  return () => loadStateListeners.delete(listener);
+}
+function setLoadState(next: CustomNetworkLoadState): void {
+  if (loadState === next) return;
+  loadState = next;
+  loadStateListeners.forEach((listener) => listener());
+}
+
+/** Why custom networks can't be managed in `state`, or null when they can. */
+export function customNetworkRefusal(
+  state: CustomNetworkLoadState
+): string | null {
+  if (state === 'failed')
+    return "Saved networks couldn't be loaded. Restart the app and try again.";
+  if (state === 'wiped') return 'Restart the app to manage custom networks.';
+  return null;
+}
+
+/**
+ * Before an add, edit or delete: wait for the saved list to load, then throw
+ * the refusal when it failed or a wipe ran.
+ */
+export async function assertCustomNetworksManageable(): Promise<void> {
+  if (loadState === 'pending') await (loadPromise ?? loadCustomNetworks());
+  const refusal = customNetworkRefusal(
+    loadState === 'pending' ? 'failed' : loadState
+  );
+  if (refusal) throw new Error(refusal);
+}
+
+/**
+ * After a save's write, when a wipe started since `epoch`: once the wipe ends,
+ * delete the list and the token record the save may have written after the
+ * sweep. True when it did (the save then installs nothing).
+ */
+export async function discardIfWiped(epoch: number): Promise<boolean> {
+  if (!wipedSince(epoch)) return false;
+  await wipeWindowClosed();
+  const removals = [
+    () => storage.removeItem(CUSTOM_NETWORKS_STORAGE_KEY),
+    () => secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY),
+  ];
+  for (const remove of removals) {
+    try {
+      await remove();
+    } catch (error) {
+      console.warn(
+        '[customNetworks] removal after a wipe failed:',
+        errorKind(error)
+      );
+    }
+  }
+  return true;
+}
+
 export function getStoredCustomNetworks(): readonly StoredCustomNetwork[] {
   return entries;
 }
@@ -157,12 +247,20 @@ function configsOf(
 }
 
 /**
- * Install `list` and its tokens in memory. A config whose entry is unchanged
- * keeps its object, so its cached NetworkService survives; a changed or
- * removed one is replaced or dropped. Throws, installing nothing, when the
- * list is invalid.
+ * Install a saved `list` and its tokens in memory. A config whose entry is
+ * unchanged keeps its object, so its cached NetworkService survives; a changed
+ * or removed one is replaced or dropped. Throws, installing nothing, when the
+ * list is invalid. A load still reading then installs nothing.
  */
 export function installCustomNetworks(
+  list: readonly StoredCustomNetwork[],
+  tokens: TokenRecord
+): void {
+  install(list, tokens);
+  generation += 1;
+}
+
+function install(
   list: readonly StoredCustomNetwork[],
   tokens: TokenRecord
 ): void {
@@ -209,16 +307,20 @@ function pickEntry(v: StoredCustomNetwork): StoredCustomNetwork {
   };
 }
 
-/** The saved list, entry by entry: each one that is invalid is skipped. */
-function parseList(raw: string | null): StoredCustomNetwork[] {
-  storageLocked = false;
-  if (raw === null) return [];
+/**
+ * The saved list, entry by entry: each one that is invalid is skipped. Null
+ * when the record is unreadable or malformed; `locked` when it is newer.
+ */
+function parseList(
+  raw: string | null
+): { list: StoredCustomNetwork[]; locked: boolean } | null {
+  if (raw === null) return { list: [], locked: false };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     console.warn('[customNetworks] saved list is unreadable; none loaded');
-    return [];
+    return null;
   }
   const record = parsed as { v?: unknown; networks?: unknown };
   if (
@@ -227,12 +329,11 @@ function parseList(raw: string | null): StoredCustomNetwork[] {
     !Array.isArray(record.networks)
   ) {
     console.warn('[customNetworks] saved list is malformed; none loaded');
-    return [];
+    return null;
   }
   if (record.v !== STORAGE_VERSION) {
     console.warn('[customNetworks] saved list is from a newer version');
-    storageLocked = true;
-    return [];
+    return { list: [], locked: true };
   }
   const accepted: StoredCustomNetwork[] = [];
   for (const value of record.networks) {
@@ -248,7 +349,7 @@ function parseList(raw: string | null): StoredCustomNetwork[] {
       console.warn('[customNetworks] skipped an invalid entry');
     }
   }
-  return accepted;
+  return { list: accepted, locked: false };
 }
 
 /** The token record from its raw secure value; ids with no token omitted. */
@@ -319,30 +420,66 @@ export async function writeStoredList(
 }
 
 /**
- * Load the saved list and tokens and install them. Never throws. A load that
- * overlaps a wipe installs nothing.
+ * Load the saved list and tokens and install them, on the install turn.
+ * Never throws. A load that overlaps a wipe, or whose read began before a
+ * save, installs nothing. A load that fails leaves an earlier one in place.
  */
-export async function loadCustomNetworks(): Promise<void> {
+export function loadCustomNetworks(): Promise<void> {
+  const run = runLoad();
+  loadPromise = run;
+  return run;
+}
+
+async function runLoad(): Promise<void> {
   const epoch = wipeEpoch();
+  const startedAt = generation;
+  let loaded: {
+    list: StoredCustomNetwork[];
+    locked: boolean;
+    tokens: TokenRecord;
+    unreadable: boolean;
+  } | null = null;
   try {
-    const list = parseList(await storage.getItem(CUSTOM_NETWORKS_STORAGE_KEY));
-    let tokens: TokenRecord = {};
-    tokensUnreadable = false;
-    if (list.some((entry) => entry.algodTokenSet || entry.indexerTokenSet)) {
-      try {
-        tokens = parseTokenRecord(await readTokenRecordRaw());
-      } catch (error) {
-        tokensUnreadable = true;
-        console.warn(
-          '[customNetworks] saved node tokens unreadable:',
-          errorKind(error)
-        );
+    const parsed = parseList(
+      await storage.getItem(CUSTOM_NETWORKS_STORAGE_KEY)
+    );
+    if (parsed) {
+      loaded = { ...parsed, tokens: {}, unreadable: false };
+      if (
+        parsed.list.some(
+          (entry) => entry.algodTokenSet || entry.indexerTokenSet
+        )
+      ) {
+        try {
+          loaded.tokens = parseTokenRecord(await readTokenRecordRaw());
+        } catch (error) {
+          loaded.unreadable = true;
+          console.warn(
+            '[customNetworks] saved node tokens unreadable:',
+            errorKind(error)
+          );
+        }
       }
     }
-    if (wipedSince(epoch)) return;
-    installCustomNetworks(list, tokens);
   } catch (error) {
     console.warn('[customNetworks] load failed:', errorKind(error));
+  }
+  try {
+    await installTurn(async () => {
+      if (wipedSince(epoch) || loadState === 'wiped') return;
+      if (generation !== startedAt) return;
+      if (loaded) {
+        install(loaded.list, loaded.tokens);
+        storageLocked = loaded.locked;
+        tokensUnreadable = loaded.unreadable;
+        setLoadState('loaded');
+      } else if (loadState !== 'loaded') {
+        setLoadState('failed');
+      }
+    });
+  } catch (error) {
+    console.warn('[customNetworks] load not installed:', errorKind(error));
+    if (loadState === 'pending') setLoadState('failed');
   }
 }
 
@@ -375,4 +512,23 @@ export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
   }
   setAllCustomNetworkTokens(parseTokenRecord(raw));
   tokensUnreadable = false;
+}
+
+/**
+ * A wipe forgets the saved list held in memory and refuses saves until the
+ * restart. The installed configs stay until then: an active one is in use.
+ */
+registerWipeReset('customNetworks', () => {
+  entries = [];
+  tokensUnreadable = false;
+  storageLocked = false;
+  setLoadState('wiped');
+});
+
+export function __resetCustomNetworksForTests(): void {
+  entries = [];
+  tokensUnreadable = false;
+  storageLocked = false;
+  loadState = 'pending';
+  loadPromise = null;
 }

@@ -34,12 +34,14 @@ const mockAssertIdentity = jest.fn();
 jest.mock('@/services/network/nodeIdentity', () => ({
   ...jest.requireActual('@/services/network/nodeIdentity'),
   assertCustomNodeIdentity: (...args: unknown[]) => mockAssertIdentity(...args),
+  checkNodeIdentity: async () => undefined,
 }));
 const mockSwitchByPerson = jest.fn();
 jest.mock('@/services/network/switchByPerson', () => ({
   switchNetworkByPerson: (id: string) => mockSwitchByPerson(id),
 }));
 
+import { Buffer } from 'buffer';
 import {
   memoryPlatform,
   memoryStores,
@@ -53,9 +55,12 @@ import {
   setCustomNetworks,
 } from '@/services/network/config';
 import {
+  __resetCustomNetworksForTests,
   CUSTOM_NETWORKS_STORAGE_KEY,
+  getStoredCustomNetworks,
   installCustomNetworks,
 } from '@/services/network/customNetworks';
+import { addCustomNetwork } from '@/services/network/customNetworkActions';
 import { NodeCheckError } from '@/services/network/nodeIdentity';
 import { setTestNetworksShown } from '@/services/network/testNetworks';
 import { useNetworkStore, useSelectableNetworks } from '../networkStore';
@@ -77,6 +82,7 @@ const saveList = () =>
 
 beforeEach(() => {
   memoryStores.reset();
+  __resetCustomNetworksForTests();
   installCustomNetworks([], {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -211,6 +217,51 @@ describe('launch with a saved custom network', () => {
     } finally {
       getItem.mockImplementation(original);
     }
+  });
+
+  it('a load slower than the launch wait never installs over a network added meanwhile', async () => {
+    jest.useFakeTimers();
+    saveList();
+    const getItem = memoryPlatform.storage.getItem;
+    const original = getItem.getMockImplementation()!;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let paused = false;
+    getItem.mockImplementation(async (key: string) => {
+      const value = await original(key);
+      if (key !== CUSTOM_NETWORKS_STORAGE_KEY || paused) return value;
+      paused = true;
+      await released;
+      return value;
+    });
+    const done = useNetworkStore.getState().initializeNetwork();
+    await jest.advanceTimersByTimeAsync(2_000);
+    await done;
+    jest.useRealTimers();
+    const other = Buffer.alloc(32, 9).toString('base64');
+    const adding = addCustomNetwork({
+      name: 'Other',
+      nativeToken: 'OTH',
+      algodUrl: 'https://algod.other.example',
+      algodToken: '',
+      indexerUrl: 'https://indexer.other.example',
+      indexerToken: '',
+      genesisId: 'other-v1',
+      genesisHash: other,
+    });
+    release();
+    const otherId = await adding;
+    await flush();
+    await flush();
+    getItem.mockImplementation(original);
+    const saved = JSON.parse(
+      memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY)!
+    ).networks.map((n: { id: string }) => n.id);
+    expect(saved).toEqual([cfg.id, otherId]);
+    expect(getStoredCustomNetworks().map((n) => n.id)).toEqual(saved);
+    expect(getNetworkConfig(otherId).kind).toBe('custom');
   });
 
   it('moves to the default and says why when the node answers as another chain', async () => {

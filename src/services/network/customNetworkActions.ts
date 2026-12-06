@@ -2,7 +2,9 @@
  * Adding, editing and deleting a custom network, and the background check of
  * a saved one at launch. Each write runs on the network switch queue, so it
  * can't interleave with a switch; the node check runs before, outside it.
- * Each action captures the wipe epoch first and writes nothing after a wipe.
+ * Each action waits for the saved list to load and refuses when it couldn't,
+ * captures the wipe epoch first, and writes nothing after a wipe; a wipe that
+ * lands during a write has what was written deleted once the wipe ends.
  */
 import { alert } from '@/platform';
 import { useNetworkStore, withSwitchTurn } from '@/store/networkStore';
@@ -19,6 +21,8 @@ import {
   validateCustomNetworks,
 } from './config';
 import {
+  assertCustomNetworksManageable,
+  discardIfWiped,
   ensureCustomNetworkTokens,
   entryFromInput,
   getStoredCustomNetwork,
@@ -86,31 +90,48 @@ function assertInstallable(
 }
 
 /**
- * Write `next` with the token record `mutate` makes from a fresh read: the
- * record first (rolled back if the list write fails), then the list, then
- * install both in memory.
+ * Write the list and token record `build` makes from a fresh read of the
+ * record: the record first (rolled back if the list write fails), then the
+ * list, then install both in memory. With `tokenError`, a failed read or
+ * write of the record throws it, with nothing changed. After each write, a
+ * wipe since `epoch` deletes what was written and installs nothing.
  */
 async function commit(
   epoch: number,
   build: (record: TokenRecord) => {
     list: StoredCustomNetwork[];
     record: TokenRecord;
-  }
+  },
+  tokenError?: string
 ): Promise<void> {
   let raw: string | null;
   try {
     raw = await readTokenRecordRaw();
   } catch (error) {
     console.warn('[customNetworks] token record unreadable:', errorKind(error));
-    throw new Error("Couldn't read saved node tokens. Try again.");
+    throw new Error(
+      tokenError ?? "Couldn't read saved node tokens. Try again."
+    );
   }
   if (wipedSince(epoch)) return;
   const { list, record } = build(parseTokenRecord(raw));
   assertInstallable(list);
-  const written = await writeTokenRecord(
-    record,
-    list.map((entry) => entry.id)
-  );
+  let written: TokenRecord;
+  try {
+    written = await writeTokenRecord(
+      record,
+      list.map((entry) => entry.id)
+    );
+  } catch (error) {
+    if (await discardIfWiped(epoch)) return;
+    if (!tokenError) throw error;
+    console.warn(
+      '[customNetworks] token record not written:',
+      errorKind(error)
+    );
+    throw new Error(tokenError);
+  }
+  if (await discardIfWiped(epoch)) return;
   const saved = list.map((entry) => ({
     ...entry,
     algodTokenSet: !!written[entry.id]?.algod,
@@ -119,6 +140,7 @@ async function commit(
   try {
     await writeStoredList(saved);
   } catch (error) {
+    if (await discardIfWiped(epoch)) return;
     try {
       await restoreTokenRecord(raw);
     } catch (restoreError) {
@@ -127,8 +149,10 @@ async function commit(
         errorKind(restoreError)
       );
     }
+    if (await discardIfWiped(epoch)) return;
     throw error;
   }
+  if (await discardIfWiped(epoch)) return;
   installCustomNetworks(saved, written);
 }
 
@@ -137,6 +161,7 @@ export async function addCustomNetwork(
   input: CustomNetworkInput
 ): Promise<NetworkId> {
   const epoch = wipeEpoch();
+  await assertCustomNetworksManageable();
   assertWritable();
   assertValidInput(input, 'add');
   const entry: StoredCustomNetwork = {
@@ -182,6 +207,7 @@ export async function editCustomNetwork(
   input: CustomNetworkInput
 ): Promise<void> {
   const epoch = wipeEpoch();
+  await assertCustomNetworksManageable();
   assertWritable();
   const existing = getStoredCustomNetwork(id);
   if (!existing) throw new Error('This network is no longer saved.');
@@ -260,11 +286,13 @@ export async function editCustomNetwork(
 }
 
 /**
- * Delete a custom network and its tokens. The active one is switched away
- * from (to the default) first.
+ * Delete a custom network and its tokens: the token record first, and the
+ * list only once that is written. The active one is switched away from (to
+ * the default) first.
  */
 export async function deleteCustomNetwork(id: NetworkId): Promise<void> {
   const epoch = wipeEpoch();
+  await assertCustomNetworksManageable();
   const cfg = findNetworkConfig(id);
   if (!cfg || !getStoredCustomNetwork(id)) return;
   if (activeNetwork() === id) await switchNetworkByPerson(DEFAULT_NETWORK_ID);
@@ -273,26 +301,14 @@ export async function deleteCustomNetwork(id: NetworkId): Promise<void> {
     if (activeNetwork() === id)
       throw new Error(`Switch away from ${cfg.name} before deleting it.`);
     if (wipedSince(epoch)) return;
-    const list = getStoredCustomNetworks().filter((entry) => entry.id !== id);
-    await writeStoredList(list);
-    let tokens: TokenRecord;
-    try {
-      const raw = await readTokenRecordRaw();
-      tokens = await writeTokenRecord(
-        parseTokenRecord(raw),
-        list.map((entry) => entry.id)
-      );
-    } catch (error) {
-      // The next write prunes the orphan; a wipe deletes the record by name.
-      console.warn(
-        '[customNetworks] token record not rewritten after delete:',
-        errorKind(error)
-      );
-      tokens = Object.fromEntries(
-        list.map((entry) => [entry.id, getCustomNetworkTokens(entry.id)])
-      );
-    }
-    installCustomNetworks(list, tokens);
+    const list = getStoredCustomNetworks()
+      .filter((entry) => entry.id !== id)
+      .map((entry) => ({ ...entry }));
+    await commit(
+      epoch,
+      (record) => ({ list, record }),
+      "Couldn't delete this network's saved tokens. Try again."
+    );
   });
 }
 
