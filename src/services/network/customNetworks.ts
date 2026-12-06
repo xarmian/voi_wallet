@@ -4,12 +4,14 @@
  * by network id, which a wipe deletes by name. Loading never throws: a corrupt
  * entry is skipped, a newer format loads nothing (and saving is refused), an
  * unreadable token record still loads the list, and a list that can't be read
- * leaves the load state `failed` (saving is refused until a restart).
+ * leaves the load state `failed` (saving is refused until a restart). Each
+ * read is bounded: one that doesn't answer counts as unreadable.
  */
 import { Buffer } from 'buffer';
 import { secureStorage, storage } from '@/platform';
 import type { NetworkConfiguration, NetworkId } from '@/types/network';
 import { errorKind } from '@/utils/logRedaction';
+import { withTimeout } from '@/utils/withTimeout';
 import {
   registerWipeReset,
   wipeEpoch,
@@ -36,6 +38,10 @@ import { NodeCheckError } from './nodeIdentity';
 export const CUSTOM_NETWORKS_STORAGE_KEY = '@voi_wallet_custom_networks';
 export const CUSTOM_NETWORK_TOKENS_KEY = 'voi_custom_network_tokens';
 const STORAGE_VERSION = 1;
+/** Each storage read of a load; a hung one counts as a failed read. */
+export const CUSTOM_NETWORKS_READ_TIMEOUT_MS = 5_000;
+/** How long an add, edit or delete waits for the saved list to load. */
+export const CUSTOM_NETWORKS_MANAGE_WAIT_MS = 6_000;
 /** SecureStore refuses a value over 2048 bytes. */
 const MAX_TOKEN_RECORD_BYTES = 2048;
 
@@ -164,28 +170,52 @@ export function subscribeCustomNetworkLoadState(
   loadStateListeners.add(listener);
   return () => loadStateListeners.delete(listener);
 }
-function setLoadState(next: CustomNetworkLoadState): void {
-  if (loadState === next) return;
+/**
+ * Set the load state and whether the saved list is locked; the load-state
+ * listeners hear a change to either.
+ */
+function setLoadState(
+  next: CustomNetworkLoadState,
+  locked = storageLocked
+): void {
+  if (loadState === next && storageLocked === locked) return;
   loadState = next;
+  storageLocked = locked;
   loadStateListeners.forEach((listener) => listener());
 }
 
-/** Why custom networks can't be managed in `state`, or null when they can. */
+/**
+ * Why custom networks can't be managed in `state` (with the saved list
+ * `locked`, from a newer version), or null when they can.
+ */
 export function customNetworkRefusal(
-  state: CustomNetworkLoadState
+  state: CustomNetworkLoadState,
+  locked = false
 ): string | null {
   if (state === 'failed')
     return "Saved networks couldn't be loaded. Restart the app and try again.";
   if (state === 'wiped') return 'Restart the app to manage custom networks.';
+  if (locked) return 'Saved by a newer version of the app.';
   return null;
 }
 
 /**
- * Before an add, edit or delete: wait for the saved list to load, then throw
- * the refusal when it failed or a wipe ran.
+ * Before an add, edit or delete: wait for the saved list to load (at most
+ * CUSTOM_NETWORKS_MANAGE_WAIT_MS), then throw the refusal when it failed, is
+ * still pending, or a wipe ran.
  */
 export async function assertCustomNetworksManageable(): Promise<void> {
-  if (loadState === 'pending') await (loadPromise ?? loadCustomNetworks());
+  if (loadState === 'pending') {
+    try {
+      await withTimeout(
+        loadPromise ?? loadCustomNetworks(),
+        CUSTOM_NETWORKS_MANAGE_WAIT_MS,
+        () => new Error('custom networks load timed out')
+      );
+    } catch (error) {
+      console.warn('[customNetworks] load not settled:', errorKind(error));
+    }
+  }
   const refusal = customNetworkRefusal(
     loadState === 'pending' ? 'failed' : loadState
   );
@@ -439,9 +469,15 @@ async function runLoad(): Promise<void> {
     tokens: TokenRecord;
     unreadable: boolean;
   } | null = null;
+  const bounded = <T>(read: Promise<T>) =>
+    withTimeout(
+      read,
+      CUSTOM_NETWORKS_READ_TIMEOUT_MS,
+      () => new Error('custom networks read timed out')
+    );
   try {
     const parsed = parseList(
-      await storage.getItem(CUSTOM_NETWORKS_STORAGE_KEY)
+      await bounded(storage.getItem(CUSTOM_NETWORKS_STORAGE_KEY))
     );
     if (parsed) {
       loaded = { ...parsed, tokens: {}, unreadable: false };
@@ -451,7 +487,7 @@ async function runLoad(): Promise<void> {
         )
       ) {
         try {
-          loaded.tokens = parseTokenRecord(await readTokenRecordRaw());
+          loaded.tokens = parseTokenRecord(await bounded(readTokenRecordRaw()));
         } catch (error) {
           loaded.unreadable = true;
           console.warn(
@@ -470,9 +506,8 @@ async function runLoad(): Promise<void> {
       if (generation !== startedAt) return;
       if (loaded) {
         install(loaded.list, loaded.tokens);
-        storageLocked = loaded.locked;
         tokensUnreadable = loaded.unreadable;
-        setLoadState('loaded');
+        setLoadState('loaded', loaded.locked);
       } else if (loadState !== 'loaded') {
         setLoadState('failed');
       }
@@ -521,8 +556,7 @@ export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
 registerWipeReset('customNetworks', () => {
   entries = [];
   tokensUnreadable = false;
-  storageLocked = false;
-  setLoadState('wiped');
+  setLoadState('wiped', false);
 });
 
 export function __resetCustomNetworksForTests(): void {

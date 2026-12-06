@@ -38,6 +38,7 @@ import {
 import {
   customNetworkRefusal,
   getCustomNetworkLoadState,
+  isCustomNetworkStorageLocked,
   subscribeCustomNetworkLoadState,
 } from '@/services/network/customNetworks';
 import { switchNetworkByPerson } from '@/services/network/switchByPerson';
@@ -75,11 +76,16 @@ export default function NetworkSettingsScreen() {
         .filter((cfg) => cfg.kind === 'custom'),
     [selectableNetworks]
   );
-  // A list that couldn't be loaded, or a wipe, refuses adding until a restart.
+  // A list that couldn't be loaded, or a wipe, refuses adding until a
+  // restart; a list saved by a newer version refuses it too.
   const refusal = customNetworkRefusal(
     useSyncExternalStore(
       subscribeCustomNetworkLoadState,
       getCustomNetworkLoadState
+    ),
+    useSyncExternalStore(
+      subscribeCustomNetworkLoadState,
+      isCustomNetworkStorageLocked
     )
   );
   const addDisabled =

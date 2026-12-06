@@ -84,11 +84,14 @@ jest.mock('@/store/crossNetworkTotalStore', () => ({
     selector({ enabled: mockTotalEnabled, setEnabled: mockSetTotalEnabled }),
 }));
 let mockLoadState = 'loaded';
+let mockStorageLocked = false;
 jest.mock('@/services/network/customNetworks', () => ({
   getCustomNetworkLoadState: () => mockLoadState,
+  isCustomNetworkStorageLocked: () => mockStorageLocked,
   subscribeCustomNetworkLoadState: () => () => {},
-  customNetworkRefusal: (state: string) =>
-    ({ failed: 'Load refusal.', wiped: 'Wipe refusal.' })[state] ?? null,
+  customNetworkRefusal: (state: string, locked?: boolean) =>
+    ({ failed: 'Load refusal.', wiped: 'Wipe refusal.' })[state] ??
+    (locked ? 'Locked refusal.' : null),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -122,6 +125,7 @@ beforeEach(() => {
   mockTotalEnabled = false;
   mockSetTotalEnabled.mockReset();
   mockLoadState = 'loaded';
+  mockStorageLocked = false;
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -276,6 +280,17 @@ describe('Add network', () => {
       view.getByLabelText('Add network').props.accessibilityState?.disabled
     ).toBe(true);
     expect(view.getByText(text)).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('is disabled with the refusal when the saved list is from a newer version', async () => {
+    mockStorageLocked = true;
+    const view = await render(<NetworkSettingsScreen />);
+    expect(
+      view.getByLabelText('Add network').props.accessibilityState?.disabled
+    ).toBe(true);
+    expect(view.getByText('Locked refusal.')).toBeTruthy();
     await fireEvent.press(view.getByLabelText('Add network'));
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });

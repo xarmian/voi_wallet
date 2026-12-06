@@ -39,10 +39,14 @@ import {
   CUSTOM_NETWORKS_STORAGE_KEY,
   CUSTOM_NETWORK_TOKENS_KEY,
   customNetworkReady,
+  customNetworkRefusal,
   getCustomNetworkLoadState,
   getStoredCustomNetworks,
   installCustomNetworks,
+  isCustomNetworkStorageLocked,
   loadCustomNetworks,
+  setCustomNetworkInstallTurn,
+  subscribeCustomNetworkLoadState,
   type CustomNetworkInput,
   type StoredCustomNetwork,
 } from '../customNetworks';
@@ -326,6 +330,83 @@ describe('loading', () => {
       indexer: 'i1',
     });
     expect(customNetworkReady(storedN(1).id)).toBe(true);
+  });
+});
+
+describe('a saved list from a newer version', () => {
+  it('refuses managing with its own text, published to load-state listeners', async () => {
+    saveList([storedN(1)]);
+    await loadCustomNetworks();
+    expect(
+      customNetworkRefusal(
+        getCustomNetworkLoadState(),
+        isCustomNetworkStorageLocked()
+      )
+    ).toBeNull();
+    const listener = jest.fn();
+    const unsubscribe = subscribeCustomNetworkLoadState(listener);
+    saveList([storedN(1)], 2);
+    await loadCustomNetworks();
+    unsubscribe();
+    expect(getCustomNetworkLoadState()).toBe('loaded');
+    expect(listener).toHaveBeenCalled();
+    expect(
+      customNetworkRefusal(
+        getCustomNetworkLoadState(),
+        isCustomNetworkStorageLocked()
+      )
+    ).toBe('Saved by a newer version of the app.');
+  });
+});
+
+describe('a load whose storage never answers', () => {
+  const LOAD_FAILED =
+    "Saved networks couldn't be loaded. Restart the app and try again.";
+  const hang = () => new Promise<never>(() => {});
+  afterEach(() => {
+    jest.useRealTimers();
+    setCustomNetworkInstallTurn((fn) => fn());
+  });
+
+  it('a list read that hangs is failed within 5 seconds, and add rejects instead of hanging', async () => {
+    jest.useFakeTimers();
+    saveList([storedN(1)]);
+    __resetCustomNetworksForTests();
+    memoryPlatform.storage.getItem.mockImplementationOnce(hang);
+    const adding = addCustomNetwork(input()).catch((error: Error) => error);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(getCustomNetworkLoadState()).toBe('failed');
+    const settled = await Promise.race([adding, Promise.resolve('pending')]);
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as Error).message).toBe(LOAD_FAILED);
+    expect(memoryStores.events).toEqual([]);
+    expect(mockCheck).not.toHaveBeenCalled();
+  });
+
+  it('a token read that hangs still loads the list, its tokens unreadable', async () => {
+    jest.useFakeTimers();
+    saveList([storedN(1, true), storedN(2)]);
+    __resetCustomNetworksForTests();
+    memoryPlatform.secureStorage.getItem.mockImplementationOnce(hang);
+    const load = loadCustomNetworks();
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(getCustomNetworkLoadState()).toBe('loaded');
+    expect(getStoredCustomNetworks()).toHaveLength(2);
+    expect(customNetworkReady(storedN(1).id)).toBe(false);
+    expect(customNetworkReady(storedN(2).id)).toBe(true);
+    await load;
+  });
+
+  it('add waits at most 6 seconds for a load that never settles, then refuses', async () => {
+    jest.useFakeTimers();
+    __resetCustomNetworksForTests();
+    setCustomNetworkInstallTurn(hang);
+    const adding = addCustomNetwork(input()).catch((error: Error) => error);
+    await jest.advanceTimersByTimeAsync(6_000);
+    const settled = await Promise.race([adding, Promise.resolve('pending')]);
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as Error).message).toBe(LOAD_FAILED);
+    expect(memoryStores.events).toEqual([]);
   });
 });
 
