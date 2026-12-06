@@ -24,7 +24,8 @@ export const ALLOWED_KEYS: Readonly<Record<string, string>> = {
   '@voi_wallet_nft_theme_background_enabled': 'UI preference: a toggle',
   '@voi_wallet_nft_theme_overlay_intensity': 'UI preference: a number',
   '@voi_wallet_nft_theme_mode': 'UI preference: light or dark',
-  voi_selected_network: 'network preference',
+  voi_selected_network:
+    'network preference; a wipe resets a custom network id to the default',
   '@wallet-asset-sort-by': 'UI preference: asset list sort',
   '@wallet-asset-sort-order': 'UI preference: asset list sort',
   '@wallet-asset-filter-balance-threshold': 'UI preference: asset filter',
