@@ -3,7 +3,7 @@ import { getRekeyStateStrict } from '@/store/walletStore';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AccountMetadata, AccountType } from '@/types/wallet';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 
 jest.mock('@/store/walletStore', () => ({ getRekeyStateStrict: jest.fn() }));
 jest.mock('@/services/wallet', () => ({

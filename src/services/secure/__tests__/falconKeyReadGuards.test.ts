@@ -76,7 +76,7 @@ import {
   getSignableAccounts,
   resolveProposalEligibility,
 } from '@/services/walletconnect/utils';
-import { VOI_CHAIN_DATA } from '@/services/walletconnect/config';
+import { VOI_CHAIN_DATA } from '@/services/walletconnect/__tests__/chainFixtures';
 import { AccountType } from '@/types/wallet';
 import type { AccountMetadata } from '@/types/wallet';
 import { NetworkId } from '@/types/network';

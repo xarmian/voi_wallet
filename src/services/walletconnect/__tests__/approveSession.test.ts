@@ -21,7 +21,7 @@ jest.mock('@/services/secure/keyManager', () => ({
  * assert on which chains we hand to `signClient.approve` (or whether we reject).
  */
 import { AccountType, AccountMetadata } from '@/types/wallet';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { SessionProposal } from '../types';
 
 const VOI = VOI_CHAIN_DATA.chainId;

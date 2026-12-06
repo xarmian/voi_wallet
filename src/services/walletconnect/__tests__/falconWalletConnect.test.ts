@@ -11,7 +11,7 @@ import {
   POST_QUANTUM_WALLETCONNECT_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
-import { VOI_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA } from './chainFixtures';
 
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: { getSigningInfo: jest.fn(), signTransaction: jest.fn() },

@@ -9,7 +9,7 @@
  */
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { SecureKeyManager as Keys } from '@/services/secure/keyManager';
-import { VOI_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA } from './chainFixtures';
 import { SessionProposal } from '../types';
 
 jest.mock('@/services/secure/keyManager', () => ({

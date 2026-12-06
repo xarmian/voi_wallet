@@ -11,7 +11,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SecureKeyManager as Keys } from '@/services/secure/keyManager';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata, AccountType } from '@/types/wallet';
-import { VOI_CHAIN_DATA } from '@/services/walletconnect/config';
+import { VOI_CHAIN_DATA } from '@/services/walletconnect/__tests__/chainFixtures';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();

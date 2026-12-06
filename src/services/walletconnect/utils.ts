@@ -18,6 +18,7 @@ import {
   CHAIN_DATA,
   ALGORAND_METHODS,
   WALLETCONNECT_HANDLED_METHODS,
+  supportedChainIds,
 } from './config';
 
 const GENESIS_HASH_NETWORK_MAP: Record<
@@ -346,7 +347,7 @@ export function getProposalChains(
         ]),
       ]
     : detectRequestedChains(proposal);
-  return chains.length ? chains : NETWORK_REGISTRY.map(chainIdFor);
+  return chains.length ? chains : supportedChainIds();
 }
 
 /**
@@ -495,7 +496,7 @@ export function getNetworkCurrencyByChainId(chainId: string): string {
  */
 export function detectRequestedChains(proposal: SessionProposal): string[] {
   const chains = new Set<string>();
-  const supportedChains = NETWORK_REGISTRY.map(chainIdFor);
+  const supportedChains = supportedChainIds();
 
   // Required then optional chains (array or chain key), only if supported.
   for (const chain of [
@@ -525,7 +526,7 @@ export function detectRequestedChains(proposal: SessionProposal): string[] {
 export function areAllRequiredChainsSupported(
   proposal: SessionProposal
 ): boolean {
-  const supportedChains = NETWORK_REGISTRY.map(chainIdFor);
+  const supportedChains = supportedChainIds();
 
   // Every chain in every required namespace, listed in `chains` or given as
   // the namespace key, must be supported. No required chain -> true.

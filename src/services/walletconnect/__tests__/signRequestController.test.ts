@@ -21,7 +21,7 @@ import type {
   NavigationCallbacks,
 } from '@/services/navigation/callbackRegistry';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { resolveV1Chain } from '../v1/config';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
