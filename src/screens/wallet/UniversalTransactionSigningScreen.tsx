@@ -60,6 +60,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { POST_QUANTUM_WALLETCONNECT_COPY } from '@/services/secure/falcon/postQuantum';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
@@ -1474,6 +1475,12 @@ export function TransactionReview({
         title={title}
         onAccountSelectorPress={() => {}}
         showAccountSelector={false}
+        rightAction={
+          // The network the request is bound to, which may not be active yet
+          boundNetworkId ? (
+            <NetworkBadge networkId={boundNetworkId} />
+          ) : undefined
+        }
       />
       {walletConnect && <WalletConnectPrivacyGuard />}
 

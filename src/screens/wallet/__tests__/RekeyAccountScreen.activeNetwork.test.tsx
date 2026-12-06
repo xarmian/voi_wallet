@@ -2,6 +2,7 @@
  * Rekey works on the active network: no network picker, the lookup runs on
  * the active network, and a lookup that failed or came back unavailable shows
  * "Couldn't check rekey status on {name}" with Retry and offers no rekey flow.
+ * The header names the network on every flow.
  */
 
 import React from 'react';
@@ -191,9 +192,11 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 
+// Only the header's right side, where the network badge sits.
 jest.mock('@/components/common/UniversalHeader', () => ({
   __esModule: true,
-  default: () => null,
+  default: ({ rightAction }: { rightAction?: React.ReactNode }) =>
+    rightAction ?? null,
 }));
 jest.mock('@/components/account/AccountAvatar', () => ({
   __esModule: true,
@@ -336,4 +339,42 @@ it('Retry runs the lookup again and offers the flows once it succeeds', async ()
   ).toBeNull();
   expect(screen.getByText('Rekey Method')).toBeTruthy();
   expect(screen.getByText('Remove Rekey (Return to Self)')).toBeTruthy();
+});
+
+describe('the header names the network', () => {
+  const AIRGAP = {
+    id: 'air',
+    address: 'AIR_ADDR',
+    label: 'Signer',
+    type: AccountType.REMOTE_SIGNER,
+  };
+
+  it.each([
+    ['standard', 'Rekey to Wallet Account'],
+    ['Ledger', 'Rekey to Ledger Device'],
+    ['airgap', 'Rekey to Airgap Signer'],
+    ['reverse', 'Remove Rekey (Return to Self)'],
+  ])('on the %s flow', async (_flow, option) => {
+    mockWalletState.wallet = {
+      accounts: [
+        mockSourceAccount,
+        mockTargetAccount,
+        mockFalconAccount,
+        AIRGAP,
+      ],
+    };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    await fireEvent.press(screen.getByText(option));
+    await settle();
+    expect(screen.getByLabelText('Network: Algorand')).toBeTruthy();
+  });
+
+  it('names Voi when Voi is active', async () => {
+    mockActiveNetwork = VOI;
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.getByLabelText('Network: Voi Network')).toBeTruthy();
+    expect(screen.queryByLabelText('Network: Algorand')).toBeNull();
+  });
 });

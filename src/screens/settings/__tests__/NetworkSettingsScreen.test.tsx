@@ -1,7 +1,8 @@
 /**
  * TASK-435 — Network as a pushed screen: status refreshes on open, a confirmed
- * switch refreshes balances and goes back, a failed switch stays, and leaving
- * is blocked while a switch is in flight.
+ * switch goes through switchNetworkByPerson (which resets navigation to the
+ * tab roots and refreshes balances), a failed switch stays, and leaving is
+ * blocked while a switch is in flight.
  */
 
 import React from 'react';
@@ -33,10 +34,12 @@ jest.mock('@/store/networkStore', () => ({
   useAvailableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
   useIsNetworkSwitching: () => mockIsSwitching,
   useNetworkStore: Object.assign(
-    () => ({
-      switchNetwork: mockSwitchNetwork,
-      refreshNetworkStatus: mockRefreshNetworkStatus,
-    }),
+    (selector: (state: object) => unknown) =>
+      selector({
+        switchNetwork: mockSwitchNetwork,
+        refreshNetworkStatus: mockRefreshNetworkStatus,
+        status: {},
+      }),
     { getState: () => ({ status: {}, isSwitching: mockIsSwitching }) }
   ),
 }));
@@ -45,9 +48,14 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (state: object) => unknown) =>
     selector({ refreshAllBalances: mockRefreshAllBalances }),
 }));
+const mockSwitchNetworkByPerson = jest.fn();
+jest.mock('@/services/network/switchByPerson', () => ({
+  switchNetworkByPerson: (id: string) => mockSwitchNetworkByPerson(id),
+}));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (id: string) => ({
     name: id === 'voi-mainnet' ? 'Voi' : 'Algorand',
+    kind: 'mainnet',
     nativeToken: 'X',
     nativeTokenName: 'X',
     color: '#000',
@@ -79,6 +87,7 @@ beforeEach(() => {
   mockNavigation.goBack.mockReset();
   mockNavigation.setOptions.mockReset();
   mockSwitchNetwork.mockReset().mockResolvedValue(undefined);
+  mockSwitchNetworkByPerson.mockReset().mockResolvedValue(undefined);
   mockRefreshNetworkStatus.mockReset().mockResolvedValue(undefined);
   mockRefreshAllBalances.mockReset().mockResolvedValue(undefined);
 });
@@ -101,16 +110,19 @@ it('refreshes every network status once on open', async () => {
   expect(mockRefreshNetworkStatus).toHaveBeenCalledWith('algorand-mainnet');
 });
 
-it('switches, refreshes balances, then goes back', async () => {
+it('switches through switchNetworkByPerson, which resets navigation to the tab roots', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const view = await render(<NetworkSettingsScreen />);
 
   await fireEvent.press(view.getByText('Algorand'));
   await confirmSwitch(alert);
 
-  expect(mockSwitchNetwork).toHaveBeenCalledWith('algorand-mainnet');
-  expect(mockRefreshAllBalances).toHaveBeenCalledTimes(1);
-  expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+  expect(mockSwitchNetworkByPerson).toHaveBeenCalledWith('algorand-mainnet');
+  expect(mockSwitchNetworkByPerson).toHaveBeenCalledTimes(1);
+  // The reset (inside switchNetworkByPerson) puts Settings at its root; the
+  // screen neither switches by itself nor pops itself.
+  expect(mockSwitchNetwork).not.toHaveBeenCalled();
+  expect(mockNavigation.goBack).not.toHaveBeenCalled();
 });
 
 it('does not go back when the user already left during the refresh', async () => {
@@ -128,7 +140,7 @@ it('does not go back when the user already left during the refresh', async () =>
 
 it('stays on the screen when the switch fails', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  mockSwitchNetwork.mockRejectedValue(new Error('node down'));
+  mockSwitchNetworkByPerson.mockRejectedValue(new Error('node down'));
   const view = await render(<NetworkSettingsScreen />);
 
   await fireEvent.press(view.getByText('Algorand'));

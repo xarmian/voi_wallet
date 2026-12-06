@@ -20,6 +20,10 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
   useActiveAccountBalance: () => ({ balance: null, isLoading: false }),
 }));
+// The header's network badge reads the active network.
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
+}));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),
 }));

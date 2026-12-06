@@ -2,14 +2,16 @@
  * Home shows one network: the active one. A network switch reloads the
  * account's balance and history on the new network, the asset list comes from
  * that network's balance (no combined view, no per-network breakdown, no
- * network filter), and the node notice names the active network.
+ * network filter), the header pill names the active network and opens the
+ * switcher over the available networks, the claims banner shows only on a
+ * network with claims, and the node notice names the active network.
  *
  * The wallet and network stores are real; the services and the child
  * components are stubs.
  */
 
 import React from 'react';
-import { act, render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -70,9 +72,10 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     multiRemove: jest.fn(async () => {}),
   },
 }));
+let mockClaimableCount = 0;
 jest.mock('@/store/claimableStore', () => ({
   useClaimableStore: () => ({ fetchApprovals: jest.fn(async () => {}) }),
-  useVisibleClaimableCountForAccount: () => 0,
+  useVisibleClaimableCountForAccount: () => mockClaimableCount,
   resetClaimableSession: jest.fn(),
 }));
 jest.mock('@/store/updateStore', () => ({
@@ -119,6 +122,7 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
   initialWindowMetrics: null,
 }));
 jest.mock('react-native-reanimated', () => {
@@ -143,12 +147,51 @@ jest.mock('@/components/common/UniversalHeader', () => {
   const { Text: RNText } = require('react-native');
   return {
     __esModule: true,
-    default: ({ title, subtitle }: { title: string; subtitle?: string }) => (
+    default: ({
+      title,
+      subtitle,
+      rightAction,
+    }: {
+      title: string;
+      subtitle?: string;
+      rightAction?: React.ReactNode;
+    }) => (
       <>
         <RNText>{title}</RNText>
         {subtitle ? <RNText>{subtitle}</RNText> : null}
+        {rightAction}
       </>
     ),
+  };
+});
+// A sheet that renders its content in place once presented.
+jest.mock('@gorhom/bottom-sheet', () => {
+  const ReactActual = require('react');
+  const BottomSheetModal = ReactActual.forwardRef(
+    (
+      {
+        children,
+        onChange,
+      }: { children?: React.ReactNode; onChange?: (index: number) => void },
+      ref: unknown
+    ) => {
+      const [shown, setShown] = ReactActual.useState(false);
+      ReactActual.useImperativeHandle(ref, () => ({
+        present: () => {
+          setShown(true);
+          onChange?.(0);
+        },
+        dismiss: () => setShown(false),
+      }));
+      return shown ? <>{children}</> : null;
+    }
+  );
+  return {
+    BottomSheetModal,
+    BottomSheetView: ({ children }: { children?: React.ReactNode }) => (
+      <>{children}</>
+    ),
+    BottomSheetBackdrop: () => null,
   };
 });
 jest.mock('@/components/assets/AssetItem', () => {
@@ -210,10 +253,13 @@ jest.mock('@/components/assets/AssetFilterModal', () => ({
   __esModule: true,
   default: () => null,
 }));
-jest.mock('@/components/claimable/ClaimableBanner', () => ({
-  __esModule: true,
-  default: () => null,
-}));
+jest.mock('@/components/claimable/ClaimableBanner', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    __esModule: true,
+    default: () => <RNText>claims-banner</RNText>,
+  };
+});
 jest.mock('@/components/update/UpdateBanner', () => ({
   __esModule: true,
   default: () => null,
@@ -254,6 +300,7 @@ jest.mock('@/components/wallet/ControlledByNotice', () => ({
 import { NetworkId } from '@/types/network';
 import { clearWalletUICache, useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
+import { getNetworkConfig } from '@/services/network/config';
 import HomeScreen from '../HomeScreen';
 
 const mockLoadAccountBalance = jest.fn(async () => {});
@@ -280,6 +327,7 @@ beforeEach(() => {
     algodHeight: 1,
     indexerHealth: true,
   };
+  mockClaimableCount = 0;
   clearWalletUICache();
   useNetworkStore.setState({ currentNetwork: VOI as NetworkId });
   useWalletStore.setState({
@@ -350,7 +398,9 @@ it('lists the active network’s assets, with no combined view', async () => {
   expect(view.getByText('asset:VOI')).toBeTruthy();
   expect(view.getByText('asset:Token Seven')).toBeTruthy();
   expect(view.queryByText('All Networks')).toBeNull();
-  expect(view.getByText('Network: Voi Network')).toBeTruthy();
+  expect(
+    view.getByLabelText('Switch network, current Voi Network')
+  ).toBeTruthy();
   // No per-network breakdown and no network filter.
   expect(view.queryByText('Voi')).toBeNull();
   expect(view.queryByText('Algorand')).toBeNull();
@@ -366,4 +416,41 @@ it('names the active network when its node cannot be reached', async () => {
   const notice = view.getByTestId('home-network-notice');
   expect(notice).toHaveTextContent("Can't reach Algorand right now.");
   expect(view.queryByText(/the Voi network/)).toBeNull();
+});
+
+it('the header pill names the active network and opens the switcher over the available networks', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+
+  const pill = view.getByLabelText('Switch network, current Voi Network');
+  expect(view.getByLabelText('Network: Voi Network')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Algorand' })).toBeNull();
+
+  await act(async () => {
+    fireEvent.press(pill);
+  });
+
+  const listed = useNetworkStore
+    .getState()
+    .availableNetworks.map((id) => getNetworkConfig(id).name);
+  expect(listed.length).toBeGreaterThan(1);
+  for (const name of listed) {
+    expect(view.getByRole('button', { name })).toBeTruthy();
+  }
+  expect(
+    view.getByRole('button', { name: 'Voi Network' }).props.accessibilityState
+  ).toEqual(expect.objectContaining({ selected: true }));
+});
+
+it('shows the claims banner only on a network with claims', async () => {
+  mockClaimableCount = 2;
+  const onVoi = await render(<HomeScreen />);
+  await flush();
+  expect(onVoi.getByText('claims-banner')).toBeTruthy();
+  await onVoi.unmount();
+
+  useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  const onAlgorand = await render(<HomeScreen />);
+  await flush();
+  expect(onAlgorand.queryByText('claims-banner')).toBeNull();
 });

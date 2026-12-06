@@ -26,6 +26,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import rekeyManager from '@/services/wallet/rekeyManager';
 import { formatAddress } from '@/utils/address';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -1100,6 +1101,7 @@ export default function RekeyAccountScreen() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
+          rightAction={<NetworkBadge networkId={networkId} />}
         />
         <View style={styles.content}>
           <View
@@ -1146,6 +1148,9 @@ export default function RekeyAccountScreen() {
         onBackPress={() => navigation.goBack()}
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
+        // Every flow (standard, Ledger, airgap, reverse, post-quantum) runs
+        // on this network.
+        rightAction={<NetworkBadge networkId={networkId} />}
       />
 
       <ScrollView

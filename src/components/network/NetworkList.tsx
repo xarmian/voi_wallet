@@ -1,0 +1,187 @@
+import React from 'react';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@/components/common/Ionicons';
+import { Theme } from '@/constants/themes';
+import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { getNetworkConfig } from '@/services/network/config';
+import {
+  useAvailableNetworks,
+  useCurrentNetwork,
+  useNetworkStore,
+} from '@/store/networkStore';
+import type { NetworkId } from '@/types/network';
+import { TEST_NETWORK_COLOR } from './NetworkBadge';
+
+interface NetworkListProps {
+  onSelect: (networkId: NetworkId) => void;
+  /** While a switch is in flight no row can be chosen. */
+  disabled?: boolean;
+}
+
+/**
+ * The networks the person can use, one row each: its name and token, its
+ * features, its health, and the active one checked. The network pill's sheet
+ * and Settings > Network both show this list.
+ */
+export default function NetworkList({
+  onSelect,
+  disabled = false,
+}: NetworkListProps) {
+  const styles = useThemedStyles(createStyles);
+  const themeColors = useThemeColors();
+  const availableNetworks = useAvailableNetworks();
+  const currentNetwork = useCurrentNetwork();
+  const status = useNetworkStore((state) => state.status);
+
+  return (
+    <View style={styles.list}>
+      {availableNetworks.map((networkId) => {
+        const config = getNetworkConfig(networkId);
+        const isSelected = networkId === currentNetwork;
+        const isTestNetwork = config.kind !== 'mainnet';
+        const health = status?.[networkId];
+        const isHealthy = !!health?.isConnected && !!health?.indexerHealth;
+        return (
+          <TouchableOpacity
+            key={networkId}
+            style={[styles.row, isSelected && styles.selectedRow]}
+            onPress={() => onSelect(networkId)}
+            disabled={isSelected || disabled}
+            accessibilityRole="button"
+            accessibilityLabel={config.name}
+            accessibilityState={{ selected: isSelected, disabled }}
+          >
+            <View
+              style={[
+                styles.colorDot,
+                {
+                  backgroundColor: isTestNetwork
+                    ? TEST_NETWORK_COLOR
+                    : config.color,
+                },
+              ]}
+            />
+            <View style={styles.info}>
+              <View style={styles.nameRow}>
+                <Text style={[styles.name, isSelected && styles.selectedName]}>
+                  {config.name}
+                </Text>
+                {isTestNetwork && (
+                  <Text style={styles.testnetTag}>TESTNET</Text>
+                )}
+              </View>
+              <Text style={styles.currency}>
+                {config.nativeTokenName} ({config.nativeToken})
+              </Text>
+              <View style={styles.features}>
+                {config.capabilities.mimir && (
+                  <Text style={styles.feature}>ARC-200</Text>
+                )}
+                {config.capabilities.envoi && (
+                  <Text style={styles.feature}>Names</Text>
+                )}
+                {config.capabilities.pricing && (
+                  <Text style={styles.feature}>Pricing</Text>
+                )}
+              </View>
+            </View>
+            <View style={styles.status}>
+              <View
+                style={[
+                  styles.healthDot,
+                  {
+                    backgroundColor: isHealthy
+                      ? themeColors.success
+                      : themeColors.error,
+                  },
+                ]}
+              />
+              {isSelected && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={24}
+                  color={themeColors.primary}
+                />
+              )}
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    list: {
+      gap: 8,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+    },
+    selectedRow: {
+      borderColor: theme.colors.primary,
+    },
+    colorDot: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      marginRight: 12,
+    },
+    info: {
+      flex: 1,
+    },
+    nameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 2,
+    },
+    name: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    selectedName: {
+      color: theme.colors.primary,
+    },
+    testnetTag: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: TEST_NETWORK_COLOR,
+    },
+    currency: {
+      fontSize: 14,
+      color: theme.colors.textMuted,
+      marginBottom: 8,
+    },
+    features: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    feature: {
+      fontSize: 10,
+      color: theme.colors.success,
+      backgroundColor: theme.colors.surface,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
+      fontWeight: '500',
+    },
+    status: {
+      alignItems: 'center',
+      gap: 8,
+    },
+    healthDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+  });

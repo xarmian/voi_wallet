@@ -31,6 +31,7 @@ import { Theme } from '@/constants/themes';
 import { useActiveAccount, useWalletStore } from '@/store/walletStore';
 import { WalletAccount } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { TokenSelector } from '@/components/swap/TokenSelector';
 import { SwapQuoteDisplay } from '@/components/swap/SwapQuoteDisplay';
@@ -892,6 +893,7 @@ function SwapForm() {
           showBackButton
           onBackPress={() => navigation.goBack()}
           onAccountSelectorPress={handleAccountSelectorPress}
+          rightAction={<NetworkBadge />}
         />
 
         <KeyboardAwareScrollView contentContainerStyle={styles.scrollContent}>

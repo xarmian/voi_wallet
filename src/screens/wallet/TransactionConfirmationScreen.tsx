@@ -25,6 +25,7 @@ import TransactionVerification from '@/components/ledger/TransactionVerification
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata } from '@/types/wallet';
 import { NFTToken } from '@/types/nft';
@@ -345,6 +346,7 @@ export default function TransactionConfirmationScreen() {
         subtitle="Review transaction details before sending"
         showBackButton
         onBackPress={handleCancel}
+        rightAction={<NetworkBadge networkId={selectedNetworkId} />}
       />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>

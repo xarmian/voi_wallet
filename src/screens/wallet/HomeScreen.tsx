@@ -64,6 +64,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { useTheme } from '@/contexts/ThemeContext';
 import { springConfigs } from '@/utils/animations';
 import ClaimableBanner from '@/components/claimable/ClaimableBanner';
+import NetworkPill from '@/components/network/NetworkPill';
 import {
   useClaimableStore,
   useVisibleClaimableCountForAccount,
@@ -735,13 +736,17 @@ export default function HomeScreen() {
   const handleAssetPress = useCallback(
     (assetName: string, assetId: number) => {
       if (!activeAccount) return;
+      // The asset's network: should it stop being the active one before the
+      // screen opens, AssetDetail offers the switch instead of showing another
+      // network's asset under the same id.
       navigation.navigate('AssetDetail', {
         assetName,
         assetId,
         accountId: activeAccount.id,
+        networkId: currentNetwork,
       });
     },
-    [activeAccount, navigation]
+    [activeAccount, navigation, currentNetwork]
   );
 
   // Memoize single-network asset list to prevent excessive re-renders
@@ -1043,8 +1048,8 @@ export default function HomeScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           title="Voi Wallet"
-          subtitle={`Network: ${currentNetworkConfig.name}`}
           onAccountSelectorPress={handleAccountSelectorPress}
+          rightAction={<NetworkPill />}
         />
 
         <ScrollView
@@ -1297,13 +1302,14 @@ export default function HomeScreen() {
                 }}
               />
 
-              {/* Claimable Tokens Banner */}
-              {visibleClaimableCount > 0 && (
-                <ClaimableBanner
-                  count={visibleClaimableCount}
-                  onPress={handleClaimableBannerPress}
-                />
-              )}
+              {/* Claimable Tokens Banner: only on a network with claims */}
+              {visibleClaimableCount > 0 &&
+                !!currentNetworkConfig.capabilities.claims && (
+                  <ClaimableBanner
+                    count={visibleClaimableCount}
+                    onPress={handleClaimableBannerPress}
+                  />
+                )}
 
               {/* Offer to turn on notifications (TASK-565) */}
               {notificationsOffer.visible && (
