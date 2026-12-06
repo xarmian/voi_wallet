@@ -66,6 +66,42 @@ class NodeHTTPError extends Error {
   }
 }
 
+const REDACTED = '[redacted]';
+
+/**
+ * `bytes` with every occurrence of each of `secrets` (longest first) replaced
+ * by `[redacted]`; the same array when none occurs.
+ */
+function redactBytes(bytes: Uint8Array, secrets: string[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const mark = encoder.encode(REDACTED);
+  let out = bytes;
+  for (const secret of secrets) {
+    const needle = encoder.encode(secret);
+    const parts: number[] = [];
+    let found = false;
+    for (let i = 0; i < out.length;) {
+      if (needle.every((byte, j) => out[i + j] === byte)) {
+        parts.push(...mark);
+        i += needle.length;
+        found = true;
+      } else parts.push(out[i++]);
+    }
+    if (found) out = Uint8Array.from(parts);
+  }
+  return out;
+}
+
+/** The token as it appears raw and JSON-escaped (Go's HTML escapes too). */
+function tokenForms(token: string): string[] {
+  const json = JSON.stringify(token).slice(1, -1);
+  const go = json
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+  return [...new Set([go, json, token])].sort((a, b) => b.length - a.length);
+}
+
 function headersOf(response: NoRedirectResponse): Record<string, string> {
   const out: Record<string, string> = {};
   response.headers?.forEach?.((value, key) => {
@@ -77,6 +113,9 @@ function headersOf(response: NoRedirectResponse): Record<string, string> {
 /**
  * An algosdk BaseHTTPClient on fetchNoRedirect, for a custom network's algod
  * or indexer. The token goes in `tokenHeader` (never the URL), only when set.
+ * A node that echoes the token in an error answer has it replaced with
+ * `[redacted]` in the error message and the body the error carries; the rest
+ * of its message stays (already-submitted detection reads it).
  */
 export class NoRedirectHTTPClient implements BaseHTTPClient {
   private readonly base: string;
@@ -114,7 +153,7 @@ export class NoRedirectHTTPClient implements BaseHTTPClient {
       body,
     });
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const result = {
+    const result: BaseHTTPClientResponse = {
       body: bytes,
       status: response.status,
       headers: headersOf(response),
@@ -126,6 +165,10 @@ export class NoRedirectHTTPClient implements BaseHTTPClient {
         if (typeof parsed?.message === 'string') detail = parsed.message;
       } catch {
         // Not JSON: the status alone describes it.
+      }
+      if (this.token) {
+        detail = detail?.split(this.token).join(REDACTED);
+        result.body = redactBytes(bytes, tokenForms(this.token));
       }
       throw new NodeHTTPError(result, detail);
     }

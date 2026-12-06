@@ -12,7 +12,12 @@ jest.mock('expo/fetch', () => ({
 import { Buffer } from 'buffer';
 import { checkNodeIdentity, NodeCheckError } from '../nodeIdentity';
 import { NoRedirectHTTPClient } from '../noRedirectFetch';
+import { isAlreadySubmittedError } from '../alreadySubmitted';
+import { setCustomNetworks } from '../config';
+import { setAllCustomNetworkTokens } from '../customNetworkTokens';
+import { NetworkService } from '..';
 import {
+  customConfig,
   FIXTURE_ALGOD_URL,
   FIXTURE_GENESIS_HASH,
   FIXTURE_GENESIS_ID,
@@ -289,5 +294,69 @@ describe('the no-redirect client the custom network services use', () => {
     expect(mockFetch.mock.calls[0][1].headers).not.toHaveProperty(
       'X-Algo-API-Token'
     );
+  });
+});
+
+describe('a node that echoes its token in an error', () => {
+  const echo = (message: string, status = 400) =>
+    mockFetch.mockReset().mockResolvedValue(fakeResponse({ message }, status));
+  type NodeError = Error & { response?: { body: Uint8Array } };
+  /** Every text an error or a console argument carries, its body included. */
+  const textOf = (value: unknown): string => {
+    if (!(value instanceof Error)) return String(value);
+    const body = (value as NodeError).response?.body;
+    return `${value.message} ${value.stack} ${body ? new TextDecoder().decode(body) : ''}`;
+  };
+  const algodClient = () =>
+    new NoRedirectHTTPClient(
+      'X-Algo-API-Token',
+      ALGOD_TOKEN,
+      FIXTURE_ALGOD_URL
+    );
+
+  afterEach(() => {
+    setAllCustomNetworkTokens({});
+    setCustomNetworks([]);
+  });
+
+  it('the client redacts it in the message and the carried body, keeping the rest', async () => {
+    echo(`bad token ${ALGOD_TOKEN}, and again ${ALGOD_TOKEN}`);
+    const error = (await algodClient()
+      .get('/v2/status')
+      .catch((e: unknown) => e)) as NodeError;
+    expect(textOf(error)).not.toContain(ALGOD_TOKEN);
+    expect(error.message).toBe(
+      'Network request error. Received status 400: bad token [redacted], and again [redacted]'
+    );
+  });
+
+  it('an "already in ledger" answer with the token still reads as already submitted', async () => {
+    echo(`transaction already in ledger: txid; token ${ALGOD_TOKEN}`);
+    const error = (await algodClient()
+      .post('/v2/transactions', new Uint8Array([1]))
+      .catch((e: unknown) => e)) as NodeError;
+    expect(error.message).not.toContain(ALGOD_TOKEN);
+    expect(isAlreadySubmittedError(error)).toBe(true);
+  });
+
+  it('getSuggestedParams on a custom network throws and logs it redacted', async () => {
+    const cfg = customConfig();
+    setCustomNetworks([cfg]);
+    setAllCustomNetworkTokens({
+      [cfg.id]: { algod: ALGOD_TOKEN, indexer: INDEXER_TOKEN },
+    });
+    echo(`bad token ${ALGOD_TOKEN}`);
+    const error = await NetworkService.getInstance(cfg.id)
+      .getSuggestedParams()
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(textOf(error)).not.toContain(ALGOD_TOKEN);
+    expect((error as Error).message).toContain('[redacted]');
+    const logged = [
+      ...(console.error as jest.Mock).mock.calls,
+      ...(console.warn as jest.Mock).mock.calls,
+    ].flat();
+    expect(logged.length).toBeGreaterThan(0);
+    for (const arg of logged) expect(textOf(arg)).not.toContain(ALGOD_TOKEN);
   });
 });
