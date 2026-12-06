@@ -18,6 +18,12 @@ interface AccountSelectorProps {
   showBalance?: boolean;
   balance?: string | number | bigint;
   compact?: boolean;
+  /**
+   * The header's narrow form: the avatar and the chevron only, for when the
+   * screen's title needs the room. The accessibility label still names the
+   * account.
+   */
+  iconOnly?: boolean;
 }
 
 export default function AccountSelector({
@@ -25,6 +31,7 @@ export default function AccountSelector({
   showBalance = false,
   balance,
   compact = false,
+  iconOnly = false,
 }: AccountSelectorProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -86,37 +93,40 @@ export default function AccountSelector({
           showRekeyIndicator={true}
         />
 
-        <View
-          style={[styles.accountInfo, compact && styles.compactAccountInfo]}
-        >
-          <Text
-            style={[styles.accountName, compact && styles.compactAccountName]}
-            numberOfLines={1}
+        {!iconOnly && (
+          <View
+            style={[styles.accountInfo, compact && styles.compactAccountInfo]}
           >
-            {activeAccount.label || 'Account 1'}
-          </Text>
-          <Text
-            style={[
-              styles.accountAddress,
-              compact && styles.compactAccountAddress,
-            ]}
-            numberOfLines={1}
-          >
-            {formatAddress(activeAccount.address)}
-          </Text>
-          {showBalance && displayBalance !== undefined && !compact && (
-            <Text style={styles.balance} numberOfLines={1}>
-              {isBalanceLoading
-                ? 'Loading...'
-                : `${formatBalance(displayBalance)} ${getCurrencySymbol(currentNetworkConfig.nativeToken)}`}
+            <Text
+              style={[styles.accountName, compact && styles.compactAccountName]}
+              numberOfLines={1}
+            >
+              {activeAccount.label || 'Account 1'}
             </Text>
-          )}
-        </View>
+            <Text
+              style={[
+                styles.accountAddress,
+                compact && styles.compactAccountAddress,
+              ]}
+              numberOfLines={1}
+            >
+              {formatAddress(activeAccount.address)}
+            </Text>
+            {showBalance && displayBalance !== undefined && !compact && (
+              <Text style={styles.balance} numberOfLines={1}>
+                {isBalanceLoading
+                  ? 'Loading...'
+                  : `${formatBalance(displayBalance)} ${getCurrencySymbol(currentNetworkConfig.nativeToken)}`}
+              </Text>
+            )}
+          </View>
+        )}
 
         <Ionicons
           name="chevron-down"
           size={compact ? 14 : 16}
           color={colors.chevronColor}
+          style={iconOnly ? styles.iconOnlyChevron : undefined}
         />
       </View>
     </TouchableOpacity>
@@ -168,9 +178,16 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xs,
       minHeight: 36,
     },
+    // Sized by its text (not flex: 1), so the selector hugs its content in
+    // the header slot and the text truncates only when the slot is narrower.
     compactAccountInfo: {
+      flex: 0,
+      flexShrink: 1,
       marginLeft: theme.spacing.sm,
       marginRight: theme.spacing.xs,
+    },
+    iconOnlyChevron: {
+      marginLeft: theme.spacing.xs,
     },
     compactAccountName: {
       fontSize: 14,
