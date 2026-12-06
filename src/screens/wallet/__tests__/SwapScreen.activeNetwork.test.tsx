@@ -1,0 +1,251 @@
+/**
+ * Swap works on the active network: no picker of its own, a route network
+ * that isn't active gets the switch prompt, and the swap's network is checked
+ * again right before its own submit.
+ */
+import React from 'react';
+import {
+  Alert,
+  Text as MockText,
+  TouchableOpacity as MockTouchableOpacity,
+  View as MockView,
+} from 'react-native';
+import { render, fireEvent, act } from '@testing-library/react-native';
+import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import { lapseEpoch } from '@/services/auth/flowLapse';
+import { useNetworkStore } from '@/store/networkStore';
+import SwapScreen from '../SwapScreen';
+
+const mockSubmit = jest.fn();
+const mockNavigate = jest.fn();
+const mockGoBack = jest.fn();
+const mockProviderNetworks: string[] = [];
+let mockRouteNetworkId: string | undefined;
+const mockDispatch = jest.fn();
+const mockAccount = { id: 'a', address: 'ADDR' };
+let mockAssetId = 5;
+let mockBalance: {
+  amount: bigint;
+  assets: { assetId: number; amount: bigint }[];
+} | null = null;
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('react-native-toast-message', () => ({
+  __esModule: true,
+  default: { show: jest.fn() },
+}));
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({
+    params: {
+      accountId: 'a',
+      assetId: mockAssetId,
+      ...(mockRouteNetworkId ? { networkId: mockRouteNetworkId } : {}),
+    },
+  }),
+  useNavigation: () => ({
+    navigate: mockNavigate,
+    goBack: mockGoBack,
+    dispatch: mockDispatch,
+    setParams: jest.fn(),
+  }),
+  CommonActions: { reset: (state: unknown) => ({ type: 'RESET', state }) },
+}));
+jest.mock('@/hooks/useThemedStyles', () => ({
+  useThemedStyles: () => new Proxy({}, { get: () => ({}) }),
+  useThemeColors: () => ({}),
+}));
+jest.mock('@/store/walletStore', () => ({
+  useActiveAccount: () => mockAccount,
+  useWalletStore: Object.assign(
+    (selector: (state: unknown) => unknown) =>
+      selector({ wallet: { accounts: [mockAccount] } }),
+    {
+      getState: () => ({
+        wallet: { accounts: [mockAccount] },
+        loadAccountBalance: jest.fn(),
+        refreshAllBalances: jest.fn(),
+      }),
+    }
+  ),
+}));
+jest.mock('@/store/experimentalStore', () => ({
+  useIsSwapEnabled: () => true,
+}));
+jest.mock('@/hooks/useSwapNetworkBalance', () => ({
+  useSwapNetworkBalance: () => ({
+    balance: mockBalance,
+    error: null,
+    retry: jest.fn(),
+    refresh: jest.fn(),
+  }),
+}));
+jest.mock('@/utils/tokenImages', () => ({
+  getTokenImageSource: () => null,
+}));
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: () => ({ submitTransaction: mockSubmit }),
+  },
+}));
+jest.mock('@/services/token-mapping', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@/services/swap', () => ({
+  SwapService: {
+    getProvider: (networkId: string) => {
+      mockProviderNetworks.push(networkId);
+      return {
+        getTokenById: async (id: number) => ({
+          id,
+          symbol: id === 0 || id === 2320775407 ? 'VOI' : 'TKN',
+          name: id === 0 ? 'Voi' : 'Token',
+          decimals: 6,
+        }),
+        getQuote: async () => ({
+          unsignedTransactions: ['AQ=='],
+          outputAmount: '1000000',
+        }),
+      };
+    },
+    getProviderInfo: () => ({ name: 'Provider', url: 'https://x.invalid' }),
+  },
+}));
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock(
+  '@/components/common/KeyboardAwareScrollView',
+  () =>
+    ({ children }: { children: React.ReactNode }) =>
+      children
+);
+jest.mock('@/components/swap/TokenSelector', () => ({
+  TokenSelector: () => null,
+}));
+jest.mock('@/components/swap/SwapQuoteDisplay', () => ({
+  SwapQuoteDisplay: () => null,
+}));
+jest.mock('@/components/swap/RouteDetailModal', () => ({
+  RouteDetailModal: () => null,
+}));
+jest.mock('@/components/swap/SlippageSettingsModal', () => ({
+  SlippageSettingsModal: () => null,
+  getStoredSlippage: async () => 1,
+}));
+jest.mock('@/components/account/AccountListModal', () => () => null);
+jest.mock('@/components/common/WaitingForConfirmationModal', () => () => null);
+jest.mock('@/components/common/NFTBackground', () => ({
+  NFTBackground: MockView,
+}));
+jest.mock('@/components/common/GlassCard', () => ({ GlassCard: MockView }));
+jest.mock('@/components/common/GlassButton', () => ({
+  GlassButton: (p: { onPress: () => void; label: string }) => (
+    <MockTouchableOpacity onPress={p.onPress}>
+      <MockText>{p.label}</MockText>
+    </MockTouchableOpacity>
+  ),
+}));
+jest.mock(
+  '@/components/network/NetworkSelector',
+  () =>
+    function MockNetworkSelector() {
+      return <MockText>network picker</MockText>;
+    }
+);
+jest.mock('@/components/common/ErrorStateView', () => ({
+  ErrorStateView: () => null,
+}));
+
+const VOI = 'voi-mainnet';
+const ALGO = 'algorand-mainnet';
+const PROMPT = 'This request is for Algorand; you are on Voi Network.';
+const CHANGED = 'The network changed to Algorand. Nothing was signed or sent.';
+
+let alert: jest.SpyInstance;
+beforeEach(() => {
+  mockAssetId = 5;
+  mockBalance = null;
+  mockRouteNetworkId = undefined;
+  mockProviderNetworks.length = 0;
+  useNetworkStore.setState({ currentNetwork: VOI });
+  jest.useFakeTimers();
+  AppLockSignal.setUnlocked(true);
+  alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockSubmit.mockReset().mockResolvedValue({ txId: 'TXID', confirmed: true });
+  mockNavigate.mockClear();
+  mockDispatch.mockClear();
+  mockGoBack.mockClear();
+});
+afterEach(() => {
+  AppLockSignal.setUnlocked(false);
+  jest.clearAllTimers();
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+  useNetworkStore.setState({ currentNetwork: VOI });
+});
+
+/** Quote a swap, review it, and return the review params and success callback. */
+async function reviewed() {
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.changeText(view.getByPlaceholderText('0.0'), '1');
+  });
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  await act(async () => {});
+  await act(async () => {
+    fireEvent.press(view.getByText('Review Swap'));
+  });
+  const [screen, params] = mockNavigate.mock.calls.at(-1)!;
+  expect(screen).toBe('UniversalTransactionSigning');
+  const onSuccess = getNavigationCallbacks(params.callbackId)!.onSuccess!;
+  return { view, params, onSuccess };
+}
+
+it('swaps on the active network, with no network picker', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO });
+  const { view, params } = await reviewed();
+  expect(view.queryByText('network picker')).toBeNull();
+  expect(params.networkId).toBe(ALGO);
+  expect(mockProviderNetworks.length).toBeGreaterThan(0);
+  expect(mockProviderNetworks.every((id) => id === ALGO)).toBe(true);
+  await view.unmount();
+});
+
+it('a route network that is not active shows the switch prompt; Cancel goes back', async () => {
+  mockRouteNetworkId = ALGO;
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(view.getByText(PROMPT)).toBeTruthy();
+  expect(view.queryByText('Review Swap')).toBeNull();
+  expect(mockProviderNetworks).toEqual([]);
+  await act(async () => {
+    fireEvent.press(view.getByText('Cancel'));
+  });
+  expect(mockGoBack).toHaveBeenCalledTimes(1);
+  await view.unmount();
+});
+
+it('a switch after signing withholds the submit and says why', async () => {
+  const { view, onSuccess } = await reviewed();
+  useNetworkStore.setState({ currentNetwork: ALGO });
+  await act(async () => {
+    await onSuccess({ signedTransactions: ['AQ=='], lapseEpoch: lapseEpoch() });
+  });
+  expect(mockSubmit).not.toHaveBeenCalled();
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert.mock.calls[0][1]).toBe(CHANGED);
+  expect(mockDispatch).not.toHaveBeenCalled();
+  await view.unmount();
+});
