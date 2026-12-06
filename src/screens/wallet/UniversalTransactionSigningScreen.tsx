@@ -50,6 +50,7 @@ import { AccountMetadata, AssetParams } from '@/types/wallet';
 import { NetworkId, NetworkConfiguration } from '@/types/network';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import type { NetworkGate } from '@/services/network/ensureActiveNetwork';
+import { NetworkSwitchPrompt } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -1207,69 +1208,6 @@ export function TransactionReview({
     }
   };
 
-  /**
-   * The request's network isn't active. This row is the only place the
-   * switch happens; the review content renders once it has finished.
-   */
-  const renderNetworkGate = (gate: NetworkGate) => {
-    const nameOf = (id: NetworkId) =>
-      (
-        NETWORK_CONFIGURATIONS as Partial<
-          Record<NetworkId, NetworkConfiguration>
-        >
-      )[id]?.name ?? id;
-    return (
-      <>
-        <ScrollView
-          style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
-        >
-          <View style={styles.networkWarningContainer}>
-            <View style={styles.networkHeader}>
-              <Ionicons
-                name="alert-circle"
-                size={20}
-                color={theme.colors.warning}
-              />
-              <Text style={styles.networkWarningTitle}>
-                {nameOf(gate.networkId)}
-              </Text>
-            </View>
-            <Text style={styles.networkWarningText}>
-              {gate.canSwitch
-                ? `This request is for ${nameOf(gate.networkId)}; you are on ${nameOf(gate.activeNetworkId)}.`
-                : `Enable test networks to use ${nameOf(gate.networkId)}.`}
-            </Text>
-            {gate.error && (
-              <Text
-                style={[styles.networkWarningText, styles.networkGateError]}
-              >
-                {gate.error}
-              </Text>
-            )}
-          </View>
-        </ScrollView>
-        <View style={styles.buttonContainer}>
-          <TouchableOpacity
-            style={[styles.button, styles.rejectButton]}
-            onPress={handleReject}
-          >
-            <Text style={styles.rejectButtonText}>Reject</Text>
-          </TouchableOpacity>
-          {gate.canSwitch && (
-            <TouchableOpacity
-              style={[styles.button, styles.approveButton]}
-              onPress={handleSwitchNetwork}
-              disabled={switchingNetwork}
-            >
-              <Text style={styles.approveButtonText}>Switch and review</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      </>
-    );
-  };
-
   const handleReject = async () => {
     rejecting.current = true;
     endSittingState();
@@ -1519,7 +1457,16 @@ export function TransactionReview({
           onReject={handleReject}
         />
       ) : networkGate ? (
-        renderNetworkGate(networkGate)
+        // The request's network isn't active. This row is the only place the
+        // switch happens; the review content renders once it has finished.
+        <NetworkSwitchPrompt
+          gate={networkGate}
+          switchLabel="Switch and review"
+          cancelLabel="Reject"
+          onSwitch={handleSwitchNetwork}
+          onCancel={handleReject}
+          switching={switchingNetwork}
+        />
       ) : (
         <>
           <ScrollView
@@ -1676,9 +1623,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 14,
       color: theme.colors.warning,
       lineHeight: 20,
-    },
-    networkGateError: {
-      marginTop: 8,
     },
     networkHeader: {
       flexDirection: 'row',
