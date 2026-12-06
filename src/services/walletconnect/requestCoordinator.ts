@@ -13,6 +13,7 @@ export type ExitReason =
   | 'abandoned'
   | 'background'
   | 'unsupported-method'
+  | 'unsupported-chain'
   | 'unsupported-accounts'
   | 'load-failed'
   | 'sign-failed'
@@ -36,6 +37,7 @@ export const EXIT_ANSWERS: Record<
   abandoned: { code: 5000, message: 'User rejected.' },
   background: { code: 5000, message: 'User rejected.' },
   'unsupported-method': { code: 5101, message: 'Unsupported methods.' },
+  'unsupported-chain': { code: 5100, message: 'Unsupported chains.' },
   'unsupported-accounts': { code: 5103, message: 'Unsupported accounts.' },
   'load-failed': { code: -32001, message: 'Request could not be reviewed.' },
   'sign-failed': { code: -32001, message: 'Signing failed.' },
@@ -63,6 +65,7 @@ const OUTCOMES: Record<ExitReason, HandledOutcome> = {
   abandoned: 'abandoned',
   background: 'abandoned',
   'unsupported-method': 'unsupported',
+  'unsupported-chain': 'unsupported',
   'unsupported-accounts': 'unsupported',
   'load-failed': 'failed',
   'sign-failed': 'failed',
