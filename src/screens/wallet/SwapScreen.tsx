@@ -93,8 +93,6 @@ const NATIVE_TOKEN_ID = 0; // Native token ID for both VOI and ALGO
  * starts it again with that network's tokens.
  */
 export default function SwapScreen() {
-  const navigation =
-    useNavigation<NativeStackNavigationProp<WalletStackParamList, 'Swap'>>();
   const route = useRoute();
   const routeParams = route.params as SwapScreenRouteParams | undefined;
   const network = useCurrentNetwork();
@@ -103,7 +101,6 @@ export default function SwapScreen() {
       networkId={routeParams?.networkId}
       title="Swap Tokens"
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <SwapForm key={network} />
     </RouteNetworkGate>

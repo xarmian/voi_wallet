@@ -57,8 +57,6 @@ const UNSETTLED_REFRESH_MS = 30000;
  * opened on another network it offers the switch first.
  */
 export default function ChatScreen() {
-  const navigation =
-    useNavigation<NativeStackNavigationProp<FriendsStackParamList, 'Chat'>>();
   const route = useRoute<RouteProp<FriendsStackParamList, 'Chat'>>();
   const { friendAddress, friendEnvoiName } = route.params;
   return (
@@ -66,7 +64,6 @@ export default function ChatScreen() {
       networkId={messagingNetworkId()}
       title={friendEnvoiName || formatAddress(friendAddress)}
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <Chat />
     </RouteNetworkGate>

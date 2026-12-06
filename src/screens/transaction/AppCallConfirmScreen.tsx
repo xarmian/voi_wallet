@@ -52,14 +52,12 @@ type AppCallConfirmScreenNavigationProp = NativeStackNavigationProp<
  * in place of its content, which renders only on the active network.
  */
 export default function AppCallConfirmScreen() {
-  const navigation = useNavigation<AppCallConfirmScreenNavigationProp>();
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   return (
     <RouteNetworkGate
       networkId={route.params?.networkId}
       title="Application Call"
       cancelLabel="Reject"
-      onCancel={() => navigation.goBack()}
     >
       <AppCallConfirmContent />
     </RouteNetworkGate>

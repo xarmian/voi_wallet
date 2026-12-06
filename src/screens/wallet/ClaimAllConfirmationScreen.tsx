@@ -113,13 +113,11 @@ function formatTokenAmount(amount: bigint, decimals: number): string {
 }
 
 export default function ClaimAllConfirmationScreen() {
-  const navigation = useNavigation<NavigationProp>();
   return (
     <RouteNetworkGate
       networkId={CLAIM_NETWORK_ID}
       title="Claim All Tokens"
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <ClaimAllConfirmation />
     </RouteNetworkGate>

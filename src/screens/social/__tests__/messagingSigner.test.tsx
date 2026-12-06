@@ -37,7 +37,11 @@ async function focus(value: boolean) {
     mockFocusListeners.forEach((listener) => listener());
   });
 }
-const mockNavigation = { navigate: jest.fn(), goBack: jest.fn() };
+const mockNavigation = {
+  navigate: jest.fn(),
+  goBack: jest.fn(),
+  canGoBack: () => true,
+};
 const mockMessages = {
   isInitialized: true,
   isKeyRegistered: true,

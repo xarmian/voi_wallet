@@ -48,14 +48,12 @@ type KeyregConfirmScreenNavigationProp = NativeStackNavigationProp<
  * in place of its content, which renders only on the active network.
  */
 export default function KeyregConfirmScreen() {
-  const navigation = useNavigation<KeyregConfirmScreenNavigationProp>();
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   return (
     <RouteNetworkGate
       networkId={route.params?.networkId}
       title="Key Registration"
       cancelLabel="Reject"
-      onCancel={() => navigation.goBack()}
     >
       <KeyregConfirmContent />
     </RouteNetworkGate>

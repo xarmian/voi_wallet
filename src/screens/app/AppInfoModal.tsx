@@ -64,14 +64,12 @@ interface AppInfo {
  * in place of its content, which renders only on the active network.
  */
 export default function AppInfoModal() {
-  const navigation = useNavigation<AppInfoModalNavigationProp>();
   const route = useRoute<AppInfoModalRouteProp>();
   return (
     <RouteNetworkGate
       networkId={route.params?.networkId}
       title="Application Info"
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <AppInfoContent />
     </RouteNetworkGate>

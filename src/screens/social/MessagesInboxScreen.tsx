@@ -53,16 +53,11 @@ import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
  * network, so opened on another network it offers the switch first.
  */
 export default function MessagesInboxScreen() {
-  const navigation =
-    useNavigation<
-      NativeStackNavigationProp<FriendsStackParamList, 'MessagesInbox'>
-    >();
   return (
     <RouteNetworkGate
       networkId={messagingNetworkId()}
       title="Messages"
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <MessagesInbox />
     </RouteNetworkGate>

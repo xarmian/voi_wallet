@@ -149,6 +149,7 @@ jest.mock('@react-navigation/native', () => ({
     navigate: mockNavigate,
     getState: () => ({ key: 'home-stack' }),
     goBack: mockGoBack,
+    canGoBack: () => true,
     setParams: jest.fn(),
     dispatch: jest.fn(),
   }),

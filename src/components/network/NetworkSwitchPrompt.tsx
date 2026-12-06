@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -164,7 +165,11 @@ interface RouteNetworkGateProps {
   /** The screen's title, shown above the prompt. */
   title: string;
   cancelLabel: string;
-  onCancel: () => void;
+  /**
+   * The way out. Optional: by default the prompt goes back, or to Home when
+   * the screen is the only route (a link opens it in place of the scanner).
+   */
+  onCancel?: () => void;
   children: React.ReactNode;
 }
 
@@ -181,17 +186,27 @@ export function RouteNetworkGate({
   children,
 }: RouteNetworkGateProps) {
   const styles = useThemedStyles(createStyles);
+  const navigation = useNavigation<any>();
   const { gate, switching, switchNow } = useRouteNetworkGate(
     networkId,
     cancelLabel
   );
   if (!gate) return <>{children}</>;
+  const leave =
+    onCancel ??
+    (() => {
+      if (navigation.canGoBack()) {
+        navigation.goBack();
+      } else {
+        navigation.navigate('Main', { screen: 'Home' });
+      }
+    });
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
         title={title}
         showBackButton
-        onBackPress={onCancel}
+        onBackPress={leave}
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
       />
@@ -200,7 +215,7 @@ export function RouteNetworkGate({
         switchLabel="Switch"
         cancelLabel={cancelLabel}
         onSwitch={() => void switchNow()}
-        onCancel={onCancel}
+        onCancel={leave}
         switching={switching}
       />
     </SafeAreaView>
@@ -254,6 +269,9 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       padding: 16,
       paddingTop: 8,
+      // Clear of the gesture bar on screens with no tab bar, as the gated
+      // screens' own button bars do.
+      paddingBottom: 32,
       backgroundColor: theme.colors.surface,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,

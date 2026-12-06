@@ -23,7 +23,7 @@ const mockInstanceNetworks: string[] = [];
 let mockModalRequest: { networkId?: string } | null = null;
 
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ goBack: mockGoBack }),
+  useNavigation: () => ({ goBack: mockGoBack, canGoBack: () => true }),
   useRoute: () => ({ params: mockParams }),
 }));
 jest.mock('@/store/walletStore', () => ({

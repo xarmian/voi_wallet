@@ -66,6 +66,7 @@ jest.mock('@react-navigation/native', () => ({
     navigate: mockNavigate,
     replace: mockReplace,
     goBack: mockGoBack,
+    canGoBack: () => true,
     dispatch: mockDispatch,
   }),
   CommonActions: { reset: (state: unknown) => ({ type: 'RESET', state }) },

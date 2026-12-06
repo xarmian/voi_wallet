@@ -1204,7 +1204,7 @@ export default function RekeyAccountScreen() {
                     />
                     <Text
                       style={[
-                        styles.rekeyStatusText,
+                        styles.rekeyStatusNote,
                         { color: theme.colors.textSecondary },
                       ]}
                     >
@@ -2131,6 +2131,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginLeft: 6,
     fontFamily: 'monospace',
+  },
+  // A sentence, not an address: the body font, wrapping inside the card.
+  rekeyStatusNote: {
+    fontSize: 12,
+    marginLeft: 6,
+    flexShrink: 1,
   },
   // Lines up under the status text: its 14px icon plus that text's margin.
   signerModeHint: {

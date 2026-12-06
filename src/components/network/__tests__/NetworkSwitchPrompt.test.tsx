@@ -38,6 +38,15 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
 });
+const mockNavigation = {
+  canGoBack: jest.fn(() => true),
+  goBack: jest.fn(),
+  navigate: jest.fn(),
+};
+jest.mock('@react-navigation/native', () => ({
+  ...jest.requireActual('@react-navigation/native'),
+  useNavigation: () => mockNavigation,
+}));
 
 import { RouteNetworkGate } from '../NetworkSwitchPrompt';
 
@@ -69,6 +78,9 @@ beforeEach(() => {
   useNetworkStore.setState({ currentNetwork: VOI });
   mockAvailable = () => true;
   onCancel.mockReset();
+  mockNavigation.canGoBack.mockReset().mockReturnValue(true);
+  mockNavigation.goBack.mockReset();
+  mockNavigation.navigate.mockReset();
   mockEnsureActiveNetwork.mockReset();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -158,4 +170,39 @@ it('a switch away while the content is shown brings the prompt back', async () =
   });
   expect(view.getByText(PROMPT)).toBeTruthy();
   expect(view.queryByText('the form')).toBeNull();
+});
+
+describe('the default way out, when the screen passes no onCancel', () => {
+  const unhandled = (
+    <RouteNetworkGate
+      networkId={ALGO}
+      title="Key Registration"
+      cancelLabel="Reject"
+    >
+      <Text>the form</Text>
+    </RouteNetworkGate>
+  );
+
+  it('goes back when there is a screen to go back to', async () => {
+    const view = await render(unhandled);
+    await act(async () => {
+      fireEvent.press(view.getByText('Reject'));
+    });
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
+  });
+
+  it('goes Home when a link opened the screen as the only route', async () => {
+    mockNavigation.canGoBack.mockReturnValue(false);
+    const view = await render(unhandled);
+    await act(async () => {
+      fireEvent.press(view.getByText('Reject'));
+    });
+    expect(mockNavigation.goBack).not.toHaveBeenCalled();
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('Main', {
+      screen: 'Home',
+    });
+    expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
+  });
 });

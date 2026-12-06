@@ -53,6 +53,7 @@ jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({
     navigate: mockNavigate,
     goBack: mockGoBack,
+    canGoBack: () => true,
     dispatch: mockDispatch,
     setParams: jest.fn(),
   }),

@@ -100,7 +100,6 @@ interface SendScreenRouteParams {
  * a switch starts it again on that network.
  */
 export default function SendScreen() {
-  const navigation = useNavigation();
   const route = useRoute();
   const routeParams = route.params as SendScreenRouteParams | undefined;
   const currentNetwork = useCurrentNetwork();
@@ -113,7 +112,6 @@ export default function SendScreen() {
       networkId={requestedNetworkId}
       title="Send"
       cancelLabel="Cancel"
-      onCancel={() => navigation.goBack()}
     >
       <SendForm key={currentNetwork} />
     </RouteNetworkGate>
