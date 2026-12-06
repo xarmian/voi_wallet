@@ -3,10 +3,16 @@
  * the switch prompt in place of the form (Switch goes through
  * ensureActiveNetwork, Cancel goes back); other networks' options are not
  * offered; the name search and the name resolution use the one network.
+ *
+ * The asset options are the active account's balance on the active network
+ * (the native token and every held asset), as the wallet store holds it.
  */
 
 import React from 'react';
+import { Alert } from 'react-native';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
+import type { AccountBalance, AssetBalance } from '@/types/wallet';
+import { TransactionService } from '@/services/transactions';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -18,6 +24,39 @@ const ALGO = 'algorand-mainnet';
 let mockActiveAccount: { id: string; address: string; type?: string } | null;
 let mockCurrentNetwork: string;
 let mockRouteParams: Record<string, unknown> | undefined;
+// The wallet store's balance for the active account (on the active network),
+// and its load state.
+let mockStoreBalance: AccountBalance | null;
+let mockStoreLoading: boolean;
+let mockStoreError: string | null;
+const mockReloadBalance = jest.fn(async () => {});
+// The store hands out one object per state, like its cached selector.
+let mockBalanceView: {
+  key: unknown[];
+  value: {
+    balance: AccountBalance | null;
+    isLoading: boolean;
+    isBackgroundRefreshing: boolean;
+    error: string | null;
+    reload: typeof mockReloadBalance;
+  };
+} | null = null;
+function mockActiveBalanceView() {
+  const key = [mockStoreBalance, mockStoreLoading, mockStoreError];
+  if (!mockBalanceView || mockBalanceView.key.some((v, i) => v !== key[i])) {
+    mockBalanceView = {
+      key,
+      value: {
+        balance: mockStoreBalance,
+        isLoading: mockStoreLoading,
+        isBackgroundRefreshing: false,
+        error: mockStoreError,
+        reload: mockReloadBalance,
+      },
+    };
+  }
+  return mockBalanceView.value;
+}
 
 const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
@@ -120,6 +159,7 @@ jest.mock('@/utils/address', () => ({
 
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
+  useActiveAccountBalance: () => mockActiveBalanceView(),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -264,6 +304,19 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
 import SendScreen from '../SendScreen';
 
 const PROMPT = 'This request is for Algorand; you are on Voi Network.';
+const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+
+function storeBalance(assets: AssetBalance[]): AccountBalance {
+  return { address: 'ADDR_VOI', amount: 5_000_000n, minBalance: 0n, assets };
+}
+const holding = (assetId: number, symbol = 'TOKEN'): AssetBalance => ({
+  assetId,
+  amount: 100n,
+  decimals: 0,
+  symbol,
+  assetType: 'asa',
+});
+
 const AMOUNT_PLACEHOLDER = '0.000000';
 const settle = () => act(async () => {});
 
@@ -271,6 +324,10 @@ beforeEach(() => {
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
   mockRouteParams = undefined;
+  mockStoreBalance = storeBalance([]);
+  mockStoreLoading = false;
+  mockStoreError = null;
+  mockReloadBalance.mockClear();
   mockGetAccountBalance.mockReset();
   mockGetAccountBalance.mockImplementation(async (networkId: string) => ({
     address: 'ADDR',
@@ -381,5 +438,246 @@ describe('the form on the active network', () => {
     expect(searched).toEqual(searched.map(() => VOI));
     expect(searched.length).toBeGreaterThan(0);
     expect(mockResolveAddressOrName).toHaveBeenCalledWith('alice', VOI);
+  });
+});
+
+// Ported from the combined view's Send tests: the same requests, now against
+// the active network's own options.
+describe('options from the active account balance', () => {
+  type Screen = Awaited<ReturnType<typeof render>>;
+  /** The selected option as network:asset, or 'undefined:undefined'. */
+  const selectedOf = (screen: Screen) => {
+    const selected = screen
+      .queryAllByTestId(/^asset-option-/)
+      .find((option) => option.props.accessibilityState?.selected);
+    return selected
+      ? String(selected.props.testID).replace(
+          /^asset-option-(.*)-(\d+)$/,
+          '$1:$2'
+        )
+      : 'undefined:undefined';
+  };
+  const prepareSend = async (screen: Screen) => {
+    mockResolveAddressOrName.mockResolvedValue(PAYEE);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+  };
+  const pressSend = () =>
+    act(async () => {
+      await mockButtonPress.get('Send Transaction')!();
+    });
+
+  beforeEach(() => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.mocked(TransactionService.validateTransaction).mockClear();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('refuses Send when the asset is not held on the active network', async () => {
+    mockRouteParams = { asset: '302190', networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Not available',
+      "You don't hold this asset on Voi Network."
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('defaults a native payment request to the route network once it is active', async () => {
+    mockCurrentNetwork = ALGO;
+    mockRouteParams = { networkId: VOI, recipient: PAYEE, amount: '1000000' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    // Algorand is active: the switch prompt, not the form.
+    expect(screen.queryAllByTestId(/^asset-option-/)).toHaveLength(0);
+    mockCurrentNetwork = VOI;
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:0`);
+  });
+
+  it('resolves the route asset before another token on the same network', async () => {
+    mockStoreBalance = storeBalance([holding(5), holding(7)]);
+    mockRouteParams = { assetId: 7, networkId: VOI };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:7`);
+    await fireEvent.changeText(screen.getByPlaceholderText(/^0\./), '1');
+    await settle();
+    expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
+      expect.objectContaining({ assetId: 7, networkId: VOI })
+    );
+  });
+
+  it('keeps a manual pick when changed balances rebuild the options', async () => {
+    mockStoreBalance = storeBalance([holding(302190), holding(7)]);
+    mockRouteParams = { assetId: 302190, networkId: VOI };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.queryByTestId(`asset-option-${ALGO}-0`)).toBeNull();
+    await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-7`));
+    mockStoreBalance = storeBalance([
+      holding(302190),
+      { ...holding(7), amount: 200n },
+    ]);
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:7`);
+    // Changing the route's asset context clears the manual choice.
+    mockRouteParams = { asset: '302190', networkId: VOI };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:302190`);
+  });
+
+  it('refuses a native request when the active network has no native option', async () => {
+    // With the balance unavailable there is no option at all, native included.
+    mockCurrentNetwork = ALGO;
+    mockStoreBalance = null;
+    mockStoreError = 'algod down';
+    mockRouteParams = { networkId: ALGO, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    expect(selectedOf(screen)).toBe('undefined:undefined');
+    expect(screen.queryByTestId(`asset-option-${ALGO}-0`)).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('clears the previous selection when a new route has no option', async () => {
+    mockRouteParams = { networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:0`);
+    mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Not available',
+      "You don't hold this asset on Voi Network."
+    );
+  });
+
+  it('uses the generic selection error until the balance has loaded', async () => {
+    mockStoreBalance = null;
+    mockStoreLoading = true;
+    mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(Alert.alert).not.toHaveBeenCalledWith(
+      'Not available',
+      expect.anything()
+    );
+  });
+
+  it('keeps an ASA named "VOI" as an ASA on Algorand', async () => {
+    mockCurrentNetwork = ALGO;
+    mockStoreBalance = storeBalance([holding(2320775407, 'VOI')]);
+    mockRouteParams = {
+      assetId: 2320775407,
+      networkId: ALGO,
+      recipient: PAYEE,
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${ALGO}:2320775407`);
+    await prepareSend(screen);
+    await pressSend();
+    const asAsa = expect.objectContaining({
+      assetType: 'asa',
+      assetId: 2320775407,
+      contractId: undefined,
+      networkId: ALGO,
+    });
+    expect(TransactionService.validateTransaction).toHaveBeenCalledWith(
+      asAsa,
+      expect.anything()
+    );
+    expect(mockNavigate).toHaveBeenCalledWith('TransactionConfirmation', asAsa);
+  });
+
+  it('drops a manual pick when a new payment request names the same asset and network', async () => {
+    mockStoreBalance = storeBalance([holding(302190), holding(7)]);
+    mockRouteParams = {
+      assetId: 302190,
+      networkId: VOI,
+      recipient: PAYEE,
+      amount: '1000000',
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-7`));
+    expect(selectedOf(screen)).toBe(`${VOI}:7`);
+    mockRouteParams = {
+      assetId: 302190,
+      networkId: VOI,
+      recipient: PAYEE,
+      amount: '5000000',
+    };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:302190`);
+  });
+
+  it('selects nothing and lists no previous options while the balance reloads for a new route', async () => {
+    mockRouteParams = { networkId: VOI, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(selectedOf(screen)).toBe(`${VOI}:0`);
+    mockStoreBalance = null;
+    mockStoreLoading = true;
+    mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
+    await screen.rerender(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    expect(selectedOf(screen)).toBe('undefined:undefined');
+    expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith('Error', 'Asset not selected');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('offers the native token and every held asset', async () => {
+    mockStoreBalance = storeBalance([
+      holding(5),
+      {
+        assetId: 302190,
+        contractId: 302190,
+        assetType: 'arc200',
+        amount: 3_000_000n,
+        decimals: 6,
+        symbol: 'aUSDC',
+      },
+    ]);
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(
+      screen.queryAllByTestId(/^asset-option-/).map((o) => o.props.testID)
+    ).toEqual([
+      `asset-option-${VOI}-0`,
+      `asset-option-${VOI}-5`,
+      `asset-option-${VOI}-302190`,
+    ]);
+    expect(selectedOf(screen)).toBe(`${VOI}:0`);
+  });
+
+  it('loads the balance when the store has none for the account', async () => {
+    mockStoreBalance = null;
+    await render(<SendScreen />);
+    await settle();
+    expect(mockReloadBalance).toHaveBeenCalledTimes(1);
   });
 });

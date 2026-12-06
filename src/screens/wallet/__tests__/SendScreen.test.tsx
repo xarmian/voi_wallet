@@ -135,8 +135,39 @@ jest.mock('@/utils/address', () => ({
   formatAddress: (a: string) => a,
 }));
 
+// The wallet store's balance for the active account on the active network,
+// which Send's options come from: the native amount algod reports and the
+// assets held on that network. One object per fixture state, like the store's
+// cached selector.
+let mockStoreView: { key: unknown[]; value: unknown } | null = null;
+function mockActiveAccountBalance() {
+  const network = mockCurrentNetwork;
+  const key = [network, mockAlgodAmounts, mockSingleAssets];
+  if (!mockStoreView || mockStoreView.key.some((v, i) => v !== key[i])) {
+    const assets = Object.entries(mockSingleAssets)
+      .filter(([id]) => id.startsWith(`${network}:`))
+      .map(([, asset]) => asset);
+    mockStoreView = {
+      key,
+      value: {
+        balance: {
+          address: 'ADDR',
+          amount: mockAlgodAmounts[network] ?? 0n,
+          minBalance: 0n,
+          assets,
+        },
+        isLoading: false,
+        isBackgroundRefreshing: false,
+        error: null,
+        reload: async () => {},
+      },
+    };
+  }
+  return mockStoreView.value;
+}
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
+  useActiveAccountBalance: () => mockActiveAccountBalance(),
 }));
 
 jest.mock('@/store/networkStore', () => ({

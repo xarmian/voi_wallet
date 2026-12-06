@@ -27,7 +27,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
-import { useActiveAccount } from '@/store/walletStore';
+import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
 import {
   formatNativeBalance,
   formatAssetBalance,
@@ -64,6 +64,7 @@ import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import NetworkAssetSelector from '@/components/send/NetworkAssetSelector';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -353,9 +354,15 @@ function SendForm() {
   }, [optionRouteKey, currentNetwork]);
 
   const activeAccount = useActiveAccount();
+  // The active account's balance on the active network, as the wallet store
+  // holds it: the source of the asset options.
+  const activeBalance = useActiveAccountBalance();
+  const storeBalance = activeBalance.balance;
 
-  // State for all available versions of this asset across networks
-  const [assetOptions, setAssetOptions] = useState<
+  // What the send can be in: the native token and every asset the account
+  // holds on the active network. Asset ids repeat across networks, so nothing
+  // from another network is ever offered.
+  const assetOptions = useMemo<
     {
       networkId: NetworkId;
       assetId: number;
@@ -367,26 +374,70 @@ function SendForm() {
       contractId?: number;
       imageUrl?: string;
     }[]
-  >([]);
+  >(() => {
+    if (!storeBalance) return [];
+    const native = {
+      networkId: currentNetwork,
+      assetId: 0,
+      balance: BigInt(storeBalance.amount),
+      decimals: 6,
+      symbol: currentNetworkConfig.nativeToken,
+      name: currentNetworkConfig.nativeToken,
+      imageUrl: undefined, // Native token images are handled by network config
+    };
+    const held = (storeBalance.assets ?? []).map((asset) => {
+      const isArc200 = asset.assetType === 'arc200';
+      const label = asset.symbol || asset.name || '';
+      return {
+        networkId: currentNetwork,
+        assetId: (isArc200 ? asset.contractId : asset.assetId) ?? 0,
+        balance: BigInt(asset.amount),
+        decimals: asset.decimals,
+        symbol: label,
+        name: asset.name || label,
+        assetType: asset.assetType,
+        contractId: isArc200 ? asset.contractId : undefined,
+        imageUrl: asset.imageUrl,
+      };
+    });
+    return [native, ...held];
+  }, [storeBalance, currentNetwork, currentNetworkConfig]);
 
-  // Selected asset state
-  const [selectedAsset, setSelectedAsset] = useState<{
-    networkId: NetworkId;
-    assetId: number;
-  } | null>(null);
+  // The options are known once the balance has loaded. Until then nothing is
+  // selected, and Send reports a generic selection error rather than "Not
+  // available".
+  const optionsBuildFinished = storeBalance !== null;
 
-  const userPick = useRef<SendOption | null>(null);
-  const [completedOptionRoute, setCompletedOptionRoute] = useState<
-    string | null
-  >(null);
-  const optionsBuildFinished = completedOptionRoute === optionRouteKey;
-
+  // With no balance in the store yet (Send opened from a link at launch, or
+  // right after a switch), load it. A failed load is not retried here.
+  const reloadActiveBalance = activeBalance.reload;
+  const balanceMissing =
+    !!activeAccount &&
+    !storeBalance &&
+    !activeBalance.isLoading &&
+    !activeBalance.error;
   useEffect(() => {
-    userPick.current = null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection and options before its asynchronous option build finishes.
-    setSelectedAsset(null);
-    setAssetOptions([]);
-  }, [optionRouteKey]);
+    if (balanceMissing) void reloadActiveBalance();
+  }, [balanceMissing, reloadActiveBalance]);
+
+  // A manual pick, kept only for the request it was made on: a new request
+  // starts from its own asset.
+  const [manualPick, setManualPick] = useState<{
+    routeKey: string;
+    option: SendOption;
+  } | null>(null);
+  const userPick =
+    manualPick?.routeKey === optionRouteKey ? manualPick.option : null;
+
+  // Everything is on the active network, so the route asset (the native token
+  // when the request names none) is selected exactly, or nothing is.
+  const selectedAsset = chooseSendOption({
+    options: assetOptions,
+    routeNetworkId: currentNetwork,
+    initialAssetId,
+    defaultNetwork: currentNetwork,
+    userPick,
+  });
 
   // Single-network AccountBalance for the effective transaction network, stored
   // WITH the (address, networkId) identity it was loaded for. The native
@@ -474,119 +525,6 @@ function SendForm() {
       }
     })();
   }, [activeAccount?.address, effectiveNetworkId]);
-
-  // Fetch the asset's option on the active network
-  useEffect(() => {
-    // Guard against a stale async run overwriting fresher state. This effect
-    // can start a new run (a new request or account) before an earlier run's
-    // awaited lookups resolve; without this, an older result could land after
-    // a newer one and clobber good options — even replacing them with [].
-    // Cleanup flips this flag, so the superseded run bails before any
-    // setState.
-    let cancelled = false;
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark each asynchronous option build pending so Send cannot report an unavailable asset while it loads.
-    setCompletedOptionRoute(null);
-
-    const fetchAssetOptions = async () => {
-      if (!activeAccount) {
-        return;
-      }
-
-      try {
-        const options = [];
-        const defaultNetwork = currentNetwork;
-        const networkId = currentNetwork;
-        const networkService = NetworkService.getInstance(networkId);
-        // With no asset context the send defaults to the native token.
-        const lookupAssetId = initialAssetId ?? 0;
-
-        // Use a targeted lookup instead of the full getAccountBalance pipeline
-        // (pricing, rekey info, and a per-holding metadata loop) just to locate
-        // one asset. getSingleAssetBalance still discovers ARC-200 assets via
-        // Mimir.
-        const asset = lookupAssetId
-          ? await networkService.getSingleAssetBalance(
-              activeAccount.address,
-              lookupAssetId
-            )
-          : null;
-
-        if (asset) {
-          // Found (ASA or ARC-200)
-          options.push({
-            networkId,
-            assetId:
-              (asset.assetType === 'arc200'
-                ? asset.contractId
-                : asset.assetId) ?? 0,
-            balance: BigInt(asset.amount),
-            decimals: asset.decimals,
-            symbol: asset.symbol || contextAssetName || '',
-            name: asset.name || contextAssetName || '',
-            assetType: asset.assetType,
-            contractId:
-              asset.assetType === 'arc200' ? asset.contractId : undefined,
-            imageUrl: asset.imageUrl,
-          });
-        } else if (lookupAssetId === 0) {
-          // Native token — resolve the native balance directly
-          // (getSingleAssetBalance intentionally doesn't handle assetId 0).
-          const networkConfig = getNetworkConfig(networkId);
-          const accountInfo = await networkService
-            .getAlgodClient()
-            .accountInformation(activeAccount.address)
-            .do();
-          options.push({
-            networkId,
-            assetId: 0,
-            balance: BigInt(accountInfo.amount || 0),
-            decimals: 6,
-            symbol: networkConfig.nativeToken,
-            name: networkConfig.nativeToken,
-            imageUrl: undefined, // Native token images are handled by network config
-          });
-        }
-
-        // A newer run has superseded this one — don't clobber its state.
-        if (cancelled) return;
-
-        // Only the send's network is offered: other networks' versions of the
-        // asset are never a choice here.
-        const sendOptions = options.filter(
-          (option) => option.networkId === currentNetwork
-        );
-        setAssetOptions(sendOptions);
-
-        setSelectedAsset(
-          chooseSendOption({
-            options: sendOptions,
-            routeNetworkId: routeParams?.networkId as NetworkId | undefined,
-            initialAssetId,
-            defaultNetwork,
-            userPick: userPick.current,
-          })
-        );
-        setCompletedOptionRoute(optionRouteKey);
-      } catch (error) {
-        console.error('Failed to fetch asset options:', error);
-      }
-    };
-
-    fetchAssetOptions();
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on activeAccount?.address (the content-stable slice that scopes this asset-options build); the full activeAccount object is read at the current commit and omitted on purpose — its identity churns on every store update while .address is what actually re-runs the builder. This mirrors the hand-mirror dep pattern the file uses at the amountError memo (:1018); no money-path logic changes (TASK-246 documents this deliberate omission owned by the SendScreen PRs).
-  }, [
-    activeAccount?.address,
-    initialAssetId,
-    routeParams?.networkId,
-    contextAssetName,
-    currentNetwork,
-    optionRouteKey,
-  ]);
 
   // Balance is already in assetOptions - no need to fetch separately
 
@@ -1500,6 +1438,7 @@ function SendForm() {
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
           onBackPress={() => navigation.goBack()}
+          rightAction={<NetworkBadge />}
         />
 
         <KeyboardAwareScrollView
@@ -1552,8 +1491,10 @@ function SendForm() {
                 selectedAssetId={selectedAsset?.assetId}
                 selectedNetworkId={selectedAsset?.networkId}
                 onSelect={(networkId, assetId) => {
-                  userPick.current = { networkId, assetId };
-                  setSelectedAsset(userPick.current);
+                  setManualPick({
+                    routeKey: optionRouteKey,
+                    option: { networkId, assetId },
+                  });
                   setAmount(''); // Clear amount when switching assets
                   clearFeeEstimate();
                 }}
