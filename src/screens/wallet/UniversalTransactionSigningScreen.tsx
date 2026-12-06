@@ -49,7 +49,7 @@ import { RootStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata, AssetParams } from '@/types/wallet';
 import { NetworkId, NetworkConfiguration } from '@/types/network';
 import {
-  NETWORK_CONFIGURATIONS,
+  findNetworkConfig,
   isNetworkAvailable,
 } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
@@ -662,11 +662,7 @@ export function TransactionReview({
    */
   const networkInfo = useMemo(() => {
     const config: NetworkConfiguration | undefined = boundNetworkId
-      ? (
-          NETWORK_CONFIGURATIONS as Partial<
-            Record<NetworkId, NetworkConfiguration>
-          >
-        )[boundNetworkId]
+      ? findNetworkConfig(boundNetworkId)
       : undefined;
     const fromChain = chainId ? getNetworkByChainId(chainId) : null;
     // A chain id we cannot map, or one that disagrees with the network the

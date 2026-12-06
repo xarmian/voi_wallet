@@ -89,8 +89,10 @@ import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { NetworkId } from '@/types/network';
 import {
   NETWORK_CONFIGURATIONS,
+  setCustomNetworks,
   setTestNetworksShownResolver,
 } from '@/services/network/config';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import TransactionReviewScreen from '../TransactionReviewScreen';
 
@@ -318,5 +320,76 @@ describe('a transaction for a test network', () => {
     await fireEvent.press(view.getByText(/^Sign/));
     await waitFor(() => expect(mockAuthVisible).toBe(true));
     useExperimentalStore.setState({ showTestNetworks: false });
+  });
+});
+
+// The signer signs only for networks it knows. An unknown genesis hash, a
+// group spanning networks, or a custom network (which an offline signer can't
+// check) keeps Sign closed and says why.
+describe('a transaction for a network the signer does not know', () => {
+  const payOnGenesis = (genesisHash: string, genesisID = 'unknown-v1') =>
+    b64(
+      algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+        sender: manager,
+        receiver: attacker,
+        amount: 1,
+        suggestedParams: {
+          ...PARAMS,
+          genesisID,
+          genesisHash: new Uint8Array(Buffer.from(genesisHash, 'base64')),
+        },
+      })
+    );
+  const REFUSAL =
+    "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed.";
+  const expectRefused = async (signLabel = 'Sign') => {
+    const view = await render(<TransactionReviewScreen />);
+    expect(view.getByText(REFUSAL)).toBeTruthy();
+    expect(view.getByLabelText(signLabel).props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: true })
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    expect(mockAuthVisible).toBe(false);
+  };
+  afterEach(() => setCustomNetworks([]));
+
+  it('is refused for an unknown genesis hash', async () => {
+    mockRequest = {
+      txns: [{ b: payOnGenesis(Buffer.alloc(32, 5).toString('base64')) }],
+    };
+    await expectRefused();
+  });
+
+  it('is refused for a group spanning two networks', async () => {
+    const algorand = NETWORK_CONFIGURATIONS[NetworkId.ALGORAND_MAINNET];
+    mockRequest = {
+      txns: [
+        { b: payOnGenesis(config.genesisHash, config.genesisId) },
+        { b: payOnGenesis(algorand.genesisHash, algorand.genesisId) },
+      ],
+    };
+    await expectRefused('Sign All 2');
+  });
+
+  it('is refused for a custom network installed on this device', async () => {
+    const custom = customConfig();
+    setCustomNetworks([custom]);
+    mockRequest = {
+      txns: [{ b: payOnGenesis(custom.genesisHash, custom.genesisId) }],
+    };
+    await expectRefused();
+  });
+
+  it('a Voi transaction stays signable', async () => {
+    mockRequest = {
+      txns: [{ b: payOnGenesis(config.genesisHash, config.genesisId) }],
+    };
+    const view = await render(<TransactionReviewScreen />);
+    expect(view.queryByText(REFUSAL)).toBeNull();
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: false })
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
   });
 });

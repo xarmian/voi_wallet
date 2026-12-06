@@ -7,7 +7,7 @@ import { GlassCard } from '@/components/common/GlassCard';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useControlledByNotice } from '@/store/useControlledByNotice';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { findNetworkConfig } from '@/services/network/config';
 import { formatAddress } from '@/utils/address';
 import { copyToClipboard } from '@/utils/clipboard';
 
@@ -19,7 +19,7 @@ export default function ControlledByNotice() {
   return (
     <>
       {notices.map(({ address, networks, showNetworks }) => {
-        const message = `This account is controlled by ${formatAddress(address)}, and that key hasn't been backed up yet.${showNetworks ? ` (${networks.map((n) => NETWORK_CONFIGURATIONS[n].name).join(', ')})` : ''}`;
+        const message = `This account is controlled by ${formatAddress(address)}, and that key hasn't been backed up yet.${showNetworks ? ` (${networks.map((n) => findNetworkConfig(n)?.name ?? n).join(', ')})` : ''}`;
         return (
           <GlassCard key={address} variant="light" style={styles.card}>
             <TouchableOpacity
