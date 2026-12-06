@@ -227,14 +227,19 @@ describe('planPostQuantumFees', () => {
   it('a Falcon slot at 3000 in a group with a non-signing member → unchanged, same objects', () => {
     const original = algosdk.assignGroupID([pay(F, 3000), pay(X, 1000)]);
     const entries = original.map(entry);
-    const before = entries.map((e) => e.txn);
+    const before = [...entries];
+    const beforeTxns = entries.map((e) => e.txn);
     const plan = planPostQuantumFees({
       transactions: entries,
       slots: [SIGN_F, OTHER],
       quote: FLAT,
     });
     expect(plan).toEqual({ kind: 'unchanged' });
-    expect(entries.map((e) => e.txn)).toEqual(before);
+    expect(entries).toHaveLength(before.length);
+    entries.forEach((e, i) => {
+      expect(e).toBe(before[i]);
+      expect(e.txn).toBe(beforeTxns[i]);
+    });
   });
 
   it('overflow: dApp fee near uint64 max → blocked fee-overflow', () => {

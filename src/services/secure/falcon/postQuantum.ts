@@ -265,7 +265,7 @@ export const POST_QUANTUM_FEE_ADJUSTED_LABEL = 'Adjusted';
 export const POST_QUANTUM_FEE_ADJUSTED_TITLE =
   'Fees raised for post-quantum signing';
 export const POST_QUANTUM_FEE_ADJUSTED_COPY =
-  'A post-quantum signature costs more than the fee the dApp set, so the wallet added the extra fee to the post-quantum transactions. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.';
+  "The wallet added the post-quantum fee to the fee the dApp set, because a post-quantum signature costs more and the wallet can't tell whether the dApp already allowed for it. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.";
 export const postQuantumRequestedFeeCopy = (fee: string): string =>
   `Requested by the dApp: ${fee}`;
 

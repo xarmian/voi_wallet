@@ -445,6 +445,29 @@ describe('post-quantum fees on the review', () => {
     expect(mockGetSuggestedParams).not.toHaveBeenCalled();
   });
 
+  it('with no flag, a pre-signed entry from the Falcon account shows no warning on Approve', async () => {
+    mockAcknowledged = false;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const blob = Buffer.from(pay(F, 1000).signTxn(fAccount.sk)).toString(
+      'base64'
+    );
+    const entries = [{ txn: blob }, { txn: b64(pay(E, 1000)) }];
+    const view = await renderScreen(entries, E);
+    await waitFor(() =>
+      expect(view.getAllByText(/Software key/).length).toBeGreaterThan(0)
+    );
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    await pressSign(view);
+    expect(alert).not.toHaveBeenCalledWith(
+      POST_QUANTUM_DAPP_WARNING_TITLE,
+      expect.anything(),
+      expect.anything()
+    );
+    expect(mockModalProps.visible).toBe(true);
+  });
+
   it('two taps on Approve while the acknowledgement is read from storage open the auth modal once', async () => {
     const reads: ((value: boolean) => void)[] = [];
     mockReadAcknowledged = () =>

@@ -114,6 +114,9 @@ export function ConnectReview({
   );
   const decidedRef = useRef(false);
   const approvingRef = useRef(false);
+  // Held while the checks before Connect run. The background handler doesn't
+  // read it, so backgrounding still closes the proposal during the checks.
+  const checkingRef = useRef(false);
   const admittingRef = useRef(false);
   const [admitted, setAdmitted] = useState(false);
 
@@ -357,18 +360,23 @@ export function ConnectReview({
   };
 
   const handleApprove = async () => {
-    if (approvingRef.current) return;
+    if (checkingRef.current || approvingRef.current) return;
     // Taken before the first await, so a second tap while the checks run
-    // returns above; released when Connect stops before approving (the
-    // warning's Cancel then leaves the proposal as it was).
-    approvingRef.current = true;
+    // returns above; released once they finish (the warning's Cancel then
+    // leaves the proposal as it was).
+    checkingRef.current = true;
     let ready = false;
     try {
       ready = await readyToApprove();
     } finally {
-      if (!ready) approvingRef.current = false;
+      checkingRef.current = false;
     }
     if (!ready) return;
+    // The checks may have awaited: the proposal may have closed (the app went
+    // to the background) or the review access ended meanwhile.
+    if (decidedRef.current) return;
+    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return;
+    approvingRef.current = true;
 
     setIsLoading(true);
     let approved = false;

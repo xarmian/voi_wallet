@@ -302,3 +302,36 @@ it('two taps on Connect with the flag in storage only approve once', async () =>
   expect(alert).not.toHaveBeenCalledWith('Request ended', expect.anything());
   expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard]);
 });
+
+it('backgrounding while the acknowledgement read is pending closes the proposal, and Connect does not approve', async () => {
+  let resolveRead!: (value: boolean) => void;
+  mockReadAcknowledged = () =>
+    new Promise<boolean>((resolve) => {
+      resolveRead = resolve;
+    });
+  const listeners: ((state: string) => void)[] = [];
+  jest.mocked(AppState.addEventListener).mockImplementation((_, handler) => {
+    listeners.push(handler as (state: string) => void);
+    return { remove: jest.fn() };
+  });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const decide = jest.spyOn(coordinator, 'decide');
+  const settle = jest.spyOn(coordinator, 'settle');
+  const view = await render(<Screen />);
+  await waitFor(() =>
+    expect(view.getByRole('button', { name: 'Connect' })).toBeEnabled()
+  );
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+  });
+  expect(resolveRead).toBeDefined();
+  await act(async () => {
+    listeners.forEach((listener) => listener('background'));
+  });
+  expect(settle).toHaveBeenCalledWith(proposalRefFor(proposal), 'background');
+  await act(async () => {
+    resolveRead(true);
+  });
+  expect(decide).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+});

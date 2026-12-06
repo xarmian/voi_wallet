@@ -99,13 +99,32 @@ it('after a storage read of 1, later reads come from memory', async () => {
   expect(getItem).toHaveBeenCalledTimes(1);
 });
 
-it('a storage read that started before a wipe reset is not kept in memory', async () => {
+it('a storage read that resolves after a wipe reset reads false and is not kept', async () => {
   await AsyncStorage.setItem('voi_pq_dapp_warning_acknowledged', '1');
   const { warning, gate } = load();
   const pending = warning.isPostQuantumDappWarningAcknowledged();
   gate.runWipeResets();
+  await expect(pending).resolves.toBe(false);
+  // The flag stayed unset: the next read goes to storage again.
   await AsyncStorage.clear();
-  await expect(pending).resolves.toBe(true);
+  const getItem = jest.spyOn(AsyncStorage, 'getItem');
+  const callsBefore = getItem.mock.calls.length;
+  await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
+    false
+  );
+  expect(getItem.mock.calls.length - callsBefore).toBe(1);
+});
+
+it('a storage read that starts in the wipe window, before the storage delete, reads false and is not kept', async () => {
+  await AsyncStorage.setItem('voi_pq_dapp_warning_acknowledged', '1');
+  const { warning, gate } = load();
+  gate.openWipeWindow();
+  gate.runWipeResets();
+  await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
+    false
+  );
+  await AsyncStorage.clear();
+  gate.closeWipeWindow();
   await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
     false
   );

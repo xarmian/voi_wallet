@@ -1343,12 +1343,11 @@ export function TransactionReview({
 
     // The one-time post-quantum dApp warning, for a post-quantum signer
     // whose session was approved before it was shown (rekeyed since, or a
-    // wiped wallet). Shown only after Approve is tapped.
+    // wiped wallet). Shown only after Approve is tapped. A pre-signed entry
+    // is passed through, never signed, so it doesn't count.
     if (
       walletConnect &&
-      entrySigners.some(
-        (e) => e.kind === 'sign' && e.resolution.scheme === 'falcon'
-      ) &&
+      reviewedPostQuantumSigners.length > 0 &&
       !(await isPostQuantumDappWarningAcknowledged())
     ) {
       Alert.alert(
