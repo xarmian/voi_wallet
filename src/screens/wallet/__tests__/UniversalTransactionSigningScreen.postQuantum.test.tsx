@@ -34,6 +34,8 @@ import { planPostQuantumFees } from '@/services/transactions/pqGroupFees';
 const VOI = NetworkId.VOI_MAINNET;
 
 let mockModalProps: any;
+/** Every distinct request the auth modal was shown open with. */
+let mockOpenedRequests: unknown[] = [];
 let mockAccounts: {
   id: string;
   address: string;
@@ -45,6 +47,7 @@ let mockRoutes: Record<string, unknown>;
 const mockResolveSigningRoute = jest.fn();
 const mockGetSuggestedParams = jest.fn();
 let mockAcknowledged = true;
+let mockReadAcknowledged: () => Promise<boolean> = async () => mockAcknowledged;
 const mockAcknowledge = jest.fn(async () => {
   mockAcknowledged = true;
 });
@@ -122,6 +125,13 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => ({
   __esModule: true,
   default: (props: any) => {
     mockModalProps = props;
+    if (
+      props.visible &&
+      props.request &&
+      !mockOpenedRequests.includes(props.request)
+    ) {
+      mockOpenedRequests.push(props.request);
+    }
     return null;
   },
 }));
@@ -144,7 +154,7 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
 });
 jest.mock('@/services/walletconnect/postQuantumDappWarning', () => ({
-  isPostQuantumDappWarningAcknowledged: async () => mockAcknowledged,
+  isPostQuantumDappWarningAcknowledged: () => mockReadAcknowledged(),
   acknowledgePostQuantumDappWarning: () => mockAcknowledge(),
 }));
 
@@ -200,8 +210,8 @@ const suggested = (minFee: bigint) => ({
   genesisHash: GH,
 });
 
-function renderScreen(entries: { txn: string }[], reviewed: string) {
-  const params = {
+function screenParams(entries: { txn: string }[], reviewed: string) {
+  return {
     transactions: entries.map((e) => e.txn),
     account: mockAccounts.find((a) => a.address === reviewed),
     networkId: VOI,
@@ -219,18 +229,27 @@ function renderScreen(entries: { txn: string }[], reviewed: string) {
       },
     },
   };
+}
+
+async function renderScreen(entries: { txn: string }[], reviewed: string) {
   const navigation = {
     canGoBack: () => false,
     goBack: jest.fn(),
     navigate: jest.fn(),
     addListener: () => () => {},
   };
-  return render(
+  const element = (params: ReturnType<typeof screenParams>) => (
     <UniversalTransactionSigningScreen
       navigation={navigation as never}
       route={{ key: 'pq-route', params } as never}
     />
   );
+  const view = await render(element(screenParams(entries, reviewed)));
+  return Object.assign(view, {
+    /** The same review, now showing `next` (same request key). */
+    showEntries: (next: { txn: string }[], nextReviewed: string) =>
+      view.rerender(element(screenParams(next, nextReviewed))),
+  });
 }
 
 const pressSign = async (view: Awaited<ReturnType<typeof renderScreen>>) => {
@@ -242,7 +261,9 @@ const pressSign = async (view: Awaited<ReturnType<typeof renderScreen>>) => {
 beforeEach(() => {
   useNetworkStore.setState({ currentNetwork: VOI });
   mockModalProps = undefined;
+  mockOpenedRequests = [];
   mockAcknowledged = true;
+  mockReadAcknowledged = async () => mockAcknowledged;
   mockAcknowledge.mockClear();
   mockAccounts = [account('Quantum', F, 'falcon'), account('Alpha', E)];
   mockRoutes = {
@@ -323,6 +344,7 @@ describe('post-quantum fees on the review', () => {
     );
     expect(params.dappTransactions).toBe(entries);
     expect(params.decodedTransactions).toBeUndefined();
+    expect(params.reviewedPostQuantumSigners).toEqual([F]);
     expect(mockModalProps.visible).toBe(true);
   });
 
@@ -337,6 +359,7 @@ describe('post-quantum fees on the review', () => {
     const params = mockModalProps.request.walletConnectParams;
     expect(params.transactions).toBe(entries);
     expect(params).not.toHaveProperty('dappTransactions');
+    expect(params).not.toHaveProperty('reviewedPostQuantumSigners');
     expect(mockGetSuggestedParams).not.toHaveBeenCalled();
     expect(view.queryByText('Adjusted')).toBeNull();
     expect(view.queryByTestId('pq-fee-adjusted-banner')).toBeNull();
@@ -389,6 +412,63 @@ describe('post-quantum fees on the review', () => {
     });
     await waitFor(() => expect(mockModalProps.visible).toBe(true));
     expect(mockAcknowledge).toHaveBeenCalledTimes(1);
+    const params = mockModalProps.request.walletConnectParams;
+    expect(params).not.toHaveProperty('dappTransactions');
+    expect(params.reviewedPostQuantumSigners).toEqual([F]);
+  });
+
+  it('two taps on Approve while the acknowledgement is read from storage open the auth modal once', async () => {
+    const reads: ((value: boolean) => void)[] = [];
+    mockReadAcknowledged = () =>
+      new Promise<boolean>((resolve) => reads.push(resolve));
+    const view = await renderScreen([{ txn: b64(pay(F, 3000)) }], F);
+    await waitFor(() =>
+      expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+    );
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+
+    await act(async () => {
+      fireEvent.press(view.getByText('Sign with PIN'));
+      fireEvent.press(view.getByText('Sign with PIN'));
+    });
+    for (const resolve of [...reads]) {
+      await act(async () => resolve(true));
+    }
+    expect(mockModalProps.visible).toBe(true);
+    expect(mockOpenedRequests).toHaveLength(1);
+    expect(reads).toHaveLength(1);
+  });
+
+  it("the warning's Continue opens nothing once the plan is blocked", async () => {
+    mockAcknowledged = false;
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = await renderScreen([{ txn: b64(pay(F, 3000)) }], F);
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    await waitFor(() =>
+      expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+    );
+    await pressSign(view);
+    const proceed = alert.mock.calls[0][2]!.find((b) => b.text === 'Continue')!;
+
+    const group = algosdk.assignGroupID([pay(F, 1000), pay(X, 1000)]);
+    await view.showEntries(
+      group.map((t) => ({ txn: b64(t) })),
+      F
+    );
+    await waitFor(() =>
+      expect(view.getByTestId('pq-fee-blocked-banner')).toBeTruthy()
+    );
+
+    await act(async () => {
+      proceed.onPress?.();
+    });
+    expect(mockAcknowledge).toHaveBeenCalledTimes(1);
+    expect(mockModalProps.visible).toBe(false);
+    expect(mockOpenedRequests).toHaveLength(0);
   });
 
   it('quote failure: the failure copy with Retry; Approve inert until it reads', async () => {

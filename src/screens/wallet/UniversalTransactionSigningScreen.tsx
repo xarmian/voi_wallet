@@ -1171,35 +1171,56 @@ export function TransactionReview({
     [feePlan]
   );
 
-  const walletConnectParams = useMemo(
-    () =>
-      feePlan?.kind === 'adjusted'
-        ? {
-            // The adjusted bytes are reviewed and signed; the signer checks
-            // them against its own plan from the dApp's entries.
-            transactions: feePlan.transactions,
-            dappTransactions: walletTransactions,
-            reviewedSigners,
-            sequentialSigning,
-            decodedTransactions: undefined,
-            sessionBinding: walletConnect?.binding ?? null,
-          }
-        : {
-            transactions: walletTransactions,
-            reviewedSigners,
-            sequentialSigning,
-            decodedTransactions,
-            sessionBinding: walletConnect?.binding ?? null,
-          },
-    [
-      feePlan,
-      walletTransactions,
-      reviewedSigners,
-      sequentialSigning,
-      decodedTransactions,
-      walletConnect?.binding,
-    ]
+  // The senders shown as signing with a Falcon key, in request order. The
+  // signer refuses if its own Falcon signers at sign time differ. Set only
+  // when there is one, so an ed25519-only request is handed over as before.
+  const reviewedPostQuantumSigners = useMemo(
+    () => [
+      ...new Set(
+        entrySigners.flatMap((e) =>
+          e.kind === 'sign' && e.resolution.scheme === 'falcon'
+            ? [e.address]
+            : []
+        )
+      ),
+    ],
+    [entrySigners]
   );
+
+  const walletConnectParams = useMemo(() => {
+    const postQuantumReview =
+      reviewedPostQuantumSigners.length > 0
+        ? { reviewedPostQuantumSigners }
+        : {};
+    return feePlan?.kind === 'adjusted'
+      ? {
+          // The adjusted bytes are reviewed and signed; the signer checks
+          // them against its own plan from the dApp's entries.
+          transactions: feePlan.transactions,
+          dappTransactions: walletTransactions,
+          reviewedSigners,
+          sequentialSigning,
+          decodedTransactions: undefined,
+          sessionBinding: walletConnect?.binding ?? null,
+          ...postQuantumReview,
+        }
+      : {
+          transactions: walletTransactions,
+          reviewedSigners,
+          sequentialSigning,
+          decodedTransactions,
+          sessionBinding: walletConnect?.binding ?? null,
+          ...postQuantumReview,
+        };
+  }, [
+    feePlan,
+    walletTransactions,
+    reviewedSigners,
+    reviewedPostQuantumSigners,
+    sequentialSigning,
+    decodedTransactions,
+    walletConnect?.binding,
+  ]);
 
   // Bind the same network and parameters that the controller will receive,
   // once the fee plan has settled: rebinding a different digest revokes.
@@ -1250,10 +1271,32 @@ export function TransactionReview({
   const dangerList = useTransactionDangers(dangerEntries);
   const hasDanger = dangerList.length > 0;
 
+  const canSign =
+    signersResolved &&
+    !signerError &&
+    feesSettled &&
+    reviewedSigners.length > 0 &&
+    (!hasDanger || dangerAcknowledged);
+
   // The post-quantum warning's Continue runs the latest handleApprove, so
   // every check reruns on the current state.
   const handleApproveRef = useRef<() => Promise<void>>(async () => {});
+  // Taken before the first await, so a second tap while the checks run
+  // returns at once; released when Approve returns (the warning shown, a
+  // check failed, or the auth modal opened).
+  const approving = useRef(false);
   const handleApprove = async () => {
+    if (approving.current) return;
+    approving.current = true;
+    try {
+      await approve();
+    } finally {
+      approving.current = false;
+    }
+  };
+  const approve = async () => {
+    // The warning's Continue reaches here without the disabled button.
+    if (!canSign) return;
     if (rejecting.current || (walletConnect && endedRef.current)) return;
     if (
       walletConnect?.ref &&
@@ -1726,13 +1769,6 @@ export function TransactionReview({
       ))}
     </View>
   );
-
-  const canSign =
-    signersResolved &&
-    !signerError &&
-    feesSettled &&
-    reviewedSigners.length > 0 &&
-    (!hasDanger || dangerAcknowledged);
 
   const usesLedger = signingAccounts.some(
     ([, resolution]) => resolution.method === 'ledger'

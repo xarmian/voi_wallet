@@ -31,6 +31,7 @@ import {
 
 const mockApprove = jest.fn();
 let mockAcknowledged = false;
+let mockReadAcknowledged: () => Promise<boolean> = async () => mockAcknowledged;
 const mockAcknowledge = jest.fn(async () => {
   mockAcknowledged = true;
 });
@@ -96,7 +97,7 @@ jest.mock('@/services/auth/reviewGrant', () => ({
   walletConnectV1ProposalKey: () => JSON.stringify(['v1', 'proposal-']),
 }));
 jest.mock('@/services/walletconnect/postQuantumDappWarning', () => ({
-  isPostQuantumDappWarningAcknowledged: async () => mockAcknowledged,
+  isPostQuantumDappWarningAcknowledged: () => mockReadAcknowledged(),
   acknowledgePostQuantumDappWarning: () => mockAcknowledge(),
 }));
 
@@ -159,6 +160,7 @@ let coordinator: RequestCoordinator;
 beforeEach(async () => {
   await AsyncStorage.clear();
   mockAcknowledged = false;
+  mockReadAcknowledged = async () => mockAcknowledged;
   mockAcknowledge.mockClear();
   const store = new HandledStore();
   coordinator = new RequestCoordinator({
@@ -272,4 +274,31 @@ it('an ed25519-only connect shows no warning', async () => {
     expect.anything()
   );
   expect(mockApprove).toHaveBeenCalledWith(proposal, [standard]);
+});
+
+it('two taps on Connect with the flag in storage only approve once', async () => {
+  const actual = jest.requireActual(
+    '@/services/walletconnect/postQuantumDappWarning'
+  );
+  await AsyncStorage.setItem(actual.POST_QUANTUM_DAPP_WARNING_KEY, '1');
+  mockReadAcknowledged = actual.isPostQuantumDappWarningAcknowledged;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const decide = jest.spyOn(coordinator, 'decide');
+  const view = await render(<Screen />);
+  await waitFor(() =>
+    expect(view.getByRole('button', { name: 'Connect' })).toBeEnabled()
+  );
+  await act(async () => {
+    fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+    fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+  });
+  await waitFor(() => expect(mockApprove).toHaveBeenCalledTimes(1));
+  expect(decide).toHaveBeenCalledTimes(1);
+  expect(alert).not.toHaveBeenCalledWith(
+    POST_QUANTUM_DAPP_WARNING_TITLE,
+    expect.anything(),
+    expect.anything()
+  );
+  expect(alert).not.toHaveBeenCalledWith('Request ended', expect.anything());
+  expect(mockApprove).toHaveBeenCalledWith(proposal, [falcon, standard]);
 });

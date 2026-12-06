@@ -2552,8 +2552,8 @@ describe('signWalletConnectBatch — multi-account signer list (TASK-259)', () =
       '1234',
       VOI,
       undefined,
-      // A session-bound batch passes the post-quantum opt-in.
-      { allowPostQuantum: true }
+      // An ed25519 entry gets no post-quantum opt-in.
+      undefined
     );
   });
 

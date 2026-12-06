@@ -308,18 +308,21 @@ export function ConnectReview({
   // The post-quantum warning's Continue runs the latest handleApprove, so
   // every check reruns on the current state.
   const handleApproveRef = useRef<() => Promise<void>>(async () => {});
-  const handleApprove = async () => {
-    if (approvingRef.current) return;
+  /**
+   * The checks before Connect, including the one-time post-quantum warning;
+   * false when Connect stops here (the warning shown, or a check failed).
+   */
+  const readyToApprove = async (): Promise<boolean> => {
     // TASK-438: connecting shares account addresses, so it needs review access.
-    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return;
+    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return false;
     if (accounts.length === 0) {
       Alert.alert('Error', 'No signable accounts available');
-      return;
+      return false;
     }
 
     if (selectedAccountIds.size === 0) {
       Alert.alert('Error', 'Please select at least one account to connect');
-      return;
+      return false;
     }
 
     // The one-time warning before a post-quantum account connects to a dApp,
@@ -348,10 +351,25 @@ export function ConnectReview({
           },
         ]
       );
-      return;
+      return false;
     }
+    return true;
+  };
 
+  const handleApprove = async () => {
+    if (approvingRef.current) return;
+    // Taken before the first await, so a second tap while the checks run
+    // returns above; released when Connect stops before approving (the
+    // warning's Cancel then leaves the proposal as it was).
     approvingRef.current = true;
+    let ready = false;
+    try {
+      ready = await readyToApprove();
+    } finally {
+      if (!ready) approvingRef.current = false;
+    }
+    if (!ready) return;
+
     setIsLoading(true);
     let approved = false;
     try {

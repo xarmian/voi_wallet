@@ -234,7 +234,9 @@ describe('WalletConnect and in-app batches', () => {
   const signer = new UnifiedTransactionSigner();
   const request = (
     sessionBinding: ReturnType<typeof binding> | null,
-    senders: string[]
+    senders: string[],
+    /** The senders the review showed as signing with a Falcon key. */
+    postQuantum: string[] = []
   ) => ({
     type: 'walletconnect_batch' as const,
     account: { address: senders[0], type: AccountType.STANDARD } as never,
@@ -243,6 +245,9 @@ describe('WalletConnect and in-app batches', () => {
     walletConnectParams: {
       transactions: senders.map((s) => ({ txn: b64(txn(s)) })),
       reviewedSigners: senders,
+      ...(postQuantum.length > 0
+        ? { reviewedPostQuantumSigners: postQuantum }
+        : {}),
       sessionBinding,
     },
   });
@@ -253,7 +258,9 @@ describe('WalletConnect and in-app batches', () => {
   ])(
     'a WalletConnect batch signs for %s with the post-quantum opt-in',
     async (_label, sender) => {
-      const plans = await signer.planBatch(request(binding(sender), [sender]));
+      const plans = await signer.planBatch(
+        request(binding(sender), [sender], [sender])
+      );
       expect(plans).toEqual([
         expect.objectContaining({ action: 'sign', sender }),
       ]);
@@ -262,7 +269,7 @@ describe('WalletConnect and in-app batches', () => {
         .spyOn(SecureKeyManager, 'signTransaction')
         .mockResolvedValue(new Uint8Array([9]));
       const result = await signer.signTransaction(
-        request(binding(sender), [sender])
+        request(binding(sender), [sender], [sender])
       );
       expect(result.success).toBe(true);
       expect(result.signedTransactions).toEqual([
@@ -277,7 +284,7 @@ describe('WalletConnect and in-app batches', () => {
   );
 
   it('a mixed WalletConnect batch plans both members for signing', async () => {
-    const plans = await signer.planBatch(request(binding(F, E), [F, E]));
+    const plans = await signer.planBatch(request(binding(F, E), [F, E], [F]));
     expect(plans[0]).toMatchObject({ action: 'sign', sender: F });
     expect(plans[1]).toMatchObject({ action: 'sign', sender: E });
   });

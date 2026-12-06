@@ -90,9 +90,13 @@ import { planPostQuantumFees, type FeePlanSlot } from '../pqGroupFees';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import {
   FalconFeeTooLowError,
+  POST_QUANTUM_FEE_ALERT_TITLE,
+  POST_QUANTUM_SIGNER_CHANGED_COPY,
   PostQuantumDappFeeError,
   PostQuantumFeeChangedError,
+  PostQuantumSignerChangedError,
   PostQuantumUnsupportedError,
+  postQuantumFeeAlert,
 } from '@/services/secure/falcon/postQuantum';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import { AccountType } from '@/types/wallet';
@@ -171,6 +175,8 @@ function request(p: {
   transactions: WalletTransaction[];
   dappTransactions?: WalletTransaction[];
   signers: string[];
+  /** The senders the review showed as signing with a Falcon key. */
+  pq?: string[];
   approved?: string[];
   bound?: boolean;
 }) {
@@ -183,6 +189,7 @@ function request(p: {
       transactions: p.transactions,
       ...(p.dappTransactions ? { dappTransactions: p.dappTransactions } : {}),
       reviewedSigners: p.signers,
+      ...(p.pq ? { reviewedPostQuantumSigners: p.pq } : {}),
       sessionBinding:
         p.bound === false ? null : binding(...(p.approved ?? p.signers)),
     },
@@ -266,6 +273,7 @@ describe('post-quantum WalletConnect batches', () => {
         transactions: reviewed(dapp, [SF]),
         dappTransactions: dapp,
         signers: [F],
+        pq: [F],
       })
     );
     expect(result.error).toBeUndefined();
@@ -282,6 +290,7 @@ describe('post-quantum WalletConnect batches', () => {
         transactions: reviewed(dapp, [SF, SE]),
         dappTransactions: dapp,
         signers: [F, E1],
+        pq: [F],
       })
     );
     expect(result.error).toBeUndefined();
@@ -305,6 +314,7 @@ describe('post-quantum WalletConnect batches', () => {
         transactions: [{ txn: b64(pay(F, 4000)) }],
         dappTransactions: dapp,
         signers: [F],
+        pq: [F],
       })
     );
     expect(result.error).toBeInstanceOf(PostQuantumFeeChangedError);
@@ -319,6 +329,7 @@ describe('post-quantum WalletConnect batches', () => {
         transactions: reviewed(dapp, [SF]),
         dappTransactions: dapp,
         signers: [F],
+        pq: [F],
       })
     );
     expect(result.error).toBeInstanceOf(PostQuantumFeeChangedError);
@@ -332,6 +343,7 @@ describe('post-quantum WalletConnect batches', () => {
         transactions: [{ txn: b64(pay(F, 3000, 2)) }],
         dappTransactions: dapp,
         signers: [F],
+        pq: [F],
       })
     );
     expect(result.error).toBeInstanceOf(PostQuantumFeeChangedError);
@@ -342,7 +354,7 @@ describe('post-quantum WalletConnect batches', () => {
     const group = algosdk.assignGroupID([pay(F, 1000), pay(X, 1000)]);
     const dapp = group.map((t) => ({ txn: b64(t) }));
     const result = await signer.signTransaction(
-      request({ transactions: dapp, signers: [F], approved: [F, X] })
+      request({ transactions: dapp, signers: [F], pq: [F], approved: [F, X] })
     );
     expect(result.error).toBeInstanceOf(PostQuantumDappFeeError);
     expect((result.error as PostQuantumDappFeeError).reason).toBe(
@@ -355,7 +367,7 @@ describe('post-quantum WalletConnect batches', () => {
     const group = algosdk.assignGroupID([pay(F, 3000), pay(X, 1000)]);
     const dapp = group.map((t) => ({ txn: b64(t) }));
     const result = await signer.signTransaction(
-      request({ transactions: dapp, signers: [F], approved: [F, X] })
+      request({ transactions: dapp, signers: [F], pq: [F], approved: [F, X] })
     );
     expect(result.error).toBeUndefined();
     const [f, x] = result.signedTransactions as (string | null)[];
@@ -385,7 +397,7 @@ describe('post-quantum WalletConnect batches', () => {
     );
   });
 
-  it('opt-in only when bound', async () => {
+  it('no opt-in for an ed25519 entry, bound or not', async () => {
     const spy = jest.spyOn(SecureKeyManager, 'signTransaction');
     await signer.signTransaction(
       request({ transactions: [{ txn: b64(pay(E1, 1000)) }], signers: [E1] })
@@ -398,7 +410,7 @@ describe('post-quantum WalletConnect batches', () => {
       })
     );
     expect(spy).toHaveBeenCalledTimes(2);
-    expect(spy.mock.calls[0][5]).toEqual({ allowPostQuantum: true });
+    expect(spy.mock.calls[0][5]).toBeUndefined();
     expect(spy.mock.calls[1][5]).toBeUndefined();
   });
 
@@ -440,6 +452,7 @@ describe('post-quantum WalletConnect batches', () => {
           { txn: b64(pay(E1, 1000)) },
         ],
         signers: [F, E1],
+        pq: [F],
       })
     );
     expect(result.error).toBeUndefined();
@@ -464,6 +477,7 @@ describe('post-quantum WalletConnect batches', () => {
           { txn: b64(pay(F, 3000, 2)) },
         ],
         signers: [F],
+        pq: [F],
       })
     );
     expect(result.success).toBe(false);
@@ -478,9 +492,98 @@ describe('post-quantum WalletConnect batches', () => {
       .mockResolvedValueOnce(suggested(1000n))
       .mockResolvedValue(suggested(2000n));
     const result = await signer.signTransaction(
-      request({ transactions: [{ txn: b64(pay(F, 3000)) }], signers: [F] })
+      request({
+        transactions: [{ txn: b64(pay(F, 3000)) }],
+        signers: [F],
+        pq: [F],
+      })
     );
     expect(result.error).toBeInstanceOf(FalconFeeTooLowError);
+    noKeyRead();
+  });
+  describe('the signer set the review showed', () => {
+    it('reviewed as ed25519, Falcon at sign time → PostQuantumSignerChangedError, no quote, no key read', async () => {
+      const spy = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const result = await signer.signTransaction(
+        request({ transactions: [{ txn: b64(pay(F, 3000)) }], signers: [F] })
+      );
+      expect(result.error).toBeInstanceOf(PostQuantumSignerChangedError);
+      expect(result.error?.message).toBe(POST_QUANTUM_SIGNER_CHANGED_COPY);
+      expect(mockGetSuggestedParams).not.toHaveBeenCalled();
+      expect(spy).not.toHaveBeenCalled();
+      noKeyRead();
+    });
+
+    it('reviewed as Falcon, unavailable at sign time → PostQuantumSignerChangedError, no key read', async () => {
+      mockFalconReady.value = false;
+      const spy = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const dapp = [{ txn: b64(pay(F, 1000)) }, { txn: b64(pay(E1, 1000)) }];
+      const result = await signer.signTransaction(
+        request({
+          transactions: [...reviewed(dapp.slice(0, 1), [SF]), dapp[1]],
+          dappTransactions: dapp,
+          signers: [F, E1],
+          pq: [F],
+        })
+      );
+      expect(result.error).toBeInstanceOf(PostQuantumSignerChangedError);
+      expect(spy).not.toHaveBeenCalled();
+      noKeyRead();
+    });
+
+    it('mixed Falcon and ed25519 → the opt-in goes to the Falcon entry only', async () => {
+      const spy = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const result = await signer.signTransaction(
+        request({
+          transactions: [
+            { txn: b64(pay(F, 3000)) },
+            { txn: b64(pay(E1, 1000)) },
+          ],
+          signers: [F, E1],
+          pq: [F],
+        })
+      );
+      expect(result.error).toBeUndefined();
+      expect(spy).toHaveBeenCalledTimes(2);
+      const bySender = new Map(spy.mock.calls.map((c) => [c[1], c[5]]));
+      expect(bySender.get(F)).toEqual({ allowPostQuantum: true });
+      expect(bySender.has(E1)).toBe(true);
+      expect(bySender.get(E1)).toBeUndefined();
+    });
+
+    it('PostQuantumSignerChangedError keeps its class through sanitizeBLEError', async () => {
+      jest
+        .spyOn(SecureKeyManager, 'signTransaction')
+        .mockRejectedValue(new PostQuantumSignerChangedError());
+      const result = await signer.signTransaction(
+        request({ transactions: [{ txn: b64(pay(E1, 1000)) }], signers: [E1] })
+      );
+      expect(result.error).toBeInstanceOf(PostQuantumSignerChangedError);
+    });
+
+    it('postQuantumFeeAlert maps PostQuantumSignerChangedError to its copy', () => {
+      expect(postQuantumFeeAlert(new PostQuantumSignerChangedError())).toEqual({
+        title: POST_QUANTUM_FEE_ALERT_TITLE,
+        message: POST_QUANTUM_SIGNER_CHANGED_COPY,
+      });
+      expect(POST_QUANTUM_SIGNER_CHANGED_COPY).toBe(
+        'How this account signs changed after you reviewed this request, so nothing was signed. Try again in the dApp.'
+      );
+    });
+  });
+
+  it('a failed fee quote says to try again in the dApp', async () => {
+    mockGetSuggestedParams.mockRejectedValue(new Error('offline'));
+    const result = await signer.signTransaction(
+      request({
+        transactions: [{ txn: b64(pay(F, 3000)) }],
+        signers: [F],
+        pq: [F],
+      })
+    );
+    expect(result.error?.message).toBe(
+      "Couldn't check the network fee. Try again in the dApp."
+    );
     noKeyRead();
   });
 });

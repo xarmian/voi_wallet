@@ -31,6 +31,7 @@ import {
   FalconSigningCheckError,
   PostQuantumDappFeeError,
   PostQuantumFeeChangedError,
+  PostQuantumSignerChangedError,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
@@ -260,6 +261,12 @@ export interface UnifiedTransactionRequest {
      * without having been shown. Order is irrelevant; duplicates are harmless.
      */
     reviewedSigners: string[];
+    /**
+     * The senders the review showed as signing with a Falcon (post-quantum)
+     * key; absent means none. The signer refuses, before any fee quote or
+     * key read, when its own Falcon signers at sign time are a different set.
+     */
+    reviewedPostQuantumSigners?: string[];
     /**
      * Force sequential (one-at-a-time) signing.
      *
@@ -600,8 +607,9 @@ export class UnifiedTransactionSigner {
 
       // Track signing progress for each transaction. `null` = declined (DR-1).
       const signedTxns: (string | null)[] = [];
-      // Post-quantum signing only for a batch bound to a dApp session; an
-      // in-app batch with a post-quantum signer was refused in planBatch.
+      // Post-quantum signing only for a batch bound to a dApp session, and
+      // only for the entries planBatch verified as Falcon; an in-app batch
+      // with a post-quantum signer was refused in planBatch.
       const pq = params.sessionBinding
         ? ({ allowPostQuantum: true } as const)
         : undefined;
@@ -653,7 +661,7 @@ export class UnifiedTransactionSigner {
               request.pin, // optional; controller supplies for software keys, undefined for Ledger
               boundNetworkId,
               signal,
-              pq
+              plan.falcon ? pq : undefined
             );
 
             signedTxns.push(Buffer.from(signedTxnBlob).toString('base64'));
@@ -696,7 +704,7 @@ export class UnifiedTransactionSigner {
               request.pin,
               boundNetworkId,
               signal,
-              pq
+              plan.falcon ? pq : undefined
             );
           if (!plan.falcon) return sign();
           const run = falconChain.then(() => {
@@ -853,6 +861,16 @@ export class UnifiedTransactionSigner {
     if ((falcon.length > 0 || unavailable.length > 0) && !effectiveBinding) {
       throw new PostQuantumUnsupportedError();
     }
+    // The Falcon signers must be the ones the review showed, before any fee
+    // quote or key: a signer that became Falcon (a rekey) or stopped being
+    // one (unavailable, or rekeyed away) since the review signs nothing.
+    const reviewedFalcon = new Set(params.reviewedPostQuantumSigners ?? []);
+    if (
+      reviewedFalcon.size !== falcon.length ||
+      falcon.some((sender) => !reviewedFalcon.has(sender))
+    ) {
+      throw new PostQuantumSignerChangedError();
+    }
     // A post-quantum signer that can't sign here is declined (ARC-0001
     // `null`), by the same eligibility rule the review screen showed.
     if (unavailable.length > 0) {
@@ -873,7 +891,7 @@ export class UnifiedTransactionSigner {
         );
       } catch {
         throw new FalconSigningCheckError(
-          "Couldn't check the network fee. Try again."
+          "Couldn't check the network fee. Try again in the dApp."
         );
       }
       const expected = planPostQuantumFees({
@@ -1739,6 +1757,7 @@ export class UnifiedTransactionSigner {
       error instanceof FalconFeeTooLowError ||
       error instanceof FalconSigningCheckError ||
       error instanceof PostQuantumFeeChangedError ||
+      error instanceof PostQuantumSignerChangedError ||
       error instanceof PostQuantumDappFeeError
     ) {
       return error;

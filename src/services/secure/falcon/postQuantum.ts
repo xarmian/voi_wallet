@@ -308,6 +308,21 @@ export class PostQuantumFeeChangedError extends Error {
   }
 }
 
+export const POST_QUANTUM_SIGNER_CHANGED_COPY =
+  'How this account signs changed after you reviewed this request, so nothing was signed. Try again in the dApp.';
+
+/**
+ * A sender of a dApp request signs with a Falcon key at sign time but didn't
+ * on the review, or did on the review and doesn't now. Refused before any
+ * fee quote or key read.
+ */
+export class PostQuantumSignerChangedError extends Error {
+  constructor() {
+    super(POST_QUANTUM_SIGNER_CHANGED_COPY);
+    this.name = 'PostQuantumSignerChangedError';
+  }
+}
+
 /**
  * A dApp request whose post-quantum fee can't be raised (the plan is
  * blocked). Refused before any key is read.
@@ -335,6 +350,9 @@ export function postQuantumFeeAlert(
   }
   if (error instanceof PostQuantumFeeChangedError) {
     return { title, message: POST_QUANTUM_FEE_CHANGED_COPY };
+  }
+  if (error instanceof PostQuantumSignerChangedError) {
+    return { title, message: POST_QUANTUM_SIGNER_CHANGED_COPY };
   }
   if (error instanceof FalconSigningCheckError) {
     return { title, message: error.message };

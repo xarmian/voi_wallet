@@ -64,7 +64,9 @@ export type PostQuantumFeePlan =
 
 const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 
-function decodeEntry(entry: WalletTransaction): algosdk.Transaction | null {
+function decodeEntry(
+  entry: WalletTransaction
+): { txn: algosdk.Transaction; preSigned: boolean } | null {
   let bytes: Uint8Array;
   try {
     bytes = Buffer.from(entry.txn, 'base64');
@@ -72,12 +74,12 @@ function decodeEntry(entry: WalletTransaction): algosdk.Transaction | null {
     return null;
   }
   try {
-    return algosdk.decodeUnsignedTransaction(bytes);
+    return { txn: algosdk.decodeUnsignedTransaction(bytes), preSigned: false };
   } catch {
     // Not unsigned: a pre-signed entry still names its group.
   }
   try {
-    return algosdk.decodeSignedTransaction(bytes).txn;
+    return { txn: algosdk.decodeSignedTransaction(bytes).txn, preSigned: true };
   } catch {
     return null;
   }
@@ -114,10 +116,9 @@ export function planPostQuantumFees(input: {
   quote: FeeQuote | null;
 }): PostQuantumFeePlan {
   const { transactions, slots, quote } = input;
-  const isFalcon = (i: number) => !!slots[i]?.signs && !!slots[i]?.falcon;
 
   // 1. No Falcon signer: nothing to plan and no quote needed.
-  if (!transactions.some((_, i) => isFalcon(i))) {
+  if (!transactions.some((_, i) => !!slots[i]?.signs && !!slots[i]?.falcon)) {
     return { kind: 'unchanged' };
   }
   // 2. A Falcon signer without a quote is a caller error.
@@ -125,8 +126,13 @@ export function planPostQuantumFees(input: {
     throw new Error('A post-quantum fee plan needs a fee quote');
   }
 
-  // 3. Decode, and find the Falcon slots below their floor.
-  const decoded = transactions.map(decodeEntry);
+  // 3. Decode, and find the Falcon slots below their floor. An entry that
+  // decodes only as a signed transaction is never signed here, whatever its
+  // slot says: it is returned as it is, and never rewritten.
+  const entries = transactions.map(decodeEntry);
+  const decoded = entries.map((e) => e?.txn ?? null);
+  const signs = (i: number) => !!slots[i]?.signs && !entries[i]?.preSigned;
+  const isFalcon = (i: number) => signs(i) && !!slots[i]?.falcon;
   const targets = new Map<number, bigint>();
   const needing: number[] = [];
   for (let i = 0; i < transactions.length; i++) {
@@ -168,7 +174,7 @@ export function planPostQuantumFees(input: {
     const members = partitions.get(key)!;
     const low = members.filter((i) => needing.includes(i));
     let reason: PostQuantumFeeBlockReason | null = null;
-    if (!members.every((i) => slots[i]?.signs)) {
+    if (!members.every((i) => signs(i))) {
       reason = 'other-signer';
     } else if (!key.startsWith('solo:')) {
       const group = recomputedGroup(members.map((i) => txns[i]));

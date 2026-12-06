@@ -173,6 +173,45 @@ describe('planPostQuantumFees', () => {
     expect(plan).not.toHaveProperty('transactions');
   });
 
+  describe('a pre-signed entry is never signed here', () => {
+    const owner = algosdk.generateAccount();
+    const preSignedGroup = (falconFee: number) => {
+      const [own, falcon] = algosdk.assignGroupID([
+        pay(owner.addr.toString(), 1000),
+        pay(F, falconFee),
+      ]);
+      const preSigned: WalletTransaction = {
+        txn: Buffer.from(own.signTxn(owner.sk)).toString('base64'),
+      };
+      return [preSigned, entry(falcon)];
+    };
+
+    it('its slot marked as signed here → blocked other-signer, nothing rewritten', () => {
+      const entries = preSignedGroup(1000);
+      const before = entries.map((e) => e.txn);
+      const plan = planPostQuantumFees({
+        transactions: entries,
+        slots: [SIGN_E, SIGN_F],
+        quote: FLAT,
+      });
+      expect(plan).toEqual({
+        kind: 'blocked',
+        reason: 'other-signer',
+        slots: [1],
+      });
+      expect(entries.map((e) => e.txn)).toEqual(before);
+    });
+
+    it('the Falcon fee already at its floor → unchanged', () => {
+      const plan = planPostQuantumFees({
+        transactions: preSignedGroup(3000),
+        slots: [SIGN_E, SIGN_F],
+        quote: FLAT,
+      });
+      expect(plan).toEqual({ kind: 'unchanged' });
+    });
+  });
+
   it('grp not verifying (member missing) → blocked incomplete-group', () => {
     const original = algosdk.assignGroupID([
       pay(F, 1000),
