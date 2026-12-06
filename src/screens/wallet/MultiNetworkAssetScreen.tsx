@@ -258,10 +258,11 @@ export default function MultiNetworkAssetScreen() {
   );
 
   // Send and Swap sign on the active network: they open there when the asset
-  // is held on it, and otherwise on the asset's own network (whose screen
-  // offers the switch).
+  // is held on it (a positive amount; an empty opt-in is not a holding), and
+  // otherwise on the asset's own network (whose screen offers the switch).
   const activeSource = mappedAsset?.sourceBalances.find(
-    (source) => source.networkId === currentNetwork
+    (source) =>
+      source.networkId === currentNetwork && BigInt(source.balance.amount) > 0n
   );
 
   const handleSend = useCallback(() => {

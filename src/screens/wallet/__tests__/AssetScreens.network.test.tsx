@@ -301,6 +301,32 @@ describe('the multi-network asset screen opens Send and Swap', () => {
     );
   });
 
+  it('on its own network when the active one holds only an empty opt-in', async () => {
+    const optedInEmpty = held(
+      [NetworkId.VOI_MAINNET, 5],
+      [NetworkId.ALGORAND_MAINNET, 7]
+    );
+    optedInEmpty.sourceBalances[1].balance.amount = 0n;
+    mockAssets = [optedInEmpty];
+    const screen = await render(<MultiNetworkAssetScreen />);
+    await fireEvent.press(screen.getByText('Send'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Send',
+      expect.objectContaining({
+        assetId: 5,
+        networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+    await fireEvent.press(screen.getByText('Swap'));
+    expect(mockNavigate).toHaveBeenLastCalledWith(
+      'Swap',
+      expect.objectContaining({
+        assetId: 5,
+        networkId: NetworkId.VOI_MAINNET,
+      })
+    );
+  });
+
   it('Swap on a network that swaps when the active one does not', async () => {
     mockIsSwapAvailable.mockImplementation(
       (networkId) => networkId === NetworkId.VOI_MAINNET
