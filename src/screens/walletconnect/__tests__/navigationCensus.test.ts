@@ -222,7 +222,7 @@ const ALLOWLIST = new Map([
       fn,
       'navigateToRoute',
       'this',
-      'ARC-0090 scan replaces the scanner by source/target when present; otherwise retains the existing fallback.'
+      'ARC-0090 link replaces the scanner by source/target when present; otherwise its screen is pushed over the root.'
     )
   ),
   allow(
@@ -230,7 +230,7 @@ const ALLOWLIST = new Map([
     'navigateToRoute',
     'dispatch',
     'this.navigationRef',
-    'Scan replace targets QRScanner when present; optional push stacks proposals; default Main delivery pops only a focused scanner.'
+    'Link replace targets QRScanner when present, else the link screen is pushed over the root; default Main delivery pops only a focused scanner.'
   ),
   allow(
     deeplink,
@@ -244,7 +244,7 @@ const ALLOWLIST = new Map([
     'navigateToRoute',
     'push',
     'StackActions',
-    'Creates the optional proposal push action.'
+    'Creates the push that puts a link screen over the root when no scanner is open.'
   ),
   allow(
     deeplink,
