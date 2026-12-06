@@ -97,6 +97,7 @@ jest.mock('@/services/walletconnect', () => ({
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
 import { UnifiedTransactionSigner } from '../unifiedSigner';
+import { planPostQuantumFees } from '../pqGroupFees';
 import {
   describeDeclineReason,
   evaluateBatchEntryEligibility,
@@ -237,20 +238,37 @@ describe('WalletConnect and in-app batches', () => {
     senders: string[],
     /** The senders the review showed as signing with a Falcon key. */
     postQuantum: string[] = []
-  ) => ({
-    type: 'walletconnect_batch' as const,
-    account: { address: senders[0], type: AccountType.STANDARD } as never,
-    pin: '1234',
-    networkId: NetworkId.VOI_MAINNET,
-    walletConnectParams: {
-      transactions: senders.map((s) => ({ txn: b64(txn(s)) })),
-      reviewedSigners: senders,
-      ...(postQuantum.length > 0
-        ? { reviewedPostQuantumSigners: postQuantum }
-        : {}),
-      sessionBinding,
-    },
-  });
+  ) => {
+    const dapp = senders.map((s) => ({ txn: b64(txn(s)) }));
+    // The review's fee plan at the mocked minFee of 1000: a Falcon signer's
+    // 3000 carries the surcharge on top.
+    const plan = sessionBinding
+      ? planPostQuantumFees({
+          transactions: dapp,
+          slots: senders.map((s) => ({
+            signs: true,
+            falcon: postQuantum.includes(s),
+          })),
+          quote: { minFee: 1000n, perByte: 0n },
+        })
+      : ({ kind: 'unchanged' } as const);
+    return {
+      type: 'walletconnect_batch' as const,
+      account: { address: senders[0], type: AccountType.STANDARD } as never,
+      pin: '1234',
+      networkId: NetworkId.VOI_MAINNET,
+      walletConnectParams: {
+        ...(plan.kind === 'adjusted'
+          ? { transactions: plan.transactions, dappTransactions: dapp }
+          : { transactions: dapp }),
+        reviewedSigners: senders,
+        ...(postQuantum.length > 0
+          ? { reviewedPostQuantumSigners: postQuantum }
+          : {}),
+        sessionBinding,
+      },
+    };
+  };
 
   it.each([
     ['a post-quantum account', F],

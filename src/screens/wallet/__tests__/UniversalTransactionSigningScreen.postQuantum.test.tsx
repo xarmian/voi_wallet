@@ -188,7 +188,8 @@ function pay(sender: string, fee: number) {
 const b64 = (t: algosdk.Transaction) =>
   Buffer.from(algosdk.encodeUnsignedTransaction(t)).toString('base64');
 
-const F = makeAccount('pq-review-falcon').addr.toString();
+const fAccount = makeAccount('pq-review-falcon');
+const F = fAccount.addr.toString();
 const E = makeAccount('pq-review-ed').addr.toString();
 const X = makeAccount('pq-review-other').addr.toString();
 
@@ -413,8 +414,33 @@ describe('post-quantum fees on the review', () => {
     await waitFor(() => expect(mockModalProps.visible).toBe(true));
     expect(mockAcknowledge).toHaveBeenCalledTimes(1);
     const params = mockModalProps.request.walletConnectParams;
-    expect(params).not.toHaveProperty('dappTransactions');
+    // The dApp's 3000 carries the surcharge on top: 5000.
+    expect(params.dappTransactions).toHaveLength(1);
+    expect(
+      algosdk.decodeUnsignedTransaction(
+        Buffer.from(params.transactions[0].txn, 'base64')
+      ).fee
+    ).toBe(5000n);
     expect(params.reviewedPostQuantumSigners).toEqual([F]);
+  });
+
+  it("a pre-signed entry from the Falcon account isn't in the reviewed post-quantum signers", async () => {
+    const blob = Buffer.from(pay(F, 1000).signTxn(fAccount.sk)).toString(
+      'base64'
+    );
+    const entries = [{ txn: blob }, { txn: b64(pay(E, 1000)) }];
+    const view = await renderScreen(entries, E);
+    await waitFor(() =>
+      expect(view.getAllByText(/Software key/).length).toBeGreaterThan(0)
+    );
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    await pressSign(view);
+    expect(mockModalProps.visible).toBe(true);
+    const params = mockModalProps.request.walletConnectParams;
+    expect(params.transactions).toBe(entries);
+    expect(params).not.toHaveProperty('reviewedPostQuantumSigners');
   });
 
   it('two taps on Approve while the acknowledgement is read from storage open the auth modal once', async () => {

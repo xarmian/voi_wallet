@@ -62,6 +62,23 @@ describe('dApp fee copy', () => {
     expect(postQuantumFeeBlockedCopy(reason)).toBe(`${lead}${clause}${tail}`);
   });
 
+  it('the adjusted-fee banner and the dApp line of the limits read exactly', () => {
+    const {
+      POST_QUANTUM_FEE_ADJUSTED_COPY,
+      POST_QUANTUM_FEE_ADJUSTED_TITLE,
+      POST_QUANTUM_LIMITS_COPY,
+    } = require('../postQuantum');
+    expect(POST_QUANTUM_FEE_ADJUSTED_TITLE).toBe(
+      'Fees raised for post-quantum signing'
+    );
+    expect(POST_QUANTUM_FEE_ADJUSTED_COPY).toBe(
+      'A post-quantum signature costs more than the fee the dApp set, so the wallet added the extra fee to the post-quantum transactions. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.'
+    );
+    expect(POST_QUANTUM_LIMITS_COPY).toContain(
+      "Many dApps don't support it yet, and the wallet adds the post-quantum fee to a dApp's transactions."
+    );
+  });
+
   it('the requested-fee row and the proposal note read exactly', () => {
     expect(postQuantumRequestedFeeCopy('0.001 VOI')).toBe(
       'Requested by the dApp: 0.001 VOI'

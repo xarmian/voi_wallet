@@ -9,7 +9,7 @@ import algosdk from 'algosdk';
 import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
 import type { WalletTransaction } from '@/services/walletconnect/types';
-import { applyFalconPerByteFee, type FeeQuote } from '../pqFees';
+import { applyFalconPerByteFee, surchargeOf, type FeeQuote } from '../pqFees';
 import { planPostQuantumFees, type FeePlanSlot } from '../pqGroupFees';
 
 const VOI = NETWORK_CONFIGURATIONS[NetworkId.VOI_MAINNET];
@@ -87,14 +87,17 @@ describe('planPostQuantumFees', () => {
     ).toEqual({ kind: 'unchanged' });
   });
 
-  it('falcon fee already 3000 → unchanged', () => {
-    expect(
-      planPostQuantumFees({
-        transactions: [entry(pay(F, 3000))],
-        slots: [SIGN_F],
-        quote: FLAT,
-      })
-    ).toEqual({ kind: 'unchanged' });
+  it('falcon fee already 3000 → adjusted to 5000', () => {
+    const plan = planPostQuantumFees({
+      transactions: [entry(pay(F, 3000))],
+      slots: [SIGN_F],
+      quote: FLAT,
+    });
+    if (plan.kind !== 'adjusted') throw new Error(`got ${plan.kind}`);
+    expect(decode(plan.transactions[0]).fee).toBe(5000n);
+    expect(plan.adjustments).toEqual([
+      { index: 0, requestedFee: 3000n, adjustedFee: 5000n },
+    ]);
   });
 
   it('single ungrouped falcon fee 1000 → 3000, no grp added', () => {
@@ -138,7 +141,7 @@ describe('planPostQuantumFees', () => {
     ]);
   });
 
-  it('never lowers: F 5000 stays; E 0 stays', () => {
+  it("F 5000 → 7000; an ed25519 member's fee 0 stays 0", () => {
     const original = algosdk.assignGroupID([
       pay(F, 5000),
       pay(F2, 1000),
@@ -151,11 +154,100 @@ describe('planPostQuantumFees', () => {
     });
     if (plan.kind !== 'adjusted') throw new Error(`got ${plan.kind}`);
     expect(plan.transactions.map(decode).map((t) => t.fee)).toEqual([
-      5000n,
+      7000n,
       3000n,
       0n,
     ]);
-    expect(plan.adjustments.map((a) => a.index)).toEqual([1]);
+    expect(plan.adjustments.map((a) => a.index)).toEqual([0, 1]);
+    expect(plan.regrouped).toEqual([0, 1, 2]);
+  });
+
+  it('both fees pooled on the Falcon slot: [E 0, F 2000] grouped, both ours → F 4000, E 0, regrouped', () => {
+    const original = algosdk.assignGroupID([pay(E, 0), pay(F, 2000)]);
+    const plan = planPostQuantumFees({
+      transactions: original.map(entry),
+      slots: [SIGN_E, SIGN_F],
+      quote: FLAT,
+    });
+    if (plan.kind !== 'adjusted') throw new Error(`got ${plan.kind}`);
+    const out = plan.transactions.map(decode);
+    expect(out.map((t) => t.fee)).toEqual([0n, 4000n]);
+    expect(plan.adjustments).toEqual([
+      { index: 1, requestedFee: 2000n, adjustedFee: 4000n },
+    ]);
+    expect(plan.regrouped).toEqual([0, 1]);
+    expect(hex(out[0].group)).toBe(groupIdOf(out));
+    expect(hex(out[0].group)).not.toBe(hex(original[0].group));
+  });
+
+  it('Falcon app call paying one inner fee: appl fee 2000 alone → 4000', () => {
+    const call = algosdk.makeApplicationNoOpTxnFromObject({
+      sender: F,
+      appIndex: 1234,
+      suggestedParams: {
+        flatFee: true,
+        fee: 2000,
+        minFee: 1000,
+        firstValid: 1,
+        lastValid: 1001,
+        genesisID: VOI.genesisId,
+        genesisHash: VOI_GH,
+      },
+    });
+    const plan = planPostQuantumFees({
+      transactions: [entry(call)],
+      slots: [SIGN_F],
+      quote: FLAT,
+    });
+    if (plan.kind !== 'adjusted') throw new Error(`got ${plan.kind}`);
+    expect(decode(plan.transactions[0]).fee).toBe(4000n);
+    expect(plan.regrouped).toEqual([]);
+  });
+
+  it('parity with the in-app composition: with perByte > 0 and a dApp fee ≥ minFee, the planned fee equals fee + surchargeOf then applyFalconPerByteFee', () => {
+    const quote: FeeQuote = { minFee: 1000n, perByte: 10n };
+    const fee = { scheme: 'falcon' as const, quote, params: {} as never };
+    for (const dappFee of [1000, 5000, 60000]) {
+      const original = pay(F, dappFee);
+      const plan = planPostQuantumFees({
+        transactions: [entry(original)],
+        slots: [SIGN_F],
+        quote,
+      });
+      if (plan.kind !== 'adjusted') throw new Error(`got ${plan.kind}`);
+      const inApp = algosdk.decodeUnsignedTransaction(
+        algosdk.encodeUnsignedTransaction(original)
+      );
+      inApp.fee = inApp.fee + surchargeOf(fee);
+      applyFalconPerByteFee(inApp, fee);
+      expect(decode(plan.transactions[0]).fee).toBe(inApp.fee);
+    }
+  });
+
+  it('a Falcon slot at 3000 in a group with a non-signing member → unchanged, same objects', () => {
+    const original = algosdk.assignGroupID([pay(F, 3000), pay(X, 1000)]);
+    const entries = original.map(entry);
+    const before = entries.map((e) => e.txn);
+    const plan = planPostQuantumFees({
+      transactions: entries,
+      slots: [SIGN_F, OTHER],
+      quote: FLAT,
+    });
+    expect(plan).toEqual({ kind: 'unchanged' });
+    expect(entries.map((e) => e.txn)).toEqual(before);
+  });
+
+  it('overflow: dApp fee near uint64 max → blocked fee-overflow', () => {
+    const plan = planPostQuantumFees({
+      transactions: [entry(pay(F, 0xffff_ffff_ffff_ffffn - 1000n))],
+      slots: [SIGN_F],
+      quote: FLAT,
+    });
+    expect(plan).toEqual({
+      kind: 'blocked',
+      reason: 'fee-overflow',
+      slots: [0],
+    });
   });
 
   it('non-sign member → blocked other-signer; no transactions', () => {

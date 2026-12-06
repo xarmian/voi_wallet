@@ -1,25 +1,35 @@
 /**
  * Post-quantum fees for a dApp request.
  *
- * A dApp builds its transactions with ed25519 fees, but a Falcon signature
- * needs at least falconMinimumFee (pqFees.ts, the one fee rule). This plans,
- * from the request's own bytes, whether each Falcon-signed transaction can
- * carry its floor:
- *  - no Falcon slot is below its floor: unchanged, the bytes are signed as
- *    the dApp sent them;
- *  - every member of each affected group is signed here, and the group id
- *    verifies over the request's members: adjusted, the low Falcon fees are
- *    raised and the group id recomputed;
- *  - otherwise: blocked, nothing is signed.
+ * A dApp builds its transactions with ed25519 fees. A Falcon signature costs
+ * FALCON_FEE_MULTIPLIER x the network minimum fee, the network sums fees
+ * across a group, and a dApp's fee may already carry other costs (fees pooled
+ * from other members, or an app call's inner-transaction fees) that the
+ * wallet can't tell apart. So the surcharge goes on top of the dApp's fee, as
+ * for the in-app keyreg and app-call paths (falconFeeWithSurcharge, pqFees.ts).
+ * This plans it from the request's own bytes:
+ *  - a Falcon slot the wallet can rewrite (every member of its group is
+ *    signed here, and for a grouped slot the group id verifies over the
+ *    request's members): its fee becomes falconFeeWithSurcharge, and its
+ *    group id is recomputed. Adjusted;
+ *  - a Falcon slot the wallet can't rewrite (another signer or a pre-signed
+ *    member, an incomplete group, an unreadable entry): at or above
+ *    falconMinimumFee it is signed as the dApp sent it; below it, blocked;
+ *  - a new fee beyond a uint64: blocked.
+ * Unchanged when no Falcon slot is rewritten and none blocks.
  *
- * Each Falcon-signed transaction carries its own floor; nothing is pooled.
  * Only fees and group ids change, a fee is never lowered, and the count and
  * order of transactions never change. Pure: the review screen and the signer
  * run it on the same inputs and must get the same bytes. All fees are bigint.
  */
 import algosdk from 'algosdk';
 import type { WalletTransaction } from '@/services/walletconnect/types';
-import { falconMinimumFee, type FeeQuote } from './pqFees';
+import {
+  falconFeeWithSurcharge,
+  falconMinimumFee,
+  MAX_UINT64,
+  type FeeQuote,
+} from './pqFees';
 
 /** One request entry, index-aligned with the request. */
 export interface FeePlanSlot {
@@ -30,11 +40,11 @@ export interface FeePlanSlot {
 }
 
 export type PostQuantumFeeBlockReason =
-  /** Another signer signs part of an affected group. */
+  /** Another signer signs part of the group, or a member is pre-signed. */
   | 'other-signer'
   /** The request doesn't hold the whole group the group id names. */
   | 'incomplete-group'
-  /** The fee needed is beyond a uint64. */
+  /** The new fee is beyond a uint64. */
   | 'fee-overflow'
   /** Part of the request can't be decoded, so its groups can't be told. */
   | 'unreadable';
@@ -49,7 +59,7 @@ export type PostQuantumFeePlan =
   | { kind: 'unchanged' }
   | {
       kind: 'adjusted';
-      /** The request with the raised fees; untouched entries are the same objects. */
+      /** The request with the new fees; untouched entries are the same objects. */
       transactions: WalletTransaction[];
       adjustments: FeeAdjustment[];
       /** Indexes whose group id changed. */
@@ -58,11 +68,12 @@ export type PostQuantumFeePlan =
   | {
       kind: 'blocked';
       reason: PostQuantumFeeBlockReason;
-      /** The Falcon slots below their floor. */
+      /**
+       * The Falcon slots that block: below falconMinimumFee in a group the
+       * wallet can't rewrite, or whose new fee is beyond a uint64.
+       */
       slots: number[];
     };
-
-const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 
 function decodeEntry(
   entry: WalletTransaction
@@ -126,33 +137,28 @@ export function planPostQuantumFees(input: {
     throw new Error('A post-quantum fee plan needs a fee quote');
   }
 
-  // 3. Decode, and find the Falcon slots below their floor. An entry that
-  // decodes only as a signed transaction is never signed here, whatever its
-  // slot says: it is returned as it is, and never rewritten.
+  // 3. Decode, and find the Falcon slots. An entry that decodes only as a
+  // signed transaction is never signed here, whatever its slot says: it is
+  // returned as it is, and never rewritten.
   const entries = transactions.map(decodeEntry);
   const decoded = entries.map((e) => e?.txn ?? null);
   const signs = (i: number) => !!slots[i]?.signs && !entries[i]?.preSigned;
   const isFalcon = (i: number) => signs(i) && !!slots[i]?.falcon;
-  const targets = new Map<number, bigint>();
-  const needing: number[] = [];
-  for (let i = 0; i < transactions.length; i++) {
-    if (!isFalcon(i)) continue;
+  const belowFloor = (i: number) => {
     const txn = decoded[i];
-    if (!txn) {
-      needing.push(i);
-      continue;
-    }
-    const target = falconMinimumFee(txn, quote);
-    targets.set(i, target);
-    if (txn.fee < target) needing.push(i);
-  }
-  if (needing.length === 0) {
-    return { kind: 'unchanged' };
-  }
+    return !txn || txn.fee < falconMinimumFee(txn, quote);
+  };
 
-  // 4. Group the slots; an undecodable slot can't be placed in a group.
+  // 4. An entry that can't be decoded can't be placed in a group, so no
+  // group can be rewritten: a Falcon slot below its floor blocks, one at or
+  // above it is signed as it is.
   if (decoded.some((txn) => txn === null)) {
-    return { kind: 'blocked', reason: 'unreadable', slots: needing };
+    const low = transactions
+      .map((_, i) => i)
+      .filter((i) => isFalcon(i) && belowFloor(i));
+    return low.length === 0
+      ? { kind: 'unchanged' }
+      : { kind: 'blocked', reason: 'unreadable', slots: low };
   }
   const txns = decoded as algosdk.Transaction[];
   const partitionOf = (i: number) =>
@@ -165,14 +171,14 @@ export function planPostQuantumFees(input: {
     partitions.set(key, [...(partitions.get(key) ?? []), i]);
   }
 
-  // 5. Every partition holding a slot below its floor must be ours, whole,
-  // and its fees representable.
+  // 5. Each group with a Falcon slot: rewritten when it is ours and whole,
+  // otherwise its Falcon slots must already be at their floor.
   const blockedAt = new Map<number, PostQuantumFeeBlockReason>();
-  const affected = new Set<string>();
-  for (const index of needing) affected.add(partitionOf(index));
-  for (const key of affected) {
-    const members = partitions.get(key)!;
-    const low = members.filter((i) => needing.includes(i));
+  const targets = new Map<number, bigint>();
+  const rewritten: string[] = [];
+  for (const [key, members] of partitions) {
+    const falconMembers = members.filter(isFalcon);
+    if (falconMembers.length === 0) continue;
     let reason: PostQuantumFeeBlockReason | null = null;
     if (!members.every((i) => signs(i))) {
       reason = 'other-signer';
@@ -182,27 +188,44 @@ export function planPostQuantumFees(input: {
         reason = 'incomplete-group';
       }
     }
-    for (const i of low) {
-      const slotReason =
-        reason ?? (targets.get(i)! > MAX_UINT64 ? 'fee-overflow' : null);
-      if (slotReason) blockedAt.set(i, slotReason);
+    let rewrites = false;
+    for (const i of falconMembers) {
+      if (reason) {
+        if (belowFloor(i)) blockedAt.set(i, reason);
+        continue;
+      }
+      const target = falconFeeWithSurcharge(txns[i], quote);
+      if (target > MAX_UINT64) {
+        blockedAt.set(i, 'fee-overflow');
+      } else if (target > txns[i].fee) {
+        targets.set(i, target);
+        rewrites = true;
+      }
     }
+    if (rewrites) rewritten.push(key);
   }
   if (blockedAt.size > 0) {
-    const first = Math.min(...blockedAt.keys());
-    return { kind: 'blocked', reason: blockedAt.get(first)!, slots: needing };
+    const blocking = [...blockedAt.keys()].sort((a, b) => a - b);
+    return {
+      kind: 'blocked',
+      reason: blockedAt.get(blocking[0])!,
+      slots: blocking,
+    };
+  }
+  if (rewritten.length === 0) {
+    return { kind: 'unchanged' };
   }
 
-  // 6. Raise the low Falcon fees on copies, then regroup the affected groups.
+  // 6. Set the new Falcon fees on copies, then regroup the rewritten groups.
   const out: WalletTransaction[] = [...transactions];
   const adjustments: FeeAdjustment[] = [];
   const regrouped: number[] = [];
-  for (const key of affected) {
+  for (const key of rewritten) {
     const members = partitions.get(key)!;
     const copies = members.map((i) => clone(txns[i]));
     members.forEach((i, m) => {
       const target = targets.get(i);
-      if (isFalcon(i) && target !== undefined && copies[m].fee < target) {
+      if (target !== undefined) {
         adjustments.push({
           index: i,
           requestedFee: txns[i].fee,
@@ -228,4 +251,12 @@ export function planPostQuantumFees(input: {
   adjustments.sort((a, b) => a.index - b.index);
   regrouped.sort((a, b) => a - b);
   return { kind: 'adjusted', transactions: out, adjustments, regrouped };
+}
+
+/**
+ * The entry decodes only as a signed transaction: it is passed through, never
+ * signed here.
+ */
+export function isPreSignedEntry(entry: WalletTransaction): boolean {
+  return decodeEntry(entry)?.preSigned === true;
 }

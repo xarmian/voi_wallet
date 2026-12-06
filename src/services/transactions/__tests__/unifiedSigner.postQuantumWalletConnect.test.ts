@@ -282,6 +282,34 @@ describe('post-quantum WalletConnect batches', () => {
     expect(stxn.txn.fee).toBe(3000n);
   });
 
+  it('a dApp fee already at 3000 is adjusted to 5000 and signed', async () => {
+    const dapp = [{ txn: b64(pay(F, 3000)) }];
+    const result = await signer.signTransaction(
+      request({
+        transactions: reviewed(dapp, [SF]),
+        dappTransactions: dapp,
+        signers: [F],
+        pq: [F],
+      })
+    );
+    expect(result.error).toBeUndefined();
+    const stxn = signedTxnOf((result.signedTransactions as string[])[0]);
+    expect(stxn.pqsig).toBeDefined();
+    expect(stxn.txn.fee).toBe(5000n);
+  });
+
+  it('a dApp fee of 3000 sent as it is → PostQuantumFeeChangedError, no key read', async () => {
+    const result = await signer.signTransaction(
+      request({
+        transactions: [{ txn: b64(pay(F, 3000)) }],
+        signers: [F],
+        pq: [F],
+      })
+    );
+    expect(result.error).toBeInstanceOf(PostQuantumFeeChangedError);
+    noKeyRead();
+  });
+
   it('F+E adjusted group → both signed, same new grp', async () => {
     const group = algosdk.assignGroupID([pay(F, 1000), pay(E1, 1000)]);
     const dapp = group.map((t) => ({ txn: b64(t) }));
@@ -444,13 +472,15 @@ describe('post-quantum WalletConnect batches', () => {
         }
         return new Uint8Array([1]);
       });
+    const dapp = [
+      { txn: b64(pay(F, 3000)) },
+      { txn: b64(pay(F, 3000, 2)) },
+      { txn: b64(pay(E1, 1000)) },
+    ];
     const result = await signer.signTransaction(
       request({
-        transactions: [
-          { txn: b64(pay(F, 3000)) },
-          { txn: b64(pay(F, 3000, 2)) },
-          { txn: b64(pay(E1, 1000)) },
-        ],
+        transactions: reviewed(dapp, [SF, SF, SE]),
+        dappTransactions: dapp,
         signers: [F, E1],
         pq: [F],
       })
@@ -470,12 +500,11 @@ describe('post-quantum WalletConnect batches', () => {
         calls.push(txn.payment!.amount.toString());
         throw new Error('signing failed');
       });
+    const dapp = [{ txn: b64(pay(F, 3000, 1)) }, { txn: b64(pay(F, 3000, 2)) }];
     const result = await signer.signTransaction(
       request({
-        transactions: [
-          { txn: b64(pay(F, 3000, 1)) },
-          { txn: b64(pay(F, 3000, 2)) },
-        ],
+        transactions: reviewed(dapp, [SF, SF]),
+        dappTransactions: dapp,
         signers: [F],
         pq: [F],
       })
@@ -486,14 +515,16 @@ describe('post-quantum WalletConnect batches', () => {
   });
 
   it('FalconFeeTooLowError keeps its class through sanitizeBLEError', async () => {
-    // The plan reads minFee 1000 (the fee 3000 needs no raise); the signer's
-    // own floor then reads 2000.
+    // The plan reads minFee 1000 (the fee 1000 becomes 3000); the signer's
+    // own floor then reads 2000 (6000).
     mockGetSuggestedParams
       .mockResolvedValueOnce(suggested(1000n))
       .mockResolvedValue(suggested(2000n));
+    const dapp = [{ txn: b64(pay(F, 1000)) }];
     const result = await signer.signTransaction(
       request({
-        transactions: [{ txn: b64(pay(F, 3000)) }],
+        transactions: reviewed(dapp, [SF]),
+        dappTransactions: dapp,
         signers: [F],
         pq: [F],
       })
@@ -533,12 +564,11 @@ describe('post-quantum WalletConnect batches', () => {
 
     it('mixed Falcon and ed25519 → the opt-in goes to the Falcon entry only', async () => {
       const spy = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const dapp = [{ txn: b64(pay(F, 3000)) }, { txn: b64(pay(E1, 1000)) }];
       const result = await signer.signTransaction(
         request({
-          transactions: [
-            { txn: b64(pay(F, 3000)) },
-            { txn: b64(pay(E1, 1000)) },
-          ],
+          transactions: reviewed(dapp, [SF, SE]),
+          dappTransactions: dapp,
           signers: [F, E1],
           pq: [F],
         })
@@ -549,6 +579,22 @@ describe('post-quantum WalletConnect batches', () => {
       expect(bySender.get(F)).toEqual({ allowPostQuantum: true });
       expect(bySender.has(E1)).toBe(true);
       expect(bySender.get(E1)).toBeUndefined();
+    });
+
+    it("a pre-signed entry from the Falcon account isn't a Falcon signer: no reviewed Falcon set signs the ed25519 entry and passes the blob through", async () => {
+      // Sender F, authorized by another key (sgnr), so it verifies.
+      const blob = Buffer.from(pay(F, 1000, 5).signTxn(e2.sk)).toString(
+        'base64'
+      );
+      const entries = [{ txn: blob }, { txn: b64(pay(E1, 1000)) }];
+      const result = await signer.signTransaction(
+        request({ transactions: entries, signers: [E1], approved: [F, E1] })
+      );
+      expect(result.error).toBeUndefined();
+      const [passed, e] = result.signedTransactions as string[];
+      expect(passed).toBe(blob);
+      expect(signedTxnOf(e).sig).toBeDefined();
+      expect(mockGetSuggestedParams).not.toHaveBeenCalled();
     });
 
     it('PostQuantumSignerChangedError keeps its class through sanitizeBLEError', async () => {

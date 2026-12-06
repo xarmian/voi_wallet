@@ -37,7 +37,7 @@ it('the warning copy reads exactly, with the fee multiplier', () => {
     'Post-quantum accounts with dApps'
   );
   expect(POST_QUANTUM_DAPP_WARNING_BODY).toBe(
-    "Post-quantum accounts are new, and many dApps don't support them yet. A dApp request may fail, or cost more than the dApp shows: a post-quantum signature needs at least 3x the network minimum fee, and the wallet raises a lower fee when it can. If a dApp doesn't work with this account, ask its team to add post-quantum support, or connect a standard account."
+    "Post-quantum accounts are new, and many dApps don't support them yet. A dApp request may fail, or cost more than the dApp shows: a post-quantum signature costs 3x the network minimum fee, so the wallet adds the extra fee to a dApp's transaction when it can. If a dApp doesn't work with this account, ask its team to add post-quantum support, or connect a standard account."
   );
 });
 
@@ -83,6 +83,32 @@ it('a write failure still reads acknowledged in memory, and is swallowed', async
   await expect(
     AsyncStorage.getItem('voi_pq_dapp_warning_acknowledged')
   ).resolves.toBeNull();
+});
+
+it('after a storage read of 1, later reads come from memory', async () => {
+  await AsyncStorage.setItem('voi_pq_dapp_warning_acknowledged', '1');
+  const { warning } = load();
+  const getItem = jest.spyOn(AsyncStorage, 'getItem');
+  await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
+    true
+  );
+  expect(getItem).toHaveBeenCalledTimes(1);
+  await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
+    true
+  );
+  expect(getItem).toHaveBeenCalledTimes(1);
+});
+
+it('a storage read that started before a wipe reset is not kept in memory', async () => {
+  await AsyncStorage.setItem('voi_pq_dapp_warning_acknowledged', '1');
+  const { warning, gate } = load();
+  const pending = warning.isPostQuantumDappWarningAcknowledged();
+  gate.runWipeResets();
+  await AsyncStorage.clear();
+  await expect(pending).resolves.toBe(true);
+  await expect(warning.isPostQuantumDappWarningAcknowledged()).resolves.toBe(
+    false
+  );
 });
 
 it('a read failure reads not acknowledged', async () => {

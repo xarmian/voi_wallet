@@ -245,7 +245,7 @@ export interface UnifiedTransactionRequest {
     transactions: WalletTransaction[];
     /**
      * The entries as the dApp sent them; absent means `transactions` are the
-     * dApp's own. Set when the review raised post-quantum fees: the signer
+     * dApp's own. Set when the review added post-quantum fees: the signer
      * recomputes that plan from these and signs `transactions` only when they
      * equal it byte for byte.
      */

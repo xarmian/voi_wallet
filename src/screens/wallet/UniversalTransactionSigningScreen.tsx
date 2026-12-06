@@ -72,6 +72,7 @@ import {
 } from '@/services/secure/falcon/postQuantum';
 import { networkFeeQuote, type FeeQuote } from '@/services/transactions/pqFees';
 import {
+  isPreSignedEntry,
   planPostQuantumFees,
   type FeeAdjustment,
   type PostQuantumFeePlan,
@@ -1094,9 +1095,10 @@ export function TransactionReview({
 
   // -------------------------------------------------------------------------
   // Post-quantum fees. A Falcon signer needs a fee quote on the bound network;
-  // the plan (pqGroupFees.ts) raises a dApp fee below its floor when every
-  // member of the group is signed here, or blocks the request. The signer
-  // recomputes the same plan and signs only these bytes.
+  // the plan (pqGroupFees.ts) adds the post-quantum fee to a dApp's fee when
+  // every member of the group is signed here; otherwise a fee below the floor
+  // blocks the request. The signer recomputes the same plan and signs only
+  // these bytes.
   // -------------------------------------------------------------------------
   const needsFeeQuote = useMemo(
     () =>
@@ -1174,17 +1176,21 @@ export function TransactionReview({
   // The senders shown as signing with a Falcon key, in request order. The
   // signer refuses if its own Falcon signers at sign time differ. Set only
   // when there is one, so an ed25519-only request is handed over as before.
+  // A pre-signed entry is passed through, never signed, so its sender isn't
+  // one of them.
   const reviewedPostQuantumSigners = useMemo(
     () => [
       ...new Set(
-        entrySigners.flatMap((e) =>
-          e.kind === 'sign' && e.resolution.scheme === 'falcon'
+        entrySigners.flatMap((e, index) =>
+          e.kind === 'sign' &&
+          e.resolution.scheme === 'falcon' &&
+          !isPreSignedEntry(walletTransactions[index])
             ? [e.address]
             : []
         )
       ),
     ],
-    [entrySigners]
+    [entrySigners, walletTransactions]
   );
 
   const walletConnectParams = useMemo(() => {

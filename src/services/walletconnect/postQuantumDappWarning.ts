@@ -13,19 +13,28 @@ import { registerWipeReset } from '@/services/wipe/gate';
 export const POST_QUANTUM_DAPP_WARNING_KEY = 'voi_pq_dapp_warning_acknowledged';
 
 let acknowledged = false;
+/** Bumped by the wipe reset, so a read that started before it isn't kept. */
+let generation = 0;
 
 registerWipeReset('pqDappWarning', () => {
   acknowledged = false;
+  generation += 1;
 });
 
 /** True once the warning was acknowledged; a read error reads false. */
 export async function isPostQuantumDappWarningAcknowledged(): Promise<boolean> {
   if (acknowledged) return true;
+  const started = generation;
   try {
-    return (await storage.getItem(POST_QUANTUM_DAPP_WARNING_KEY)) === '1';
+    if ((await storage.getItem(POST_QUANTUM_DAPP_WARNING_KEY)) !== '1') {
+      return false;
+    }
   } catch {
     return false;
   }
+  // Later reads don't go to storage.
+  if (started === generation) acknowledged = true;
+  return true;
 }
 
 /**

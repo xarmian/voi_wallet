@@ -209,7 +209,7 @@ export const FALCON_FEE_MULTIPLIER = 3n;
  */
 export const POST_QUANTUM_LIMITS_COPY: readonly string[] = [
   "Swaps aren't available.",
-  "Many dApps don't support it yet, and a dApp's fee may be raised to the post-quantum minimum.",
+  "Many dApps don't support it yet, and the wallet adds the post-quantum fee to a dApp's transactions.",
   "Signer (airgap) mode isn't available.",
   "Claims and messaging aren't available.",
   "It can't be rekeyed to another account.",
@@ -254,18 +254,18 @@ export class FalconSigningCheckError extends Error {
 /** The one-time warning before a post-quantum account works with a dApp. */
 export const POST_QUANTUM_DAPP_WARNING_TITLE =
   'Post-quantum accounts with dApps';
-export const POST_QUANTUM_DAPP_WARNING_BODY = `Post-quantum accounts are new, and many dApps don't support them yet. A dApp request may fail, or cost more than the dApp shows: a post-quantum signature needs at least ${String(FALCON_FEE_MULTIPLIER)}x the network minimum fee, and the wallet raises a lower fee when it can. If a dApp doesn't work with this account, ask its team to add post-quantum support, or connect a standard account.`;
+export const POST_QUANTUM_DAPP_WARNING_BODY = `Post-quantum accounts are new, and many dApps don't support them yet. A dApp request may fail, or cost more than the dApp shows: a post-quantum signature costs ${String(FALCON_FEE_MULTIPLIER)}x the network minimum fee, so the wallet adds the extra fee to a dApp's transaction when it can. If a dApp doesn't work with this account, ask its team to add post-quantum support, or connect a standard account.`;
 
 /** Under an account that signs with a post-quantum key on `names`. */
 export const postQuantumProposalNote = (names: readonly string[]): string =>
   `Signs with a post-quantum key on ${names.join(', ')}. Many dApps don't support these yet.`;
 
-/** A dApp fee the wallet raised for a post-quantum signature. */
+/** A dApp fee the wallet added the post-quantum fee to. */
 export const POST_QUANTUM_FEE_ADJUSTED_LABEL = 'Adjusted';
 export const POST_QUANTUM_FEE_ADJUSTED_TITLE =
   'Fees raised for post-quantum signing';
 export const POST_QUANTUM_FEE_ADJUSTED_COPY =
-  'The dApp set a fee below what a post-quantum signature needs, so the wallet raised it. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.';
+  'A post-quantum signature costs more than the fee the dApp set, so the wallet added the extra fee to the post-quantum transactions. This also changes the group ID of the transactions in that group. The dApp receives the adjusted transactions. If it rejects them, it may not support post-quantum accounts.';
 export const postQuantumRequestedFeeCopy = (fee: string): string =>
   `Requested by the dApp: ${fee}`;
 
@@ -324,7 +324,7 @@ export class PostQuantumSignerChangedError extends Error {
 }
 
 /**
- * A dApp request whose post-quantum fee can't be raised (the plan is
+ * A dApp request whose post-quantum fee the wallet can't pay (the plan is
  * blocked). Refused before any key is read.
  */
 export class PostQuantumDappFeeError extends Error {
