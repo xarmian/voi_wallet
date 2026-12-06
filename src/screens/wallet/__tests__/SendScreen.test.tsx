@@ -89,6 +89,8 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
+  // A route network that isn't active gets the switch prompt.
+  isNetworkAvailable: () => true,
 }));
 
 jest.mock('@/services/transactions', () => ({
@@ -477,9 +479,10 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await settle();
   });
 
-  it('recomputes Max against network B when an asset on B is selected while selectedNetworkId is A', async () => {
-    // selectedNetworkId stays VOI; selecting the ALGO asset only sets
-    // selectedAsset, so the effective network becomes ALGO.
+  it("computes Max against network B's reserve when B is the active network", async () => {
+    // Send is on the active network: with ALGO active, only ALGO's native
+    // option is offered and its reserve applies.
+    mockCurrentNetwork = ALGO;
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
     mockMultiNetworkBalance = dualNativeMultiBalance({
@@ -490,18 +493,10 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
 
     const screen = await render(<SendScreen />);
     await settle();
-    // Auto-selected VOI native — wait until its balance has loaded.
-    await screen.findByLabelText(MAX_LABEL);
+    expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
 
-    // Switch to the ALGO asset (network B) — selectedNetworkId is still VOI.
-    await act(async () => {
-      await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-0`));
-    });
-    await settle();
-
-    // Effective network is now ALGO: 3_000_000 - 500_000 = 2_500_000 -> "2.5",
-    // using ALGO's reserve (0.5), NOT VOI's (0.9). A test keyed to
-    // selectedNetworkId (still VOI) would instead compute VOI's reserve.
+    // 3_000_000 - 500_000 = 2_500_000 -> "2.5", using ALGO's reserve (0.5),
+    // NOT VOI's (0.9).
     const maxButton = await screen.findByLabelText(MAX_LABEL);
     await fireEvent.press(maxButton);
     const amountInput = screen.getByPlaceholderText(AMOUNT_PLACEHOLDER);
@@ -534,7 +529,7 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     await settle();
   });
 
-  it('treats native spendable as 0n (Max unavailable) while the new network balance is loading', async () => {
+  it('treats native spendable as 0n (Max unavailable) while the balance on a newly active network is loading', async () => {
     mockMultiNetworkBalance = dualNativeMultiBalance({
       voi: 5_000_000n,
       algo: 3_000_000n,
@@ -558,9 +553,10 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     });
     expect(screen.getByLabelText(MAX_LABEL)).toBeTruthy();
 
-    // Switch to ALGO but leave its fetch pending.
+    // The network switches to ALGO, whose fetch stays pending.
+    mockCurrentNetwork = ALGO;
     await act(async () => {
-      await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-0`));
+      await screen.rerender(<SendScreen />);
     });
 
     // The identity now mismatches the (VOI) record: native spendable is 0n, so
@@ -583,7 +579,7 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
 });
 
 describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () => {
-  it('resolves the prefill decimals against the deep-link networkId, not the previously-mounted network', async () => {
+  it('resolves the prefill decimals against the deep-link networkId, not the network the screen was on before', async () => {
     // Asset 12345 carries DIFFERENT decimals per network: 6 on VOI, 2 on ALGO.
     // The prefill converts the URI's RAW base-unit amount to a display amount
     // using those decimals, so the network it looks them up on decides the
@@ -598,10 +594,10 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     const screen = await render(<SendScreen />);
     await settle();
 
-    // A deep link now arrives on the already-mounted screen, naming VOI + asset
-    // 12345 + a raw base-unit amount of 1_000_000. On an already-mounted screen
-    // the sibling network-setter has not committed VOI yet when the prefill
-    // runs — the bug resolved decimals against the STALE ALGORAND network.
+    // The network switches to VOI and a deep link arrives on the mounted
+    // screen, naming VOI + asset 12345 + a raw base-unit amount of 1_000_000.
+    // The bug resolved decimals against the STALE ALGORAND network.
+    mockCurrentNetwork = VOI;
     mockRouteParams = { networkId: VOI, asset: '12345', amount: '1000000' };
     await act(async () => {
       await screen.rerender(<SendScreen />);
@@ -623,9 +619,10 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     await settle();
   });
 
-  it('resolves against the route network even when the global current network differs', async () => {
-    // Cold-start equivalent: mounted directly with the deep link. Global network
-    // is ALGO, but the link names VOI — the prefill must still use VOI.
+  it('resolves against the route network once it is active, never the network active before', async () => {
+    // Cold-start equivalent: mounted directly with the deep link. The global
+    // network is ALGO, but the link names VOI: nothing is prefilled until the
+    // switch, and then the prefill uses VOI.
     mockGetAssetInfo.mockImplementation((networkId: string) =>
       Promise.resolve({ params: { decimals: networkId === VOI ? 6 : 2 } })
     );
@@ -633,6 +630,14 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
     mockRouteParams = { networkId: VOI, asset: '12345', amount: '1000000' };
 
     const screen = await render(<SendScreen />);
+    await settle();
+    expect(mockGetAssetInfo).not.toHaveBeenCalled();
+    expect(screen.queryByPlaceholderText(AMOUNT_PLACEHOLDER)).toBeNull();
+
+    mockCurrentNetwork = VOI;
+    await act(async () => {
+      await screen.rerender(<SendScreen />);
+    });
     await settle();
 
     expect(mockGetAssetInfo).toHaveBeenCalledWith(VOI, 12345);
@@ -643,7 +648,7 @@ describe('SendScreen ARC-0090 prefill network resolution (TASK-245 item 1)', () 
   });
 });
 
-describe('a payment request naming an asset on another network', () => {
+describe('a payment request naming an asset on the active network', () => {
   const sourceBalances = [
     {
       networkId: VOI,
@@ -668,7 +673,8 @@ describe('a payment request naming an asset on another network', () => {
   ];
 
   beforeEach(() => {
-    mockCurrentNetwork = VOI;
+    // The request's asset (31566704) is on Algorand, the active network.
+    mockCurrentNetwork = ALGO;
     mockTokenMappings = [
       {
         mappingId: 'usdc',
@@ -720,6 +726,7 @@ describe('a payment request naming an asset on another network', () => {
   });
 
   it('keeps the route network when it is explicitly named', async () => {
+    mockCurrentNetwork = VOI;
     mockRouteParams = {
       networkId: VOI,
       asset: '31566704',
@@ -735,7 +742,7 @@ describe('a payment request naming an asset on another network', () => {
     expect(screen.getByPlaceholderText(/^0\./).props.value).toBe('15000');
   });
 
-  it('falls back to the only option when the requested asset is not held', async () => {
+  it("offers no other network's version when the requested asset is not held", async () => {
     mockMultiNetworkBalance = {
       assets: [
         {
@@ -749,10 +756,7 @@ describe('a payment request naming an asset on another network', () => {
     const screen = await render(<SendScreen />);
     await settle();
 
-    expect(
-      screen.getByTestId(`asset-option-${VOI}-302190`).props.accessibilityState
-        .selected
-    ).toBe(true);
+    expect(screen.queryByTestId(`asset-option-${VOI}-302190`)).toBeNull();
     expect(screen.queryByTestId(`asset-option-${ALGO}-31566704`)).toBeNull();
   });
 });
@@ -1037,7 +1041,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
     expect(screen.getByText(/Estimated Fee: 0\.001/)).toBeTruthy();
   });
 
-  it('never shows a fee estimated before an asset switch', async () => {
+  it('never shows a fee estimated before a network switch', async () => {
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
     mockMultiNetworkBalance = dualNativeMultiBalance({
@@ -1064,18 +1068,20 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
       expect.objectContaining({ networkId: VOI })
     );
 
-    // Switch to the ALGO asset while the VOI estimate is still pending.
+    // The network switches to ALGO while the VOI estimate is still pending.
+    mockCurrentNetwork = ALGO;
     await act(async () => {
-      await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-0`));
+      await screen.rerender(<SendScreen />);
     });
     await settle();
+    await screen.findByLabelText(MAX_LABEL);
     await act(async () => {
       late.resolve({ fee: 9000 });
     });
     await settle();
     expect(screen.queryByText(/Estimated Fee: 0\.009/)).toBeNull();
 
-    // An amount on the new asset is priced on its own network.
+    // An amount on the new network is priced on that network.
     await fireEvent.changeText(
       screen.getByPlaceholderText(AMOUNT_PLACEHOLDER),
       '0.5'
@@ -1335,9 +1341,9 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
     ).toBeDisabled();
   });
 
-  it('an NFT send resolves the route on the NFT network, not the current one', async () => {
+  it("an NFT send resolves the route on the NFT's network once it is active", async () => {
     mockActiveAccount = { id: 'watch', address: 'WATCH', type: 'watch' };
-    mockCurrentNetwork = VOI;
+    mockCurrentNetwork = ALGO;
     mockRouteParams = {
       nftToken: {
         contractId: 1,

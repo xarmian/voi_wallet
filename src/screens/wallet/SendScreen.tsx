@@ -69,6 +69,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import NetworkAssetSelector from '@/components/send/NetworkAssetSelector';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -93,7 +94,33 @@ interface SendScreenRouteParams {
   qrResult?: string; // Scanned data handed back by the QR scanner
 }
 
+/**
+ * Send on the active network. Opened for another network (a route network or
+ * an NFT's), it offers the switch first. The form is keyed on the network, so
+ * a switch starts it again on that network.
+ */
 export default function SendScreen() {
+  const navigation = useNavigation();
+  const route = useRoute();
+  const routeParams = route.params as SendScreenRouteParams | undefined;
+  const currentNetwork = useCurrentNetwork();
+  const requestedNetworkId = [
+    routeParams?.networkId,
+    routeParams?.nftToken?.networkId,
+  ].find((id) => !!id && id !== currentNetwork);
+  return (
+    <RouteNetworkGate
+      networkId={requestedNetworkId}
+      title="Send"
+      cancelLabel="Cancel"
+      onCancel={() => navigation.goBack()}
+    >
+      <SendForm key={currentNetwork} />
+    </RouteNetworkGate>
+  );
+}
+
+function SendForm() {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const navigation = useNavigation();
@@ -103,19 +130,10 @@ export default function SendScreen() {
   const route = useRoute();
   const routeParams = route.params as SendScreenRouteParams | undefined;
 
-  // The screen's base/default network — the network used when no asset override
-  // is active. DERIVED (not state) straight from the route param, falling back
-  // to the global current network. TASK-245 item 2: this used to be state
-  // seeded by an initializer AND mirrored from `routeParams.networkId` via a
-  // set-state-in-effect. That mirror committed the new network one render LATE,
-  // which created the item-1 ordering hazard — a sibling effect reading
-  // `selectedNetworkId` in the same commit as a route change saw the PREVIOUS
-  // value. Deriving makes the route network visible in the SAME render and
-  // removes the mirror effect. Safe to derive because the UI never mutates this
-  // base network directly: the asset selector sets `selectedAsset` (whose
-  // networkId feeds `effectiveNetworkId` at :340), never `selectedNetworkId`.
-  const selectedNetworkId: NetworkId =
-    (routeParams?.networkId as NetworkId) || currentNetwork;
+  // The send's network is the active one. A route (or NFT) network that isn't
+  // active never reaches this form (SendScreen offers the switch first), and
+  // the form is remounted when the network changes.
+  const selectedNetworkId: NetworkId = currentNetwork;
 
   const [recipientInput, setRecipientInput] = useState('');
   const [recipientAddress, setRecipientAddress] = useState('');
@@ -154,12 +172,11 @@ export default function SendScreen() {
   const contextAssetName = routeParams?.assetName;
   const contextNftToken = routeParams?.nftToken;
   const contextMappingId = routeParams?.mappingId;
-  // The network an asset id from the route belongs to. Asset ids repeat
-  // across networks (0 is the native token everywhere), so a mapping lookup
-  // by id alone must also match this network.
-  const routeNamesNetwork = !!routeParams?.networkId;
-  const contextNetworkId =
-    (routeParams?.networkId as NetworkId | undefined) || currentNetwork;
+  // An asset id from the route belongs to the active network. Asset ids
+  // repeat across networks (0 is the native token everywhere), so a mapping
+  // lookup by id must match this network, never fall back to another one.
+  const routeNamesNetwork = true;
+  const contextNetworkId: NetworkId = currentNetwork;
 
   // State for the network-specific asset ID
   const [networkSpecificAssetId, setNetworkSpecificAssetId] = useState<
@@ -327,47 +344,11 @@ export default function SendScreen() {
           : undefined;
         const rawAmount = BigInt(routeParams.amount);
 
-        // TASK-245 item 1: resolve the asset's decimals against the network the
-        // DEEP LINK names — read from `routeParams` DIRECTLY, never from
-        // `selectedNetworkId`. On an already-mounted Send screen the route
-        // change and this effect commit in the same pass; the base network is
-        // now derived (so it is already fresh), but reading the raw route param
-        // here makes the decimals lookup provably independent of any render/
-        // effect ordering. Resolving against the wrong (previous) network is the
-        // magnitude bug this fixes: e.g. asset 12345 at 6 decimals on the
-        // link's network vs 2 on the stale one turns a "1" into "10000". Falls
-        // back to the global current network only when the link omits one.
-        let prefillNetworkId: NetworkId =
-          (routeParams.networkId as NetworkId) || currentNetwork;
+        // Resolve the asset's decimals on the send's network, the active one
+        // (TASK-245 item 1: never on a network the screen was on before).
+        const prefillNetworkId: NetworkId = currentNetwork;
 
         (async () => {
-          if (
-            !routeParams.networkId &&
-            assetIdRaw !== undefined &&
-            !isNaN(assetIdRaw) &&
-            assetIdRaw !== 0
-          ) {
-            try {
-              const mappings = await tokenMappingService.getTokenMappings();
-              const mapping = routeParams.mappingId
-                ? mappings.find((m) => m.mappingId === routeParams.mappingId)
-                : findMappingForRouteAsset(
-                    mappings,
-                    assetIdRaw,
-                    currentNetwork,
-                    false
-                  );
-              prefillNetworkId = findRouteAssetNetwork(
-                mapping,
-                assetIdRaw,
-                currentNetwork,
-                false
-              );
-            } catch {
-              // Don't guess the network and prefill a wrong-magnitude amount.
-              return;
-            }
-          }
           let decimals: number;
           if (assetIdRaw === undefined || assetIdRaw === 0) {
             decimals = 6;
@@ -441,9 +422,8 @@ export default function SendScreen() {
     // merged into the open request (and its later clear) changes only the
     // params object and must not re-apply the request's recipient, amount,
     // note or fee over the user's edits. The same request delivered again
-    // therefore leaves the form as the user left it. `currentNetwork` is the fallback network for the decimals
-    // lookup when the deep link omits one (see prefillNetworkId above); it must
-    // be a dependency so the prefill re-resolves if that fallback changes.
+    // therefore leaves the form as the user left it. `currentNetwork` is the
+    // network the decimals are looked up on (see prefillNetworkId above).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- routeParams is read at the commit where optionRouteKey (which covers every request field read here) or currentNetwork changed; a qrResult-only params change must not re-run the prefill.
   }, [optionRouteKey, currentNetwork]);
 
@@ -501,14 +481,11 @@ export default function SendScreen() {
     activeAccount?.id || ''
   );
 
-  // The network this screen actually SENDS on. `selectedAsset` can point at a
-  // different network than `selectedNetworkId` — NetworkAssetSelector.onSelect
-  // sets the asset without touching selectedNetworkId — so the effective network
-  // is the coalesced value, the same expression used by fee estimation, the
-  // network-config memo and transaction construction. Compute it ONCE and share
-  // it; do not re-derive per call site.
-  const effectiveNetworkId: NetworkId =
-    selectedAsset?.networkId ?? selectedNetworkId;
+  // The network this screen actually SENDS on: the active one. Options are
+  // built for it only, so `selectedAsset` is always on it too. The same value
+  // feeds fee estimation, the network-config memo and transaction
+  // construction; do not re-derive per call site.
+  const effectiveNetworkId: NetworkId = currentNetwork;
 
   // Identity-validated view of the loaded balance: non-null ONLY when the stored
   // record was loaded for the CURRENT (address, effective network). Any
@@ -904,11 +881,16 @@ export default function SendScreen() {
         // A newer run has superseded this one — don't clobber its state.
         if (cancelled) return;
 
-        setAssetOptions(options);
+        // Only the send's network is offered: other networks' versions of the
+        // asset are never a choice here.
+        const sendOptions = options.filter(
+          (option) => option.networkId === currentNetwork
+        );
+        setAssetOptions(sendOptions);
 
         setSelectedAsset(
           chooseSendOption({
-            options,
+            options: sendOptions,
             routeNetworkId: routeParams?.networkId as NetworkId | undefined,
             initialAssetId,
             defaultNetwork,
@@ -1225,25 +1207,14 @@ export default function SendScreen() {
 
   // Name resolution effect with debouncing.
   //
-  // TASK-245 item 4 — DECISION (recorded, not a silent disable): `isEnvoiEnabled`
-  // is read here but intentionally OMITTED from the dependency array, so a
-  // network switch after a name is typed does NOT re-run resolution and a
-  // previously-resolved name -> address pair persists across the switch. This is
-  // safe — it cannot misdirect funds — for reasons verified against the code:
-  //   1. Envoi exists only on the network that declares it in the registry
-  //      (today one network, one host), so a given name maps to the same
-  //      concrete address whichever network is selected.
-  //   2. The actual resolution (`resolveAddressOrName`) and name/address
-  //      classification (`isLikelyEnvoiName`) gate on the ACTIVE network's
-  //      Envoi capability — NOT on this screen's `isEnvoiEnabled`. `isEnvoiEnabled` (derived from
-  //      selectedNetworkId) only decides whether to STORE the name for DISPLAY
-  //      and whether to run the type-ahead search below; it never changes the
-  //      address that gets sent.
-  //   3. The resolved CONCRETE address is shown on this screen and re-shown on
-  //      the TransactionConfirmation screen before signing, so the user always
-  //      sees the real destination.
-  // Adding `isEnvoiEnabled` to the deps would only re-trigger identical
-  // resolutions (churn) without any correctness benefit, so it is left out.
+  // TASK-245 item 4 — `isEnvoiEnabled` is read here but intentionally OMITTED
+  // from the dependency array. It is derived from the send's network, which is
+  // the active network and fixed for the life of this form (a network switch
+  // remounts it), so listing it would never re-run the resolution. The
+  // resolution (`resolveAddressOrName`), the name/address classification
+  // (`isLikelyEnvoiName`) and the type-ahead search below all use that same
+  // network. The resolved CONCRETE address is shown on this screen and again
+  // on the TransactionConfirmation screen before signing.
   useEffect(() => {
     // A resolution still in flight when the input or a new payment request
     // changes is superseded: its result must not become the send target.
@@ -1277,14 +1248,17 @@ export default function SendScreen() {
         setIsResolvingName(true);
         setNameResolutionError(null);
 
-        const resolvedAddress = await resolveAddressOrName(input);
+        const resolvedAddress = await resolveAddressOrName(
+          input,
+          selectedNetworkId
+        );
         if (cancelled) return;
 
         if (resolvedAddress) {
           setRecipientAddress(resolvedAddress);
 
           // If it was a name that we resolved, save the name for display
-          if (isEnvoiEnabled && isLikelyEnvoiName(input)) {
+          if (isEnvoiEnabled && isLikelyEnvoiName(input, selectedNetworkId)) {
             setResolvedName(input);
           } else {
             setResolvedName(null);
@@ -1292,7 +1266,7 @@ export default function SendScreen() {
         } else {
           setRecipientAddress('');
           setResolvedName(null);
-          if (isEnvoiEnabled && isLikelyEnvoiName(input)) {
+          if (isEnvoiEnabled && isLikelyEnvoiName(input, selectedNetworkId)) {
             setNameResolutionError('Name not found');
           } else {
             setNameResolutionError('Invalid address');
@@ -1320,7 +1294,7 @@ export default function SendScreen() {
       cancelled = true;
       clearTimeout(timeoutId);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` intentionally omitted; see the item-4 decision note above this effect.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `isEnvoiEnabled` and `selectedNetworkId` intentionally omitted; see the item-4 note above this effect.
   }, [recipientInput, recipientAddress, resolvedName]);
 
   useEffect(() => {
@@ -1359,7 +1333,7 @@ export default function SendScreen() {
     const runSearch = async () => {
       try {
         setIsSearchingNames(true);
-        // The same network that gates the search (the send's, not the active one).
+        // The send's network, the same one the resolution below uses.
         const envoiService = EnvoiService.forNetwork(selectedNetworkId);
         const results = (await envoiService?.searchNames(normalized)) ?? [];
         if (cancelled) {
@@ -1748,7 +1722,7 @@ export default function SendScreen() {
           assetId: assetType === 'asa' ? assetOption.assetId : undefined,
           assetType,
           contractId,
-          networkId: selectedAsset.networkId,
+          networkId: effectiveNetworkId,
         },
         activeAccount as unknown as WalletAccount
       );
@@ -1787,7 +1761,7 @@ export default function SendScreen() {
         note: note || undefined,
         estimatedFee: estimatedFee,
         fromAccount: activeAccount as unknown as WalletAccount,
-        networkId: selectedAsset.networkId,
+        networkId: effectiveNetworkId,
         assetImageUrl: assetImageUrl,
         mappingId: mappingId,
       });
@@ -2025,7 +1999,8 @@ export default function SendScreen() {
               )}
               {!resolvedName &&
                 recipientAddress &&
-                (!isEnvoiEnabled || !isLikelyEnvoiName(recipientInput)) && (
+                (!isEnvoiEnabled ||
+                  !isLikelyEnvoiName(recipientInput, selectedNetworkId)) && (
                   <Text style={styles.addressText}>
                     {recipientAddress.slice(0, 6)}...
                     {recipientAddress.slice(-4)}

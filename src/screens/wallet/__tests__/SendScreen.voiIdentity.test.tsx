@@ -55,6 +55,8 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
+  // A route network that isn't active gets the switch prompt.
+  isNetworkAvailable: () => true,
 }));
 
 jest.mock('@/services/transactions', () => ({
@@ -328,8 +330,9 @@ it.each([
   }
 );
 
-it('a payment request for an Algorand asset opened on Voi still offers its mapped versions', async () => {
-  // A scanned request names the asset but not the network.
+it('a payment request for an Algorand asset opened on Algorand offers it', async () => {
+  // A scanned request names the asset but not the network: the active one.
+  mockCurrentNetwork = ALGO;
   mockBalances[ALGO].assets.push({
     assetId: 31566704,
     amount: 3_000_000n,
@@ -354,10 +357,17 @@ it('a payment request for an Algorand asset opened on Voi still offers its mappe
   expect(screen.getByTestId('selected-asset').props.children).toBe(
     `${ALGO}:31566704`
   );
+  // Voi's version of the asset is not offered on Algorand.
+  expect(screen.queryByTestId(`asset-option-${VOI}-302190`)).toBeNull();
   await screen.unmount();
 });
 
 const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+
+/** The selected option, or 'undefined:undefined' (also when none is listed). */
+const selectedOf = (screen: Awaited<ReturnType<typeof render>>) =>
+  screen.queryByTestId('selected-asset')?.props.children ??
+  'undefined:undefined';
 
 const setMappedBalances = (mappings: TokenMapping[]) => {
   jest
@@ -410,11 +420,13 @@ const prepareSend = async (screen: Awaited<ReturnType<typeof render>>) => {
   await act(async () => {});
 };
 
+// Send is on the active network (Voi here): a route with no network names it
+// too, and another network's version of the asset is never offered.
 it.each([
   ['only another network', undefined, VOI, 'undefined:undefined'],
   ['the exact route asset', 302190, VOI, `${VOI}:302190`],
   ['another mapped token on the route network', 7, VOI, 'undefined:undefined'],
-  ['no route network', undefined, undefined, `${ALGO}:31566704`],
+  ['no route network', undefined, undefined, 'undefined:undefined'],
 ] as const)(
   'auto-selects for %s',
   async (_name, voiAsset, networkId, selected) => {
@@ -431,7 +443,8 @@ it.each([
     mockRouteParams = { asset: '302190', networkId };
     const screen = await render(<SendScreen />);
     await act(async () => {});
-    expect(screen.getByTestId('selected-asset').props.children).toBe(selected);
+    expect(selectedOf(screen)).toBe(selected);
+    expect(screen.queryByTestId(`asset-option-${ALGO}-31566704`)).toBeNull();
     await screen.unmount();
   }
 );
@@ -459,10 +472,15 @@ it('refuses Send when the asset is unavailable on the route network', async () =
   await screen.unmount();
 });
 
-it('defaults a native payment request to the route network', async () => {
+it('defaults a native payment request to the route network once it is active', async () => {
   mockCurrentNetwork = ALGO;
   mockRouteParams = { networkId: VOI, recipient: PAYEE, amount: '1000000' };
   const screen = await render(<SendScreen />);
+  await act(async () => {});
+  // Algorand is active: the switch prompt, not the form.
+  expect(screen.queryByTestId('selected-asset')).toBeNull();
+  mockCurrentNetwork = VOI;
+  await screen.rerender(<SendScreen />);
   await act(async () => {});
   expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:0`);
   await screen.unmount();
@@ -527,7 +545,8 @@ it('uses the route mapping for an asset detail send when asset ids collide', asy
   const screen = await render(<SendScreen />);
   await act(async () => {});
   expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:5`);
-  expect(screen.getByTestId(`asset-option-${ALGO}-7`)).toBeTruthy();
+  // Only the active network's version is offered, from either mapping.
+  expect(screen.queryByTestId(`asset-option-${ALGO}-7`)).toBeNull();
   expect(screen.queryByTestId(`asset-option-${ALGO}-9`)).toBeNull();
   await prepareSend(screen);
   expect(mockEstimateTransactionCost).toHaveBeenLastCalledWith(
@@ -546,27 +565,29 @@ it('uses the route mapping for an asset detail send when asset ids collide', asy
   await screen.unmount();
 });
 
-it('keeps a manual network pick when changed balances rebuild the options', async () => {
+it('keeps a manual pick when changed balances rebuild the options', async () => {
+  // Two versions of the asset on the active network; another network's
+  // version is never offered.
   const mappings = [
     mapping('usdc', [
       token(NetworkId.VOI_MAINNET, 302190),
+      token(NetworkId.VOI_MAINNET, 7),
       token(NetworkId.ALGORAND_MAINNET, 31566704),
     ]),
   ];
-  mockBalances[VOI].assets = [holding(302190)];
+  mockBalances[VOI].assets = [holding(302190), holding(7)];
   mockBalances[ALGO].assets = [holding(31566704)];
   setMappedBalances(mappings);
   mockRouteParams = { assetId: 302190, networkId: VOI };
   const screen = await render(<SendScreen />);
   await act(async () => {});
-  await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-31566704`));
-  mockBalances[ALGO].assets[0].amount = 200n;
+  expect(screen.queryByTestId(`asset-option-${ALGO}-31566704`)).toBeNull();
+  await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-7`));
+  mockBalances[VOI].assets[1].amount = 200n;
   setMappedBalances(mappings);
   await screen.rerender(<SendScreen />);
   await act(async () => {});
-  expect(screen.getByTestId('selected-asset').props.children).toBe(
-    `${ALGO}:31566704`
-  );
+  expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:7`);
   // Changing route asset context clears the manual choice, even within a mapping.
   mockRouteParams = { asset: '302190', networkId: VOI };
   await screen.rerender(<SendScreen />);
@@ -578,14 +599,14 @@ it('keeps a manual network pick when changed balances rebuild the options', asyn
 });
 
 it('refuses a native request when the named network has no native option', async () => {
+  mockCurrentNetwork = ALGO;
   setMappedBalances([mapping('voi', [token(NetworkId.VOI_MAINNET, 0)])]);
   mockRouteParams = { networkId: ALGO, recipient: PAYEE };
   const alert = jest.spyOn(Alert, 'alert');
   const screen = await render(<SendScreen />);
   await prepareSend(screen);
-  expect(screen.getByTestId('selected-asset').props.children).toBe(
-    'undefined:undefined'
-  );
+  expect(selectedOf(screen)).toBe('undefined:undefined');
+  expect(screen.queryByTestId(`asset-option-${VOI}-0`)).toBeNull();
   await act(async () => {
     await mockButtonPress.get('Send Transaction')!();
   });
@@ -603,7 +624,7 @@ it('clears the previous selection when a new route builds no options', async () 
   const screen = await render(<SendScreen />);
   await act(async () => {});
   expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:0`);
-  mockRouteParams = { assetId: 999999, networkId: ALGO, recipient: PAYEE };
+  mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
   await screen.rerender(<SendScreen />);
   await prepareSend(screen);
   await act(async () => {
@@ -611,14 +632,14 @@ it('clears the previous selection when a new route builds no options', async () 
   });
   expect(alert).toHaveBeenCalledWith(
     'Not available',
-    "You don't hold this asset on Algorand."
+    "You don't hold this asset on Voi."
   );
   await screen.unmount();
 });
 
 it('uses the generic selection error until the current route options finish loading', async () => {
   mockGetSingleAssetBalance.mockReturnValue(new Promise(() => {}));
-  mockRouteParams = { assetId: 999999, networkId: ALGO, recipient: PAYEE };
+  mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
   const alert = jest.spyOn(Alert, 'alert');
   const screen = await render(<SendScreen />);
   await prepareSend(screen);
@@ -713,6 +734,7 @@ it.each(['asset mapping', 'native mapping'] as const)(
 );
 
 it('keeps a mapped ASA send as an ASA', async () => {
+  mockCurrentNetwork = ALGO;
   mockBalances[ALGO].assets = [holding(31566704)];
   setMappedBalances([
     mapping('usdc', [
@@ -751,10 +773,11 @@ it('drops a manual pick when a new payment request names the same asset and netw
   const mappings = [
     mapping('usdc', [
       token(NetworkId.VOI_MAINNET, 302190),
+      token(NetworkId.VOI_MAINNET, 7),
       token(NetworkId.ALGORAND_MAINNET, 31566704),
     ]),
   ];
-  mockBalances[VOI].assets = [holding(302190)];
+  mockBalances[VOI].assets = [holding(302190), holding(7)];
   mockBalances[ALGO].assets = [holding(31566704)];
   setMappedBalances(mappings);
   mockRouteParams = {
@@ -765,10 +788,8 @@ it('drops a manual pick when a new payment request names the same asset and netw
   };
   const screen = await render(<SendScreen />);
   await act(async () => {});
-  await fireEvent.press(screen.getByTestId(`asset-option-${ALGO}-31566704`));
-  expect(screen.getByTestId('selected-asset').props.children).toBe(
-    `${ALGO}:31566704`
-  );
+  await fireEvent.press(screen.getByTestId(`asset-option-${VOI}-7`));
+  expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:7`);
   mockRouteParams = {
     assetId: 302190,
     networkId: VOI,
@@ -790,7 +811,7 @@ it('selects nothing and lists no previous options while a new route is still bui
   await act(async () => {});
   expect(screen.getByTestId('selected-asset').props.children).toBe(`${VOI}:0`);
   mockGetSingleAssetBalance.mockReturnValue(new Promise(() => {}));
-  mockRouteParams = { assetId: 999999, networkId: ALGO, recipient: PAYEE };
+  mockRouteParams = { assetId: 999999, networkId: VOI, recipient: PAYEE };
   await screen.rerender(<SendScreen />);
   await prepareSend(screen);
   // With no options yet the selector isn't rendered; either way nothing is selected.
