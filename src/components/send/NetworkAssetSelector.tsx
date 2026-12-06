@@ -16,6 +16,7 @@ import { Theme } from '@/constants/themes';
 import { formatAssetBalance } from '@/utils/bigint';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { TEST_NETWORK_COLOR } from '@/components/network/NetworkBadge';
 
 interface AssetOption {
   networkId: NetworkId;
@@ -50,6 +51,15 @@ export default function NetworkAssetSelector({
   if (options.length === 0) {
     return null;
   }
+
+  // The chip names the asset's network (never its native token, which would
+  // read as the asset itself on a USDC card), and marks a test network.
+  const renderTestnetMark = (networkId: NetworkId) =>
+    getNetworkConfig(networkId).kind !== 'mainnet' ? (
+      <Text style={[styles.testnetMark, { color: TEST_NETWORK_COLOR }]}>
+        TESTNET
+      </Text>
+    ) : null;
 
   // Render asset image with fallback
   const renderAssetImage = (option: AssetOption) => {
@@ -111,8 +121,9 @@ export default function NetworkAssetSelector({
                 style={[styles.networkDot, { backgroundColor: config.color }]}
               />
               <Text style={styles.singleOptionNetworkName}>
-                {config.nativeToken}
+                {config.shortName}
               </Text>
+              {renderTestnetMark(option.networkId)}
             </View>
           </View>
           <View style={styles.singleOptionBalanceRow}>
@@ -172,8 +183,9 @@ export default function NetworkAssetSelector({
                       !isSelected && styles.networkNameMuted,
                     ]}
                   >
-                    {config.nativeToken}
+                    {config.shortName}
                   </Text>
+                  {renderTestnetMark(option.networkId)}
                 </View>
 
                 <Text
@@ -256,7 +268,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 10,
       fontWeight: '600',
       color: theme.colors.primary,
-      textTransform: 'uppercase',
     },
     networkNameMuted: {
       color: theme.colors.textMuted,
@@ -343,7 +354,10 @@ const createStyles = (theme: Theme) =>
       fontSize: 10,
       fontWeight: '600',
       color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
+    },
+    testnetMark: {
+      fontSize: 10,
+      fontWeight: '700',
     },
     singleOptionBalanceRow: {
       flexDirection: 'row',

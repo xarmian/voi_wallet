@@ -1,6 +1,7 @@
 /**
- * Send's asset card marks the asset with its network's native token symbol:
- * VOI on Voi and ALGO on Algorand, not the network's name.
+ * Send's asset card chip names the asset's network by its short name ("Voi",
+ * "Algorand"), with the TESTNET mark on a test network. It never names the
+ * native token, so a USDC card on Algorand doesn't read "ALGO".
  */
 import React from 'react';
 import { render } from '@testing-library/react-native';
@@ -30,23 +31,26 @@ const native = (networkId: NetworkId, symbol: string) => ({
 });
 
 it.each([
-  [NetworkId.VOI_MAINNET, 'VOI'],
-  [NetworkId.ALGORAND_MAINNET, 'ALGO'],
-])('the single card on %s reads %s', async (networkId, symbol) => {
-  const view = await render(
-    <NetworkAssetSelector
-      tokenName="Network Tokens"
-      options={[native(networkId, symbol)]}
-      onSelect={jest.fn()}
-    />
-  );
-  // Name, symbol row and chip: the chip is the third.
-  expect(view.getAllByText(symbol)).toHaveLength(3);
-  expect(view.queryByText('Algorand')).toBeNull();
-  expect(view.queryByText('Voi')).toBeNull();
-});
+  [NetworkId.VOI_MAINNET, 'VOI', 'Voi'],
+  [NetworkId.ALGORAND_MAINNET, 'ALGO', 'Algorand'],
+])(
+  'the single card on %s names the network',
+  async (networkId, symbol, short) => {
+    const view = await render(
+      <NetworkAssetSelector
+        tokenName="Network Tokens"
+        options={[native(networkId, symbol)]}
+        onSelect={jest.fn()}
+      />
+    );
+    expect(view.getByText(short)).toBeTruthy();
+    // Name and symbol row only: the chip doesn't repeat the token.
+    expect(view.getAllByText(symbol)).toHaveLength(2);
+    expect(view.queryByText('TESTNET')).toBeNull();
+  }
+);
 
-it('the option cards mark each asset with its native token symbol', async () => {
+it('the option cards name the network, not the native token', async () => {
   const view = await render(
     <NetworkAssetSelector
       tokenName="Network Tokens"
@@ -59,6 +63,37 @@ it('the option cards mark each asset with its native token symbol', async () => 
       onSelect={jest.fn()}
     />
   );
-  expect(view.queryByText('Algorand')).toBeNull();
-  expect(view.getAllByText('ALGO').length).toBeGreaterThanOrEqual(2);
+  // One chip per card.
+  expect(view.getAllByText('Algorand')).toHaveLength(2);
+  // ALGO only as the ALGO card's name; the USDC card has no "ALGO".
+  expect(view.getAllByText('ALGO')).toHaveLength(1);
+  expect(view.queryByText('TESTNET')).toBeNull();
+});
+
+it("a test network's chip carries the TESTNET mark", async () => {
+  const single = await render(
+    <NetworkAssetSelector
+      tokenName="Network Tokens"
+      options={[native('algorand-testnet', 'ALGO')]}
+      onSelect={jest.fn()}
+    />
+  );
+  expect(single.getByText('Algorand')).toBeTruthy();
+  expect(single.getByText('TESTNET')).toBeTruthy();
+  single.unmount();
+
+  const cards = await render(
+    <NetworkAssetSelector
+      tokenName="Network Tokens"
+      options={[
+        native('algorand-testnet', 'ALGO'),
+        { ...native('algorand-testnet', 'USDC'), assetId: 10458941 },
+      ]}
+      selectedAssetId={0}
+      selectedNetworkId="algorand-testnet"
+      onSelect={jest.fn()}
+    />
+  );
+  expect(cards.getAllByText('Algorand')).toHaveLength(2);
+  expect(cards.getAllByText('TESTNET')).toHaveLength(2);
 });
