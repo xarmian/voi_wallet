@@ -3,9 +3,10 @@
  *
  * The bug: `setIsProcessing` was never called, so `isProcessing` was frozen at
  * `false` and the two guards written against it were inert — during an in-flight
- * rekey (a change of signing authority) a user could still switch the target
- * network out from under the operation via the network selector (`disabled=
- * {isProcessing}`), and the Ledger picker never entered its busy state.
+ * rekey (a change of signing authority) a user could still change the operation
+ * out from under it, and the Ledger picker never entered its busy state. The
+ * screen has no network picker now (it rekeys on the active network); the
+ * guard these tests probe is the Rekey Method options' `disabled={isProcessing}`.
  *
  * The fix sets `isProcessing` true in `handleStartRekey` BEFORE the auth/signing
  * modal opens — the modal-open span IS the in-flight signing window — and clears
@@ -124,6 +125,11 @@ jest.mock('@/services/network', () => ({
       getAccountRekeyInfo: jest.fn(async () => mockRekeyInfo),
     }),
   },
+}));
+
+// The screen rekeys on the active network; these tests run on Voi.
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
 }));
 
 jest.mock('@/services/transactions', () => ({
@@ -303,8 +309,8 @@ import { POST_QUANTUM_REPAIR_WATCH_REMOVED_COPY } from '@/services/secure/falcon
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-const VOI_NETWORK = 'Voi Network';
-const ALGO_NETWORK = 'Algorand';
+const METHOD_WALLET = 'Rekey to Wallet Account';
+const METHOD_LEDGER = 'Rekey to Ledger Device';
 
 /** Flush pending effects (rekey-info fetch, async validation). */
 const settle = () => act(async () => {});
@@ -370,23 +376,23 @@ afterEach(() => {
 });
 
 describe('RekeyAccountScreen — isProcessing guard (TASK-252)', () => {
-  it('leaves the network selector enabled before a rekey is started', async () => {
+  it('leaves the rekey method options enabled before a rekey is started', async () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
 
-    expect(screen.getByText(VOI_NETWORK)).toBeEnabled();
-    expect(screen.getByText(ALGO_NETWORK)).toBeEnabled();
+    expect(screen.getByText(METHOD_WALLET)).toBeEnabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeEnabled();
   });
 
-  it('disables the network selector while a rekey is in flight and re-enables it after completion', async () => {
+  it('disables the rekey method options while a rekey is in flight and re-enables them after completion', async () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
 
     await startRekeyToInFlight(screen);
 
-    // In-flight: the user must not be able to switch the target network mid-sign.
-    expect(screen.getByText(VOI_NETWORK)).toBeDisabled();
-    expect(screen.getByText(ALGO_NETWORK)).toBeDisabled();
+    // In-flight: the user must not be able to change the operation mid-sign.
+    expect(screen.getByText(METHOD_WALLET)).toBeDisabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeDisabled();
 
     // Signing completes (success path) — the finally releases the guard. The
     // success branch schedules a 3s balance refresh; catch it under fake timers
@@ -402,24 +408,24 @@ describe('RekeyAccountScreen — isProcessing guard (TASK-252)', () => {
     }
 
     expect(screen.queryByTestId('auth-modal-open')).toBeNull();
-    expect(screen.getByText(VOI_NETWORK)).toBeEnabled();
-    expect(screen.getByText(ALGO_NETWORK)).toBeEnabled();
+    expect(screen.getByText(METHOD_WALLET)).toBeEnabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeEnabled();
   });
 
-  it('re-enables the network selector after a failed completion', async () => {
+  it('re-enables the rekey method options after a failed completion', async () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
 
     await startRekeyToInFlight(screen);
-    expect(screen.getByText(ALGO_NETWORK)).toBeDisabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeDisabled();
 
     // The error branch of handleAuthComplete still runs through the finally.
     await act(async () => {
       await fireEvent.press(screen.getByTestId('auth-complete-error'));
     });
 
-    expect(screen.getByText(VOI_NETWORK)).toBeEnabled();
-    expect(screen.getByText(ALGO_NETWORK)).toBeEnabled();
+    expect(screen.getByText(METHOD_WALLET)).toBeEnabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeEnabled();
   });
 
   // TASK-453: the failure alert reads the modal's { error }, not a generic
@@ -439,12 +445,12 @@ describe('RekeyAccountScreen — isProcessing guard (TASK-252)', () => {
     );
   });
 
-  it('re-enables the network selector after the auth modal is cancelled', async () => {
+  it('re-enables the rekey method options after the auth modal is cancelled', async () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
 
     await startRekeyToInFlight(screen);
-    expect(screen.getByText(ALGO_NETWORK)).toBeDisabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeDisabled();
 
     // Dismissal is an exit too — a permanently-true flag here would wedge the
     // screen, which is strictly worse than the original inert guard.
@@ -453,8 +459,8 @@ describe('RekeyAccountScreen — isProcessing guard (TASK-252)', () => {
     });
 
     expect(screen.queryByTestId('auth-modal-open')).toBeNull();
-    expect(screen.getByText(VOI_NETWORK)).toBeEnabled();
-    expect(screen.getByText(ALGO_NETWORK)).toBeEnabled();
+    expect(screen.getByText(METHOD_WALLET)).toBeEnabled();
+    expect(screen.getByText(METHOD_LEDGER)).toBeEnabled();
   });
 });
 
@@ -937,7 +943,7 @@ describe('RekeyAccountScreen — a post-quantum source', () => {
     expect(screen.queryByText('Target Account')).toBeNull();
     expect(screen.queryByText('Rekey Account')).toBeNull();
     expect(screen.queryByText('Rekey to Ledger Device')).toBeNull();
-    expect(screen.queryByText(VOI_NETWORK)).toBeNull();
+    expect(screen.queryByText('Rekey Method')).toBeNull();
     expect(TransactionService.validateRekeyTransaction).not.toHaveBeenCalled();
     expect(screen.queryByTestId('auth-modal-open')).toBeNull();
   });

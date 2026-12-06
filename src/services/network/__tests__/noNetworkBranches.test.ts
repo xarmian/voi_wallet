@@ -14,7 +14,6 @@ const PENDING_FILES = new Set([
   'screens/wallet/HomeScreen.tsx',
   'screens/wallet/MultiNetworkAssetScreen.tsx',
   'screens/wallet/NFTScreen.tsx',
-  'screens/wallet/RekeyAccountScreen.tsx',
   'services/network/multi-network.ts',
   'services/token-mapping/excludedTokens.ts',
   'services/token-mapping/index.ts',
