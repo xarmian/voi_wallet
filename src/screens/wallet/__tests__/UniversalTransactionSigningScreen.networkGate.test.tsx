@@ -2,6 +2,11 @@ import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
+let mockAvailable = (_id: string) => true;
+jest.mock('@/services/network/config', () => ({
+  ...jest.requireActual('@/services/network/config'),
+  isNetworkAvailable: (id: string) => mockAvailable(id),
+}));
 
 // A WalletConnect request for a network that isn't active shows, on its own
 // review screen and after any unlock, one row naming both networks with
@@ -10,7 +15,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 // Harness as in UniversalTransactionSigningScreen.test.tsx.
 
 import React from 'react';
-import { render, waitFor, fireEvent } from '@testing-library/react-native';
+import { act, render, waitFor, fireEvent } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
@@ -175,6 +180,7 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
 });
 
+import { useNetworkStore } from '@/store/networkStore';
 import UniversalTransactionSigningScreen from '../UniversalTransactionSigningScreen';
 
 // ---------------------------------------------------------------------------
@@ -300,6 +306,8 @@ function renderScreen(options: {
 }
 
 beforeEach(() => {
+  useNetworkStore.setState({ currentNetwork: VOI });
+  mockAvailable = () => true;
   mockLocked = false;
   mockRealController = undefined;
   mockBiometricEnabled = false;
@@ -380,6 +388,7 @@ it('a failed switch shows its error under the row', async () => {
 });
 
 it('a hidden network shows the enable text and Reject only', async () => {
+  mockAvailable = (id) => id !== ALGO;
   const { screen, onReject } = await open({
     networkId: ALGO,
     activeNetworkId: VOI,
@@ -403,11 +412,50 @@ it('the unlock comes first, then the row', async () => {
   expect(screen.queryByText('Switch and review')).toBeNull();
 });
 
-it('without a gate the review renders as before', async () => {
+it('with the request network active the review renders as before', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO });
   const { screen } = await open(undefined);
   await waitFor(() =>
     expect(screen.getByText('Signing Accounts')).toBeTruthy()
   );
   expect(screen.queryByText(gateText)).toBeNull();
   expect(screen.queryByText('Switch and review')).toBeNull();
+});
+
+it('a switch away while the review is shown brings the row back', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO });
+  const { screen, onSwitchNetwork, onReject } = await open(undefined);
+  await waitFor(() =>
+    expect(screen.getByText('Signing Accounts')).toBeTruthy()
+  );
+  await act(async () => {
+    useNetworkStore.setState({ currentNetwork: VOI });
+  });
+  expect(screen.getByText(gateText)).toBeTruthy();
+  expect(screen.queryByText('Signing Accounts')).toBeNull();
+  expect(screen.queryByText(/^Sign/)).toBeNull();
+  await fireEvent.press(screen.getByText('Switch and review'));
+  expect(onSwitchNetwork).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    useNetworkStore.setState({ currentNetwork: ALGO });
+  });
+  await waitFor(() =>
+    expect(screen.getByText('Signing Accounts')).toBeTruthy()
+  );
+  expect(screen.queryByText(gateText)).toBeNull();
+  await fireEvent.press(screen.getByText('Reject'));
+  expect(onReject).toHaveBeenCalledTimes(1);
+});
+
+it('a gate the route carried goes once its network is active', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO });
+  const { screen } = await open({
+    networkId: ALGO,
+    activeNetworkId: VOI,
+    canSwitch: true,
+  });
+  await waitFor(() =>
+    expect(screen.getByText('Signing Accounts')).toBeTruthy()
+  );
+  expect(screen.queryByText(gateText)).toBeNull();
 });

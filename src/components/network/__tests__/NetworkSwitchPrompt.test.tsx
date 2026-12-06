@@ -148,3 +148,14 @@ it('a network the person cannot use offers the way back only', async () => {
   await fireEvent.press(view.getByText('Cancel'));
   expect(onCancel).toHaveBeenCalledTimes(1);
 });
+
+it('a switch away while the content is shown brings the prompt back', async () => {
+  useNetworkStore.setState({ currentNetwork: ALGO });
+  const view = await render(screen(ALGO));
+  expect(view.getByText('the form')).toBeTruthy();
+  await act(async () => {
+    useNetworkStore.setState({ currentNetwork: VOI });
+  });
+  expect(view.getByText(PROMPT)).toBeTruthy();
+  expect(view.queryByText('the form')).toBeNull();
+});

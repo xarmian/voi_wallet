@@ -396,3 +396,42 @@ it('a hidden network offers Reject only', async () => {
   expect(mockSwitchTurn).not.toHaveBeenCalled();
   expect(h.surface.presentReview).toHaveBeenCalledTimes(1);
 });
+
+it('Switch works from a review presented with no row, after a switch away', async () => {
+  mockApproved = [`${VOI_CHAIN_DATA.chainId}:${owner.addr}`];
+  const h = await setup();
+  await h.controller.start();
+  await flush();
+  expect(h.surface.presentReview.mock.calls[0][0].networkGate).toBeUndefined();
+  active = ALGO;
+  await mockCallbacks.onSwitchNetwork();
+  expect(mockSwitchTurn).toHaveBeenCalledWith(VOI);
+  expect(active).toBe(VOI);
+  expect(h.surface.presentReview).toHaveBeenCalledTimes(2);
+  expect(h.surface.presentReview.mock.calls[1][0].networkGate).toBeUndefined();
+  await mockCallbacks.onSuccess(signed);
+  expect(mockRespond).toHaveBeenCalledWith(
+    'fixture',
+    42,
+    signed.signedTransactions
+  );
+});
+
+it('a failed switch from a review presented with no row shows its error', async () => {
+  mockApproved = [`${VOI_CHAIN_DATA.chainId}:${owner.addr}`];
+  const h = await setup();
+  await h.controller.start();
+  await flush();
+  active = ALGO;
+  mockSwitchTurn.mockRejectedValue(new Error('disk full'));
+  await mockCallbacks.onSwitchNetwork();
+  expect(h.surface.presentReview).toHaveBeenCalledTimes(2);
+  expect(h.surface.presentReview.mock.calls[1][0].networkGate).toEqual({
+    networkId: VOI,
+    activeNetworkId: ALGO,
+    canSwitch: true,
+    error: "Couldn't switch to Voi Network. Try again, or reject the request.",
+  });
+  await mockCallbacks.onReject();
+  expectAnswer('declined');
+});

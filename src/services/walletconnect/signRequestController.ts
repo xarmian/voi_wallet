@@ -596,22 +596,30 @@ export class SignRequestController {
    * Switch and review: make the request's network active, then present the
    * review without the row. A failed switch keeps the row with its error, so
    * Reject stays available. Nothing is presented once the request has ended.
+   * The target is the request's own binding, not the gate it was presented
+   * with: the screen shows the row whenever another network becomes active.
    */
   private switchAndReview = async (): Promise<void> => {
     const params = this.reviewParams;
-    const gate = params?.networkGate;
-    if (!params || !gate?.canSwitch || this.settled || this.switchingNetwork)
+    const networkId = this.binding?.networkId;
+    if (
+      !params ||
+      !networkId ||
+      !isNetworkAvailable(networkId) ||
+      this.settled ||
+      this.switchingNetwork
+    )
       return;
     this.switchingNetwork = true;
     let error: string | undefined;
     try {
-      await ensureActiveNetwork(gate.networkId);
+      await ensureActiveNetwork(networkId);
     } catch (switchError) {
       console.warn(
         'Network switch for a request failed:',
         redactError(switchError)
       );
-      error = `Couldn't switch to ${getNetworkConfig(gate.networkId).name}. Try again, or reject the request.`;
+      error = `Couldn't switch to ${getNetworkConfig(networkId).name}. Try again, or reject the request.`;
     } finally {
       this.switchingNetwork = false;
     }
@@ -620,8 +628,9 @@ export class SignRequestController {
       ? {
           ...params,
           networkGate: {
-            ...gate,
+            networkId,
             activeNetworkId: getActiveNetworkId(),
+            canSwitch: true,
             error,
           },
         }
