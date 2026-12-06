@@ -22,6 +22,12 @@ import { invalidateBalanceRequests, useWalletStore } from './walletStore';
 interface NetworkStoreState extends NetworkState {
   // Actions
   switchNetwork: (networkId: NetworkId) => Promise<void>;
+  /**
+   * The same switch, returning once its turn has committed (preference saved,
+   * network published, caches cleared). The health probe that follows runs in
+   * the background instead of being awaited.
+   */
+  switchNetworkTurn: (networkId: NetworkId) => Promise<void>;
   refreshNetworkStatus: (networkId?: NetworkId) => Promise<void>;
   initializeNetwork: () => Promise<void>;
 
@@ -105,6 +111,25 @@ async function switchUnderTurn(
   }
 }
 
+/** Run one switch on its turn of the queue; true when it switched. */
+async function queueSwitch(
+  networkId: NetworkId,
+  get: () => NetworkStoreState,
+  set: (partial: Partial<NetworkStoreState>) => void
+): Promise<boolean> {
+  const turn = switchQueueTail;
+  let finishTurn!: () => void;
+  switchQueueTail = new Promise<void>((resolve) => {
+    finishTurn = resolve;
+  });
+  try {
+    await turn;
+    return await switchUnderTurn(networkId, get, set);
+  } finally {
+    finishTurn();
+  }
+}
+
 export const useNetworkStore = create<NetworkStoreState>()(
   subscribeWithSelector((set, get) => ({
     // Initial state
@@ -171,19 +196,7 @@ export const useNetworkStore = create<NetworkStoreState>()(
     },
 
     async switchNetwork(networkId: NetworkId) {
-      const turn = switchQueueTail;
-      let finishTurn!: () => void;
-      switchQueueTail = new Promise<void>((resolve) => {
-        finishTurn = resolve;
-      });
-
-      let switched: boolean;
-      try {
-        await turn;
-        switched = await switchUnderTurn(networkId, get, set);
-      } finally {
-        finishTurn();
-      }
+      const switched = await queueSwitch(networkId, get, set);
 
       if (switched) {
         // Outside the turn: the probe can take ~15s on an unavailable node and
@@ -191,6 +204,11 @@ export const useNetworkStore = create<NetworkStoreState>()(
         await get().refreshNetworkStatus(networkId);
         console.log(`Successfully switched to network: ${networkId}`);
       }
+    },
+
+    async switchNetworkTurn(networkId: NetworkId) {
+      if (await queueSwitch(networkId, get, set))
+        void get().refreshNetworkStatus(networkId);
     },
 
     async refreshNetworkStatus(networkId?: NetworkId) {

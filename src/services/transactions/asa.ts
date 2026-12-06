@@ -2,6 +2,7 @@ import algosdk from 'algosdk';
 import { NetworkService } from '../network';
 import { SecureKeyManager } from '../secure/keyManager';
 import { NetworkId } from '@/types/network';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -30,7 +31,7 @@ export async function buildAsaOptInTransaction(
 
   const networkService = networkId
     ? NetworkService.getInstance(networkId)
-    : NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    : NetworkService.getInstance(getActiveNetworkId());
 
   // A caller's own params are used as given; fetched params follow the
   // sender's signer (a post-quantum signer pays the Falcon fee).
@@ -39,7 +40,7 @@ export async function buildAsaOptInTransaction(
     : await senderFeeParams(
         networkService,
         from,
-        networkId ?? NetworkId.VOI_MAINNET
+        networkId ?? getActiveNetworkId()
       );
   const suggestedParams = params.suggestedParams ?? fee!.params;
 
@@ -66,7 +67,7 @@ export async function buildAsaOptOutTransaction(
 
   const networkService = networkId
     ? NetworkService.getInstance(networkId)
-    : NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    : NetworkService.getInstance(getActiveNetworkId());
 
   // As for the opt-in: a caller's own params as given, fetched ones by signer.
   const fee = params.suggestedParams
@@ -74,7 +75,7 @@ export async function buildAsaOptOutTransaction(
     : await senderFeeParams(
         networkService,
         from,
-        networkId ?? NetworkId.VOI_MAINNET
+        networkId ?? getActiveNetworkId()
       );
   const suggestedParams = params.suggestedParams ?? fee!.params;
 
@@ -135,7 +136,7 @@ export async function validateAsaOptIn(
   try {
     const networkService = networkId
       ? NetworkService.getInstance(networkId)
-      : NetworkService.getInstance(NetworkId.VOI_MAINNET);
+      : NetworkService.getInstance(getActiveNetworkId());
 
     // Check if already opted in
     const accountInfo = await networkService
@@ -227,7 +228,7 @@ export async function validateAsaOptOut(
   try {
     const networkService = networkId
       ? NetworkService.getInstance(networkId)
-      : NetworkService.getInstance(NetworkId.VOI_MAINNET);
+      : NetworkService.getInstance(getActiveNetworkId());
 
     const accountInfo = await networkService
       .getAlgodClient()

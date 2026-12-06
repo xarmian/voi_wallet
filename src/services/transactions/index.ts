@@ -1,6 +1,11 @@
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
+import {
+  assertActiveNetwork,
+  getActiveNetworkId,
+  NetworkChangedError,
+} from '@/services/network/activeNetwork';
 import { NetworkId } from '@/types/network';
 import { isUserRejection } from '@/services/auth/userRejection';
 import {
@@ -871,6 +876,8 @@ export class TransactionService {
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
+    // The network the send is built for; it is submitted only while active.
+    const sendNetworkId = params.networkId ?? getActiveNetworkId();
     let submitted = false;
     try {
       const cacheKey = await TransactionService.transactionCacheKeyFor(params);
@@ -893,6 +900,7 @@ export class TransactionService {
 
       // Cancel stops the send up to here, never after it is issued.
       TransactionService.throwIfAborted(options?.signal);
+      assertActiveNetwork(sendNetworkId);
       submitted = true;
       // Submit to network with basic retry
       callbacks?.onNetworkSubmit?.();
@@ -901,7 +909,7 @@ export class TransactionService {
       // submitted-but-still-pending one.
       const { txId, confirmed } = await TransactionService.submitWithRetries(
         signedTxnBlob,
-        params.networkId
+        sendNetworkId
       );
       // The transaction has been sent; a failing callback must not report it as failed.
       try {
@@ -933,6 +941,8 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
+      // So is a network switch before the send, which keeps its own text.
+      if (!submitted && error instanceof NetworkChangedError) throw error;
       const userRejected = isUserRejection(error);
       console.error('Failed to send transaction:', redactError(error));
       if (!userRejected) {
@@ -1873,6 +1883,8 @@ export class TransactionService {
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
+    // The network the send is built for; it is submitted only while active.
+    const sendNetworkId = params.networkId ?? getActiveNetworkId();
     let submitted = false;
     try {
       const cacheKey = await TransactionService.rekeyCacheKeyFor({
@@ -1914,6 +1926,7 @@ export class TransactionService {
           lastValid: signed.txn.lastValid,
         });
       }
+      assertActiveNetwork(sendNetworkId);
       submitted = true;
       // Submit to network with basic retry
       callbacks?.onNetworkSubmit?.();
@@ -1922,7 +1935,7 @@ export class TransactionService {
       // submitted-but-still-pending one.
       const { txId, confirmed } = await TransactionService.submitWithRetries(
         signedTxnBlob,
-        params.networkId
+        sendNetworkId
       );
       invalidateRekeyStatus();
       try {
@@ -1955,6 +1968,8 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
+      // So is a network switch before the send, which keeps its own text.
+      if (!submitted && error instanceof NetworkChangedError) throw error;
       const userRejected = isUserRejection(error);
       console.error('Failed to send rekey transaction:', redactError(error));
       if (!userRejected) {
@@ -2064,6 +2079,8 @@ export class TransactionService {
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
+    // The network the send is built for; it is submitted only while active.
+    const sendNetworkId = params.networkId ?? getActiveNetworkId();
     let submitted = false;
     try {
       const cacheKey = await TransactionService.rekeyCacheKeyFor({
@@ -2093,6 +2110,7 @@ export class TransactionService {
       await TransactionService.assertSignsAfterRekey(params.fromAddress);
       // Cancel stops the send up to here, never after it is issued.
       TransactionService.throwIfAborted(options?.signal);
+      assertActiveNetwork(sendNetworkId);
       submitted = true;
       // Submit to network with basic retry
       callbacks?.onNetworkSubmit?.();
@@ -2101,7 +2119,7 @@ export class TransactionService {
       // submitted-but-still-pending one.
       const { txId, confirmed } = await TransactionService.submitWithRetries(
         signedTxnBlob,
-        params.networkId
+        sendNetworkId
       );
       invalidateRekeyStatus();
       try {
@@ -2134,6 +2152,8 @@ export class TransactionService {
     } catch (error) {
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
+      // So is a network switch before the send, which keeps its own text.
+      if (!submitted && error instanceof NetworkChangedError) throw error;
       const userRejected = isUserRejection(error);
       console.error(
         'Failed to send reverse rekey transaction:',

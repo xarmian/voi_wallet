@@ -45,8 +45,26 @@ import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountListModal from '@/components/account/AccountListModal';
 import { formatAddress } from '@/utils/address';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 
+/**
+ * The inbox registers the messaging key ("Enable Messaging") on the messaging
+ * network, so opened on another network it offers the switch first.
+ */
 export default function MessagesInboxScreen() {
+  return (
+    <RouteNetworkGate
+      networkId={messagingNetworkId()}
+      title="Messages"
+      cancelLabel="Cancel"
+    >
+      <MessagesInbox />
+    </RouteNetworkGate>
+  );
+}
+
+function MessagesInbox() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =

@@ -18,7 +18,8 @@ import { encodeBase64, decodeBase64 } from 'tweetnacl-util';
 import { NetworkService } from '@/services/network';
 import { TransactionService, TransactionParams } from '@/services/transactions';
 import { getSupabaseClient } from '@/services/supabase';
-import { NetworkId } from '@/types/network';
+import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { messagingNetworkId } from './messagingNetwork';
 import { WalletAccount } from '@/types/wallet';
 import { KEY_REGISTRATION_PREFIX, MessagingKeyRegistration } from './types';
 import { withMessagingDeadline } from './requestDeadline';
@@ -220,7 +221,7 @@ async function lookupMessagingKeyViaIndexer(
   address: string
 ): Promise<MessagingKeyRegistration | null> {
   try {
-    const networkService = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
     // Query payment transactions for this address
@@ -328,6 +329,10 @@ export async function registerMessagingKey(
   account: WalletAccount,
   pin?: string
 ): Promise<string> {
+  // Signs on the messaging network, and only while it is active.
+  const networkId = messagingNetworkId();
+  assertActiveNetwork(networkId);
+
   // Create registration note
   const noteString = createKeyRegistrationNote(publicKey);
 
@@ -338,7 +343,7 @@ export async function registerMessagingKey(
     amount: 0,
     note: noteString,
     assetType: 'voi',
-    networkId: NetworkId.VOI_MAINNET,
+    networkId,
   };
 
   // Send the transaction (bare txId; confirmation state not needed for key reg)

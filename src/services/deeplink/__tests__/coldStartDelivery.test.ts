@@ -478,21 +478,11 @@ describe('ARC-0090 network routing', () => {
       `perawallet://net:mainnet/${PAYEE}?asset=31566704`,
     ],
   ])(
-    'prompts to switch a %s payment opened on Voi and passes its network to Send',
+    'opens Send for a %s payment on Voi with its network, with no switch dialog',
     async (_name, url) => {
-      const handled = service.testDeepLink(url);
-      await flush();
-      expect(alert).toHaveBeenCalledWith(
-        'Switch Network?',
-        expect.stringContaining('This request is for Algorand'),
-        expect.any(Array)
-      );
-      expect(nav.navigate).not.toHaveBeenCalled();
-      alert.mock.calls[0][2]
-        .find((button: { text: string }) => button.text === 'Switch')
-        .onPress();
-      expect(await handled).toBe(true);
-      expect(mockSwitchNetwork).toHaveBeenCalledWith('algorand-mainnet');
+      expect(await service.testDeepLink(url)).toBe(true);
+      expect(alert).not.toHaveBeenCalled();
+      expect(mockSwitchNetwork).not.toHaveBeenCalled();
       expect(nav.navigate).toHaveBeenCalledWith(
         'Main',
         expect.objectContaining({

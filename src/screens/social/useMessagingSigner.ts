@@ -3,9 +3,12 @@ import { useFocusEffect } from '@react-navigation/native';
 import { getRekeyStateStrict, useAccounts } from '@/store/walletStore';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AccountMetadata, AccountType } from '@/types/wallet';
-import { NetworkId } from '@/types/network';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 
-/** Messaging needs the source secret and a software transaction key on Voi. */
+/**
+ * Messaging needs the source secret and a software transaction key on the
+ * messaging network.
+ */
 export function useMessagingSigner(
   account: AccountMetadata | null | undefined
 ) {
@@ -35,14 +38,14 @@ export function useMessagingSigner(
           const source = wallet.find((candidate) => candidate.id === id);
           const state = await getRekeyStateStrict(
             address,
-            NetworkId.VOI_MAINNET
+            messagingNetworkId()
           );
           const signer = state.isRekeyed
             ? wallet.find(
                 (candidate) => candidate.address === state.authAddress
               )
             : source;
-          // The Voi transaction signer decides this; unrekeyed, it is the source.
+          // The messaging network's signer decides this; unrekeyed, the source.
           const isLedgerBacked = signer?.type === AccountType.LEDGER;
           const hasSourceSecret =
             (source?.type === AccountType.STANDARD ||

@@ -48,7 +48,13 @@ import { signingSummary } from '@/utils/signingSummary';
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata, AssetParams } from '@/types/wallet';
 import { NetworkId, NetworkConfiguration } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  NETWORK_CONFIGURATIONS,
+  isNetworkAvailable,
+} from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import type { NetworkGate } from '@/services/network/ensureActiveNetwork';
+import { NetworkSwitchPrompt } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -323,6 +329,11 @@ function parseBatch(transactionBytes: string[]): {
 
 type ReviewParams = SigningRouteParams & {
   walletConnect?: WalletConnectRouteParams;
+  /**
+   * The gate the review was presented with. The row itself follows the live
+   * active network; this carries the last failed switch's error.
+   */
+  networkGate?: NetworkGate;
 };
 
 /** The route screen: a thin wrapper that binds the review to its router. */
@@ -359,6 +370,7 @@ export function TransactionReview({
     networkId,
     chainId,
     walletConnect,
+    networkGate,
   } = params;
 
   // DR-15 — the ARC-0001 entries are the single source of truth for a dApp
@@ -385,7 +397,30 @@ export function TransactionReview({
   const onSuccess = registryCallbacks?.onSuccess || directOnSuccess;
   const onReject = registryCallbacks?.onReject || directOnReject;
   const onEnd = registryCallbacks?.onEnd;
+  const onSwitchNetwork = registryCallbacks?.onSwitchNetwork;
   const callbackNavigation = binding.nav;
+
+  // The request's network (a WalletConnect request's binding, else the one a
+  // presented gate names) against the live active network: whenever they
+  // differ the switch-or-reject row replaces the review, however the active
+  // network changed and whether or not the review was presented with a gate.
+  const activeNetworkId = useCurrentNetwork();
+  const requestNetworkId =
+    walletConnect?.binding.networkId ?? networkGate?.networkId;
+  const liveNetworkGate: NetworkGate | null =
+    requestNetworkId && requestNetworkId !== activeNetworkId
+      ? {
+          networkId: requestNetworkId,
+          activeNetworkId,
+          canSwitch: isNetworkAvailable(requestNetworkId),
+          // A failed switch's error, while it still describes this state.
+          ...(networkGate?.error &&
+            networkGate.networkId === requestNetworkId &&
+            networkGate.activeNetworkId === activeNetworkId && {
+              error: networkGate.error,
+            }),
+        }
+      : null;
   const endedRef = useRef(false);
 
   const { authState } = useAuth();
@@ -428,6 +463,7 @@ export function TransactionReview({
   const reviewFlowActive = useRef(false);
   const rejecting = useRef(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [switchingNetwork, setSwitchingNetwork] = useState(false);
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
@@ -1191,6 +1227,16 @@ export function TransactionReview({
     }
   };
 
+  const handleSwitchNetwork = async () => {
+    if (!onSwitchNetwork || switchingNetwork) return;
+    setSwitchingNetwork(true);
+    try {
+      await onSwitchNetwork(callbackNavigation);
+    } finally {
+      setSwitchingNetwork(false);
+    }
+  };
+
   const handleReject = async () => {
     rejecting.current = true;
     endSittingState();
@@ -1438,6 +1484,17 @@ export function TransactionReview({
           network={networkInfo.name}
           biometricEnabled={authState.biometricEnabled}
           onReject={handleReject}
+        />
+      ) : liveNetworkGate ? (
+        // The request's network isn't active. This row is the only place the
+        // switch happens; the review content renders once it has finished.
+        <NetworkSwitchPrompt
+          gate={liveNetworkGate}
+          switchLabel="Switch and review"
+          cancelLabel="Reject"
+          onSwitch={handleSwitchNetwork}
+          onCancel={handleReject}
+          switching={switchingNetwork}
         />
       ) : (
         <>

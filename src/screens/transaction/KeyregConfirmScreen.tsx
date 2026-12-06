@@ -8,8 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -20,9 +19,10 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore } from '@/store/walletStore';
-import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
@@ -32,18 +32,32 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 type KeyregConfirmScreenRouteProp = RouteProp<
   RootStackParamList,
   'KeyregConfirm'
 >;
-type KeyregConfirmScreenNavigationProp = NativeStackNavigationProp<
-  RootStackParamList,
-  'KeyregConfirm'
->;
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-reject
+ * in place of its content, which renders only on the active network.
+ */
 export default function KeyregConfirmScreen() {
-  const navigation = useNavigation<KeyregConfirmScreenNavigationProp>();
+  const route = useRoute<KeyregConfirmScreenRouteProp>();
+  return (
+    <RouteNetworkGate
+      padBottom
+      networkId={route.params?.networkId}
+      title="Key Registration"
+      cancelLabel="Reject"
+    >
+      <KeyregConfirmContent />
+    </RouteNetworkGate>
+  );
+}
+
+function KeyregConfirmContent() {
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
@@ -62,7 +76,8 @@ export default function KeyregConfirmScreen() {
     (acc) => acc.address === params.address
   );
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
   // The fee this account's signer pays (a post-quantum signer pays more).
   const signerFee = useTransactionFeeEstimate(
@@ -130,9 +145,10 @@ export default function KeyregConfirmScreen() {
     setShowAuthModal(true);
   }, [account, params, networkId]);
 
+  const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
-    navigation.goBack();
-  }, [navigation]);
+    leave();
+  }, [leave]);
 
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
@@ -149,7 +165,7 @@ export default function KeyregConfirmScreen() {
             : undefined;
       if (unsettled) {
         Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: () => navigation.goBack() },
+          { text: 'OK', onPress: leave },
         ]);
       } else if (success && result?.transactionId) {
         Alert.alert(
@@ -160,7 +176,7 @@ export default function KeyregConfirmScreen() {
           [
             {
               text: 'OK',
-              onPress: () => navigation.goBack(),
+              onPress: leave,
             },
           ]
         );
@@ -178,7 +194,7 @@ export default function KeyregConfirmScreen() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [params.isOnline, navigation]
+    [params.isOnline, leave]
   );
 
   const handleAuthCancel = useCallback(() => {

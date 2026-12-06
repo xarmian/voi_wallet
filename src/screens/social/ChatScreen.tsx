@@ -45,12 +45,32 @@ import MessageBubble from '@/components/social/MessageBubble';
 import MessageInput from '@/components/social/MessageInput';
 import MessagingInfoModal from '@/components/social/MessagingInfoModal';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
 
 // How often an open chat re-checks an unsettled placeholder (TASK-454).
 const UNSETTLED_REFRESH_MS = 30000;
 
+/**
+ * A chat sends and registers the messaging key on the messaging network, so
+ * opened on another network it offers the switch first.
+ */
 export default function ChatScreen() {
+  const route = useRoute<RouteProp<FriendsStackParamList, 'Chat'>>();
+  const { friendAddress, friendEnvoiName } = route.params;
+  return (
+    <RouteNetworkGate
+      networkId={messagingNetworkId()}
+      title={friendEnvoiName || formatAddress(friendAddress)}
+      cancelLabel="Cancel"
+    >
+      <Chat />
+    </RouteNetworkGate>
+  );
+}
+
+function Chat() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =

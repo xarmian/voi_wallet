@@ -1,4 +1,9 @@
-import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  chainIdFor,
+  DEFAULT_NETWORK_ID,
+  NETWORK_CONFIGURATIONS,
+} from '@/services/network/config';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 /**
  * Unit tests for src/services/transactions/unifiedSigner.ts (TASK-154).
  *
@@ -295,6 +300,8 @@ function makeCallbacks(): {
 }
 
 let signer: UnifiedTransactionSigner;
+
+afterEach(() => setActiveNetworkResolver(() => DEFAULT_NETWORK_ID));
 
 beforeEach(() => {
   keyRegistry.clear();
@@ -2295,8 +2302,11 @@ describe('signTransaction — WATCH accounts follow the signing route (TASK-425)
       }),
     ],
   ])(
-    'the %s path signs on its params network, not the active one',
+    'the %s path signs on its params network, not the request network',
     async (_name, build) => {
+      // Signing follows the active network: the params network is active here,
+      // the request-level networkId is not.
+      setActiveNetworkResolver(() => 'voi-testnet');
       const account = accountOf(`net-${_name}`, AccountType.STANDARD);
       mockGetInstance.mockReturnValue({
         getSuggestedParams: jest.fn().mockResolvedValue({

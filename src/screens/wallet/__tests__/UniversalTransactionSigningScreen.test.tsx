@@ -192,6 +192,7 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
 });
 
+import { useNetworkStore } from '@/store/networkStore';
 import UniversalTransactionSigningScreen from '../UniversalTransactionSigningScreen';
 
 // ---------------------------------------------------------------------------
@@ -331,6 +332,7 @@ function renderScreen(options: {
 }
 
 beforeEach(() => {
+  useNetworkStore.setState({ currentNetwork: VOI });
   mockLocked = false;
   mockRealController = undefined;
   mockBiometricEnabled = false;
@@ -373,12 +375,15 @@ describe('UniversalTransactionSigningScreen — asset display', () => {
       [USDC.toString()]: { decimals: 2, unitName: 'WRONG' },
     };
 
+    // An in-app request: a WalletConnect one for Algorand shows the
+    // switch-or-reject row while Voi is active, not this content.
     const txn = axfer(ALGO, owner, USDC, 10_000_000n);
     const screen = await renderScreen({
       networkId: ALGO,
       entries: [{ txn: b64(txn) }],
       approved: [owner],
       reviewedAccount: { address: owner, label: 'Main' },
+      walletConnect: false,
     });
 
     await waitFor(() => {
@@ -457,6 +462,8 @@ describe('UniversalTransactionSigningScreen — asset display', () => {
     const owner = makeAccount('display-native').addr;
     mockAccounts = [walletAccount('Main', owner)];
     mockRoutes[owner] = { kind: 'software', signingAddress: owner };
+    // A WalletConnect request is reviewed while its network is active.
+    useNetworkStore.setState({ currentNetwork: ALGO });
 
     const screen = await renderScreen({
       networkId: ALGO,

@@ -138,7 +138,6 @@ jest.mock('@/components/common/GlassButton', () => ({
     </MockTouchableOpacity>
   ),
 }));
-jest.mock('@/components/network/NetworkSelector', () => () => null);
 jest.mock('@/components/common/ErrorStateView', () => ({
   ErrorStateView: () => null,
 }));

@@ -1,5 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import type { RekeyInfo } from '@/services/network';
 import type { NetworkId } from '@/types/network';
 import { classifyNetworkRekey } from '@/services/wallet/rekeyClassify';
@@ -79,6 +80,19 @@ export function useRekeyDisplayStatus(
   network: NetworkId
 ): RekeyDisplayEntry | undefined {
   return useStore(store, (state) => state[keyFor(address, network)]);
+}
+
+/** The entries for several networks, in the order given. */
+export function useRekeyDisplayStatuses(
+  address: string,
+  networks: readonly NetworkId[]
+): (RekeyDisplayEntry | undefined)[] {
+  return useStore(
+    store,
+    useShallow((state) =>
+      networks.map((network) => state[keyFor(address, network)])
+    )
+  );
 }
 
 /** True when any network's last refresh saw this address delegated. */

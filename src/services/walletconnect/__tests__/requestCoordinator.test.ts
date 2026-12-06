@@ -177,6 +177,7 @@ const exits: [
   ['abandoned', 5000, 'User rejected.', 'abandoned'],
   ['background', 5000, 'User rejected.', 'abandoned'],
   ['unsupported-method', 5101, 'Unsupported methods.', 'unsupported'],
+  ['unsupported-chain', 5100, 'Unsupported chains.', 'unsupported'],
   ['unsupported-accounts', 5103, 'Unsupported accounts.', 'unsupported'],
   ['load-failed', -32001, 'Request could not be reviewed.', 'failed'],
   ['sign-failed', -32001, 'Signing failed.', 'failed'],
@@ -546,6 +547,9 @@ it('REGRESSION the protocol codes equal the SDK constants', () => {
   );
   expect(EXIT_ANSWERS['unsupported-accounts'].code).toBe(
     getSdkError('UNSUPPORTED_ACCOUNTS').code
+  );
+  expect(EXIT_ANSWERS['unsupported-chain'].code).toBe(
+    getSdkError('UNSUPPORTED_CHAINS').code
   );
 });
 

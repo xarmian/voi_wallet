@@ -18,6 +18,18 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import type { AccountMetadata, WalletAccount } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import {
+  assertActiveNetwork,
+  getActiveNetworkId,
+} from '@/services/network/activeNetwork';
+import {
+  getNetworkConfig,
+  isNetworkAvailable,
+} from '@/services/network/config';
+import {
+  ensureActiveNetwork,
+  type NetworkGate,
+} from '@/services/network/ensureActiveNetwork';
+import {
   reviewGrant,
   walletConnectRequestKey,
 } from '@/services/auth/reviewGrant';
@@ -57,6 +69,8 @@ export interface SigningReviewParams {
     requestKey: string;
     dapp: { name?: string; url?: string; icon?: string } | undefined;
   };
+  /** The request's network isn't active: its review shows the row first. */
+  networkGate?: NetworkGate;
 }
 
 /** Thrown by a surface's takeNext when the place the next request would be shown is gone. */
@@ -113,6 +127,9 @@ export class SignRequestController {
   private settled = false;
   private handedOff = false;
   private advanced = false;
+  private switchingNetwork = false;
+  private binding: WalletConnectSessionBinding | null = null;
+  private reviewParams: SigningReviewParams | null = null;
   private readonly ref: RequestRef;
   private readonly requestKey: string;
   private readonly requestEvent: any;
@@ -263,7 +280,7 @@ export class SignRequestController {
           if (!resolved) {
             throw new WalletConnectLoadError(
               'This request targets a network this wallet does not support.',
-              'load-failed'
+              'unsupported-chain'
             );
           }
           chainId = requestChainId;
@@ -296,6 +313,7 @@ export class SignRequestController {
           networkId: chainNetworkId,
           approvedAccounts,
         };
+        this.binding = binding;
 
         // Choose the account to review. DR-13 keeps signing eligibility narrow —
         // only the REVIEWED account signs — so this must pick an account that is
@@ -359,6 +377,10 @@ export class SignRequestController {
             surface.adoptNavigation(nav);
             await this.reject();
           },
+          onSwitchNetwork: async (nav) => {
+            surface.adoptNavigation(nav);
+            await this.switchAndReview();
+          },
           onEnd: async (reason, nav) => {
             surface.adoptNavigation(nav);
             await this.endAndAdvance(reason);
@@ -367,6 +389,17 @@ export class SignRequestController {
         });
 
         this.handedOff = true;
+        // The review is for the request's network; another one being active
+        // puts a switch-or-reject row in front of the review content.
+        const activeNetworkId = getActiveNetworkId();
+        const networkGate: NetworkGate | undefined =
+          chainNetworkId === activeNetworkId
+            ? undefined
+            : {
+                networkId: chainNetworkId,
+                activeNetworkId,
+                canSwitch: isNetworkAvailable(chainNetworkId),
+              };
         const signingParams: SigningReviewParams = {
           // Display bytes. `walletConnect.transactions` below is the authority
           // for both review and signing; this stays index-aligned with it.
@@ -401,7 +434,9 @@ export class SignRequestController {
                 : undefined;
             })(),
           },
+          ...(networkGate && { networkGate }),
         };
+        this.reviewParams = signingParams;
         surface.presentReview(signingParams);
       } else {
         // The normal path (algo_signTxn) always navigates away to
@@ -457,6 +492,19 @@ export class SignRequestController {
       if (flowLapsedSince(result.lapseEpoch)) {
         await coordinator.sendError(ref, 'lapsed');
         Alert.alert('Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE);
+        reviewGrant.revoke();
+        if (!this.rejecting) {
+          this.rejecting = true;
+          await this.advanceAfterEnd();
+        }
+        return;
+      }
+      // Signatures go back only while the request's network is active. No
+      // await between this check and the response call either.
+      const networkChanged = this.networkChangedSinceReview();
+      if (networkChanged) {
+        await coordinator.sendError(ref, 'lapsed');
+        Alert.alert('Request ended', networkChanged.message);
         reviewGrant.revoke();
         if (!this.rejecting) {
           this.rejecting = true;
@@ -531,6 +579,63 @@ export class SignRequestController {
 
   reject = async (): Promise<void> => {
     await this.endAndAdvance('declined');
+  };
+
+  /** The error when the request's network is no longer the active one. */
+  private networkChangedSinceReview(): Error | null {
+    try {
+      if (!this.binding) throw new Error('Request has no network binding');
+      assertActiveNetwork(this.binding.networkId);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  /**
+   * Switch and review: make the request's network active, then present the
+   * review without the row. A failed switch keeps the row with its error, so
+   * Reject stays available. Nothing is presented once the request has ended.
+   * The target is the request's own binding, not the gate it was presented
+   * with: the screen shows the row whenever another network becomes active.
+   */
+  private switchAndReview = async (): Promise<void> => {
+    const params = this.reviewParams;
+    const networkId = this.binding?.networkId;
+    if (
+      !params ||
+      !networkId ||
+      !isNetworkAvailable(networkId) ||
+      this.settled ||
+      this.switchingNetwork
+    )
+      return;
+    this.switchingNetwork = true;
+    let error: string | undefined;
+    try {
+      await ensureActiveNetwork(networkId);
+    } catch (switchError) {
+      console.warn(
+        'Network switch for a request failed:',
+        redactError(switchError)
+      );
+      error = `Couldn't switch to ${getNetworkConfig(networkId).name}. Try again, or reject the request.`;
+    } finally {
+      this.switchingNetwork = false;
+    }
+    if (this.settled || this.reviewParams !== params) return;
+    this.reviewParams = error
+      ? {
+          ...params,
+          networkGate: {
+            networkId,
+            activeNetworkId: getActiveNetworkId(),
+            canSwitch: true,
+            error,
+          },
+        }
+      : { ...params, networkGate: undefined };
+    this.surface.presentReview(this.reviewParams);
   };
 
   // Keep the guard set through removal: coordinator echoes and later ends do

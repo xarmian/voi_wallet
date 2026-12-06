@@ -1,4 +1,9 @@
-import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import {
+  chainIdFor,
+  DEFAULT_NETWORK_ID,
+  NETWORK_CONFIGURATIONS,
+} from '@/services/network/config';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 // Unit tests for the PR6.1 biometric-sign fix in TransactionAuthController.
 //
 // Regression fixed: the modal fired Face ID whenever the DEVICE had biometrics
@@ -185,6 +190,8 @@ async function initFlow(controller: TransactionAuthController) {
   await flush();
 }
 
+afterEach(() => setActiveNetworkResolver(() => DEFAULT_NETWORK_ID));
+
 beforeEach(() => {
   // clearMocks (jest config) wipes call records before each test; re-seed the
   // default implementations here.
@@ -362,6 +369,8 @@ describe('request-network signing authority', () => {
   });
 
   it('fails closed when auth preflight cannot resolve authority', async () => {
+    // Signing follows the active network: the request's network is active.
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
     (SecureKeyManager.getSigningInfo as jest.Mock).mockRejectedValueOnce(
       new Error('offline')
     );
@@ -381,6 +390,8 @@ describe('request-network signing authority', () => {
   });
 
   it('ignores stale metadata in flow selection and stamps the request network in the QR envelope', async () => {
+    // Signing follows the active network: the request's network is active.
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
     const sender = makeAccount('u2a-sender');
     const auth = makeAccount('u2a-auth');
     const txn = paymentTxn(sender.addr, {
@@ -455,6 +466,7 @@ describe('request-network signing authority', () => {
       NetworkId.ALGORAND_MAINNET
     );
     expect(net.getAccountRekeyInfo).toHaveBeenCalledWith(sender.addr, true);
+    setActiveNetworkResolver(() => DEFAULT_NETWORK_ID);
     expect(
       (await RemoteSignerService.createSigningRequest([txn], [sender.addr])).net
     ).toBe(NetworkId.VOI_MAINNET);
@@ -584,6 +596,7 @@ describe('remote batch submission ownership (TASK-418)', () => {
     FLOW_LAPSE_TITLE,
     FLOW_WITHHELD_BEFORE_SEND_MESSAGE,
   } = require('@/services/auth/flowLapse');
+  const activeNetworkScope = require('@/services/network/activeNetwork');
   const flowLapseScope = {
     flowLapsedSince,
     FLOW_LAPSE_TITLE,
@@ -617,6 +630,10 @@ describe('remote batch submission ownership (TASK-418)', () => {
       PENDING_TRANSACTION_ALERT,
       // The callbacks' flow-lapse withhold check (TASK-531).
       ...flowLapseScope,
+      // The callbacks' active-network check before their own submit (the
+      // real one: netId is the active network here).
+      assertActiveNetwork: activeNetworkScope.assertActiveNetwork,
+      NetworkChangedError: activeNetworkScope.NetworkChangedError,
       Toast: { show: noop },
       redactError: (e: unknown) => e,
       setIsSwapping: noop,
@@ -657,6 +674,8 @@ describe('remote batch submission ownership (TASK-418)', () => {
       surface,
       coordinator,
     });
+    // As start() leaves it: the request is bound to the active network.
+    (controller as any).binding = { networkId: netId };
     return {
       surface,
       coordinator,

@@ -1,6 +1,8 @@
 import algosdk from 'algosdk';
 import { EnvoiService, getEnvoi, EnvoiNameInfo } from '@/services/envoi';
 import { NetworkService } from '@/services/network';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import type { NetworkId } from '@/types/network';
 
 // Cache for formatted address results to maintain stable references
 const formatCache = new Map<
@@ -150,10 +152,12 @@ export const formatAddress = (
 
 /**
  * Resolve an input that could be either an address or Envoi name
- * Returns the resolved address or null if invalid
+ * Returns the resolved address or null if invalid. Names resolve on
+ * `networkId` (the active network unless given).
  */
 export const resolveAddressOrName = async (
-  input: string
+  input: string,
+  networkId: NetworkId = getActiveNetworkId()
 ): Promise<string | null> => {
   if (!input?.trim()) {
     return null;
@@ -169,9 +173,9 @@ export const resolveAddressOrName = async (
   // If it looks like an Envoi name and Envoi is enabled, try to resolve it
   if (
     EnvoiService.isValidNameFormat(trimmed) &&
-    NetworkService.getInstance().isFeatureAvailable('envoi')
+    NetworkService.getInstance(networkId).isFeatureAvailable('envoi')
   ) {
-    const envoiService = getEnvoi();
+    const envoiService = EnvoiService.forNetwork(networkId);
     const nameInfo = (await envoiService?.getAddress(trimmed)) ?? null;
     return nameInfo?.address || null;
   }
@@ -181,15 +185,19 @@ export const resolveAddressOrName = async (
 
 /**
  * Check if an input looks like an Envoi name rather than an address
- * Only returns true if Envoi is enabled on the current network
+ * Only returns true if Envoi is enabled on `networkId` (the active network
+ * unless given)
  */
-export const isLikelyEnvoiName = (input: string): boolean => {
+export const isLikelyEnvoiName = (
+  input: string,
+  networkId: NetworkId = getActiveNetworkId()
+): boolean => {
   if (!input?.trim()) {
     return false;
   }
 
-  // If Envoi is not enabled on current network, no input can be an Envoi name
-  if (!NetworkService.getInstance().isFeatureAvailable('envoi')) {
+  // If Envoi is not enabled on that network, no input can be an Envoi name
+  if (!NetworkService.getInstance(networkId).isFeatureAvailable('envoi')) {
     return false;
   }
 

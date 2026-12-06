@@ -29,7 +29,7 @@ import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useActiveAccount, useWalletStore } from '@/store/walletStore';
-import { AccountBalance, WalletAccount } from '@/types/wallet';
+import { WalletAccount } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { TokenSelector } from '@/components/swap/TokenSelector';
@@ -43,7 +43,11 @@ import AccountListModal from '@/components/account/AccountListModal';
 import WaitingForConfirmationModal from '@/components/common/WaitingForConfirmationModal';
 import { SwapService, SwapToken, UnifiedSwapQuote } from '@/services/swap';
 import { NetworkId } from '@/types/network';
-import tokenMappingService from '@/services/token-mapping';
+import { useCurrentNetwork } from '@/store/networkStore';
+import {
+  assertActiveNetwork,
+  NetworkChangedError,
+} from '@/services/network/activeNetwork';
 import { NetworkService } from '@/services/network';
 import { useSwapNetworkBalance } from '@/hooks/useSwapNetworkBalance';
 import { usePostQuantumSigner } from '@/hooks/usePostQuantumSigner';
@@ -63,7 +67,7 @@ import {
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
-import NetworkSelector from '@/components/network/NetworkSelector';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useIsSwapEnabled } from '@/store/experimentalStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
@@ -83,7 +87,27 @@ interface SwapScreenRouteParams {
 
 const NATIVE_TOKEN_ID = 0; // Native token ID for both VOI and ALGO
 
+/**
+ * Swap on the active network. Opened for a network that isn't active, it
+ * offers the switch first; the form is keyed on the network so a switch
+ * starts it again with that network's tokens.
+ */
 export default function SwapScreen() {
+  const route = useRoute();
+  const routeParams = route.params as SwapScreenRouteParams | undefined;
+  const network = useCurrentNetwork();
+  return (
+    <RouteNetworkGate
+      networkId={routeParams?.networkId}
+      title="Swap Tokens"
+      cancelLabel="Cancel"
+    >
+      <SwapForm key={network} />
+    </RouteNetworkGate>
+  );
+}
+
+function SwapForm() {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const navigation =
@@ -102,10 +126,9 @@ export default function SwapScreen() {
     }
   }, [isSwapEnabled, navigation]);
 
-  // Network state - initialized from route params or defaults to VOI_MAINNET
-  const [selectedNetwork, setSelectedNetwork] = useState<NetworkId>(
-    routeParams?.networkId || NetworkId.VOI_MAINNET
-  );
+  // Swaps are on the active network. A route network that isn't active never
+  // gets here, and a switch remounts the form (see SwapScreen).
+  const selectedNetwork = useCurrentNetwork();
 
   const activeAccount = useActiveAccount();
   const accountId = routeParams?.accountId || activeAccount?.id;
@@ -161,11 +184,11 @@ export default function SwapScreen() {
   // Account selector state
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
 
-  // Load initial tokens only on mount (not when network changes - handleNetworkChange handles that)
+  // Load initial tokens only on mount: a network switch remounts the form.
   useEffect(() => {
     loadInitialTokens();
     loadStoredSlippage();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount (comment above: NOT on network change — handleNetworkChange owns that); both loaders are read at the mount commit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load once on mount (comment above: a network switch remounts the form instead); both loaders are read at the mount commit.
   }, []);
 
   useEffect(() => {
@@ -404,202 +427,6 @@ export default function SwapScreen() {
     setSlippage(newSlippage);
   };
 
-  // Handle network change - try to find equivalent tokens on new network
-  const handleNetworkChange = async (networkId: NetworkId) => {
-    if (networkId === selectedNetwork) return;
-
-    // Store current input token info before resetting
-    const previousInputToken = inputToken;
-    const previousOutputToken = outputToken;
-    const previousNetwork = selectedNetwork;
-
-    // Reset basic swap state
-    setSelectedNetwork(networkId);
-    setQuote(null);
-    setQuoteError(null);
-
-    // Try to find equivalent tokens on the new network
-    const newProvider = SwapService.getProvider(networkId);
-
-    // Fetch balance for the new network to help select the right equivalent token
-    let newNetworkBalance: AccountBalance | null = null;
-    if (currentAccount?.address) {
-      try {
-        const networkService = NetworkService.getInstance(networkId);
-        newNetworkBalance = await networkService.getAccountBalance(
-          currentAccount.address
-        );
-      } catch (error) {
-        console.warn(
-          '[handleNetworkChange] Failed to fetch new network balance:',
-          redactError(error)
-        );
-      }
-    }
-
-    // Helper to get balance for an asset on the new network
-    const getAssetBalance = (assetId: number): bigint => {
-      if (!newNetworkBalance) return BigInt(0);
-      if (assetId === 0) return BigInt(newNetworkBalance.amount || 0);
-      const asset = newNetworkBalance.assets?.find((a) => {
-        const id = a.assetId ?? a.contractId;
-        return id === assetId;
-      });
-      return BigInt(asset?.amount || 0);
-    };
-
-    // Handle input token - try to find equivalent
-    let newInputToken: SwapToken | null = null;
-    if (previousInputToken) {
-      // Get all equivalent tokens (works both directions since mapping contains all tokens)
-      const mapping = tokenMappingService.getMappingForToken(
-        previousInputToken.id,
-        previousNetwork
-      );
-
-      console.log('[handleNetworkChange] Input token lookup:', {
-        previousTokenId: previousInputToken.id,
-        previousNetwork,
-        targetNetwork: networkId,
-        mapping: mapping?.mappingId,
-      });
-
-      let equivalentOnNewNetwork;
-      if (mapping) {
-        // Filter to tokens on target network
-        const equivalentsOnNewNetwork = mapping.tokens.filter(
-          (t) => t.networkId === networkId
-        );
-        console.log(
-          '[handleNetworkChange] Equivalents on new network:',
-          equivalentsOnNewNetwork
-        );
-
-        if (equivalentsOnNewNetwork.length === 1) {
-          equivalentOnNewNetwork = equivalentsOnNewNetwork[0];
-        } else if (equivalentsOnNewNetwork.length > 1) {
-          // Pick the one with highest balance
-          equivalentOnNewNetwork = equivalentsOnNewNetwork.reduce(
-            (best, current) => {
-              const bestBalance = getAssetBalance(best.assetId);
-              const currentBalance = getAssetBalance(current.assetId);
-              return currentBalance > bestBalance ? current : best;
-            }
-          );
-          console.log(
-            '[handleNetworkChange] Selected by balance:',
-            equivalentOnNewNetwork
-          );
-        }
-      }
-
-      console.log(
-        '[handleNetworkChange] Final equivalentOnNewNetwork:',
-        equivalentOnNewNetwork
-      );
-
-      if (equivalentOnNewNetwork) {
-        // Try to load from provider first for extra metadata (logoUrl, etc)
-        try {
-          const token = await newProvider.getTokenById(
-            equivalentOnNewNetwork.assetId
-          );
-          if (token) {
-            // Use provider token but ensure id matches mapping for consistency
-            newInputToken = {
-              ...token,
-              id: equivalentOnNewNetwork.assetId,
-            };
-          }
-        } catch (error) {
-          console.warn(
-            'Failed to load equivalent input token from provider:',
-            error
-          );
-        }
-
-        // If provider didn't have the token, construct from mapping data
-        if (!newInputToken) {
-          newInputToken = {
-            id: equivalentOnNewNetwork.assetId,
-            symbol: equivalentOnNewNetwork.symbol,
-            name: equivalentOnNewNetwork.symbol,
-            decimals: equivalentOnNewNetwork.decimals,
-          };
-        }
-      }
-    }
-    setInputToken(newInputToken);
-
-    // Handle output token - try to find equivalent
-    let newOutputToken: SwapToken | null = null;
-    if (previousOutputToken) {
-      // Get all equivalent tokens (works both directions since mapping contains all tokens)
-      const mapping = tokenMappingService.getMappingForToken(
-        previousOutputToken.id,
-        previousNetwork
-      );
-
-      let equivalentOnNewNetwork;
-      if (mapping) {
-        // Filter to tokens on target network
-        const equivalentsOnNewNetwork = mapping.tokens.filter(
-          (t) => t.networkId === networkId
-        );
-
-        if (equivalentsOnNewNetwork.length === 1) {
-          equivalentOnNewNetwork = equivalentsOnNewNetwork[0];
-        } else if (equivalentsOnNewNetwork.length > 1) {
-          // Pick the one with highest balance
-          equivalentOnNewNetwork = equivalentsOnNewNetwork.reduce(
-            (best, current) => {
-              const bestBalance = getAssetBalance(best.assetId);
-              const currentBalance = getAssetBalance(current.assetId);
-              return currentBalance > bestBalance ? current : best;
-            }
-          );
-        }
-      }
-
-      if (equivalentOnNewNetwork) {
-        // Try to load from provider first for extra metadata (logoUrl, etc)
-        try {
-          const token = await newProvider.getTokenById(
-            equivalentOnNewNetwork.assetId
-          );
-          if (token) {
-            // Use provider token but ensure id matches mapping for consistency
-            newOutputToken = {
-              ...token,
-              id: equivalentOnNewNetwork.assetId,
-            };
-          }
-        } catch (error) {
-          console.warn(
-            'Failed to load equivalent output token from provider:',
-            error
-          );
-        }
-
-        // If provider didn't have the token, construct from mapping data
-        if (!newOutputToken) {
-          newOutputToken = {
-            id: equivalentOnNewNetwork.assetId,
-            symbol: equivalentOnNewNetwork.symbol,
-            name: equivalentOnNewNetwork.symbol,
-            decimals: equivalentOnNewNetwork.decimals,
-          };
-        }
-      }
-    }
-    setOutputToken(newOutputToken);
-
-    // Keep the input amount if we found equivalent tokens, otherwise reset
-    if (!newInputToken) {
-      setInputAmount('');
-    }
-  };
-
   // Get swap provider info for branding
   const providerInfo = SwapService.getProviderInfo(selectedNetwork);
 
@@ -720,6 +547,9 @@ export default function SwapScreen() {
           Alert.alert(FLOW_LAPSE_TITLE, FLOW_WITHHELD_BEFORE_SEND_MESSAGE);
           return;
         }
+        // So does a network switch since review, also with no await between
+        // this check and the submit call.
+        assertActiveNetwork(selectedNetwork);
         // Submit transaction group
         const submitRes = await networkService.submitTransaction(signedTxns);
         txId = submitRes.txId;
@@ -816,6 +646,11 @@ export default function SwapScreen() {
       });
     } catch (error) {
       console.error('Error executing swap:', redactError(error));
+      // Nothing was signed for or sent on the network now active.
+      if (error instanceof NetworkChangedError) {
+        Alert.alert('Swap Failed', error.message);
+        return;
+      }
       // Submitted but not confirmed is not a failure (TASK-447).
       const unsettled = toUnsettledTransactionAlert(error);
       if (unsettled) {
@@ -1060,14 +895,6 @@ export default function SwapScreen() {
         />
 
         <KeyboardAwareScrollView contentContainerStyle={styles.scrollContent}>
-          {/* Network Selector */}
-          <NetworkSelector
-            selectedNetworkId={selectedNetwork}
-            onNetworkChange={handleNetworkChange}
-            disabled={isSwapping}
-            networks={[NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET]}
-          />
-
           {/* Balance load failure for the selected network. Shown only while
               there is still no balance: a stale-refresh failure over a balance
               we already have is not worth interrupting the swap for. */}

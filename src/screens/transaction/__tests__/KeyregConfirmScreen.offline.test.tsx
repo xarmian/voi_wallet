@@ -16,6 +16,10 @@ import KeyregConfirmScreen from '../KeyregConfirmScreen';
 
 const ADDRESS = 'OFFLINEACCOUNT';
 let mockParams: Record<string, unknown>;
+// The screen reads the active network from the network store.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
   useRoute: () => ({ params: mockParams }),

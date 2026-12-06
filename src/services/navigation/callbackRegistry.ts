@@ -39,6 +39,11 @@ export interface NavigationCallbacks {
   ) => Promise<void>;
   onReject?: (navigation?: CallbackNavigation) => Promise<void>;
   /**
+   * The request is for a network that isn't active: switch to it, then show
+   * the review. Resolves once the review (or the switch's error) is presented.
+   */
+  onSwitchNetwork?: (navigation?: CallbackNavigation) => Promise<void>;
+  /**
    * Called when the target screen is removed from the navigation stack,
    * however it was left (including the OS back button or a swipe-back). The
    * caller decides whether anything was left unanswered (TASK-257).

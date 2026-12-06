@@ -36,9 +36,9 @@ import RekeyToPostQuantum, {
   POST_QUANTUM_UPGRADE_CONFIRM_COPY,
 } from '@/components/rekey/RekeyToPostQuantum';
 import { useTheme } from '@/contexts/ThemeContext';
-import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
-import { NetworkService } from '@/services/network';
+import { getNetworkConfig } from '@/services/network/config';
+import { NetworkService, type RekeyInfo } from '@/services/network';
+import { useCurrentNetwork } from '@/store/networkStore';
 import { redactError } from '@/utils/logRedaction';
 import {
   PENDING_TRANSACTION_ALERT,
@@ -81,6 +81,12 @@ interface RekeyAccountParams {
 
 type RekeyFlow = 'standard' | 'ledger' | 'reverse' | 'airgap' | 'postquantum';
 
+/** The source account's rekey state on the active network. */
+type RekeyLookup =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'loaded'; info: RekeyInfo };
+
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
 export default function RekeyAccountScreen() {
@@ -93,9 +99,9 @@ export default function RekeyAccountScreen() {
   const loadAccountBalance = useWalletStore(
     (state) => state.loadAccountBalance
   );
-  const [selectedNetworkId, setSelectedNetworkId] = useState<NetworkId>(
-    NetworkId.VOI_MAINNET
-  );
+  // Rekeys are on the active network: the screen has no network of its own.
+  const networkId = useCurrentNetwork();
+  const networkName = getNetworkConfig(networkId).name;
   const [rekeyFlow, setRekeyFlow] = useState<RekeyFlow>('standard');
   const [pickedStandardAccount, setSelectedStandardAccount] =
     useState<OwnKeyAccount | null>(null);
@@ -110,8 +116,13 @@ export default function RekeyAccountScreen() {
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [networkRekeyInfo, setNetworkRekeyInfo] = useState<any>(null);
-  const [loadingRekeyInfo, setLoadingRekeyInfo] = useState(false);
+  // The lookup belongs to the network, address and attempt it ran for; a
+  // re-run for the same ones (a flow change) keeps the last answer meanwhile.
+  const [lookupRound, setLookupRound] = useState(0);
+  const [lookupResult, setLookupResult] = useState<{
+    key: string;
+    lookup: RekeyLookup;
+  } | null>(null);
   // Airgap verification state
   const [showVerificationFlow, setShowVerificationFlow] = useState(false);
   const [airgapVerified, setAirgapVerified] = useState(false);
@@ -169,9 +180,21 @@ export default function RekeyAccountScreen() {
     [wallet?.accounts, params.accountId]
   );
 
-  // Check if source account is rekeyed on the selected network
-  const isSourceRekeyed = networkRekeyInfo?.isRekeyed === true;
-  const networkAuthAddress = networkRekeyInfo?.authAddress;
+  const lookupKey = `${networkId}:${sourceAccount?.address}:${lookupRound}`;
+  const lookup: RekeyLookup =
+    lookupResult?.key === lookupKey
+      ? lookupResult.lookup
+      : { state: 'loading' };
+  const retryLookup = () => setLookupRound((round) => round + 1);
+  // Only a loaded, available answer says anything about the rekey. A failed
+  // or unavailable one is unknown: no rekey flow is offered on it.
+  const rekeyInfo =
+    lookup.state === 'loaded' && lookup.info.unavailable !== true
+      ? lookup.info
+      : null;
+  const rekeyStatusKnown = rekeyInfo !== null;
+  const isSourceRekeyed = rekeyInfo?.isRekeyed === true;
+  const networkAuthAddress = rekeyInfo?.authAddress;
 
   // For reverse rekey, we need:
   // 1. The auth address (current controller) in our wallet to sign the rekey transaction
@@ -224,9 +247,7 @@ export default function RekeyAccountScreen() {
   const canUpgrade =
     postQuantumOffered &&
     sourceKeyUsable &&
-    !loadingRekeyInfo &&
-    !!networkRekeyInfo &&
-    networkRekeyInfo.unavailable !== true &&
+    rekeyStatusKnown &&
     !isSourceRekeyed;
 
   // Repair: rekeyed here to an address that may be the post-quantum key this
@@ -270,7 +291,7 @@ export default function RekeyAccountScreen() {
     isSourceRekeyed &&
     !!networkAuthAddress &&
     repairKind !== null
-      ? `${selectedNetworkId}:${networkAuthAddress}:${repairKind}:${repairRound}`
+      ? `${networkId}:${networkAuthAddress}:${repairKind}:${repairRound}`
       : null;
   const [repairAnswer, setRepairAnswer] = useState<{
     key: string;
@@ -323,6 +344,7 @@ export default function RekeyAccountScreen() {
             ? canUpgrade
             : true;
   const isProceedDisabled =
+    !rekeyStatusKnown ||
     (rekeyFlow !== 'reverse' && !hasTargetSelection) ||
     // Custody can drop after the reverse flow was entered (TASK-425 U3).
     (rekeyFlow === 'reverse' && !canReverseRekey) ||
@@ -347,47 +369,47 @@ export default function RekeyAccountScreen() {
     };
   }, [authController]);
 
-  // Fetch network-specific rekey info when network or source account changes
+  // Look up the source's rekey state on the active network when the network,
+  // the source account, the flow or the attempt changes.
   useEffect(() => {
     if (!sourceAccount) {
       return;
     }
 
     let isCancelled = false;
+    const key = lookupKey;
 
     const fetchRekeyInfo = async () => {
-      setLoadingRekeyInfo(true);
       try {
-        const networkService = NetworkService.getInstance(selectedNetworkId);
-        const rekeyInfo = await networkService.getAccountRekeyInfo(
+        const networkService = NetworkService.getInstance(networkId);
+        const info = await networkService.getAccountRekeyInfo(
           sourceAccount.address
         );
 
         if (!isCancelled) {
-          setNetworkRekeyInfo(rekeyInfo);
+          setLookupResult({ key, lookup: { state: 'loaded', info } });
 
           // If we're in reverse flow but the account is not rekeyed on this network,
           // reset to standard flow
-          if (rekeyFlow === 'reverse' && !rekeyInfo.isRekeyed) {
+          if (rekeyFlow === 'reverse' && !info.isRekeyed) {
             setRekeyFlow('standard');
           }
-          // The upgrade is only for an account not rekeyed on this network.
-          if (rekeyFlow === 'postquantum' && rekeyInfo.isRekeyed) {
+          // The upgrade is only for an account known not to be rekeyed here.
+          if (
+            rekeyFlow === 'postquantum' &&
+            (info.isRekeyed || info.unavailable)
+          ) {
             setRekeyFlow('standard');
           }
         }
       } catch (error) {
         console.error('Failed to fetch rekey info:', redactError(error));
         if (!isCancelled) {
-          setNetworkRekeyInfo(null);
+          setLookupResult({ key, lookup: { state: 'failed' } });
           // Reset to standard flow on error
           if (rekeyFlow === 'reverse' || rekeyFlow === 'postquantum') {
             setRekeyFlow('standard');
           }
-        }
-      } finally {
-        if (!isCancelled) {
-          setLoadingRekeyInfo(false);
         }
       }
     };
@@ -397,7 +419,7 @@ export default function RekeyAccountScreen() {
     return () => {
       isCancelled = true;
     };
-  }, [sourceAccount, selectedNetworkId, rekeyFlow]);
+  }, [sourceAccount, networkId, rekeyFlow, lookupKey]);
 
   useEffect(() => {
     if (!sourceAccount || !wallet) {
@@ -442,7 +464,7 @@ export default function RekeyAccountScreen() {
           sourceAccount.address,
           targetAddress,
           wallet,
-          selectedNetworkId
+          networkId
         );
         if (!isCancelled) {
           setValidationErrors(errors);
@@ -472,7 +494,7 @@ export default function RekeyAccountScreen() {
     sourceAccount,
     wallet,
     isLedgerReady,
-    selectedNetworkId,
+    networkId,
     // Validation reads custody too; re-run it when a probe changes the answer.
     ownKeyAccounts,
     usableOwnKeyAccounts,
@@ -538,7 +560,7 @@ export default function RekeyAccountScreen() {
   );
 
   const handleProceed = () => {
-    if (!sourceAccount) {
+    if (!sourceAccount || !rekeyStatusKnown) {
       return;
     }
 
@@ -685,7 +707,6 @@ export default function RekeyAccountScreen() {
       return;
     }
     const sourceId = sourceAccount.id;
-    const networkId = selectedNetworkId;
     const authAddress = networkAuthAddress;
     const intro = `This account is rekeyed to ${formatAddress(authAddress)}, the post-quantum key made from its own recovery phrase`;
     const message =
@@ -840,11 +861,11 @@ export default function RekeyAccountScreen() {
       setCurrentRequest({
         type: 'rekey',
         account: sourceAccount,
-        networkId: selectedNetworkId,
+        networkId,
         rekeyParams: {
           fromAddress: sourceAccount.address,
           note: 'Upgrade to a post-quantum key',
-          networkId: selectedNetworkId,
+          networkId,
           postQuantumUpgrade: { sourceAccountId: sourceAccount.id },
         },
       });
@@ -857,7 +878,7 @@ export default function RekeyAccountScreen() {
     const request: UnifiedTransactionRequest = {
       type: rekeyFlow === 'reverse' ? 'rekey_reverse' : 'rekey',
       account: sourceAccount,
-      networkId: selectedNetworkId,
+      networkId,
       rekeyParams: {
         fromAddress: sourceAccount.address,
         rekeyToAddress:
@@ -866,7 +887,7 @@ export default function RekeyAccountScreen() {
           rekeyFlow === 'reverse'
             ? 'Remove rekey - return to self'
             : `Rekey to ${targetAccount?.label || 'account'}`,
-        networkId: selectedNetworkId,
+        networkId,
       },
     };
 
@@ -982,7 +1003,7 @@ export default function RekeyAccountScreen() {
 
         const message =
           rekeyFlow === 'postquantum'
-            ? `This account now signs with its post-quantum key on ${NETWORK_CONFIGURATIONS[selectedNetworkId].name}. Each send costs 3x the network fee.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
+            ? `This account now signs with its post-quantum key on ${networkName}. Each send costs 3x the network fee.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
             : rekeyFlow === 'reverse'
               ? `Account rekey has been removed successfully!\n\nYou now have full control of this account again.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
               : rekeyFlow === 'ledger'
@@ -1158,7 +1179,7 @@ export default function RekeyAccountScreen() {
               >
                 {formatAddress(sourceAccount.address)}
               </Text>
-              {loadingRekeyInfo ? (
+              {lookup.state === 'loading' ? (
                 <View style={styles.rekeyStatusContainer}>
                   <ActivityIndicator
                     size="small"
@@ -1173,6 +1194,49 @@ export default function RekeyAccountScreen() {
                     Checking rekey status...
                   </Text>
                 </View>
+              ) : !rekeyStatusKnown ? (
+                <>
+                  <View style={styles.rekeyStatusContainer}>
+                    <Ionicons
+                      name="alert-circle"
+                      size={14}
+                      color={theme.colors.warning}
+                    />
+                    <Text
+                      style={[
+                        styles.rekeyStatusNote,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      {`Couldn't check rekey status on ${networkName}`}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.repairButton,
+                      {
+                        borderColor: theme.colors.primary,
+                        backgroundColor: theme.colors.primaryLight,
+                      },
+                    ]}
+                    onPress={retryLookup}
+                    accessibilityRole="button"
+                  >
+                    <Ionicons
+                      name="refresh"
+                      size={16}
+                      color={theme.colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.repairButtonText,
+                        { color: theme.colors.primary },
+                      ]}
+                    >
+                      Retry
+                    </Text>
+                  </TouchableOpacity>
+                </>
               ) : isSourceRekeyed && networkAuthAddress ? (
                 <View style={styles.rekeyStatusContainer}>
                   <Ionicons
@@ -1203,8 +1267,7 @@ export default function RekeyAccountScreen() {
                 sourceKeyUsable &&
                 isSourceRekeyed &&
                 !!networkAuthAddress &&
-                signerHintApplies &&
-                !loadingRekeyInfo && (
+                signerHintApplies && (
                   <Text
                     testID="signer-mode-pq-hint"
                     style={[
@@ -1216,7 +1279,7 @@ export default function RekeyAccountScreen() {
                     it&apos;s missing, Wallet Mode can restore it.
                   </Text>
                 )}
-              {showRepair && !loadingRekeyInfo ? (
+              {showRepair && rekeyStatusKnown ? (
                 <TouchableOpacity
                   style={[
                     styles.repairButton,
@@ -1249,273 +1312,219 @@ export default function RekeyAccountScreen() {
           </View>
         </View>
 
-        {/* Network Selector */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-            Network
-          </Text>
-          <Text
-            style={[
-              styles.sectionSubtitle,
-              { color: theme.colors.textSecondary },
-            ]}
-          >
-            Select the network where the rekey operation will be performed
-          </Text>
-          <View style={styles.networkSelectorContainer}>
-            {Object.values(NETWORK_CONFIGURATIONS).map((config) => (
+        {/* Rekey Method Selection. Every rekey flow, here and below, waits
+            for a known rekey status. */}
+        {rekeyStatusKnown && (
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+              Rekey Method
+            </Text>
+            <View style={styles.rekeyTypeContainer}>
               <TouchableOpacity
-                key={config.id}
                 style={[
-                  styles.networkOption,
+                  styles.rekeyTypeOption,
                   {
                     backgroundColor: theme.colors.card,
                     borderColor: theme.colors.border,
                   },
-                  selectedNetworkId === config.id && {
+                  rekeyFlow === 'standard' && {
                     borderColor: theme.colors.primary,
                     backgroundColor: theme.colors.primaryLight,
                   },
                 ]}
-                onPress={() => {
-                  setSelectedNetworkId(config.id);
-                  // Reset validation when network changes
-                  setValidationErrors([]);
-                }}
+                onPress={handleStandardRekey}
                 disabled={isProcessing}
               >
-                <View
-                  style={[styles.networkDot, { backgroundColor: config.color }]}
+                <Ionicons
+                  name="swap-horizontal"
+                  size={20}
+                  color={
+                    rekeyFlow === 'standard'
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                  }
                 />
                 <Text
                   style={[
-                    styles.networkOptionText,
-                    { color: theme.colors.text },
-                    selectedNetworkId === config.id && {
-                      color: theme.colors.primary,
-                      fontWeight: '600',
+                    styles.rekeyTypeText,
+                    {
+                      color:
+                        rekeyFlow === 'standard'
+                          ? theme.colors.primary
+                          : theme.colors.textSecondary,
                     },
                   ]}
                 >
-                  {config.name}
+                  Rekey to Wallet Account
                 </Text>
-                {selectedNetworkId === config.id && (
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.rekeyTypeOption,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                  },
+                  rekeyFlow === 'ledger' && {
+                    borderColor: theme.colors.primary,
+                    backgroundColor: theme.colors.primaryLight,
+                  },
+                ]}
+                onPress={handleLedgerRekey}
+                disabled={isProcessing}
+              >
+                <Ionicons
+                  name="hardware-chip-outline"
+                  size={20}
+                  color={
+                    rekeyFlow === 'ledger'
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                  }
+                />
+                <Text
+                  style={[
+                    styles.rekeyTypeText,
+                    {
+                      color:
+                        rekeyFlow === 'ledger'
+                          ? theme.colors.primary
+                          : theme.colors.textSecondary,
+                    },
+                  ]}
+                >
+                  Rekey to Ledger Device
+                </Text>
+              </TouchableOpacity>
+
+              {airgapAccounts.length > 0 && (
+                <TouchableOpacity
+                  style={[
+                    styles.rekeyTypeOption,
+                    {
+                      backgroundColor: theme.colors.card,
+                      borderColor: theme.colors.border,
+                    },
+                    rekeyFlow === 'airgap' && {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                  ]}
+                  onPress={handleAirgapRekey}
+                  disabled={isProcessing}
+                >
                   <Ionicons
-                    name="checkmark-circle"
+                    name="phone-portrait-outline"
                     size={20}
-                    color={theme.colors.primary}
+                    color={
+                      rekeyFlow === 'airgap'
+                        ? theme.colors.primary
+                        : theme.colors.textSecondary
+                    }
                   />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
+                  <Text
+                    style={[
+                      styles.rekeyTypeText,
+                      {
+                        color:
+                          rekeyFlow === 'airgap'
+                            ? theme.colors.primary
+                            : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Rekey to Airgap Signer
+                  </Text>
+                </TouchableOpacity>
+              )}
 
-        {/* Rekey Method Selection */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-            Rekey Method
-          </Text>
-          <View style={styles.rekeyTypeContainer}>
-            <TouchableOpacity
-              style={[
-                styles.rekeyTypeOption,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                },
-                rekeyFlow === 'standard' && {
-                  borderColor: theme.colors.primary,
-                  backgroundColor: theme.colors.primaryLight,
-                },
-              ]}
-              onPress={handleStandardRekey}
-            >
-              <Ionicons
-                name="swap-horizontal"
-                size={20}
-                color={
-                  rekeyFlow === 'standard'
-                    ? theme.colors.primary
-                    : theme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.rekeyTypeText,
-                  {
-                    color:
-                      rekeyFlow === 'standard'
+              {canUpgrade ? (
+                <TouchableOpacity
+                  style={[
+                    styles.rekeyTypeOption,
+                    {
+                      backgroundColor: theme.colors.card,
+                      borderColor: theme.colors.border,
+                    },
+                    rekeyFlow === 'postquantum' && {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                  ]}
+                  onPress={handlePostQuantumRekey}
+                  disabled={isProcessing}
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={20}
+                    color={
+                      rekeyFlow === 'postquantum'
                         ? theme.colors.primary
-                        : theme.colors.textSecondary,
-                  },
-                ]}
-              >
-                Rekey to Wallet Account
-              </Text>
-            </TouchableOpacity>
+                        : theme.colors.textSecondary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.rekeyTypeText,
+                      {
+                        color:
+                          rekeyFlow === 'postquantum'
+                            ? theme.colors.primary
+                            : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Upgrade to Post-quantum Key
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
 
-            <TouchableOpacity
-              style={[
-                styles.rekeyTypeOption,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                },
-                rekeyFlow === 'ledger' && {
-                  borderColor: theme.colors.primary,
-                  backgroundColor: theme.colors.primaryLight,
-                },
-              ]}
-              onPress={handleLedgerRekey}
-            >
-              <Ionicons
-                name="hardware-chip-outline"
-                size={20}
-                color={
-                  rekeyFlow === 'ledger'
-                    ? theme.colors.primary
-                    : theme.colors.textSecondary
-                }
-              />
-              <Text
-                style={[
-                  styles.rekeyTypeText,
-                  {
-                    color:
-                      rekeyFlow === 'ledger'
+              {isSourceRekeyed ? (
+                <TouchableOpacity
+                  style={[
+                    styles.rekeyTypeOption,
+                    {
+                      backgroundColor: theme.colors.card,
+                      borderColor: theme.colors.border,
+                    },
+                    rekeyFlow === 'reverse' && {
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                  ]}
+                  onPress={handleReverseRekey}
+                  disabled={isProcessing}
+                >
+                  <Ionicons
+                    name="return-up-back"
+                    size={20}
+                    color={
+                      rekeyFlow === 'reverse'
                         ? theme.colors.primary
-                        : theme.colors.textSecondary,
-                  },
-                ]}
-              >
-                Rekey to Ledger Device
-              </Text>
-            </TouchableOpacity>
-
-            {airgapAccounts.length > 0 && (
-              <TouchableOpacity
-                style={[
-                  styles.rekeyTypeOption,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                  rekeyFlow === 'airgap' && {
-                    borderColor: theme.colors.primary,
-                    backgroundColor: theme.colors.primaryLight,
-                  },
-                ]}
-                onPress={handleAirgapRekey}
-              >
-                <Ionicons
-                  name="phone-portrait-outline"
-                  size={20}
-                  color={
-                    rekeyFlow === 'airgap'
-                      ? theme.colors.primary
-                      : theme.colors.textSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.rekeyTypeText,
-                    {
-                      color:
-                        rekeyFlow === 'airgap'
-                          ? theme.colors.primary
-                          : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Rekey to Airgap Signer
-                </Text>
-              </TouchableOpacity>
-            )}
-
-            {canUpgrade ? (
-              <TouchableOpacity
-                style={[
-                  styles.rekeyTypeOption,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                  rekeyFlow === 'postquantum' && {
-                    borderColor: theme.colors.primary,
-                    backgroundColor: theme.colors.primaryLight,
-                  },
-                ]}
-                onPress={handlePostQuantumRekey}
-              >
-                <Ionicons
-                  name="shield-checkmark-outline"
-                  size={20}
-                  color={
-                    rekeyFlow === 'postquantum'
-                      ? theme.colors.primary
-                      : theme.colors.textSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.rekeyTypeText,
-                    {
-                      color:
-                        rekeyFlow === 'postquantum'
-                          ? theme.colors.primary
-                          : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Upgrade to Post-quantum Key
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-
-            {isSourceRekeyed ? (
-              <TouchableOpacity
-                style={[
-                  styles.rekeyTypeOption,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                  rekeyFlow === 'reverse' && {
-                    borderColor: theme.colors.primary,
-                    backgroundColor: theme.colors.primaryLight,
-                  },
-                ]}
-                onPress={handleReverseRekey}
-              >
-                <Ionicons
-                  name="return-up-back"
-                  size={20}
-                  color={
-                    rekeyFlow === 'reverse'
-                      ? theme.colors.primary
-                      : theme.colors.textSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.rekeyTypeText,
-                    {
-                      color:
-                        rekeyFlow === 'reverse'
-                          ? theme.colors.primary
-                          : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Remove Rekey (Return to Self)
-                </Text>
-              </TouchableOpacity>
-            ) : null}
+                        : theme.colors.textSecondary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.rekeyTypeText,
+                      {
+                        color:
+                          rekeyFlow === 'reverse'
+                            ? theme.colors.primary
+                            : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Remove Rekey (Return to Self)
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
-        </View>
+        )}
 
-        {rekeyFlow === 'standard' && (
+        {rekeyStatusKnown && rekeyFlow === 'standard' && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
               Select New Signing Account
@@ -1605,7 +1614,7 @@ export default function RekeyAccountScreen() {
           </View>
         )}
 
-        {rekeyFlow === 'ledger' && (
+        {rekeyStatusKnown && rekeyFlow === 'ledger' && (
           <View style={styles.section}>
             <RekeyToLedger
               ledgerAccounts={ledgerAccounts}
@@ -1620,16 +1629,14 @@ export default function RekeyAccountScreen() {
           </View>
         )}
 
-        {isPostQuantumFlow && (
+        {rekeyStatusKnown && isPostQuantumFlow && (
           <View style={styles.section}>
-            <RekeyToPostQuantum
-              networkName={NETWORK_CONFIGURATIONS[selectedNetworkId].name}
-            />
+            <RekeyToPostQuantum networkName={networkName} />
           </View>
         )}
 
         {/* Airgap Signer Selection */}
-        {rekeyFlow === 'airgap' && (
+        {rekeyStatusKnown && rekeyFlow === 'airgap' && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
               Select Airgap Signer
@@ -1727,7 +1734,10 @@ export default function RekeyAccountScreen() {
               <View
                 style={[
                   styles.reverseRekeyInfo,
-                  { backgroundColor: theme.colors.successLight, marginTop: 12 },
+                  {
+                    backgroundColor: theme.colors.successLight,
+                    marginTop: 12,
+                  },
                 ]}
               >
                 <Ionicons
@@ -1749,7 +1759,7 @@ export default function RekeyAccountScreen() {
         )}
 
         {/* Reverse Rekey Explanation */}
-        {isReverseFlow && (
+        {rekeyStatusKnown && isReverseFlow && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
               Remove Rekey
@@ -1780,7 +1790,7 @@ export default function RekeyAccountScreen() {
         )}
 
         {/* Validation Results (the upgrade's target doesn't exist yet) */}
-        {hasTargetSelection && !isPostQuantumFlow && (
+        {rekeyStatusKnown && hasTargetSelection && !isPostQuantumFlow && (
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
               Validation
@@ -1852,7 +1862,6 @@ export default function RekeyAccountScreen() {
             )}
           </View>
         )}
-
         {/* Warning Section */}
         <View
           style={[
@@ -1945,7 +1954,7 @@ export default function RekeyAccountScreen() {
       {showVerificationFlow && selectedAirgapAccount && (
         <AirgapVerificationFlow
           targetAccount={selectedAirgapAccount}
-          networkId={selectedNetworkId}
+          networkId={networkId}
           onVerificationSuccess={() => {
             setAirgapVerified(true);
             setShowVerificationFlow(false);
@@ -2123,6 +2132,12 @@ const styles = StyleSheet.create({
     marginLeft: 6,
     fontFamily: 'monospace',
   },
+  // A sentence, not an address: the body font, wrapping inside the card.
+  rekeyStatusNote: {
+    fontSize: 12,
+    marginLeft: 6,
+    flexShrink: 1,
+  },
   // Lines up under the status text: its 14px icon plus that text's margin.
   signerModeHint: {
     fontSize: 12,
@@ -2155,29 +2170,6 @@ const styles = StyleSheet.create({
     marginLeft: 12,
     flex: 1,
     lineHeight: 20,
-  },
-  networkSelectorContainer: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  networkOption: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    gap: 8,
-  },
-  networkDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-  },
-  networkOptionText: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '500',
   },
   verificationBadge: {
     marginLeft: 8,

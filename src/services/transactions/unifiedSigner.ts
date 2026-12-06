@@ -21,6 +21,10 @@ import {
   chainIdFor,
 } from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  assertActiveNetwork,
+  getActiveNetworkId,
+} from '@/services/network/activeNetwork';
 import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
@@ -1391,8 +1395,10 @@ export class UnifiedTransactionSigner {
 
     try {
       const networkId = request.keyregParams.networkId || request.networkId;
+      // The network the transaction is built for; submitted only while active.
+      const submitNetworkId = networkId ?? getActiveNetworkId();
       const { NetworkService } = await import('@/services/network');
-      const networkService = NetworkService.getInstance(networkId);
+      const networkService = NetworkService.getInstance(submitNetworkId);
       const fee = await senderFeeParams(
         networkService,
         request.keyregParams.address,
@@ -1469,6 +1475,7 @@ export class UnifiedTransactionSigner {
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });
       // Cancel stops the send up to here, never after it is issued.
       if (signal?.aborted) throw new Error('Signing cancelled');
+      assertActiveNetwork(submitNetworkId);
       callbacks?.onNetworkSubmit?.();
 
       const txId = await submitAndConfirm(networkService, signedTxnBlob);
@@ -1506,8 +1513,10 @@ export class UnifiedTransactionSigner {
 
     try {
       const networkId = request.applParams.networkId || request.networkId;
+      // The network the transaction is built for; submitted only while active.
+      const submitNetworkId = networkId ?? getActiveNetworkId();
       const { NetworkService } = await import('@/services/network');
-      const networkService = NetworkService.getInstance(networkId);
+      const networkService = NetworkService.getInstance(submitNetworkId);
       const fee = await senderFeeParams(
         networkService,
         request.applParams.senderAddress,
@@ -1557,6 +1566,7 @@ export class UnifiedTransactionSigner {
       callbacks?.onLedgerSigned?.({ index: 1, total: 1 });
       // Cancel stops the send up to here, never after it is issued.
       if (signal?.aborted) throw new Error('Signing cancelled');
+      assertActiveNetwork(submitNetworkId);
       callbacks?.onNetworkSubmit?.();
 
       const txId = await submitAndConfirm(networkService, signedTxnBlob);

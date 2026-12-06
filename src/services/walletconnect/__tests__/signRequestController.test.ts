@@ -25,6 +25,8 @@ import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
 import { resolveV1Chain } from '../v1/config';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import {
   SignRequestController,
   NavigationTargetGoneError,
@@ -175,6 +177,8 @@ async function handOff(version?: number) {
   if (version === 1) {
     request.params.chainId = 416001;
     mockApproved = [`${ALGORAND_MAINNET_CHAIN_DATA.chainId}:${owner.addr}`];
+    // Signing follows the active network: the v1 chain's network is active.
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
   }
   const h = await setup(request, version);
   await h.controller.start();
@@ -245,6 +249,7 @@ beforeEach(async () => {
 afterEach(() => {
   coordinator.__resetForTests();
   jest.restoreAllMocks();
+  setActiveNetworkResolver(() => DEFAULT_NETWORK_ID);
 });
 
 it('REGRESSION reject sent records once and leaves with exact toast', async () => {
@@ -414,7 +419,7 @@ it.each([
   ['missing chain id', 'load-failed', 'Malformed request: missing chain id'],
   [
     'unsupported network',
-    'load-failed',
+    'unsupported-chain',
     'This request targets a network this wallet does not support.',
   ],
   [

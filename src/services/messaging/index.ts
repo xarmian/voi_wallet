@@ -16,7 +16,8 @@ import { TransactionService, TransactionParams } from '@/services/transactions';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
-import { NetworkId } from '@/types/network';
+import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
 import { WalletAccount } from '@/types/wallet';
 import {
@@ -151,6 +152,10 @@ export class MessagingService {
       );
     }
 
+    // Signs on the messaging network, and only while it is active.
+    const networkId = messagingNetworkId();
+    assertActiveNetwork(networkId);
+
     // Get the private key to extract sender's public key
     const privateKey = await AccountSecureStorage.getPrivateKey(
       account.id,
@@ -178,7 +183,7 @@ export class MessagingService {
         amount: 0,
         note: noteString,
         assetType: 'voi',
-        networkId: NetworkId.VOI_MAINNET,
+        networkId,
       };
 
       // Send the transaction. `confirmed` reflects whether the note tx actually
@@ -386,7 +391,7 @@ export class MessagingService {
     afterRound?: number,
     beforeRound?: number
   ): Promise<Message[]> {
-    const networkService = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
     // Fetch payment transactions for the user
@@ -697,7 +702,7 @@ export class MessagingService {
     stop: DrainStop;
     maxId: number | null;
   }> {
-    const networkService = NetworkService.getInstance(NetworkId.VOI_MAINNET);
+    const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
     // The Algorand indexer exposes no ingestion-ordered id, so it can't drive

@@ -47,6 +47,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useIsSwapEnabled } from '@/store/experimentalStore';
+import { useCurrentNetwork } from '@/store/networkStore';
 
 interface MultiNetworkAssetRouteParams {
   assetName: string;
@@ -74,6 +75,7 @@ export default function MultiNetworkAssetScreen() {
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const isSwapEnabled = useIsSwapEnabled();
+  const currentNetwork = useCurrentNetwork();
   const { assetName, assetId, accountId, mappingId, networkId } =
     route.params as MultiNetworkAssetRouteParams;
 
@@ -255,14 +257,42 @@ export default function MultiNetworkAssetScreen() {
     [navigation, assetName, accountId, mappingId]
   );
 
+  // Send and Swap sign on the active network, so they open on the holding
+  // that has funds, preferring the active network, then the asset's primary
+  // network, then any network (an empty opt-in is not a holding); a network
+  // that isn't active gets the switch on the screen they open. With funds
+  // nowhere, the active network's entry, else the primary network's.
+  const chooseSource = useCallback(
+    (eligible: (networkId: NetworkId) => boolean) => {
+      const sources = (mappedAsset?.sourceBalances ?? []).filter((source) =>
+        eligible(source.networkId)
+      );
+      const funded = sources.filter(
+        (source) => BigInt(source.balance.amount) > 0n
+      );
+      const on = (list: typeof sources, networkId?: NetworkId) =>
+        list.find((source) => source.networkId === networkId);
+      return (
+        on(funded, currentNetwork) ??
+        on(funded, mappedAsset?.primaryNetwork) ??
+        funded[0] ??
+        on(sources, currentNetwork) ??
+        on(sources, mappedAsset?.primaryNetwork) ??
+        sources[0]
+      );
+    },
+    [mappedAsset, currentNetwork]
+  );
+
   const handleSend = useCallback(() => {
-    // Pass mappingId so SendScreen can show all network options for this asset
+    const source = chooseSource(() => true);
+    // Pass mappingId so SendScreen knows this is a multi-network asset
     navigation.navigate('Send', {
       assetName,
-      assetId,
+      assetId: source ? source.balance.assetId : assetId,
       accountId,
-      mappingId, // CRITICAL: Pass mappingId so SendScreen knows this is a multi-network asset
-      networkId: mappedAsset?.primaryNetwork, // Default to primary network
+      mappingId,
+      networkId: source ? source.networkId : mappedAsset?.primaryNetwork,
     });
   }, [
     navigation,
@@ -270,25 +300,17 @@ export default function MultiNetworkAssetScreen() {
     assetId,
     accountId,
     mappingId,
+    chooseSource,
     mappedAsset?.primaryNetwork,
   ]);
 
   const handleSwap = useCallback(() => {
     if (!mappedAsset) return;
 
-    // Check if primary network supports swap, otherwise find first swappable network
-    const primaryNetworkSwappable = SwapService.isSwapAvailable(
-      mappedAsset.primaryNetwork
+    // The same choice, among the networks where swap is available.
+    const targetSource = chooseSource((networkId) =>
+      SwapService.isSwapAvailable(networkId)
     );
-
-    // Find the source balance for the target network
-    const targetSource = primaryNetworkSwappable
-      ? mappedAsset.sourceBalances.find(
-          (s) => s.networkId === mappedAsset.primaryNetwork
-        )
-      : mappedAsset.sourceBalances.find((source) =>
-          SwapService.isSwapAvailable(source.networkId)
-        );
 
     if (!targetSource) return;
 
@@ -298,7 +320,7 @@ export default function MultiNetworkAssetScreen() {
       accountId,
       networkId: targetSource.networkId,
     });
-  }, [navigation, assetName, accountId, mappedAsset]);
+  }, [navigation, assetName, accountId, mappedAsset, chooseSource]);
 
   const handleReceive = useCallback(() => {
     // Navigate to Receive screen

@@ -8,8 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -20,9 +19,10 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore, useActiveAccount } from '@/store/walletStore';
-import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
@@ -32,6 +32,7 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 // Algorand zero address (used as template placeholder)
 const ZERO_ADDRESS =
@@ -41,13 +42,26 @@ type AppCallConfirmScreenRouteProp = RouteProp<
   RootStackParamList,
   'AppCallConfirm'
 >;
-type AppCallConfirmScreenNavigationProp = NativeStackNavigationProp<
-  RootStackParamList,
-  'AppCallConfirm'
->;
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-reject
+ * in place of its content, which renders only on the active network.
+ */
 export default function AppCallConfirmScreen() {
-  const navigation = useNavigation<AppCallConfirmScreenNavigationProp>();
+  const route = useRoute<AppCallConfirmScreenRouteProp>();
+  return (
+    <RouteNetworkGate
+      padBottom
+      networkId={route.params?.networkId}
+      title="Application Call"
+      cancelLabel="Reject"
+    >
+      <AppCallConfirmContent />
+    </RouteNetworkGate>
+  );
+}
+
+function AppCallConfirmContent() {
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
@@ -71,7 +85,8 @@ export default function AppCallConfirmScreen() {
   // Find the account that matches the sender address
   const account = wallet?.accounts.find((acc) => acc.address === senderAddress);
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
   // The requested fee plus a post-quantum signer's surcharge, when it has one.
   const signerFee = useTransactionFeeEstimate(
@@ -166,9 +181,10 @@ export default function AppCallConfirmScreen() {
     setShowAuthModal(true);
   }, [account, senderAddress, params, networkId]);
 
+  const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
-    navigation.goBack();
-  }, [navigation]);
+    leave();
+  }, [leave]);
 
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
@@ -185,7 +201,7 @@ export default function AppCallConfirmScreen() {
             : undefined;
       if (unsettled) {
         Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: () => navigation.goBack() },
+          { text: 'OK', onPress: leave },
         ]);
       } else if (success && result?.transactionId) {
         Alert.alert(
@@ -194,7 +210,7 @@ export default function AppCallConfirmScreen() {
           [
             {
               text: 'OK',
-              onPress: () => navigation.goBack(),
+              onPress: leave,
             },
           ]
         );
@@ -212,7 +228,7 @@ export default function AppCallConfirmScreen() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [navigation]
+    [leave]
   );
 
   const handleAuthCancel = useCallback(() => {

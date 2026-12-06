@@ -8,25 +8,23 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { formatAddress } from '@/utils/address';
-import { NetworkId } from '@/types/network';
+import type { NetworkId } from '@/types/network';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 type AppInfoModalRouteProp = RouteProp<RootStackParamList, 'AppInfoModal'>;
-type AppInfoModalNavigationProp = NativeStackNavigationProp<
-  RootStackParamList,
-  'AppInfoModal'
->;
 
 interface AppInfoParams {
   appId: number;
@@ -57,8 +55,26 @@ interface AppInfo {
   };
 }
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-cancel
+ * in place of its content, which renders only on the active network.
+ */
 export default function AppInfoModal() {
-  const navigation = useNavigation<AppInfoModalNavigationProp>();
+  const route = useRoute<AppInfoModalRouteProp>();
+  return (
+    <RouteNetworkGate
+      padBottom
+      networkId={route.params?.networkId}
+      title="Application Info"
+      cancelLabel="Cancel"
+    >
+      <AppInfoContent />
+    </RouteNetworkGate>
+  );
+}
+
+function AppInfoContent() {
+  const leave = useLeaveRoute();
   const route = useRoute<AppInfoModalRouteProp>();
   const params = route.params as AppInfoParams;
   const styles = useThemedStyles(createStyles);
@@ -71,7 +87,8 @@ export default function AppInfoModal() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
 
   useEffect(() => {
@@ -226,9 +243,7 @@ export default function AppInfoModal() {
     }
   };
 
-  const handleClose = () => {
-    navigation.goBack();
-  };
+  const handleClose = leave;
 
   if (isLoading) {
     return (
