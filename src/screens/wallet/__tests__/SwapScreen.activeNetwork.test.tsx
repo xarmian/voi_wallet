@@ -227,6 +227,19 @@ it('a route network that is not active shows the switch prompt; Cancel goes back
   await view.unmount();
 });
 
+it('on a network without swap shows only a notice, and asks no provider', async () => {
+  useNetworkStore.setState({ currentNetwork: 'algorand-testnet' });
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(
+    view.getByText("Swap Tokens isn't available on Algorand Testnet")
+  ).toBeTruthy();
+  expect(view.queryByPlaceholderText('0.0')).toBeNull();
+  expect(view.queryByText('Review Swap')).toBeNull();
+  expect(mockProviderNetworks).toEqual([]);
+  await view.unmount();
+});
+
 it('a switch after signing withholds the submit and says why', async () => {
   const { view, onSuccess } = await reviewed();
   useNetworkStore.setState({ currentNetwork: ALGO });

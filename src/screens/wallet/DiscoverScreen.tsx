@@ -9,6 +9,7 @@ import ThemedWebView, {
   ThemedWebViewRef,
 } from '@/components/common/ThemedWebView';
 import { redactSensitiveForLog } from '@/utils/logRedaction';
+import { CapabilityGate } from '@/components/network/CapabilityGate';
 
 const DISCOVER_BASE_URL =
   NETWORK_REGISTRY.find((cfg) => cfg.capabilities.discover)?.capabilities
@@ -16,7 +17,16 @@ const DISCOVER_BASE_URL =
 
 type DiscoverScreenRouteProp = RouteProp<MainTabParamList, 'Discover'>;
 
+/** Discover is one network's: on another the tab shows only a notice. */
 export default function DiscoverScreen() {
+  return (
+    <CapabilityGate capability="discover" title="Discover">
+      <Discover />
+    </CapabilityGate>
+  );
+}
+
+function Discover() {
   const route = useRoute<DiscoverScreenRouteProp>();
   const webViewRef = useRef<ThemedWebViewRef>(null);
   const { theme } = useTheme();

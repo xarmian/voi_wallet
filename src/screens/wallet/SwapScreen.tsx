@@ -69,6 +69,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { useIsSwapEnabled } from '@/store/experimentalStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
@@ -90,8 +91,9 @@ const NATIVE_TOKEN_ID = 0; // Native token ID for both VOI and ALGO
 
 /**
  * Swap on the active network. Opened for a network that isn't active, it
- * offers the switch first; the form is keyed on the network so a switch
- * starts it again with that network's tokens.
+ * offers the switch first; on a network without swap it shows only a notice.
+ * The form is keyed on the network so a switch starts it again with that
+ * network's tokens.
  */
 export default function SwapScreen() {
   const route = useRoute();
@@ -103,7 +105,9 @@ export default function SwapScreen() {
       title="Swap Tokens"
       cancelLabel="Cancel"
     >
-      <SwapForm key={network} />
+      <CapabilityGate capability="swap" title="Swap Tokens">
+        <SwapForm key={network} />
+      </CapabilityGate>
     </RouteNetworkGate>
   );
 }
