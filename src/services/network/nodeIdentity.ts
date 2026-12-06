@@ -3,8 +3,9 @@
  * URL or token, on every switch to it, and in the background at launch. The
  * algod (`/v2/transactions/params`) and the indexer (the block at its
  * `/health` round) must both answer, with no redirect, as the expected genesis
- * ID and hash. Errors carry a fixed message: never the node's body, the URL
- * or a token.
+ * ID and hash. A request the node didn't reach, or that a gateway answered
+ * 502, 503 or 504, is sent once more after a short pause. Errors carry a fixed
+ * message: never the node's body, the URL or a token.
  */
 import { NetworkError, type NetworkConfiguration } from '@/types/network';
 import { withTimeout } from '@/utils/withTimeout';
@@ -17,6 +18,8 @@ import {
 } from './noRedirectFetch';
 
 export const NODE_CHECK_TIMEOUT_MS = 10_000;
+/** The pause before a node request's one retry. */
+export const NODE_RETRY_DELAY_MS = 1_000;
 
 export type NodeService = 'algod' | 'indexer';
 export type NodeCheckReason =
@@ -27,6 +30,7 @@ export type NodeCheckReason =
   | 'mismatch'
   | 'no-blocks'
   | 'bad-response'
+  | 'unavailable'
   | 'tokens-unreadable';
 
 export interface ReportedGenesis {
@@ -55,6 +59,8 @@ function messageFor(
       return 'The indexer has no blocks yet.';
     case 'bad-response':
       return `${node} gave an unexpected answer.`;
+    case 'unavailable':
+      return `${node} is busy or unavailable. Try again.`;
     case 'tokens-unreadable':
       return "Couldn't read saved node tokens. Try again.";
   }
@@ -92,24 +98,60 @@ function shown(value: unknown): string {
     : '?';
 }
 
-async function get(
+/** Gateway answers a public node's front end gives while the node is busy. */
+const RETRIED_STATUSES = new Set([502, 503, 504]);
+
+const pause = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * One request. A network error is `undefined`; a refused redirect, a final
+ * address on http and a 401 or 403 throw, since a retry can't change them.
+ */
+async function request(
   service: NodeService,
   url: string,
   headers: Record<string, string>
-): Promise<NoRedirectResponse> {
+): Promise<NoRedirectResponse | undefined> {
   let response: NoRedirectResponse;
   try {
     response = await fetchNoRedirect(url, { headers });
   } catch (error) {
     if (error instanceof RedirectRefusedError)
       throw new NodeCheckError('redirect', service);
-    throw new NodeCheckError('unreachable', service);
+    return undefined;
   }
   if (response.url && !response.url.startsWith('https:'))
     throw new NodeCheckError('insecure-redirect', service);
   if (response.status === 401 || response.status === 403)
     throw new NodeCheckError(
       'unauthorized',
+      service,
+      undefined,
+      response.status
+    );
+  return response;
+}
+
+/**
+ * A request, sent once more after a pause when the node wasn't reached or
+ * answered 502, 503 or 504 (all inside the check's time bound). A 5xx still
+ * there after that is `unavailable`.
+ */
+async function get(
+  service: NodeService,
+  url: string,
+  headers: Record<string, string>
+): Promise<NoRedirectResponse> {
+  let response = await request(service, url, headers);
+  if (response === undefined || RETRIED_STATUSES.has(response.status)) {
+    await pause(NODE_RETRY_DELAY_MS);
+    response = await request(service, url, headers);
+  }
+  if (response === undefined) throw new NodeCheckError('unreachable', service);
+  if (response.status >= 500)
+    throw new NodeCheckError(
+      'unavailable',
       service,
       undefined,
       response.status

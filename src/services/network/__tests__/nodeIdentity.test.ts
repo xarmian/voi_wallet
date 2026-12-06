@@ -10,7 +10,11 @@ jest.mock('expo/fetch', () => ({
 }));
 
 import { Buffer } from 'buffer';
-import { checkNodeIdentity, NodeCheckError } from '../nodeIdentity';
+import {
+  checkNodeIdentity,
+  NODE_RETRY_DELAY_MS,
+  NodeCheckError,
+} from '../nodeIdentity';
 import { NoRedirectHTTPClient } from '../noRedirectFetch';
 import { isAlreadySubmittedError } from '../alreadySubmitted';
 import { setCustomNetworks } from '../config';
@@ -37,15 +41,28 @@ const input = {
 };
 const OTHER_HASH = Buffer.alloc(32, 3).toString('base64');
 
-async function failure(): Promise<NodeCheckError> {
-  try {
-    await checkNodeIdentity(input);
-  } catch (error) {
-    expect(error).toBeInstanceOf(NodeCheckError);
-    return error as NodeCheckError;
-  }
-  throw new Error('the check passed');
+/** Runs the check on fake timers, past the retry pause, to its result. */
+async function settled(): Promise<unknown> {
+  jest.useFakeTimers();
+  const result = checkNodeIdentity(input).then(
+    () => 'passed',
+    (error: unknown) => error
+  );
+  await jest.advanceTimersByTimeAsync(NODE_RETRY_DELAY_MS);
+  return result;
 }
+
+async function failure(): Promise<NodeCheckError> {
+  const error = await settled();
+  if (error === 'passed') throw new Error('the check passed');
+  expect(error).toBeInstanceOf(NodeCheckError);
+  return error as NodeCheckError;
+}
+
+/** How many requests went to URLs ending in `suffix`. */
+const requestsTo = (suffix: string) =>
+  mockFetch.mock.calls.filter(([url]) => (url as string).endsWith(suffix))
+    .length;
 
 /** Answers as `nodesAnswering()` except where `override` returns a response. */
 function answering(override: (url: string) => unknown) {
@@ -243,11 +260,112 @@ it('a 500 whose body echoes the token gives a message without it', async () => {
       : undefined
   );
   const error = await failure();
-  expect([error.reason, error.service]).toEqual(['bad-response', 'algod']);
-  expect(error.message).toBe('The algod node gave an unexpected answer.');
+  expect([error.reason, error.service]).toEqual(['unavailable', 'algod']);
+  expect(error.message).toBe(
+    'The algod node is busy or unavailable. Try again.'
+  );
   const everything = `${error.message} ${error.stack} ${JSON.stringify(error)}`;
   expect(everything).not.toContain(ALGOD_TOKEN);
   expect(everything).not.toContain('algod.fixture.example');
+});
+
+describe('a busy node gets one retry', () => {
+  /** Answers `status` to the first `times` requests ending in `suffix`. */
+  function failingFirst(suffix: string, status: number | 'network', times = 1) {
+    let left = times;
+    answering((url) => {
+      if (!url.endsWith(suffix) || left <= 0) return undefined;
+      left -= 1;
+      return status === 'network'
+        ? Promise.reject(new TypeError('Network request failed'))
+        : fakeResponse({ message: 'gateway' }, status);
+    });
+  }
+
+  it.each([502, 503, 504])(
+    'a %i and then a 200 passes, after a pause',
+    async (status) => {
+      failingFirst('/v2/transactions/params', status);
+      await expect(settled()).resolves.toBe('passed');
+      expect(requestsTo('/v2/transactions/params')).toBe(2);
+    }
+  );
+
+  it('the second request waits the retry pause', async () => {
+    jest.useFakeTimers();
+    failingFirst('/health', 504);
+    const result = checkNodeIdentity(input);
+    await jest.advanceTimersByTimeAsync(NODE_RETRY_DELAY_MS - 1);
+    expect(requestsTo('/health')).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toBeUndefined();
+    expect(requestsTo('/health')).toBe(2);
+  });
+
+  it('a network error and then a 200 passes', async () => {
+    failingFirst('/health', 'network');
+    await expect(settled()).resolves.toBe('passed');
+    expect(requestsTo('/health')).toBe(2);
+  });
+
+  it('a 504 twice is unavailable, with the status logged', async () => {
+    failingFirst('/health', 504, 2);
+    const error = await failure();
+    expect([error.reason, error.service, error.status]).toEqual([
+      'unavailable',
+      'indexer',
+      504,
+    ]);
+    expect(error.message).toBe(
+      'The indexer node is busy or unavailable. Try again.'
+    );
+    expect(console.warn).toHaveBeenCalledWith(
+      '[nodeIdentity] node check failed:',
+      'unavailable',
+      'indexer',
+      504
+    );
+    expect(requestsTo('/health')).toBe(2);
+  });
+
+  it('a network error twice is unreachable after two requests', async () => {
+    failingFirst('/v2/transactions/params', 'network', 2);
+    const error = await failure();
+    expect([error.reason, error.service]).toEqual(['unreachable', 'algod']);
+    expect(requestsTo('/v2/transactions/params')).toBe(2);
+  });
+
+  it('a block request is retried too', async () => {
+    failingFirst('/v2/blocks/42', 503);
+    await expect(settled()).resolves.toBe('passed');
+    expect(requestsTo('/v2/blocks/42')).toBe(2);
+  });
+
+  it.each([
+    ['a 401', () => fakeResponse({}, 401), 'unauthorized'],
+    ['a 403', () => fakeResponse({}, 403), 'unauthorized'],
+    ['a 404', () => fakeResponse({}, 404), 'bad-response'],
+    ['a 500', () => fakeResponse({}, 500), 'unavailable'],
+    [
+      'a redirect',
+      () =>
+        fakeResponse('', 302, { headers: { location: 'https://x.example' } }),
+      'redirect',
+    ],
+    [
+      'a mismatch',
+      () => fakeResponse({ 'genesis-hash': OTHER_HASH, 'genesis-id': 'x-v1' }),
+      'mismatch',
+    ],
+    ['a bad body', () => fakeResponse('not json'), 'bad-response'],
+  ])('%s makes one request only', async (_name, respond, reason) => {
+    answering((url) =>
+      url.endsWith('/v2/transactions/params') ? respond() : undefined
+    );
+    const error = await failure();
+    expect([error.reason, error.service]).toEqual([reason, 'algod']);
+    expect(requestsTo('/v2/transactions/params')).toBe(1);
+  });
 });
 
 describe('the no-redirect client the custom network services use', () => {
@@ -381,13 +499,13 @@ describe('the failure warning', () => {
     );
     const error = await failure();
     expect([error.reason, error.service, error.status]).toEqual([
-      'bad-response',
+      'unavailable',
       'indexer',
       503,
     ]);
     expect(console.warn).toHaveBeenCalledWith(
       FAILED,
-      'bad-response',
+      'unavailable',
       'indexer',
       503
     );
