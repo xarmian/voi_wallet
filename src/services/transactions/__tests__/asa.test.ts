@@ -68,6 +68,14 @@ beforeEach(() => {
 });
 
 describe('ASA opt-in/opt-out signing network (TASK-425)', () => {
+  // They sign only on the active network: Algorand is active here.
+  beforeEach(() => {
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+  });
+  afterEach(() => {
+    setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
+  });
+
   it('opt-in signs on its own network', async () => {
     mockGetInstance.mockReturnValue(serviceWith([]));
 

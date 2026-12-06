@@ -2,7 +2,10 @@ import algosdk from 'algosdk';
 import { NetworkService } from '../network';
 import { SecureKeyManager } from '../secure/keyManager';
 import { NetworkId } from '@/types/network';
-import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import {
+  assertActiveNetwork,
+  getActiveNetworkId,
+} from '@/services/network/activeNetwork';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -273,6 +276,10 @@ export async function submitAsaOptIn(
   networkId: NetworkId,
   pin?: string
 ): Promise<string> {
+  // Only the active network: nothing is validated, built or signed for
+  // another one.
+  assertActiveNetwork(networkId);
+
   // Validate opt-in
   const validation = await validateAsaOptIn(address, assetId, networkId);
   if (!validation.valid) {
@@ -300,6 +307,9 @@ export async function submitAsaOptIn(
     { allowPostQuantum: true }
   );
 
+  // The network may have changed while signing: submit nothing then.
+  assertActiveNetwork(networkId);
+
   // Submit transaction
   const { txId } = await networkService.submitTransaction(signedTxn);
 
@@ -315,6 +325,10 @@ export async function submitAsaOptOut(
   networkId: NetworkId,
   pin?: string
 ): Promise<string> {
+  // Only the active network: nothing is validated, built or signed for
+  // another one.
+  assertActiveNetwork(networkId);
+
   // Validate opt-out
   const validation = await validateAsaOptOut(address, assetId, networkId);
   if (!validation.valid) {
@@ -341,6 +355,9 @@ export async function submitAsaOptOut(
     undefined,
     { allowPostQuantum: true }
   );
+
+  // The network may have changed while signing: submit nothing then.
+  assertActiveNetwork(networkId);
 
   // Submit transaction
   const { txId } = await networkService.submitTransaction(signedTxn);
