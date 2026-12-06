@@ -47,6 +47,10 @@ jest.mock('@react-navigation/native', () => ({
       type: 'REPLACE',
       payload: { name, params },
     }),
+    push: (name: string, params?: object) => ({
+      type: 'PUSH',
+      payload: { name, params },
+    }),
   },
 }));
 
@@ -352,8 +356,10 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
   });
 });
 
+// Links push over the root so Main or Onboarding stays beneath the request
+// (TASK-701); replace is only for dismissing an open scanner.
 it.each([true, false])(
-  'U7 scan replace targets the scanner when present: %s',
+  'a link replaces the scanner when one is open, else pushes over the root: %s',
   async (scannerPresent) => {
     const service = new DeepLinkService();
     const nav = {
@@ -373,15 +379,27 @@ it.each([true, false])(
     const route = service as unknown as {
       navigateToRoute(
         route: { screen: string },
-        options: { replace: true }
+        options: { replaceScanner: true }
       ): Promise<boolean>;
     };
-    await route.navigateToRoute({ screen: 'KeyregConfirm' }, { replace: true });
-    expect(nav.dispatch).toHaveBeenCalledWith({
-      type: 'REPLACE',
-      payload: { name: 'KeyregConfirm', params: undefined },
-      ...(scannerPresent ? { source: 'scanner', target: 'root-stack' } : {}),
-    });
+    await route.navigateToRoute(
+      { screen: 'KeyregConfirm' },
+      { replaceScanner: true }
+    );
+    expect(nav.dispatch).toHaveBeenCalledTimes(1);
+    expect(nav.dispatch).toHaveBeenCalledWith(
+      scannerPresent
+        ? {
+            type: 'REPLACE',
+            payload: { name: 'KeyregConfirm', params: undefined },
+            source: 'scanner',
+            target: 'root-stack',
+          }
+        : {
+            type: 'PUSH',
+            payload: { name: 'KeyregConfirm', params: undefined },
+          }
+    );
     service.cleanup();
   }
 );
@@ -523,7 +541,7 @@ describe('ARC-0090 network routing', () => {
   });
 });
 
-describe.each(['QRScanner', 'Main', 'UniversalTransactionSigning'])(
+describe.each(['QRScanner', 'Main', 'WalletConnectSessions'])(
   'payment delivery with %s focused at the root',
   (focused) => {
     it.each(['algorand', 'legacy'])(
@@ -539,8 +557,9 @@ describe.each(['QRScanner', 'Main', 'UniversalTransactionSigning'])(
           dispatch: jest.fn(),
           getRootState: () => ({
             key: 'root',
-            index: 1,
+            index: 2,
             routes: [
+              { key: 'main', name: 'Main' },
               { key: 'scanner-underneath', name: 'QRScanner' },
               { key: 'focused', name: focused },
             ],

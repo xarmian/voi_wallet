@@ -1,0 +1,243 @@
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+/**
+ * Where a link's screen lands in the root stack. A link pushes its screen over
+ * the root, so whatever is there (Main, or Onboarding) stays beneath it and
+ * leaving the screen goes back to it; only an open scanner is replaced. A
+ * signing link needs a set-up wallet (Main in the root stack), and no link
+ * lands on top of an open review: both are refused with an alert.
+ */
+
+import { Alert } from 'react-native';
+import {
+  CommonActions,
+  StackRouter,
+  type NavigationContainerRef,
+  type ParamListBase,
+  type StackNavigationState,
+} from '@react-navigation/native';
+
+jest.mock('@/services/walletconnect', () => ({
+  WalletConnectService: { getInstance: () => ({ pair: jest.fn() }) },
+}));
+jest.mock('@/services/walletconnect/v1', () => ({
+  WalletConnectV1Client: { getInstance: jest.fn() },
+}));
+jest.mock('@/services/notifications', () => ({
+  notificationService: { setNotificationTapHandler: jest.fn() },
+}));
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: {
+    getState: () => ({
+      wallet: { activeAccountId: 'a1' },
+      setActiveAccount: jest.fn(),
+    }),
+  },
+}));
+jest.mock('@/store/networkStore', () => ({
+  useNetworkStore: {
+    getState: () => ({ currentNetwork: 'voi-mainnet' }),
+  },
+}));
+
+import { DeepLinkService } from '../index';
+import { RequestQueue } from '@/services/walletconnect/requestQueue';
+
+const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
+const KEYREG = `algorand://${PAYEE}?type=keyreg`;
+const APPL = `algorand://${PAYEE}?type=appl&app=123`;
+const APP_QUERY = 'algorand://app/123';
+const PAYMENT = `algorand://${PAYEE}?amount=1`;
+const LEGACY_SEND = `voi://send?to=${PAYEE}&amount=5`;
+
+const NO_WALLET = [
+  'No Wallet Yet',
+  'Create or import an account first, then open the link again.',
+];
+const REQUEST_OPEN = [
+  'Request Already Open',
+  'Finish or close the open request, then open the link again.',
+];
+
+const REVIEW_ROUTES = [
+  'UniversalTransactionSigning',
+  'KeyregConfirm',
+  'AppCallConfirm',
+  'AppInfoModal',
+  'RemoteSignerTransactionReview',
+];
+
+let snapshot: { head: unknown; result: unknown } = {
+  head: null,
+  result: null,
+};
+
+const makeNav = (names: string[]) => {
+  const routes = names.map((name, i) => ({ key: `${name}-${i}`, name }));
+  return {
+    isReady: jest.fn(() => true),
+    navigate: jest.fn(),
+    dispatch: jest.fn(),
+    getCurrentRoute: jest.fn(),
+    getRootState: () => ({
+      key: 'root-stack',
+      index: routes.length - 1,
+      routes,
+    }),
+    addListener: jest.fn(() => () => {}),
+  };
+};
+
+describe('links over the root stack', () => {
+  let service: DeepLinkService;
+  let alert: jest.SpyInstance;
+
+  const open = (names: string[]) => {
+    const nav = makeNav(names);
+    service.setNavigationRef(nav as unknown as NavigationContainerRef<any>);
+    return nav;
+  };
+
+  /** The one action the link dispatched. */
+  const dispatched = (nav: ReturnType<typeof makeNav>) => {
+    expect(nav.dispatch).toHaveBeenCalledTimes(1);
+    expect(nav.navigate).not.toHaveBeenCalled();
+    return nav.dispatch.mock.calls[0][0];
+  };
+
+  const expectRefused = async (
+    nav: ReturnType<typeof makeNav>,
+    url: string,
+    [title, message]: string[]
+  ) => {
+    expect(await service.testDeepLink(url)).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(title, message, expect.any(Array));
+    expect(nav.dispatch).not.toHaveBeenCalled();
+    expect(nav.navigate).not.toHaveBeenCalled();
+  };
+
+  beforeEach(() => {
+    snapshot = { head: null, result: null };
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.spyOn(RequestQueue, 'getInstance').mockReturnValue({
+      getSnapshot: () => snapshot,
+      subscribe: () => () => {},
+    } as unknown as RequestQueue);
+    // Press the alert's only button, so the awaited alert settles.
+    alert = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _message, buttons) => {
+        buttons?.[0]?.onPress?.();
+      });
+    service = new DeepLinkService();
+  });
+
+  afterEach(() => {
+    service.cleanup();
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ['keyreg', 'KeyregConfirm', KEYREG],
+    ['appl', 'AppCallConfirm', APPL],
+    ['app-query', 'AppInfoModal', APP_QUERY],
+  ])(
+    'over Main a %s link pushes %s, never replaces',
+    async (_type, screen, url) => {
+      const nav = open(['Main']);
+      expect(await service.testDeepLink(url)).toBe(true);
+      const action = dispatched(nav);
+      expect(action.type).toBe('PUSH');
+      expect(action.payload.name).toBe(screen);
+      expect(action).not.toHaveProperty('source');
+      expect(action).not.toHaveProperty('target');
+      expect(alert).not.toHaveBeenCalled();
+    }
+  );
+
+  it("the link's action keeps Main beneath the screen; back returns to Main", async () => {
+    const nav = open(['Main']);
+    expect(await service.testDeepLink(KEYREG)).toBe(true);
+    const action = dispatched(nav);
+
+    type StackState = StackNavigationState<ParamListBase>;
+    const options = {
+      routeNames: ['Main', 'KeyregConfirm'],
+      routeParamList: {},
+      routeGetIdList: {},
+    };
+    const router = StackRouter({});
+    const root = router.getInitialState(options);
+    const opened = router.getStateForAction(
+      root,
+      action,
+      options
+    ) as StackState;
+    expect(opened.routes.map((r) => r.name)).toEqual(['Main', 'KeyregConfirm']);
+
+    const left = router.getStateForAction(
+      opened,
+      CommonActions.goBack(),
+      options
+    ) as StackState;
+    expect(left.routes.map((r) => r.name)).toEqual(['Main']);
+  });
+
+  it.each([
+    ['keyreg', KEYREG],
+    ['appl', APPL],
+    ['payment', PAYMENT],
+    ['legacy send', LEGACY_SEND],
+  ])('over Onboarding a %s link is refused', async (_type, url) => {
+    const nav = open(['Onboarding']);
+    await expectRefused(nav, url, NO_WALLET);
+  });
+
+  it('over Onboarding an app-query link pushes AppInfoModal', async () => {
+    const nav = open(['Onboarding']);
+    expect(await service.testDeepLink(APP_QUERY)).toBe(true);
+    const action = dispatched(nav);
+    expect(action.type).toBe('PUSH');
+    expect(action.payload.name).toBe('AppInfoModal');
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('over SecuritySetup a keyreg link is refused', async () => {
+    const nav = open(['SecuritySetup']);
+    await expectRefused(nav, KEYREG, NO_WALLET);
+  });
+
+  describe.each(REVIEW_ROUTES)('with %s open over Main', (review) => {
+    it.each([
+      ['keyreg', KEYREG],
+      ['payment', PAYMENT],
+    ])('a %s link is refused', async (_type, url) => {
+      const nav = open(['Main', review]);
+      await expectRefused(nav, url, REQUEST_OPEN);
+    });
+  });
+
+  it('with the review host showing a request, a keyreg link is refused', async () => {
+    snapshot = { head: { ref: { id: 1 } }, result: null };
+    const nav = open(['Main']);
+    await expectRefused(nav, KEYREG, REQUEST_OPEN);
+  });
+
+  it('over an open scanner a keyreg link replaces the scanner', async () => {
+    const nav = open(['Main', 'QRScanner']);
+    expect(await service.testDeepLink(KEYREG)).toBe(true);
+    const action = dispatched(nav);
+    expect(action).toMatchObject({
+      type: 'REPLACE',
+      payload: { name: 'KeyregConfirm' },
+      source: 'QRScanner-1',
+      target: 'root-stack',
+    });
+    expect(alert).not.toHaveBeenCalled();
+  });
+});
