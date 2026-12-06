@@ -17,44 +17,59 @@ const shortAddress = (address: string) =>
   `${address.slice(0, 6)}...${address.slice(-4)}`;
 
 /**
- * The key type Mimir's account info reports ("pqsig" is a post-quantum
- * Falcon key). Read defensively: a missing or malformed body gives null and
- * never throws.
+ * What Mimir said about the key type: the key type it reported (null: none),
+ * or `read: false` when the read failed or its body was malformed.
  */
-export function mimirKeyTypeOf(data: unknown): string | null {
-  if (!data || typeof data !== 'object') return null;
+export type MimirKeyType =
+  { read: true; keyType: string | null } | { read: false };
+
+const MIMIR_NOT_READ: MimirKeyType = Object.freeze({ read: false });
+
+/**
+ * The key type Mimir's account info reports ("pqsig" is a post-quantum
+ * Falcon key). Read defensively: it never throws, and a body without an
+ * account object, or with a key type that is neither a string nor null, is
+ * not a read.
+ */
+export function mimirKeyTypeOf(data: unknown): MimirKeyType {
+  if (!data || typeof data !== 'object') return MIMIR_NOT_READ;
   const account = (data as { account?: unknown }).account;
-  if (!account || typeof account !== 'object') return null;
+  if (!account || typeof account !== 'object') return MIMIR_NOT_READ;
   const keyType = (account as { key_type?: unknown }).key_type;
-  return typeof keyType === 'string' ? keyType : null;
+  if (keyType === undefined || keyType === null) {
+    return { read: true, keyType: null };
+  }
+  return typeof keyType === 'string' ? { read: true, keyType } : MIMIR_NOT_READ;
 }
 
 /**
  * The label for one network, or null while its status is loading.
  * `account` is this wallet's record for the address, if it holds one.
- * `mimirKeyType` is passed only for a network with the `mimir` capability
- * that is the active one; otherwise it is left out.
+ * `mimir` is passed only for a network with the `mimir` capability that is
+ * the active one; otherwise it is left out. A failed Mimir read makes a
+ * self-controlled account unknown: only Mimir could show a post-quantum key.
  */
 export function accountKeyTypeLabel({
   account,
   rekey,
   accounts,
-  mimirKeyType,
+  mimir,
   networkName,
 }: {
   account: AccountMetadata | undefined;
   rekey: KeyTypeRekey;
   accounts: readonly AccountMetadata[];
-  mimirKeyType?: string | null;
+  mimir?: MimirKeyType;
   networkName: string;
 }): string | null {
   if (account?.type === AccountType.FALCON) return 'Post-quantum (Falcon)';
-  const postQuantum = mimirKeyType === 'pqsig';
+  const unknown = `Unknown: couldn't check ${networkName}`;
+  const postQuantum = mimir?.read === true && mimir.keyType === 'pqsig';
   switch (rekey.status) {
     case 'loading':
       return null;
     case 'failed':
-      return `Unknown: couldn't check ${networkName}`;
+      return unknown;
     case 'delegated': {
       const signer = accounts.find(
         (candidate) => candidate.address === rekey.authAddress
@@ -64,6 +79,7 @@ export function accountKeyTypeLabel({
       return `Rekeyed to ${shortAddress(rekey.authAddress)}`;
     }
     case 'self':
+      if (mimir?.read === false) return unknown;
       return postQuantum ? 'Post-quantum (Falcon)' : 'Standard';
   }
 }

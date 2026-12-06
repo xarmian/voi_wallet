@@ -48,6 +48,7 @@ import {
   accountKeyTypeLabel,
   mimirKeyTypeOf,
   type KeyTypeRekey,
+  type MimirKeyType,
 } from '@/utils/accountKeyType';
 import { redactError } from '@/utils/logRedaction';
 import type { AssetBalance } from '@/types/wallet';
@@ -200,7 +201,7 @@ export default function AccountInfoScreen() {
   // Display only: Mimir's key type, read only on a network that has Mimir.
   const [mimirKeyType, setMimirKeyType] = useState<{
     key: string;
-    keyType: string | null;
+    mimir: MimirKeyType;
   } | null>(null);
   const route = useRoute<AccountInfoScreenRouteProp>();
   const navigation =
@@ -291,14 +292,16 @@ export default function AccountInfoScreen() {
 
   const loadMimirKeyType = useCallback(
     async (address: string, network: NetworkId) => {
-      let keyType: string | null = null;
+      // A failed read stays a failed read: it is never taken as "Standard".
+      let mimir: MimirKeyType = { read: false };
       try {
-        const mimir = MimirApiService.forNetwork(network);
-        keyType = mimirKeyTypeOf(await mimir?.getAccountInfo(address));
+        const service = MimirApiService.forNetwork(network);
+        if (service)
+          mimir = mimirKeyTypeOf(await service.getAccountInfo(address));
       } catch (error) {
         console.warn('Failed to read the key type:', redactError(error));
       }
-      setMimirKeyType({ key: `${address}:${network}`, keyType });
+      setMimirKeyType({ key: `${address}:${network}`, mimir });
     },
     []
   );
@@ -531,7 +534,7 @@ export default function AccountInfoScreen() {
           account: viewedAccount,
           rekey: keyTypeRekeyOf(activeRekey),
           accounts,
-          mimirKeyType: mimirRead?.keyType,
+          mimir: mimirRead?.mimir,
           networkName: currentNetworkConfig.name,
         });
   const otherNetworkLines = otherNetworks.flatMap((id, index) => {

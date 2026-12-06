@@ -56,12 +56,15 @@ jest.mock('@/services/network', () => ({
   },
 }));
 const mockMimirReads: string[] = [];
+const mockMimirAccountInfo = jest.fn(async (): Promise<unknown> => ({
+  account: { key_type: 'sig' },
+}));
 jest.mock('@/services/mimir', () => ({
   MimirApiService: {
     forNetwork: (network: string) => ({
       getAccountInfo: async () => {
         mockMimirReads.push(network);
-        return { account: { key_type: 'sig' } };
+        return mockMimirAccountInfo();
       },
     }),
   },
@@ -192,6 +195,9 @@ beforeEach(() => {
   mockFailing.clear();
   mockAlgodReads.length = 0;
   mockMimirReads.length = 0;
+  mockMimirAccountInfo
+    .mockReset()
+    .mockResolvedValue({ account: { key_type: 'sig' } });
   mockCreatedAt.mockReset().mockResolvedValue(null);
   mockLoadAccountBalance.mockClear();
   useNetworkStore.setState({ currentNetwork: ALGO });
@@ -277,3 +283,24 @@ it('Account Info reads algod and the age on the active network only', async () =
   expect(info.getByText('Unable to determine')).toBeTruthy();
   await info.unmount();
 });
+
+// A self-controlled account is "Standard" only when Mimir answered: a failed
+// or malformed read can't rule out a post-quantum key.
+it.each([
+  ['fails', () => mockMimirAccountInfo.mockRejectedValue(new Error('down'))],
+  ['is malformed', () => mockMimirAccountInfo.mockResolvedValue({})],
+])(
+  'A on Voi, where the Mimir read %s, is "Unknown: couldn\'t check Voi Network"',
+  async (_name, arrange) => {
+    arrange();
+    useNetworkStore.setState({ currentNetwork: VOI });
+    const info = await render(<AccountInfoScreen />);
+    await settle();
+    expect(mockMimirReads).toEqual([VOI]);
+    expect(info.getByText("Unknown: couldn't check Voi Network")).toBeTruthy();
+    expect(info.queryByText('Standard')).toBeNull();
+    // Rekeyed on Algorand needs no Mimir.
+    expect(info.getByText('On Algorand: Post-quantum (rekeyed)')).toBeTruthy();
+    await info.unmount();
+  }
+);
