@@ -37,6 +37,37 @@ export function setRootNavigation(ref: {
   rootNavigation = ref;
 }
 
+/**
+ * The params a navigator route carries to open a screen inside it:
+ * navigate('Main', { screen: 'Home', params: { screen: 'Swap', ... } }) leaves
+ * them on the Main and Home routes after the screen is closed.
+ */
+const NESTED_NAVIGATION_KEYS = [
+  'screen',
+  'params',
+  'initial',
+  'state',
+  'path',
+  'merge',
+  'pop',
+];
+
+/**
+ * A navigator route without the nested navigation its params still name. The
+ * reset's stale tab state is rebuilt from these params, which re-applies them:
+ * a Home route left with `screen: 'Swap'` opens Swap again on the new network.
+ */
+function withoutNestedNavigation(route: NavRoute): NavRoute {
+  if (!route.params) return route;
+  const params = Object.fromEntries(
+    Object.entries(route.params).filter(
+      ([key]) => !NESTED_NAVIGATION_KEYS.includes(key)
+    )
+  );
+  const { params: _dropped, ...rest } = route;
+  return Object.keys(params).length > 0 ? { ...rest, params } : rest;
+}
+
 /** A stack back at its first screen. */
 function atRoot(stack: NavState): NavState {
   return {
@@ -49,8 +80,9 @@ function atRoot(stack: NavState): NavState {
 
 /**
  * The navigation state after a network switch: the tabs the new network
- * shows, each stack at its root, the current tab kept if it is still shown
- * (otherwise Home), and every screen above the tabs dropped. Null when the
+ * shows, each stack at its root with no nested screen left in its params to
+ * open again, the current tab kept if it is still shown (otherwise Home), and
+ * every screen above the tabs dropped. Null when the
  * root has no tabs (onboarding, a lock or recovery stack): nothing to reset.
  */
 export function tabRootsAfterSwitch(
@@ -59,13 +91,14 @@ export function tabRootsAfterSwitch(
 ): NavState | null {
   const mainIndex = state.routes.findIndex((route) => route.name === 'Main');
   if (mainIndex < 0) return null;
-  const main = state.routes[mainIndex];
+  const main = withoutNestedNavigation(state.routes[mainIndex]);
   const tabs = main.state;
 
   let nextMain: NavRoute = main;
   if (tabs) {
     const routes = tabs.routes
       .filter((route) => shownTabs.includes(route.name))
+      .map(withoutNestedNavigation)
       .map((route) =>
         route.state ? { ...route, state: atRoot(route.state) } : route
       );

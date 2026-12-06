@@ -143,6 +143,36 @@ describe('tabRootsAfterSwitch', () => {
     expect(next!.index).toBe(0);
   });
 
+  it('drops the nested screen the FAB left on the Main and Home routes', () => {
+    // FAB > Swap, then Back: the Home stack is at HomeMain, but the params
+    // that opened Swap stay on both navigator routes.
+    const fabParams = {
+      screen: 'Swap',
+      params: { accountId: 'a' },
+      initial: false,
+    };
+    const state = rootState('Home');
+    const main = state.routes[0];
+    main.params = { screen: 'Home', params: fabParams };
+    const home = main.state!.routes[0];
+    home.params = fabParams;
+    home.state = stack('home', ['HomeMain']);
+    const settings = main.state!.routes[4];
+    settings.params = { screen: 'NetworkSettings', keep: 1 };
+
+    const next = tabRootsAfterSwitch(state, ALGORAND_TABS)!;
+
+    expect(next.routes[0]).not.toHaveProperty('params');
+    const nextHome = tabsOf(next).routes.find((r) => r.name === 'Home')!;
+    expect(nextHome).not.toHaveProperty('params');
+    expect(nextHome.key).toBe('Home-t');
+    expect(nextHome.state!.routes.map((r) => r.name)).toEqual(['HomeMain']);
+    const nextSettings = tabsOf(next).routes.find(
+      (r) => r.name === 'Settings'
+    )!;
+    expect(nextSettings.params).toEqual({ keep: 1 });
+  });
+
   it('leaves a navigator with no tabs alone', () => {
     const onboarding: NavState = stack('root', ['Onboarding', 'CreateWallet']);
     expect(tabRootsAfterSwitch(onboarding, ALL_TABS)).toBeNull();
