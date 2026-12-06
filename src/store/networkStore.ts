@@ -13,12 +13,54 @@ import {
   getNetworkConfig,
   DEFAULT_NETWORK_ID,
   AVAILABLE_NETWORKS,
+  getAvailableNetworks,
   isFeatureAvailable,
+  isNetworkAvailable,
+  setTestNetworksShownResolver,
 } from '@/services/network/config';
 import { NetworkService } from '@/services/network';
 import { AppStorage } from '@/utils/storage';
 import { invalidateBalanceRequests, useWalletStore } from './walletStore';
 import { resetClaimableSession } from './claimableStore';
+import { useExperimentalStore } from './experimentalStore';
+
+// Availability follows "Show test networks" (config.ts reads it through this).
+setTestNetworksShownResolver(
+  () => !!useExperimentalStore?.getState?.()?.showTestNetworks
+);
+
+/** How long launch waits for the saved "Show test networks" setting. */
+export const TEST_NETWORK_SETTING_WAIT_MS = 1_000;
+
+/**
+ * Resolves once the experimental settings have loaded from storage, or after
+ * TEST_NETWORK_SETTING_WAIT_MS, whichever is first. Until they load, test
+ * networks read as hidden (the default), so a timeout keeps them hidden.
+ */
+function testNetworkSettingLoaded(): Promise<void> {
+  // Read defensively: a test may stand the experimental store in partially.
+  const persistApi = (
+    useExperimentalStore as
+      | {
+          persist?: {
+            hasHydrated: () => boolean;
+            onFinishHydration: (listener: () => void) => () => void;
+          };
+        }
+      | undefined
+  )?.persist;
+  if (!persistApi || persistApi.hasHydrated()) return Promise.resolve();
+  return new Promise((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    const done = () => {
+      clearTimeout(timer);
+      unsubscribe?.();
+      resolve();
+    };
+    const timer = setTimeout(done, TEST_NETWORK_SETTING_WAIT_MS);
+    unsubscribe = persistApi.onFinishHydration(done);
+  });
+}
 
 interface NetworkStoreState extends NetworkState {
   // Actions
@@ -63,7 +105,7 @@ async function switchUnderTurn(
     return false; // Already on this network
   }
 
-  if (!AVAILABLE_NETWORKS.includes(networkId)) {
+  if (!isNetworkAvailable(networkId)) {
     throw new Error(`Network ${networkId} is not available`);
   }
 
@@ -137,7 +179,8 @@ export const useNetworkStore = create<NetworkStoreState>()(
   subscribeWithSelector((set, get) => ({
     // Initial state
     currentNetwork: DEFAULT_NETWORK_ID,
-    availableNetworks: AVAILABLE_NETWORKS,
+    // What the person can use; networks and status cover the whole registry.
+    availableNetworks: getAvailableNetworks(),
     networks: Object.fromEntries(
       AVAILABLE_NETWORKS.map((networkId) => [
         networkId,
@@ -172,13 +215,18 @@ export const useNetworkStore = create<NetworkStoreState>()(
     // Actions
     async initializeNetwork() {
       try {
-        // Try to load saved network preference first
-        const savedNetworkId = await AppStorage.getSelectedNetwork();
+        // The saved network, read once "Show test networks" has loaded (or
+        // its short wait ran out), so a saved test network is judged by it.
+        const [savedNetworkId] = await Promise.all([
+          AppStorage.getSelectedNetwork(),
+          testNetworkSettingLoaded(),
+        ]);
 
         let networkToUse = DEFAULT_NETWORK_ID;
 
-        // Use saved network if it exists and is valid
-        if (savedNetworkId && AVAILABLE_NETWORKS.includes(savedNetworkId)) {
+        // Use the saved network if the person can use it now; an unknown id,
+        // or a test network while they are hidden, falls back to the default.
+        if (savedNetworkId && isNetworkAvailable(savedNetworkId)) {
           networkToUse = savedNetworkId;
         }
 
@@ -264,6 +312,14 @@ export const useNetworkStore = create<NetworkStoreState>()(
 );
 
 setActiveNetworkResolver(() => useNetworkStore.getState().currentNetwork);
+
+// The available list follows "Show test networks".
+if (typeof useExperimentalStore?.subscribe === 'function') {
+  useExperimentalStore.subscribe((state, previous) => {
+    if (state.showTestNetworks !== previous?.showTestNetworks)
+      useNetworkStore.setState({ availableNetworks: getAvailableNetworks() });
+  });
+}
 
 // Computed selectors for better performance
 export const useCurrentNetwork = () =>

@@ -18,11 +18,16 @@ interface ExperimentalState {
   // the strict per-chain approval policy. TASK-240 (session approval) and
   // TASK-251 (signing-time genesis binding, PLAN-10) both read THIS flag.
   allowUnsupportedNetworks: boolean;
+  // "Show test networks" (Settings > Network): test networks are listed and
+  // usable only while on. Set it through setTestNetworksShown, which leaves a
+  // test network first when turning it off.
+  showTestNetworks: boolean;
 
   // Actions
   setSwapEnabled: (enabled: boolean) => void;
   setMessagingEnabled: (enabled: boolean) => void;
   setAllowUnsupportedNetworks: (enabled: boolean) => void;
+  setShowTestNetworks: (shown: boolean) => void;
 }
 
 export const useExperimentalStore = create<ExperimentalState>()(
@@ -32,12 +37,14 @@ export const useExperimentalStore = create<ExperimentalState>()(
       swapEnabled: false,
       messagingEnabled: false,
       allowUnsupportedNetworks: false,
+      showTestNetworks: false,
 
       setSwapEnabled: (enabled: boolean) => set({ swapEnabled: enabled }),
       setMessagingEnabled: (enabled: boolean) =>
         set({ messagingEnabled: enabled }),
       setAllowUnsupportedNetworks: (enabled: boolean) =>
         set({ allowUnsupportedNetworks: enabled }),
+      setShowTestNetworks: (shown: boolean) => set({ showTestNetworks: shown }),
     }),
     {
       name: 'experimental-features',
@@ -53,3 +60,5 @@ export const useIsMessagingEnabled = () =>
   useExperimentalStore((state) => state.messagingEnabled);
 export const useAllowUnsupportedNetworks = () =>
   useExperimentalStore((state) => state.allowUnsupportedNetworks);
+export const useShowTestNetworks = () =>
+  useExperimentalStore((state) => state.showTestNetworks);

@@ -1,6 +1,6 @@
 import { createStore } from 'zustand/vanilla';
 import { NetworkService } from '@/services/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { getAvailableNetworks } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
 import type { RekeyInfo } from '@/services/network';
 import { recordRekeyObservation } from '@/store/rekeyDisplayStatus';
@@ -29,7 +29,9 @@ export function aggregateNetworkRekey(values: NetworkRekeyStatus[]): boolean {
 
 export class NetworkRekeyStatusService {
   readonly store = createStore<Snapshot>(() => ({
-    networks: Object.keys(NETWORK_CONFIGURATIONS) as NetworkId[],
+    // The networks the person can use; useNetworkRekeyStatus keeps it in
+    // step with the store's available list.
+    networks: getAvailableNetworks(),
     entries: {},
   }));
   private pending = new Map<string, Promise<void>>();

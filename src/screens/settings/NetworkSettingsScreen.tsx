@@ -4,7 +4,8 @@
  * Pushed Settings screen for switching networks (TASK-435: was a slide-up
  * modal), over the same list as the network pill's sheet. A confirmed switch
  * puts every tab back at its root, Settings included. Leaving is blocked while
- * a switch is in flight.
+ * a switch is in flight. Below the list: "Show test networks", off by
+ * default.
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -16,6 +17,7 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
@@ -24,6 +26,8 @@ import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { NetworkId } from '@/types/network';
 import { getNetworkDisplayName } from '@/services/network/config';
 import { switchNetworkByPerson } from '@/services/network/switchByPerson';
+import { setTestNetworksShown } from '@/services/network/testNetworks';
+import { useShowTestNetworks } from '@/store/experimentalStore';
 import {
   useNetworkStore,
   useCurrentNetwork,
@@ -51,6 +55,7 @@ export default function NetworkSettingsScreen() {
   const refreshNetworkStatus = useNetworkStore(
     (state) => state.refreshNetworkStatus
   );
+  const showTestNetworks = useShowTestNetworks();
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
 
@@ -133,6 +138,20 @@ export default function NetworkSettingsScreen() {
     }
   };
 
+  // Turning test networks off while one is active switches to the default
+  // network first (navigation goes back to the tab roots).
+  const handleShowTestNetworks = async (shown: boolean) => {
+    try {
+      await setTestNetworksShown(shown);
+    } catch (error) {
+      Alert.alert(
+        'Network Switch Failed',
+        error instanceof Error ? error.message : 'Failed to switch network',
+        [{ text: 'OK' }]
+      );
+    }
+  };
+
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -168,6 +187,21 @@ export default function NetworkSettingsScreen() {
             onSelect={(networkId) => void handleNetworkSelect(networkId)}
             disabled={isNetworkSwitching}
           />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingText}>
+              <Text style={styles.settingTitle}>Show test networks</Text>
+              <Text style={styles.settingDescription}>
+                List test networks, marked TESTNET. Their tokens have no value.
+              </Text>
+            </View>
+            <Switch
+              value={showTestNetworks}
+              onValueChange={(shown) => void handleShowTestNetworks(shown)}
+              disabled={isNetworkSwitching}
+              accessibilityLabel="Show test networks"
+            />
+          </View>
         </ScrollView>
 
         {/* Switching Indicator */}
@@ -196,6 +230,30 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       paddingTop: 16,
       paddingHorizontal: 16,
       paddingBottom: 16 + insets.bottom,
+    },
+    settingRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginTop: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      gap: 12,
+    },
+    settingText: {
+      flex: 1,
+    },
+    settingTitle: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    settingDescription: {
+      fontSize: 13,
+      color: theme.colors.textMuted,
+      marginTop: 2,
     },
     switchingOverlay: {
       position: 'absolute',

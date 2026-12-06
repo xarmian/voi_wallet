@@ -8,7 +8,11 @@ import {
   NetworkAuthAccount,
   LedgerAccountDiscoveryResult,
 } from '@/types/wallet';
-import { AVAILABLE_NETWORKS, networkByAlias } from '@/services/network/config';
+import {
+  getAvailableNetworks,
+  getNetworkConfig,
+} from '@/services/network/config';
+import type { NetworkId } from '@/types/network';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import AuthAccountDiscoveryService from '@/services/auth-account-discovery';
@@ -24,6 +28,14 @@ interface AuthAccountDiscoveryProps {
   onImportComplete?: (importedCount: number) => void;
   onSkip?: () => void;
   isVisible?: boolean;
+}
+
+/** "A", "A or B", "A, B or C": the searched networks' names. */
+function joinNetworkNames(networks: NetworkId[]): string {
+  const names = networks.map((id) => getNetworkConfig(id).name);
+  return names.length > 1
+    ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`
+    : (names[0] ?? '');
 }
 
 const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
@@ -66,10 +78,12 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
     setIsDiscovering(true);
     setHasSearched(false);
 
+    // The networks the person can use: a test network only while shown.
+    const networks = getAvailableNetworks();
     try {
       const request: AuthAccountDiscoveryRequest = {
         ledgerAddresses,
-        networks: AVAILABLE_NETWORKS,
+        networks,
         includeExisting: false, // Don't include already imported accounts
       };
 
@@ -99,20 +113,23 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
       if (totalFound === 0) {
         Alert.alert(
           'No Rekeyed Accounts Found',
-          'No accounts were found that are rekeyed to your Ledger accounts on Voi or Algorand networks.'
+          `No accounts were found that are rekeyed to your Ledger accounts on ${joinNetworkNames(networks)}.`
         );
       } else {
-        const voiCount = byNetwork[networkByAlias('voi')!.id]?.length ?? 0;
-        const algoCount =
-          byNetwork[networkByAlias('algorand')!.id]?.length ?? 0;
+        const counts = networks
+          .map((id) => ({
+            name: getNetworkConfig(id).name,
+            count: byNetwork[id]?.length ?? 0,
+          }))
+          .filter(({ count }) => count > 0);
         let message = `Found ${totalFound} rekeyed account${totalFound === 1 ? '' : 's'}`;
 
-        if (voiCount > 0 && algoCount > 0) {
-          message += `:\n• ${voiCount} on Voi Network\n• ${algoCount} on Algorand Network`;
-        } else if (voiCount > 0) {
-          message += ` on Voi Network`;
-        } else if (algoCount > 0) {
-          message += ` on Algorand Network`;
+        if (counts.length > 1) {
+          message += `:${counts
+            .map(({ name, count }) => `\n• ${count} on ${name}`)
+            .join('')}`;
+        } else if (counts.length === 1) {
+          message += ` on ${counts[0].name}`;
         }
 
         if (errors && errors.length > 0) {
