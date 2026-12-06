@@ -33,6 +33,7 @@ const mockRefreshNetworkStatus = jest.fn();
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
   useAvailableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
+  useSelectableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
   useIsNetworkSwitching: () => mockIsSwitching,
   useNetworkStore: Object.assign(
     (selector: (state: object) => unknown) =>
@@ -64,6 +65,8 @@ jest.mock('@/services/network/config', () => ({
   }),
   getNetworkDisplayName: (id: string) =>
     id === 'voi-mainnet' ? 'Voi' : 'Algorand',
+  MAX_CUSTOM_NETWORKS: 5,
+  CUSTOM_NETWORK_COLOR: '#64748B',
 }));
 let mockShowTestNetworks = false;
 const mockSetTestNetworksShown = jest.fn();

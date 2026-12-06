@@ -36,6 +36,8 @@ export function getTokenImageSource(
   if (tokenId === 0) {
     const network = networkId ?? (getActiveNetworkId() as NetworkId);
     const config = getNetworkConfig(network);
+    // A custom network has no token image.
+    if (config.nativeTokenImage === undefined) return null;
     return { type: 'local', source: config.nativeTokenImage };
   }
 

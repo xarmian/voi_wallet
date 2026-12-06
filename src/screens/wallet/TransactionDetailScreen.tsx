@@ -18,6 +18,7 @@ import {
   useCurrentNetworkConfig,
 } from '@/store/networkStore';
 import { getTransactionUrl } from '@/utils/blockExplorer';
+import { hasExplorer } from '@/services/network/config';
 import { copyToClipboard } from '@/utils/clipboard';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -184,18 +185,21 @@ export default function TransactionDetailScreen() {
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
           rightAction={
-            <TouchableOpacity
-              style={styles.explorerButton}
-              onPress={handleOpenExplorer}
-              accessibilityRole="button"
-              accessibilityLabel="View on block explorer"
-            >
-              <Ionicons
-                name="open-outline"
-                size={22}
-                color={theme.colors.primary}
-              />
-            </TouchableOpacity>
+            // A custom network has no explorer.
+            hasExplorer(currentNetwork) ? (
+              <TouchableOpacity
+                style={styles.explorerButton}
+                onPress={handleOpenExplorer}
+                accessibilityRole="button"
+                accessibilityLabel="View on block explorer"
+              >
+                <Ionicons
+                  name="open-outline"
+                  size={22}
+                  color={theme.colors.primary}
+                />
+              </TouchableOpacity>
+            ) : undefined
           }
         />
 

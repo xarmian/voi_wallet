@@ -5,7 +5,8 @@
  * modal), over the same list as the network pill's sheet. A confirmed switch
  * puts every tab back at its root, Settings included. Leaving is blocked while
  * a switch is in flight. Below the list: "Show test networks" and "Show total
- * across networks", both off by default.
+ * across networks", both off by default, then the custom networks the person
+ * added, each opening its edit form, and "Add network".
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -24,7 +25,11 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { NetworkId } from '@/types/network';
-import { getNetworkDisplayName } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  getNetworkDisplayName,
+  MAX_CUSTOM_NETWORKS,
+} from '@/services/network/config';
 import { switchNetworkByPerson } from '@/services/network/switchByPerson';
 import { setTestNetworksShown } from '@/services/network/testNetworks';
 import { useShowTestNetworks } from '@/store/experimentalStore';
@@ -33,7 +38,7 @@ import {
   useNetworkStore,
   useCurrentNetwork,
   useIsNetworkSwitching,
-  useAvailableNetworks,
+  useSelectableNetworks,
 } from '@/store/networkStore';
 import { Theme } from '@/constants/themes';
 import {
@@ -45,13 +50,21 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkList from '@/components/network/NetworkList';
+import { CUSTOM_NETWORK_COLOR } from '@/components/network/NetworkBadge';
 
 export default function NetworkSettingsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useTheme();
   const currentNetwork = useCurrentNetwork();
-  const availableNetworks = useAvailableNetworks();
+  const selectableNetworks = useSelectableNetworks();
+  const customNetworks = useMemo(
+    () =>
+      selectableNetworks
+        .map((id) => getNetworkConfig(id))
+        .filter((cfg) => cfg.kind === 'custom'),
+    [selectableNetworks]
+  );
   const isNetworkSwitching = useIsNetworkSwitching();
   const refreshNetworkStatus = useNetworkStore(
     (state) => state.refreshNetworkStatus
@@ -97,7 +110,7 @@ export default function NetworkSettingsScreen() {
     try {
       // Refresh status for all networks
       await Promise.all(
-        availableNetworks.map((networkId) => refreshNetworkStatus(networkId))
+        selectableNetworks.map((networkId) => refreshNetworkStatus(networkId))
       );
     } catch (error) {
       console.error('Failed to refresh network status:', error);
@@ -225,6 +238,55 @@ export default function NetworkSettingsScreen() {
               accessibilityLabel="Show total across networks"
             />
           </View>
+
+          <Text style={styles.sectionTitle}>Custom networks</Text>
+          {customNetworks.map((cfg) => (
+            <TouchableOpacity
+              key={cfg.id}
+              style={styles.customRow}
+              onPress={() =>
+                navigation.navigate('CustomNetworkForm', { networkId: cfg.id })
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${cfg.name}`}
+            >
+              <View style={styles.settingText}>
+                <View style={styles.customNameRow}>
+                  <Text style={styles.customName} numberOfLines={1}>
+                    {cfg.shortName}
+                  </Text>
+                  <Text style={styles.unverifiedTag}>UNVERIFIED</Text>
+                </View>
+                <Text style={styles.settingDescription} numberOfLines={1}>
+                  {new URL(cfg.algod.url).host}
+                </Text>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={theme.colors.textMuted}
+              />
+            </TouchableOpacity>
+          ))}
+          <TouchableOpacity
+            style={[
+              styles.addButton,
+              customNetworks.length >= MAX_CUSTOM_NETWORKS &&
+                styles.addButtonDisabled,
+            ]}
+            onPress={() => navigation.navigate('CustomNetworkForm', {})}
+            disabled={customNetworks.length >= MAX_CUSTOM_NETWORKS}
+            accessibilityRole="button"
+            accessibilityLabel="Add network"
+          >
+            <Ionicons name="add" size={20} color={theme.colors.primary} />
+            <Text style={styles.addButtonText}>Add network</Text>
+          </TouchableOpacity>
+          {customNetworks.length >= MAX_CUSTOM_NETWORKS && (
+            <Text style={styles.settingDescription}>
+              {`Up to ${MAX_CUSTOM_NETWORKS} custom networks`}
+            </Text>
+          )}
         </ScrollView>
 
         {/* Switching Indicator */}
@@ -277,6 +339,65 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       fontSize: 13,
       color: theme.colors.textMuted,
       marginTop: 2,
+    },
+    sectionTitle: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.textMuted,
+      marginTop: 24,
+      marginBottom: 8,
+    },
+    customRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 8,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      gap: 12,
+    },
+    customNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    customName: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.text,
+      flexShrink: 1,
+    },
+    unverifiedTag: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: theme.colors.text,
+      borderWidth: 1,
+      borderColor: CUSTOM_NETWORK_COLOR,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
+      overflow: 'hidden',
+    },
+    addButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 12,
+      padding: 14,
+      borderWidth: 1,
+      borderColor: theme.colors.primary,
+      borderStyle: 'dashed',
+    },
+    addButtonDisabled: {
+      opacity: 0.5,
+    },
+    addButtonText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.primary,
     },
     switchingOverlay: {
       position: 'absolute',

@@ -1,4 +1,4 @@
-import { nativeTokenImage } from '@/utils/nativeTokenImage';
+import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Image } from 'expo-image';
@@ -175,8 +175,8 @@ const TransactionListItem = React.memo(
         (!transaction.assetId || transaction.assetId === 0)
       ) {
         return (
-          <Image
-            source={nativeTokenImage(currentNetworkConfig.nativeTokenImage)}
+          <NativeTokenIcon
+            config={currentNetworkConfig}
             style={styles.assetIcon}
           />
         );

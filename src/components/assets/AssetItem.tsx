@@ -1,4 +1,4 @@
-import { nativeTokenImage } from '@/utils/nativeTokenImage';
+import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
@@ -77,8 +77,8 @@ export default function AssetItem({
     // Use network-specific native token image
     if (isNative) {
       return (
-        <Image
-          source={nativeTokenImage(currentNetworkConfig.nativeTokenImage)}
+        <NativeTokenIcon
+          config={currentNetworkConfig}
           style={styles.assetImage}
         />
       );
