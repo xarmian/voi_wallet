@@ -246,3 +246,37 @@ it('a refresh begun before a reset never writes, even if it reads after it', asy
   const view = await render(row());
   expect(view.queryByText(CHECKING)).toBeNull();
 });
+
+// A status that couldn't be read says so instead of a blank label, until
+// chain state loads (it replaces only the blank outcomes).
+const UNKNOWN_LABEL = 'Rekey status unknown';
+it('an unreadable status reads "Rekey status unknown" until chain state loads', async () => {
+  mockChain['voi-mainnet'] = { isRekeyed: false, unavailable: true };
+  const view = await render(row());
+  expect(view.queryByText(UNKNOWN_LABEL)).toBeNull();
+  await refresh();
+  expect(view.getByText(UNKNOWN_LABEL)).toBeTruthy();
+
+  mockRekeyState = { status: 'loaded', isRekeyed: false, canSign: true };
+  await view.rerender(row());
+  expect(view.queryByText(UNKNOWN_LABEL)).toBeNull();
+});
+
+it('an unreadable status keeps the labels that are not blank', async () => {
+  mockChain['voi-mainnet'] = { isRekeyed: false, unavailable: true };
+  const watch = {
+    id: 'watch',
+    address: 'WATCH_ADDRESS',
+    type: AccountType.WATCH,
+  } as AccountMetadata;
+  mockStoreAccounts = [watch];
+  const view = await render(
+    <AccountListItem account={watch} isActive={false} onSelect={jest.fn()} />
+  );
+  await act(async () => {
+    networkRekeyStatus.invalidate();
+    await networkRekeyStatus.ensure(watch.address);
+  });
+  expect(view.getByText('Watch Only')).toBeTruthy();
+  expect(view.queryByText(UNKNOWN_LABEL)).toBeNull();
+});

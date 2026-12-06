@@ -92,3 +92,26 @@ it.each([
     expect(view.queryByText('key')).toBeNull();
   }
 );
+
+// A status that couldn't be read shows a neutral question mark, named for a
+// screen reader, instead of the lock.
+it('loading with an unreadable status shows the unknown indicator', async () => {
+  const { recordRekeyObservation, clearRekeyDisplayStatus } =
+    await import('@/store/rekeyDisplayStatus');
+  clearRekeyDisplayStatus();
+  recordRekeyObservation('SOURCE', NetworkId.ALGORAND_MAINNET, null);
+  jest
+    .mocked(useRekeyState)
+    .mockReturnValue({ status: 'loading' } as ReturnType<typeof useRekeyState>);
+  const view = await render(
+    <AccountAvatar
+      address="SOURCE"
+      account={{ type: AccountType.STANDARD } as AccountMetadata}
+      useEnvoiAvatar={false}
+    />
+  );
+  expect(view.getByText('help-circle')).toBeTruthy();
+  expect(view.getByLabelText('Rekey status unknown')).toBeTruthy();
+  expect(view.queryByText('lock-closed')).toBeNull();
+  expect(view.queryByText('key')).toBeNull();
+});
