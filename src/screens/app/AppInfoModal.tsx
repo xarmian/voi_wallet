@@ -16,8 +16,10 @@ import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { formatAddress } from '@/utils/address';
-import { NetworkId } from '@/types/network';
+import type { NetworkId } from '@/types/network';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import { RootStackParamList } from '@/navigation/AppNavigator';
@@ -57,7 +59,26 @@ interface AppInfo {
   };
 }
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-cancel
+ * in place of its content, which renders only on the active network.
+ */
 export default function AppInfoModal() {
+  const navigation = useNavigation<AppInfoModalNavigationProp>();
+  const route = useRoute<AppInfoModalRouteProp>();
+  return (
+    <RouteNetworkGate
+      networkId={route.params?.networkId}
+      title="Application Info"
+      cancelLabel="Cancel"
+      onCancel={() => navigation.goBack()}
+    >
+      <AppInfoContent />
+    </RouteNetworkGate>
+  );
+}
+
+function AppInfoContent() {
   const navigation = useNavigation<AppInfoModalNavigationProp>();
   const route = useRoute<AppInfoModalRouteProp>();
   const params = route.params as AppInfoParams;
@@ -71,7 +92,8 @@ export default function AppInfoModal() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
 
   useEffect(() => {

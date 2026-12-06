@@ -20,9 +20,10 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore, useActiveAccount } from '@/store/walletStore';
-import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
@@ -46,7 +47,26 @@ type AppCallConfirmScreenNavigationProp = NativeStackNavigationProp<
   'AppCallConfirm'
 >;
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-reject
+ * in place of its content, which renders only on the active network.
+ */
 export default function AppCallConfirmScreen() {
+  const navigation = useNavigation<AppCallConfirmScreenNavigationProp>();
+  const route = useRoute<AppCallConfirmScreenRouteProp>();
+  return (
+    <RouteNetworkGate
+      networkId={route.params?.networkId}
+      title="Application Call"
+      cancelLabel="Reject"
+      onCancel={() => navigation.goBack()}
+    >
+      <AppCallConfirmContent />
+    </RouteNetworkGate>
+  );
+}
+
+function AppCallConfirmContent() {
   const navigation = useNavigation<AppCallConfirmScreenNavigationProp>();
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   const params = route.params;
@@ -71,7 +91,8 @@ export default function AppCallConfirmScreen() {
   // Find the account that matches the sender address
   const account = wallet?.accounts.find((acc) => acc.address === senderAddress);
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
   // The requested fee plus a post-quantum signer's surcharge, when it has one.
   const signerFee = useTransactionFeeEstimate(

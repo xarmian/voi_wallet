@@ -20,9 +20,10 @@ import { useTransactionAuthController } from '@/services/auth/transactionAuthCon
 import { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
 import { formatAddress } from '@/utils/address';
 import { useWalletStore } from '@/store/walletStore';
-import { NetworkId } from '@/types/network';
 import { WalletAccount } from '@/types/wallet';
 import { getNetworkConfig } from '@/services/network/config';
+import { useCurrentNetwork } from '@/store/networkStore';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { useTransactionFeeEstimate } from '@/hooks/useTransactionFeeEstimate';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import {
@@ -42,7 +43,26 @@ type KeyregConfirmScreenNavigationProp = NativeStackNavigationProp<
   'KeyregConfirm'
 >;
 
+/**
+ * Opened for a network that isn't active, the screen offers switch-or-reject
+ * in place of its content, which renders only on the active network.
+ */
 export default function KeyregConfirmScreen() {
+  const navigation = useNavigation<KeyregConfirmScreenNavigationProp>();
+  const route = useRoute<KeyregConfirmScreenRouteProp>();
+  return (
+    <RouteNetworkGate
+      networkId={route.params?.networkId}
+      title="Key Registration"
+      cancelLabel="Reject"
+      onCancel={() => navigation.goBack()}
+    >
+      <KeyregConfirmContent />
+    </RouteNetworkGate>
+  );
+}
+
+function KeyregConfirmContent() {
   const navigation = useNavigation<KeyregConfirmScreenNavigationProp>();
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   const params = route.params;
@@ -62,7 +82,8 @@ export default function KeyregConfirmScreen() {
     (acc) => acc.address === params.address
   );
 
-  const networkId = params.networkId || NetworkId.VOI_MAINNET;
+  // The active network: a route network that isn't active never gets here.
+  const networkId = useCurrentNetwork();
   const networkConfig = getNetworkConfig(networkId);
   // The fee this account's signer pays (a post-quantum signer pays more).
   const signerFee = useTransactionFeeEstimate(
