@@ -62,6 +62,8 @@ const KNOWN_WIPED_KEYS = new Set([
   '@voi_wallet/last_handled_notification',
   // The Home offer to turn on notifications comes back for a fresh wallet.
   'voi_notifications_offer_dismissed',
+  // The one-time post-quantum dApp warning shows again for a fresh wallet.
+  'voi_pq_dapp_warning_acknowledged',
   // PIN settings and setup markers.
   'voi_pin_timeout_minutes',
   'voi_custom_pin_timeout',

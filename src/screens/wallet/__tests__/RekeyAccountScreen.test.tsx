@@ -1081,7 +1081,8 @@ describe('RekeyAccountScreen — upgrade to a post-quantum key', () => {
       'Older Voi Wallet versions',
       "can't send from it",
       '3x the network fee',
-      'WalletConnect, swaps, claims and the airgap signer',
+      'Swaps, claims and the airgap signer',
+      "Many dApps don't support post-quantum accounts yet",
       "don't upgrade",
       'new account',
     ]) {

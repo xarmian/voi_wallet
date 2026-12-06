@@ -251,6 +251,10 @@ export function getSignableAccounts(
         return true;
       case AccountType.WATCH:
         return false;
+      case AccountType.FALCON:
+        // A post-quantum signer signs only on a network it can be checked
+        // on, so it is never offered for a chain eligibility can't probe.
+        return false;
       default:
         return false;
     }
@@ -266,6 +270,8 @@ export async function resolveProposalEligibility(
     accounts.map(async (account) => {
       const eligibleChains: string[] = [];
       const errorChains: string[] = [];
+      // The eligible chains on which this account signs with a post-quantum key.
+      const postQuantumChains: string[] = [];
       for (const chain of chainIds) {
         const network = getNetworkByChainId(chain);
         if (network) {
@@ -274,10 +280,12 @@ export async function resolveProposalEligibility(
               account.address,
               network
             );
-            // A post-quantum signer signs in-app only; no WalletConnect path
-            // opts in to post-quantum signing.
-            if (info.canSign && info.scheme !== 'falcon')
+            // Eligible wherever it can sign on that chain; a post-quantum
+            // signer that can't (not ready, or rekeyed on chain) isn't.
+            if (info.canSign) {
               eligibleChains.push(chain);
+              if (info.scheme === 'falcon') postQuantumChains.push(chain);
+            }
           } catch {
             errorChains.push(chain);
           }
@@ -288,7 +296,7 @@ export async function resolveProposalEligibility(
           eligibleChains.push(chain);
         }
       }
-      return { account, eligibleChains, errorChains };
+      return { account, eligibleChains, errorChains, postQuantumChains };
     })
   );
 }

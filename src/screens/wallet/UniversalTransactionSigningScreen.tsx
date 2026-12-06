@@ -46,7 +46,7 @@ import LockedRequestGate, {
 import { signingSummary } from '@/utils/signingSummary';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
-import { AccountMetadata, AssetParams } from '@/types/wallet';
+import { AccountMetadata, AccountType, AssetParams } from '@/types/wallet';
 import { NetworkId, NetworkConfiguration } from '@/types/network';
 import {
   findNetworkConfig,
@@ -58,7 +58,29 @@ import { NetworkSwitchPrompt } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import { POST_QUANTUM_WALLETCONNECT_COPY } from '@/services/secure/falcon/postQuantum';
+import {
+  POST_QUANTUM_DAPP_WARNING_BODY,
+  POST_QUANTUM_DAPP_WARNING_TITLE,
+  POST_QUANTUM_FEE_ADJUSTED_COPY,
+  POST_QUANTUM_FEE_ADJUSTED_LABEL,
+  POST_QUANTUM_FEE_ADJUSTED_TITLE,
+  POST_QUANTUM_FEE_QUOTE_FAILED_COPY,
+  POST_QUANTUM_UNSUPPORTED_COPY,
+  postQuantumFeeAlert,
+  postQuantumFeeBlockedCopy,
+  postQuantumRequestedFeeCopy,
+} from '@/services/secure/falcon/postQuantum';
+import { networkFeeQuote, type FeeQuote } from '@/services/transactions/pqFees';
+import {
+  isPreSignedEntry,
+  planPostQuantumFees,
+  type FeeAdjustment,
+  type PostQuantumFeePlan,
+} from '@/services/transactions/pqGroupFees';
+import {
+  acknowledgePostQuantumDappWarning,
+  isPostQuantumDappWarningAcknowledged,
+} from '@/services/walletconnect/postQuantumDappWarning';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
@@ -140,6 +162,11 @@ type SignerResolution =
       status: 'signable';
       account: AccountMetadata;
       method: 'software' | 'ledger';
+      /**
+       * The signature it makes. A Falcon (post-quantum) key shares the
+       * software auth class: one PIN serves both.
+       */
+      scheme: 'ed25519' | 'falcon';
       /** Address whose key actually signs (differs when rekeyed). */
       signingAddress: string;
       /** On-chain rekey authority, when the account is rekeyed. */
@@ -148,7 +175,7 @@ type SignerResolution =
   | {
       status: 'unavailable';
       reason: string;
-      /** The signer is post-quantum: no batch signs with it (yet). */
+      /** The signer is post-quantum and can't sign here. */
       postQuantum?: true;
     };
 
@@ -784,6 +811,7 @@ export function TransactionReview({
    * alternative (clearing state at the top of the effect) is a synchronous
    * setState in an effect and a cascading render.
    */
+  const isDappRequest = !!walletConnect;
   const resolutionKey = useMemo(
     () => [signerAttempt, boundNetworkId ?? '', ...candidateSenders].join('|'),
     [signerAttempt, boundNetworkId, candidateSenders]
@@ -815,15 +843,29 @@ export function TransactionReview({
                 address,
                 boundNetworkId
               );
-              // A post-quantum signer signs no batch in this version: shown
-              // as unavailable, never as a software signer.
+              // A post-quantum signer signs a dApp request (with its own
+              // fee plan below); an in-app batch refuses it whole, so it is
+              // shown declined there.
               if (routeInfo.kind === 'falcon') {
+                if (!isDappRequest) {
+                  return [
+                    address,
+                    {
+                      status: 'unavailable',
+                      reason: POST_QUANTUM_UNSUPPORTED_COPY,
+                      postQuantum: true,
+                    },
+                  ];
+                }
                 return [
                   address,
                   {
-                    status: 'unavailable',
-                    reason: POST_QUANTUM_WALLETCONNECT_COPY,
-                    postQuantum: true,
+                    status: 'signable',
+                    account: owned,
+                    method: 'software',
+                    scheme: 'falcon',
+                    signingAddress: routeInfo.signingAddress,
+                    rekeyedTo: routeInfo.rekeyedTo,
                   },
                 ];
               }
@@ -843,6 +885,7 @@ export function TransactionReview({
                   status: 'signable',
                   account: owned,
                   method: routeInfo.kind === 'ledger' ? 'ledger' : 'software',
+                  scheme: 'ed25519',
                   signingAddress:
                     routeInfo.kind === 'ledger'
                       ? routeInfo.signerAddress
@@ -881,7 +924,7 @@ export function TransactionReview({
     return () => {
       cancelled = true;
     };
-  }, [candidateSenders, boundNetworkId, resolutionKey]);
+  }, [candidateSenders, boundNetworkId, resolutionKey, isDappRequest]);
 
   /**
    * The resolution that belongs to the CURRENT inputs, or `null` while it is
@@ -921,8 +964,9 @@ export function TransactionReview({
       }
 
       const binding = walletConnect?.binding ?? null;
-      // The same post-quantum set the signer resolves at sign time.
-      const postQuantumSenders = Object.entries(signerRoutes)
+      // The same set of post-quantum signers that can't sign here that the
+      // signer resolves at sign time.
+      const unavailablePostQuantumSenders = Object.entries(signerRoutes)
         .filter(([, r]) => r.status === 'unavailable' && r.postQuantum)
         .map(([address]) => address);
 
@@ -936,7 +980,7 @@ export function TransactionReview({
               wtxn: walletTransactions[index],
               binding,
               reviewedSigners: [txn.from],
-              postQuantumSenders,
+              unavailablePostQuantumSenders,
             })
           : null
       );
@@ -1004,6 +1048,17 @@ export function TransactionReview({
               'Declined — one request cannot combine hardware and other signing methods',
           };
         }
+        if (
+          resolution.scheme === 'falcon' &&
+          primary?.type === AccountType.REMOTE_SIGNER
+        ) {
+          return {
+            kind: 'declined',
+            address: sender,
+            reason:
+              "Declined — the airgap signer can't make a post-quantum signature",
+          };
+        }
         return { kind: 'sign', address: sender, resolution };
       });
 
@@ -1038,30 +1093,155 @@ export function TransactionReview({
 
   const signersResolved = signerRoutes !== null;
 
-  const walletConnectParams = useMemo(
-    () => ({
-      transactions: walletTransactions,
-      reviewedSigners,
-      sequentialSigning,
-      decodedTransactions,
-      sessionBinding: walletConnect?.binding ?? null,
-    }),
-    [
-      walletTransactions,
-      reviewedSigners,
-      sequentialSigning,
-      decodedTransactions,
-      walletConnect?.binding,
-    ]
+  // -------------------------------------------------------------------------
+  // Post-quantum fees. A Falcon signer needs a fee quote on the bound network;
+  // the plan (pqGroupFees.ts) adds the post-quantum fee to a dApp's fee when
+  // every member of the group is signed here; otherwise a fee below the floor
+  // blocks the request. The signer recomputes the same plan and signs only
+  // these bytes.
+  // -------------------------------------------------------------------------
+  // A pre-signed entry is passed through, never signed with Falcon, so it
+  // needs no quote (the signer fetches none for it either).
+  const needsFeeQuote = useMemo(
+    () =>
+      entrySigners.some(
+        (e, index) =>
+          e.kind === 'sign' &&
+          e.resolution.scheme === 'falcon' &&
+          !isPreSignedEntry(walletTransactions[index])
+      ),
+    [entrySigners, walletTransactions]
+  );
+  const [feeAttempt, setFeeAttempt] = useState(0);
+  const feeQuoteKey = `${resolutionKey}|${feeAttempt}`;
+  const [feeQuoteState, setFeeQuoteState] = useState<{
+    key: string;
+    quote: FeeQuote | null;
+  } | null>(null);
+  useEffect(() => {
+    if (!needsFeeQuote) return;
+    let cancelled = false;
+    (async () => {
+      let quote: FeeQuote | null;
+      try {
+        quote = await networkFeeQuote(
+          NetworkService.getInstance(boundNetworkId)
+        );
+      } catch {
+        quote = null;
+      }
+      if (!cancelled) setFeeQuoteState({ key: feeQuoteKey, quote });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [needsFeeQuote, boundNetworkId, feeQuoteKey]);
+
+  const feeState = useMemo<
+    | { status: 'pending' }
+    | { status: 'error' }
+    | { status: 'ready'; plan: PostQuantumFeePlan }
+  >(() => {
+    if (!needsFeeQuote) return { status: 'ready', plan: { kind: 'unchanged' } };
+    if (!feeQuoteState || feeQuoteState.key !== feeQuoteKey) {
+      return { status: 'pending' };
+    }
+    if (!feeQuoteState.quote) return { status: 'error' };
+    return {
+      status: 'ready',
+      plan: planPostQuantumFees({
+        transactions: walletTransactions,
+        slots: entrySigners.map((e) => ({
+          signs: e.kind === 'sign',
+          falcon: e.kind === 'sign' && e.resolution.scheme === 'falcon',
+        })),
+        quote: feeQuoteState.quote,
+      }),
+    };
+  }, [
+    needsFeeQuote,
+    feeQuoteState,
+    feeQuoteKey,
+    walletTransactions,
+    entrySigners,
+  ]);
+  const feePlan = feeState.status === 'ready' ? feeState.plan : null;
+  /** A plan that settled and doesn't block: the bytes to sign are known. */
+  const feesSettled = !!feePlan && feePlan.kind !== 'blocked';
+  const feeAdjustments = useMemo(
+    () =>
+      new Map<number, FeeAdjustment>(
+        feePlan?.kind === 'adjusted'
+          ? feePlan.adjustments.map((a) => [a.index, a])
+          : []
+      ),
+    [feePlan]
   );
 
-  // Bind the same network and parameters that the controller will receive.
+  // The senders shown as signing with a Falcon key, in request order. The
+  // signer refuses if its own Falcon signers at sign time differ. Set only
+  // when there is one, so an ed25519-only request is handed over as before.
+  // A pre-signed entry is passed through, never signed, so its sender isn't
+  // one of them.
+  const reviewedPostQuantumSigners = useMemo(
+    () => [
+      ...new Set(
+        entrySigners.flatMap((e, index) =>
+          e.kind === 'sign' &&
+          e.resolution.scheme === 'falcon' &&
+          !isPreSignedEntry(walletTransactions[index])
+            ? [e.address]
+            : []
+        )
+      ),
+    ],
+    [entrySigners, walletTransactions]
+  );
+
+  const walletConnectParams = useMemo(() => {
+    const postQuantumReview =
+      reviewedPostQuantumSigners.length > 0
+        ? { reviewedPostQuantumSigners }
+        : {};
+    return feePlan?.kind === 'adjusted'
+      ? {
+          // The adjusted bytes are reviewed and signed; the signer checks
+          // them against its own plan from the dApp's entries.
+          transactions: feePlan.transactions,
+          dappTransactions: walletTransactions,
+          reviewedSigners,
+          sequentialSigning,
+          decodedTransactions: undefined,
+          sessionBinding: walletConnect?.binding ?? null,
+          ...postQuantumReview,
+        }
+      : {
+          transactions: walletTransactions,
+          reviewedSigners,
+          sequentialSigning,
+          decodedTransactions,
+          sessionBinding: walletConnect?.binding ?? null,
+          ...postQuantumReview,
+        };
+  }, [
+    feePlan,
+    walletTransactions,
+    reviewedSigners,
+    reviewedPostQuantumSigners,
+    sequentialSigning,
+    decodedTransactions,
+    walletConnect?.binding,
+  ]);
+
+  // Bind the same network and parameters that the controller will receive,
+  // once the fee plan has settled: rebinding a different digest revokes.
   useEffect(() => {
     if (
       walletConnect &&
       grantValid &&
       canReview &&
       signersResolved &&
+      feesSettled &&
       reviewedSigners.length > 0
     ) {
       const digest = walletConnectReviewDigest({
@@ -1077,6 +1257,7 @@ export function TransactionReview({
     grantValid,
     canReview,
     signersResolved,
+    feesSettled,
     boundNetworkId,
     reviewedSigners,
     requestKey,
@@ -1101,7 +1282,32 @@ export function TransactionReview({
   const dangerList = useTransactionDangers(dangerEntries);
   const hasDanger = dangerList.length > 0;
 
+  const canSign =
+    signersResolved &&
+    !signerError &&
+    feesSettled &&
+    reviewedSigners.length > 0 &&
+    (!hasDanger || dangerAcknowledged);
+
+  // The post-quantum warning's Continue runs the latest handleApprove, so
+  // every check reruns on the current state.
+  const handleApproveRef = useRef<() => Promise<void>>(async () => {});
+  // Taken before the first await, so a second tap while the checks run
+  // returns at once; released when Approve returns (the warning shown, a
+  // check failed, or the auth modal opened).
+  const approving = useRef(false);
   const handleApprove = async () => {
+    if (approving.current) return;
+    approving.current = true;
+    try {
+      await approve();
+    } finally {
+      approving.current = false;
+    }
+  };
+  const approve = async () => {
+    // The warning's Continue reaches here without the disabled button.
+    if (!canSign) return;
     if (rejecting.current || (walletConnect && endedRef.current)) return;
     if (
       walletConnect?.ref &&
@@ -1133,6 +1339,45 @@ export function TransactionReview({
         'Please acknowledge the highlighted account-security warning before signing.'
       );
       return;
+    }
+
+    // The one-time post-quantum dApp warning, for a post-quantum signer
+    // whose session was approved before it was shown (rekeyed since, or a
+    // wiped wallet). Shown only after Approve is tapped. A pre-signed entry
+    // is passed through, never signed, so it doesn't count.
+    if (walletConnect && reviewedPostQuantumSigners.length > 0) {
+      const acknowledged = await isPostQuantumDappWarningAcknowledged();
+      // The read awaited, so this render's values may be stale: stop if the
+      // request ended or is being rejected, is no longer live, or the app
+      // locked and the review access ended meanwhile.
+      if (
+        rejecting.current ||
+        endedRef.current ||
+        (walletConnect.ref &&
+          !RequestCoordinator.getInstance().isLive(walletConnect.ref)) ||
+        (!AppLockSignal.isUnlocked() && !reviewGrant.isValid(requestKey))
+      ) {
+        return;
+      }
+      if (!acknowledged) {
+        Alert.alert(
+          POST_QUANTUM_DAPP_WARNING_TITLE,
+          POST_QUANTUM_DAPP_WARNING_BODY,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Continue',
+              onPress: () => {
+                void (async () => {
+                  await acknowledgePostQuantumDappWarning();
+                  await handleApproveRef.current();
+                })();
+              },
+            },
+          ]
+        );
+        return;
+      }
     }
 
     // The account handed to the auth controller must be one of the accounts the
@@ -1168,6 +1413,9 @@ export function TransactionReview({
     setCurrentRequest(request);
     setShowAuthModal(true);
   };
+  useEffect(() => {
+    handleApproveRef.current = handleApprove;
+  });
 
   const handleAuthComplete = async (success: boolean, result?: any) => {
     if (handlingOutcome.current) return;
@@ -1195,7 +1443,11 @@ export function TransactionReview({
             fallbackMessage: 'Failed to sign transactions.',
             fallbackTitle: 'Error',
           });
-          if (ended && isRequestMismatchError(error)) {
+          // A post-quantum fee refusal (before any key was read) names the fee.
+          const feeAlert = walletConnect ? postQuantumFeeAlert(error) : null;
+          if (feeAlert) {
+            Alert.alert(feeAlert.title, feeAlert.message);
+          } else if (ended && isRequestMismatchError(error)) {
             Alert.alert(
               'Request ended',
               "That QR code didn't match this request. Try again in the dApp."
@@ -1331,7 +1583,11 @@ export function TransactionReview({
         <Text style={styles.signerSigning}>
           Signs with {resolution.account.label} (
           {truncateAddress(entry.address)}) ·{' '}
-          {resolution.method === 'ledger' ? 'Ledger' : 'Software key'}
+          {resolution.method === 'ledger'
+            ? 'Ledger'
+            : resolution.scheme === 'falcon'
+              ? 'Post-quantum key'
+              : 'Software key'}
           {resolution.rekeyedTo
             ? ` · rekeyed to ${truncateAddress(resolution.rekeyedTo)}`
             : ''}
@@ -1369,8 +1625,29 @@ export function TransactionReview({
           )}
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Fee:</Text>
-            <Text style={styles.detailValue}>{renderFee(txn.fee)}</Text>
+            {feeAdjustments.has(index) ? (
+              <View style={styles.adjustedFeeValue}>
+                <Text style={styles.adjustedFeeText}>
+                  {renderFee(feeAdjustments.get(index)!.adjustedFee)}
+                </Text>
+                <Text
+                  testID={`pq-fee-adjusted-${index}`}
+                  style={styles.adjustedBadge}
+                >
+                  {POST_QUANTUM_FEE_ADJUSTED_LABEL}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.detailValue}>{renderFee(txn.fee)}</Text>
+            )}
           </View>
+          {feeAdjustments.has(index) && (
+            <Text style={styles.requestedFee}>
+              {postQuantumRequestedFeeCopy(
+                renderFee(feeAdjustments.get(index)!.requestedFee)
+              )}
+            </Text>
+          )}
           {txn.note && (
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Note:</Text>
@@ -1382,6 +1659,77 @@ export function TransactionReview({
       ))}
     </View>
   );
+
+  /** The post-quantum fee state, when a Falcon signer needs one. */
+  const renderPostQuantumFees = () => {
+    if (!needsFeeQuote) return null;
+    if (feeState.status === 'pending') {
+      return (
+        <View style={styles.accountContainer}>
+          <Text style={styles.signerPending}>
+            Checking the post-quantum fee…
+          </Text>
+        </View>
+      );
+    }
+    if (feeState.status === 'error') {
+      return (
+        <View style={styles.accountContainer}>
+          <Text style={styles.signerDeclined}>
+            {POST_QUANTUM_FEE_QUOTE_FAILED_COPY}
+          </Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => setFeeAttempt((n) => n + 1)}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    if (feeState.plan.kind === 'adjusted') {
+      return (
+        <View
+          testID="pq-fee-adjusted-banner"
+          style={styles.networkWarningContainer}
+        >
+          <View style={styles.networkHeader}>
+            <Ionicons
+              name="alert-circle"
+              size={20}
+              color={theme.colors.warning}
+            />
+            <Text style={[styles.networkWarningTitle, styles.bannerTitle]}>
+              {POST_QUANTUM_FEE_ADJUSTED_TITLE}
+            </Text>
+          </View>
+          <Text style={styles.networkWarningText}>
+            {POST_QUANTUM_FEE_ADJUSTED_COPY}
+          </Text>
+        </View>
+      );
+    }
+    if (feeState.plan.kind === 'blocked') {
+      return (
+        <View testID="pq-fee-blocked-banner" style={styles.feeBlockedContainer}>
+          <View style={styles.networkHeader}>
+            <Ionicons
+              name="close-circle"
+              size={20}
+              color={theme.colors.error}
+            />
+            <Text style={styles.feeBlockedTitle}>
+              {"Can't sign this request"}
+            </Text>
+          </View>
+          <Text style={styles.feeBlockedText}>
+            {postQuantumFeeBlockedCopy(feeState.plan.reason)}
+          </Text>
+        </View>
+      );
+    }
+    return null;
+  };
 
   const renderSigners = () => (
     <View style={styles.accountContainer}>
@@ -1432,18 +1780,16 @@ export function TransactionReview({
             )}
           </View>
           <Text style={styles.accountType}>
-            {resolution.method === 'ledger' ? 'Ledger' : 'Software'}
+            {resolution.method === 'ledger'
+              ? 'Ledger'
+              : resolution.scheme === 'falcon'
+                ? 'Post-quantum'
+                : 'Software'}
           </Text>
         </View>
       ))}
     </View>
   );
-
-  const canSign =
-    signersResolved &&
-    !signerError &&
-    reviewedSigners.length > 0 &&
-    (!hasDanger || dangerAcknowledged);
 
   const usesLedger = signingAccounts.some(
     ([, resolution]) => resolution.method === 'ledger'
@@ -1546,6 +1892,8 @@ export function TransactionReview({
             )}
 
             {renderTransactionSummary()}
+
+            {renderPostQuantumFees()}
 
             {hasDanger && (
               <TransactionDangerBanner
@@ -1661,6 +2009,30 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       marginBottom: 8,
     },
+    bannerTitle: {
+      flex: 1,
+    },
+    feeBlockedContainer: {
+      backgroundColor:
+        theme.mode === 'light' ? 'rgba(255,59,48,0.1)' : 'rgba(255,69,58,0.15)',
+      borderWidth: 1,
+      borderColor: theme.colors.error + '40',
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 16,
+    },
+    feeBlockedTitle: {
+      flex: 1,
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.colors.error,
+      marginLeft: 8,
+    },
+    feeBlockedText: {
+      fontSize: 14,
+      color: theme.colors.error,
+      lineHeight: 20,
+    },
     networkTitle: {
       fontSize: 16,
       fontWeight: '600',
@@ -1718,6 +2090,32 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
       flex: 2,
       textAlign: 'right',
+    },
+    adjustedFeeValue: {
+      flex: 2,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+    },
+    adjustedFeeText: {
+      fontSize: 12,
+      color: theme.colors.text,
+      fontWeight: '500',
+      textAlign: 'right',
+    },
+    adjustedBadge: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: theme.colors.warning,
+      textTransform: 'uppercase',
+      marginLeft: 6,
+    },
+    requestedFee: {
+      fontSize: 12,
+      color: theme.colors.textMuted,
+      textAlign: 'right',
+      marginBottom: 4,
     },
     signerRow: {
       flexDirection: 'row',

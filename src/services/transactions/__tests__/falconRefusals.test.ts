@@ -2,10 +2,11 @@ import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 /**
  * The paths that stay refused for a post-quantum signer once post-quantum
  * signing exists: they pass no opt-in, so the real SecureKeyManager refuses
- * them before any key is read. WalletConnect batches (bound to a session)
- * decline the entry with a reason; an in-app batch (swaps, claims) refuses
- * whole; the remote-signer signer role, messaging and SimplifiedKeyManager
- * refuse.
+ * them before any key is read. A WalletConnect batch (bound to a session)
+ * opts in and plans a post-quantum signer's entries for signing (declining
+ * only a signer that can't sign here); an in-app batch (swaps, claims)
+ * refuses whole; the remote-signer signer role, messaging and
+ * SimplifiedKeyManager refuse.
  *
  * Storage is mocked so each test can assert that no key was read.
  */
@@ -96,6 +97,7 @@ jest.mock('@/services/walletconnect', () => ({
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
 import { UnifiedTransactionSigner } from '../unifiedSigner';
+import { planPostQuantumFees } from '../pqGroupFees';
 import {
   describeDeclineReason,
   evaluateBatchEntryEligibility,
@@ -105,8 +107,8 @@ import { SimplifiedKeyManager } from '@/services/secure/simplifiedKeyManager';
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { registerMessagingKey } from '@/services/messaging/keyRegistry';
 import {
+  POST_QUANTUM_SIGNER_UNAVAILABLE_COPY,
   POST_QUANTUM_UNSUPPORTED_COPY,
-  POST_QUANTUM_WALLETCONNECT_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import { AccountType } from '@/types/wallet';
@@ -199,20 +201,20 @@ const noFalconKeyRead = () =>
   expect(mockGetPrivateKey).not.toHaveBeenCalledWith('pq-1', expect.anything());
 
 describe('batch eligibility', () => {
-  it("a post-quantum sender is declined as 'post-quantum-unsupported', with copy", () => {
+  it("a post-quantum sender that can't sign here is declined as 'post-quantum-unsupported', with copy", () => {
     const eligibility = evaluateBatchEntryEligibility({
       txnSender: F,
       wtxn: { txn: '' },
       binding: binding(F),
       reviewedSigners: [F],
-      postQuantumSenders: [F],
+      unavailablePostQuantumSenders: [F],
     });
     expect(eligibility).toEqual({
       eligible: false,
       reason: 'post-quantum-unsupported',
     });
-    expect(describeDeclineReason('post-quantum-unsupported')).toContain(
-      POST_QUANTUM_WALLETCONNECT_COPY
+    expect(describeDeclineReason('post-quantum-unsupported')).toBe(
+      `Declined — ${POST_QUANTUM_SIGNER_UNAVAILABLE_COPY}`
     );
   });
 
@@ -223,7 +225,7 @@ describe('batch eligibility', () => {
         wtxn: { txn: '' },
         binding: binding(E),
         reviewedSigners: [E],
-        postQuantumSenders: [F],
+        unavailablePostQuantumSenders: [F],
       })
     ).toEqual({ eligible: true });
   });
@@ -233,43 +235,75 @@ describe('WalletConnect and in-app batches', () => {
   const signer = new UnifiedTransactionSigner();
   const request = (
     sessionBinding: ReturnType<typeof binding> | null,
-    senders: string[]
-  ) => ({
-    type: 'walletconnect_batch' as const,
-    account: { address: senders[0], type: AccountType.STANDARD } as never,
-    pin: '1234',
-    networkId: NetworkId.VOI_MAINNET,
-    walletConnectParams: {
-      transactions: senders.map((s) => ({ txn: b64(txn(s)) })),
-      reviewedSigners: senders,
-      sessionBinding,
-    },
-  });
+    senders: string[],
+    /** The senders the review showed as signing with a Falcon key. */
+    postQuantum: string[] = []
+  ) => {
+    const dapp = senders.map((s) => ({ txn: b64(txn(s)) }));
+    // The review's fee plan at the mocked minFee of 1000: a Falcon signer's
+    // 3000 carries the surcharge on top.
+    const plan = sessionBinding
+      ? planPostQuantumFees({
+          transactions: dapp,
+          slots: senders.map((s) => ({
+            signs: true,
+            falcon: postQuantum.includes(s),
+          })),
+          quote: { minFee: 1000n, perByte: 0n },
+        })
+      : ({ kind: 'unchanged' } as const);
+    return {
+      type: 'walletconnect_batch' as const,
+      account: { address: senders[0], type: AccountType.STANDARD } as never,
+      pin: '1234',
+      networkId: NetworkId.VOI_MAINNET,
+      walletConnectParams: {
+        ...(plan.kind === 'adjusted'
+          ? { transactions: plan.transactions, dappTransactions: dapp }
+          : { transactions: dapp }),
+        reviewedSigners: senders,
+        ...(postQuantum.length > 0
+          ? { reviewedPostQuantumSigners: postQuantum }
+          : {}),
+        sessionBinding,
+      },
+    };
+  };
 
   it.each([
     ['a post-quantum account', F],
     ['an account rekeyed to one', S],
   ])(
-    'a WalletConnect batch declines %s and reads no key',
+    'a WalletConnect batch signs for %s with the post-quantum opt-in',
     async (_label, sender) => {
-      const plans = await signer.planBatch(request(binding(sender), [sender]));
-      expect(plans).toEqual([{ action: 'decline' }]);
+      const plans = await signer.planBatch(
+        request(binding(sender), [sender], [sender])
+      );
+      expect(plans).toEqual([
+        expect.objectContaining({ action: 'sign', sender }),
+      ]);
 
-      const signTransaction = jest.spyOn(SecureKeyManager, 'signTransaction');
+      const signTransaction = jest
+        .spyOn(SecureKeyManager, 'signTransaction')
+        .mockResolvedValue(new Uint8Array([9]));
       const result = await signer.signTransaction(
-        request(binding(sender), [sender])
+        request(binding(sender), [sender], [sender])
       );
       expect(result.success).toBe(true);
-      expect(result.signedTransactions).toEqual([null]);
-      expect(signTransaction).not.toHaveBeenCalled();
-      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(result.signedTransactions).toEqual([
+        Buffer.from([9]).toString('base64'),
+      ]);
+      expect(signTransaction).toHaveBeenCalledTimes(1);
+      expect(signTransaction.mock.calls[0][5]).toEqual({
+        allowPostQuantum: true,
+      });
       signTransaction.mockRestore();
     }
   );
 
-  it('a mixed WalletConnect batch still signs its ed25519 member', async () => {
-    const plans = await signer.planBatch(request(binding(F, E), [F, E]));
-    expect(plans[0]).toEqual({ action: 'decline' });
+  it('a mixed WalletConnect batch plans both members for signing', async () => {
+    const plans = await signer.planBatch(request(binding(F, E), [F, E], [F]));
+    expect(plans[0]).toMatchObject({ action: 'sign', sender: F });
     expect(plans[1]).toMatchObject({ action: 'sign', sender: E });
   });
 

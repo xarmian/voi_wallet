@@ -56,11 +56,21 @@ import {
   walletConnectProposalKey,
   walletConnectV1ProposalKey,
 } from '@/services/auth/reviewGrant';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import LockedRequestGate from '@/components/walletconnect/LockedRequestGate';
 import {
   useAppSwitcherProtection,
   useSecureScreen,
 } from '@/hooks/useSecureScreen';
+import {
+  POST_QUANTUM_DAPP_WARNING_BODY,
+  POST_QUANTUM_DAPP_WARNING_TITLE,
+  postQuantumProposalNote,
+} from '@/services/secure/falcon/postQuantum';
+import {
+  acknowledgePostQuantumDappWarning,
+  isPostQuantumDappWarningAcknowledged,
+} from '@/services/walletconnect/postQuantumDappWarning';
 
 /** What the host hands a connect review: a v2 proposal, or a v1 session request. */
 export interface ConnectParams {
@@ -105,6 +115,9 @@ export function ConnectReview({
   );
   const decidedRef = useRef(false);
   const approvingRef = useRef(false);
+  // Held while the checks before Connect run. The background handler doesn't
+  // read it, so backgrounding still closes the proposal during the checks.
+  const checkingRef = useRef(false);
   const admittingRef = useRef(false);
   const [admitted, setAdmitted] = useState(false);
 
@@ -296,21 +309,87 @@ export function ConnectReview({
     }
   };
 
-  const handleApprove = async () => {
-    if (approvingRef.current) return;
+  // The post-quantum warning's Continue runs the latest handleApprove, so
+  // every check reruns on the current state.
+  const handleApproveRef = useRef<() => Promise<void>>(async () => {});
+  /**
+   * Read after an await, when this render's values may be stale: the
+   * proposal closed (the app went to the background, or it was decided), or
+   * the app locked and the review access has ended. AppLockSignal is written
+   * synchronously on every lock transition.
+   */
+  const closedOrLocked = () =>
+    decidedRef.current ||
+    (!AppLockSignal.isUnlocked() && !reviewGrant.isValid(requestKey));
+  /**
+   * The checks before Connect, including the one-time post-quantum warning;
+   * false when Connect stops here (the warning shown, or a check failed).
+   */
+  const readyToApprove = async (): Promise<boolean> => {
     // TASK-438: connecting shares account addresses, so it needs review access.
-    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return;
+    if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return false;
     if (accounts.length === 0) {
       Alert.alert('Error', 'No signable accounts available');
-      return;
+      return false;
     }
 
     if (selectedAccountIds.size === 0) {
       Alert.alert('Error', 'Please select at least one account to connect');
-      return;
+      return false;
     }
 
+    // The one-time warning before a post-quantum account connects to a dApp,
+    // shown only once Connect is tapped. Cancel sends and records nothing:
+    // the proposal stays open.
+    const selectsPostQuantum = eligibility.some(
+      (entry) =>
+        selectedAccountIds.has(entry.account.id) &&
+        entry.postQuantumChains.length > 0
+    );
+    if (selectsPostQuantum && !(await isPostQuantumDappWarningAcknowledged())) {
+      // The read awaited: show nothing if the proposal closed or the app
+      // locked meanwhile.
+      if (closedOrLocked()) return false;
+      Alert.alert(
+        POST_QUANTUM_DAPP_WARNING_TITLE,
+        POST_QUANTUM_DAPP_WARNING_BODY,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Continue',
+            onPress: () => {
+              if (decidedRef.current) return;
+              void (async () => {
+                await acknowledgePostQuantumDappWarning();
+                await handleApproveRef.current();
+              })();
+            },
+          },
+        ]
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleApprove = async () => {
+    if (checkingRef.current || approvingRef.current) return;
+    // Taken before the first await, so a second tap while the checks run
+    // returns above; released once they finish (the warning's Cancel then
+    // leaves the proposal as it was).
+    checkingRef.current = true;
+    let ready = false;
+    try {
+      ready = await readyToApprove();
+    } finally {
+      checkingRef.current = false;
+    }
+    if (!ready) return;
+    // The checks may have awaited: the proposal may have closed or the app
+    // locked meanwhile.
+    if (closedOrLocked()) return;
     approvingRef.current = true;
+
     setIsLoading(true);
     let approved = false;
     try {
@@ -370,6 +449,10 @@ export function ConnectReview({
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    handleApproveRef.current = handleApprove;
+  });
 
   const handleReject = async () => {
     setIsLoading(true);
@@ -579,28 +662,33 @@ export function ConnectReview({
           </TouchableOpacity>
         </View>
       )}
-      {accounts.map((account) => (
-        <View key={account.id}>
-          <AccountSelectionItem
-            account={account}
-            isSelected={selectedAccountIds.has(account.id)}
-            onToggleSelection={handleToggleAccountSelection}
-            networkIds={requestedNetworkIds}
-          />
-          {(() => {
-            const chains =
-              eligibility.find((entry) => entry.account.id === account.id)
-                ?.eligibleChains ?? [];
-            return (
-              chains.length < approvedChains.length && (
-                <Text style={styles.permissionText}>
-                  Only on {chains.map(getNetworkNameByChainId).join(', ')}
-                </Text>
-              )
-            );
-          })()}
-        </View>
-      ))}
+      {accounts.map((account) => {
+        const entry = eligibility.find((e) => e.account.id === account.id);
+        const chains = entry?.eligibleChains ?? [];
+        const postQuantumChains = entry?.postQuantumChains ?? [];
+        return (
+          <View key={account.id}>
+            <AccountSelectionItem
+              account={account}
+              isSelected={selectedAccountIds.has(account.id)}
+              onToggleSelection={handleToggleAccountSelection}
+              networkIds={requestedNetworkIds}
+            />
+            {chains.length < approvedChains.length && (
+              <Text style={styles.permissionText}>
+                Only on {chains.map(getNetworkNameByChainId).join(', ')}
+              </Text>
+            )}
+            {postQuantumChains.length > 0 && (
+              <Text style={styles.permissionText}>
+                {postQuantumProposalNote(
+                  postQuantumChains.map(getNetworkNameByChainId)
+                )}
+              </Text>
+            )}
+          </View>
+        );
+      })}
     </View>
   );
 

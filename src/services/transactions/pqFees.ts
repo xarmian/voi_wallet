@@ -13,9 +13,11 @@
  *    larger). The per-byte part needs the built transaction, so builders call
  *    applyFalconPerByteFee before they compute a group id.
  * Every Falcon-signed transaction in a group pays its own surcharge; nothing
- * is pooled. All arithmetic is bigint.
+ * is pooled. A fee the request already fixed (keyreg, appl, a dApp's
+ * transaction) gets the surcharge on top, then the per-byte raise
+ * (falconFeeWithSurcharge). All arithmetic is bigint.
  */
-import type algosdk from 'algosdk';
+import algosdk from 'algosdk';
 import type { NetworkService } from '@/services/network';
 import type { NetworkId } from '@/types/network';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -28,6 +30,9 @@ export type SignerScheme = 'ed25519' | 'falcon';
  * a compressed signature of at most 1423 bytes, and the msgpack envelope.
  */
 const FALCON_SIGNATURE_BYTES = 1793n + 1423n + 64n;
+
+/** The largest fee a transaction can carry. */
+export const MAX_UINT64 = 0xffff_ffff_ffff_ffffn;
 
 /** One read of the network's fee parameters, as bigints. */
 export interface FeeQuote {
@@ -62,6 +67,32 @@ function quoteOf(params: algosdk.SuggestedParams): FeeQuote {
     // A flat-fee answer carries no per-byte rate.
     perByte: params.flatFee ? 0n : BigInt(params.fee),
   };
+}
+
+/** One read of the network's fee parameters, as a quote. */
+export async function networkFeeQuote(
+  networkService: Pick<NetworkService, 'getSuggestedParams'>
+): Promise<FeeQuote> {
+  return quoteOf(await networkService.getSuggestedParams());
+}
+
+/**
+ * The lowest fee a Falcon-signed `txn` may carry under `quote`: the flat
+ * FALCON_FEE_MULTIPLIER x minFee when the per-byte fee is 0, else the larger
+ * of minFee and the per-byte cost of the signed size, plus the surcharge.
+ * The one fee rule: builders apply it through applyFalconPerByteFee, and the
+ * dApp request planner (pqGroupFees.ts) through falconFeeWithSurcharge, and as
+ * the floor below which a Falcon slot it can't rewrite is refused.
+ */
+export function falconMinimumFee(
+  txn: algosdk.Transaction,
+  quote: FeeQuote
+): bigint {
+  if (quote.perByte <= 0n) return falconFlatFee(quote);
+  const size = BigInt(txn.toByte().length) + FALCON_SIGNATURE_BYTES;
+  const bySize = quote.perByte * size;
+  const base = bySize > quote.minFee ? bySize : quote.minFee;
+  return base + (FALCON_FEE_MULTIPLIER - 1n) * quote.minFee;
 }
 
 /** The flat Falcon fee before any per-byte adjustment. */
@@ -133,11 +164,31 @@ export function applyFalconPerByteFee(
   fee: SenderFeeParams
 ): void {
   if (fee.scheme !== 'falcon' || fee.quote.perByte <= 0n) return;
-  const size = BigInt(txn.toByte().length) + FALCON_SIGNATURE_BYTES;
-  const bySize = fee.quote.perByte * size;
-  const base = bySize > fee.quote.minFee ? bySize : fee.quote.minFee;
-  const wanted = base + surchargeOf(fee);
+  const wanted = falconMinimumFee(txn, fee.quote);
   if (txn.fee < wanted) txn.fee = wanted;
+}
+
+/**
+ * The fee for a Falcon-signed `txn` whose fee the request already fixed (a
+ * dApp's transaction): the in-app keyreg and appl composition applied to it.
+ * The fee plus the surcharge, (MULTIPLIER - 1) x minFee (what surchargeOf
+ * adds for a falcon signer), then raised to falconMinimumFee for the
+ * transaction carrying that fee, as applyFalconPerByteFee does. Never below
+ * the fee plus the surcharge. A result beyond MAX_UINT64 is returned as it
+ * is, for the caller to refuse.
+ */
+export function falconFeeWithSurcharge(
+  txn: algosdk.Transaction,
+  quote: FeeQuote
+): bigint {
+  const fee = txn.fee + (FALCON_FEE_MULTIPLIER - 1n) * quote.minFee;
+  if (fee > MAX_UINT64) return fee;
+  const surcharged = algosdk.decodeUnsignedTransaction(
+    algosdk.encodeUnsignedTransaction(txn)
+  );
+  surcharged.fee = fee;
+  const wanted = falconMinimumFee(surcharged, quote);
+  return fee < wanted ? wanted : fee;
 }
 
 /**

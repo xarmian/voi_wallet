@@ -41,6 +41,7 @@ it.each([AccountType.REKEYED, AccountType.STANDARD])(
         account,
         eligibleChains: type === AccountType.REKEYED ? [VOI, ALGO] : [VOI],
         errorChains: [],
+        postQuantumChains: [],
       },
     ]);
     if (type === AccountType.REKEYED)

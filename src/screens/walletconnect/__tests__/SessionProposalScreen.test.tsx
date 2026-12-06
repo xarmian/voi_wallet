@@ -108,6 +108,15 @@ jest.mock('@/contexts/AuthContext', () => ({
     },
   }),
 }));
+// AuthContext writes the unlock state here on every transition; mirror the
+// mocked auth state.
+jest.mock('@/services/secure/appLockState', () => ({
+  AppLockSignal: {
+    isUnlocked: () => !mockLocked,
+    setUnlocked: () => {},
+    subscribe: () => () => {},
+  },
+}));
 jest.mock('@/services/auth/reviewGrant', () => ({
   reviewGrant: {
     subscribe: () => () => {},
@@ -490,6 +499,24 @@ describe('locked wallet (TASK-438)', () => {
     await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
     expect(screen.queryByText('Unlock to review')).toBeNull();
     expect(MultiAccountWalletService.getAllAccounts).toHaveBeenCalled();
+  });
+
+  it('connects while the app is locked when the review sitting covers the proposal', async () => {
+    mockGrantValid = true;
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigationStub() as unknown as ScreenProps['navigation']}
+        route={
+          { key: 'proposal-route', params: { proposal: lockedProposal } } as any
+        }
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+    );
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(mockApprove).toHaveBeenCalled());
+    expect(mockApprove.mock.calls[0][0]).toBe(lockedProposal);
   });
 
   // A hidden test network is never offered: the permissions list it only

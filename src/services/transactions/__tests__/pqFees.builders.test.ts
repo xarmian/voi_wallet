@@ -125,6 +125,7 @@ import { Arc200TransactionService } from '../arc200';
 import { Arc72TransactionService } from '../arc72';
 import { UnifiedTransactionSigner } from '../unifiedSigner';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
+import { falconFeeWithSurcharge, falconMinimumFee } from '../pqFees';
 
 const ES = makeAddress('pq:ed25519-sender');
 const FS = makeAddress('pq:falcon-sender');
@@ -426,6 +427,75 @@ describe('per-byte fees', () => {
       },
     });
     expect(txn.fee).toBe(expected.fee);
+  });
+
+  it('falconMinimumFee parity with applyFalconPerByteFee (flat and per-byte)', async () => {
+    for (const perByte of [0n, 10n]) {
+      TransactionService.resetForWipe();
+      mockPerByte.value = perByte;
+      const { txn } = await TransactionService.buildVoiTransaction({
+        from: FS,
+        to: R,
+        amount: 1,
+        networkId: NetworkId.VOI_MAINNET,
+      });
+      // The builder's fee is the flat fee, raised by applyFalconPerByteFee
+      // when the per-byte fee is above 0; measured on the flat-fee build.
+      const measured = algosdk.decodeUnsignedTransaction(
+        algosdk.encodeUnsignedTransaction(txn)
+      );
+      measured.fee = 3000n;
+      expect(
+        falconMinimumFee(measured, { minFee: mockMinFee.value, perByte })
+      ).toBe(txn.fee);
+    }
+  });
+});
+
+describe('falconFeeWithSurcharge: a fee the request already fixed', () => {
+  const withFee = (fee: bigint) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: FS,
+      receiver: R,
+      amount: 1,
+      suggestedParams: {
+        flatFee: true,
+        fee,
+        minFee: 1000,
+        firstValid: 100,
+        lastValid: 1100,
+        genesisID: 'voi',
+        genesisHash: new Uint8Array(32).fill(1),
+      },
+    });
+
+  it('flat: the fee plus 2 x minFee, never below 3 x minFee', () => {
+    const quote = { minFee: 1000n, perByte: 0n };
+    expect(falconFeeWithSurcharge(withFee(0n), quote)).toBe(3000n);
+    expect(falconFeeWithSurcharge(withFee(1000n), quote)).toBe(3000n);
+    expect(falconFeeWithSurcharge(withFee(3000n), quote)).toBe(5000n);
+    expect(falconFeeWithSurcharge(withFee(12345n), quote)).toBe(14345n);
+  });
+
+  it('per-byte: the fee plus the surcharge, raised to falconMinimumFee of the transaction carrying it', () => {
+    const quote = { minFee: 1000n, perByte: 10n };
+    const low = withFee(1000n);
+    const surcharged = withFee(3000n);
+    const floor = falconMinimumFee(surcharged, quote);
+    expect(floor).toBeGreaterThan(3000n);
+    expect(falconFeeWithSurcharge(low, quote)).toBe(floor);
+    // A fee whose surcharged value is above the floor keeps it.
+    const high = withFee(floor);
+    expect(falconFeeWithSurcharge(high, quote)).toBe(floor + 2000n);
+    // The input is not modified.
+    expect(low.fee).toBe(1000n);
+  });
+
+  it('beyond a uint64: returned as it is, for the caller to refuse', () => {
+    const fee = 0xffff_ffff_ffff_ffffn - 1000n;
+    expect(
+      falconFeeWithSurcharge(withFee(fee), { minFee: 1000n, perByte: 10n })
+    ).toBe(fee + 2000n);
   });
 });
 

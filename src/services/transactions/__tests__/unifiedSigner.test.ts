@@ -2551,6 +2551,8 @@ describe('signWalletConnectBatch — multi-account signer list (TASK-259)', () =
       shown.address,
       '1234',
       VOI,
+      undefined,
+      // An ed25519 entry gets no post-quantum opt-in.
       undefined
     );
   });

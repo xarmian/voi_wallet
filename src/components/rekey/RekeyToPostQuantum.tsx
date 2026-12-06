@@ -12,7 +12,7 @@ export const POST_QUANTUM_UPGRADE_POINTS = {
     "Older Voi Wallet versions, and wallets without post-quantum support, will show it as rekeyed and can't send from it.",
   fee: 'Each send costs 3x the network fee.',
   stops:
-    'WalletConnect, swaps, claims and the airgap signer stop working for this account in this version.',
+    "Swaps, claims and the airgap signer stop working for this account in this version. Many dApps don't support post-quantum accounts yet.",
   exposed:
     "If this phrase may have been exposed, don't upgrade: move the funds to a new account instead.",
 } as const;
