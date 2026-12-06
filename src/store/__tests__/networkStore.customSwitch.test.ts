@@ -63,6 +63,7 @@ import {
 import { addCustomNetwork } from '@/services/network/customNetworkActions';
 import { NodeCheckError } from '@/services/network/nodeIdentity';
 import { setTestNetworksShown } from '@/services/network/testNetworks';
+import { runWipeResets } from '@/services/wipe/gate';
 import { useNetworkStore, useSelectableNetworks } from '../networkStore';
 
 const cfg = customConfig();
@@ -140,6 +141,39 @@ describe('switching to a custom network', () => {
     expect(state.isSwitching).toBe(false);
     expect(AppStorage.saveSelectedNetwork).not.toHaveBeenCalled();
     expect(mockInvalidateBalanceRequests).not.toHaveBeenCalled();
+  });
+
+  it('saves and publishes nothing when a wipe ran during the node check', async () => {
+    let answer!: () => void;
+    mockAssertIdentity.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        })
+    );
+    const switching = useNetworkStore.getState().switchNetwork(cfg.id);
+    await flush();
+    expect(mockAssertIdentity).toHaveBeenCalled();
+    runWipeResets();
+    answer();
+    await switching;
+    const state = useNetworkStore.getState();
+    expect(state.currentNetwork).toBe(DEFAULT_NETWORK_ID);
+    expect(state.isSwitching).toBe(false);
+    expect(AppStorage.saveSelectedNetwork).not.toHaveBeenCalled();
+    expect(mockInvalidateBalanceRequests).not.toHaveBeenCalled();
+  });
+
+  it('refuses a custom network after a wipe, until a restart', async () => {
+    runWipeResets();
+    await expect(
+      useNetworkStore.getState().switchNetwork(cfg.id)
+    ).rejects.toThrow('Restart the app to use custom networks.');
+    const state = useNetworkStore.getState();
+    expect(state.currentNetwork).toBe(DEFAULT_NETWORK_ID);
+    expect(state.isSwitching).toBe(false);
+    expect(mockAssertIdentity).not.toHaveBeenCalled();
+    expect(AppStorage.saveSelectedNetwork).not.toHaveBeenCalled();
   });
 
   it('does not check a built-in network', async () => {

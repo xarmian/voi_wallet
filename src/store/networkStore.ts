@@ -24,12 +24,14 @@ import {
 import {
   customNetworkReady,
   ensureCustomNetworkTokens,
+  getCustomNetworkLoadState,
   loadCustomNetworks,
   setCustomNetworkInstallTurn,
 } from '@/services/network/customNetworks';
 import { assertCustomNodeIdentity } from '@/services/network/nodeIdentity';
 import { NetworkService } from '@/services/network';
 import { AppStorage } from '@/utils/storage';
+import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { withTimeout } from '@/utils/withTimeout';
 import { errorKind, redactError } from '@/utils/logRedaction';
 import { invalidateBalanceRequests, useWalletStore } from './walletStore';
@@ -144,13 +146,19 @@ let switchQueueTail: Promise<void> = Promise.resolve();
 
 /**
  * One switch, run on its turn of the queue. Returns true when it switched, false
- * when the store was already on `networkId`.
+ * when the store was already on `networkId` or a wipe started during the
+ * switch (nothing saved or published). After a wipe, a custom network is
+ * refused until the restart.
  */
 async function switchUnderTurn(
   networkId: NetworkId,
   get: () => NetworkStoreState,
   set: (partial: Partial<NetworkStoreState>) => void
 ): Promise<boolean> {
+  // The wipe's own reset of the saved network runs off this queue (on it, it
+  // would deadlock with a save waiting out the wipe), so a switch checks the
+  // epoch instead.
+  const epoch = wipeEpoch();
   const state = get();
 
   if (state.currentNetwork === networkId) {
@@ -161,15 +169,29 @@ async function switchUnderTurn(
     throw new Error(`Network ${networkId} is not available`);
   }
 
+  const target = getNetworkConfig(networkId);
+  if (target.kind === 'custom' && getCustomNetworkLoadState() === 'wiped') {
+    throw new NetworkError(
+      'Restart the app to use custom networks.',
+      networkId
+    );
+  }
+
   set({ isSwitching: true });
 
   try {
     // A custom network's nodes must answer as its chain before anything
     // changes: a failure leaves the wallet where it was, with nothing saved.
-    const target = getNetworkConfig(networkId);
     if (target.kind === 'custom') {
       await ensureCustomNetworkTokens(networkId);
       await assertCustomNodeIdentity(target);
+    }
+
+    // A wipe started during the check: its reset of the saved network
+    // stands, and the wallet stays where it was.
+    if (wipedSince(epoch)) {
+      set({ isSwitching: false });
+      return false;
     }
 
     // First invalidate every in-flight balance
