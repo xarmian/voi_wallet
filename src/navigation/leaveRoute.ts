@@ -9,11 +9,11 @@ export interface LeavableNavigation {
 }
 
 /**
- * Leave the current screen: back when there is a screen to return to.
- * Otherwise the screen is the only route (a link opens some screens in place
- * of Main), so it is replaced by Home. Navigating to Home instead would push
- * Home above it and keep the screen, a request the person just left, one
- * back gesture away.
+ * Leave the current screen: back when there is a screen to return to. A link
+ * pushes its screen over the root, so there normally is one (Main) and leaving
+ * goes back to it. Replacing with Home is only a guard for a screen with
+ * nothing behind it: navigating to Home there would push Home above it and
+ * keep the screen, a request the person just left, one back gesture away.
  */
 export function leaveRoute(navigation: LeavableNavigation): void {
   if (navigation.canGoBack()) {

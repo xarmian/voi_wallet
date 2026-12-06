@@ -19,6 +19,10 @@ jest.mock('@react-navigation/native', () => ({
       type: 'REPLACE',
       payload: { name, params },
     }),
+    push: (name: string, params?: object) => ({
+      type: 'PUSH',
+      payload: { name, params },
+    }),
   },
 }));
 jest.mock('@/services/walletconnect', () => ({
@@ -99,13 +103,13 @@ describe('ARC-0090 links follow the active network', () => {
 
   /** The params of the one screen the link opened, by screen name. */
   const openedScreen = () => {
-    const replaced = nav.dispatch.mock.calls
+    const dispatched = nav.dispatch.mock.calls
       .map(([action]) => action)
-      .filter((action) => action?.type === 'REPLACE');
-    if (replaced.length > 0) {
-      expect(replaced).toHaveLength(1);
+      .filter((action) => ['REPLACE', 'PUSH'].includes(action?.type));
+    if (dispatched.length > 0) {
+      expect(dispatched).toHaveLength(1);
       expect(nav.navigate).not.toHaveBeenCalled();
-      return replaced[0].payload as { name: string; params: any };
+      return dispatched[0].payload as { name: string; params: any };
     }
     expect(nav.navigate).toHaveBeenCalledTimes(1);
     const [, params] = nav.navigate.mock.calls[0];
