@@ -1,4 +1,4 @@
-import { nativeTokenImage } from '@/utils/nativeTokenImage';
+import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -695,10 +695,8 @@ function AssetDetailContent() {
             <>
               <View style={styles.assetHeader}>
                 {assetId === 0 ? (
-                  <Image
-                    source={nativeTokenImage(
-                      currentNetworkConfig.nativeTokenImage
-                    )}
+                  <NativeTokenIcon
+                    config={currentNetworkConfig}
                     style={styles.assetImage}
                   />
                 ) : showImage ? (

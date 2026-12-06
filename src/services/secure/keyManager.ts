@@ -16,7 +16,7 @@ import type { LedgerDeviceInfo } from '@/services/ledger/transport';
 import algosdk, { Transaction } from 'algosdk';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import { NetworkService } from '@/services/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { findNetworkConfig } from '@/services/network/config';
 import {
   findFalconSigner,
   findOwnKeySigner,
@@ -116,11 +116,7 @@ const FEE_CHECK_FAILED_COPY = "Couldn't check the network fee. Try again.";
 
 /** The base64 genesis hash of each network, for the falcon network check. */
 function genesisHashOf(networkId: NetworkId): string | undefined {
-  return (
-    NETWORK_CONFIGURATIONS as Partial<
-      Record<NetworkId, { genesisHash: string }>
-    >
-  )[networkId]?.genesisHash;
+  return findNetworkConfig(networkId)?.genesisHash;
 }
 
 /**

@@ -26,6 +26,7 @@ import { AccountType } from '@/types/wallet';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { NetworkId } from '@/types/network';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import {
   SignRequestController,
   NavigationTargetGoneError,
@@ -382,6 +383,28 @@ it('a chain not in the registry is rejected as unsupported with no prompt', asyn
   expect(h.surface.presentReview).not.toHaveBeenCalled();
   expect(Alert.alert).not.toHaveBeenCalled();
   expect(mockSwitchTurn).not.toHaveBeenCalled();
+});
+
+it('a custom network chain is rejected as unsupported with no prompt, even when installed', async () => {
+  const { setCustomNetworks, chainIdFor } = jest.requireActual(
+    '@/services/network/config'
+  );
+  const custom = customConfig();
+  setCustomNetworks([custom]);
+  try {
+    const request = event();
+    request.params.chainId = chainIdFor(custom);
+    const h = await setup(request);
+    await h.controller.start();
+    await flush();
+    expect(coordinator.settle).toHaveBeenCalledWith(ref, 'unsupported-chain');
+    expectAnswer('unsupported-chain');
+    expect(h.surface.presentReview).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(mockSwitchTurn).not.toHaveBeenCalled();
+  } finally {
+    setCustomNetworks([]);
+  }
 });
 
 it('a hidden network offers Reject only', async () => {

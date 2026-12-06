@@ -42,6 +42,7 @@ import NotificationSettingsScreen from '@/screens/settings/NotificationSettingsS
 import ExperimentalFeaturesScreen from '@/screens/settings/ExperimentalFeaturesScreen';
 import NumberFormatSettingsScreen from '@/screens/settings/NumberFormatSettingsScreen';
 import NetworkSettingsScreen from '@/screens/settings/NetworkSettingsScreen';
+import CustomNetworkFormScreen from '@/screens/settings/CustomNetworkFormScreen';
 import ThemeSettingsScreen from '@/screens/settings/ThemeSettingsScreen';
 import NFTThemeSettingsScreen from '@/screens/settings/NFTThemeSettingsScreen';
 import BackupWalletScreen from '@/screens/settings/BackupWalletScreen';
@@ -544,6 +545,8 @@ export type SettingsStackParamList = {
   // Picker rows, pushed like every other Settings row (TASK-435)
   NumberFormatSettings: undefined;
   NetworkSettings: undefined;
+  /** Add a custom network, or edit the one named. */
+  CustomNetworkForm: { networkId?: string };
   ThemeSettings: undefined;
   NFTThemeSettings: undefined;
   BackupWallet: undefined;
@@ -756,6 +759,10 @@ function SettingsStackNavigator() {
         <SettingsStack.Screen
           name="NetworkSettings"
           component={NetworkSettingsScreen}
+        />
+        <SettingsStack.Screen
+          name="CustomNetworkForm"
+          component={CustomNetworkFormScreen}
         />
         <SettingsStack.Screen
           name="ThemeSettings"

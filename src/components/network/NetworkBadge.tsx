@@ -1,12 +1,46 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getNetworkConfig } from '@/services/network/config';
-import { useThemeColors } from '@/hooks/useThemedStyles';
+import {
+  CUSTOM_NETWORK_COLOR,
+  getNetworkConfig,
+} from '@/services/network/config';
+import type { Theme } from '@/constants/themes';
+import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useCurrentNetwork } from '@/store/networkStore';
 import type { NetworkId } from '@/types/network';
 
 /** A test network is marked amber whatever its own colour. */
 export const TEST_NETWORK_COLOR = '#F59E0B';
+/** A custom network is marked slate, with UNVERIFIED. */
+export { CUSTOM_NETWORK_COLOR };
+/**
+ * UNVERIFIED's text and border on a dark theme: a lighter slate, so the tag
+ * reads on the dark pill and rows (about 7:1). Its dot stays
+ * CUSTOM_NETWORK_COLOR, and a light theme keeps that for the tag too.
+ */
+export const CUSTOM_NETWORK_TAG_COLOR_DARK = '#94A3B8';
+
+/** The colour of the UNVERIFIED tag's text and border on `theme`. */
+export function customNetworkTagColor(theme: Theme): string {
+  return theme.mode === 'dark'
+    ? CUSTOM_NETWORK_TAG_COLOR_DARK
+    : CUSTOM_NETWORK_COLOR;
+}
+
+/**
+ * The mark beside a network's name, and its colour: TESTNET in amber for a
+ * test network, UNVERIFIED in slate for a custom one, none for a mainnet.
+ */
+export function networkMark(kind: 'mainnet' | 'testnet' | 'custom'): {
+  label: string;
+  color: string;
+} | null {
+  if (kind === 'testnet')
+    return { label: 'TESTNET', color: TEST_NETWORK_COLOR };
+  if (kind === 'custom')
+    return { label: 'UNVERIFIED', color: CUSTOM_NETWORK_COLOR };
+  return null;
+}
 
 interface NetworkBadgeProps {
   /** The network to name; the active one by default. */
@@ -22,10 +56,11 @@ interface NetworkBadgeProps {
 }
 
 /**
- * Names a network: a colour dot and its name, amber with "TESTNET" for a
- * network that isn't a mainnet. Not interactive; NetworkPill wraps it to
- * open the switcher. Compact, it shows the short name; the accessibility
- * label always has the full name.
+ * Names a network: a colour dot and its name, amber with "TESTNET" for a test
+ * network, slate with "UNVERIFIED" for a custom one. Not interactive;
+ * NetworkPill wraps it to open the switcher. Compact, it shows the short name
+ * (a custom network always does, so a truncated name never drops its
+ * "(Unverified)"); the accessibility label always has the full name.
  */
 export default function NetworkBadge({
   networkId,
@@ -34,11 +69,14 @@ export default function NetworkBadge({
   compact = false,
 }: NetworkBadgeProps) {
   const themeColors = useThemeColors();
+  const themed = useThemedStyles(createThemedStyles);
   const activeNetworkId = useCurrentNetwork();
   const config = getNetworkConfig(networkId ?? activeNetworkId);
-  const isTestNetwork = config.kind !== 'mainnet';
-  const color = isTestNetwork ? TEST_NETWORK_COLOR : config.color;
+  const mark = networkMark(config.kind);
+  const color = mark ? mark.color : config.color;
   const small = compact || size === 'small';
+  const shortName = compact || config.kind === 'custom';
+  const isCustom = config.kind === 'custom';
 
   return (
     <View
@@ -49,6 +87,7 @@ export default function NetworkBadge({
         small ? styles.badgeSmall : styles.badgeMedium,
         // Network colours are 6-digit hex: a light wash of the same colour.
         { borderColor: color, backgroundColor: `${color}1F` },
+        isCustom && themed.customMarkBorder,
       ]}
     >
       <View
@@ -67,23 +106,31 @@ export default function NetworkBadge({
           ]}
           numberOfLines={1}
         >
-          {compact ? config.shortName : config.name}
+          {shortName ? config.shortName : config.name}
         </Text>
       )}
-      {isTestNetwork && (
+      {mark && (
         <Text
           style={[
             styles.testnet,
             small ? styles.textSmall : styles.textMedium,
             { color },
+            isCustom && themed.customMarkText,
           ]}
         >
-          TESTNET
+          {mark.label}
         </Text>
       )}
     </View>
   );
 }
+
+// UNVERIFIED's text and border follow the theme; the dot and wash don't.
+const createThemedStyles = (theme: Theme) =>
+  StyleSheet.create({
+    customMarkText: { color: customNetworkTagColor(theme) },
+    customMarkBorder: { borderColor: customNetworkTagColor(theme) },
+  });
 
 const styles = StyleSheet.create({
   badge: {

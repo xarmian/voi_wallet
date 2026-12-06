@@ -5,7 +5,8 @@
  */
 import React from 'react';
 import { render } from '@testing-library/react-native';
-import { NETWORK_REGISTRY } from '@/services/network/config';
+import { NETWORK_REGISTRY, setCustomNetworks } from '@/services/network/config';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import { NetworkId } from '@/types/network';
 import NetworkBadge from '../NetworkBadge';
 
@@ -43,4 +44,29 @@ it('every network in the registry has a short name no longer than its name', () 
     expect(cfg.shortName.length).toBeGreaterThan(0);
     expect(cfg.shortName.length).toBeLessThanOrEqual(cfg.name.length);
   }
+});
+
+describe('a custom network', () => {
+  const custom = customConfig();
+  beforeEach(() => setCustomNetworks([custom]));
+  afterEach(() => setCustomNetworks([]));
+
+  it.each([false, true])(
+    'is marked UNVERIFIED, not TESTNET, beside its short name (compact %s)',
+    async (compact) => {
+      const view = await render(
+        <NetworkBadge networkId={custom.id} compact={compact} />
+      );
+      expect(view.getByText('UNVERIFIED')).toBeTruthy();
+      expect(view.queryByText('TESTNET')).toBeNull();
+      expect(view.getByText('Fixture')).toBeTruthy();
+      expect(view.getByLabelText('Network: Fixture (Unverified)')).toBeTruthy();
+    }
+  );
+
+  it('leaves a test network marked TESTNET only', async () => {
+    const view = await render(<NetworkBadge networkId="algorand-testnet" />);
+    expect(view.getByText('TESTNET')).toBeTruthy();
+    expect(view.queryByText('UNVERIFIED')).toBeNull();
+  });
 });

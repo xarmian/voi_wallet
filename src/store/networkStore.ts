@@ -10,16 +10,30 @@ import {
   NetworkError,
 } from '@/types/network';
 import {
+  allNetworks,
   getNetworkConfig,
   DEFAULT_NETWORK_ID,
-  AVAILABLE_NETWORKS,
+  findNetworkConfig,
   getAvailableNetworks,
+  getSelectableNetworks,
   isFeatureAvailable,
   isNetworkAvailable,
+  onCustomNetworksChanged,
   setTestNetworksShownResolver,
 } from '@/services/network/config';
+import {
+  customNetworkReady,
+  ensureCustomNetworkTokens,
+  getCustomNetworkLoadState,
+  loadCustomNetworks,
+  setCustomNetworkInstallTurn,
+} from '@/services/network/customNetworks';
+import { assertCustomNodeIdentity } from '@/services/network/nodeIdentity';
 import { NetworkService } from '@/services/network';
 import { AppStorage } from '@/utils/storage';
+import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { withTimeout } from '@/utils/withTimeout';
+import { errorKind, redactError } from '@/utils/logRedaction';
 import { invalidateBalanceRequests, useWalletStore } from './walletStore';
 import { resetClaimableSession } from './claimableStore';
 import { useExperimentalStore } from './experimentalStore';
@@ -62,7 +76,47 @@ function testNetworkSettingLoaded(): Promise<void> {
   });
 }
 
+/** How long launch waits for the saved custom networks to load. */
+export const CUSTOM_NETWORKS_LOAD_WAIT_MS = 2_000;
+
+/**
+ * Resolves once the saved custom networks have loaded, or after
+ * CUSTOM_NETWORKS_LOAD_WAIT_MS. Never rejects. A load that finishes later
+ * still installs them, on its switch turn, unless a save came first; launch
+ * has already chosen the default by then.
+ */
+function customNetworksLoaded(): Promise<void> {
+  return withTimeout(
+    loadCustomNetworks(),
+    CUSTOM_NETWORKS_LOAD_WAIT_MS,
+    () => new Error('custom networks load timed out')
+  ).catch((error) => {
+    console.warn(
+      '[NetworkStore] custom networks not loaded:',
+      errorKind(error)
+    );
+  });
+}
+
+const DEFAULT_STATUS: NetworkStatus = {
+  isConnected: false,
+  lastSync: 0,
+  algodHeight: 0,
+  indexerHealth: false,
+  mimirHealth: undefined,
+  envoiHealth: undefined,
+};
+
+function networksRecord(): Record<NetworkId, NetworkConfiguration> {
+  return Object.fromEntries(allNetworks().map((cfg) => [cfg.id, cfg]));
+}
+
 interface NetworkStoreState extends NetworkState {
+  /**
+   * What the network switcher lists: the available built-ins, then custom
+   * networks. availableNetworks stays built-in only.
+   */
+  selectableNetworks: NetworkId[];
   // Actions
   switchNetwork: (networkId: NetworkId) => Promise<void>;
   /**
@@ -92,13 +146,19 @@ let switchQueueTail: Promise<void> = Promise.resolve();
 
 /**
  * One switch, run on its turn of the queue. Returns true when it switched, false
- * when the store was already on `networkId`.
+ * when the store was already on `networkId` or a wipe started during the
+ * switch (nothing saved or published). After a wipe, a custom network is
+ * refused until the restart.
  */
 async function switchUnderTurn(
   networkId: NetworkId,
   get: () => NetworkStoreState,
   set: (partial: Partial<NetworkStoreState>) => void
 ): Promise<boolean> {
+  // The wipe's own reset of the saved network runs off this queue (on it, it
+  // would deadlock with a save waiting out the wipe), so a switch checks the
+  // epoch instead.
+  const epoch = wipeEpoch();
   const state = get();
 
   if (state.currentNetwork === networkId) {
@@ -109,9 +169,31 @@ async function switchUnderTurn(
     throw new Error(`Network ${networkId} is not available`);
   }
 
+  const target = getNetworkConfig(networkId);
+  if (target.kind === 'custom' && getCustomNetworkLoadState() === 'wiped') {
+    throw new NetworkError(
+      'Restart the app to use custom networks.',
+      networkId
+    );
+  }
+
   set({ isSwitching: true });
 
   try {
+    // A custom network's nodes must answer as its chain before anything
+    // changes: a failure leaves the wallet where it was, with nothing saved.
+    if (target.kind === 'custom') {
+      await ensureCustomNetworkTokens(networkId);
+      await assertCustomNodeIdentity(target);
+    }
+
+    // A wipe started during the check: its reset of the saved network
+    // stands, and the wallet stays where it was.
+    if (wipedSince(epoch)) {
+      set({ isSwitching: false });
+      return false;
+    }
+
     // First invalidate every in-flight balance
     // fetch (TASK-59): one that straddles the switch must not land the old
     // network's balances in the new network's UI or cache — including after
@@ -156,12 +238,11 @@ async function switchUnderTurn(
   }
 }
 
-/** Run one switch on its turn of the queue; true when it switched. */
-async function queueSwitch(
-  networkId: NetworkId,
-  get: () => NetworkStoreState,
-  set: (partial: Partial<NetworkStoreState>) => void
-): Promise<boolean> {
+/**
+ * Run `fn` on its turn of the switch queue, so it can't interleave with a
+ * network switch (custom network edits and deletes use it).
+ */
+export async function withSwitchTurn<T>(fn: () => Promise<T>): Promise<T> {
   const turn = switchQueueTail;
   let finishTurn!: () => void;
   switchQueueTail = new Promise<void>((resolve) => {
@@ -169,36 +250,35 @@ async function queueSwitch(
   });
   try {
     await turn;
-    return await switchUnderTurn(networkId, get, set);
+    return await fn();
   } finally {
     finishTurn();
   }
+}
+
+// A custom networks load installs on its turn too.
+setCustomNetworkInstallTurn(withSwitchTurn);
+
+/** Run one switch on its turn of the queue; true when it switched. */
+function queueSwitch(
+  networkId: NetworkId,
+  get: () => NetworkStoreState,
+  set: (partial: Partial<NetworkStoreState>) => void
+): Promise<boolean> {
+  return withSwitchTurn(() => switchUnderTurn(networkId, get, set));
 }
 
 export const useNetworkStore = create<NetworkStoreState>()(
   subscribeWithSelector((set, get) => ({
     // Initial state
     currentNetwork: DEFAULT_NETWORK_ID,
-    // What the person can use; networks and status cover the whole registry.
+    // What the person can use; networks and status cover every network,
+    // custom ones included.
     availableNetworks: getAvailableNetworks(),
-    networks: Object.fromEntries(
-      AVAILABLE_NETWORKS.map((networkId) => [
-        networkId,
-        getNetworkConfig(networkId),
-      ])
-    ) as Record<NetworkId, NetworkConfiguration>,
+    selectableNetworks: getSelectableNetworks(),
+    networks: networksRecord(),
     status: Object.fromEntries(
-      AVAILABLE_NETWORKS.map((networkId) => [
-        networkId,
-        {
-          isConnected: false,
-          lastSync: 0,
-          algodHeight: 0,
-          indexerHealth: false,
-          mimirHealth: undefined,
-          envoiHealth: undefined,
-        } as NetworkStatus,
-      ])
+      allNetworks().map((cfg) => [cfg.id, { ...DEFAULT_STATUS }])
     ) as Record<NetworkId, NetworkStatus>,
     isSwitching: false,
 
@@ -220,13 +300,21 @@ export const useNetworkStore = create<NetworkStoreState>()(
         const [savedNetworkId] = await Promise.all([
           AppStorage.getSelectedNetwork(),
           testNetworkSettingLoaded(),
+          customNetworksLoaded(),
         ]);
 
         let networkToUse = DEFAULT_NETWORK_ID;
 
-        // Use the saved network if the person can use it now; an unknown id,
-        // or a test network while they are hidden, falls back to the default.
-        if (savedNetworkId && isNetworkAvailable(savedNetworkId)) {
+        // Use the saved network if the person can use it now; an unknown id
+        // (a deleted custom network, or one not loaded in time), a test
+        // network while they are hidden, or a custom network whose token
+        // can't be read falls back to the default, unsaved, so the next
+        // launch tries again.
+        if (
+          savedNetworkId &&
+          isNetworkAvailable(savedNetworkId) &&
+          customNetworkReady(savedNetworkId)
+        ) {
           networkToUse = savedNetworkId;
         }
 
@@ -237,6 +325,22 @@ export const useNetworkStore = create<NetworkStoreState>()(
         // Health checks stay off the cold-boot critical path. Selecting the
         // stored id is sufficient for all subsequent getInstance() callers.
         void get().refreshNetworkStatus(networkToUse);
+
+        // A saved custom network is used at once and its nodes checked in
+        // the background, off the cold-boot path. Signing still goes through
+        // the genesis guard on the node's params meanwhile.
+        if (findNetworkConfig(networkToUse)?.kind === 'custom') {
+          void import('@/services/network/customNetworkActions')
+            .then(({ verifyCustomNetworkAtLaunch }) =>
+              verifyCustomNetworkAtLaunch(networkToUse)
+            )
+            .catch((error) => {
+              console.warn(
+                '[NetworkStore] launch check failed:',
+                errorKind(error)
+              );
+            });
+        }
 
         console.log(`Network store initialized with: ${networkToUse}`);
       } catch (error) {
@@ -287,7 +391,7 @@ export const useNetworkStore = create<NetworkStoreState>()(
       } catch (error) {
         console.error(
           `Failed to refresh network status for ${targetNetworkId}:`,
-          error
+          redactError(error)
         );
 
         if (!isLatest()) return;
@@ -317,9 +421,31 @@ setActiveNetworkResolver(() => useNetworkStore.getState().currentNetwork);
 if (typeof useExperimentalStore?.subscribe === 'function') {
   useExperimentalStore.subscribe((state, previous) => {
     if (state.showTestNetworks !== previous?.showTestNetworks)
-      useNetworkStore.setState({ availableNetworks: getAvailableNetworks() });
+      useNetworkStore.setState({
+        availableNetworks: getAvailableNetworks(),
+        selectableNetworks: getSelectableNetworks(),
+      });
   });
 }
+
+// Custom networks added, edited or deleted: the lists and configs follow, and
+// a new network gets a fresh status.
+onCustomNetworksChanged(() => {
+  useNetworkStore.setState((state) => {
+    const networks = networksRecord();
+    const status = Object.fromEntries(
+      Object.keys(networks).map((id) => [
+        id,
+        state.status[id] ?? { ...DEFAULT_STATUS },
+      ])
+    ) as Record<NetworkId, NetworkStatus>;
+    return {
+      selectableNetworks: getSelectableNetworks(),
+      networks,
+      status,
+    };
+  });
+});
 
 // Computed selectors for better performance
 export const useCurrentNetwork = () =>
@@ -332,6 +458,8 @@ export const useIsNetworkSwitching = () =>
   useNetworkStore((state) => state.isSwitching);
 export const useAvailableNetworks = () =>
   useNetworkStore((state) => state.availableNetworks);
+export const useSelectableNetworks = () =>
+  useNetworkStore((state) => state.selectableNetworks);
 export const useIsCurrentNetworkHealthy = () =>
   useNetworkStore((state) => state.isCurrentNetworkHealthy);
 

@@ -10,6 +10,7 @@ import nacl from 'tweetnacl';
 import { getCrypto } from '@/platform';
 import { NetworkService } from '../network';
 import { NetworkId } from '@/types/network';
+import { findNetworkConfig } from '../network/config';
 import { SecureKeyManager } from '../secure/keyManager';
 import { keyBelongsToAddress } from '@/utils/keyIdentity';
 import {
@@ -231,6 +232,10 @@ class RemoteSignerServiceClass {
     const networkService = NetworkService.getInstance();
     const networkId =
       options?.networkId ?? networkService.getCurrentNetworkId();
+    // An offline signer can't check a custom network's node, and refuses a
+    // genesis hash it doesn't know.
+    if (findNetworkConfig(networkId)?.kind === 'custom')
+      throw new Error("Airgap signing isn't available on custom networks.");
     const genesisHash = unsignedTxns[0]?.genesisHash
       ? Buffer.from(unsignedTxns[0].genesisHash).toString('base64')
       : '';

@@ -24,7 +24,8 @@ export const ALLOWED_KEYS: Readonly<Record<string, string>> = {
   '@voi_wallet_nft_theme_background_enabled': 'UI preference: a toggle',
   '@voi_wallet_nft_theme_overlay_intensity': 'UI preference: a number',
   '@voi_wallet_nft_theme_mode': 'UI preference: light or dark',
-  voi_selected_network: 'network preference',
+  voi_selected_network:
+    'network preference; a wipe resets a custom network id to the default',
   '@wallet-asset-sort-by': 'UI preference: asset list sort',
   '@wallet-asset-sort-order': 'UI preference: asset list sort',
   '@wallet-asset-filter-balance-threshold': 'UI preference: asset filter',
@@ -76,6 +77,7 @@ export const SECURE_LEFTOVER_KEYS: Readonly<Record<string, string>> = {
   voi_wc_v1_session_key: 'the WalletConnect v1 session key',
   voi_transaction_cache: 'old secure copy of the transaction history cache',
   voi_rate_limits: 'old secure copy of the send limits record',
+  voi_custom_network_tokens: 'custom network node tokens',
 };
 
 /**

@@ -54,6 +54,8 @@ jest.mock('@/store/networkStore', () => ({
 }));
 
 import { DeepLinkService } from '../index';
+import { chainIdFor, setCustomNetworks } from '@/services/network/config';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 
 const PAYEE = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
 
@@ -172,5 +174,43 @@ describe('ARC-0090 links follow the active network', () => {
     expect(nav.navigate).not.toHaveBeenCalled();
     expect(nav.dispatch).not.toHaveBeenCalled();
     expect(mockSwitchNetwork).not.toHaveBeenCalled();
+  });
+  describe('a custom network', () => {
+    const custom = customConfig();
+    beforeEach(() => setCustomNetworks([custom]));
+    afterEach(() => setCustomNetworks([]));
+
+    it('a link naming its genesis is refused as unsupported', async () => {
+      const handled = service.testDeepLink(
+        `algorand://gh:${chainIdFor(custom).split(':')[1]}/${PAYEE}?type=keyreg`
+      );
+      await flush();
+      expect(alert).toHaveBeenCalledWith(
+        'Unsupported Network',
+        "This link is for a network this wallet doesn't support.",
+        expect.any(Array)
+      );
+      alert.mock.calls[0][2][0].onPress();
+      expect(await handled).toBe(false);
+      expect(nav.navigate).not.toHaveBeenCalled();
+      expect(mockSwitchNetwork).not.toHaveBeenCalled();
+      expect(mockSwitchNetworkTurn).not.toHaveBeenCalled();
+    });
+
+    it('while it is active, a link to the NFTs tab is refused without throwing', async () => {
+      mockCurrentNetwork = custom.id;
+      const delivered = await (
+        service as unknown as {
+          navigateToRoute: (route: object) => Promise<boolean>;
+        }
+      ).navigateToRoute({ screen: 'Main', params: { screen: 'NFTs' } });
+      expect(delivered).toBe(false);
+      expect(nav.navigate).not.toHaveBeenCalled();
+      expect(alert).toHaveBeenCalledWith(
+        'Not Available',
+        "NFTs aren't available on Fixture (Unverified).",
+        expect.any(Array)
+      );
+    });
   });
 });

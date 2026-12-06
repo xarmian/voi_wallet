@@ -1,4 +1,4 @@
-import { nativeTokenImage } from '@/utils/nativeTokenImage';
+import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
 import {
   View,
@@ -16,7 +16,10 @@ import { Theme } from '@/constants/themes';
 import { formatAssetBalance } from '@/utils/bigint';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
-import { TEST_NETWORK_COLOR } from '@/components/network/NetworkBadge';
+import {
+  customNetworkTagColor,
+  networkMark,
+} from '@/components/network/NetworkBadge';
 
 interface AssetOption {
   networkId: NetworkId;
@@ -53,13 +56,22 @@ export default function NetworkAssetSelector({
   }
 
   // The chip names the asset's network (never its native token, which would
-  // read as the asset itself on a USDC card), and marks a test network.
-  const renderTestnetMark = (networkId: NetworkId) =>
-    getNetworkConfig(networkId).kind !== 'mainnet' ? (
-      <Text style={[styles.testnetMark, { color: TEST_NETWORK_COLOR }]}>
-        TESTNET
+  // read as the asset itself on a USDC card), and marks a test network
+  // TESTNET and a custom one UNVERIFIED.
+  const renderNetworkMark = (networkId: NetworkId) => {
+    const kind = getNetworkConfig(networkId).kind;
+    const mark = networkMark(kind);
+    return mark ? (
+      <Text
+        style={[
+          styles.testnetMark,
+          kind === 'custom' ? styles.customMark : { color: mark.color },
+        ]}
+      >
+        {mark.label}
       </Text>
     ) : null;
+  };
 
   // Render asset image with fallback
   const renderAssetImage = (option: AssetOption) => {
@@ -68,10 +80,7 @@ export default function NetworkAssetSelector({
     // For native tokens (assetId 0), use network's native token image
     if (option.assetId === 0) {
       return (
-        <Image
-          source={nativeTokenImage(config.nativeTokenImage)}
-          style={styles.singleOptionImage}
-        />
+        <NativeTokenIcon config={config} style={styles.singleOptionImage} />
       );
     }
 
@@ -123,7 +132,7 @@ export default function NetworkAssetSelector({
               <Text style={styles.singleOptionNetworkName}>
                 {config.shortName}
               </Text>
-              {renderTestnetMark(option.networkId)}
+              {renderNetworkMark(option.networkId)}
             </View>
           </View>
           <View style={styles.singleOptionBalanceRow}>
@@ -185,7 +194,7 @@ export default function NetworkAssetSelector({
                   >
                     {config.shortName}
                   </Text>
-                  {renderTestnetMark(option.networkId)}
+                  {renderNetworkMark(option.networkId)}
                 </View>
 
                 <Text
@@ -358,6 +367,10 @@ const createStyles = (theme: Theme) =>
     testnetMark: {
       fontSize: 10,
       fontWeight: '700',
+    },
+    // UNVERIFIED follows the theme, as the network badge's does.
+    customMark: {
+      color: customNetworkTagColor(theme),
     },
     singleOptionBalanceRow: {
       flexDirection: 'row',

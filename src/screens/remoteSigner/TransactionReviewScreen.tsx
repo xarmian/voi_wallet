@@ -85,7 +85,11 @@ type RouteParams = {
   };
 };
 
-/** Network whose genesis hash (base64) the transaction itself commits to. */
+/**
+ * Network whose genesis hash (base64) the transaction itself commits to:
+ * built-ins only. An offline signer can't check a custom network's node, so
+ * a hash it doesn't know is refused, whatever this device has added.
+ */
 const networkIdForGenesisHash = (genesisHash: string): NetworkId | undefined =>
   AVAILABLE_NETWORKS.find(
     (id) => NETWORK_CONFIGURATIONS[id].genesisHash === genesisHash
@@ -304,6 +308,7 @@ export default function TransactionReviewScreen() {
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
   const signBlocked =
     isSigning ||
+    txnNetworkLabel.unknown ||
     unavailableNetworkName !== null ||
     (hasDanger && !dangerAcknowledged);
 
@@ -326,7 +331,7 @@ export default function TransactionReviewScreen() {
   };
 
   const handleSign = () => {
-    if (unavailableNetworkName !== null) return;
+    if (txnNetworkLabel.unknown || unavailableNetworkName !== null) return;
     if (hasDanger && !dangerAcknowledged) {
       showAlert(
         'Confirmation required',
@@ -588,6 +593,13 @@ export default function TransactionReviewScreen() {
             Network: {txnNetworkLabel.text}
           </Text>
         </View>
+        {txnNetworkLabel.unknown && (
+          <Text style={styles.networkUnavailableText}>
+            {
+              "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
+            }
+          </Text>
+        )}
         {unavailableNetworkName !== null && (
           <Text style={styles.networkUnavailableText}>
             {`Enable test networks to sign for ${unavailableNetworkName}`}

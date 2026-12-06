@@ -17,6 +17,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getTransactionUrl } from '@/utils/blockExplorer';
+import { DEFAULT_NETWORK_ID, hasExplorer } from '@/services/network/config';
 import { hapticNotify } from '@/utils/haptics';
 import { NetworkId } from '@/types/network';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -257,15 +258,19 @@ export default function TransactionResultScreen() {
           </GlassCard>
 
           {/* Action Buttons */}
-          {params.isSuccess && params.transactionId && (
-            <GlassButton
-              variant="secondary"
-              label="View in Block Explorer"
-              icon="open-outline"
-              onPress={handleViewInExplorer}
-              fullWidth
-            />
-          )}
+          {params.isSuccess &&
+            params.transactionId &&
+            hasExplorer(
+              (params.networkId as NetworkId | undefined) ?? DEFAULT_NETWORK_ID
+            ) && (
+              <GlassButton
+                variant="secondary"
+                label="View in Block Explorer"
+                icon="open-outline"
+                onPress={handleViewInExplorer}
+                fullWidth
+              />
+            )}
         </ScrollView>
 
         {/* Bottom Action */}

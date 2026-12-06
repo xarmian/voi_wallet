@@ -16,6 +16,7 @@ let mockBeforeRemove: BeforeRemove | undefined;
 let mockFocused = true;
 const mockNavigation = {
   goBack: jest.fn(),
+  navigate: jest.fn(),
   setOptions: jest.fn(),
   isFocused: () => mockFocused,
   addListener: jest.fn((name: string, listener: BeforeRemove) => {
@@ -33,6 +34,7 @@ const mockRefreshNetworkStatus = jest.fn();
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
   useAvailableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
+  useSelectableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
   useIsNetworkSwitching: () => mockIsSwitching,
   useNetworkStore: Object.assign(
     (selector: (state: object) => unknown) =>
@@ -64,6 +66,8 @@ jest.mock('@/services/network/config', () => ({
   }),
   getNetworkDisplayName: (id: string) =>
     id === 'voi-mainnet' ? 'Voi' : 'Algorand',
+  MAX_CUSTOM_NETWORKS: 5,
+  CUSTOM_NETWORK_COLOR: '#64748B',
 }));
 let mockShowTestNetworks = false;
 const mockSetTestNetworksShown = jest.fn();
@@ -78,6 +82,16 @@ const mockSetTotalEnabled = jest.fn();
 jest.mock('@/store/crossNetworkTotalStore', () => ({
   useCrossNetworkTotalStore: (selector: (state: object) => unknown) =>
     selector({ enabled: mockTotalEnabled, setEnabled: mockSetTotalEnabled }),
+}));
+let mockLoadState = 'loaded';
+let mockStorageLocked = false;
+jest.mock('@/services/network/customNetworks', () => ({
+  getCustomNetworkLoadState: () => mockLoadState,
+  isCustomNetworkStorageLocked: () => mockStorageLocked,
+  subscribeCustomNetworkLoadState: () => () => {},
+  customNetworkRefusal: (state: string, locked?: boolean) =>
+    ({ failed: 'Load refusal.', wiped: 'Wipe refusal.' })[state] ??
+    (locked ? 'Locked refusal.' : null),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -100,6 +114,7 @@ beforeEach(() => {
   mockFocused = true;
   mockIsSwitching = false;
   mockNavigation.goBack.mockReset();
+  mockNavigation.navigate.mockReset();
   mockNavigation.setOptions.mockReset();
   mockSwitchNetwork.mockReset().mockResolvedValue(undefined);
   mockSwitchNetworkByPerson.mockReset().mockResolvedValue(undefined);
@@ -109,6 +124,8 @@ beforeEach(() => {
   mockSetTestNetworksShown.mockReset().mockResolvedValue(undefined);
   mockTotalEnabled = false;
   mockSetTotalEnabled.mockReset();
+  mockLoadState = 'loaded';
+  mockStorageLocked = false;
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -240,5 +257,41 @@ describe('the settings under the list', () => {
       );
     });
     expect(mockSetTotalEnabled).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('Add network', () => {
+  it('opens the form when the saved networks loaded', async () => {
+    const view = await render(<NetworkSettingsScreen />);
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith(
+      'CustomNetworkForm',
+      {}
+    );
+  });
+
+  it.each([
+    ['failed', 'Load refusal.'],
+    ['wiped', 'Wipe refusal.'],
+  ])('is disabled with the refusal when the load %s', async (state, text) => {
+    mockLoadState = state;
+    const view = await render(<NetworkSettingsScreen />);
+    expect(
+      view.getByLabelText('Add network').props.accessibilityState?.disabled
+    ).toBe(true);
+    expect(view.getByText(text)).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('is disabled with the refusal when the saved list is from a newer version', async () => {
+    mockStorageLocked = true;
+    const view = await render(<NetworkSettingsScreen />);
+    expect(
+      view.getByLabelText('Add network').props.accessibilityState?.disabled
+    ).toBe(true);
+    expect(view.getByText('Locked refusal.')).toBeTruthy();
+    await fireEvent.press(view.getByLabelText('Add network'));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
 });

@@ -16,9 +16,10 @@ import {
 import { NetworkId, TransactionPendingError } from '@/types/network';
 import type { NetworkService } from '@/services/network';
 import {
-  NETWORK_CONFIGURATIONS,
-  NETWORK_REGISTRY,
   chainIdFor,
+  findNetworkConfig,
+  getNetworkConfig,
+  networkByGenesisHashHex,
 } from '@/services/network/config';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import {
@@ -57,21 +58,6 @@ export function signsSequentially(request: UnifiedTransactionRequest): boolean {
 }
 
 /**
- * Genesis hash (lowercase hex) -> NetworkId, derived from the single source of
- * truth in `NETWORK_CONFIGURATIONS` rather than a second hand-maintained table.
- * Used by the DR-7 sign-time chain binding below.
- */
-const GENESIS_HASH_HEX_TO_NETWORK: ReadonlyMap<string, NetworkId> = new Map(
-  NETWORK_REGISTRY.map(
-    (config) =>
-      [
-        Buffer.from(config.genesisHash, 'base64').toString('hex').toLowerCase(),
-        config.id,
-      ] as const
-  )
-);
-
-/**
  * Resolve the network a DECODED transaction belongs to from its genesis hash.
  * Returns `null` for an absent, malformed, or unsupported genesis hash — the
  * caller must treat that as a rejection, never as "assume the active network".
@@ -83,8 +69,11 @@ export function networkFromGenesisHash(
   if (!genesisHash || genesisHash.length === 0) {
     return null;
   }
-  const hex = Buffer.from(genesisHash).toString('hex').toLowerCase();
-  return GENESIS_HASH_HEX_TO_NETWORK.get(hex) ?? null;
+  // Every network the wallet knows, custom ones included (DR-7 binding).
+  return (
+    networkByGenesisHashHex(Buffer.from(genesisHash).toString('hex'))?.id ??
+    null
+  );
 }
 
 /**
@@ -1018,7 +1007,7 @@ export class UnifiedTransactionSigner {
       return;
     }
 
-    const expected = NETWORK_CONFIGURATIONS[boundNetworkId];
+    const expected = findNetworkConfig(boundNetworkId);
     if (!expected) {
       throw new Error(
         'Mixed or invalid network batch: this request targets a network this wallet does not support.'
@@ -1042,7 +1031,7 @@ export class UnifiedTransactionSigner {
     if (actual !== boundNetworkId) {
       throw new Error(
         `Mixed or invalid network batch: transaction ${index + 1} is for ` +
-          `${NETWORK_CONFIGURATIONS[actual].name}, but this request is for ${expected.name}.`
+          `${getNetworkConfig(actual).name}, but this request is for ${expected.name}.`
       );
     }
     if (txn.genesisID && txn.genesisID !== expected.genesisId) {

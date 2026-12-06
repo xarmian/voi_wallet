@@ -11,8 +11,9 @@ import { switchNetworkByPerson } from './switchByPerson';
  * stays on.
  */
 export async function setTestNetworksShown(shown: boolean): Promise<void> {
+  // A custom network isn't a test network: hiding test networks leaves it.
   const onTestNetwork = () =>
-    getNetworkConfig(getActiveNetworkId()).kind !== 'mainnet';
+    getNetworkConfig(getActiveNetworkId()).kind === 'testnet';
   if (!shown && onTestNetwork()) {
     await switchNetworkByPerson(DEFAULT_NETWORK_ID);
     // A later switch to another test network won the queue.

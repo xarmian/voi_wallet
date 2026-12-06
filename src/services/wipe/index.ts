@@ -12,6 +12,7 @@ import {
 } from '@/services/backup/files';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
+import { DEFAULT_NETWORK_ID } from '@/services/network/config';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 import { withTimeout } from '@/utils/withTimeout';
@@ -372,6 +373,32 @@ export async function clearLibraryCaches(): Promise<string[]> {
   );
 }
 
+const SELECTED_NETWORK_KEY = 'voi_selected_network';
+
+/**
+ * The saved network is kept, but a custom network id (derived from its
+ * genesis hash, so it can name a private chain) goes back to the default.
+ * Bounded; false when it couldn't be read or written.
+ */
+async function resetCustomSelectedNetwork(): Promise<boolean> {
+  try {
+    const saved = await withTimeout(
+      storage.getItem(SELECTED_NETWORK_KEY),
+      WRITE_TIMEOUT_MS,
+      stepTimedOut
+    );
+    if (saved?.startsWith('custom-'))
+      await withTimeout(
+        storage.setItem(SELECTED_NETWORK_KEY, DEFAULT_NETWORK_ID),
+        WRITE_TIMEOUT_MS,
+        stepTimedOut
+      );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function runWipe(): Promise<void> {
   await AccountSecureStorage.beginWipe();
   // Before the first delete: every store forgets the previous wallet, and
@@ -413,6 +440,8 @@ async function runWipe(): Promise<void> {
   // The local purges write their own (emptied) records; let them land before
   // general storage is listed and swept.
   const unresolved = new Set<string>([...(await purges), ...backupFiles]);
+  if (!(await resetCustomSelectedNetwork()))
+    unresolved.add(SELECTED_NETWORK_KEY);
   let keys: string[] = [];
   try {
     keys = await listStorageKeys();

@@ -10,6 +10,8 @@ import { lightTheme } from '@/constants/themes';
 import { useNetworkStore } from '@/store/networkStore';
 import { NetworkId, type NetworkStatus } from '@/types/network';
 import NetworkList from '../NetworkList';
+import { setCustomNetworks } from '@/services/network/config';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -43,8 +45,10 @@ afterEach(() => {
   useNetworkStore.setState({
     currentNetwork: initial.currentNetwork,
     availableNetworks: initial.availableNetworks,
+    selectableNetworks: initial.selectableNetworks,
     status: initial.status,
   });
+  setCustomNetworks([]);
 });
 
 const dotColor = (
@@ -59,6 +63,7 @@ it('shows an unchecked network as neutral, a checked one as healthy or not', asy
   useNetworkStore.setState({
     currentNetwork: VOI,
     availableNetworks: [VOI, ALGO, TESTNET],
+    selectableNetworks: [VOI, ALGO, TESTNET],
     status: { [VOI]: healthy, [ALGO]: unchecked, [TESTNET]: failed },
   });
   const view = await render(<NetworkList onSelect={jest.fn()} />);
@@ -71,6 +76,7 @@ it('shows a network with no status entry as neutral', async () => {
   useNetworkStore.setState({
     currentNetwork: VOI,
     availableNetworks: [VOI, ALGO],
+    selectableNetworks: [VOI, ALGO],
     status: { [VOI]: healthy },
   });
   const view = await render(<NetworkList onSelect={jest.fn()} />);
@@ -81,9 +87,20 @@ it('draws the TESTNET tag in the theme text colour on the warning tint', async (
   useNetworkStore.setState({
     currentNetwork: VOI,
     availableNetworks: [VOI, TESTNET],
+    selectableNetworks: [VOI, TESTNET],
   });
   const view = await render(<NetworkList onSelect={jest.fn()} />);
   const tag = StyleSheet.flatten(view.getByText('TESTNET').props.style);
   expect(tag.color).toBe(colors.text);
   expect(tag.backgroundColor).toBe(colors.warningLight);
+});
+
+it('lists a custom network after the built-ins, marked UNVERIFIED and not TESTNET', async () => {
+  const custom = customConfig();
+  setCustomNetworks([custom]);
+  useNetworkStore.setState({ currentNetwork: VOI, availableNetworks: [VOI] });
+  const view = await render(<NetworkList onSelect={jest.fn()} />);
+  expect(view.getByLabelText('Fixture (Unverified)')).toBeTruthy();
+  expect(view.getByText('UNVERIFIED')).toBeTruthy();
+  expect(view.queryByText('TESTNET')).toBeNull();
 });

@@ -50,7 +50,7 @@ import {
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
-import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { findNetworkConfig } from '@/services/network/config';
 import { visibleTabs, type TabName } from '@/navigation/tabVisibility';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
@@ -112,7 +112,7 @@ function hiddenTabOf(route: DeepLinkRoute): TabName | null {
   if (route.screen !== 'Main') return null;
   const tab = route.params?.screen as TabName | undefined;
   if (!tab || !(tab in HIDEABLE_TABS)) return null;
-  const cfg = NETWORK_CONFIGURATIONS[useNetworkStore.getState().currentNetwork];
+  const cfg = findNetworkConfig(useNetworkStore.getState().currentNetwork);
   return cfg && !visibleTabs(cfg).includes(tab) ? tab : null;
 }
 
@@ -1446,7 +1446,7 @@ export class DeepLinkService {
     const { currentNetwork } = useNetworkStore.getState();
     void showAlert(
       'Not Available',
-      `${HIDEABLE_TABS[tab]} available on ${NETWORK_CONFIGURATIONS[currentNetwork].name}.`
+      `${HIDEABLE_TABS[tab]} available on ${findNetworkConfig(currentNetwork)?.name ?? 'this network'}.`
     );
     return true;
   }

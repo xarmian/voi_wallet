@@ -2,7 +2,9 @@ import {
   chainIdFor,
   DEFAULT_NETWORK_ID,
   NETWORK_CONFIGURATIONS,
+  setCustomNetworks,
 } from '@/services/network/config';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 /**
  * Unit tests for src/services/transactions/unifiedSigner.ts (TASK-154).
@@ -3083,5 +3085,66 @@ describe('post-send callback isolation', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+// A custom network binds like any other for a batch the wallet built on it,
+// but a WalletConnect binding is always a built-in chain, so a dApp can't get
+// a custom-genesis transaction signed under it.
+describe('chain binding on a custom network', () => {
+  const custom = customConfig();
+  beforeEach(() => setCustomNetworks([custom]));
+  afterEach(() => setCustomNetworks([]));
+
+  const payOnCustom = (sender: string, amount: number) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender,
+      receiver: sender,
+      amount,
+      suggestedParams: {
+        ...paramsFor(NetworkId.VOI_MAINNET),
+        genesisID: custom.genesisId,
+        genesisHash: new Uint8Array(Buffer.from(custom.genesisHash, 'base64')),
+      },
+    });
+
+  it('an in-app batch on the custom network passes the binding', async () => {
+    const account = accountOf('bind-custom-inapp', AccountType.STANDARD);
+    const txn = payOnCustom(account.address, 1);
+    const result = await signer.signTransaction({
+      type: 'batch_transaction',
+      account,
+      pin: '1234',
+      networkId: custom.id,
+      walletConnectParams: {
+        transactions: [{ txn: unsignedB64(txn) }],
+        reviewedSigners: [account.address],
+        sessionBinding: null,
+      },
+    });
+    expect(result.error?.message).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+    expect(mockSignTransaction.mock.calls[0][3]).toBe(custom.id);
+  });
+
+  it('a Voi WalletConnect binding with a custom-genesis transaction is rejected', async () => {
+    const account = accountOf('bind-custom-wc', AccountType.STANDARD);
+    const txn = payOnCustom(account.address, 1);
+    const result = await signer.signTransaction({
+      type: 'batch_transaction',
+      account,
+      pin: '1234',
+      walletConnectParams: {
+        transactions: [{ txn: unsignedB64(txn) }],
+        reviewedSigners: [account.address],
+        sessionBinding: bindingFor(NetworkId.VOI_MAINNET, [account.address]),
+      },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.message).toMatch(
+      /is for Fixture \(Unverified\), but this request is for Voi Network/
+    );
+    expect(mockSignTransaction).not.toHaveBeenCalled();
   });
 });
