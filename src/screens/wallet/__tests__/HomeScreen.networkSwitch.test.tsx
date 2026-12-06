@@ -267,6 +267,10 @@ const account = {
 
 const flush = () => act(async () => {});
 
+// The first render loads Home's whole module graph, which can outlast the
+// default 5 s while the full suite runs in parallel.
+jest.setTimeout(30_000);
+
 beforeEach(() => {
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'warn').mockImplementation(() => {});
