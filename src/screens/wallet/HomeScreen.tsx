@@ -86,6 +86,8 @@ import { useAppMode, useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { toErrorAlert } from '@/utils/errorMapping';
 import { useConnectivity } from '@/hooks/useConnectivity';
+import { useCrossNetworkTotal } from '@/hooks/useCrossNetworkTotal';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 
 /**
  * TASK-318: extracted from the account-change effect inside HomeScreen. The
@@ -203,6 +205,12 @@ export default function HomeScreen() {
   const currentNetworkConfig = useCurrentNetworkConfig();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+
+  // The optional total across the mainnets ("Show total across networks").
+  const crossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.enabled
+  );
+  const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address);
 
   // Claimable tokens. The count is bound to the active account so the banner
   // never shows one account's claimable total under another's name during a
@@ -1175,6 +1183,17 @@ export default function HomeScreen() {
                       <Text style={styles.balance}>
                         {calculateTotalUsdValue}
                       </Text>
+                      {crossNetworkTotalEnabled &&
+                        crossNetworkTotal.total !== null && (
+                          <Text
+                            style={styles.crossNetworkTotal}
+                            testID="home-cross-network-total"
+                          >
+                            {`All networks ≈ ${formatCurrency(crossNetworkTotal.total)}`}
+                            {crossNetworkTotal.unavailable.length > 0 &&
+                              ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
+                          </Text>
+                        )}
                       {!!activeBalanceError && (
                         // Data on screen is cached and a refresh failed — say
                         // so rather than presenting stale numbers as current.
@@ -1557,6 +1576,11 @@ const createStyles = (theme: Theme) =>
     },
     balanceStaleNotice: {
       marginTop: theme.spacing.md,
+    },
+    crossNetworkTotal: {
+      fontSize: theme.typography.caption.fontSize,
+      color: theme.colors.textMuted,
+      marginTop: theme.spacing.xs,
     },
     // Balance Section
     balanceContainerWrapper: {

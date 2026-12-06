@@ -297,7 +297,18 @@ jest.mock('@/components/wallet/ControlledByNotice', () => ({
   default: () => null,
 }));
 
+let mockCrossTotal: { total: number | null; unavailable: string[] } = {
+  total: null,
+  unavailable: [],
+};
+const mockUseCrossNetworkTotal = jest.fn((_address?: string) => mockCrossTotal);
+jest.mock('@/hooks/useCrossNetworkTotal', () => ({
+  useCrossNetworkTotal: (address?: string) => mockUseCrossNetworkTotal(address),
+}));
+
 import { NetworkId } from '@/types/network';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+import { formatCurrency } from '@/utils/formatting';
 import { clearWalletUICache, useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { getNetworkConfig } from '@/services/network/config';
@@ -328,6 +339,8 @@ beforeEach(() => {
     indexerHealth: true,
   };
   mockClaimableCount = 0;
+  mockCrossTotal = { total: null, unavailable: [] };
+  useCrossNetworkTotalStore.setState({ enabled: false });
   clearWalletUICache();
   useNetworkStore.setState({ currentNetwork: VOI as NetworkId });
   useWalletStore.setState({
@@ -453,4 +466,35 @@ it('shows the claims banner only on a network with claims', async () => {
   const onAlgorand = await render(<HomeScreen />);
   await flush();
   expect(onAlgorand.queryByText('claims-banner')).toBeNull();
+});
+
+describe('the total across networks', () => {
+  it('is not shown while its setting is off', async () => {
+    mockCrossTotal = { total: 12.5, unavailable: [] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.queryByTestId('home-cross-network-total')).toBeNull();
+    expect(view.queryByText(/All networks/)).toBeNull();
+  });
+
+  it('shows "All networks ≈" for the active account when on', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 12.5, unavailable: [] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(12.5)}`
+    );
+    expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address);
+  });
+
+  it('names a network that could not be read', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable`
+    );
+  });
 });

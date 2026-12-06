@@ -4,8 +4,8 @@
  * Pushed Settings screen for switching networks (TASK-435: was a slide-up
  * modal), over the same list as the network pill's sheet. A confirmed switch
  * puts every tab back at its root, Settings included. Leaving is blocked while
- * a switch is in flight. Below the list: "Show test networks", off by
- * default.
+ * a switch is in flight. Below the list: "Show test networks" and "Show total
+ * across networks", both off by default.
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -28,6 +28,7 @@ import { getNetworkDisplayName } from '@/services/network/config';
 import { switchNetworkByPerson } from '@/services/network/switchByPerson';
 import { setTestNetworksShown } from '@/services/network/testNetworks';
 import { useShowTestNetworks } from '@/store/experimentalStore';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 import {
   useNetworkStore,
   useCurrentNetwork,
@@ -56,6 +57,12 @@ export default function NetworkSettingsScreen() {
     (state) => state.refreshNetworkStatus
   );
   const showTestNetworks = useShowTestNetworks();
+  const crossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.enabled
+  );
+  const setCrossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.setEnabled
+  );
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
 
@@ -200,6 +207,22 @@ export default function NetworkSettingsScreen() {
               onValueChange={(shown) => void handleShowTestNetworks(shown)}
               disabled={isNetworkSwitching}
               accessibilityLabel="Show test networks"
+            />
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingText}>
+              <Text style={styles.settingTitle}>
+                Show total across networks
+              </Text>
+              <Text style={styles.settingDescription}>
+                Home also shows the account&apos;s value on every mainnet.
+              </Text>
+            </View>
+            <Switch
+              value={crossNetworkTotalEnabled}
+              onValueChange={setCrossNetworkTotalEnabled}
+              accessibilityLabel="Show total across networks"
             />
           </View>
         </ScrollView>

@@ -2,8 +2,8 @@
  * TASK-435 — Network as a pushed screen: status refreshes on open, a confirmed
  * switch goes through switchNetworkByPerson (which resets navigation to the
  * tab roots and refreshes balances), a failed switch stays, and leaving is
- * blocked while a switch is in flight. Under the list, "Show test networks" is
- * off by default.
+ * blocked while a switch is in flight. Two settings sit under the list: "Show
+ * test networks" and "Show total across networks", both off by default.
  */
 
 import React from 'react';
@@ -73,6 +73,12 @@ jest.mock('@/store/experimentalStore', () => ({
 jest.mock('@/services/network/testNetworks', () => ({
   setTestNetworksShown: (shown: boolean) => mockSetTestNetworksShown(shown),
 }));
+let mockTotalEnabled = false;
+const mockSetTotalEnabled = jest.fn();
+jest.mock('@/store/crossNetworkTotalStore', () => ({
+  useCrossNetworkTotalStore: (selector: (state: object) => unknown) =>
+    selector({ enabled: mockTotalEnabled, setEnabled: mockSetTotalEnabled }),
+}));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -101,6 +107,8 @@ beforeEach(() => {
   mockRefreshAllBalances.mockReset().mockResolvedValue(undefined);
   mockShowTestNetworks = false;
   mockSetTestNetworksShown.mockReset().mockResolvedValue(undefined);
+  mockTotalEnabled = false;
+  mockSetTotalEnabled.mockReset();
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -177,9 +185,12 @@ it('lets the user leave when no switch is in flight', async () => {
 });
 
 describe('the settings under the list', () => {
-  it('Show test networks is off by default', async () => {
+  it('both are off by default', async () => {
     const view = await render(<NetworkSettingsScreen />);
     expect(view.getByLabelText('Show test networks').props.value).toBe(false);
+    expect(view.getByLabelText('Show total across networks').props.value).toBe(
+      false
+    );
   });
 
   it.each([true, false])(
@@ -217,5 +228,17 @@ describe('the settings under the list', () => {
       expect.any(Array)
     );
     expect(view.getByLabelText('Show test networks').props.value).toBe(true);
+  });
+
+  it('Show total across networks sets the preference', async () => {
+    const view = await render(<NetworkSettingsScreen />);
+    await act(async () => {
+      fireEvent(
+        view.getByLabelText('Show total across networks'),
+        'valueChange',
+        true
+      );
+    });
+    expect(mockSetTotalEnabled).toHaveBeenCalledWith(true);
   });
 });
