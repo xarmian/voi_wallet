@@ -76,6 +76,7 @@ export const SECURE_LEFTOVER_KEYS: Readonly<Record<string, string>> = {
   voi_wc_v1_session_key: 'the WalletConnect v1 session key',
   voi_transaction_cache: 'old secure copy of the transaction history cache',
   voi_rate_limits: 'old secure copy of the send limits record',
+  voi_custom_network_tokens: 'custom network node tokens',
 };
 
 /**

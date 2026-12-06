@@ -80,6 +80,8 @@ const KNOWN_WIPED_KEYS = new Set([
   'voi_reconcile_unexplained_removals',
   // The wallet blob.
   'voi_wallet_metadata',
+  // Custom networks: node URLs can identify the person; their tokens are wiped
+  '@voi_wallet_custom_networks',
   // Extension only.
   'voi_wallet_pending_wc_uri',
   'voi_webauthn_credential',

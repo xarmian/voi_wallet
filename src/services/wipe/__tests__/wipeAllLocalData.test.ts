@@ -413,6 +413,17 @@ describe('wipe by default', () => {
 });
 
 describe('secure leftovers', () => {
+  test('the custom network token record is deleted by name, and the custom network list is swept', async () => {
+    mockSecure.set(
+      'voi_custom_network_tokens',
+      '{"custom-0707070707070707":{"algod":"t","indexer":""}}'
+    );
+    seed({ '@voi_wallet_custom_networks': '{"v":1,"networks":[]}' });
+    await wipeAllLocalData();
+    expect(mockSecure.has('voi_custom_network_tokens')).toBe(false);
+    expect(mockPlain.has('@voi_wallet_custom_networks')).toBe(false);
+  });
+
   test('known leftover secure items and items behind a leftover presence marker are deleted', async () => {
     mockSecure.set('voi_wc_v1_session_key', 'k');
     mockSecure.set('voi_transaction_cache', '[]');

@@ -1,0 +1,263 @@
+/**
+ * Where custom networks are kept: the list in general storage with no token
+ * text, the node tokens in one secure record keyed by network id. A bad or
+ * newer record never crashes launch, an unreadable token record never hides
+ * the list, and a wipe leaves nothing behind.
+ */
+jest.mock(
+  '@/platform',
+  () => require('@/__tests__/fixtures/memoryPlatform').memoryPlatform
+);
+const mockCheck = jest.fn();
+jest.mock('../nodeIdentity', () => ({
+  ...jest.requireActual('../nodeIdentity'),
+  checkNodeIdentity: (...args: unknown[]) => mockCheck(...args),
+}));
+let mockCurrentNetwork = 'voi-mainnet';
+jest.mock('@/store/networkStore', () => ({
+  useNetworkStore: {
+    getState: () => ({ currentNetwork: mockCurrentNetwork }),
+  },
+  withSwitchTurn: <T>(fn: () => Promise<T>) => fn(),
+}));
+jest.mock('../switchByPerson', () => ({ switchNetworkByPerson: jest.fn() }));
+
+import { Buffer } from 'buffer';
+import { memoryStores } from '@/__tests__/fixtures/memoryPlatform';
+import {
+  customEntry,
+  FIXTURE_ALGOD_URL,
+  FIXTURE_GENESIS_HASH,
+  FIXTURE_GENESIS_ID,
+  FIXTURE_INDEXER_URL,
+} from '@/__tests__/fixtures/customNetwork';
+import {
+  CUSTOM_NETWORKS_STORAGE_KEY,
+  CUSTOM_NETWORK_TOKENS_KEY,
+  customNetworkReady,
+  getStoredCustomNetworks,
+  installCustomNetworks,
+  loadCustomNetworks,
+  type CustomNetworkInput,
+  type StoredCustomNetwork,
+} from '../customNetworks';
+import { addCustomNetwork, deleteCustomNetwork } from '../customNetworkActions';
+import {
+  getCustomNetworkTokens,
+  setAllCustomNetworkTokens,
+} from '../customNetworkTokens';
+import { customNetworkId, findNetworkConfig } from '../config';
+import { runWipeResets } from '@/services/wipe/gate';
+
+const ALGOD_TOKEN = 'algod-secret-token-1234';
+const INDEXER_TOKEN = 'indexer-secret-token-5678';
+const ID = customNetworkId(FIXTURE_GENESIS_HASH);
+
+const input = (over: Partial<CustomNetworkInput> = {}): CustomNetworkInput => ({
+  name: 'Fixture',
+  nativeToken: 'FIX',
+  algodUrl: FIXTURE_ALGOD_URL,
+  algodToken: ALGOD_TOKEN,
+  indexerUrl: FIXTURE_INDEXER_URL,
+  indexerToken: INDEXER_TOKEN,
+  genesisId: FIXTURE_GENESIS_ID,
+  genesisHash: FIXTURE_GENESIS_HASH,
+  ...over,
+});
+
+const stored = (
+  over: Partial<StoredCustomNetwork> = {}
+): StoredCustomNetwork => ({
+  ...customEntry(),
+  algodTokenSet: false,
+  indexerTokenSet: false,
+  ...over,
+});
+
+const hashOf = (n: number) => Buffer.alloc(32, n).toString('base64');
+const storedN = (n: number, tokens = false) =>
+  stored({
+    id: customNetworkId(hashOf(n)),
+    name: `Net ${n}`,
+    genesisHash: hashOf(n),
+    algodTokenSet: tokens,
+    indexerTokenSet: tokens,
+  });
+
+const secureRecord = () =>
+  JSON.parse(memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY) ?? 'null');
+
+beforeEach(async () => {
+  memoryStores.reset();
+  mockCurrentNetwork = 'voi-mainnet';
+  mockCheck.mockReset().mockResolvedValue(undefined);
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  // Start from an empty, unlocked, readable store.
+  await loadCustomNetworks();
+  installCustomNetworks([], {});
+});
+afterEach(() => jest.restoreAllMocks());
+
+describe('saving', () => {
+  it('keeps no token text in general storage', async () => {
+    await addCustomNetwork(input());
+    const saved = memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY)!;
+    expect(saved).not.toContain(ALGOD_TOKEN);
+    expect(saved).not.toContain(INDEXER_TOKEN);
+    expect(JSON.parse(saved)).toEqual({
+      v: 1,
+      networks: [stored({ algodTokenSet: true, indexerTokenSet: true })],
+    });
+  });
+
+  it('keeps the tokens in one secure record keyed by id, pruning ids no longer listed', async () => {
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ 'custom-dead00000000dead': { algod: 'x', indexer: '' } })
+    );
+    await addCustomNetwork(input());
+    expect(secureRecord()).toEqual({
+      [ID]: { algod: ALGOD_TOKEN, indexer: INDEXER_TOKEN },
+    });
+    expect(getCustomNetworkTokens(ID)).toEqual({
+      algod: ALGOD_TOKEN,
+      indexer: INDEXER_TOKEN,
+    });
+  });
+
+  it('writes no secure record for a network without tokens, and deletes the record when the last token goes', async () => {
+    await addCustomNetwork(input({ algodToken: '', indexerToken: '' }));
+    expect(memoryStores.secure.has(CUSTOM_NETWORK_TOKENS_KEY)).toBe(false);
+
+    await addCustomNetwork(
+      input({ name: 'Second', genesisHash: hashOf(9), genesisId: 'second-v1' })
+    );
+    expect(Object.keys(secureRecord())).toEqual([customNetworkId(hashOf(9))]);
+    await deleteCustomNetwork(customNetworkId(hashOf(9)));
+    expect(memoryStores.secure.has(CUSTOM_NETWORK_TOKENS_KEY)).toBe(false);
+    expect(getStoredCustomNetworks().map((n) => n.id)).toEqual([ID]);
+  });
+
+  it('refuses tokens too long to store in one secure record', async () => {
+    const long = '\\'.repeat(128);
+    const four = [1, 2, 3, 4].map((n) => storedN(n, true));
+    memoryStores.plain.set(
+      CUSTOM_NETWORKS_STORAGE_KEY,
+      JSON.stringify({ v: 1, networks: four })
+    );
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify(
+        Object.fromEntries(
+          four.map((n) => [n.id, { algod: long, indexer: long }])
+        )
+      )
+    );
+    await loadCustomNetworks();
+    expect(getStoredCustomNetworks()).toHaveLength(4);
+    const before = memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY);
+
+    await expect(
+      addCustomNetwork(input({ algodToken: long, indexerToken: long }))
+    ).rejects.toThrow('These tokens are too long to store.');
+    expect(memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY)).toBe(before);
+    expect(getStoredCustomNetworks()).toHaveLength(4);
+  });
+
+  it('refuses a token with a space before checking or writing anything', async () => {
+    await expect(
+      addCustomNetwork(input({ algodToken: 'has space' }))
+    ).rejects.toThrow();
+    expect(mockCheck).not.toHaveBeenCalled();
+    expect(memoryStores.events).toEqual([]);
+  });
+
+  it('writes nothing when a wipe ran during the save', async () => {
+    mockCheck.mockImplementation(async () => {
+      runWipeResets();
+    });
+    await addCustomNetwork(input()).catch(() => undefined);
+    expect(memoryStores.events).toEqual([]);
+    expect(findNetworkConfig(ID)).toBeUndefined();
+  });
+});
+
+describe('loading', () => {
+  it('loads none from corrupt JSON, without throwing', async () => {
+    memoryStores.plain.set(CUSTOM_NETWORKS_STORAGE_KEY, '{not json');
+    await expect(loadCustomNetworks()).resolves.toBeUndefined();
+    expect(getStoredCustomNetworks()).toEqual([]);
+  });
+
+  it('skips an invalid entry and loads the rest', async () => {
+    memoryStores.plain.set(
+      CUSTOM_NETWORKS_STORAGE_KEY,
+      JSON.stringify({
+        v: 1,
+        networks: [
+          storedN(1),
+          { ...storedN(2), algodUrl: 'http://plain.example' },
+          storedN(3),
+        ],
+      })
+    );
+    await loadCustomNetworks();
+    expect(getStoredCustomNetworks().map((n) => n.name)).toEqual([
+      'Net 1',
+      'Net 3',
+    ]);
+    expect(findNetworkConfig(storedN(3).id)?.kind).toBe('custom');
+  });
+
+  it('loads none from a newer version, and a save then refuses', async () => {
+    memoryStores.plain.set(
+      CUSTOM_NETWORKS_STORAGE_KEY,
+      JSON.stringify({ v: 2, networks: [storedN(1)] })
+    );
+    await loadCustomNetworks();
+    expect(getStoredCustomNetworks()).toEqual([]);
+    await expect(addCustomNetwork(input())).rejects.toThrow(
+      'Saved by a newer version of the app.'
+    );
+    expect(memoryStores.events).toEqual([]);
+  });
+
+  it('still loads the list when the token record is unreadable; a network needing a token is not ready', async () => {
+    memoryStores.plain.set(
+      CUSTOM_NETWORKS_STORAGE_KEY,
+      JSON.stringify({ v: 1, networks: [storedN(1, true), storedN(2)] })
+    );
+    memoryStores.secureReadError = new Error('keystore desync');
+    await loadCustomNetworks();
+    expect(getStoredCustomNetworks()).toHaveLength(2);
+    expect(customNetworkReady(storedN(1).id)).toBe(false);
+    expect(customNetworkReady(storedN(2).id)).toBe(true);
+    // A built-in is always ready.
+    expect(customNetworkReady('voi-mainnet')).toBe(true);
+  });
+
+  it('installs the saved tokens', async () => {
+    memoryStores.plain.set(
+      CUSTOM_NETWORKS_STORAGE_KEY,
+      JSON.stringify({ v: 1, networks: [storedN(1, true)] })
+    );
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [storedN(1).id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    await loadCustomNetworks();
+    expect(getCustomNetworkTokens(storedN(1).id)).toEqual({
+      algod: 'a1',
+      indexer: 'i1',
+    });
+    expect(customNetworkReady(storedN(1).id)).toBe(true);
+  });
+});
+
+it('the wipe reset clears the tokens held in memory', () => {
+  setAllCustomNetworkTokens({ [ID]: { algod: 'a', indexer: 'i' } });
+  runWipeResets();
+  expect(getCustomNetworkTokens(ID)).toEqual({ algod: '', indexer: '' });
+});
