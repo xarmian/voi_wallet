@@ -1,4 +1,7 @@
-import { networkWithCapability } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -25,14 +28,28 @@ import {
   useActiveAccountBalance,
   useWalletStore,
 } from '@/store/walletStore';
-import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useAvailableNetworks,
+  useCurrentNetwork,
+  useCurrentNetworkConfig,
+} from '@/store/networkStore';
+import { useNetworkRekeyStatus } from '@/store/useNetworkRekeyStatus';
+import {
+  useRekeyDisplayStatuses,
+  type RekeyDisplayEntry,
+} from '@/store/rekeyDisplayStatus';
 import { formatCurrency } from '@/utils/formatting';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { NetworkService } from '@/services/network';
 import { MimirApiService } from '@/services/mimir';
-import { NetworkId } from '@/types/network';
-import { accountKeyTypeLabel } from '@/utils/accountKeyType';
+import type { NetworkId } from '@/types/network';
+import {
+  accountKeyTypeLabel,
+  mimirKeyTypeOf,
+  type KeyTypeRekey,
+} from '@/utils/accountKeyType';
+import { redactError } from '@/utils/logRedaction';
 import type { AssetBalance } from '@/types/wallet';
 import { EnvoiService } from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -137,13 +154,54 @@ export function AssetDistributionPie({ data }: { data: AssetDistribution[] }) {
   );
 }
 
+/** One network's display status, as the key-type label reads it. */
+function keyTypeRekeyOf(entry: RekeyDisplayEntry | undefined): KeyTypeRekey {
+  if (!entry) return { status: 'loading' };
+  if (entry.status === 'delegated' && entry.authAddress)
+    return { status: 'delegated', authAddress: entry.authAddress };
+  if (entry.status === 'self') return { status: 'self' };
+  return { status: 'failed' };
+}
+
+/** How long ago `createdMs` was, in days, months and years. */
+function formatAccountAge(createdMs: number, nowMs: number): string {
+  const days = Math.floor((nowMs - createdMs) / (1000 * 60 * 60 * 24));
+  if (days < 30) return `${days} days`;
+  if (days < 365) {
+    const months = Math.floor(days / 30);
+    const remainingDays = days % 30;
+    return remainingDays > 0
+      ? `${months} months ${remainingDays} days`
+      : `${months} months`;
+  }
+  const years = Math.floor(days / 365);
+  const yearText = `${years} year${years > 1 ? 's' : ''}`;
+  const remainingDays = days % 365;
+  if (remainingDays < 30)
+    return remainingDays > 0 ? `${yearText} ${remainingDays} days` : yearText;
+  const months = Math.floor(remainingDays / 30);
+  const monthText = `${months} month${months > 1 ? 's' : ''}`;
+  const remainder = remainingDays % 30;
+  return remainder > 0
+    ? `${yearText} ${monthText} ${remainder} days`
+    : `${yearText} ${monthText}`;
+}
+
 export default function AccountInfoScreen() {
   const [refreshing, setRefreshing] = useState(false);
-  const [voiAccountInfo, setVoiAccountInfo] = useState<any>(null);
-  const [algoAccountInfo, setAlgoAccountInfo] = useState<any>(null);
-  const [accountAge, setAccountAge] = useState<string>('Loading...');
-  // Display only: from Voi's Mimir, which reports the indexer's key type.
-  const [keyTypeLabel, setKeyTypeLabel] = useState<string | null>(null);
+  // Each read is kept with the address and network it was made for, and
+  // shown only while both still match, so a late answer never describes
+  // another network.
+  const [chainAccount, setChainAccount] = useState<{
+    key: string;
+    info: any;
+  } | null>(null);
+  const [age, setAge] = useState<{ key: string; text: string } | null>(null);
+  // Display only: Mimir's key type, read only on a network that has Mimir.
+  const [mimirKeyType, setMimirKeyType] = useState<{
+    key: string;
+    keyType: string | null;
+  } | null>(null);
   const route = useRoute<AccountInfoScreenRouteProp>();
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
@@ -161,6 +219,11 @@ export default function AccountInfoScreen() {
   const { balance: accountBalance, isLoading: isBalanceLoading } =
     useActiveAccountBalance();
   const currentNetworkConfig = useCurrentNetworkConfig();
+  const currentNetwork = useCurrentNetwork();
+  const availableNetworks = useAvailableNetworks();
+  const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
+  const hasMimir = Boolean(currentNetworkConfig.capabilities.mimir);
+  const readKey = `${displayAddress ?? ''}:${currentNetwork}`;
 
   // For viewing other accounts, we need to fetch their Envoi name separately
   const {
@@ -207,122 +270,63 @@ export default function AccountInfoScreen() {
     (state) => state.loadAccountBalance
   );
 
-  const calculateAndSetAccountAge = useCallback(async (address: string) => {
-    try {
-      // Get account creation round from MimirAPI
-      const mimirService = MimirApiService.forNetwork(
-        networkWithCapability('mimir')
-      );
-      if (!mimirService)
-        throw new Error('Mimir is unavailable on this network');
-      setKeyTypeLabel(null);
-      const accountData = await mimirService.getAccountInfo(address);
-      // Mimir serves Voi only.
-      setKeyTypeLabel(accountKeyTypeLabel(accountData, NetworkId.VOI_MAINNET));
-
-      if (!accountData?.account?.created_round) {
-        setAccountAge('Unable to determine');
-        return;
-      }
-
-      const createdRound = accountData.account.created_round;
-
-      // Convert round to approximate date (2.8 seconds per round)
-      const SECONDS_PER_ROUND = 2.8;
-      const VOI_GENESIS_DATE = new Date('2024-03-01'); // Approximate Voi network start
-
-      const secondsSinceGenesis = createdRound * SECONDS_PER_ROUND;
-      const createdDate = new Date(
-        VOI_GENESIS_DATE.getTime() + secondsSinceGenesis * 1000
-      );
-      const now = new Date();
-      const diffMs = now.getTime() - createdDate.getTime();
-      const daysSinceCreation = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-
-      if (daysSinceCreation < 30) {
-        setAccountAge(`${daysSinceCreation} days`);
-      } else if (daysSinceCreation < 365) {
-        const months = Math.floor(daysSinceCreation / 30);
-        const remainingDays = daysSinceCreation % 30;
-        setAccountAge(
-          remainingDays > 0
-            ? `${months} months ${remainingDays} days`
-            : `${months} months`
-        );
-      } else {
-        const years = Math.floor(daysSinceCreation / 365);
-        const remainingDays = daysSinceCreation % 365;
-        if (remainingDays < 30) {
-          setAccountAge(
-            remainingDays > 0
-              ? `${years} year${years > 1 ? 's' : ''} ${remainingDays} days`
-              : `${years} year${years > 1 ? 's' : ''}`
+  // Age from this network's indexer; "Unable to determine" when it names no
+  // creation, or the read fails.
+  const loadAccountAge = useCallback(
+    async (address: string, network: NetworkId) => {
+      let text = 'Unable to determine';
+      try {
+        const createdAt =
+          await NetworkService.getInstance(network).getAccountCreatedAt(
+            address
           );
-        } else {
-          const months = Math.floor(remainingDays / 30);
-          const days = remainingDays % 30;
-          setAccountAge(
-            days > 0
-              ? `${years} year${years > 1 ? 's' : ''} ${months} month${months > 1 ? 's' : ''} ${days} days`
-              : `${years} year${years > 1 ? 's' : ''} ${months} month${months > 1 ? 's' : ''}`
-          );
-        }
+        if (createdAt !== null) text = formatAccountAge(createdAt, Date.now());
+      } catch (error) {
+        console.warn('Failed to read the account age:', redactError(error));
       }
-    } catch (error) {
-      console.error('Failed to calculate account age:', error);
-      setAccountAge('Unable to determine');
-    }
-  }, []);
+      setAge({ key: `${address}:${network}`, text });
+    },
+    []
+  );
 
+  const loadMimirKeyType = useCallback(
+    async (address: string, network: NetworkId) => {
+      let keyType: string | null = null;
+      try {
+        const mimir = MimirApiService.forNetwork(network);
+        keyType = mimirKeyTypeOf(await mimir?.getAccountInfo(address));
+      } catch (error) {
+        console.warn('Failed to read the key type:', redactError(error));
+      }
+      setMimirKeyType({ key: `${address}:${network}`, keyType });
+    },
+    []
+  );
+
+  // Algod reads on the active network only.
   const loadAccountInfo = useCallback(async () => {
     if (!displayAddress) return;
-
-    // Load account info from both networks
-    const loadVoi = async () => {
-      try {
-        const voiService = NetworkService.getInstance(NetworkId.VOI_MAINNET);
-        const info = await voiService.getAccountInfo(displayAddress);
-        setVoiAccountInfo(info);
-      } catch (error) {
-        console.error('Failed to load Voi account info:', error);
-        // TASK-41: this used to be `error.message.includes('account does not
-        // exist')` — control flow bound to one exact algod string. Any
-        // rewording (or a typed AccountNotFoundError) silently fell through
-        // and left the card blank forever. Classify instead of string-match.
-        if (isAccountNotFoundError(error)) {
-          setVoiAccountInfo({
-            address: displayAddress,
-            amount: 0,
-            status: 'Offline',
-            round: null,
-          });
-        }
-      }
-    };
-
-    const loadAlgo = async () => {
-      try {
-        const algoService = NetworkService.getInstance(
-          NetworkId.ALGORAND_MAINNET
+    let info: any = null;
+    try {
+      info =
+        await NetworkService.getInstance(currentNetwork).getAccountInfo(
+          displayAddress
         );
-        const info = await algoService.getAccountInfo(displayAddress);
-        setAlgoAccountInfo(info);
-      } catch (error) {
-        console.error('Failed to load Algorand account info:', error);
-        // TASK-41: see loadVoi — classified, not string-matched.
-        if (isAccountNotFoundError(error)) {
-          setAlgoAccountInfo({
-            address: displayAddress,
-            amount: 0,
-            status: 'Offline',
-            round: null,
-          });
-        }
+    } catch (error) {
+      console.error('Failed to load account info:', redactError(error));
+      // TASK-41: classified, not string-matched against one algod message.
+      if (isAccountNotFoundError(error)) {
+        info = {
+          address: displayAddress,
+          amount: 0,
+          status: 'Offline',
+          round: null,
+        };
       }
-    };
-
-    await Promise.allSettled([loadVoi(), loadAlgo()]);
-  }, [displayAddress]);
+    }
+    if (info)
+      setChainAccount({ key: `${displayAddress}:${currentNetwork}`, info });
+  }, [displayAddress, currentNetwork]);
 
   // USD value of one held asset (not the native token).
   const calculateAssetValue = useCallback((asset: AssetBalance): number => {
@@ -486,7 +490,8 @@ export default function AccountInfoScreen() {
   useEffect(() => {
     if (displayAddress) {
       loadAccountInfo();
-      calculateAndSetAccountAge(displayAddress);
+      void loadAccountAge(displayAddress, currentNetwork);
+      if (hasMimir) void loadMimirKeyType(displayAddress, currentNetwork);
       if (isOwnAccount && activeAccount) {
         reloadEnvoiName();
         loadAccountBalance(activeAccount.id);
@@ -494,13 +499,53 @@ export default function AccountInfoScreen() {
     }
   }, [
     displayAddress,
+    currentNetwork,
+    hasMimir,
     isOwnAccount,
     activeAccount,
     loadAccountInfo,
-    calculateAndSetAccountAge,
+    loadAccountAge,
+    loadMimirKeyType,
     reloadEnvoiName,
     loadAccountBalance,
   ]);
+
+  // The key type, per network: the active network's row, then one read-only
+  // line for each other network the person can use. Statuses are read
+  // through the rekey status service (useNetworkRekeyStatus fetches them)
+  // and shown from the display status it records, which tells a read not
+  // yet made from one that failed.
+  useNetworkRekeyStatus(displayAddress ?? '');
+  const otherNetworks = availableNetworks.filter((id) => id !== currentNetwork);
+  const [activeRekey, ...otherRekeys] = useRekeyDisplayStatuses(
+    displayAddress ?? '',
+    [currentNetwork, ...otherNetworks]
+  );
+  const accounts = walletAccounts ?? [];
+  const viewedAccount = accounts.find((a) => a.address === displayAddress);
+  const mimirRead = mimirKeyType?.key === readKey ? mimirKeyType : undefined;
+  const keyTypeLabel =
+    hasMimir && !mimirRead
+      ? null
+      : accountKeyTypeLabel({
+          account: viewedAccount,
+          rekey: keyTypeRekeyOf(activeRekey),
+          accounts,
+          mimirKeyType: mimirRead?.keyType,
+          networkName: currentNetworkConfig.name,
+        });
+  const otherNetworkLines = otherNetworks.flatMap((id, index) => {
+    const name = getNetworkConfig(id).name;
+    const label = accountKeyTypeLabel({
+      account: viewedAccount,
+      rekey: keyTypeRekeyOf(otherRekeys[index]),
+      accounts,
+      networkName: name,
+    });
+    return label ? [{ id, text: `On ${name}: ${label}` }] : [];
+  });
+  const accountAge = age?.key === readKey ? age.text : 'Loading...';
+  const accountInfo = chainAccount?.key === readKey ? chainAccount.info : null;
 
   const assetDistribution = generateAssetDistribution();
   const totalValue = getTotalUsdValue();
@@ -577,15 +622,22 @@ export default function AccountInfoScreen() {
             showVerifiedBadge={false}
           />
 
-          {keyTypeLabel && (
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <Text style={styles.statLabel}>Voi Network</Text>
+          <BlurredContainer
+            style={styles.card}
+            borderRadius={theme.borderRadius.lg}
+          >
+            <Text style={styles.statLabel}>{currentNetworkConfig.name}</Text>
+            {keyTypeLabel ? (
               <Text style={styles.statValue}>{keyTypeLabel}</Text>
-            </BlurredContainer>
-          )}
+            ) : (
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+            )}
+            {otherNetworkLines.map((line) => (
+              <Text key={line.id} style={styles.otherNetworkLine}>
+                {line.text}
+              </Text>
+            ))}
+          </BlurredContainer>
 
           {/* Account Stats */}
           <View style={styles.statsContainer}>
@@ -663,103 +715,58 @@ export default function AccountInfoScreen() {
             </BlurredContainer>
           )}
 
-          {/* Consensus Participation Status - Network Specific */}
-          {(voiAccountInfo || algoAccountInfo) && (
+          {/* Consensus participation on the active network */}
+          {accountInfo && (
             <BlurredContainer
               style={styles.card}
               borderRadius={theme.borderRadius.lg}
             >
               <Text style={styles.cardTitle}>Consensus Participation</Text>
-
-              {/* Voi Network Participation */}
-              {voiAccountInfo && (
-                <View style={styles.networkParticipationSection}>
-                  <View style={styles.networkHeader}>
-                    <View style={styles.networkBadge}>
-                      <Text style={styles.networkBadgeText}>VOI</Text>
-                    </View>
-                    <Text style={styles.networkName}>Voi Network</Text>
+              <View style={styles.networkParticipationSection}>
+                <View style={styles.networkHeader}>
+                  <View style={styles.networkBadge}>
+                    <Text style={styles.networkBadgeText}>
+                      {currentNetworkConfig.nativeToken}
+                    </Text>
                   </View>
-                  <Text style={styles.consensusStatus}>
-                    Status: {getConsensusStatus(voiAccountInfo)}
+                  <Text style={styles.networkName}>
+                    {currentNetworkConfig.name}
                   </Text>
-                  {(() => {
-                    const keyExpiration = getKeyExpirationInfo(voiAccountInfo);
-                    return (
-                      keyExpiration && (
-                        <View style={styles.participationDetails}>
-                          <Text style={styles.participationText}>
-                            Key Expires: Round {keyExpiration.round}
-                          </Text>
-                          <Text style={styles.participationText}>
-                            Expiration: {keyExpiration.date} at{' '}
-                            {keyExpiration.time}
-                          </Text>
-                          {keyExpiration.secondsUntilExpiration > 0 && (
-                            <Text style={styles.participationText}>
-                              Time Remaining:{' '}
-                              {Math.floor(
-                                keyExpiration.secondsUntilExpiration / 86400
-                              )}{' '}
-                              days,{' '}
-                              {Math.floor(
-                                (keyExpiration.secondsUntilExpiration % 86400) /
-                                  3600
-                              )}{' '}
-                              hours
-                            </Text>
-                          )}
-                        </View>
-                      )
-                    );
-                  })()}
                 </View>
-              )}
-
-              {/* Algorand Network Participation */}
-              {algoAccountInfo && (
-                <View style={styles.networkParticipationSection}>
-                  <View style={styles.networkHeader}>
-                    <View style={styles.networkBadge}>
-                      <Text style={styles.networkBadgeText}>ALGO</Text>
-                    </View>
-                    <Text style={styles.networkName}>Algorand Network</Text>
-                  </View>
-                  <Text style={styles.consensusStatus}>
-                    Status: {getConsensusStatus(algoAccountInfo)}
-                  </Text>
-                  {(() => {
-                    const keyExpiration = getKeyExpirationInfo(algoAccountInfo);
-                    return (
-                      keyExpiration && (
-                        <View style={styles.participationDetails}>
+                <Text style={styles.consensusStatus}>
+                  Status: {getConsensusStatus(accountInfo)}
+                </Text>
+                {(() => {
+                  const keyExpiration = getKeyExpirationInfo(accountInfo);
+                  return (
+                    keyExpiration && (
+                      <View style={styles.participationDetails}>
+                        <Text style={styles.participationText}>
+                          Key Expires: Round {keyExpiration.round}
+                        </Text>
+                        <Text style={styles.participationText}>
+                          Expiration: {keyExpiration.date} at{' '}
+                          {keyExpiration.time}
+                        </Text>
+                        {keyExpiration.secondsUntilExpiration > 0 && (
                           <Text style={styles.participationText}>
-                            Key Expires: Round {keyExpiration.round}
+                            Time Remaining:{' '}
+                            {Math.floor(
+                              keyExpiration.secondsUntilExpiration / 86400
+                            )}{' '}
+                            days,{' '}
+                            {Math.floor(
+                              (keyExpiration.secondsUntilExpiration % 86400) /
+                                3600
+                            )}{' '}
+                            hours
                           </Text>
-                          <Text style={styles.participationText}>
-                            Expiration: {keyExpiration.date} at{' '}
-                            {keyExpiration.time}
-                          </Text>
-                          {keyExpiration.secondsUntilExpiration > 0 && (
-                            <Text style={styles.participationText}>
-                              Time Remaining:{' '}
-                              {Math.floor(
-                                keyExpiration.secondsUntilExpiration / 86400
-                              )}{' '}
-                              days,{' '}
-                              {Math.floor(
-                                (keyExpiration.secondsUntilExpiration % 86400) /
-                                  3600
-                              )}{' '}
-                              hours
-                            </Text>
-                          )}
-                        </View>
-                      )
-                    );
-                  })()}
-                </View>
-              )}
+                        )}
+                      </View>
+                    )
+                  );
+                })()}
+              </View>
             </BlurredContainer>
           )}
 
@@ -888,6 +895,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'center',
+    },
+    otherNetworkLine: {
+      fontSize: 13,
+      color: theme.colors.textMuted,
+      textAlign: 'center',
+      marginTop: theme.spacing.xs,
     },
     card: {
       padding: theme.spacing.lg,

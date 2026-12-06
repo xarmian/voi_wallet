@@ -45,6 +45,9 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => null,
 }));
+jest.mock('@/store/useNetworkRekeyStatus', () => ({
+  useNetworkRekeyStatus: () => undefined,
+}));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
 jest.mock('@/services/envoi', () => ({

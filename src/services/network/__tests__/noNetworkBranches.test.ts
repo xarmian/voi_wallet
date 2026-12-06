@@ -1,12 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 
-// Files that still name a network outside the registry. The set only shrinks:
-// removing a file's last branch must remove its entry, and a new branch fails.
-const PENDING_FILES = new Set([
-  'screens/wallet/AccountInfoScreen.tsx',
-  'utils/accountKeyType.ts',
-]);
+// Files that still name a network outside the registry: none. A new branch
+// fails.
+const PENDING_FILES = new Set<string>([]);
 const src = path.resolve(__dirname, '../../..');
 // Where networks are defined: the registry, and the id constants it uses.
 // Other files named config.ts (WalletConnect's, for one) are scanned like any

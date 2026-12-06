@@ -2008,6 +2008,26 @@ export class NetworkService {
   }
 
   /**
+   * When the account was created on this network, in milliseconds, from the
+   * indexer: the account's created-at round, then that block's timestamp.
+   * Null when the indexer names no round or the block has no timestamp; a
+   * failed read rejects.
+   */
+  async getAccountCreatedAt(address: string): Promise<number | null> {
+    const response = await this.withTimeout(
+      this.indexerClient.lookupAccountByID(address).exclude('all').do(),
+      'account lookup'
+    );
+    const round = response.account?.createdAtRound;
+    if (round === undefined || round === null) return null;
+    const block = await this.withTimeout(
+      this.indexerClient.lookupBlock(round).headerOnly(true).do(),
+      'block lookup'
+    );
+    return block.timestamp ? Number(block.timestamp) * 1000 : null;
+  }
+
+  /**
    * Get account information including opted-in assets
    */
   async getAccountInfo(address: string): Promise<any> {
