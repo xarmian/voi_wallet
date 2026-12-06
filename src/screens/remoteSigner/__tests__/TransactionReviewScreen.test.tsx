@@ -81,7 +81,7 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
 
 import React from 'react';
 import { Alert } from 'react-native';
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
@@ -91,6 +91,7 @@ import {
   NETWORK_CONFIGURATIONS,
   setTestNetworksShownResolver,
 } from '@/services/network/config';
+import { useExperimentalStore } from '@/store/experimentalStore';
 import TransactionReviewScreen from '../TransactionReviewScreen';
 
 const VOI = NetworkId.VOI_MAINNET;
@@ -287,5 +288,35 @@ describe('a transaction for a test network', () => {
     expect(view.getByText('Network: Algorand Testnet')).toBeTruthy();
     await fireEvent.press(view.getByText(/^Sign/));
     await waitFor(() => expect(mockAuthVisible).toBe(true));
+  });
+
+  // The person follows the screen's own instruction (Settings > Network >
+  // Show test networks) while the review stays mounted: Sign opens.
+  it('opens Sign when test networks are turned on after it renders', async () => {
+    setTestNetworksShownResolver(
+      () => useExperimentalStore.getState().showTestNetworks
+    );
+    useExperimentalStore.setState({ showTestNetworks: false });
+    mockRequest = testnetPayment();
+    const view = await render(<TransactionReviewScreen />);
+
+    expect(
+      view.getByText('Enable test networks to sign for Algorand Testnet')
+    ).toBeTruthy();
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: true })
+    );
+
+    await act(async () => {
+      useExperimentalStore.getState().setShowTestNetworks(true);
+    });
+
+    expect(view.queryByText(/Enable test networks/)).toBeNull();
+    expect(view.getByLabelText('Sign').props.accessibilityState).toEqual(
+      expect.objectContaining({ disabled: false })
+    );
+    await fireEvent.press(view.getByText(/^Sign/));
+    await waitFor(() => expect(mockAuthVisible).toBe(true));
+    useExperimentalStore.setState({ showTestNetworks: false });
   });
 });

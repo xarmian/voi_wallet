@@ -47,6 +47,7 @@ import type { AssetParams } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
 import TransactionDangerBanner from '@/components/transaction/TransactionDangerBanner';
 import { useTransactionDangers } from '@/hooks/useTransactionDangers';
+import { useShowTestNetworks } from '@/store/experimentalStore';
 
 // Cross-platform alert helper
 const showAlert = (
@@ -264,7 +265,9 @@ export default function TransactionReviewScreen() {
 
   // A network the person can't use now (a test network while "Show test
   // networks" is off) is refused here, as it is for WalletConnect and deep
-  // links: the request names it and Sign stays closed.
+  // links: the request names it and Sign stays closed. It follows the setting,
+  // so turning it on while this screen is open opens Sign.
+  const showTestNetworks = useShowTestNetworks();
   const unavailableNetworkName = useMemo(() => {
     for (const txn of decodedTransactions) {
       const networkId = networkIdForGenesisHash(txn.genesisHash);
@@ -273,7 +276,10 @@ export default function TransactionReviewScreen() {
       }
     }
     return null;
-  }, [decodedTransactions]);
+    // isNetworkAvailable reads "Show test networks" from the store, so the
+    // setting is a real input even though the callback doesn't name it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- see above
+  }, [decodedTransactions, showTestNetworks]);
 
   const totalTxns = decodedTransactions.length;
   const isGroup = totalTxns > 1;
