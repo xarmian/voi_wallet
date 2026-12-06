@@ -378,3 +378,43 @@ describe('the header names the network', () => {
     expect(screen.queryByLabelText('Network: Algorand')).toBeNull();
   });
 });
+
+describe('airgap verification belongs to one network', () => {
+  const AIRGAP = {
+    id: 'air',
+    address: 'AIR_ADDR',
+    label: 'Signer',
+    type: AccountType.REMOTE_SIGNER,
+  };
+  const VERIFIED = 'Device verified! You can now proceed with the rekey.';
+
+  it('a network change resets it, and the submit asks to verify again', async () => {
+    mockActiveNetwork = VOI;
+    mockLookup.mockImplementation(async () => ({ isRekeyed: false }));
+    mockWalletState.wallet = {
+      accounts: [mockSourceAccount, mockTargetAccount, AIRGAP],
+    };
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    await fireEvent.press(screen.getByText('Rekey to Airgap Signer'));
+    await settle();
+    await fireEvent.press(screen.getByText('Signer'));
+    await fireEvent.press(screen.getByText('Verify Airgap Signer'));
+    await settle();
+    await fireEvent.press(screen.getByTestId('airgap-verify-ok'));
+    await settle();
+    expect(screen.getByText(VERIFIED)).toBeTruthy();
+    expect(screen.queryByText('Verify Airgap Signer')).toBeNull();
+
+    mockActiveNetwork = ALGO;
+    await screen.rerender(<RekeyAccountScreen />);
+    await settle();
+    expect(screen.queryByText(VERIFIED)).toBeNull();
+    expect(screen.queryByTestId('airgap-verify-ok')).toBeNull();
+    await fireEvent.press(screen.getByText('Verify Airgap Signer'));
+    await settle();
+    // Verification again, never the rekey itself.
+    expect(screen.getByTestId('airgap-verify-ok')).toBeTruthy();
+    expect(mockRekeyToAirgap).not.toHaveBeenCalled();
+  });
+});
