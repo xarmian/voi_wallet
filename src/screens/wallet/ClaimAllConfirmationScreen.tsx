@@ -61,6 +61,7 @@ import {
   formatAddress,
 } from '@/utils/address';
 import { networkWithCapability } from '@/services/network/config';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import {
   assertActiveNetwork,
   NetworkChangedError,
@@ -79,7 +80,8 @@ import {
 } from '@/services/auth/flowLapse';
 
 // Claims are on the network that declares them, and it must be the active
-// network to sign: checked before signing opens and again before submit.
+// network to sign: opened on another network the screen offers the switch
+// first; checked again before signing opens and before submit.
 const CLAIM_NETWORK_ID = networkWithCapability('claims')!;
 
 type ClaimAllRouteProp = RouteProp<
@@ -111,6 +113,20 @@ function formatTokenAmount(amount: bigint, decimals: number): string {
 }
 
 export default function ClaimAllConfirmationScreen() {
+  const navigation = useNavigation<NavigationProp>();
+  return (
+    <RouteNetworkGate
+      networkId={CLAIM_NETWORK_ID}
+      title="Claim All Tokens"
+      cancelLabel="Cancel"
+      onCancel={() => navigation.goBack()}
+    >
+      <ClaimAllConfirmation />
+    </RouteNetworkGate>
+  );
+}
+
+function ClaimAllConfirmation() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const themeColors = useThemeColors();

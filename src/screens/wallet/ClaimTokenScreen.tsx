@@ -60,6 +60,7 @@ import {
   formatAddress,
 } from '@/utils/address';
 import { networkWithCapability } from '@/services/network/config';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
@@ -75,7 +76,8 @@ import {
 } from '@/services/auth/flowLapse';
 
 // Claims are on the network that declares them, and it must be the active
-// network to sign: checked before signing opens and again before submit.
+// network to sign: opened on another network the screen offers the switch
+// first; checked again before signing opens and before submit.
 const CLAIM_NETWORK_ID = networkWithCapability('claims')!;
 
 type ClaimTokenRouteProp = RouteProp<WalletStackParamList, 'ClaimToken'>;
@@ -104,6 +106,20 @@ function formatTokenAmount(amount: bigint, decimals: number): string {
 }
 
 export default function ClaimTokenScreen() {
+  const navigation = useNavigation<NavigationProp>();
+  return (
+    <RouteNetworkGate
+      networkId={CLAIM_NETWORK_ID}
+      title="Claim Token"
+      cancelLabel="Cancel"
+      onCancel={() => navigation.goBack()}
+    >
+      <ClaimToken />
+    </RouteNetworkGate>
+  );
+}
+
+function ClaimToken() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const themeColors = useThemeColors();

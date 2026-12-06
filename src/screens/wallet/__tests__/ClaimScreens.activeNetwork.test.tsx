@@ -3,7 +3,8 @@
  * be active: the screens check it before handing the group to signing and
  * again right before their own submit. A switch in between ends the claim
  * with the network-changed text; nothing is submitted and the group is not
- * sent to recovery.
+ * sent to recovery. Opened while another network is active, they offer the
+ * switch first.
  */
 import React from 'react';
 import {
@@ -24,6 +25,7 @@ import { AppLockSignal } from '@/services/secure/appLockState';
 import { lapseEpoch } from '@/services/auth/flowLapse';
 import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import { networkWithCapability } from '@/services/network/config';
+import { useNetworkStore } from '@/store/networkStore';
 import Claim from '../ClaimTokenScreen';
 import All from '../ClaimAllConfirmationScreen';
 
@@ -72,10 +74,26 @@ jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
   useMultiNetworkBalance: () => ({}),
 }));
-jest.mock('@/store/networkStore', () => ({
-  useCurrentNetwork: () => 'voi-mainnet',
-  useCurrentNetworkConfig: () => ({}),
-}));
+// The published network; a switch through the prompt publishes it and makes
+// it the active network for signing.
+jest.mock('@/store/networkStore', () => {
+  const { create } = require('zustand');
+  const store = create(() => ({
+    currentNetwork: 'voi-mainnet',
+    switchNetworkTurn: async (id: string) => {
+      require('@/services/network/activeNetwork').setActiveNetworkResolver(
+        () => id
+      );
+      store.setState({ currentNetwork: id });
+    },
+  }));
+  return {
+    useNetworkStore: store,
+    useCurrentNetwork: () =>
+      store((state: { currentNetwork: string }) => state.currentNetwork),
+    useCurrentNetworkConfig: () => ({}),
+  };
+});
 jest.mock('@/services/auth/transactionAuthController', () => ({
   useTransactionAuthController: () => ({ cleanup: jest.fn() }),
 }));
@@ -159,6 +177,7 @@ let alert: jest.SpyInstance;
 beforeEach(() => {
   mockActive = VOI;
   setActiveNetworkResolver(() => mockActive);
+  useNetworkStore.setState({ currentNetwork: VOI });
   AppLockSignal.setUnlocked(true);
   alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -255,3 +274,53 @@ describe.each(screens)('%s', (_name, Screen, label) => {
     await view.unmount();
   });
 });
+
+const PROMPT = 'This request is for Voi Network; you are on Algorand.';
+
+// Opened while another network is active (the FAB and the Home banner offer
+// claims on every network), a claim screen offers the switch to the claims
+// network first instead of failing at Claim with the network-changed text.
+describe.each(screens)(
+  '%s opened on another network',
+  (_name, Screen, label) => {
+    beforeEach(() => {
+      mockActive = ALGO;
+      useNetworkStore.setState({ currentNetwork: ALGO });
+    });
+
+    it('shows the switch prompt instead of the claim', async () => {
+      const view = await render(<Screen />);
+      expect(view.getByText(PROMPT)).toBeTruthy();
+      expect(view.getByText('Switch')).toBeTruthy();
+      expect(view.queryByText(label)).toBeNull();
+      expect(builds()).toBe(0);
+      await view.unmount();
+    });
+
+    it('Switch makes the claims network active and shows the claim', async () => {
+      const view = await render(<Screen />);
+      await act(async () => {
+        await fireEvent.press(view.getByText('Switch'));
+      });
+      expect(useNetworkStore.getState().currentNetwork).toBe(
+        networkWithCapability('claims')
+      );
+      await view.findByText(`${(Arc.groupCost(group()) / 1e6).toFixed(6)} VOI`);
+      expect(view.queryByText(PROMPT)).toBeNull();
+      await act(async () => {
+        await fireEvent.press(view.getByText(label));
+      });
+      expect(mockNavigate).toHaveBeenCalledTimes(1);
+      expect(alert).not.toHaveBeenCalled();
+      await view.unmount();
+    });
+
+    it('Cancel goes back without switching', async () => {
+      const view = await render(<Screen />);
+      await fireEvent.press(view.getByText('Cancel'));
+      expect(mockGoBack).toHaveBeenCalledTimes(1);
+      expect(useNetworkStore.getState().currentNetwork).toBe(ALGO);
+      await view.unmount();
+    });
+  }
+);
