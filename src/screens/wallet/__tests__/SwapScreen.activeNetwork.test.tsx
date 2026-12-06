@@ -96,10 +96,6 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({ submitTransaction: mockSubmit }),
   },
 }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-}));
 jest.mock('@/services/swap', () => ({
   SwapService: {
     getProvider: (networkId: string) => {
@@ -153,13 +149,6 @@ jest.mock('@/components/common/GlassButton', () => ({
     </MockTouchableOpacity>
   ),
 }));
-jest.mock(
-  '@/components/network/NetworkSelector',
-  () =>
-    function MockNetworkSelector() {
-      return <MockText>network picker</MockText>;
-    }
-);
 jest.mock('@/components/common/ErrorStateView', () => ({
   ErrorStateView: () => null,
 }));
@@ -235,6 +224,19 @@ it('a route network that is not active shows the switch prompt; Cancel goes back
     fireEvent.press(view.getByText('Cancel'));
   });
   expect(mockGoBack).toHaveBeenCalledTimes(1);
+  await view.unmount();
+});
+
+it('on a network without swap shows only a notice, and asks no provider', async () => {
+  useNetworkStore.setState({ currentNetwork: 'algorand-testnet' });
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(
+    view.getByText("Swap Tokens isn't available on Algorand Testnet")
+  ).toBeTruthy();
+  expect(view.queryByPlaceholderText('0.0')).toBeNull();
+  expect(view.queryByText('Review Swap')).toBeNull();
+  expect(mockProviderNetworks).toEqual([]);
   await view.unmount();
 });
 

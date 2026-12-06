@@ -14,6 +14,9 @@ import {
   useRekeyDisplayStatus,
 } from '@/store/rekeyDisplayStatus';
 
+// Matches the account list's label for the same state.
+const REKEY_UNKNOWN_LABEL = 'Rekey status unknown';
+
 // Shared cache for avatar URLs across all AccountAvatar instances
 const avatarUrlCache = new Map<string, string | null>();
 const avatarLoadingState = new Map<string, boolean>();
@@ -300,6 +303,13 @@ export default function AccountAvatar({
       // The last refresh saw it signing for itself: no badge. Otherwise stay
       // neutral; a key icon would claim custody chain state hasn't confirmed.
       if (displayRekey?.status === 'self') return null;
+      // The last refresh couldn't read the status at all.
+      if (displayRekey?.status === 'unknown' && rekeyState.status !== 'loaded')
+        return {
+          iconName: 'help-circle',
+          color: themeColors.textMuted,
+          accessibilityLabel: REKEY_UNKNOWN_LABEL,
+        };
       return { iconName: 'lock-closed', color: themeColors.textMuted };
     }
     if (!rekeyState.isRekeyed) return null;
@@ -409,17 +419,26 @@ export default function AccountAvatar({
         </View>
       )}
 
-      {/* Rekey indicator */}
+      {/* Rekey indicator, kept to the identicon's top-right grid cell (see
+          generatePattern: marks sit on a 4x4 grid of size/4 cells). That cell
+          lies mostly outside the circle, so the badge never half-covers a mark
+          in the cells beside it. */}
       {rekeyIndicator && (
         <View
+          accessible={'accessibilityLabel' in rekeyIndicator}
+          accessibilityLabel={
+            'accessibilityLabel' in rekeyIndicator
+              ? rekeyIndicator.accessibilityLabel
+              : undefined
+          }
           style={[
             styles.rekeyIndicator,
             {
               width: size * 0.35,
               height: size * 0.35,
               borderRadius: size * 0.175,
-              top: -2,
-              right: -2,
+              top: -size * 0.1,
+              right: -size * 0.1,
               backgroundColor: rekeyIndicator.color,
             },
           ]}

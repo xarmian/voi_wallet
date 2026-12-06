@@ -18,7 +18,15 @@ describe('network registry', () => {
     expect(NETWORK_REGISTRY.map(chainIdFor)).toEqual([
       'algorand:r20fSQI8gWe_kFZziNonSPCXLwcQmH_n',
       'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k',
+      'algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe',
     ]);
+  });
+
+  it('rejects a URI scheme claimed by two networks', () => {
+    const [first, second] = NETWORK_REGISTRY;
+    expect(() =>
+      validateRegistry([first, { ...second, uriSchemes: first.uriSchemes }])
+    ).toThrow('Duplicate URI scheme');
   });
 
   it.each(['id', 'genesisHash'] as const)('rejects duplicate %s', (field) => {
@@ -93,6 +101,8 @@ describe('network registry', () => {
     ['algorand-mainnet', NetworkId.ALGORAND_MAINNET],
     ['algorand', NetworkId.ALGORAND_MAINNET],
     ['mainnet-v1.0', NetworkId.ALGORAND_MAINNET],
+    ['algorand-testnet', 'algorand-testnet'],
+    ['testnet-v1.0', 'algorand-testnet'],
   ])('resolves alias %s', (alias, id) => {
     expect(networkByAlias(alias)?.id).toBe(id);
   });

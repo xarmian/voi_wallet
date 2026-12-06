@@ -2,7 +2,11 @@ import algosdk from 'algosdk';
 import { NetworkService } from '../network';
 import { SecureKeyManager } from '../secure/keyManager';
 import { NetworkId } from '@/types/network';
-import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import {
+  assertActiveNetwork,
+  getActiveNetworkId,
+} from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
 import { applyFalconPerByteFee, senderFeeParams } from './pqFees';
 
 export interface AsaOptInParams {
@@ -134,9 +138,8 @@ export async function validateAsaOptIn(
   networkId?: NetworkId
 ): Promise<{ valid: boolean; error?: string; mbrCost?: number }> {
   try {
-    const networkService = networkId
-      ? NetworkService.getInstance(networkId)
-      : NetworkService.getInstance(getActiveNetworkId());
+    const id = networkId ?? getActiveNetworkId();
+    const networkService = NetworkService.getInstance(id);
 
     // Check if already opted in
     const accountInfo = await networkService
@@ -199,7 +202,7 @@ export async function validateAsaOptIn(
     if (availableBalance < MBR_PER_ASSET) {
       return {
         valid: false,
-        error: `Insufficient balance for opt-in. Need ${MBR_PER_ASSET / 1000000} VOI for minimum balance requirement`,
+        error: `Insufficient balance for opt-in. Need ${MBR_PER_ASSET / 1000000} ${getNetworkConfig(id).nativeToken} for minimum balance requirement`,
         mbrCost: MBR_PER_ASSET,
       };
     }
@@ -273,6 +276,10 @@ export async function submitAsaOptIn(
   networkId: NetworkId,
   pin?: string
 ): Promise<string> {
+  // Only the active network: nothing is validated, built or signed for
+  // another one.
+  assertActiveNetwork(networkId);
+
   // Validate opt-in
   const validation = await validateAsaOptIn(address, assetId, networkId);
   if (!validation.valid) {
@@ -300,6 +307,9 @@ export async function submitAsaOptIn(
     { allowPostQuantum: true }
   );
 
+  // The network may have changed while signing: submit nothing then.
+  assertActiveNetwork(networkId);
+
   // Submit transaction
   const { txId } = await networkService.submitTransaction(signedTxn);
 
@@ -315,6 +325,10 @@ export async function submitAsaOptOut(
   networkId: NetworkId,
   pin?: string
 ): Promise<string> {
+  // Only the active network: nothing is validated, built or signed for
+  // another one.
+  assertActiveNetwork(networkId);
+
   // Validate opt-out
   const validation = await validateAsaOptOut(address, assetId, networkId);
   if (!validation.valid) {
@@ -341,6 +355,9 @@ export async function submitAsaOptOut(
     undefined,
     { allowPostQuantum: true }
   );
+
+  // The network may have changed while signing: submit nothing then.
+  assertActiveNetwork(networkId);
 
   // Submit transaction
   const { txId } = await networkService.submitTransaction(signedTxn);

@@ -1,0 +1,274 @@
+/**
+ * The optional "All networks" total on Home: the account's fiat value summed
+ * over the mainnets that have pricing. Off by default, and nothing is fetched
+ * while it is off. One network failing gives a partial total that names it.
+ * Results are kept for 60 s; each focus of Home reads again what is older,
+ * and pull-to-refresh reads every network again. A wipe forgets them.
+ */
+// Home is focused while mounted; focus() runs the focus effects again, as
+// coming back to Home does.
+let mockFocusEffects: (() => unknown)[] = [];
+jest.mock('@react-navigation/native', () => {
+  const { useEffect } = require('react');
+  return {
+    useFocusEffect: (effect: () => unknown) => {
+      useEffect(() => {
+        mockFocusEffects.push(effect);
+        const cleanup = effect();
+        return () => {
+          mockFocusEffects = mockFocusEffects.filter((e) => e !== effect);
+          if (typeof cleanup === 'function') cleanup();
+        };
+      }, [effect]);
+    },
+  };
+});
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+const mockGetAccountBalance: Record<string, jest.Mock> = {};
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: (id: string) => ({
+      getAccountBalance: (address: string) => {
+        const fetch = mockGetAccountBalance[id];
+        if (!fetch) throw new Error(`unexpected network ${id}`);
+        return fetch(address);
+      },
+    }),
+  },
+}));
+
+import { act, renderHook, waitFor } from '@testing-library/react-native';
+import {
+  refreshCrossNetworkTotal,
+  useCrossNetworkTotal,
+} from '../useCrossNetworkTotal';
+import { fiatValueOfBalance } from '@/utils/fiatValue';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+import { useExperimentalStore } from '@/store/experimentalStore';
+import { runWipeResets } from '@/services/wipe/gate';
+import { NetworkId } from '@/types/network';
+
+const VOI = NetworkId.VOI_MAINNET;
+const ALGO = NetworkId.ALGORAND_MAINNET;
+const TESTNET = 'algorand-testnet';
+
+// 10 VOI at $0.5 and 4 ALGO at $0.25 (6 decimals each).
+const voiBalance = {
+  address: 'ADDR',
+  amount: 10_000_000n,
+  minBalance: 0,
+  assets: [],
+  nativePrice: 0.5,
+};
+const algoBalance = {
+  address: 'ADDR',
+  amount: 4_000_000,
+  minBalance: 0,
+  assets: [],
+  nativePrice: 0.25,
+};
+
+let now = 1_000_000;
+
+beforeEach(() => {
+  runWipeResets();
+  mockGetAccountBalance[VOI] = jest.fn(async () => voiBalance);
+  mockGetAccountBalance[ALGO] = jest.fn(async () => algoBalance);
+  mockGetAccountBalance[TESTNET] = jest.fn(async () => algoBalance);
+  useCrossNetworkTotalStore.setState({ enabled: true });
+  useExperimentalStore.setState({ showTestNetworks: false });
+  now = 1_000_000;
+  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => jest.restoreAllMocks());
+
+const calls = (id: string) => mockGetAccountBalance[id].mock.calls.length;
+const focus = () =>
+  act(async () => {
+    mockFocusEffects.forEach((effect) => effect());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
+it('is off by default', () => {
+  expect(useCrossNetworkTotalStore.getInitialState().enabled).toBe(false);
+});
+
+it('fetches nothing while it is off', async () => {
+  useCrossNetworkTotalStore.setState({ enabled: false });
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(calls(VOI)).toBe(0);
+  expect(calls(ALGO)).toBe(0);
+  expect(result.current.total).toBeNull();
+});
+
+it('sums every mainnet with pricing', async () => {
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.total).toBe(6));
+  expect(result.current.unavailable).toEqual([]);
+  expect(mockGetAccountBalance[VOI]).toHaveBeenCalledWith('ADDR');
+  expect(mockGetAccountBalance[ALGO]).toHaveBeenCalledWith('ADDR');
+});
+
+it('one network failing gives a partial total that names it', async () => {
+  mockGetAccountBalance[ALGO].mockRejectedValue(new Error('node down'));
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.unavailable).toEqual(['Algorand']));
+  expect(result.current.total).toBe(5);
+});
+
+it('never fetches a test network, even when test networks are shown', async () => {
+  useExperimentalStore.setState({ showTestNetworks: true });
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.total).toBe(6));
+  expect(calls(TESTNET)).toBe(0);
+});
+
+it('keeps a result for 60 s', async () => {
+  const first = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(first.result.current.total).toBe(6));
+  await first.unmount();
+  now += 59_000;
+  const second = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  expect(second.result.current.total).toBe(6);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(calls(VOI)).toBe(1);
+  expect(calls(ALGO)).toBe(1);
+  await second.unmount();
+  now += 2_000;
+  const third = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(calls(VOI)).toBe(2));
+  expect(calls(ALGO)).toBe(2);
+  await waitFor(() => expect(third.result.current.total).toBe(6));
+});
+
+it('reads again on focus what is older than 60 s, without a remount', async () => {
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.total).toBe(6));
+  now += 59_000;
+  await focus();
+  expect(calls(VOI)).toBe(1);
+  expect(calls(ALGO)).toBe(1);
+  // Past the 60 s, the next focus reads both networks again.
+  mockGetAccountBalance[VOI].mockResolvedValue({
+    ...voiBalance,
+    amount: 20_000_000n,
+  });
+  now += 2_000;
+  await focus();
+  expect(calls(VOI)).toBe(2);
+  expect(calls(ALGO)).toBe(2);
+  await waitFor(() => expect(result.current.total).toBe(11));
+});
+
+it('retries a failed network on focus once its 60 s have passed', async () => {
+  mockGetAccountBalance[ALGO].mockRejectedValueOnce(new Error('node down'));
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.unavailable).toEqual(['Algorand']));
+  now += 61_000;
+  await focus();
+  await waitFor(() => expect(result.current.unavailable).toEqual([]));
+  expect(result.current.total).toBe(6);
+});
+
+it('pull-to-refresh reads every network again within the 60 s, and retries a failed one', async () => {
+  mockGetAccountBalance[ALGO].mockRejectedValueOnce(new Error('node down'));
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(result.current.unavailable).toEqual(['Algorand']));
+  expect(result.current.total).toBe(5);
+  now += 1_000;
+  await act(async () => {
+    await refreshCrossNetworkTotal('ADDR');
+  });
+  expect(calls(VOI)).toBe(2);
+  expect(calls(ALGO)).toBe(2);
+  expect(result.current.unavailable).toEqual([]);
+  expect(result.current.total).toBe(6);
+});
+
+it('pull-to-refresh reads nothing while the total is off', async () => {
+  useCrossNetworkTotalStore.setState({ enabled: false });
+  await act(async () => {
+    await refreshCrossNetworkTotal('ADDR');
+  });
+  expect(calls(VOI)).toBe(0);
+  expect(calls(ALGO)).toBe(0);
+});
+
+it('a wipe forgets the kept results', async () => {
+  const first = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(first.result.current.total).toBe(6));
+  await act(async () => {
+    runWipeResets();
+  });
+  expect(first.result.current.total).toBeNull();
+  await first.unmount();
+  const second = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(calls(VOI)).toBe(2));
+  await waitFor(() => expect(second.result.current.total).toBe(6));
+});
+
+it('a load begun before a wipe keeps nothing', async () => {
+  let release!: () => void;
+  mockGetAccountBalance[VOI].mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = () => resolve(voiBalance);
+      })
+  );
+  const { result } = await renderHook(() => useCrossNetworkTotal('ADDR'));
+  await waitFor(() => expect(calls(VOI)).toBe(1));
+  await act(async () => {
+    runWipeResets();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(result.current.total).toBeNull();
+});
+
+describe('fiatValueOfBalance', () => {
+  const cfg = { nativeDecimals: 6 };
+
+  it('converts BigInt amounts explicitly, above 2^53 too', () => {
+    const big = 2n ** 60n;
+    expect(
+      fiatValueOfBalance({ amount: big, nativePrice: 1, assets: [] }, cfg)
+    ).toBe(Number(big) / 1e6);
+    expect(() =>
+      fiatValueOfBalance(
+        {
+          amount: big,
+          nativePrice: 2,
+          assets: [
+            { assetId: 1, amount: big, decimals: 2, usdValue: '0.5' },
+            { assetId: 2, amount: 7n, decimals: 0 },
+          ],
+        },
+        cfg
+      )
+    ).not.toThrow();
+  });
+
+  it('uses the network decimals and each asset unit price', () => {
+    expect(
+      fiatValueOfBalance(
+        {
+          amount: 1_000n,
+          nativePrice: 3,
+          assets: [
+            { assetId: 1, amount: 250n, decimals: 2, usdValue: '4' },
+            { assetId: 2, amount: 9, decimals: 0 },
+          ],
+        },
+        { nativeDecimals: 3 }
+      )
+    ).toBe(3 + 10);
+  });
+
+  it('a balance with no price is worth nothing, not NaN', () => {
+    expect(fiatValueOfBalance({ amount: 5n, assets: [] }, cfg)).toBe(0);
+  });
+});

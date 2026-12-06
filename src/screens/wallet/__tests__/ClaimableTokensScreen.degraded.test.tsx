@@ -18,6 +18,8 @@ import { render, fireEvent, act } from '@testing-library/react-native';
 import ClaimableTokensScreen from '../ClaimableTokensScreen';
 import { lightTheme } from '@/constants/themes';
 import type { ClaimableItem } from '@/types/claimable';
+import { NetworkId } from '@/types/network';
+import { useNetworkStore } from '@/store/networkStore';
 
 const ACCOUNT_A = 'ACCOUNT_A_ADDRESS';
 const ACCOUNT_B = 'ACCOUNT_B_ADDRESS';
@@ -52,6 +54,10 @@ const makeItem = (id: string): ClaimableItem => ({
     transactionId: 'TX',
   },
 });
+
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 
 jest.mock('@/store/claimableStore', () => ({
   useClaimableStore: Object.assign(
@@ -342,5 +348,22 @@ describe('ClaimableTokensScreen post-claim refresh (TASK-188)', () => {
     expect(mockFetchApprovals).not.toHaveBeenCalledWith(ACCOUNT_A, {
       force: true,
     });
+  });
+});
+
+describe('ClaimableTokensScreen on a network without claims', () => {
+  afterEach(() => {
+    useNetworkStore.setState({ currentNetwork: NetworkId.VOI_MAINNET });
+  });
+
+  it('shows only a notice and fetches nothing', async () => {
+    useNetworkStore.setState({ currentNetwork: NetworkId.ALGORAND_MAINNET });
+    const view = await render(<ClaimableTokensScreen />);
+    await settle();
+    expect(
+      view.getByText("Claimable Tokens isn't available on Algorand")
+    ).toBeTruthy();
+    expect(view.queryByText('row-1_OWNER')).toBeNull();
+    expect(mockFetchApprovals).not.toHaveBeenCalled();
   });
 });

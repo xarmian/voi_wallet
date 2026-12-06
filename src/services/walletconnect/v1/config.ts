@@ -1,10 +1,6 @@
 import { WalletConnectV1PeerMeta } from './types';
 import { NetworkId } from '@/types/network';
-import {
-  NETWORK_REGISTRY,
-  chainIdFor,
-  networkByAlias,
-} from '@/services/network/config';
+import { NETWORK_REGISTRY, chainIdFor } from '@/services/network/config';
 
 /**
  * PeraWallet peer metadata for v1 compatibility
@@ -45,12 +41,17 @@ export const DEFAULT_PEER_META = PERA_WALLET_PEER_META;
  * Algorand chain IDs for WalletConnect v1
  * Unlike v2 which uses genesis hash format, v1 uses numeric IDs
  */
+// The one registry network v1 speaks for (DR-11): the one that declares v1
+// numeric chain ids.
+const V1_NETWORK = NETWORK_REGISTRY.find(
+  (cfg) => cfg.walletConnectV1ChainIds?.length
+)!;
 export const ALGORAND_CHAIN_IDS = {
-  MAINNET: networkByAlias('algorand')!.walletConnectV1ChainIds![0],
+  MAINNET: V1_NETWORK.walletConnectV1ChainIds![0],
   TESTNET: 416002,
   BETANET: 416003,
   // Backward compatibility - some dApps use this legacy ID
-  MAINNET_LEGACY: networkByAlias('algorand')!.walletConnectV1ChainIds![1],
+  MAINNET_LEGACY: V1_NETWORK.walletConnectV1ChainIds![1],
 } as const;
 
 /**

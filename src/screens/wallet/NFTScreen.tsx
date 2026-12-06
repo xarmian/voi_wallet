@@ -31,7 +31,7 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import NFTGridView from '@/components/nft/NFTGridView';
 import CollectionBrowser from '@/components/nft/CollectionBrowser';
 import { useTheme } from '@/contexts/ThemeContext';
-import { NetworkId } from '@/types/network';
+import { networkWithCapability } from '@/services/network/config';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
 
@@ -139,7 +139,8 @@ export default function NFTScreen() {
       if (activeAccountAddressRef.current !== requestAddress) return;
       const tokensWithNetwork = response.tokens.map((token) => ({
         ...token,
-        networkId: NetworkId.VOI_MAINNET,
+        // The NFT indexer serves one network: the one with the capability.
+        networkId: networkWithCapability('nfts')!,
       }));
       setMyNFTs(tokensWithNetwork);
     } catch (error) {

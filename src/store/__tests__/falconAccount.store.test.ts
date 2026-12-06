@@ -40,14 +40,6 @@ jest.mock('@/services/envoi', () => ({
   EnvoiService: { forNetwork: () => null },
 }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-  TokenMappingService: {},
-}));
-jest.mock('@/services/network/multi-network', () => ({
-  MultiNetworkBalanceService: { getAggregatedBalance: jest.fn() },
-}));
 
 jest.mock('@/services/notifications', () => ({
   notificationService: {

@@ -8,6 +8,11 @@ import {
 // switchNetwork (client reconfiguration) but NOT the post-selection health
 // refresh. Stub the dependencies so we can assert it resolves even when the
 // health probe never settles (F-04, TASK-178).
+// networkStore resets the claimables on a switch; that store reaches
+// AsyncStorage, whose native module is absent under jest.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/utils/storage', () => ({
   AppStorage: {
     getSelectedNetwork: jest.fn(),

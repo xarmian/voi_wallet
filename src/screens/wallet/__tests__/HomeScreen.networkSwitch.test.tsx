@@ -1,0 +1,577 @@
+/**
+ * Home shows one network: the active one. A network switch reloads the
+ * account's balance and history on the new network, the asset list comes from
+ * that network's balance (no combined view, no per-network breakdown, no
+ * network filter), the header pill names the active network and opens the
+ * switcher over the available networks, the claims banner shows only on a
+ * network with claims (and comes back after a switch away and back), and the
+ * node notice names the active network.
+ *
+ * The wallet, network and claimable stores are real; the services and the
+ * child components are stubs.
+ */
+
+import React from 'react';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
+
+const VOI = 'voi-mainnet';
+const ALGO = 'algorand-mainnet';
+
+let mockHealth: {
+  isConnected: boolean;
+  lastSync: number;
+  algodHeight: number;
+  indexerHealth: boolean;
+};
+
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: () => ({
+      checkNetworkHealth: async () => mockHealth,
+      getCurrentNetworkId: () => 'voi-mainnet',
+    }),
+  },
+}));
+jest.mock('@/services/network/offline', () => ({
+  shouldSkipForOffline: () => false,
+}));
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getAccount: jest.fn(),
+    getCurrentWallet: jest.fn(async () => null),
+  },
+}));
+jest.mock('@/services/wallet/rekeyManager', () => ({
+  __esModule: true,
+  default: {},
+}));
+jest.mock('@/services/envoi', () => ({
+  __esModule: true,
+  getEnvoi: () => null,
+  EnvoiService: { forNetwork: () => null },
+}));
+// Claims come from Mimir on the network with claims; the claimable store is
+// real.
+type MockApproval = { contractId: number; owner: string; amount: string };
+let mockApprovals: MockApproval[] = [];
+const mockGetApprovals = jest.fn(async (_spender: string) => ({
+  approvals: mockApprovals.map((approval) => ({
+    ...approval,
+    round: 1,
+    spender: 'A'.repeat(58),
+    timestamp: 1,
+    transactionId: 'TX',
+  })),
+  'current-round': 1,
+}));
+jest.mock('@/services/mimir', () => ({
+  MimirApiService: {
+    forNetwork: () => ({
+      getArc200ApprovalsForSpender: (spender: string) =>
+        mockGetApprovals(spender),
+      getArc200TokensMetadata: async () => ({ tokens: [] }),
+      batchGetArc200Balances: async () => ({
+        balances: new Map(),
+        failed: [],
+      }),
+    }),
+  },
+}));
+jest.mock('@/services/notifications', () => ({
+  notificationService: {},
+  DEFAULT_NOTIFICATION_PREFERENCES: {},
+}));
+jest.mock('@/services/realtime', () => ({ realtimeService: {} }));
+jest.mock('@/utils/storage', () => ({
+  AppStorage: {
+    getSelectedNetwork: jest.fn(async () => null),
+    saveSelectedNetwork: jest.fn(async () => {}),
+  },
+}));
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: jest.fn(async () => null),
+    setItem: jest.fn(async () => {}),
+    removeItem: jest.fn(async () => {}),
+    multiGet: jest.fn(async () => []),
+    multiSet: jest.fn(async () => {}),
+    multiRemove: jest.fn(async () => {}),
+  },
+}));
+jest.mock('@/store/updateStore', () => ({
+  useUpdateStore: () => ({
+    isUpdateAvailable: false,
+    isDownloading: false,
+    isInstalling: false,
+    downloadAndInstall: jest.fn(),
+    dismissUpdate: jest.fn(),
+    setUpdateAvailable: jest.fn(),
+    checkForUpdate: jest.fn(),
+  }),
+}));
+jest.mock('expo-updates', () => ({
+  useUpdates: () => ({ isUpdatePending: false, downloadedUpdate: null }),
+}));
+jest.mock('@/store/remoteSignerStore', () => ({
+  useAppMode: () => 'wallet',
+  useRemoteSignerStore: (selector: (state: unknown) => unknown) =>
+    selector({ isInitialized: true, initialize: jest.fn() }),
+}));
+jest.mock('@/store/useHomeBackupReminder', () => ({
+  useHomeBackupReminder: () => false,
+}));
+jest.mock('@/hooks/useNotificationsOffer', () => ({
+  useNotificationsOffer: () => ({ visible: false, dismiss: jest.fn() }),
+}));
+jest.mock('@/hooks/useConnectivity', () => ({
+  useConnectivity: () => ({ isOffline: false }),
+}));
+jest.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ updateActivity: jest.fn() }),
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@/hooks/useThemedStyles', () => ({
+  useThemedStyles: () => ({}),
+  useThemeColors: () => ({}),
+}));
+jest.mock('@react-navigation/native', () => ({
+  useNavigation: () => ({ navigate: jest.fn(), dispatch: jest.fn() }),
+  CommonActions: { navigate: jest.fn() },
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  initialWindowMetrics: null,
+}));
+jest.mock('react-native-reanimated', () => {
+  const { View } = require('react-native');
+  const same = (value: unknown) => value;
+  return {
+    __esModule: true,
+    default: { View },
+    useSharedValue: (value: unknown) => ({ value }),
+    useAnimatedStyle: () => ({}),
+    withDelay: (_delay: number, value: unknown) => value,
+    withSpring: same,
+    withTiming: same,
+    Easing: { out: same, ease: 0 },
+  };
+});
+jest.mock('@/utils/animations', () => ({ springConfigs: { smooth: {} } }));
+jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
+
+// Stand-ins that render what the assertions read.
+jest.mock('@/components/common/UniversalHeader', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({
+      title,
+      subtitle,
+      rightAction,
+    }: {
+      title: string;
+      subtitle?: string;
+      rightAction?: React.ReactNode;
+    }) => (
+      <>
+        <RNText>{title}</RNText>
+        {subtitle ? <RNText>{subtitle}</RNText> : null}
+        {rightAction}
+      </>
+    ),
+  };
+});
+// A sheet that renders its content in place once presented.
+jest.mock('@gorhom/bottom-sheet', () => {
+  const ReactActual = require('react');
+  const BottomSheetModal = ReactActual.forwardRef(
+    (
+      {
+        children,
+        onChange,
+      }: { children?: React.ReactNode; onChange?: (index: number) => void },
+      ref: unknown
+    ) => {
+      const [shown, setShown] = ReactActual.useState(false);
+      ReactActual.useImperativeHandle(ref, () => ({
+        present: () => {
+          setShown(true);
+          onChange?.(0);
+        },
+        dismiss: () => setShown(false),
+      }));
+      return shown ? <>{children}</> : null;
+    }
+  );
+  return {
+    BottomSheetModal,
+    BottomSheetView: ({ children }: { children?: React.ReactNode }) => (
+      <>{children}</>
+    ),
+    BottomSheetBackdrop: () => null,
+  };
+});
+jest.mock('@/components/assets/AssetItem', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    __esModule: true,
+    default: ({ asset }: { asset: { name?: string } }) => (
+      <RNText>{`asset:${asset.name}`}</RNText>
+    ),
+  };
+});
+jest.mock('@/components/common/ErrorStateView', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    ErrorStateView: ({
+      fallbackMessage,
+      testID,
+    }: {
+      fallbackMessage: string;
+      testID?: string;
+    }) => <RNText testID={testID}>{fallbackMessage}</RNText>,
+  };
+});
+const passthrough = (name: string) => ({
+  [name]: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+});
+jest.mock('@/components/common/GlassCard', () => passthrough('GlassCard'));
+jest.mock('@/components/common/NFTBackground', () =>
+  passthrough('NFTBackground')
+);
+jest.mock('@/components/common/GlassButton', () => ({
+  GlassButton: () => null,
+}));
+jest.mock('@/components/wallet/HomeEmptyState', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/wallet/WalletLoadFailedBanner', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/account/AccountListModal', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/account/AddAccountModal', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/account/AccountAvatar', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/assets/AssetOptInModal', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/assets/AssetFilterModal', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/claimable/ClaimableBanner', () => {
+  const { Text: RNText } = require('react-native');
+  return {
+    __esModule: true,
+    default: () => <RNText>claims-banner</RNText>,
+  };
+});
+jest.mock('@/components/update/UpdateBanner', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/account/RemovedAccountNoticeHost', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/account/FoundAccountsNoticeHost', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/onboarding/OnboardingOptionsModal', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/remoteSigner/SignerModeBanner', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/wallet/BackupWarningBanner', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/wallet/RestoreResultNotice', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/notifications/NotificationsOfferBanner', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+jest.mock('@/components/wallet/ControlledByNotice', () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+let mockCrossTotal: { total: number | null; unavailable: string[] } = {
+  total: null,
+  unavailable: [],
+};
+const mockUseCrossNetworkTotal = jest.fn((_address?: string) => mockCrossTotal);
+const mockRefreshCrossNetworkTotal = jest.fn(async (_address: string) => {});
+jest.mock('@/hooks/useCrossNetworkTotal', () => ({
+  useCrossNetworkTotal: (address?: string) => mockUseCrossNetworkTotal(address),
+  refreshCrossNetworkTotal: (address: string) =>
+    mockRefreshCrossNetworkTotal(address),
+}));
+
+import { NetworkId } from '@/types/network';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+import { formatCurrency } from '@/utils/formatting';
+import { clearWalletUICache, useWalletStore } from '@/store/walletStore';
+import { useNetworkStore } from '@/store/networkStore';
+import { getNetworkConfig } from '@/services/network/config';
+import { resetClaimableSession } from '@/store/claimableStore';
+import HomeScreen from '../HomeScreen';
+
+const mockLoadAccountBalance = jest.fn(async () => {});
+const mockLoadAccountTransactions = jest.fn(async () => {});
+const account = {
+  id: 'acc-1',
+  address: 'A'.repeat(58),
+  type: 'standard',
+  label: 'Main',
+};
+
+const flush = () => act(async () => {});
+
+// The first render loads Home's whole module graph, which can outlast the
+// default 5 s while the full suite runs in parallel.
+jest.setTimeout(30_000);
+
+beforeEach(() => {
+  jest.spyOn(console, 'log').mockImplementation(() => {});
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  mockHealth = {
+    isConnected: true,
+    lastSync: 0,
+    algodHeight: 1,
+    indexerHealth: true,
+  };
+  mockApprovals = [];
+  mockGetApprovals.mockClear();
+  resetClaimableSession();
+  mockCrossTotal = { total: null, unavailable: [] };
+  useCrossNetworkTotalStore.setState({ enabled: false });
+  clearWalletUICache();
+  useNetworkStore.setState({ currentNetwork: VOI as NetworkId });
+  useWalletStore.setState({
+    wallet: {
+      accounts: [account],
+      activeAccountId: account.id,
+    } as never,
+    isInitialized: true,
+    accountStates: {
+      [account.id]: {
+        isLoading: false,
+        lastError: null,
+        balanceError: null,
+        transactionsError: null,
+        recentTransactions: [],
+        recentTransactionsScope: null,
+        isBalanceLoading: false,
+        isBackgroundRefreshing: false,
+        balanceLastUpdated: 1,
+        isTransactionsLoading: false,
+        transactionsLoadScope: null,
+        envoiName: null,
+        isEnvoiLoading: false,
+        balanceNetworkId: VOI as NetworkId,
+        balance: {
+          address: account.address,
+          amount: 5_000_000n,
+          minBalance: 100_000n,
+          assets: [
+            {
+              assetId: 7,
+              amount: 10n,
+              decimals: 0,
+              name: 'Token Seven',
+              assetType: 'asa',
+            },
+          ],
+        },
+      },
+    } as never,
+    loadAccountBalance: mockLoadAccountBalance,
+    loadAccountTransactions: mockLoadAccountTransactions,
+    loadEnvoiName: jest.fn(async () => {}),
+  });
+});
+afterEach(() => jest.restoreAllMocks());
+
+it('reloads the balance and history when the network changes', async () => {
+  await render(<HomeScreen />);
+  await flush();
+  expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
+  mockLoadAccountBalance.mockClear();
+  mockLoadAccountTransactions.mockClear();
+
+  await act(async () => {
+    useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  });
+  await flush();
+
+  expect(mockLoadAccountBalance).toHaveBeenCalledWith('acc-1');
+  expect(mockLoadAccountTransactions).toHaveBeenCalledWith('acc-1');
+});
+
+it('lists the active network’s assets, with no combined view', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+
+  expect(view.getByText('asset:VOI')).toBeTruthy();
+  expect(view.getByText('asset:Token Seven')).toBeTruthy();
+  expect(view.queryByText('All Networks')).toBeNull();
+  const pill = view.getByLabelText('Switch network, current Voi Network');
+  // The pill names the network by its short name.
+  expect(within(pill).getByText('Voi')).toBeTruthy();
+  // No per-network breakdown and no network filter: the pill's "Voi" is the
+  // only one.
+  expect(view.getAllByText('Voi')).toHaveLength(1);
+  expect(view.queryByText('Algorand')).toBeNull();
+  expect(view.queryByLabelText(/^Filter assets by/)).toBeNull();
+});
+
+it('names the active network when its node cannot be reached', async () => {
+  mockHealth = { ...mockHealth, isConnected: false };
+  useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  const view = await render(<HomeScreen />);
+  await flush();
+
+  const notice = view.getByTestId('home-network-notice');
+  expect(notice).toHaveTextContent("Can't reach Algorand right now.");
+  expect(view.queryByText(/the Voi network/)).toBeNull();
+});
+
+it('the header pill names the active network and opens the switcher over the available networks', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+
+  const pill = view.getByLabelText('Switch network, current Voi Network');
+  expect(view.getByLabelText('Network: Voi Network')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Algorand' })).toBeNull();
+
+  await act(async () => {
+    fireEvent.press(pill);
+  });
+
+  const listed = useNetworkStore
+    .getState()
+    .availableNetworks.map((id) => getNetworkConfig(id).name);
+  expect(listed.length).toBeGreaterThan(1);
+  for (const name of listed) {
+    expect(view.getByRole('button', { name })).toBeTruthy();
+  }
+  expect(
+    view.getByRole('button', { name: 'Voi Network' }).props.accessibilityState
+  ).toEqual(expect.objectContaining({ selected: true }));
+});
+
+const OWNER = 'O'.repeat(58);
+const approvalOf = (contractId: number): MockApproval => ({
+  contractId,
+  owner: OWNER,
+  amount: '100',
+});
+
+it('shows the claims banner only on a network with claims', async () => {
+  mockApprovals = [approvalOf(11), approvalOf(12)];
+  const onVoi = await render(<HomeScreen />);
+  await flush();
+  expect(onVoi.getByText('claims-banner')).toBeTruthy();
+  await onVoi.unmount();
+
+  useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+  const onAlgorand = await render(<HomeScreen />);
+  await flush();
+  expect(onAlgorand.queryByText('claims-banner')).toBeNull();
+});
+
+// A switch resets the claimables session; Home fetches them again once the
+// switch has finished, so the banner comes back on Voi -> Algorand -> Voi.
+it('brings the claims banner back after a switch away and back', async () => {
+  mockApprovals = [approvalOf(11)];
+  const view = await render(<HomeScreen />);
+  await flush();
+  expect(view.getByText('claims-banner')).toBeTruthy();
+  expect(mockGetApprovals).toHaveBeenCalledWith(account.address);
+
+  await act(async () => {
+    await useNetworkStore.getState().switchNetwork(ALGO as NetworkId);
+  });
+  await flush();
+  expect(view.queryByText('claims-banner')).toBeNull();
+
+  mockGetApprovals.mockClear();
+  await act(async () => {
+    await useNetworkStore.getState().switchNetwork(VOI as NetworkId);
+  });
+  await flush();
+  expect(mockGetApprovals).toHaveBeenCalledWith(account.address);
+  expect(view.getByText('claims-banner')).toBeTruthy();
+});
+
+describe('the total across networks', () => {
+  it('is not shown while its setting is off', async () => {
+    mockCrossTotal = { total: 12.5, unavailable: [] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.queryByTestId('home-cross-network-total')).toBeNull();
+    expect(view.queryByText(/All networks/)).toBeNull();
+  });
+
+  it('shows "All networks ≈" for the active account when on', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 12.5, unavailable: [] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(12.5)}`
+    );
+    expect(mockUseCrossNetworkTotal).toHaveBeenLastCalledWith(account.address);
+  });
+
+  it('pull-to-refresh reads it again for the active account', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    // RNTL 14 exposes host elements only: take onRefresh from the scroll
+    // host's refreshControl element.
+    const [scrollHost] = view.container.queryAll(
+      (node) =>
+        typeof node.props.refreshControl?.props?.onRefresh === 'function'
+    );
+    mockRefreshCrossNetworkTotal.mockClear();
+    await act(async () => {
+      await scrollHost.props.refreshControl.props.onRefresh();
+    });
+    expect(mockRefreshCrossNetworkTotal).toHaveBeenCalledWith(account.address);
+  });
+
+  it('names a network that could not be read', async () => {
+    useCrossNetworkTotalStore.setState({ enabled: true });
+    mockCrossTotal = { total: 2.5, unavailable: ['Algorand'] };
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
+      `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable`
+    );
+  });
+});

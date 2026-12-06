@@ -84,10 +84,6 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({ submitTransaction: mockSubmit }),
   },
 }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-}));
 jest.mock('@/services/swap', () => ({
   SwapService: {
     getProvider: () => ({

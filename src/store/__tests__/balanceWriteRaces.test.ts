@@ -77,14 +77,6 @@ jest.mock('@/services/envoi', () => ({
   EnvoiService: { forNetwork: () => null },
 }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-  TokenMappingService: {},
-}));
-jest.mock('@/services/network/multi-network', () => ({
-  MultiNetworkBalanceService: {},
-}));
 jest.mock('@/services/notifications', () => ({
   notificationService: { getDeviceId: () => null },
   DEFAULT_NOTIFICATION_PREFERENCES: {},
@@ -347,15 +339,27 @@ describe('balance-cache clears vs deferred writes (TASK-59)', () => {
     await settle();
     expect(cachedKeys()).toEqual(['acc-1_single_voi-mainnet']);
 
-    // Hydrating single-network balances: the storage read is now in flight.
-    useWalletStore.setState({ viewMode: 'multi-network' });
-    const hydrating = useWalletStore.getState().setViewMode('single-network');
+    // Hydrating single-network balances: hold the cache read in flight.
+    mockGetCurrentWallet.mockResolvedValueOnce(wallet);
+    const read = mockGetItem.getMockImplementation()!;
+    let releaseRead: (() => void) | undefined;
+    mockGetItem.mockImplementation((key: string) => {
+      if (key !== '@voi_wallet_balance_cache_v2') return read(key);
+      const value = mockStorage[key] ?? null;
+      return new Promise<string | null>((resolve) => {
+        releaseRead = () => resolve(value);
+      });
+    });
+    const hydrating = useWalletStore.getState().initialize();
+    while (!releaseRead) await flush();
 
     // The switch publishes the new network and clears in-memory balances.
     switchNetwork('algorand-mainnet');
     const clearing = useWalletStore.getState().clearSingleNetworkCache();
 
+    releaseRead();
     await hydrating;
+    mockGetItem.mockImplementation(read);
     await clearing;
     await settle();
     expect(stateOf('acc-1')?.balance).toBeUndefined();
@@ -559,7 +563,7 @@ it.each([
   'hydrates legacy native pricing on %s without changing the amount',
   async (network, field, price) => {
     mockNetworkId = network as string;
-    useWalletStore.setState({ viewMode: 'multi-network' });
+    mockGetCurrentWallet.mockResolvedValueOnce(wallet);
     mockStorage['@voi_wallet_balance_cache_v2'] = JSON.stringify({
       [`acc-1_single_${network}`]: {
         balance: {
@@ -573,7 +577,7 @@ it.each([
         lastUpdated: Date.now(),
       },
     });
-    await useWalletStore.getState().setViewMode('single-network');
+    await useWalletStore.getState().initialize();
     expect(stateOf('acc-1').balance?.nativePrice).toBe(price);
     expect(stateOf('acc-1').balance?.amount).toBe(9007199254740993n);
   }

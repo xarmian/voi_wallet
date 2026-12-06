@@ -26,14 +26,12 @@ import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { TransactionService } from '@/services/transactions';
 import { NetworkService } from '@/services/network';
-import tokenMappingService from '@/services/token-mapping';
 import { chooseSendOption, SendOption } from '@/utils/sendOptionSelection';
-import type { TokenMapping } from '@/services/token-mapping/types';
 import {
-  findMappingForRouteAsset,
-  findRouteAssetNetwork,
-} from '@/utils/routeAssetMapping';
-import { useActiveAccount, useMultiNetworkBalance } from '@/store/walletStore';
+  useActiveAccount,
+  useActiveAccountBalance,
+  useWalletStore,
+} from '@/store/walletStore';
 import {
   formatNativeBalance,
   formatAssetBalance,
@@ -70,6 +68,7 @@ import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import NetworkAssetSelector from '@/components/send/NetworkAssetSelector';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -80,7 +79,6 @@ interface SendScreenRouteParams {
   assetId?: number;
   accountId?: string;
   networkId?: string;
-  mappingId?: string; // For multi-network assets
   // ARC-72 NFT token for transfer
   nftToken?: NFTToken;
   // Payment request parameters from ARC-0090 URIs
@@ -169,86 +167,21 @@ function SendForm() {
 
   const contextAssetName = routeParams?.assetName;
   const contextNftToken = routeParams?.nftToken;
-  const contextMappingId = routeParams?.mappingId;
-  // An asset id from the route belongs to the active network. Asset ids
-  // repeat across networks (0 is the native token everywhere), so a mapping
-  // lookup by id must match this network, never fall back to another one.
-  const routeNamesNetwork = true;
-  const contextNetworkId: NetworkId = currentNetwork;
 
-  // State for the network-specific asset ID
-  const [networkSpecificAssetId, setNetworkSpecificAssetId] = useState<
-    number | null
-  >(null);
+  // The asset the send flow is scoped to (parsed from the route). It belongs
+  // to the active network (asset ids repeat across networks; 0 is the native
+  // token everywhere). Depended on by the option builder below, so keep it
+  // memoized (and reactive to BOTH `asset` and `assetId` route params).
+  const initialAssetId = useMemo(() => {
+    return routeParams?.asset
+      ? isNaN(parseInt(routeParams.asset, 10))
+        ? undefined
+        : parseInt(routeParams.asset, 10)
+      : routeParams?.assetId;
+  }, [routeParams?.asset, routeParams?.assetId]);
 
-  // Resolve the correct assetId for the selected network
-  useEffect(() => {
-    // A lookup still in flight when the request or network changes is
-    // superseded: its asset must not become the new request's asset.
-    let cancelled = false;
-    const resolveAssetId = async () => {
-      const initialAssetId = routeParams?.asset
-        ? isNaN(parseInt(routeParams.asset, 10))
-          ? undefined
-          : parseInt(routeParams.asset, 10)
-        : routeParams?.assetId;
-
-      if (!initialAssetId) {
-        setNetworkSpecificAssetId(null);
-        return;
-      }
-
-      // Get all mappings
-      const mappings = await tokenMappingService.getTokenMappings();
-      if (cancelled) return;
-
-      const mapping = contextMappingId
-        ? mappings.find((m) => m.mappingId === contextMappingId)
-        : findMappingForRouteAsset(
-            mappings,
-            initialAssetId,
-            contextNetworkId,
-            routeNamesNetwork
-          );
-
-      const requestNetworkId = findRouteAssetNetwork(
-        mapping,
-        initialAssetId,
-        contextNetworkId,
-        routeNamesNetwork
-      );
-
-      if (mapping) {
-        // Find the token for the selected network
-        const tokenForNetwork =
-          mapping.tokens.find(
-            (t) =>
-              t.networkId === requestNetworkId && t.assetId === initialAssetId
-          ) || mapping.tokens.find((t) => t.networkId === requestNetworkId);
-
-        if (tokenForNetwork) {
-          setNetworkSpecificAssetId(tokenForNetwork.assetId);
-          return;
-        }
-      }
-
-      // Not in a mapping, use the original assetId
-      setNetworkSpecificAssetId(initialAssetId ?? null);
-    };
-
-    resolveAssetId();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    contextMappingId,
-    routeParams?.assetId,
-    routeParams?.asset,
-    contextNetworkId,
-    routeNamesNetwork,
-  ]);
-
-  const contextAssetId = networkSpecificAssetId;
+  // A route asset of 0 (or none) is the native default, not an asset context.
+  const contextAssetId = initialAssetId ? initialAssetId : null;
 
   // Determine the effective asset ID to use - context takes precedence over selected
   const effectiveAssetId =
@@ -275,7 +208,6 @@ function SendForm() {
     routeParams?.asset,
     routeParams?.assetId,
     routeParams?.networkId,
-    contextMappingId,
     routeParams?.recipient,
     routeParams?.amount,
     routeParams?.note,
@@ -426,9 +358,15 @@ function SendForm() {
   }, [optionRouteKey, currentNetwork]);
 
   const activeAccount = useActiveAccount();
+  // The active account's balance on the active network, as the wallet store
+  // holds it: the source of the asset options.
+  const activeBalance = useActiveAccountBalance();
+  const storeBalance = activeBalance.balance;
 
-  // State for all available versions of this asset across networks
-  const [assetOptions, setAssetOptions] = useState<
+  // What the send can be in: the native token and every asset the account
+  // holds on the active network. Asset ids repeat across networks, so nothing
+  // from another network is ever offered.
+  const assetOptions = useMemo<
     {
       networkId: NetworkId;
       assetId: number;
@@ -440,26 +378,81 @@ function SendForm() {
       contractId?: number;
       imageUrl?: string;
     }[]
-  >([]);
+  >(() => {
+    if (!storeBalance) return [];
+    const native = {
+      networkId: currentNetwork,
+      assetId: 0,
+      balance: BigInt(storeBalance.amount),
+      decimals: 6,
+      symbol: currentNetworkConfig.nativeToken,
+      name: currentNetworkConfig.nativeToken,
+      imageUrl: undefined, // Native token images are handled by network config
+    };
+    const held = (storeBalance.assets ?? []).map((asset) => {
+      const isArc200 = asset.assetType === 'arc200';
+      const label = asset.symbol || asset.name || '';
+      return {
+        networkId: currentNetwork,
+        assetId: (isArc200 ? asset.contractId : asset.assetId) ?? 0,
+        balance: BigInt(asset.amount),
+        decimals: asset.decimals,
+        symbol: label,
+        name: asset.name || label,
+        assetType: asset.assetType,
+        contractId: isArc200 ? asset.contractId : undefined,
+        imageUrl: asset.imageUrl,
+      };
+    });
+    return [native, ...held];
+  }, [storeBalance, currentNetwork, currentNetworkConfig]);
 
-  // Selected asset state
-  const [selectedAsset, setSelectedAsset] = useState<{
-    networkId: NetworkId;
-    assetId: number;
-  } | null>(null);
+  // The options are known once the balance has loaded. Until then (the store
+  // gives undefined while it loads, or after a failed load) nothing is
+  // selected, and Send reports a generic selection error rather than "Not
+  // available".
+  const optionsBuildFinished = !!storeBalance;
 
-  const userPick = useRef<SendOption | null>(null);
-  const [completedOptionRoute, setCompletedOptionRoute] = useState<
-    string | null
-  >(null);
-  const optionsBuildFinished = completedOptionRoute === optionRouteKey;
-
+  // With no balance in the store yet (Send opened from a link at launch, or
+  // right after a switch), load it. A failed load is not retried here.
+  const reloadActiveBalance = activeBalance.reload;
+  const balanceMissing =
+    !!activeAccount &&
+    !storeBalance &&
+    !activeBalance.isLoading &&
+    !activeBalance.error;
   useEffect(() => {
-    userPick.current = null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A new route invalidates the previous selection and options before its asynchronous option build finishes.
-    setSelectedAsset(null);
-    setAssetOptions([]);
-  }, [optionRouteKey]);
+    if (balanceMissing) void reloadActiveBalance();
+  }, [balanceMissing, reloadActiveBalance]);
+
+  // The store's balance can be up to 30 s old: opening Send (or changing the
+  // account on it) refreshes it, so an asset that just arrived is offered.
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
+  );
+  const activeAccountId = activeAccount?.id;
+  useEffect(() => {
+    if (activeAccountId) void loadAccountBalance(activeAccountId, true);
+  }, [activeAccountId, loadAccountBalance]);
+
+  // A manual pick, kept only for the request it was made on: a new request
+  // starts from its own asset.
+  const [manualPick, setManualPick] = useState<{
+    routeKey: string;
+    option: SendOption;
+  } | null>(null);
+  const userPick =
+    manualPick?.routeKey === optionRouteKey ? manualPick.option : null;
+
+  // Everything is on the active network, so the route asset (the native token
+  // when the request names none) is selected exactly, or nothing is.
+  const selectedAsset = chooseSendOption({
+    options: assetOptions,
+    routeNetworkId: currentNetwork,
+    initialAssetId,
+    defaultNetwork: currentNetwork,
+    userPick,
+  });
 
   // Single-network AccountBalance for the effective transaction network, stored
   // WITH the (address, networkId) identity it was loaded for. The native
@@ -474,10 +467,6 @@ function SendForm() {
     networkId: NetworkId;
     balance: AccountBalance;
   } | null>(null);
-
-  const { balance: multiNetworkBalance } = useMultiNetworkBalance(
-    activeAccount?.id || ''
-  );
 
   // The network this screen actually SENDS on: the active one. Options are
   // built for it only, so `selectedAsset` is always on it too. The same value
@@ -551,378 +540,6 @@ function SendForm() {
       }
     })();
   }, [activeAccount?.address, effectiveNetworkId]);
-
-  // The asset the send flow is scoped to (parsed from the route). Depended on
-  // by the option builder below, so keep it memoized (and reactive to BOTH
-  // `asset` and `assetId` route params).
-  const initialAssetId = useMemo(() => {
-    return routeParams?.asset
-      ? isNaN(parseInt(routeParams.asset, 10))
-        ? undefined
-        : parseInt(routeParams.asset, 10)
-      : routeParams?.assetId;
-  }, [routeParams?.asset, routeParams?.assetId]);
-
-  // Token mappings, held in state so the option builder (both the narrowing
-  // memo below and the effect) reacts to them loading. Seed synchronously from
-  // the cache (bundled defaults at worst — never empty) so there's no empty
-  // window, then refresh from the (possibly newer) fetched mappings. Using one
-  // state value for both keeps the memo and the effect from diverging.
-  const [tokenMappings, setTokenMappings] = useState<TokenMapping[]>(() =>
-    tokenMappingService.getCachedMappings()
-  );
-  useEffect(() => {
-    let cancelled = false;
-    tokenMappingService
-      .getTokenMappings()
-      .then((mappings) => {
-        if (!cancelled) setTokenMappings(mappings);
-      })
-      .catch(() => {
-        // Keep the seeded cache/defaults on failure.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Narrow the multi-network balance down to only the mapped asset(s) the
-  // option builder needs, serialized to a stable string. multiNetworkBalance
-  // gets a fresh object reference on every balance refresh (screen focus,
-  // pull-to-refresh, post-transaction), so depending the effect directly on it
-  // re-runs the whole builder — and re-fetches — while the user is composing.
-  // Keying off the serialized relevant slice instead means the effect only
-  // re-runs when the data it actually consumes changes.
-  const relevantBalanceKey = useMemo(() => {
-    const assets = multiNetworkBalance?.assets;
-    if (!assets || assets.length === 0) return '[]';
-
-    const mappings = tokenMappings;
-
-    const relevant =
-      initialAssetId === undefined
-        ? // No asset context: every native-token mapping (native = assetId 0).
-          (() => {
-            const nativeMappingIds = new Set(
-              mappings
-                .filter((m) => m.tokens.some((t) => t.assetId === 0))
-                .map((m) => m.mappingId)
-            );
-            return assets.filter(
-              (a) =>
-                a.isMapped && !!a.mappingId && nativeMappingIds.has(a.mappingId)
-            );
-          })()
-        : // Scoped to one asset: just its mapping's balance entry.
-          (() => {
-            const mapping = contextMappingId
-              ? mappings.find((m) => m.mappingId === contextMappingId)
-              : findMappingForRouteAsset(
-                  mappings,
-                  initialAssetId,
-                  contextNetworkId,
-                  routeNamesNetwork
-                );
-            return mapping
-              ? assets.filter(
-                  (a) => a.isMapped && a.mappingId === mapping.mappingId
-                )
-              : [];
-          })();
-
-    const slim = relevant.map((a) => ({
-      mappingId: a.mappingId,
-      sourceBalances: (a.sourceBalances ?? []).map((s) => ({
-        networkId: s.networkId,
-        assetId: s.balance.assetId,
-        assetType: s.balance.assetType,
-        contractId: s.balance.contractId,
-        // bigint amounts don't survive JSON; keep as string and BigInt() later.
-        amount: s.balance.amount.toString(),
-        decimals: s.balance.decimals,
-        symbol: s.balance.symbol ?? '',
-        name: s.balance.name ?? '',
-        imageUrl: s.balance.imageUrl,
-      })),
-    }));
-    return JSON.stringify(slim);
-  }, [
-    multiNetworkBalance?.assets,
-    initialAssetId,
-    contextMappingId,
-    contextNetworkId,
-    routeNamesNetwork,
-    tokenMappings,
-  ]);
-
-  // Parsed form of the narrowed slice. Derived solely from the string key, so
-  // its reference stays stable across balance refreshes with identical data.
-  const relevantMappedAssets = useMemo(
-    () =>
-      JSON.parse(relevantBalanceKey) as {
-        mappingId?: string;
-        sourceBalances: {
-          networkId: NetworkId;
-          assetId: number;
-          assetType?: 'asa' | 'arc200' | 'arc72';
-          contractId?: number;
-          amount: string;
-          decimals: number;
-          symbol: string;
-          name: string;
-          imageUrl?: string;
-        }[];
-      }[],
-    [relevantBalanceKey]
-  );
-
-  // Fetch all available versions of this asset across networks
-  useEffect(() => {
-    // Guard against a stale async run overwriting fresher state. This effect
-    // can start a new run (mappings loading, balance changing) before an
-    // earlier run's awaited lookups resolve; without this, an older
-    // (e.g. direct/unmapped) result could land after a newer one and clobber
-    // good options — even replacing them with []. Cleanup flips this flag, so
-    // the superseded run bails before any setState.
-    let cancelled = false;
-
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Mark each asynchronous option build pending so Send cannot report an unavailable asset while it loads.
-    setCompletedOptionRoute(null);
-
-    const fetchAssetOptions = async () => {
-      if (!activeAccount) {
-        return;
-      }
-
-      try {
-        // Same mappings the narrowing memo used (see relevantMappedAssets), so
-        // the mapping lookup below stays consistent with the pre-narrowed slice.
-        const mappings = tokenMappings;
-        const options = [];
-        let defaultNetwork = currentNetwork;
-
-        // When no asset context is provided, show all network tokens (native + bridged)
-        if (initialAssetId === undefined) {
-          // Build from the narrowed native-token mapped assets.
-          for (const mappedAsset of relevantMappedAssets) {
-            // Add all tokens in this mapping (native + bridged versions)
-            for (const source of mappedAsset.sourceBalances) {
-              options.push({
-                networkId: source.networkId,
-                assetId:
-                  source.assetType === 'arc200'
-                    ? (source.contractId ?? source.assetId)
-                    : source.assetId,
-                assetType: source.assetType,
-                contractId:
-                  source.assetType === 'arc200'
-                    ? (source.contractId ?? source.assetId)
-                    : undefined,
-                balance: BigInt(source.amount),
-                decimals: source.decimals,
-                symbol: source.symbol,
-                name: source.name,
-                imageUrl: source.imageUrl,
-              });
-            }
-          }
-        } else {
-          // Has asset context - show only versions of this specific asset
-          // If mappingId is provided, use it directly (most reliable)
-          let mapping = contextMappingId
-            ? mappings.find((m) => m.mappingId === contextMappingId)
-            : findMappingForRouteAsset(
-                mappings,
-                initialAssetId,
-                contextNetworkId,
-                routeNamesNetwork
-              );
-
-          const requestNetworkId = findRouteAssetNetwork(
-            mapping,
-            initialAssetId,
-            contextNetworkId,
-            routeNamesNetwork
-          );
-          defaultNetwork = requestNetworkId;
-
-          if (mapping) {
-            // Find the mapped asset in the narrowed multi-network balance
-            const mappedAsset = relevantMappedAssets.find(
-              (a) => a.mappingId === mapping.mappingId
-            );
-
-            if (mappedAsset && mappedAsset.sourceBalances.length > 0) {
-              // Build options from sourceBalances (includes native tokens with assetId 0)
-              for (const source of mappedAsset.sourceBalances) {
-                options.push({
-                  networkId: source.networkId,
-                  assetId:
-                    source.assetType === 'arc200'
-                      ? (source.contractId ?? source.assetId)
-                      : source.assetId,
-                  assetType: source.assetType,
-                  contractId:
-                    source.assetType === 'arc200'
-                      ? (source.contractId ?? source.assetId)
-                      : undefined,
-                  balance: BigInt(source.amount),
-                  decimals: source.decimals,
-                  symbol: source.symbol || contextAssetName || '',
-                  name: source.name || contextAssetName || '',
-                  imageUrl: source.imageUrl,
-                });
-              }
-            } else {
-              // Mapped but no balance data - fetch directly from network
-              const networkId = requestNetworkId;
-              const networkService = NetworkService.getInstance(networkId);
-              const accountInfo = await networkService
-                .getAlgodClient()
-                .accountInformation(activeAccount.address)
-                .do();
-
-              // Handle native token (assetId 0)
-              if (initialAssetId === 0) {
-                const networkConfig = getNetworkConfig(networkId);
-                options.push({
-                  networkId,
-                  assetId: 0,
-                  balance: BigInt(accountInfo.amount || 0),
-                  decimals: 6,
-                  symbol: networkConfig.nativeToken,
-                  name: networkConfig.nativeToken,
-                  imageUrl: undefined, // Native token images are handled by network config
-                });
-              } else {
-                // Handle ASA token
-                // algosdk v3: asset holdings expose `assetId` (a uint64 bigint),
-                // not the legacy 'asset-id'. Compare as strings so large IDs
-                // aren't collapsed by a lossy Number() cast.
-                const assetHolding = accountInfo.assets?.find(
-                  (a: any) => String(a.assetId) === String(initialAssetId)
-                );
-
-                if (assetHolding) {
-                  const assetInfo = await networkService
-                    .getAlgodClient()
-                    .getAssetByID(initialAssetId)
-                    .do();
-
-                  options.push({
-                    networkId,
-                    assetId: initialAssetId,
-                    balance: BigInt(assetHolding.amount || 0),
-                    decimals: assetInfo.params?.decimals || 0,
-                    symbol:
-                      assetInfo.params?.unitName || contextAssetName || '',
-                    name: assetInfo.params?.name || contextAssetName || '',
-                    imageUrl: assetInfo.params?.url,
-                  });
-                }
-              }
-            }
-          } else {
-            // Not in a mapping, just show this one asset. Use a targeted lookup
-            // instead of the full getAccountBalance pipeline (pricing, rekey
-            // info, and a per-holding metadata loop) just to locate one asset.
-            // getSingleAssetBalance still discovers unmapped ARC-200 assets via
-            // Mimir, so this doesn't regress ARC-200 support.
-            const networkId = requestNetworkId;
-            const networkService = NetworkService.getInstance(networkId);
-
-            const asset = initialAssetId
-              ? await networkService.getSingleAssetBalance(
-                  activeAccount.address,
-                  initialAssetId
-                )
-              : null;
-
-            if (asset) {
-              // Found (ASA or ARC-200)
-              options.push({
-                networkId,
-                assetId:
-                  (asset.assetType === 'arc200'
-                    ? asset.contractId
-                    : asset.assetId) ?? 0,
-                balance: BigInt(asset.amount),
-                decimals: asset.decimals,
-                symbol: asset.symbol || contextAssetName || '',
-                name: asset.name || contextAssetName || '',
-                assetType: asset.assetType,
-                contractId:
-                  asset.assetType === 'arc200' ? asset.contractId : undefined,
-                imageUrl: asset.imageUrl,
-              });
-            } else if (initialAssetId === 0) {
-              // Native token — resolve the native balance directly
-              // (getSingleAssetBalance intentionally doesn't handle assetId 0).
-              const networkConfig = getNetworkConfig(networkId);
-              const accountInfo = await networkService
-                .getAlgodClient()
-                .accountInformation(activeAccount.address)
-                .do();
-              options.push({
-                networkId,
-                assetId: 0,
-                balance: BigInt(accountInfo.amount || 0),
-                decimals: 6,
-                symbol: networkConfig.nativeToken,
-                name: networkConfig.nativeToken,
-                imageUrl: undefined, // Native token images are handled by network config
-              });
-            }
-          }
-        }
-
-        // A newer run has superseded this one — don't clobber its state.
-        if (cancelled) return;
-
-        // Only the send's network is offered: other networks' versions of the
-        // asset are never a choice here.
-        const sendOptions = options.filter(
-          (option) => option.networkId === currentNetwork
-        );
-        setAssetOptions(sendOptions);
-
-        setSelectedAsset(
-          chooseSendOption({
-            options: sendOptions,
-            routeNetworkId: routeParams?.networkId as NetworkId | undefined,
-            initialAssetId,
-            defaultNetwork,
-            userPick: userPick.current,
-          })
-        );
-        setCompletedOptionRoute(optionRouteKey);
-      } catch (error) {
-        console.error('Failed to fetch asset options:', error);
-      }
-    };
-
-    fetchAssetOptions();
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on activeAccount?.address (the content-stable slice that scopes this asset-options build); the full activeAccount object is read at the current commit and omitted on purpose — its identity churns on every store update while .address is what actually re-runs the builder. This mirrors the hand-mirror dep pattern the file uses at the amountError memo (:1018); no money-path logic changes (TASK-246 documents this deliberate omission owned by the SendScreen PRs).
-  }, [
-    activeAccount?.address,
-    initialAssetId,
-    routeParams?.networkId,
-    contextMappingId,
-    contextAssetName,
-    currentNetwork,
-    contextNetworkId,
-    routeNamesNetwork,
-    tokenMappings,
-    // Content-stable slice of the balance (see relevantBalanceKey) — replaces
-    // the whole multiNetworkBalance.assets array so the builder doesn't re-run
-    // on every balance refresh.
-    relevantMappedAssets,
-    optionRouteKey,
-  ]);
 
   // Balance is already in assetOptions - no need to fetch separately
 
@@ -1730,22 +1347,6 @@ function SendForm() {
         return;
       }
 
-      // Get mapping ID if this asset is part of a multi-network mapping.
-      // Match against the mapped asset's source balances (the aggregate's
-      // top-level assetId/primaryNetwork only describe the first source, so a
-      // non-primary selected version would otherwise never match).
-      const mappingId =
-        contextMappingId ||
-        multiNetworkBalance?.assets.find(
-          (a) =>
-            a.isMapped &&
-            a.sourceBalances.some(
-              (s) =>
-                s.networkId === selectedAsset.networkId &&
-                s.balance.assetId === assetOption.assetId
-            )
-        )?.mappingId;
-
       // Navigate to transaction confirmation screen
       (navigation as any).navigate('TransactionConfirmation', {
         recipient: recipientAddress.trim(),
@@ -1761,7 +1362,6 @@ function SendForm() {
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
         assetImageUrl: assetImageUrl,
-        mappingId: mappingId,
       });
     } catch (error) {
       console.error('Error preparing transaction:', redactError(error));
@@ -1853,6 +1453,7 @@ function SendForm() {
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
           onBackPress={() => navigation.goBack()}
+          rightAction={<NetworkBadge compact />}
         />
 
         <KeyboardAwareScrollView
@@ -1905,8 +1506,10 @@ function SendForm() {
                 selectedAssetId={selectedAsset?.assetId}
                 selectedNetworkId={selectedAsset?.networkId}
                 onSelect={(networkId, assetId) => {
-                  userPick.current = { networkId, assetId };
-                  setSelectedAsset(userPick.current);
+                  setManualPick({
+                    routeKey: optionRouteKey,
+                    option: { networkId, assetId },
+                  });
                   setAmount(''); // Clear amount when switching assets
                   clearFeeEstimate();
                 }}

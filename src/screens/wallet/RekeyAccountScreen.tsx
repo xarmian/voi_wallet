@@ -26,6 +26,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import rekeyManager from '@/services/wallet/rekeyManager';
 import { formatAddress } from '@/utils/address';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
 import { useTransactionAuthController } from '@/services/auth/transactionAuthController';
@@ -39,6 +40,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { getNetworkConfig } from '@/services/network/config';
 import { NetworkService, type RekeyInfo } from '@/services/network';
 import { useCurrentNetwork } from '@/store/networkStore';
+import type { NetworkId } from '@/types/network';
 import { redactError } from '@/utils/logRedaction';
 import {
   PENDING_TRANSACTION_ALERT,
@@ -125,7 +127,12 @@ export default function RekeyAccountScreen() {
   } | null>(null);
   // Airgap verification state
   const [showVerificationFlow, setShowVerificationFlow] = useState(false);
-  const [airgapVerified, setAirgapVerified] = useState(false);
+  // A verification holds for the network it was made on: a network change
+  // means verifying again before the airgap rekey.
+  const [airgapVerifiedFor, setAirgapVerifiedFor] = useState<NetworkId | null>(
+    null
+  );
+  const airgapVerified = airgapVerifiedFor === networkId;
 
   // Use the unified auth controller
   const authController = useTransactionAuthController();
@@ -547,7 +554,7 @@ export default function RekeyAccountScreen() {
   const handleAirgapAccountSelect = (account: RemoteSignerAccountMetadata) => {
     setSelectedAirgapAccount(account);
     // Reset verification when a different account is selected
-    setAirgapVerified(false);
+    setAirgapVerifiedFor(null);
   };
 
   const handleLedgerStatusUpdate = useCallback(
@@ -765,7 +772,7 @@ export default function RekeyAccountScreen() {
     }
     setRekeyFlow('airgap');
     setValidationErrors([]);
-    setAirgapVerified(false);
+    setAirgapVerifiedFor(null);
   };
 
   const applyLedgerMetadataUpdate = useCallback(
@@ -1100,6 +1107,7 @@ export default function RekeyAccountScreen() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
+          rightAction={<NetworkBadge networkId={networkId} compact />}
         />
         <View style={styles.content}>
           <View
@@ -1146,6 +1154,9 @@ export default function RekeyAccountScreen() {
         onBackPress={() => navigation.goBack()}
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
+        // Every flow (standard, Ledger, airgap, reverse, post-quantum) runs
+        // on this network.
+        rightAction={<NetworkBadge networkId={networkId} compact />}
       />
 
       <ScrollView
@@ -1956,7 +1967,7 @@ export default function RekeyAccountScreen() {
           targetAccount={selectedAirgapAccount}
           networkId={networkId}
           onVerificationSuccess={() => {
-            setAirgapVerified(true);
+            setAirgapVerifiedFor(networkId);
             setShowVerificationFlow(false);
             // Don't auto-proceed - let user see the updated state and click proceed button
             // This allows them to see any validation errors first

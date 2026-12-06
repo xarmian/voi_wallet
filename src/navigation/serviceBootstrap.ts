@@ -17,6 +17,8 @@ import {
   invalidateAccountSubscribePasses,
 } from '@/services/notifications/subscribePass';
 import { MultiAccountWalletService } from '@/services/wallet';
+import { removeRetiredNetworkPrefs } from '@/services/network/retiredPrefs';
+import { startRekeyRefill } from '@/store/rekeyRefill';
 import { reconcilePendingUpgrades } from '@/services/wallet/pendingUpgrades';
 import { startSaltRescanAfterUnlock } from '@/services/wallet/postQuantumRescan';
 import { ledgerTransportService } from '@/services/ledger/transport';
@@ -100,6 +102,10 @@ export const initializeServices = async ({
     // Initialize Network store (needed in both modes for basic config)
     await initializeNetwork();
 
+    // Remove what the retired combined view stored, before the wallet store
+    // loads. Bounded, and a failure never blocks boot (the next launch retries).
+    await removeRetiredNetworkPrefs().catch(() => {});
+
     // Kick off wallet store hydration EARLY too (F-03). It previously started
     // only when HomeScreen/AirgapHomeScreen mounted — the last of three
     // render gates. Starting it here (well ahead of that gate) lets the
@@ -150,6 +156,11 @@ export const initializeServices = async ({
           );
         });
     }
+
+    // After a rekey invalidation clears the per-network display status, read
+    // it again for every account on the active network. A signer device
+    // reads no network.
+    const stopRekeyRefill = isSignerMode ? undefined : startRekeyRefill();
 
     // Variables for cleanup - only defined if services are initialized
     let wcService: WalletConnectService | null = null;
@@ -449,6 +460,7 @@ export const initializeServices = async ({
         // would otherwise still perform its batched write. Done ahead of the
         // unregister calls so a throw there cannot skip it.
         invalidateAccountSubscribePasses();
+        stopRekeyRefill?.();
         if (wcService && onProposal) {
           wcService.off?.('session_proposal', onProposal);
         }

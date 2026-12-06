@@ -39,35 +39,33 @@ import {
   useWalletStore,
   useActiveAccountBalance,
   useAccountEnvoiName,
-  useIsMultiNetworkView,
-  useMultiNetworkBalance,
-  useAssetNetworkFilter,
 } from '@/store/walletStore';
 import { NetworkService, NetworkStatus } from '@/services/network';
 import { shouldSkipForOffline } from '@/services/network/offline';
 import { formatCurrency } from '@/utils/formatting';
-import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useCurrentNetwork,
+  useCurrentNetworkConfig,
+  useIsNetworkSwitching,
+} from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
 import AccountListModal from '@/components/account/AccountListModal';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AssetItem from '@/components/assets/AssetItem';
-import MultiNetworkAssetItem from '@/components/assets/MultiNetworkAssetItem';
 import AccountAvatar from '@/components/account/AccountAvatar';
-import ViewModeToggle from '@/components/network/ViewModeToggle';
-import NetworkFilterToggle from '@/components/assets/NetworkFilterToggle';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AssetOptInModal from '@/components/assets/AssetOptInModal';
 import AssetFilterModal from '@/components/assets/AssetFilterModal';
 import type { AssetFilterSettings } from '@/components/assets/AssetFilterModal';
-import { MappedAsset } from '@/services/token-mapping/types';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { useTheme } from '@/contexts/ThemeContext';
 import { springConfigs } from '@/utils/animations';
 import ClaimableBanner from '@/components/claimable/ClaimableBanner';
+import NetworkPill from '@/components/network/NetworkPill';
 import {
   useClaimableStore,
   useVisibleClaimableCountForAccount,
@@ -89,105 +87,74 @@ import { useAppMode, useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { toErrorAlert } from '@/utils/errorMapping';
 import { useConnectivity } from '@/hooks/useConnectivity';
+import {
+  refreshCrossNetworkTotal,
+  useCrossNetworkTotal,
+} from '@/hooks/useCrossNetworkTotal';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 
 /**
- * TASK-318: extracted VERBATIM from the account-change effect inside
- * HomeScreen. The React Compiler cannot lower conditionals inside try/catch
- * ("Support value blocks within a try/catch statement"), and any unsupported
- * syntax anywhere in the component bails compilation of the whole component —
- * module scope is outside the compiler's purview. Behavior is unchanged: the
- * refs are the component's live viewModeRef/activeAccountIdRef, re-checked
- * after every await so a stale run can never write to the wrong account.
+ * TASK-318: extracted from the account-change effect inside HomeScreen. The
+ * React Compiler cannot lower conditionals inside try/catch ("Support value
+ * blocks within a try/catch statement"), and any unsupported syntax anywhere in
+ * the component bails compilation of the whole component — module scope is
+ * outside the compiler's purview. The refs are the component's live
+ * activeAccountIdRef/networkRef, re-checked after every await so a stale run
+ * (another account, or a network switch) can never write to the wrong view.
  */
 async function loadHomeAccountData({
   accountId,
-  currentViewMode,
-  viewModeRef,
+  networkId,
   activeAccountIdRef,
+  networkRef,
   setNetworkStatus,
   setNetworkStatusError,
-  loadTokenMappings,
-  loadMultiNetworkBalance,
+  loadAccountBalance,
   loadAccountTransactions,
   loadEnvoiName,
 }: {
   accountId: string;
-  currentViewMode: boolean;
-  viewModeRef: { current: boolean };
+  networkId: NetworkId;
   activeAccountIdRef: { current: string | undefined };
+  networkRef: { current: NetworkId };
   setNetworkStatus: (status: NetworkStatus) => void;
   setNetworkStatusError: (error: unknown) => void;
-  loadTokenMappings: () => Promise<unknown>;
-  loadMultiNetworkBalance: (accountId: string) => Promise<unknown>;
+  loadAccountBalance: (accountId: string) => Promise<unknown>;
   loadAccountTransactions: (accountId: string) => Promise<unknown>;
   loadEnvoiName: (accountId: string) => Promise<unknown>;
 }): Promise<void> {
+  const isCurrent = () =>
+    networkRef.current === networkId &&
+    activeAccountIdRef.current === accountId;
   try {
-    // Kick the health check off CONCURRENTLY with the mappings/balance load
-    // instead of awaiting it first. The service dedups/caches by NetworkId
-    // within a short TTL, so on cold boot this reuses the status networkStore
-    // already fetched during init (or shares its in-flight probe) rather than
-    // issuing a duplicate ~15s request, and never delays the first balance.
+    // Kick the health check off CONCURRENTLY with the balance load instead of
+    // awaiting it first. The service dedups/caches by NetworkId within a short
+    // TTL, so on cold boot this reuses the status networkStore already fetched
+    // during init (or shares its in-flight probe) rather than issuing a
+    // duplicate ~15s request, and never delays the first balance.
     const networkHealthPromise = NetworkService.getInstance()
       .checkNetworkHealth()
       .then((status) => {
-        if (
-          viewModeRef.current === currentViewMode &&
-          activeAccountIdRef.current === accountId
-        ) {
+        if (isCurrent()) {
           setNetworkStatus(status);
           setNetworkStatusError(null);
         }
       })
       .catch((error) => {
         console.warn('[HomeScreen] Network health check failed:', error);
-        if (
-          viewModeRef.current === currentViewMode &&
-          activeAccountIdRef.current === accountId
-        ) {
+        if (isCurrent()) {
           setNetworkStatusError(error);
         }
       });
 
-    // Check if view mode or account changed while loading
-    if (
-      viewModeRef.current !== currentViewMode ||
-      activeAccountIdRef.current !== accountId
-    ) {
-      console.log(
-        '[HomeScreen] View mode or account changed during load, aborting'
-      );
-      return;
-    }
-
-    // Load token mappings if needed for multi-network view
-    if (currentViewMode) {
-      await loadTokenMappings();
-    }
-
-    // Check again before loading balance
-    if (
-      viewModeRef.current !== currentViewMode ||
-      activeAccountIdRef.current !== accountId
-    ) {
-      console.log(
-        '[HomeScreen] View mode or account changed after mappings, aborting'
-      );
-      return;
-    }
-
     // Trigger cache-first balance loading (will use cached data if available)
     // This will show cached data immediately and refresh in background if needed
-    // ALWAYS load multi-network balance regardless of view mode since user can toggle
-    await loadMultiNetworkBalance(accountId);
+    await loadAccountBalance(accountId);
 
-    // Final check before loading additional data
-    if (
-      viewModeRef.current !== currentViewMode ||
-      activeAccountIdRef.current !== accountId
-    ) {
+    // Check before loading additional data
+    if (!isCurrent()) {
       console.log(
-        '[HomeScreen] View mode or account changed after balance, aborting'
+        '[HomeScreen] Network or account changed after balance, aborting'
       );
       return;
     }
@@ -201,13 +168,10 @@ async function loadHomeAccountData({
     ]);
   } catch (error) {
     // The store loaders record their own per-account error, so this outer
-    // catch only ever sees failures outside them (e.g. loadTokenMappings).
-    // It used to be console-only; surface it so the screen is never silent.
+    // catch only ever sees failures outside them. It used to be console-only;
+    // surface it so the screen is never silent.
     console.error('Failed to load account data:', error);
-    if (
-      viewModeRef.current === currentViewMode &&
-      activeAccountIdRef.current === accountId
-    ) {
+    if (isCurrent()) {
       setNetworkStatusError(error);
     }
   }
@@ -241,9 +205,16 @@ export default function HomeScreen() {
     >();
   const { updateActivity } = useAuth();
   const activeAccount = useActiveAccount();
+  const currentNetwork = useCurrentNetwork();
   const currentNetworkConfig = useCurrentNetworkConfig();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+
+  // The optional total across the mainnets ("Show total across networks").
+  const crossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.enabled
+  );
+  const crossNetworkTotal = useCrossNetworkTotal(activeAccount?.address);
 
   // Claimable tokens. The count is bound to the active account so the banner
   // never shows one account's claimable total under another's name during a
@@ -251,7 +222,7 @@ export default function HomeScreen() {
   const visibleClaimableCount = useVisibleClaimableCountForAccount(
     activeAccount?.address
   );
-  const { fetchApprovals } = useClaimableStore();
+  const fetchApprovals = useClaimableStore((state) => state.fetchApprovals);
 
   // Latest active account, readable from async refresh callbacks without
   // re-arming them.
@@ -417,25 +388,12 @@ export default function HomeScreen() {
   } = useAccountEnvoiName(activeAccount?.id || '');
   const loadEnvoiName = useWalletStore((state) => state.loadEnvoiName);
 
-  // Multi-network view mode
-  const isMultiNetworkView = useIsMultiNetworkView();
-  const assetNetworkFilter = useAssetNetworkFilter();
-  const {
-    balance: multiNetworkBalance,
-    isLoading: isMultiNetworkBalanceLoading,
-    error: multiNetworkBalanceError,
-    reload: reloadMultiNetworkBalance,
-  } = useMultiNetworkBalance(activeAccount?.id || '');
-  const loadMultiNetworkBalance = useWalletStore(
-    (state) => state.loadMultiNetworkBalance
-  );
   // Retry must FORCE: the hook's `reload` is unforced and `loadAccountBalance`
   // returns early on a fresh cached balance, so after a failed forced refresh
   // (e.g. post-transaction) an unforced retry would be a silent no-op.
   const loadAccountBalance = useWalletStore(
     (state) => state.loadAccountBalance
   );
-  const loadTokenMappings = useWalletStore((state) => state.loadTokenMappings);
 
   // Asset filter settings - use individual hooks to avoid unnecessary re-renders
   const assetSortBy = useWalletStore((state) => state.assetSortBy);
@@ -494,21 +452,22 @@ export default function HomeScreen() {
   // `fallbackMessage` carries the wording for the derived (non-thrown) cases —
   // the mapper owns the phrasing whenever there is a real error to classify,
   // and falls back to this sentence when there is nothing to classify.
+  const currentNetworkName = currentNetworkConfig.name;
   const networkNotice = React.useMemo((): {
     error: unknown;
     fallbackMessage: string;
   } | null => {
     if (isOffline) return null;
+    const unreachable = `Can't reach ${currentNetworkName} right now.`;
     if (networkStatusError) {
       return {
         error: networkStatusError,
-        fallbackMessage: "Can't reach the Voi network right now.",
+        fallbackMessage: unreachable,
       };
     }
     if (!networkStatus) return null;
     if (!networkStatus.isConnected) {
-      const message = "Can't reach the Voi network right now.";
-      return { error: message, fallbackMessage: message };
+      return { error: unreachable, fallbackMessage: unreachable };
     }
     if (!networkStatus.indexerHealth) {
       const message =
@@ -516,33 +475,19 @@ export default function HomeScreen() {
       return { error: message, fallbackMessage: message };
     }
     return null;
-  }, [isOffline, networkStatus, networkStatusError]);
+  }, [isOffline, networkStatus, networkStatusError, currentNetworkName]);
 
-  // The balance card and assets card render different sources depending on view
-  // mode, so resolve which error / data / retry applies to what is on screen.
-  const activeBalanceError = isMultiNetworkView
-    ? multiNetworkBalanceError
-    : balanceError;
-  const hasBalanceData = isMultiNetworkView
-    ? !!multiNetworkBalance
-    : !!accountBalance;
+  const activeBalanceError = balanceError;
+  const hasBalanceData = !!accountBalance;
   // TASK-318: depend on a plain local rather than `activeAccount?.id` so the
   // React Compiler's inferred deps match the manual list — the mismatch made it
   // skip compiling (auto-memoizing) this entire component.
   const activeAccountId = activeAccount?.id;
   const retryBalance = React.useCallback(() => {
-    if (isMultiNetworkView) {
-      // The multi-network hook's reload already forces.
-      void reloadMultiNetworkBalance();
-    } else if (activeAccountId) {
+    if (activeAccountId) {
       void loadAccountBalance(activeAccountId, true);
     }
-  }, [
-    isMultiNetworkView,
-    reloadMultiNetworkBalance,
-    loadAccountBalance,
-    activeAccountId,
-  ]);
+  }, [loadAccountBalance, activeAccountId]);
 
   // TASK-318: declared ABOVE the mount effect that calls it (was below, which
   // the React Compiler reports as use-before-declare and refuses to reason
@@ -642,51 +587,46 @@ export default function HomeScreen() {
     isAssetFilterModalVisible,
   ]);
 
-  // Track the current view mode to prevent race conditions
-  const viewModeRef = React.useRef(isMultiNetworkView);
+  // Track the current network and account to prevent race conditions
+  const networkRef = React.useRef(currentNetwork);
   const activeAccountIdRef = React.useRef(activeAccount?.id);
 
   // Update refs when dependencies change
   React.useEffect(() => {
-    viewModeRef.current = isMultiNetworkView;
+    networkRef.current = currentNetwork;
     activeAccountIdRef.current = activeAccount?.id;
-  }, [isMultiNetworkView, activeAccount?.id]);
+  }, [currentNetwork, activeAccount?.id]);
 
-  // Load data when active account changes. TASK-318: the body lives in
-  // module-scope loadHomeAccountData (verbatim extraction) — the React
-  // Compiler cannot lower conditionals inside try/catch, so keeping this
-  // ~90-line try inline was a whole-component compilation bailout. All
-  // reactive inputs are passed explicitly; the stale-closure protections
-  // (viewModeRef/activeAccountIdRef re-checks after every await) ride along
-  // unchanged inside the extracted function.
+  // Load data when the active account or the network changes. A switch
+  // clears the previous network's balances and history, so this reloads them
+  // on the new one. TASK-318: the body lives in module-scope
+  // loadHomeAccountData — the React Compiler cannot lower conditionals inside
+  // try/catch, so keeping the try inline was a whole-component compilation
+  // bailout. All reactive inputs are passed explicitly; the stale-closure
+  // protections (networkRef/activeAccountIdRef re-checks after every await)
+  // ride along inside the extracted function.
   useEffect(() => {
     if (!activeAccountId) return;
 
     void loadHomeAccountData({
       accountId: activeAccountId,
-      currentViewMode: isMultiNetworkView,
-      viewModeRef,
+      networkId: currentNetwork,
       activeAccountIdRef,
+      networkRef,
       setNetworkStatus,
       setNetworkStatusError,
-      loadTokenMappings,
-      loadMultiNetworkBalance,
+      loadAccountBalance,
       loadAccountTransactions,
       loadEnvoiName,
     });
-    // TASK-318: the dep list is now honest (the suppression it replaced made
-    // the React Compiler skip this whole component). The loader fns are all
-    // zustand store selections — stable identities by construction — so
-    // listing them cannot loop; the old "function refs cause infinite loops"
-    // fear applied to hook-returned callbacks this effect does not use. The
-    // reload key is unchanged: activeAccountId + isMultiNetworkView. loadData
-    // still re-checks activeAccountIdRef/viewModeRef after every await, so a
-    // stale closure can never write to the wrong account.
+    // TASK-318: the dep list is honest (a suppression here made the React
+    // Compiler skip this whole component). The loader fns are all zustand
+    // store selections — stable identities by construction — so listing them
+    // cannot loop. The reload key is activeAccountId + currentNetwork.
   }, [
     activeAccountId,
-    isMultiNetworkView,
-    loadTokenMappings,
-    loadMultiNetworkBalance,
+    currentNetwork,
+    loadAccountBalance,
     loadAccountTransactions,
     loadEnvoiName,
   ]);
@@ -694,179 +634,6 @@ export default function HomeScreen() {
   const handleUserInteraction = () => {
     updateActivity();
   };
-
-  // Filter and sort utility functions
-  const filterAndSortMultiNetworkAssets = React.useCallback(
-    (assets: MappedAsset[]) => {
-      let filtered = [...assets];
-
-      // Apply balance threshold filter
-      if (
-        assetFilterBalanceThreshold !== null &&
-        assetFilterBalanceThreshold > 0
-      ) {
-        filtered = filtered.filter((asset) => {
-          let totalAmount = 0;
-          asset.sourceBalances.forEach((source) => {
-            const amount =
-              typeof source.balance.amount === 'bigint'
-                ? Number(source.balance.amount)
-                : source.balance.amount;
-            totalAmount += amount;
-          });
-          const normalizedBalance = totalAmount / 10 ** asset.decimals;
-          return normalizedBalance >= assetFilterBalanceThreshold!;
-        });
-      }
-
-      // Apply value threshold filter
-      if (assetFilterValueThreshold !== null && assetFilterValueThreshold > 0) {
-        filtered = filtered.filter((asset) => {
-          let totalValue = 0;
-          asset.sourceBalances.forEach((source) => {
-            const sourceAsset = source.balance;
-            if (sourceAsset.assetId === 0) {
-              // Native token
-              const price =
-                multiNetworkBalance?.perNetworkPrices[source.networkId];
-              if (price && sourceAsset.amount) {
-                const amount =
-                  typeof sourceAsset.amount === 'bigint'
-                    ? Number(sourceAsset.amount)
-                    : sourceAsset.amount;
-                const nativeValue = amount / 1_000_000;
-                totalValue += nativeValue * price;
-              }
-            } else if (sourceAsset.usdValue && sourceAsset.amount) {
-              const unitPrice = parseFloat(sourceAsset.usdValue);
-              const amount =
-                typeof sourceAsset.amount === 'bigint'
-                  ? Number(sourceAsset.amount)
-                  : sourceAsset.amount;
-              const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-              totalValue += normalizedBalance * unitPrice;
-            }
-          });
-          return totalValue >= assetFilterValueThreshold!;
-        });
-      }
-
-      // Sort assets
-      filtered.sort((a, b) => {
-        // If nativeTokensFirst is enabled, always put native tokens (assetId 0) first
-        if (assetNativeTokensFirst) {
-          const aIsNative = a.assetId === 0;
-          const bIsNative = b.assetId === 0;
-
-          if (aIsNative && !bIsNative) return -1;
-          if (!aIsNative && bIsNative) return 1;
-          // If both are native or both are non-native, continue with normal sorting
-        }
-
-        let compareValue = 0;
-
-        if (assetSortBy === 'name') {
-          const nameA = (
-            a.name ||
-            a.symbol ||
-            `Asset ${a.assetId}`
-          ).toLowerCase();
-          const nameB = (
-            b.name ||
-            b.symbol ||
-            `Asset ${b.assetId}`
-          ).toLowerCase();
-          compareValue = nameA.localeCompare(nameB);
-        } else if (assetSortBy === 'balance') {
-          let totalAmountA = 0;
-          a.sourceBalances.forEach((source) => {
-            const amount =
-              typeof source.balance.amount === 'bigint'
-                ? Number(source.balance.amount)
-                : source.balance.amount;
-            totalAmountA += amount;
-          });
-          const normalizedBalanceA = totalAmountA / 10 ** a.decimals;
-
-          let totalAmountB = 0;
-          b.sourceBalances.forEach((source) => {
-            const amount =
-              typeof source.balance.amount === 'bigint'
-                ? Number(source.balance.amount)
-                : source.balance.amount;
-            totalAmountB += amount;
-          });
-          const normalizedBalanceB = totalAmountB / 10 ** b.decimals;
-
-          compareValue = normalizedBalanceA - normalizedBalanceB;
-        } else if (assetSortBy === 'value') {
-          let totalValueA = 0;
-          a.sourceBalances.forEach((source) => {
-            const sourceAsset = source.balance;
-            if (sourceAsset.assetId === 0) {
-              const price =
-                multiNetworkBalance?.perNetworkPrices[source.networkId];
-              if (price && sourceAsset.amount) {
-                const amount =
-                  typeof sourceAsset.amount === 'bigint'
-                    ? Number(sourceAsset.amount)
-                    : sourceAsset.amount;
-                const nativeValue = amount / 1_000_000;
-                totalValueA += nativeValue * price;
-              }
-            } else if (sourceAsset.usdValue && sourceAsset.amount) {
-              const unitPrice = parseFloat(sourceAsset.usdValue);
-              const amount =
-                typeof sourceAsset.amount === 'bigint'
-                  ? Number(sourceAsset.amount)
-                  : sourceAsset.amount;
-              const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-              totalValueA += normalizedBalance * unitPrice;
-            }
-          });
-
-          let totalValueB = 0;
-          b.sourceBalances.forEach((source) => {
-            const sourceAsset = source.balance;
-            if (sourceAsset.assetId === 0) {
-              const price =
-                multiNetworkBalance?.perNetworkPrices[source.networkId];
-              if (price && sourceAsset.amount) {
-                const amount =
-                  typeof sourceAsset.amount === 'bigint'
-                    ? Number(sourceAsset.amount)
-                    : sourceAsset.amount;
-                const nativeValue = amount / 1_000_000;
-                totalValueB += nativeValue * price;
-              }
-            } else if (sourceAsset.usdValue && sourceAsset.amount) {
-              const unitPrice = parseFloat(sourceAsset.usdValue);
-              const amount =
-                typeof sourceAsset.amount === 'bigint'
-                  ? Number(sourceAsset.amount)
-                  : sourceAsset.amount;
-              const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-              totalValueB += normalizedBalance * unitPrice;
-            }
-          });
-
-          compareValue = totalValueA - totalValueB;
-        }
-
-        return assetSortOrder === 'asc' ? compareValue : -compareValue;
-      });
-
-      return filtered;
-    },
-    [
-      assetSortBy,
-      assetSortOrder,
-      assetFilterBalanceThreshold,
-      assetFilterValueThreshold,
-      assetNativeTokensFirst,
-      multiNetworkBalance,
-    ]
-  );
 
   const filterAndSortSingleNetworkAssets = React.useCallback(
     (assets: AssetBalance[]) => {
@@ -979,107 +746,20 @@ export default function HomeScreen() {
   );
 
   const handleAssetPress = useCallback(
-    (
-      assetName: string,
-      assetId: number,
-      mappingId?: string,
-      networkId?: NetworkId
-    ) => {
+    (assetName: string, assetId: number) => {
       if (!activeAccount) return;
-
-      // In multi-network view, always navigate to MultiNetworkAssetScreen
-      // It handles both single and multi-network assets gracefully
-      if (isMultiNetworkView) {
-        navigation.navigate('MultiNetworkAsset', {
-          assetName,
-          assetId,
-          accountId: activeAccount.id,
-          mappingId,
-          networkId,
-        });
-        return;
-      }
-
-      // Single-network view: navigate directly to AssetDetail
+      // The asset's network: should it stop being the active one before the
+      // screen opens, AssetDetail offers the switch instead of showing another
+      // network's asset under the same id.
       navigation.navigate('AssetDetail', {
         assetName,
         assetId,
         accountId: activeAccount.id,
-        mappingId,
+        networkId: currentNetwork,
       });
     },
-    [activeAccount, isMultiNetworkView, navigation]
+    [activeAccount, navigation, currentNetwork]
   );
-
-  // Memoize multi-network asset list to prevent excessive re-renders.
-  // TASK-318: read the optional chains into locals so the React Compiler's
-  // inferred deps match the manual list (same skip-fix as retryBalance above).
-  const multiNetworkAssets = multiNetworkBalance?.assets;
-  const multiNetworkPerNetworkPrices = multiNetworkBalance?.perNetworkPrices;
-  const multiNetworkAssetList = React.useMemo(() => {
-    // The prices guard can only trigger when the whole balance object is absent
-    // (in which case assets is absent too) — it exists to narrow the optional
-    // chain's type, not to change behavior.
-    if (
-      !multiNetworkAssets ||
-      multiNetworkAssets.length === 0 ||
-      !multiNetworkPerNetworkPrices
-    ) {
-      return null;
-    }
-
-    // Filter assets based on network filter
-    let filteredAssets = multiNetworkAssets.filter((asset) => {
-      if (assetNetworkFilter === 'all') {
-        return true;
-      }
-
-      // Check if any source balance is from the filtered network
-      const hasMatchingNetwork = asset.sourceBalances.some((source) => {
-        if (assetNetworkFilter === 'voi') {
-          return source.networkId === NetworkId.VOI_MAINNET;
-        } else if (assetNetworkFilter === 'algorand') {
-          return source.networkId === NetworkId.ALGORAND_MAINNET;
-        }
-        return false;
-      });
-
-      return hasMatchingNetwork;
-    });
-
-    // Apply filter and sort
-    filteredAssets = filterAndSortMultiNetworkAssets(filteredAssets);
-
-    if (filteredAssets.length === 0) {
-      return null;
-    }
-
-    return filteredAssets.map((asset) => {
-      const key = asset.mappingId || `${asset.primaryNetwork}-${asset.assetId}`;
-      return (
-        <MultiNetworkAssetItem
-          key={key}
-          asset={asset}
-          nativePrices={multiNetworkPerNetworkPrices}
-          networkFilter={assetNetworkFilter}
-          onPress={() =>
-            handleAssetPress(
-              asset.name || asset.symbol || `Asset ${asset.assetId}`,
-              asset.assetId,
-              asset.mappingId,
-              asset.primaryNetwork
-            )
-          }
-        />
-      );
-    });
-  }, [
-    multiNetworkAssets,
-    multiNetworkPerNetworkPrices,
-    assetNetworkFilter,
-    handleAssetPress,
-    filterAndSortMultiNetworkAssets,
-  ]);
 
   // Memoize single-network asset list to prevent excessive re-renders
   const singleNetworkAssetList = React.useMemo(() => {
@@ -1141,7 +821,6 @@ export default function HomeScreen() {
     // expressions inside a try/catch are a React Compiler whole-component
     // bailout ("Support value blocks within a try/catch statement").
     const accountId = activeAccount.id;
-    const refreshMultiNetwork = isMultiNetworkView;
 
     try {
       const [networkHealth] = await Promise.allSettled([
@@ -1167,18 +846,10 @@ export default function HomeScreen() {
       // the account resolved above: pull-to-refresh must never be a fresh-cache
       // no-op, nor reload a previously active account (GH #12 / TASK-390).
       await loadAccountBalance(accountId, true);
-      // Multi-network aggregate is what the assets card renders in
-      // multi-network view; refreshing it here keeps pull-to-refresh honest
-      // in both view modes. (if-statement instead of a ternary in the array:
-      // see the TASK-318 note above.)
-      const refreshTasks: Promise<unknown>[] = [
+      await Promise.all([
         loadAccountTransactions(accountId),
         loadEnvoiName(accountId),
-      ];
-      if (refreshMultiNetwork) {
-        refreshTasks.push(loadMultiNetworkBalance(accountId, true));
-      }
-      await Promise.all(refreshTasks);
+      ]);
     } catch (error) {
       console.error('Failed to load account data:', error);
       setNetworkStatusError(error);
@@ -1200,6 +871,9 @@ export default function HomeScreen() {
       // watch several retry ladders time out. The spinner still clears below.
       if (refreshedAddress !== null) {
         if (!shouldSkipForOffline('home-refresh')) {
+          // The total across networks, read again in the background (it
+          // reads nothing while its setting is off).
+          void refreshCrossNetworkTotal(refreshedAddress);
           // Only refresh the current account, not all accounts
           await loadAccountData();
           // Also refresh claimable tokens. force: pull-to-refresh must bypass
@@ -1230,11 +904,20 @@ export default function HomeScreen() {
     void reloadEnvoiName();
   }, [activeAccount?.id, reloadEnvoiName]);
 
-  // Fetch claimable tokens when account changes
+  // Fetch claimable tokens when the account changes, and again once a network
+  // switch has finished: the switch resets the claimables session (dropping
+  // any fetch in flight) after the new network is published, so a fetch begun
+  // mid-switch would be lost.
+  const isSwitchingNetwork = useIsNetworkSwitching();
   useEffect(() => {
-    if (!activeAccount?.address) return;
+    if (!activeAccount?.address || isSwitchingNetwork) return;
     fetchApprovals(activeAccount.address);
-  }, [activeAccount?.address, fetchApprovals]);
+  }, [
+    activeAccount?.address,
+    currentNetwork,
+    isSwitchingNetwork,
+    fetchApprovals,
+  ]);
 
   const showBackupWarning = useHomeBackupReminder();
 
@@ -1336,46 +1019,6 @@ export default function HomeScreen() {
   };
 
   const calculateTotalUsdValue = React.useMemo(() => {
-    if (isMultiNetworkView && multiNetworkBalance) {
-      // Multi-network calculation - ALWAYS show combined total regardless of filter
-      let totalUsdValue = 0;
-
-      // Calculate values from ALL mapped assets and networks (ignore filter for total)
-      if (multiNetworkBalance.assets) {
-        multiNetworkBalance.assets.forEach((mappedAsset) => {
-          // Sum USD value from ALL source networks
-          mappedAsset.sourceBalances.forEach((source) => {
-            const sourceAsset = source.balance;
-
-            // Check if native asset
-            if (sourceAsset.assetId === 0) {
-              const price =
-                multiNetworkBalance.perNetworkPrices[source.networkId];
-              if (price && sourceAsset.amount) {
-                const amount =
-                  typeof sourceAsset.amount === 'bigint'
-                    ? Number(sourceAsset.amount)
-                    : sourceAsset.amount;
-                const nativeValue = amount / 1_000_000;
-                totalUsdValue += nativeValue * price;
-              }
-            } else if (sourceAsset.usdValue && sourceAsset.amount) {
-              const unitPrice = parseFloat(sourceAsset.usdValue);
-              const amount =
-                typeof sourceAsset.amount === 'bigint'
-                  ? Number(sourceAsset.amount)
-                  : sourceAsset.amount;
-              const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-              totalUsdValue += normalizedBalance * unitPrice;
-            }
-          });
-        });
-      }
-
-      return formatCurrency(totalUsdValue);
-    }
-
-    // Single-network calculation (existing logic)
     if (!accountBalance) return formatCurrency(0);
 
     let totalUsdValue = 0;
@@ -1407,63 +1050,7 @@ export default function HomeScreen() {
     }
 
     return formatCurrency(totalUsdValue);
-  }, [isMultiNetworkView, multiNetworkBalance, accountBalance]);
-
-  const calculateNetworkUsdValue = React.useCallback(
-    (targetNetworkId: NetworkId) => {
-      if (!isMultiNetworkView || !multiNetworkBalance) {
-        return 0;
-      }
-
-      let totalUsdValue = 0;
-
-      if (multiNetworkBalance.assets) {
-        multiNetworkBalance.assets.forEach((mappedAsset) => {
-          mappedAsset.sourceBalances.forEach((source) => {
-            // Only include the target network
-            if (source.networkId !== targetNetworkId) {
-              return;
-            }
-
-            const sourceAsset = source.balance;
-
-            // Check if native asset
-            if (sourceAsset.assetId === 0) {
-              const price =
-                multiNetworkBalance.perNetworkPrices[source.networkId];
-              if (price && sourceAsset.amount) {
-                const amount =
-                  typeof sourceAsset.amount === 'bigint'
-                    ? Number(sourceAsset.amount)
-                    : sourceAsset.amount;
-                const nativeValue = amount / 1_000_000;
-                totalUsdValue += nativeValue * price;
-              }
-            } else if (sourceAsset.usdValue && sourceAsset.amount) {
-              const unitPrice = parseFloat(sourceAsset.usdValue);
-              const amount =
-                typeof sourceAsset.amount === 'bigint'
-                  ? Number(sourceAsset.amount)
-                  : sourceAsset.amount;
-              const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-              totalUsdValue += normalizedBalance * unitPrice;
-            }
-          });
-        });
-      }
-
-      return totalUsdValue;
-    },
-    [isMultiNetworkView, multiNetworkBalance]
-  );
-
-  const voiNetworkUsdValue = React.useMemo(() => {
-    return calculateNetworkUsdValue(NetworkId.VOI_MAINNET);
-  }, [calculateNetworkUsdValue]);
-
-  const algorandNetworkUsdValue = React.useMemo(() => {
-    return calculateNetworkUsdValue(NetworkId.ALGORAND_MAINNET);
-  }, [calculateNetworkUsdValue]);
+  }, [accountBalance]);
 
   // Show the placeholder only while the wallet store has NOT yet hydrated its
   // cached balances. Once `isWalletInitialized` is true the cached balances are
@@ -1485,12 +1072,8 @@ export default function HomeScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
           title="Voi Wallet"
-          subtitle={
-            isMultiNetworkView
-              ? 'All Networks'
-              : `Network: ${currentNetworkConfig.name}`
-          }
           onAccountSelectorPress={handleAccountSelectorPress}
+          rightAction={<NetworkPill />}
         />
 
         <ScrollView
@@ -1616,25 +1199,17 @@ export default function HomeScreen() {
                       <Text style={styles.balance}>
                         {calculateTotalUsdValue}
                       </Text>
-                      {isMultiNetworkView && multiNetworkBalance && (
-                        <View style={styles.networkBalanceBreakdown}>
-                          <View style={styles.networkBalanceItem}>
-                            <Text style={styles.networkBalanceLabel}>Voi</Text>
-                            <Text style={styles.networkBalanceValue}>
-                              {formatCurrency(voiNetworkUsdValue)}
-                            </Text>
-                          </View>
-                          <View style={styles.networkBalanceDivider} />
-                          <View style={styles.networkBalanceItem}>
-                            <Text style={styles.networkBalanceLabel}>
-                              Algorand
-                            </Text>
-                            <Text style={styles.networkBalanceValue}>
-                              {formatCurrency(algorandNetworkUsdValue)}
-                            </Text>
-                          </View>
-                        </View>
-                      )}
+                      {crossNetworkTotalEnabled &&
+                        crossNetworkTotal.total !== null && (
+                          <Text
+                            style={styles.crossNetworkTotal}
+                            testID="home-cross-network-total"
+                          >
+                            {`All networks ≈ ${formatCurrency(crossNetworkTotal.total)}`}
+                            {crossNetworkTotal.unavailable.length > 0 &&
+                              ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
+                          </Text>
+                        )}
                       {!!activeBalanceError && (
                         // Data on screen is cached and a refresh failed — say
                         // so rather than presenting stale numbers as current.
@@ -1707,14 +1282,6 @@ export default function HomeScreen() {
                 </View>
               )}
 
-              {/* View Mode Toggle - Hidden by default (multi-network is primary UX)
-                 Users can switch networks via settings if needed */}
-              {false && (
-                <View style={styles.viewModeContainer}>
-                  <ViewModeToggle size="small" showLabel={false} />
-                </View>
-              )}
-
               <Animated.View
                 style={[styles.actionButtonsRow, actionsAnimatedStyle]}
               >
@@ -1770,13 +1337,14 @@ export default function HomeScreen() {
                 }}
               />
 
-              {/* Claimable Tokens Banner */}
-              {visibleClaimableCount > 0 && (
-                <ClaimableBanner
-                  count={visibleClaimableCount}
-                  onPress={handleClaimableBannerPress}
-                />
-              )}
+              {/* Claimable Tokens Banner: only on a network with claims */}
+              {visibleClaimableCount > 0 &&
+                !!currentNetworkConfig.capabilities.claims && (
+                  <ClaimableBanner
+                    count={visibleClaimableCount}
+                    onPress={handleClaimableBannerPress}
+                  />
+                )}
 
               {/* Offer to turn on notifications (TASK-565) */}
               {notificationsOffer.visible && (
@@ -1797,9 +1365,7 @@ export default function HomeScreen() {
                     <View style={styles.assetsHeaderLeft}>
                       <Text style={styles.assetsTitle}>Assets</Text>
                     </View>
-                    <View style={styles.assetsHeaderCenter}>
-                      {isMultiNetworkView && <NetworkFilterToggle />}
-                    </View>
+                    <View style={styles.assetsHeaderCenter} />
                     <View style={styles.assetsHeaderRight}>
                       <GlassCard
                         variant="light"
@@ -1851,27 +1417,7 @@ export default function HomeScreen() {
                       onRetry={retryBalance}
                       testID="home-assets-error"
                     />
-                  ) : isMultiNetworkView ? (
-                    // Multi-network view
-                    isMultiNetworkBalanceLoading && !multiNetworkBalance ? (
-                      <View style={styles.loadingAssets}>
-                        <ActivityIndicator
-                          size="small"
-                          color={theme.colors.primary}
-                        />
-                        <Text style={styles.loadingText}>
-                          Loading assets...
-                        </Text>
-                      </View>
-                    ) : multiNetworkAssetList ? (
-                      multiNetworkAssetList
-                    ) : (
-                      <View style={styles.loadingAssets}>
-                        <Text style={styles.loadingText}>No assets found</Text>
-                      </View>
-                    )
-                  ) : // Single-network view (existing behavior)
-                  isBalanceLoading && !accountBalance ? (
+                  ) : isBalanceLoading && !accountBalance ? (
                     <View style={styles.loadingAssets}>
                       <ActivityIndicator
                         size="small"
@@ -2047,6 +1593,11 @@ const createStyles = (theme: Theme) =>
     balanceStaleNotice: {
       marginTop: theme.spacing.md,
     },
+    crossNetworkTotal: {
+      fontSize: theme.typography.caption.fontSize,
+      color: theme.colors.textMuted,
+      marginTop: theme.spacing.xs,
+    },
     // Balance Section
     balanceContainerWrapper: {
       position: 'relative',
@@ -2086,39 +1637,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginVertical: theme.spacing.xs,
     },
-    networkBalanceBreakdown: {
-      flexDirection: 'row',
-      justifyContent: 'center',
-      alignItems: 'center',
-      width: '100%',
-      marginTop: theme.spacing.md,
-      paddingTop: theme.spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.glassBorder,
-    },
-    networkBalanceItem: {
-      flex: 1,
-      alignItems: 'center',
-      paddingHorizontal: theme.spacing.md,
-    },
-    networkBalanceDivider: {
-      width: 1,
-      height: 32,
-      backgroundColor: theme.colors.glassBorder,
-    },
-    networkBalanceLabel: {
-      fontSize: theme.typography.caption.fontSize,
-      fontWeight: '500',
-      color: theme.colors.textSecondary,
-      marginBottom: 4,
-      textTransform: 'uppercase',
-      letterSpacing: 0.3,
-    },
-    networkBalanceValue: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
     // QR Button
     qrButtonTopRight: {
       position: 'absolute',
@@ -2141,10 +1659,6 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.caption.fontSize,
       color: theme.colors.textMuted,
       marginTop: theme.spacing.xs,
-    },
-    viewModeContainer: {
-      marginBottom: theme.spacing.md,
-      alignItems: 'center',
     },
     // Address Section (hidden by default)
     addressContainer: {

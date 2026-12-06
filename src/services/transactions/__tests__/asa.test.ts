@@ -68,6 +68,14 @@ beforeEach(() => {
 });
 
 describe('ASA opt-in/opt-out signing network (TASK-425)', () => {
+  // They sign only on the active network: Algorand is active here.
+  beforeEach(() => {
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+  });
+  afterEach(() => {
+    setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
+  });
+
   it('opt-in signs on its own network', async () => {
     mockGetInstance.mockReturnValue(serviceWith([]));
 
@@ -122,5 +130,38 @@ describe('ASA opt-in/opt-out with no network given', () => {
     for (const [networkId] of mockGetInstance.mock.calls) {
       expect(networkId).toBe(NetworkId.ALGORAND_MAINNET);
     }
+  });
+});
+
+describe('ASA opt-in with too little balance', () => {
+  const short = () => ({
+    getAlgodClient: () => ({
+      accountInformation: () => ({
+        do: async () => ({ amount: 150_000, minBalance: 100_000, assets: [] }),
+      }),
+    }),
+  });
+
+  afterEach(() => {
+    setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
+  });
+
+  it.each([
+    [NetworkId.ALGORAND_MAINNET, 'ALGO'],
+    [NetworkId.VOI_MAINNET, 'VOI'],
+  ])('names the native token of %s', async (networkId, token) => {
+    mockGetInstance.mockReturnValue(short());
+    const result = await validateAsaOptIn(ADDRESS, ASSET_ID, networkId);
+    expect(result.valid).toBe(false);
+    expect(result.error).toBe(
+      `Insufficient balance for opt-in. Need 0.1 ${token} for minimum balance requirement`
+    );
+  });
+
+  it('names the active network token when given no network', async () => {
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+    mockGetInstance.mockReturnValue(short());
+    const result = await validateAsaOptIn(ADDRESS, ASSET_ID);
+    expect(result.error).toContain('Need 0.1 ALGO for');
   });
 });

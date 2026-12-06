@@ -73,7 +73,6 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
-  useMultiNetworkBalance: () => ({}),
 }));
 // The published network; a switch through the prompt publishes it and makes
 // it the active network for signing.

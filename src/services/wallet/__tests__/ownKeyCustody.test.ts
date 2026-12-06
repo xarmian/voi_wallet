@@ -6,6 +6,7 @@
  */
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
+import { setTestNetworksShownResolver } from '@/services/network/config';
 
 const mockProbe = jest.fn<Promise<boolean>, [string]>();
 const mockGetPrivateKey = jest.fn<Promise<Uint8Array>, [string]>();
@@ -189,6 +190,27 @@ describe('canTransferOwnKey', () => {
     await expect(
       canTransferOwnKey(acc('r', AccountType.REKEYED))
     ).resolves.toBe(false);
+  });
+
+  // A rekey on a test network guards no real funds, and a test node outage
+  // must never refuse a transfer: only the mainnets are read, setting or not.
+  it('reads the mainnets only, so a test network outage does not refuse', async () => {
+    setTestNetworksShownResolver(() => true);
+    try {
+      mockRekeyInfo.mockImplementation(async (networkId) => {
+        if (networkId === 'algorand-testnet') throw new Error('testnet down');
+        return { isRekeyed: false };
+      });
+      await expect(
+        canTransferOwnKey(acc('s', AccountType.STANDARD))
+      ).resolves.toBe(true);
+      expect(mockRekeyInfo.mock.calls.map(([n]) => n).sort()).toEqual([
+        'algorand-mainnet',
+        'voi-mainnet',
+      ]);
+    } finally {
+      setTestNetworksShownResolver(() => false);
+    }
   });
 
   it('a REKEYED account without its key does not transfer', async () => {

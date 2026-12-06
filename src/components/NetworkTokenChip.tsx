@@ -5,13 +5,18 @@ import { getNetworkConfig } from '@/services/network/config';
 import { Theme } from '@/constants/themes';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 
-interface NetworkBadgeProps {
+/**
+ * A chip naming a network's native token (VOI, ALGO), for lists that mark
+ * which network an item belongs to. The network itself is shown with
+ * components/network/NetworkBadge.
+ */
+interface NetworkTokenChipProps {
   networkId: NetworkId;
   size?: 'small' | 'medium' | 'large';
   variant?: 'filled' | 'outlined' | 'minimal';
 }
 
-const NetworkBadge: React.FC<NetworkBadgeProps> = ({
+const NetworkTokenChip: React.FC<NetworkTokenChipProps> = ({
   networkId,
   size = 'medium',
   variant = 'filled',
@@ -110,4 +115,4 @@ const createStyles = (theme: Theme) =>
     },
   });
 
-export default NetworkBadge;
+export default NetworkTokenChip;

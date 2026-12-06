@@ -1,7 +1,9 @@
 import {
+  DEFAULT_NETWORK_ID,
   NETWORK_REGISTRY,
   chainIdFor,
   networkByAlias,
+  networkByUriScheme,
 } from '@/services/network/config';
 import algosdk from 'algosdk';
 import { NetworkId } from '@/types/network';
@@ -703,7 +705,8 @@ function parseAssetQueryUri(uri: string): Arc0090AssetQueryUri | null {
 /**
  * Resolves network authority to a NetworkId
  * Returns null if network cannot be determined or is unsupported
- * Pera is Algorand-only, so perawallet:// names Algorand like algorand://.
+ * A URI that names no network, or the "mainnet" alias, means its scheme's
+ * network: algorand:// and perawallet:// Algorand, voi:// Voi.
  */
 export function resolveNetworkFromAuthority(
   authority: NetworkAuthority,
@@ -722,25 +725,20 @@ export function resolveNetworkFromAuthority(
     );
   }
 
+  // The scheme's own network (registry uriSchemes); the default network for
+  // no scheme.
+  const schemeNetwork = () =>
+    (defaultForScheme ? networkByUriScheme(defaultForScheme)?.id : undefined) ??
+    DEFAULT_NETWORK_ID;
+
   if (authority.type === 'network-alias' && authority.value) {
     const alias = authority.value.toLowerCase();
-    if (alias === 'mainnet') {
-      return defaultForScheme === 'algorand' ||
-        defaultForScheme === 'perawallet'
-        ? networkByAlias('algorand')!.id
-        : networkByAlias('voi')!.id;
-    }
+    if (alias === 'mainnet') return schemeNetwork();
     return networkByAlias(alias)?.id ?? null;
   }
 
   // No authority - use default based on scheme
-  if (authority.type === 'none') {
-    if (defaultForScheme === 'algorand' || defaultForScheme === 'perawallet') {
-      return networkByAlias('algorand')!.id;
-    }
-    // Default to Voi for voi:// or when no scheme is provided.
-    return networkByAlias('voi')!.id;
-  }
+  if (authority.type === 'none') return schemeNetwork();
 
   return null;
 }

@@ -5,7 +5,8 @@
 
 import { SwapToken } from '@/services/swap/types';
 import { getNetworkConfig } from '@/services/network/config';
-import { NetworkId } from '@/types/network';
+import { getActiveNetworkId } from '@/services/network/activeNetwork';
+import type { NetworkId } from '@/types/network';
 
 export type TokenImageSource =
   { type: 'uri'; uri: string } | { type: 'local'; source: any } | null;
@@ -33,7 +34,7 @@ export function getTokenImageSource(
 
   // Priority 2: For native token (id === 0), use local image based on network
   if (tokenId === 0) {
-    const network = networkId || NetworkId.VOI_MAINNET;
+    const network = networkId ?? (getActiveNetworkId() as NetworkId);
     const config = getNetworkConfig(network);
     return { type: 'local', source: config.nativeTokenImage };
   }

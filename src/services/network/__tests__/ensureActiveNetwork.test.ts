@@ -1,5 +1,10 @@
 // ensureActiveNetwork returns once the switch turn has committed (preference
 // saved, store published), without waiting on the health probe that follows it.
+// networkStore resets the claimables on a switch; that store reaches
+// AsyncStorage, whose native module is absent under jest.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/utils/storage', () => ({
   AppStorage: { getSelectedNetwork: jest.fn(), saveSelectedNetwork: jest.fn() },
 }));
@@ -77,10 +82,18 @@ it('a failed switch rejects and leaves the network unchanged', async () => {
   expect(getActiveNetworkId()).toBe(VOI);
 });
 
-it('every registry mainnet is available today', () => {
+it('mainnets are always available; a test network only when shown', () => {
   const actual = jest.requireActual('@/services/network/config');
-  expect(actual.isNetworkAvailable(VOI)).toBe(true);
-  expect(actual.isNetworkAvailable(ALGO)).toBe(true);
-  expect(actual.isNetworkAvailable('not-a-network')).toBe(false);
+  try {
+    for (const shown of [false, true]) {
+      actual.setTestNetworksShownResolver(() => shown);
+      expect(actual.isNetworkAvailable(VOI)).toBe(true);
+      expect(actual.isNetworkAvailable(ALGO)).toBe(true);
+      expect(actual.isNetworkAvailable('algorand-testnet')).toBe(shown);
+      expect(actual.isNetworkAvailable('not-a-network')).toBe(false);
+    }
+  } finally {
+    actual.setTestNetworksShownResolver(() => false);
+  }
   expect(isNetworkAvailable).toBeDefined();
 });

@@ -36,12 +36,8 @@ import {
   advertisedMethods,
   getProposalChains,
 } from '../utils';
-import {
-  VOI_CHAIN_DATA,
-  ALGORAND_MAINNET_CHAIN_DATA,
-  ALGORAND_METHODS,
-  WALLETCONNECT_HANDLED_METHODS,
-} from '../config';
+import { ALGORAND_METHODS, WALLETCONNECT_HANDLED_METHODS } from '../config';
+import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { WalletConnectSession, SessionProposal } from '../types';
 import {
   AccountType,

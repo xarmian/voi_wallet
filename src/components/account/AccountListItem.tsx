@@ -42,6 +42,9 @@ const REKEYED_CHECKING = 'Rekeyed (Checking)';
 const POST_QUANTUM_LABEL = 'Post-quantum';
 // An account rekeyed to a post-quantum key in this wallet (per network).
 const POST_QUANTUM_REKEYED_LABEL = 'Post-quantum (rekeyed)';
+// This network's status couldn't be read and chain state hasn't loaded: say
+// so rather than show a blank label.
+const REKEY_UNKNOWN = 'Rekey status unknown';
 
 interface AccountListItemProps {
   account: AccountMetadata;
@@ -135,6 +138,11 @@ export default function AccountListItem({
   };
 
   const getAccountTypeLabel = (account: AccountMetadata) => {
+    // Replaces only the blank outcomes; every other label stays.
+    const blank =
+      rekeyState.status !== 'loaded' && displayRekey?.status === 'unknown'
+        ? REKEY_UNKNOWN
+        : '';
     if (
       rekeyState.status === 'loaded' &&
       !displayOverridesLoaded(displayRekey, rekeyState)
@@ -155,7 +163,7 @@ export default function AccountListItem({
     }
     switch (account.type) {
       case AccountType.STANDARD:
-        return '';
+        return blank;
       case AccountType.WATCH:
         return 'Watch Only';
       case AccountType.LEDGER:
@@ -165,7 +173,7 @@ export default function AccountListItem({
       case AccountType.FALCON:
         return POST_QUANTUM_LABEL;
       default:
-        return '';
+        return blank;
     }
   };
 

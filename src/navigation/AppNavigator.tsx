@@ -21,7 +21,6 @@ import { Theme } from '@/constants/themes';
 
 import HomeScreen from '@/screens/wallet/HomeScreen';
 import AssetDetailScreen from '@/screens/wallet/AssetDetailScreen';
-import MultiNetworkAssetScreen from '@/screens/wallet/MultiNetworkAssetScreen';
 import TransactionDetailScreen from '@/screens/wallet/TransactionDetailScreen';
 import WebViewScreen from '@/screens/wallet/WebViewScreen';
 import SendScreen from '@/screens/wallet/SendScreen';
@@ -72,7 +71,7 @@ import RootLockBoundary from '@/components/RootLockBoundary';
 import WalletConnectHost from '@/components/wcHost/WalletConnectHost';
 import FreshAuthHost from '@/components/FreshAuthHost';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
-import { useNetworkStore } from '@/store/networkStore';
+import { useCurrentNetworkConfig, useNetworkStore } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
 import { TransactionInfo, WalletAccount } from '@/types/wallet';
 import type { WalletTransaction } from '@/services/walletconnect/types';
@@ -85,6 +84,8 @@ import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { FAB_SIZE } from '@/components/navigation/fabGeometry';
 import { useUpdateStore } from '@/store/updateStore';
 import { initializeServices } from './serviceBootstrap';
+import { setRootNavigation } from './networkSwitchNavigation';
+import { visibleTabs } from './tabVisibility';
 import { useRemoteSignerReady } from './useRemoteSignerReady';
 
 // Import TransactionHistoryScreen directly to avoid async-require issues in EAS builds
@@ -361,15 +362,7 @@ export type WalletStackParamList = {
     assetName: string;
     assetId: number;
     accountId: string;
-    mappingId?: string;
     networkId?: string;
-  };
-  MultiNetworkAsset: {
-    assetName: string;
-    assetId: number;
-    accountId: string;
-    mappingId?: string;
-    networkId?: NetworkId;
   };
   TransactionDetail: {
     transaction: TransactionInfo;
@@ -620,10 +613,6 @@ function WalletStackNavigator() {
       >
         <WalletStack.Screen name="HomeMain" component={HomeScreen} />
         <WalletStack.Screen name="AssetDetail" component={AssetDetailScreen} />
-        <WalletStack.Screen
-          name="MultiNetworkAsset"
-          component={MultiNetworkAssetScreen}
-        />
         <WalletStack.Screen
           name="TransactionDetail"
           component={TransactionDetailScreen}
@@ -902,6 +891,8 @@ function MainTabNavigator() {
   const appMode = useAppMode();
   // Initializes the remote signer store (the app mode) while mounted.
   const isInitialized = useRemoteSignerReady();
+  // Friends and NFTs show only on a network with messaging and NFTs.
+  const shownTabs = visibleTabs(useCurrentNetworkConfig());
 
   // Wait for remote signer store to initialize before rendering
   // This prevents briefly showing the wrong navigator and triggering unnecessary network calls
@@ -1084,16 +1075,18 @@ function MainTabNavigator() {
             tabPress: () => updateActivity(),
           }}
         />
-        <Tab.Screen
-          name="Friends"
-          component={FriendsStackNavigator}
-          options={{
-            tabBarLabel: 'Friends',
-          }}
-          listeners={{
-            tabPress: () => updateActivity(),
-          }}
-        />
+        {shownTabs.includes('Friends') && (
+          <Tab.Screen
+            name="Friends"
+            component={FriendsStackNavigator}
+            options={{
+              tabBarLabel: 'Friends',
+            }}
+            listeners={{
+              tabPress: () => updateActivity(),
+            }}
+          />
+        )}
         <Tab.Screen
           name="Discover"
           component={DiscoverScreen}
@@ -1101,13 +1094,15 @@ function MainTabNavigator() {
             tabBarLabel: '',
           }}
         />
-        <Tab.Screen
-          name="NFTs"
-          component={NFTStackNavigator}
-          listeners={{
-            tabPress: () => updateActivity(),
-          }}
-        />
+        {shownTabs.includes('NFTs') && (
+          <Tab.Screen
+            name="NFTs"
+            component={NFTStackNavigator}
+            listeners={{
+              tabPress: () => updateActivity(),
+            }}
+          />
+        )}
         <Tab.Screen
           name="Settings"
           component={SettingsStackNavigator}
@@ -1451,6 +1446,9 @@ export default function AppNavigator() {
       return runCleanup;
     }
     initializationRef.current = true;
+
+    // A switch the person chooses resets navigation through this ref.
+    setRootNavigation(navigationRef);
 
     initializeServices({
       navigationRef,

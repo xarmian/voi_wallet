@@ -59,6 +59,7 @@ import { useActiveAccount } from '@/store/walletStore';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { ClaimableItem, toSerializableClaimableItem } from '@/types/claimable';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
+import { CapabilityGate } from '@/components/network/CapabilityGate';
 
 type NavigationProp = NativeStackNavigationProp<
   WalletStackParamList,
@@ -72,7 +73,16 @@ type ClaimableTokensRouteProp = RouteProp<
 const PENDING_REFRESH_DELAY = 8000; // 8 seconds
 const RETRY_REFRESH_DELAY = 5000; // 5 seconds for retry if claimed items still present
 
+/** Claims are on one network: on another the screen shows only a notice. */
 export default function ClaimableTokensScreen() {
+  return (
+    <CapabilityGate capability="claims" title="Claimable Tokens">
+      <ClaimableTokens />
+    </CapabilityGate>
+  );
+}
+
+function ClaimableTokens() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<NavigationProp>();

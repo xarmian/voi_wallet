@@ -1,5 +1,5 @@
 /** Fresh service modules model process restarts; storage survives them. */
-import { VOI_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA } from './chainFixtures';
 
 const mockStorage = new Map<string, string>();
 const mockStore = () => ({

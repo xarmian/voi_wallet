@@ -30,7 +30,8 @@ import { AccountMetadata, AccountType } from '@/types/wallet';
 import {
   VOI_CHAIN_DATA,
   ALGORAND_MAINNET_CHAIN_DATA,
-} from '@/services/walletconnect/config';
+} from '@/services/walletconnect/__tests__/chainFixtures';
+import { setTestNetworksShownResolver } from '@/services/network/config';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
@@ -490,6 +491,53 @@ describe('locked wallet (TASK-438)', () => {
     expect(screen.queryByText('Unlock to review')).toBeNull();
     expect(MultiAccountWalletService.getAllAccounts).toHaveBeenCalled();
   });
+
+  // A hidden test network is never offered: the permissions list it only
+  // once "Show test networks" is on.
+  it.each([
+    [false, 'Networks: Voi Network, Algorand Mainnet'],
+    [true, 'Networks: Voi Network, Algorand Mainnet, Algorand Testnet'],
+  ])(
+    'lists a requested test network only when test networks are shown (%s)',
+    async (shown, networks) => {
+      setTestNetworksShownResolver(() => shown);
+      try {
+        mockGrantValid = true;
+        const testnetProposal = {
+          ...lockedProposal,
+          id: 693,
+          pairingTopic: 'pairing-testnet',
+          optionalNamespaces: {
+            algorand: {
+              chains: [
+                ALGORAND_MAINNET_CHAIN_DATA.chainId,
+                'algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe',
+              ],
+              methods: [],
+              events: [],
+            },
+          },
+        };
+        const screen = await render(
+          <SessionProposalScreen
+            navigation={
+              navigationStub() as unknown as ScreenProps['navigation']
+            }
+            route={
+              {
+                key: 'proposal-route',
+                params: { proposal: testnetProposal },
+              } as any
+            }
+          />
+        );
+        await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+        expect(screen.getByText(networks)).toBeTruthy();
+      } finally {
+        setTestNetworksShownResolver(() => false);
+      }
+    }
+  );
 
   // A namespace keyed by CAIP-2 chain (no `chains` array) names its network
   // in the key; the gate and the permissions list show that network only.

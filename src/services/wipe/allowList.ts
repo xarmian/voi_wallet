@@ -30,7 +30,8 @@ export const ALLOWED_KEYS: Readonly<Record<string, string>> = {
   '@wallet-asset-filter-balance-threshold': 'UI preference: asset filter',
   '@wallet-asset-filter-value-threshold': 'UI preference: asset filter',
   '@wallet-asset-native-tokens-first': 'UI preference: asset list order',
-  '@wallet-asset-network-filter': 'UI preference: asset network filter',
+  '@wallet-cross-network-total':
+    'UI preference: a toggle; the totals it shows are kept in memory only',
   '@voi_wallet_slippage_tolerance': 'swap preference: a number',
   'experimental-features': 'feature toggles, keyed by nothing',
   voi_rate_limits:
@@ -43,8 +44,6 @@ export const ALLOWED_KEYS: Readonly<Record<string, string>> = {
 
 /** General-storage key prefixes kept, with the reason. */
 export const ALLOWED_PREFIXES: Readonly<Record<string, string>> = {
-  '@voi_wallet_token_mappings':
-    'public token-mapping cache (and its timestamp and version)',
   '@update/': 'app update dismissal and validation cache, keyed by update id',
 };
 

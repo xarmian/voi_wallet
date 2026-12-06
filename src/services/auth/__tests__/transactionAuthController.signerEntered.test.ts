@@ -334,8 +334,14 @@ it.each(['missing digest', 'consumed grant'] as const)(
   async (failure) => {
     const req = request(key);
     bind(req);
-    if (failure === 'missing digest') req.networkId = undefined;
-    else expect(reviewGrant.consume(key, digest(req))).toBe(true);
+    // No review digest without the request's own network; the controller
+    // still finds a network for the request, so the digest is what fails.
+    if (failure === 'missing digest') {
+      req.networkId = undefined;
+      req.transferParams = {
+        networkId: NetworkId.VOI_MAINNET,
+      } as UnifiedTransactionRequest['transferParams'];
+    } else expect(reviewGrant.consume(key, digest(req))).toBe(true);
     const controller = new TransactionAuthController();
     await controller.initializeSigningFlow(req);
     expect(await controller.authenticateWithReviewGrant(key)).toBe(false);

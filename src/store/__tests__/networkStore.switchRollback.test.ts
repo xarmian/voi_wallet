@@ -7,6 +7,11 @@ import {
   DEFAULT_NETWORK_ID,
 } from '@/services/network/config';
 
+// networkStore resets the claimables on a switch; that store reaches
+// AsyncStorage, whose native module is absent under jest.
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@/utils/storage', () => ({
   AppStorage: {
     getSelectedNetwork: jest.fn(),

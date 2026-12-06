@@ -31,13 +31,6 @@ import { NetworkService } from '../services/network';
 import { NetworkId } from '../types/network';
 import { getEnvoi, EnvoiNameInfo } from '../services/envoi';
 import { MimirApiService, Arc200TokenMetadata } from '../services/mimir';
-import tokenMappingService from '../services/token-mapping';
-import { isExcludedMappingToken } from '../services/token-mapping/excludedTokens';
-import { MultiNetworkBalanceService } from '../services/network/multi-network';
-import {
-  TokenMapping,
-  MultiNetworkBalance,
-} from '../services/token-mapping/types';
 import { dedupeTransactions } from '@/utils/transactions';
 import {
   AssetSortBy,
@@ -108,24 +101,10 @@ const isLatestTransactionsRequest = (
   token: number
 ): boolean => transactionsRequestSeq.get(accountId) === token;
 
-/**
- * Same generation guard as `transactionsRequestSeq`, for the aggregate
- * multi-network balance. Retry and pull-to-refresh both force a load, so two
- * can overlap; without this an older failure landing after a newer success
- * would replace fresh balances with a stale error banner.
- */
-const multiNetworkRequestSeq = new Map<string, number>();
-
-const nextMultiNetworkRequest = (accountId: string): number => {
-  const next = (multiNetworkRequestSeq.get(accountId) ?? 0) + 1;
-  multiNetworkRequestSeq.set(accountId, next);
-  return next;
+/** Move every per-account request token on, so no in-flight load can commit. */
+const supersedeAll = (seq: Map<string, number>) => {
+  for (const [accountId, token] of seq) seq.set(accountId, token + 1);
 };
-
-const isLatestMultiNetworkRequest = (
-  accountId: string,
-  token: number
-): boolean => multiNetworkRequestSeq.get(accountId) === token;
 
 /**
  * Commit guard for single-network balance fetches (TASK-59 / R-05).
@@ -232,7 +211,6 @@ interface AccountUIState {
    * `recentTransactions` array, so an unscoped field leaks across screens.
    */
   transactionsError: TransactionsError | null;
-  multiNetworkBalanceError: string | null;
   balance?: AccountBalance;
   /** Network that produced balance; committed and cleared with it. */
   balanceNetworkId?: NetworkId;
@@ -273,10 +251,6 @@ interface AccountUIState {
       isLoadingMore: boolean;
     }
   >;
-  // Multi-network balance state
-  multiNetworkBalance?: MultiNetworkBalance;
-  isMultiNetworkBalanceLoading: boolean;
-  multiNetworkBalanceLastUpdated: number;
 }
 
 // Main wallet store state
@@ -314,12 +288,6 @@ interface WalletState {
   // network, so the same numeric ID can be a different asset on Voi vs Algorand.
   assetMetadataCache: Record<string, AssetParams>;
   pendingAssetRequests: Set<string>;
-
-  // Multi-network view mode
-  viewMode: 'single-network' | 'multi-network';
-  assetNetworkFilter: 'all' | 'voi' | 'algorand';
-  tokenMappings: TokenMapping[];
-  isTokenMappingsLoading: boolean;
 
   // Asset filter and sort settings
   assetSortBy: AssetSortBy;
@@ -416,17 +384,6 @@ interface WalletState {
   loadAssetMetadata: (assetIds: number[]) => Promise<void>;
   getAssetMetadata: (assetId: number) => AssetParams | null;
 
-  // Multi-network view mode management
-  setViewMode: (mode: 'single-network' | 'multi-network') => Promise<void>;
-  toggleViewMode: () => Promise<void>;
-  setAssetNetworkFilter: (filter: 'all' | 'voi' | 'algorand') => Promise<void>;
-  loadMultiNetworkBalance: (
-    accountId: string,
-    forceRefresh?: boolean
-  ) => Promise<void>;
-  loadTokenMappings: (forceRefresh?: boolean) => Promise<void>;
-  refreshTokenMappings: () => Promise<void>;
-
   // Asset filter and sort management
   setAssetSortBy: (sortBy: AssetSortBy) => Promise<void>;
   setAssetSortOrder: (sortOrder: AssetSortOrder) => Promise<void>;
@@ -438,7 +395,6 @@ interface WalletState {
 
   // Cache management
   clearSingleNetworkCache: (accountId?: string) => Promise<void>;
-  clearMultiNetworkCache: (accountId?: string) => Promise<void>;
   clearAllBalanceCache: () => Promise<void>;
 
   // Wallet settings
@@ -460,7 +416,6 @@ const createInitialAccountState = (): AccountUIState => ({
   lastError: null,
   balanceError: null,
   transactionsError: null,
-  multiNetworkBalanceError: null,
   recentTransactions: [],
   recentTransactionsScope: null,
   isBalanceLoading: false,
@@ -474,25 +429,15 @@ const createInitialAccountState = (): AccountUIState => ({
     hasMore: true,
     isLoadingMore: false,
   },
-  multiNetworkBalance: undefined,
-  isMultiNetworkBalanceLoading: false,
-  multiNetworkBalanceLastUpdated: 0,
 });
 
 // Helper functions for persistent balance cache
 const BALANCE_CACHE_KEY = '@voi_wallet_balance_cache_v2'; // v2: Network-aware caching
-const MULTI_NETWORK_BALANCE_CACHE_KEY =
-  '@voi_wallet_multi_network_balance_cache';
 
 interface PersistedBalanceData {
   balance: AccountBalance;
   lastUpdated: number;
   networkId: NetworkId; // Track which network this balance is from
-}
-
-interface PersistedMultiNetworkBalanceData {
-  balance: MultiNetworkBalance;
-  lastUpdated: number;
 }
 
 // Generate cache key for single-network balance
@@ -501,11 +446,6 @@ const getSingleNetworkCacheKey = (
   networkId: NetworkId
 ): string => {
   return `${accountId}_single_${networkId}`;
-};
-
-// Generate cache key for multi-network balance
-const getMultiNetworkCacheKey = (accountId: string): string => {
-  return `${accountId}_multi`;
 };
 
 const persistBalanceCache = async (
@@ -664,99 +604,6 @@ const writeBalanceToStorage = async (
   }
 };
 
-// Multi-network balance cache functions
-const persistMultiNetworkBalanceCache = async (
-  balanceCache: Record<string, PersistedMultiNetworkBalanceData>
-) => {
-  try {
-    const serializedData = JSON.stringify(balanceCache, (key, value) => {
-      if (typeof value === 'bigint') {
-        return { __bigint: value.toString() };
-      }
-      return value;
-    });
-    await AsyncStorage.setItem(MULTI_NETWORK_BALANCE_CACHE_KEY, serializedData);
-  } catch (error) {
-    console.warn('Failed to persist multi-network balance cache:', error);
-  }
-};
-
-const loadPersistedMultiNetworkBalanceCache = async (): Promise<
-  Record<string, PersistedMultiNetworkBalanceData>
-> => {
-  try {
-    const cached = await AsyncStorage.getItem(MULTI_NETWORK_BALANCE_CACHE_KEY);
-    if (cached) {
-      const parsed: Record<string, PersistedMultiNetworkBalanceData> =
-        JSON.parse(cached, (key, value) => {
-          if (value && typeof value === 'object' && value.__bigint) {
-            return BigInt(value.__bigint);
-          }
-          return value;
-        });
-      // An entry built while an excluded token was still mapped carries it
-      // inside a merged asset: drop the entry so the next fetch rebuilds it.
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          ([, entry]) =>
-            !entry?.balance?.assets?.some(
-              (asset) =>
-                asset.isMapped &&
-                asset.sourceBalances?.some((source) =>
-                  isExcludedMappingToken(
-                    source.networkId,
-                    source.balance?.assetId
-                  )
-                )
-            )
-        )
-      );
-    }
-  } catch (error) {
-    console.warn(
-      'Failed to load persisted multi-network balance cache:',
-      error
-    );
-  }
-  return {};
-};
-
-const persistMultiNetworkBalanceToStorage = async (
-  accountId: string,
-  balance: MultiNetworkBalance,
-  lastUpdated: number,
-  // The wipe epoch when the balance was fetched: a wipe since then must not
-  // see the previous wallet's balance written back (TASK-492).
-  epoch: number
-) => {
-  try {
-    const cacheKey = getMultiNetworkCacheKey(accountId);
-
-    // Load existing cache
-    const existingCache = await loadPersistedMultiNetworkBalanceCache();
-    // No await between this check and the write below.
-    if (wipedSince(epoch)) return;
-
-    // Update with new balance data
-    const updatedCache = {
-      ...existingCache,
-      [cacheKey]: {
-        balance,
-        lastUpdated,
-      },
-    };
-
-    // Persist the updated cache
-    await persistMultiNetworkBalanceCache(updatedCache);
-  } catch (error) {
-    console.warn(
-      'Failed to persist multi-network balance for account:',
-      accountId,
-      error
-    );
-  }
-};
-
 // Coalescer for the wallet-store initialize(): a single shared in-flight promise
 // so duplicate/concurrent initialize() calls (e.g. HomeScreen's mount effect
 // firing a second time when the remote-signer store finishes initializing) dedupe
@@ -801,10 +648,6 @@ export const useWalletStore = create<WalletState>()(
     pendingTokenRequests: new Set(),
     assetMetadataCache: {},
     pendingAssetRequests: new Set(),
-    viewMode: 'multi-network', // Default to multi-network view
-    assetNetworkFilter: 'all', // Default to showing all networks
-    tokenMappings: [],
-    isTokenMappingsLoading: false,
     assetSortBy: DEFAULT_ASSET_FILTER_SETTINGS.sortBy,
     assetSortOrder: DEFAULT_ASSET_FILTER_SETTINGS.sortOrder,
     assetFilterBalanceThreshold: DEFAULT_ASSET_FILTER_SETTINGS.balanceThreshold,
@@ -838,31 +681,21 @@ export const useWalletStore = create<WalletState>()(
       try {
         set({ isLoading: true, lastError: null });
 
-        // Batch the three mutually-independent cold-boot reads (F-03): the asset
-        // network filter, the asset filter settings (which is itself internally a
-        // single Promise.all over its keys), and the current wallet. They gated
-        // each other only through serial awaits, so they run concurrently here.
+        // Batch the two mutually-independent cold-boot reads (F-03): the asset
+        // filter settings (which is itself internally a single Promise.all over
+        // its keys) and the current wallet. They gated each other only through
+        // serial awaits, so they run concurrently here.
         //
-        // The filter/settings reads keep their ORIGINAL non-fatal semantics: a
-        // failure warns and falls back to defaults WITHOUT aborting wallet load.
-        // They are wrapped in `.catch(() => sentinel)` so they never reject the
+        // The settings read keeps its ORIGINAL non-fatal semantics: a failure
+        // warns and falls back to defaults WITHOUT aborting wallet load. It is
+        // wrapped in `.catch(() => sentinel)` so it never rejects the
         // Promise.all. getCurrentWallet() is intentionally NOT wrapped, so its
-        // rejection still propagates to the outer catch (lastError), exactly as
-        // when it was the third serial await.
+        // rejection still propagates to the outer catch (lastError).
         //
         // Balance-cache loads remain STRICTLY AFTER this — they key into the
         // resolved account list and depend on it, so they must not race ahead of
         // getCurrentWallet.
-        const [persistedFilter, filterSettings, wallet] = await Promise.all([
-          AsyncStorage.getItem('@wallet-asset-network-filter').catch(
-            (error) => {
-              console.warn(
-                'Failed to load persisted asset network filter:',
-                error
-              );
-              return null;
-            }
-          ),
+        const [filterSettings, wallet] = await Promise.all([
           AssetFilterStorage.loadAssetFilterSettings().catch((error) => {
             console.warn(
               'Failed to load persisted asset filter settings:',
@@ -872,15 +705,6 @@ export const useWalletStore = create<WalletState>()(
           }),
           MultiAccountWalletService.getCurrentWallet(),
         ]);
-
-        if (
-          persistedFilter &&
-          ['all', 'voi', 'algorand'].includes(persistedFilter)
-        ) {
-          set({
-            assetNetworkFilter: persistedFilter as 'all' | 'voi' | 'algorand',
-          });
-        }
 
         if (filterSettings) {
           set({
@@ -899,56 +723,36 @@ export const useWalletStore = create<WalletState>()(
             accountStates[account.id] = createInitialAccountState();
           });
 
-          const currentViewMode = get().viewMode;
           const networkService = NetworkService.getInstance();
           const currentNetwork = networkService.getCurrentNetworkId();
 
-          if (currentViewMode === 'multi-network') {
-            // Load multi-network cached balances
-            const persistedMultiCache =
-              await loadPersistedMultiNetworkBalanceCache();
+          // Hydrate the cached balances for the active network.
+          const hydrationEpoch = balanceEpoch;
+          const persistedCache = await loadPersistedBalanceCache();
+          const hydrate = isHydrationCurrent(currentNetwork, hydrationEpoch);
 
-            wallet.accounts.forEach((account) => {
-              const cacheKey = getMultiNetworkCacheKey(account.id);
-              const persistedData = persistedMultiCache[cacheKey];
+          wallet.accounts.forEach((account) => {
+            const cacheKey = getSingleNetworkCacheKey(
+              account.id,
+              currentNetwork
+            );
+            const persistedData = persistedCache[cacheKey];
 
-              if (persistedData && persistedData.balance) {
-                accountStates[account.id] = {
-                  ...accountStates[account.id],
-                  multiNetworkBalance: persistedData.balance,
-                  multiNetworkBalanceLastUpdated: persistedData.lastUpdated,
-                };
-              }
-            });
-          } else {
-            // Load single-network cached balances
-            const hydrationEpoch = balanceEpoch;
-            const persistedCache = await loadPersistedBalanceCache();
-            const hydrate = isHydrationCurrent(currentNetwork, hydrationEpoch);
-
-            wallet.accounts.forEach((account) => {
-              const cacheKey = getSingleNetworkCacheKey(
-                account.id,
-                currentNetwork
-              );
-              const persistedData = persistedCache[cacheKey];
-
-              // Verify the cached data is for the current network
-              if (
-                hydrate &&
-                persistedData &&
-                persistedData.balance &&
-                persistedData.networkId === currentNetwork
-              ) {
-                accountStates[account.id] = {
-                  ...accountStates[account.id],
-                  balance: persistedData.balance,
-                  balanceNetworkId: persistedData.networkId,
-                  balanceLastUpdated: persistedData.lastUpdated,
-                };
-              }
-            });
-          }
+            // Verify the cached data is for the current network
+            if (
+              hydrate &&
+              persistedData &&
+              persistedData.balance &&
+              persistedData.networkId === currentNetwork
+            ) {
+              accountStates[account.id] = {
+                ...accountStates[account.id],
+                balance: persistedData.balance,
+                balanceNetworkId: persistedData.networkId,
+                balanceLastUpdated: persistedData.lastUpdated,
+              };
+            }
+          });
 
           if (wipedSince(epoch)) return;
           set({
@@ -2886,243 +2690,6 @@ export const useWalletStore = create<WalletState>()(
       return assetMetadataCache[`${networkId}:${assetId}`] || null;
     },
 
-    // Multi-network view mode management
-    setViewMode: async (mode: 'single-network' | 'multi-network') => {
-      const { viewMode: currentMode, wallet } = get();
-
-      if (currentMode === mode) {
-        return; // Already in this mode
-      }
-
-      set({ viewMode: mode });
-
-      // Load appropriate cached data for the new mode
-      if (wallet) {
-        const networkService = NetworkService.getInstance();
-        const currentNetwork = networkService.getCurrentNetworkId();
-
-        if (mode === 'multi-network') {
-          // Load multi-network cached data
-          const multiCache = await loadPersistedMultiNetworkBalanceCache();
-          const updatedStates = { ...get().accountStates };
-
-          wallet.accounts.forEach((account) => {
-            const cacheKey = getMultiNetworkCacheKey(account.id);
-            const cachedData = multiCache[cacheKey];
-
-            if (cachedData) {
-              updatedStates[account.id] = {
-                ...updatedStates[account.id],
-                multiNetworkBalance: cachedData.balance,
-                multiNetworkBalanceLastUpdated: cachedData.lastUpdated,
-              };
-            }
-          });
-
-          set({ accountStates: updatedStates });
-        } else {
-          // Load single-network cached data
-          const hydrationEpoch = balanceEpoch;
-          const singleCache = await loadPersistedBalanceCache();
-          if (!isHydrationCurrent(currentNetwork, hydrationEpoch)) return;
-          const updatedStates = { ...get().accountStates };
-
-          wallet.accounts.forEach((account) => {
-            const cacheKey = getSingleNetworkCacheKey(
-              account.id,
-              currentNetwork
-            );
-            const cachedData = singleCache[cacheKey];
-
-            if (cachedData && cachedData.networkId === currentNetwork) {
-              updatedStates[account.id] = {
-                ...updatedStates[account.id],
-                balance: cachedData.balance,
-                balanceNetworkId: cachedData.networkId,
-                balanceLastUpdated: cachedData.lastUpdated,
-              };
-            }
-          });
-
-          set({ accountStates: updatedStates });
-        }
-      }
-    },
-
-    toggleViewMode: async () => {
-      const { viewMode, setViewMode } = get();
-      const newMode =
-        viewMode === 'single-network' ? 'multi-network' : 'single-network';
-      await setViewMode(newMode);
-    },
-
-    setAssetNetworkFilter: async (filter: 'all' | 'voi' | 'algorand') => {
-      set({ assetNetworkFilter: filter });
-
-      // Persist to AsyncStorage
-      try {
-        await AsyncStorage.setItem('@wallet-asset-network-filter', filter);
-      } catch (error) {
-        console.error('Failed to persist asset network filter:', error);
-      }
-    },
-
-    loadMultiNetworkBalance: async (
-      accountId: string,
-      forceRefresh = false
-    ) => {
-      // TASK-492: none starts during a wipe (the account is the previous wallet's).
-      if (wipedSince(wipeEpoch())) return;
-      // 0 = not yet issued; see nextMultiNetworkRequest.
-      let requestToken = 0;
-      try {
-        const { accountStates, tokenMappings } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
-        // Define cache expiry time
-        const CACHE_EXPIRY_MS = 30 * 1000; // 30 seconds
-        const now = Date.now();
-        const isCacheExpired =
-          now - accountState.multiNetworkBalanceLastUpdated > CACHE_EXPIRY_MS;
-        const hasExistingBalance = !!accountState.multiNetworkBalance;
-
-        // Use cache if available and not expired
-        if (!forceRefresh && hasExistingBalance && !isCacheExpired) {
-          return;
-        }
-
-        requestToken = nextMultiNetworkRequest(accountId);
-
-        // Get account address
-        const account = await MultiAccountWalletService.getAccount(accountId);
-
-        // Same reasoning as the transaction loaders: re-check freshness before
-        // any write, or a stale request re-raises the loading flag and its own
-        // response is then discarded, stranding the UI in a spinner.
-        if (!isLatestMultiNetworkRequest(accountId, requestToken)) return;
-
-        // Determine loading state based on cache availability
-        const shouldShowLoading = !hasExistingBalance || forceRefresh;
-
-        // Set loading state
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...(get().accountStates[accountId] ?? accountState),
-              isMultiNetworkBalanceLoading: shouldShowLoading,
-              lastError: null,
-              multiNetworkBalanceError: null,
-            },
-          },
-        });
-
-        // Ensure token mappings are loaded
-        if (tokenMappings.length === 0) {
-          await get().loadTokenMappings();
-        }
-
-        // Fetch multi-network balance
-        const multiNetworkBalance =
-          await MultiNetworkBalanceService.getAggregatedBalance(
-            account.address
-          );
-
-        if (!isLatestMultiNetworkRequest(accountId, requestToken)) return;
-
-        set({
-          accountStates: {
-            ...get().accountStates,
-            [accountId]: {
-              ...get().accountStates[accountId],
-              multiNetworkBalance,
-              isMultiNetworkBalanceLoading: false,
-              multiNetworkBalanceLastUpdated: now,
-            },
-          },
-        });
-
-        // Persist the multi-network balance cache
-        const persistEpoch = wipeEpoch();
-        setTimeout(() => {
-          persistMultiNetworkBalanceToStorage(
-            accountId,
-            multiNetworkBalance,
-            now,
-            persistEpoch
-          );
-        }, 0);
-      } catch (error) {
-        // A superseded request must not replace a newer success with an error.
-        if (
-          requestToken &&
-          !isLatestMultiNetworkRequest(accountId, requestToken)
-        ) {
-          console.error(
-            '[WalletStore] Stale multi-network balance load failed:',
-            redactError(error)
-          );
-          return;
-        }
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-        set({
-          accountStates: {
-            ...accountStates,
-            [accountId]: {
-              ...accountState,
-              lastError:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to load multi-network balance',
-              multiNetworkBalanceError:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to load multi-network balance',
-              isMultiNetworkBalanceLoading: false,
-            },
-          },
-        });
-        console.error(
-          '[WalletStore] Failed to load multi-network balance:',
-          redactError(error)
-        );
-      }
-    },
-
-    loadTokenMappings: async (forceRefresh = false) => {
-      try {
-        const { isTokenMappingsLoading } = get();
-
-        // Prevent concurrent loading
-        if (isTokenMappingsLoading) {
-          return;
-        }
-
-        set({ isTokenMappingsLoading: true });
-
-        const mappings =
-          await tokenMappingService.getTokenMappings(forceRefresh);
-
-        set({
-          tokenMappings: mappings,
-          isTokenMappingsLoading: false,
-        });
-
-        console.log(`[WalletStore] Loaded ${mappings.length} token mappings`);
-      } catch (error) {
-        set({ isTokenMappingsLoading: false });
-        console.error('[WalletStore] Failed to load token mappings:', error);
-        throw error;
-      }
-    },
-
-    refreshTokenMappings: async () => {
-      await get().loadTokenMappings(true);
-    },
-
     // Asset filter and sort management
     setAssetSortBy: async (sortBy: AssetSortBy) => {
       set({ assetSortBy: sortBy });
@@ -3235,7 +2802,6 @@ export const useWalletStore = create<WalletState>()(
               lastError: null,
               balanceError: null,
               transactionsError: null,
-              multiNetworkBalanceError: null,
             },
           },
         });
@@ -3252,10 +2818,13 @@ export const useWalletStore = create<WalletState>()(
         // fetches: it discards the account's balance, so a deferred persist
         // queued behind it must skip (re-checked right before the write)
         // rather than re-add the entry. The all-accounts clear deliberately
-        // does NOT invalidate: its caller is networkStore.switchNetwork, which
-        // already invalidated every old-network fetch BEFORE switching, and
-        // runs this clear AFTER the switch — invalidating here would also drop
-        // legitimate loads already issued for the new network.
+        // does NOT invalidate balance fetches: its caller is
+        // networkStore.switchNetwork, which already invalidated every
+        // old-network fetch BEFORE switching, and runs this clear AFTER the
+        // switch — invalidating here would also drop legitimate loads already
+        // issued for the new network. Transaction loads are superseded here
+        // instead, in the same tick as the network is published, before any
+        // load for the new network can start.
         if (accountId) {
           invalidateAccountBalanceRequests(accountId);
         }
@@ -3289,22 +2858,30 @@ export const useWalletStore = create<WalletState>()(
             });
           }
         } else {
-          // Clear ALL single-network account balances from state first,
-          // synchronously, BUT preserve multi-network balance since that's
-          // network-independent. The network store publishes the new network
-          // just before calling this, so the old network's balances must be
-          // gone in the same tick, before any await, or a render in between
-          // shows them under the new network's token and icon.
+          // Clear ALL account balances and transaction history from state
+          // first, synchronously. The network store publishes the new network
+          // just before calling this, so the old network's balances and
+          // transactions must be gone in the same tick, before any await, or a
+          // render in between shows them under the new network's token and
+          // icon. Every in-flight transaction load was issued on the old
+          // network, so it is superseded here and can commit nothing.
+          supersedeAll(transactionsRequestSeq);
           const { accountStates } = get();
           const updatedStates: Record<string, AccountUIState> = {};
           Object.keys(accountStates).forEach((id) => {
             updatedStates[id] = {
               ...accountStates[id],
-              balance: undefined, // Clear single-network balance
+              balance: undefined,
               balanceNetworkId: undefined,
               balanceLastUpdated: 0,
               isBalanceLoading: false,
-              // Keep multiNetworkBalance and multiNetworkBalanceLastUpdated intact
+              recentTransactions: [],
+              recentTransactionsScope: null,
+              transactionsPagination: { hasMore: true, isLoadingMore: false },
+              assetTransactionsPagination: undefined,
+              transactionsError: null,
+              isTransactionsLoading: false,
+              transactionsLoadScope: null,
             };
           });
           set({ accountStates: updatedStates });
@@ -3327,58 +2904,13 @@ export const useWalletStore = create<WalletState>()(
       }
     },
 
-    clearMultiNetworkCache: async (accountId?: string) => {
-      try {
-        const cache = await loadPersistedMultiNetworkBalanceCache();
-
-        if (accountId) {
-          // Clear cache for specific account
-          const cacheKey = getMultiNetworkCacheKey(accountId);
-          const filteredCache = { ...cache };
-          delete filteredCache[cacheKey];
-          await persistMultiNetworkBalanceCache(filteredCache);
-
-          // Also clear from state
-          const { accountStates } = get();
-          if (accountStates[accountId]) {
-            set({
-              accountStates: {
-                ...accountStates,
-                [accountId]: {
-                  ...accountStates[accountId],
-                  multiNetworkBalance: undefined,
-                  multiNetworkBalanceLastUpdated: 0,
-                },
-              },
-            });
-          }
-        } else {
-          // Clear all multi-network cache
-          await AsyncStorage.removeItem(MULTI_NETWORK_BALANCE_CACHE_KEY);
-        }
-
-        console.log(
-          '[WalletStore] Cleared multi-network cache',
-          accountId ? `for ${accountId}` : '(all)'
-        );
-      } catch (error) {
-        console.error(
-          '[WalletStore] Failed to clear multi-network cache:',
-          error
-        );
-      }
-    },
-
     clearAllBalanceCache: async () => {
       try {
         // Same chain + invalidation as clearSingleNetworkCache (TASK-59).
         invalidateBalanceRequests();
-        await Promise.all([
-          enqueueBalanceCacheOp(() =>
-            AsyncStorage.removeItem(BALANCE_CACHE_KEY)
-          ),
-          AsyncStorage.removeItem(MULTI_NETWORK_BALANCE_CACHE_KEY),
-        ]);
+        await enqueueBalanceCacheOp(() =>
+          AsyncStorage.removeItem(BALANCE_CACHE_KEY)
+        );
 
         // Clear all balance state
         const { accountStates } = get();
@@ -3389,8 +2921,6 @@ export const useWalletStore = create<WalletState>()(
             balance: undefined,
             balanceNetworkId: undefined,
             balanceLastUpdated: 0,
-            multiNetworkBalance: undefined,
-            multiNetworkBalanceLastUpdated: 0,
           };
         });
 
@@ -3427,7 +2957,6 @@ const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze({
   lastError: null,
   balanceError: null,
   transactionsError: null,
-  multiNetworkBalanceError: null,
   recentTransactions: [],
   recentTransactionsScope: null,
   isBalanceLoading: false,
@@ -3437,9 +2966,6 @@ const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze({
   transactionsLoadScope: null,
   envoiName: null,
   isEnvoiLoading: false,
-  multiNetworkBalance: undefined,
-  isMultiNetworkBalanceLoading: false,
-  multiNetworkBalanceLastUpdated: 0,
 });
 
 // Cache filtered account lists by wallet object identity to keep references stable
@@ -3690,8 +3216,6 @@ export const clearWalletUICache = () => {
   accountBalanceCache.clear();
   balanceReloadFunctions.clear();
   envoiNameCache.clear();
-  multiNetworkBalanceCache.clear();
-  multiNetworkReloadFunctions.clear();
 
   // Reset active account cache
   lastActiveAccountId = undefined;
@@ -3751,18 +3275,6 @@ export const useAccountEnvoiName = (accountId: string) =>
 export const useRefreshAllEnvoiNames = () =>
   useWalletStore((state) => state.refreshAllEnvoiNames);
 
-// Multi-network view mode hooks
-export const useViewMode = () => useWalletStore((state) => state.viewMode);
-
-export const useIsMultiNetworkView = () =>
-  useWalletStore((state) => state.viewMode === 'multi-network');
-
-export const useAssetNetworkFilter = () =>
-  useWalletStore((state) => state.assetNetworkFilter);
-
-export const useTokenMappings = () =>
-  useWalletStore((state) => state.tokenMappings);
-
 // Asset filter and sort hooks
 export const useAssetSortBy = () =>
   useWalletStore((state) => state.assetSortBy);
@@ -3814,56 +3326,6 @@ export const useAssetFilterSettings = () =>
     }
 
     return lastAssetFilterSettings;
-  });
-
-// Cache for multi-network balance results to keep references stable
-const multiNetworkBalanceCache = new Map<
-  string,
-  {
-    accountState: AccountUIState | undefined;
-    result: {
-      balance: MultiNetworkBalance | undefined;
-      isLoading: boolean;
-      lastUpdated: number;
-      error: string | null;
-      reload: () => Promise<void>;
-    };
-  }
->();
-
-// Stable reload functions for the multi-network balance, keyed by account, so
-// the hook result keeps a stable identity across renders.
-const multiNetworkReloadFunctions = new Map<string, () => Promise<void>>();
-
-export const useMultiNetworkBalance = (accountId: string) =>
-  useWalletStore((state) => {
-    const accountState = state.accountStates[accountId];
-
-    // Check if we have a cached result for this account and state
-    const cached = multiNetworkBalanceCache.get(accountId);
-    if (cached && cached.accountState === accountState) {
-      return cached.result;
-    }
-
-    let reloadFunction = multiNetworkReloadFunctions.get(accountId);
-    if (!reloadFunction) {
-      reloadFunction = () => state.loadMultiNetworkBalance(accountId, true);
-      multiNetworkReloadFunctions.set(accountId, reloadFunction);
-    }
-
-    // Create new result and cache it
-    const result = {
-      balance: accountState?.multiNetworkBalance,
-      isLoading: accountState?.isMultiNetworkBalanceLoading ?? false,
-      lastUpdated: accountState?.multiNetworkBalanceLastUpdated ?? 0,
-      // TASK-40: this hook previously had no error field at all, so a failed
-      // aggregate-balance load was indistinguishable from an empty wallet.
-      error: accountState?.multiNetworkBalanceError ?? null,
-      reload: reloadFunction,
-    } as const;
-
-    multiNetworkBalanceCache.set(accountId, { accountState, result });
-    return result;
   });
 
 export type { RekeyState } from '@/services/wallet/rekeyState';
@@ -3941,13 +3403,8 @@ export const useRekeyState = (address: string, networkId: NetworkId) => {
   );
 };
 
-/** Move every per-account request token on, so no in-flight load can commit. */
-const supersedeAll = (seq: Map<string, number>) => {
-  for (const [accountId, token] of seq) seq.set(accountId, token + 1);
-};
-
 // TASK-492: forget the previous wallet without persisting. Every in-flight
-// balance, multi-network and transactions load is superseded first, so none
+// balance and transactions load is superseded first, so none
 // can commit (or persist) into the reset store.
 registerWipeReset('wallet', () => {
   // A call after the wipe starts a fresh pass instead of joining one that
@@ -3955,7 +3412,6 @@ registerWipeReset('wallet', () => {
   walletInitializationPromise = null;
   invalidateBalanceRequests();
   supersedeAll(transactionsRequestSeq);
-  supersedeAll(multiNetworkRequestSeq);
   balanceLoadsInFlight.clear();
   forcedBalanceFollowUps.clear();
   clearWalletUICache();

@@ -32,8 +32,7 @@ import {
   WalletConnectService,
   SessionProposal,
   getNetworkNameByChainId,
-  VOI_CHAIN_DATA,
-  ALGORAND_MAINNET_CHAIN_DATA,
+  supportedChainIds,
 } from '@/services/walletconnect';
 import { resolveV1Chain } from '@/services/walletconnect/v1/config';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
@@ -442,10 +441,8 @@ export function ConnectReview({
     // v2 permissions - collect all chains and methods across namespaces
     const allChains = new Set<string>();
     const allMethods = new Set<string>();
-    const supportedChainIds = [
-      VOI_CHAIN_DATA.chainId,
-      ALGORAND_MAINNET_CHAIN_DATA.chainId,
-    ];
+    // The chains offered now: a hidden test network is never listed.
+    const offeredChains = supportedChainIds();
 
     // Collect chains (a `chains` array or a chain key) from required, then
     // optional, namespaces; only supported chains are shown.
@@ -453,7 +450,7 @@ export function ConnectReview({
       ...namespaceChains(proposal!.requiredNamespaces),
       ...namespaceChains(proposal!.optionalNamespaces),
     ].forEach((chain) => {
-      if (supportedChainIds.includes(chain)) {
+      if (offeredChains.includes(chain)) {
         allChains.add(chain);
       }
     });

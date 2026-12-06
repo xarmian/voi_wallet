@@ -81,10 +81,6 @@ jest.mock('@/services/secure/keyManager', () => ({
       mockResolveSigningRoute(...args),
   },
 }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-}));
 jest.mock('@/services/swap', () => ({
   SwapService: {
     getProvider: () => ({

@@ -1,7 +1,9 @@
 /**
  * TASK-435 — Network as a pushed screen: status refreshes on open, a confirmed
- * switch refreshes balances and goes back, a failed switch stays, and leaving
- * is blocked while a switch is in flight.
+ * switch goes through switchNetworkByPerson (which resets navigation to the
+ * tab roots and refreshes balances), a failed switch stays, and leaving is
+ * blocked while a switch is in flight. Two settings sit under the list: "Show
+ * test networks" and "Show total across networks", both off by default.
  */
 
 import React from 'react';
@@ -33,10 +35,12 @@ jest.mock('@/store/networkStore', () => ({
   useAvailableNetworks: () => ['voi-mainnet', 'algorand-mainnet'],
   useIsNetworkSwitching: () => mockIsSwitching,
   useNetworkStore: Object.assign(
-    () => ({
-      switchNetwork: mockSwitchNetwork,
-      refreshNetworkStatus: mockRefreshNetworkStatus,
-    }),
+    (selector: (state: object) => unknown) =>
+      selector({
+        switchNetwork: mockSwitchNetwork,
+        refreshNetworkStatus: mockRefreshNetworkStatus,
+        status: {},
+      }),
     { getState: () => ({ status: {}, isSwitching: mockIsSwitching }) }
   ),
 }));
@@ -45,9 +49,14 @@ jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: (state: object) => unknown) =>
     selector({ refreshAllBalances: mockRefreshAllBalances }),
 }));
+const mockSwitchNetworkByPerson = jest.fn();
+jest.mock('@/services/network/switchByPerson', () => ({
+  switchNetworkByPerson: (id: string) => mockSwitchNetworkByPerson(id),
+}));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: (id: string) => ({
     name: id === 'voi-mainnet' ? 'Voi' : 'Algorand',
+    kind: 'mainnet',
     nativeToken: 'X',
     nativeTokenName: 'X',
     color: '#000',
@@ -55,6 +64,20 @@ jest.mock('@/services/network/config', () => ({
   }),
   getNetworkDisplayName: (id: string) =>
     id === 'voi-mainnet' ? 'Voi' : 'Algorand',
+}));
+let mockShowTestNetworks = false;
+const mockSetTestNetworksShown = jest.fn();
+jest.mock('@/store/experimentalStore', () => ({
+  useShowTestNetworks: () => mockShowTestNetworks,
+}));
+jest.mock('@/services/network/testNetworks', () => ({
+  setTestNetworksShown: (shown: boolean) => mockSetTestNetworksShown(shown),
+}));
+let mockTotalEnabled = false;
+const mockSetTotalEnabled = jest.fn();
+jest.mock('@/store/crossNetworkTotalStore', () => ({
+  useCrossNetworkTotalStore: (selector: (state: object) => unknown) =>
+    selector({ enabled: mockTotalEnabled, setEnabled: mockSetTotalEnabled }),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -79,8 +102,13 @@ beforeEach(() => {
   mockNavigation.goBack.mockReset();
   mockNavigation.setOptions.mockReset();
   mockSwitchNetwork.mockReset().mockResolvedValue(undefined);
+  mockSwitchNetworkByPerson.mockReset().mockResolvedValue(undefined);
   mockRefreshNetworkStatus.mockReset().mockResolvedValue(undefined);
   mockRefreshAllBalances.mockReset().mockResolvedValue(undefined);
+  mockShowTestNetworks = false;
+  mockSetTestNetworksShown.mockReset().mockResolvedValue(undefined);
+  mockTotalEnabled = false;
+  mockSetTotalEnabled.mockReset();
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -101,34 +129,24 @@ it('refreshes every network status once on open', async () => {
   expect(mockRefreshNetworkStatus).toHaveBeenCalledWith('algorand-mainnet');
 });
 
-it('switches, refreshes balances, then goes back', async () => {
+it('switches through switchNetworkByPerson, which resets navigation to the tab roots', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const view = await render(<NetworkSettingsScreen />);
 
   await fireEvent.press(view.getByText('Algorand'));
   await confirmSwitch(alert);
 
-  expect(mockSwitchNetwork).toHaveBeenCalledWith('algorand-mainnet');
-  expect(mockRefreshAllBalances).toHaveBeenCalledTimes(1);
-  expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
-});
-
-it('does not go back when the user already left during the refresh', async () => {
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  mockRefreshAllBalances.mockImplementation(async () => {
-    mockFocused = false;
-  });
-  const view = await render(<NetworkSettingsScreen />);
-
-  await fireEvent.press(view.getByText('Algorand'));
-  await confirmSwitch(alert);
-
+  expect(mockSwitchNetworkByPerson).toHaveBeenCalledWith('algorand-mainnet');
+  expect(mockSwitchNetworkByPerson).toHaveBeenCalledTimes(1);
+  // The reset (inside switchNetworkByPerson) puts Settings at its root; the
+  // screen neither switches by itself nor pops itself.
+  expect(mockSwitchNetwork).not.toHaveBeenCalled();
   expect(mockNavigation.goBack).not.toHaveBeenCalled();
 });
 
 it('stays on the screen when the switch fails', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  mockSwitchNetwork.mockRejectedValue(new Error('node down'));
+  mockSwitchNetworkByPerson.mockRejectedValue(new Error('node down'));
   const view = await render(<NetworkSettingsScreen />);
 
   await fireEvent.press(view.getByText('Algorand'));
@@ -163,5 +181,64 @@ it('lets the user leave when no switch is in flight', async () => {
   expect(preventDefault).not.toHaveBeenCalled();
   expect(mockNavigation.setOptions).toHaveBeenLastCalledWith({
     gestureEnabled: true,
+  });
+});
+
+describe('the settings under the list', () => {
+  it('both are off by default', async () => {
+    const view = await render(<NetworkSettingsScreen />);
+    expect(view.getByLabelText('Show test networks').props.value).toBe(false);
+    expect(view.getByLabelText('Show total across networks').props.value).toBe(
+      false
+    );
+  });
+
+  it.each([true, false])(
+    'Show test networks set to %s goes through setTestNetworksShown',
+    async (shown) => {
+      mockShowTestNetworks = !shown;
+      const view = await render(<NetworkSettingsScreen />);
+      await act(async () => {
+        fireEvent(
+          view.getByLabelText('Show test networks'),
+          'valueChange',
+          shown
+        );
+      });
+      expect(mockSetTestNetworksShown).toHaveBeenCalledWith(shown);
+      expect(mockSetTestNetworksShown).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('a failed fallback switch is reported, and the setting stays on', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockShowTestNetworks = true;
+    mockSetTestNetworksShown.mockRejectedValue(new Error('node down'));
+    const view = await render(<NetworkSettingsScreen />);
+    await act(async () => {
+      fireEvent(
+        view.getByLabelText('Show test networks'),
+        'valueChange',
+        false
+      );
+    });
+    expect(alert).toHaveBeenLastCalledWith(
+      'Network Switch Failed',
+      'node down',
+      expect.any(Array)
+    );
+    expect(view.getByLabelText('Show test networks').props.value).toBe(true);
+  });
+
+  it('Show total across networks sets the preference', async () => {
+    const view = await render(<NetworkSettingsScreen />);
+    await act(async () => {
+      fireEvent(
+        view.getByLabelText('Show total across networks'),
+        'valueChange',
+        true
+      );
+    });
+    expect(mockSetTotalEnabled).toHaveBeenCalledWith(true);
   });
 });

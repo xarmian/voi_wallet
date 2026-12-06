@@ -53,6 +53,11 @@ const KNOWN_WIPED_KEYS = new Set([
   '@voi_wallet_balance_cache_v2',
   '@voi_wallet_multi_network_balance_cache',
   'voi_transaction_cache',
+  // The retired combined view's storage (removed at launch, retiredPrefs.ts).
+  '@wallet-asset-network-filter',
+  '@voi_wallet_token_mappings',
+  '@voi_wallet_token_mappings_timestamp',
+  '@voi_wallet_token_mappings_version',
   // Notifications.
   '@voi_wallet/last_handled_notification',
   // The Home offer to turn on notifications comes back for a fresh wallet.

@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 import AccountAvatar from '../AccountAvatar';
 import { AccountMetadata, AccountType } from '@/types/wallet';
@@ -90,5 +91,65 @@ it.each([
     );
     expect(Boolean(view.queryByText('lock-closed'))).toBe(shown);
     expect(view.queryByText('key')).toBeNull();
+  }
+);
+
+// A status that couldn't be read shows a neutral question mark, named for a
+// screen reader, instead of the lock.
+it('loading with an unreadable status shows the unknown indicator', async () => {
+  const { recordRekeyObservation, clearRekeyDisplayStatus } =
+    await import('@/store/rekeyDisplayStatus');
+  clearRekeyDisplayStatus();
+  recordRekeyObservation('SOURCE', NetworkId.ALGORAND_MAINNET, null);
+  jest
+    .mocked(useRekeyState)
+    .mockReturnValue({ status: 'loading' } as ReturnType<typeof useRekeyState>);
+  const view = await render(
+    <AccountAvatar
+      address="SOURCE"
+      account={{ type: AccountType.STANDARD } as AccountMetadata}
+      useEnvoiAvatar={false}
+    />
+  );
+  expect(view.getByText('help-circle')).toBeTruthy();
+  expect(view.getByLabelText('Rekey status unknown')).toBeTruthy();
+  expect(view.queryByText('lock-closed')).toBeNull();
+  expect(view.queryByText('key')).toBeNull();
+});
+
+// The identicon draws its marks on a 4x4 grid. The indicator keeps to the
+// top-right corner cell, which lies mostly outside the circle, so it never
+// half-covers a mark in the cells beside it (a mark peeking out from under it).
+it.each([24, 40, 80])(
+  'keeps the unknown indicator inside the corner cell at size %i',
+  async (size) => {
+    const { recordRekeyObservation, clearRekeyDisplayStatus } =
+      await import('@/store/rekeyDisplayStatus');
+    clearRekeyDisplayStatus();
+    recordRekeyObservation('SOURCE', NetworkId.ALGORAND_MAINNET, null);
+    jest
+      .mocked(useRekeyState)
+      .mockReturnValue({ status: 'loading' } as ReturnType<
+        typeof useRekeyState
+      >);
+    const view = await render(
+      <AccountAvatar
+        address="SOURCE"
+        size={size}
+        account={{ type: AccountType.STANDARD } as AccountMetadata}
+        useEnvoiAvatar={false}
+      />
+    );
+    const style = StyleSheet.flatten(
+      view.getByLabelText('Rekey status unknown').props.style
+    );
+    const diameter = style.width as number;
+    const top = style.top as number;
+    const right = style.right as number;
+    // Bottom edge above the second row; left edge right of the third column.
+    expect(top + diameter).toBeLessThanOrEqual(size / 4 + 1e-9);
+    expect(size - right - diameter).toBeGreaterThanOrEqual(
+      (3 * size) / 4 - 1e-9
+    );
   }
 );

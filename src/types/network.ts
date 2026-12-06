@@ -36,6 +36,8 @@ export interface NetworkFeatures {
 export interface NetworkConfiguration {
   id: NetworkId;
   name: string;
+  /** The name where room is short (the header badge): "Voi" for "Voi Network". */
+  shortName: string;
   kind: 'mainnet' | 'testnet' | 'custom';
   color: string;
   nativeToken: string;
@@ -54,6 +56,8 @@ export interface NetworkConfiguration {
     block: string;
   };
   uriAliases: string[];
+  /** ARC-0090 URI schemes that mean this network when a URI names none. */
+  uriSchemes: string[];
   walletConnectV1ChainIds?: number[];
   scanOnRestore: boolean;
   capabilities: NetworkCapabilities;

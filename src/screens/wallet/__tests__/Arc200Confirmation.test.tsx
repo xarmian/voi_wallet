@@ -82,7 +82,6 @@ jest.mock('@react-navigation/native', () => ({
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
-  useMultiNetworkBalance: () => ({}),
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',

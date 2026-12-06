@@ -24,7 +24,7 @@ import { reviewGrant } from '@/services/auth/reviewGrant';
 import type { NavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { AccountType } from '@/types/wallet';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
-import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from '../config';
+import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
 import { NetworkId } from '@/types/network';
 import {
   SignRequestController,

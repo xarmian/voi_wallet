@@ -50,6 +50,8 @@ import {
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
+import { NETWORK_CONFIGURATIONS } from '@/services/network/config';
+import { visibleTabs, type TabName } from '@/navigation/tabVisibility';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
@@ -95,6 +97,24 @@ export interface DeepLinkRoute {
 const INVALID_LINK_TITLE = 'Invalid Link';
 const INVALID_LINK_MESSAGE =
   'This link could not be read. It may be incomplete or damaged.';
+
+// The tabs a network can hide, with how to say it isn't there.
+const HIDEABLE_TABS: Partial<Record<TabName, string>> = {
+  Friends: "Messaging isn't",
+  NFTs: "NFTs aren't",
+};
+
+/**
+ * The tab a route opens when the active network doesn't show it (Friends or
+ * NFTs on a network without messaging or NFTs), else null.
+ */
+function hiddenTabOf(route: DeepLinkRoute): TabName | null {
+  if (route.screen !== 'Main') return null;
+  const tab = route.params?.screen as TabName | undefined;
+  if (!tab || !(tab in HIDEABLE_TABS)) return null;
+  const cfg = NETWORK_CONFIGURATIONS[useNetworkStore.getState().currentNetwork];
+  return cfg && !visibleTabs(cfg).includes(tab) ? tab : null;
+}
 
 // Cross-platform alert helper
 const showAlert = (
@@ -488,6 +508,14 @@ export class DeepLinkService {
       case 'message':
         // Navigate to MessagesInbox first (handles initialization), then to Chat
         if (data.sender) {
+          // No messaging on the active network: say so, and touch nothing.
+          if (
+            this.refuseHiddenTab({
+              screen: 'Main',
+              params: { screen: 'Friends' },
+            })
+          )
+            break;
           // If receiver is provided, switch to that account first
           let openChat = true;
           if (data.receiver) {
@@ -1408,10 +1436,26 @@ export class DeepLinkService {
     return match ? match[1] : null;
   }
 
+  /**
+   * A route to a tab the active network hides is not delivered: the person is
+   * told the feature isn't available on that network. True when refused.
+   */
+  private refuseHiddenTab(route: DeepLinkRoute): boolean {
+    const tab = hiddenTabOf(route);
+    if (!tab) return false;
+    const { currentNetwork } = useNetworkStore.getState();
+    void showAlert(
+      'Not Available',
+      `${HIDEABLE_TABS[tab]} available on ${NETWORK_CONFIGURATIONS[currentNetwork].name}.`
+    );
+    return true;
+  }
+
   private async navigateToRoute(
     route: DeepLinkRoute,
     options?: { replace?: boolean; push?: true }
   ): Promise<boolean> {
+    if (this.refuseHiddenTab(route)) return false;
     // Log route name + param keys only; param values can carry
     // recipient addresses, amounts, notes and keyreg key material.
     console.log(

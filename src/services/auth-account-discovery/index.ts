@@ -10,7 +10,7 @@ import { NetworkService } from '@/services/network';
 import {
   getNetworkConfig,
   getNetworkDisplayName,
-  AVAILABLE_NETWORKS,
+  getAvailableNetworks,
 } from '@/services/network/config';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { redactAddress, redactError } from '@/utils/logRedaction';
@@ -37,7 +37,7 @@ export class AuthAccountDiscoveryService {
   ): Promise<AuthAccountDiscoveryResult> {
     const {
       ledgerAddresses,
-      networks = AVAILABLE_NETWORKS,
+      networks = getAvailableNetworks(),
       includeExisting = true,
       strict = false,
     } = request;

@@ -75,8 +75,9 @@ const GENESIS_HASH_HEX_TO_NETWORK: ReadonlyMap<string, NetworkId> = new Map(
  * Resolve the network a DECODED transaction belongs to from its genesis hash.
  * Returns `null` for an absent, malformed, or unsupported genesis hash — the
  * caller must treat that as a rejection, never as "assume the active network".
+ * Exported for tests only.
  */
-function networkFromGenesisHash(
+export function networkFromGenesisHash(
   genesisHash: Uint8Array | undefined
 ): NetworkId | null {
   if (!genesisHash || genesisHash.length === 0) {

@@ -45,7 +45,7 @@ const ERROR_BACKOFF_MS = 30 * 1000;
 const inFlightFetches = new Map<string, Promise<void>>();
 
 /**
- * Generation guard, same idiom as `walletStore`'s `multiNetworkRequestSeq`.
+ * Generation guard, same idiom as `walletStore`'s `transactionsRequestSeq`.
  * `fetchApprovals` awaits four networked legs; without a re-check before every
  * commit, a fetch for account A resolving after a switch to B overwrites B's
  * claimables *and* stamps a fresh timestamp, which then suppresses the correct
@@ -317,9 +317,12 @@ export const useClaimableStore = create<ClaimableState>()(
   }))
 );
 
-// TASK-492: forget the previous wallet's claimables without persisting. With
-// no current account, no fetch in flight can commit (see isLatest).
-registerWipeReset('claimable', () => {
+/**
+ * Forget the in-memory claimables session without touching storage. With no
+ * current account, no fetch in flight can commit (see isLatest). Used by the
+ * wipe and by a network switch, whose approvals belong to the old network.
+ */
+export function resetClaimableSession(): void {
   inFlightFetches.clear();
   useClaimableStore.setState({
     approvals: [],
@@ -336,7 +339,10 @@ registerWipeReset('claimable', () => {
     currentAccountAddress: null,
     lastError: null,
   });
-});
+}
+
+// TASK-492: forget the previous wallet's claimables without persisting.
+registerWipeReset('claimable', resetClaimableSession);
 
 type ClaimableSet = (partial: Partial<ClaimableState>) => void;
 type ClaimableGet = () => ClaimableState;

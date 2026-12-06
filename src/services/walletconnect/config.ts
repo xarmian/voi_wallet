@@ -1,7 +1,8 @@
 import {
   NETWORK_REGISTRY,
   chainIdFor,
-  networkByAlias,
+  getAvailableNetworks,
+  getNetworkConfig,
 } from '@/services/network/config';
 import { NetworkConfiguration } from '@/types/network';
 import Constants from 'expo-constants';
@@ -43,14 +44,17 @@ export function chainDataFor(
     namespace: 'algorand',
   };
 }
+// Every chain the wallet can identify, for names and logos. Which of them are
+// offered to a dApp is supportedChainIds().
 export const CHAIN_DATA = NETWORK_REGISTRY.map(chainDataFor);
-// Named exports remain for existing protocol callers and tests.
-export const VOI_CHAIN_DATA = CHAIN_DATA.find(
-  (chain) => chain.chainId === chainIdFor(networkByAlias('voi')!)
-)!;
-export const ALGORAND_MAINNET_CHAIN_DATA = CHAIN_DATA.find(
-  (chain) => chain.chainId === chainIdFor(networkByAlias('algorand')!)
-)!;
+
+/**
+ * The chains offered to dApps: the networks the person can use now, so a
+ * hidden test network is never offered.
+ */
+export function supportedChainIds(): string[] {
+  return getAvailableNetworks().map((id) => chainIdFor(getNetworkConfig(id)));
+}
 
 export const WALLET_METADATA = {
   name: 'Voi Wallet',
@@ -85,6 +89,9 @@ export const DEFAULT_NAMESPACES = {
     methods: ALGORAND_METHODS,
     events: ALGORAND_EVENTS,
     accounts: [],
-    chains: NETWORK_REGISTRY.map(chainIdFor),
+    // Read when used: it follows "Show test networks".
+    get chains(): string[] {
+      return supportedChainIds();
+    },
   },
 };

@@ -2,8 +2,10 @@
  * Network Screen
  *
  * Pushed Settings screen for switching networks (TASK-435: was a slide-up
- * modal). A successful switch returns to Settings. Leaving is blocked while a
- * switch is in flight.
+ * modal), over the same list as the network pill's sheet. A confirmed switch
+ * puts every tab back at its root, Settings included. Leaving is blocked while
+ * a switch is in flight. Below the list: "Show test networks" and "Show total
+ * across networks", both off by default.
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -12,26 +14,27 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  FlatList,
+  ScrollView,
   Alert,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { NetworkId } from '@/types/network';
-import {
-  getNetworkConfig,
-  getNetworkDisplayName,
-} from '@/services/network/config';
+import { getNetworkDisplayName } from '@/services/network/config';
+import { switchNetworkByPerson } from '@/services/network/switchByPerson';
+import { setTestNetworksShown } from '@/services/network/testNetworks';
+import { useShowTestNetworks } from '@/store/experimentalStore';
+import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 import {
   useNetworkStore,
   useCurrentNetwork,
   useIsNetworkSwitching,
   useAvailableNetworks,
 } from '@/store/networkStore';
-import { useWalletStore } from '@/store/walletStore';
 import { Theme } from '@/constants/themes';
 import {
   EdgeInsets,
@@ -41,94 +44,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
-
-interface NetworkItemProps {
-  networkId: NetworkId;
-  isSelected: boolean;
-  isHealthy: boolean;
-  onSelect: (networkId: NetworkId) => void;
-  theme: Theme;
-  styles: ReturnType<typeof createStyles>;
-}
-
-const NetworkItem: React.FC<NetworkItemProps> = ({
-  networkId,
-  isSelected,
-  isHealthy,
-  onSelect,
-  theme,
-  styles,
-}) => {
-  const config = getNetworkConfig(networkId);
-
-  return (
-    <TouchableOpacity
-      style={[styles.networkItem, isSelected && styles.selectedNetworkItem]}
-      onPress={() => onSelect(networkId)}
-      disabled={isSelected}
-    >
-      <View style={styles.networkItemContent}>
-        {/* Network Icon/Color */}
-        <View
-          style={[styles.networkIndicator, { backgroundColor: config.color }]}
-        />
-
-        {/* Network Info */}
-        <View style={styles.networkInfo}>
-          <Text
-            style={[
-              styles.networkName,
-              isSelected && styles.selectedNetworkText,
-            ]}
-          >
-            {config.name}
-          </Text>
-          <Text style={styles.networkCurrency}>
-            {config.nativeTokenName} ({config.nativeToken})
-          </Text>
-
-          {/* Network Features */}
-          <View style={styles.featuresRow}>
-            {config.capabilities.mimir && (
-              <Text style={styles.featureTag}>ARC-200</Text>
-            )}
-            {config.capabilities.envoi && (
-              <Text style={styles.featureTag}>Names</Text>
-            )}
-            {config.capabilities.pricing && (
-              <Text style={styles.featureTag}>Pricing</Text>
-            )}
-          </View>
-        </View>
-
-        {/* Status and Selection */}
-        <View style={styles.networkStatus}>
-          {/* Health Status */}
-          <View
-            style={[
-              styles.statusIndicator,
-              {
-                backgroundColor: isHealthy
-                  ? theme.colors.success
-                  : theme.colors.error,
-              },
-            ]}
-          />
-
-          {/* Selected Indicator */}
-          {isSelected && (
-            <Ionicons
-              name="checkmark-circle"
-              size={24}
-              color={theme.colors.primary}
-              style={styles.selectedIcon}
-            />
-          )}
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-};
+import NetworkList from '@/components/network/NetworkList';
 
 export default function NetworkSettingsScreen() {
   const navigation =
@@ -137,9 +53,15 @@ export default function NetworkSettingsScreen() {
   const currentNetwork = useCurrentNetwork();
   const availableNetworks = useAvailableNetworks();
   const isNetworkSwitching = useIsNetworkSwitching();
-  const { switchNetwork, refreshNetworkStatus } = useNetworkStore();
-  const refreshAllBalances = useWalletStore(
-    (state) => state.refreshAllBalances
+  const refreshNetworkStatus = useNetworkStore(
+    (state) => state.refreshNetworkStatus
+  );
+  const showTestNetworks = useShowTestNetworks();
+  const crossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.enabled
+  );
+  const setCrossNetworkTotalEnabled = useCrossNetworkTotalStore(
+    (state) => state.setEnabled
   );
   const insets = useSafeAreaInsets();
   const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
@@ -202,14 +124,9 @@ export default function NetworkSettingsScreen() {
             text: 'Switch',
             onPress: async () => {
               try {
-                await switchNetwork(networkId);
-                // Refresh all balances after network switch since balances will be different
-                await refreshAllBalances();
-                // The user may have left during the balance refresh; only pop
-                // a screen that is still the one showing.
-                if (navigation.isFocused()) {
-                  navigation.goBack();
-                }
+                // Resets navigation to the tab roots once it has switched,
+                // and refreshes balances in the background.
+                await switchNetworkByPerson(networkId);
               } catch (error) {
                 Alert.alert(
                   'Network Switch Failed',
@@ -228,11 +145,18 @@ export default function NetworkSettingsScreen() {
     }
   };
 
-  const getNetworkHealth = (networkId: NetworkId): boolean => {
-    // Get status from the store directly instead of using hooks inside function
-    const { status } = useNetworkStore.getState();
-    const networkStatus = status[networkId];
-    return networkStatus?.isConnected && networkStatus?.indexerHealth;
+  // Turning test networks off while one is active switches to the default
+  // network first (navigation goes back to the tab roots).
+  const handleShowTestNetworks = async (shown: boolean) => {
+    try {
+      await setTestNetworksShown(shown);
+    } catch (error) {
+      Alert.alert(
+        'Network Switch Failed',
+        error instanceof Error ? error.message : 'Failed to switch network',
+        [{ text: 'OK' }]
+      );
+    }
   };
 
   return (
@@ -265,21 +189,43 @@ export default function NetworkSettingsScreen() {
         />
 
         {/* Network List */}
-        <FlatList
-          data={availableNetworks}
-          keyExtractor={(item) => item}
-          renderItem={({ item: networkId }) => (
-            <NetworkItem
-              networkId={networkId}
-              isSelected={networkId === currentNetwork}
-              isHealthy={getNetworkHealth(networkId)}
-              onSelect={handleNetworkSelect}
-              theme={theme}
-              styles={styles}
+        <ScrollView contentContainerStyle={styles.listContainer}>
+          <NetworkList
+            onSelect={(networkId) => void handleNetworkSelect(networkId)}
+            disabled={isNetworkSwitching}
+          />
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingText}>
+              <Text style={styles.settingTitle}>Show test networks</Text>
+              <Text style={styles.settingDescription}>
+                List test networks, marked TESTNET. Their tokens have no value.
+              </Text>
+            </View>
+            <Switch
+              value={showTestNetworks}
+              onValueChange={(shown) => void handleShowTestNetworks(shown)}
+              disabled={isNetworkSwitching}
+              accessibilityLabel="Show test networks"
             />
-          )}
-          contentContainerStyle={styles.listContainer}
-        />
+          </View>
+
+          <View style={styles.settingRow}>
+            <View style={styles.settingText}>
+              <Text style={styles.settingTitle}>
+                Show total across networks
+              </Text>
+              <Text style={styles.settingDescription}>
+                Home also shows the account&apos;s value on every mainnet.
+              </Text>
+            </View>
+            <Switch
+              value={crossNetworkTotalEnabled}
+              onValueChange={setCrossNetworkTotalEnabled}
+              accessibilityLabel="Show total across networks"
+            />
+          </View>
+        </ScrollView>
 
         {/* Switching Indicator */}
         {isNetworkSwitching && (
@@ -305,73 +251,32 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     },
     listContainer: {
       paddingTop: 16,
+      paddingHorizontal: 16,
       paddingBottom: 16 + insets.bottom,
     },
-    networkItem: {
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: 16,
-      marginVertical: 4,
-      borderRadius: 12,
-      padding: 16,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    selectedNetworkItem: {
-      borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.surface,
-    },
-    networkItemContent: {
+    settingRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginTop: 16,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      gap: 12,
     },
-    networkIndicator: {
-      width: 12,
-      height: 12,
-      borderRadius: 6,
-      marginRight: 12,
-    },
-    networkInfo: {
+    settingText: {
       flex: 1,
     },
-    networkName: {
+    settingTitle: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: 2,
     },
-    selectedNetworkText: {
-      color: theme.colors.primary,
-    },
-    networkCurrency: {
-      fontSize: 14,
+    settingDescription: {
+      fontSize: 13,
       color: theme.colors.textMuted,
-      marginBottom: 8,
-    },
-    featuresRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    featureTag: {
-      fontSize: 10,
-      color: theme.colors.success,
-      backgroundColor: theme.colors.surface,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 4,
-      fontWeight: '500',
-    },
-    networkStatus: {
-      alignItems: 'center',
-      gap: 8,
-    },
-    statusIndicator: {
-      width: 8,
-      height: 8,
-      borderRadius: 4,
-    },
-    selectedIcon: {
-      marginTop: 4,
+      marginTop: 2,
     },
     switchingOverlay: {
       position: 'absolute',
