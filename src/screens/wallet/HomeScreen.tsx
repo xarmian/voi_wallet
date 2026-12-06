@@ -46,6 +46,7 @@ import { formatCurrency } from '@/utils/formatting';
 import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
+  useIsNetworkSwitching,
 } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
 import AccountListModal from '@/components/account/AccountListModal';
@@ -897,11 +898,20 @@ export default function HomeScreen() {
     void reloadEnvoiName();
   }, [activeAccount?.id, reloadEnvoiName]);
 
-  // Fetch claimable tokens when account changes
+  // Fetch claimable tokens when the account changes, and again once a network
+  // switch has finished: the switch resets the claimables session (dropping
+  // any fetch in flight) after the new network is published, so a fetch begun
+  // mid-switch would be lost.
+  const isSwitchingNetwork = useIsNetworkSwitching();
   useEffect(() => {
-    if (!activeAccount?.address) return;
+    if (!activeAccount?.address || isSwitchingNetwork) return;
     fetchApprovals(activeAccount.address);
-  }, [activeAccount?.address, fetchApprovals]);
+  }, [
+    activeAccount?.address,
+    currentNetwork,
+    isSwitchingNetwork,
+    fetchApprovals,
+  ]);
 
   const showBackupWarning = useHomeBackupReminder();
 

@@ -4,10 +4,11 @@
  * that network's balance (no combined view, no per-network breakdown, no
  * network filter), the header pill names the active network and opens the
  * switcher over the available networks, the claims banner shows only on a
- * network with claims, and the node notice names the active network.
+ * network with claims (and comes back after a switch away and back), and the
+ * node notice names the active network.
  *
- * The wallet and network stores are real; the services and the child
- * components are stubs.
+ * The wallet, network and claimable stores are real; the services and the
+ * child components are stubs.
  */
 
 import React from 'react';
@@ -49,7 +50,33 @@ jest.mock('@/services/envoi', () => ({
   getEnvoi: () => null,
   EnvoiService: { forNetwork: () => null },
 }));
-jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
+// Claims come from Mimir on the network with claims; the claimable store is
+// real.
+type MockApproval = { contractId: number; owner: string; amount: string };
+let mockApprovals: MockApproval[] = [];
+const mockGetApprovals = jest.fn(async (_spender: string) => ({
+  approvals: mockApprovals.map((approval) => ({
+    ...approval,
+    round: 1,
+    spender: 'A'.repeat(58),
+    timestamp: 1,
+    transactionId: 'TX',
+  })),
+  'current-round': 1,
+}));
+jest.mock('@/services/mimir', () => ({
+  MimirApiService: {
+    forNetwork: () => ({
+      getArc200ApprovalsForSpender: (spender: string) =>
+        mockGetApprovals(spender),
+      getArc200TokensMetadata: async () => ({ tokens: [] }),
+      batchGetArc200Balances: async () => ({
+        balances: new Map(),
+        failed: [],
+      }),
+    }),
+  },
+}));
 jest.mock('@/services/notifications', () => ({
   notificationService: {},
   DEFAULT_NOTIFICATION_PREFERENCES: {},
@@ -71,12 +98,6 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     multiSet: jest.fn(async () => {}),
     multiRemove: jest.fn(async () => {}),
   },
-}));
-let mockClaimableCount = 0;
-jest.mock('@/store/claimableStore', () => ({
-  useClaimableStore: () => ({ fetchApprovals: jest.fn(async () => {}) }),
-  useVisibleClaimableCountForAccount: () => mockClaimableCount,
-  resetClaimableSession: jest.fn(),
 }));
 jest.mock('@/store/updateStore', () => ({
   useUpdateStore: () => ({
@@ -312,6 +333,7 @@ import { formatCurrency } from '@/utils/formatting';
 import { clearWalletUICache, useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { getNetworkConfig } from '@/services/network/config';
+import { resetClaimableSession } from '@/store/claimableStore';
 import HomeScreen from '../HomeScreen';
 
 const mockLoadAccountBalance = jest.fn(async () => {});
@@ -338,7 +360,9 @@ beforeEach(() => {
     algodHeight: 1,
     indexerHealth: true,
   };
-  mockClaimableCount = 0;
+  mockApprovals = [];
+  mockGetApprovals.mockClear();
+  resetClaimableSession();
   mockCrossTotal = { total: null, unavailable: [] };
   useCrossNetworkTotalStore.setState({ enabled: false });
   clearWalletUICache();
@@ -455,8 +479,15 @@ it('the header pill names the active network and opens the switcher over the ava
   ).toEqual(expect.objectContaining({ selected: true }));
 });
 
+const OWNER = 'O'.repeat(58);
+const approvalOf = (contractId: number): MockApproval => ({
+  contractId,
+  owner: OWNER,
+  amount: '100',
+});
+
 it('shows the claims banner only on a network with claims', async () => {
-  mockClaimableCount = 2;
+  mockApprovals = [approvalOf(11), approvalOf(12)];
   const onVoi = await render(<HomeScreen />);
   await flush();
   expect(onVoi.getByText('claims-banner')).toBeTruthy();
@@ -466,6 +497,30 @@ it('shows the claims banner only on a network with claims', async () => {
   const onAlgorand = await render(<HomeScreen />);
   await flush();
   expect(onAlgorand.queryByText('claims-banner')).toBeNull();
+});
+
+// A switch resets the claimables session; Home fetches them again once the
+// switch has finished, so the banner comes back on Voi -> Algorand -> Voi.
+it('brings the claims banner back after a switch away and back', async () => {
+  mockApprovals = [approvalOf(11)];
+  const view = await render(<HomeScreen />);
+  await flush();
+  expect(view.getByText('claims-banner')).toBeTruthy();
+  expect(mockGetApprovals).toHaveBeenCalledWith(account.address);
+
+  await act(async () => {
+    await useNetworkStore.getState().switchNetwork(ALGO as NetworkId);
+  });
+  await flush();
+  expect(view.queryByText('claims-banner')).toBeNull();
+
+  mockGetApprovals.mockClear();
+  await act(async () => {
+    await useNetworkStore.getState().switchNetwork(VOI as NetworkId);
+  });
+  await flush();
+  expect(mockGetApprovals).toHaveBeenCalledWith(account.address);
+  expect(view.getByText('claims-banner')).toBeTruthy();
 });
 
 describe('the total across networks', () => {
