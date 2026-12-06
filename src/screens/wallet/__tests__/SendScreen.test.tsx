@@ -41,12 +41,15 @@ const ALGO = 'algorand-mainnet';
 // ---------------------------------------------------------------------------
 let mockActiveAccount: { id: string; address: string; type?: string } | null;
 let mockCurrentNetwork: string;
-let mockMultiNetworkBalance: unknown;
 let mockRouteParams: Record<string, unknown> | undefined;
 let mockBalances: Record<string, AccountBalance>;
-let mockTokenMappings: unknown[];
-// When set, getTokenMappings waits for it before answering.
-let mockTokenMappingsGate: Promise<void> | null;
+// What getSingleAssetBalance finds, by `${networkId}:${assetId}`.
+let mockSingleAssets: Record<string, unknown>;
+// When set, getSingleAssetBalance waits for it before answering.
+let mockSingleAssetGate: Promise<void> | null;
+// The native amount algod reports for the active account, by network: what
+// the native send option carries.
+let mockAlgodAmounts: Record<string, bigint>;
 
 const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
@@ -75,10 +78,16 @@ jest.mock('@/services/network', () => ({
       getAccountBalance: (address: string) =>
         mockGetAccountBalance(networkId, address),
       getAssetInfo: (assetId: number) => mockGetAssetInfo(networkId, assetId),
-      getSingleAssetBalance: jest.fn(async () => null),
+      getSingleAssetBalance: async (_address: string, assetId: number) => {
+        if (mockSingleAssetGate) await mockSingleAssetGate;
+        return mockSingleAssets[`${networkId}:${assetId}`] ?? null;
+      },
       getAlgodClient: () => ({
         accountInformation: () => ({
-          do: async () => ({ amount: 0, assets: [] }),
+          do: async () => ({
+            amount: mockAlgodAmounts[networkId] ?? 0,
+            assets: [],
+          }),
         }),
         getAssetByID: () => ({ do: async () => ({ params: {} }) }),
       }),
@@ -98,17 +107,6 @@ jest.mock('@/services/transactions', () => ({
     estimateTransactionCost: (...args: unknown[]) =>
       mockEstimateTransactionCost(...args),
     validateTransaction: jest.fn(async () => []),
-  },
-}));
-
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {
-    getCachedMappings: () => mockTokenMappings,
-    getTokenMappings: async () => {
-      if (mockTokenMappingsGate) await mockTokenMappingsGate;
-      return mockTokenMappings;
-    },
   },
 }));
 
@@ -139,7 +137,6 @@ jest.mock('@/utils/address', () => ({
 
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
-  useMultiNetworkBalance: () => ({ balance: mockMultiNetworkBalance }),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -296,56 +293,6 @@ const bal = (
   assets: [],
 });
 
-/** A multi-network balance carrying a native mapping present on both networks,
- * so SendScreen builds two asset options (VOI + ALGO native) and renders the
- * selector. `sourceAmounts` deliberately differs from the NetworkService
- * figures to prove the spendable BALANCE term comes from the validated record,
- * not this (older) snapshot. */
-const dualNativeMultiBalance = (sourceAmounts: {
-  voi: bigint;
-  algo: bigint;
-}) => ({
-  minBalance: 0n,
-  assets: [
-    {
-      isMapped: true,
-      mappingId: 'm0',
-      sourceBalances: [
-        {
-          networkId: VOI,
-          balance: {
-            assetId: 0,
-            amount: sourceAmounts.voi,
-            decimals: 6,
-            symbol: 'VOI',
-            name: 'Voi',
-          },
-        },
-        {
-          networkId: ALGO,
-          balance: {
-            assetId: 0,
-            amount: sourceAmounts.algo,
-            decimals: 6,
-            symbol: 'ALGO',
-            name: 'Algo',
-          },
-        },
-      ],
-    },
-  ],
-});
-
-const dualNativeMappings = [
-  {
-    mappingId: 'm0',
-    tokens: [
-      { networkId: VOI, assetId: 0 },
-      { networkId: ALGO, assetId: 0 },
-    ],
-  },
-];
-
 const MAX_LABEL = 'Send maximum spendable amount';
 const AMOUNT_PLACEHOLDER = '0.000000';
 
@@ -360,11 +307,11 @@ function makeDeferred<T>() {
 beforeEach(() => {
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
-  mockMultiNetworkBalance = { minBalance: 0n, assets: [] };
   mockRouteParams = undefined;
   mockBalances = {};
-  mockTokenMappings = [];
-  mockTokenMappingsGate = null;
+  mockSingleAssets = {};
+  mockSingleAssetGate = null;
+  mockAlgodAmounts = {};
   jest
     .mocked(SecureKeyManager.getSigningInfo)
     .mockReset()
@@ -452,13 +399,11 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
   });
 
   it('uses only the SELECTED network MBR, never the cross-network aggregate', async () => {
-    // Both networks hold a reserve. A regression that subtracted the aggregate
-    // (multiNetworkBalance.minBalance, a documented cross-network SUM) would
-    // compute a smaller Max.
+    // Both networks hold a reserve. A regression that subtracted a
+    // cross-network SUM of the reserves (0.9 + 0.5 = 1.4) would compute a
+    // smaller Max.
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
-    // Aggregate reserve = 0.9 + 0.5 = 1.4 VOI. Present but MUST be ignored.
-    mockMultiNetworkBalance = { minBalance: 1_400_000n, assets: [] };
 
     const screen = await render(<SendScreen />);
     await settle();
@@ -485,11 +430,7 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
     mockCurrentNetwork = ALGO;
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
 
     const screen = await render(<SendScreen />);
     await settle();
@@ -505,15 +446,11 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
   });
 
   it('takes the native balance term from the validated record, not the assetOptions snapshot', async () => {
-    // The multi-network snapshot carries a STALE VOI amount (9.0); the fresh
+    // The option's snapshot carries a STALE VOI amount (9.0); the fresh
     // NetworkService record says 5.0. Round-4 of the design requires BOTH the
     // balance and the reserve to come from the validated record.
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 9_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 9_000_000n, [ALGO]: 3_000_000n };
 
     const screen = await render(<SendScreen />);
     await settle();
@@ -530,11 +467,7 @@ describe('SendScreen native minimum-balance math (TASK-239)', () => {
   });
 
   it('treats native spendable as 0n (Max unavailable) while the balance on a newly active network is loading', async () => {
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
 
     // Control resolution per network so we can inspect the render BETWEEN an
     // identity change and the fetch resolving.
@@ -675,17 +608,10 @@ describe('a payment request naming an asset on the active network', () => {
   beforeEach(() => {
     // The request's asset (31566704) is on Algorand, the active network.
     mockCurrentNetwork = ALGO;
-    mockTokenMappings = [
-      {
-        mappingId: 'usdc',
-        tokens: [
-          { networkId: VOI, assetId: 302190 },
-          { networkId: ALGO, assetId: 31566704 },
-        ],
-      },
-    ];
-    mockMultiNetworkBalance = {
-      assets: [{ isMapped: true, mappingId: 'usdc', sourceBalances }],
+    // Both versions are held, each on its own network.
+    mockSingleAssets = {
+      [`${VOI}:302190`]: { ...sourceBalances[0].balance, assetType: 'asa' },
+      [`${ALGO}:31566704`]: { ...sourceBalances[1].balance, assetType: 'asa' },
     };
     mockGetAssetInfo.mockImplementation(async (networkId: string) => ({
       params: { decimals: networkId === ALGO ? 6 : 2 },
@@ -743,14 +669,8 @@ describe('a payment request naming an asset on the active network', () => {
   });
 
   it("offers no other network's version when the requested asset is not held", async () => {
-    mockMultiNetworkBalance = {
-      assets: [
-        {
-          isMapped: true,
-          mappingId: 'usdc',
-          sourceBalances: [sourceBalances[0]],
-        },
-      ],
+    mockSingleAssets = {
+      [`${VOI}:302190`]: { ...sourceBalances[0].balance, assetType: 'asa' },
     };
     mockRouteParams = { asset: '31566704' };
     const screen = await render(<SendScreen />);
@@ -860,11 +780,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
   it("sends only to the new link's recipient, never the previous one", async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
       .mockImplementation(async (input: string) => input);
@@ -907,11 +823,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
   it("never sends to the previous link's recipient when its resolution finishes late", async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
     // Link 1's recipient resolves only when the test says so.
     const lateA = makeDeferred<string>();
     jest
@@ -962,11 +874,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
   it('re-resolves the recipient when the new link names the same one', async () => {
     mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
     jest
       .mocked(require('@/utils/address').resolveAddressOrName)
       .mockImplementation(async (input: string) => input);
@@ -1044,11 +952,7 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
   it('never shows a fee estimated before a network switch', async () => {
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
     mockBalances[ALGO] = bal(ALGO, 3_000_000n, 500_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
     // Estimates on VOI finish late, with 0.009; on ALGO at once, with 0.001.
     const late = makeDeferred<{ fee: number }>();
     mockEstimateTransactionCost.mockImplementation(
@@ -1091,15 +995,19 @@ describe('SendScreen: a new payment request replaces the previous one', () => {
   });
 
   it("never gives the new request the previous link's asset when its lookup finishes late", async () => {
-    // Link 1 names asset 12345; the mapping lookup it starts answers late.
+    // Link 1 names asset 12345; the asset lookup it starts answers late.
     const gate = makeDeferred<void>();
-    mockTokenMappingsGate = gate.promise;
-    mockTokenMappings = [
-      {
-        mappingId: 'm12345',
-        tokens: [{ networkId: VOI, assetId: 12345 }],
+    mockSingleAssetGate = gate.promise;
+    mockSingleAssets = {
+      [`${VOI}:12345`]: {
+        assetId: 12345,
+        amount: 50n,
+        decimals: 2,
+        symbol: 'L1',
+        name: 'Link one asset',
+        assetType: 'asa',
       },
-    ];
+    };
     mockRouteParams = { networkId: VOI, asset: '12345' };
     const screen = await render(<SendScreen />);
     await settle();
@@ -1314,11 +1222,7 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
     async (_kind, route, disabled) => {
       mockActiveAccount = { id: 'watch', address: 'WATCH', type: 'watch' };
       mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-      mockMultiNetworkBalance = dualNativeMultiBalance({
-        voi: 5_000_000n,
-        algo: 3_000_000n,
-      });
-      mockTokenMappings = dualNativeMappings;
+      mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
       jest
         .mocked(SecureKeyManager.resolveSigningRoute)
         .mockResolvedValue(route as never);
@@ -1389,11 +1293,7 @@ describe('post-quantum send', () => {
   }) {
     mockActiveAccount = account;
     mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
-    mockMultiNetworkBalance = dualNativeMultiBalance({
-      voi: 5_000_000n,
-      algo: 3_000_000n,
-    });
-    mockTokenMappings = dualNativeMappings;
+    mockAlgodAmounts = { [VOI]: 5_000_000n, [ALGO]: 3_000_000n };
     const screen = await render(<SendScreen />);
     await settle();
 

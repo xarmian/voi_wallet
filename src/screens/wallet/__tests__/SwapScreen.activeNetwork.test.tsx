@@ -96,10 +96,6 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({ submitTransaction: mockSubmit }),
   },
 }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-}));
 jest.mock('@/services/swap', () => ({
   SwapService: {
     getProvider: (networkId: string) => {
@@ -153,13 +149,6 @@ jest.mock('@/components/common/GlassButton', () => ({
     </MockTouchableOpacity>
   ),
 }));
-jest.mock(
-  '@/components/network/NetworkSelector',
-  () =>
-    function MockNetworkSelector() {
-      return <MockText>network picker</MockText>;
-    }
-);
 jest.mock('@/components/common/ErrorStateView', () => ({
   ErrorStateView: () => null,
 }));

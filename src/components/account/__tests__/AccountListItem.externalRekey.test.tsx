@@ -1,16 +1,20 @@
 // TASK-458 (director ruling, 10-30): an external rekey (made outside the
 // wallet) shows on the badge after the next normal refresh, with no persisted
-// write. The refresh is the real MultiNetworkBalanceService feed; only the
-// chain (getAccountBalance) and storage are mocked.
+// write. The refresh is the real networkRekeyStatus feed (ensure, which records
+// each read into the display status); only the chain (getAccountRekeyInfo)
+// and storage are mocked.
 import React from 'react';
 import { act, render } from '@testing-library/react-native';
 import AccountListItem from '../AccountListItem';
 import { AccountMetadata, AccountType } from '@/types/wallet';
-import { MultiNetworkBalanceService } from '@/services/network/multi-network';
+import { networkRekeyStatus } from '@/services/wallet/networkRekeyStatus';
 import { clearRekeyDisplayStatus } from '@/store/rekeyDisplayStatus';
 
 const mockChain: Record<string, object> = {};
+// Holds the active network's (Voi's) read after it is issued.
 let mockHold: Promise<void> | undefined;
+// Holds every read before it is issued.
+let mockIssueHold: Promise<void> | undefined;
 let mockIssued = 0;
 const mockStamp = (info: object) => {
   const { issueRekeyObservation, stampRekeyInfo } = jest.requireActual(
@@ -22,25 +26,16 @@ let mockRekeyState: object = { status: 'loading' };
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: (network: string) => ({
-      getAccountBalance: async (address: string) => {
+      getAccountRekeyInfo: async () => {
+        if (mockIssueHold) await mockIssueHold;
         // Captured and stamped at issue, as NetworkService.getAccountRekeyInfo
         // does; a held response lands later with its original stamp.
         const rekeyInfo = mockStamp({ ...mockChain[network] });
         mockIssued++;
-        if (mockHold) await mockHold;
-        return { address, amount: 1n, minBalance: 0n, assets: [], rekeyInfo };
+        if (mockHold && network === 'voi-mainnet') await mockHold;
+        return rekeyInfo;
       },
     }),
-  },
-}));
-let mockMappingHold: Promise<void> | undefined;
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {
-    getTokenMappings: async () => {
-      if (mockMappingHold) await mockMappingHold;
-      return [];
-    },
   },
 }));
 // Persistence instruments: none of these may be written by a refresh.
@@ -93,15 +88,18 @@ const standard = {
 const row = () => (
   <AccountListItem account={standard} isActive={false} onSelect={jest.fn()} />
 );
+// A refresh after the status cache has lapsed: the service reads again.
 const refresh = () =>
   act(async () => {
-    await MultiNetworkBalanceService.getAggregatedBalance(standard.address);
+    networkRekeyStatus.invalidate();
+    await networkRekeyStatus.ensure(standard.address);
   });
 // Custody is unconfirmed until chain state loads, so the label never implies
 // a key (Codex pass B #2).
 const CHECKING = 'Rekeyed (Checking)';
 
 beforeEach(() => {
+  networkRekeyStatus.invalidate();
   clearRekeyDisplayStatus();
   mockStoreAccounts = [standard];
   mockChain['voi-mainnet'] = { isRekeyed: false };
@@ -110,10 +108,13 @@ beforeEach(() => {
   mockRekeyState = { status: 'loading' };
   mockHold = undefined;
   mockIssued = 0;
-  mockMappingHold = undefined;
+  mockIssueHold = undefined;
   mockPlatformSet.mockReset();
   mockUpdateMetadata.mockReset();
 });
+
+// Its expiry timers are cleared with the entries.
+afterEach(() => networkRekeyStatus.invalidate());
 
 it('external rekey, then refresh, then the badge reads Rekeyed, with no persisted write', async () => {
   const view = await render(row());
@@ -179,9 +180,7 @@ it('an agreeing loaded snapshot keeps its confirmed custody label', async () => 
 it('an older refresh landing late never overwrites a newer rekey', async () => {
   let release!: () => void;
   mockHold = new Promise<void>((resolve) => (release = resolve));
-  const older = MultiNetworkBalanceService.getAggregatedBalance(
-    standard.address
-  );
+  const older = networkRekeyStatus.ensure(standard.address);
   // Codex pass E #3: the older reads must be ISSUED (and held) first.
   while (mockIssued < 2) await act(async () => {});
   mockHold = undefined;
@@ -202,9 +201,7 @@ it('a refresh issued before a wipe/reset never repopulates the cleared status', 
   mockChain['voi-mainnet'] = { isRekeyed: true, authAddress: 'OUTSIDE' };
   let release!: () => void;
   mockHold = new Promise<void>((resolve) => (release = resolve));
-  const inFlight = MultiNetworkBalanceService.getAggregatedBalance(
-    standard.address
-  );
+  const inFlight = networkRekeyStatus.ensure(standard.address);
   // The reads must be ISSUED (stamped) before the reset for this case.
   while (mockIssued < 2) await act(async () => {});
   await act(async () => invalidateRekeyStatus());
@@ -229,18 +226,16 @@ it('a read issued after a reset is a fresh observation and is recorded', async (
   expect(view.getByText(CHECKING)).toBeTruthy();
 });
 
-// Codex pass D #2: a refresh begun before a wipe/reset, still waiting on token
-// mappings, issues its reads after the reset; the operation fence still drops
-// them.
+// Codex pass D #2: a refresh begun before a wipe/reset, still waiting to
+// issue its reads, issues them after the reset; the operation fence still
+// drops them.
 it('a refresh begun before a reset never writes, even if it reads after it', async () => {
   const { invalidateRekeyStatus } =
     await import('@/services/wallet/rekeyStatusInvalidation');
   mockChain['voi-mainnet'] = { isRekeyed: true, authAddress: 'OUTSIDE' };
   let release!: () => void;
-  mockMappingHold = new Promise<void>((resolve) => (release = resolve));
-  const stale = MultiNetworkBalanceService.getAggregatedBalance(
-    standard.address
-  );
+  mockIssueHold = new Promise<void>((resolve) => (release = resolve));
+  const stale = networkRekeyStatus.ensure(standard.address);
   await act(async () => invalidateRekeyStatus());
   expect(mockIssued).toBe(0);
   await act(async () => {

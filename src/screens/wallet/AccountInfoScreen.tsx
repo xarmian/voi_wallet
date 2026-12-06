@@ -22,9 +22,10 @@ import { Theme } from '@/constants/themes';
 import {
   useActiveAccount,
   useAccountEnvoiName,
-  useMultiNetworkBalance,
+  useActiveAccountBalance,
   useWalletStore,
 } from '@/store/walletStore';
+import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { formatCurrency } from '@/utils/formatting';
 import { isAccountNotFoundError } from '@/utils/errorMapping';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
@@ -32,7 +33,7 @@ import { NetworkService } from '@/services/network';
 import { MimirApiService } from '@/services/mimir';
 import { NetworkId } from '@/types/network';
 import { accountKeyTypeLabel } from '@/utils/accountKeyType';
-import { MappedAsset } from '@/services/token-mapping/types';
+import type { AssetBalance } from '@/types/wallet';
 import { EnvoiService } from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -48,7 +49,6 @@ interface AssetDistribution {
   name: string;
   population: number;
   color: string;
-  networkBadge?: string; // Optional network indicator for unmapped assets
   percentage: number; // Percentage of total portfolio
   assetSymbol: string; // Symbol for display in detailed list
   imageUrl?: string; // Asset image URL for detailed list
@@ -56,6 +56,7 @@ interface AssetDistribution {
 
 interface NetworkStats {
   networkId: NetworkId;
+  networkName: string;
   nativeBalance: bigint;
   assetCount: number;
   usdValue: number;
@@ -156,10 +157,10 @@ export default function AccountInfoScreen() {
   const displayAddress = routeParams?.address || activeAccount?.address;
   const isOwnAccount =
     !routeParams?.address || routeParams.address === activeAccount?.address;
-  const {
-    balance: multiNetworkBalance,
-    isLoading: isMultiNetworkBalanceLoading,
-  } = useMultiNetworkBalance(activeAccount?.id || '');
+  // The active account's balance on the active network.
+  const { balance: accountBalance, isLoading: isBalanceLoading } =
+    useActiveAccountBalance();
+  const currentNetworkConfig = useCurrentNetworkConfig();
 
   // For viewing other accounts, we need to fetch their Envoi name separately
   const {
@@ -202,8 +203,8 @@ export default function AccountInfoScreen() {
     ? isEnvoiLoading
     : isLoadingOtherAccountEnvoi;
 
-  const loadMultiNetworkBalance = useWalletStore(
-    (state) => state.loadMultiNetworkBalance
+  const loadAccountBalance = useWalletStore(
+    (state) => state.loadAccountBalance
   );
 
   const calculateAndSetAccountAge = useCallback(async (address: string) => {
@@ -323,177 +324,100 @@ export default function AccountInfoScreen() {
     await Promise.allSettled([loadVoi(), loadAlgo()]);
   }, [displayAddress]);
 
-  // Calculate total USD value for a mapped asset
-  const calculateAssetValue = useCallback((asset: MappedAsset): number => {
-    let totalValue = 0;
-
-    for (const source of asset.sourceBalances) {
-      const sourceAsset = source.balance;
-      if (sourceAsset.usdValue && sourceAsset.amount) {
-        const unitPrice = parseFloat(sourceAsset.usdValue);
-        const amount =
-          typeof sourceAsset.amount === 'bigint'
-            ? Number(sourceAsset.amount)
-            : sourceAsset.amount;
-        const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-        totalValue += normalizedBalance * unitPrice;
-      }
-    }
-
-    return totalValue;
+  // USD value of one held asset (not the native token).
+  const calculateAssetValue = useCallback((asset: AssetBalance): number => {
+    if (!asset.usdValue || !asset.amount) return 0;
+    const unitPrice = parseFloat(asset.usdValue);
+    const amount =
+      typeof asset.amount === 'bigint' ? Number(asset.amount) : asset.amount;
+    return (amount / 10 ** asset.decimals) * unitPrice;
   }, []);
 
+  // USD value of the native token on the active network.
+  const nativeDecimals = currentNetworkConfig.nativeDecimals;
+  const calculateNativeValue = useCallback((): number => {
+    const nativePrice = accountBalance?.nativePrice;
+    if (!accountBalance || !nativePrice || !accountBalance.amount) return 0;
+    const amount =
+      typeof accountBalance.amount === 'bigint'
+        ? Number(accountBalance.amount)
+        : accountBalance.amount;
+    return (amount / 10 ** nativeDecimals) * nativePrice;
+  }, [accountBalance, nativeDecimals]);
+
+  const nativeToken = currentNetworkConfig.nativeToken;
   const generateAssetDistribution = useCallback((): AssetDistribution[] => {
-    if (!multiNetworkBalance) return [];
+    if (!accountBalance) return [];
 
     const data: AssetDistribution[] = [];
     const colors = ASSET_DISTRIBUTION_COLORS;
     let colorIndex = 0;
 
+    const entries = [
+      { symbol: nativeToken, value: calculateNativeValue() },
+      ...(accountBalance.assets ?? []).map((asset) => ({
+        symbol:
+          asset.symbol ||
+          asset.unitName ||
+          asset.name ||
+          `Asset ${asset.assetId}`,
+        value: calculateAssetValue(asset),
+        imageUrl: asset.imageUrl,
+      })),
+    ].filter((entry) => entry.value >= 0.01); // Filter dust
+
     // Calculate total portfolio value first
-    let totalValue = 0;
-    if (multiNetworkBalance.assets) {
-      multiNetworkBalance.assets.forEach((asset) => {
-        const assetValue = calculateAssetValue(asset);
-        if (assetValue >= 0.01) {
-          // Filter dust
-          totalValue += assetValue;
-        }
+    const totalValue = entries.reduce((sum, entry) => sum + entry.value, 0);
+
+    entries.forEach((entry) => {
+      const percentage = totalValue > 0 ? (entry.value / totalValue) * 100 : 0;
+      data.push({
+        name: `${entry.symbol} (${percentage.toFixed(1)}%)`,
+        population: Math.round(entry.value * 100) / 100,
+        color: colors[colorIndex % colors.length],
+        percentage,
+        assetSymbol: entry.symbol,
+        imageUrl: 'imageUrl' in entry ? entry.imageUrl : undefined,
       });
-    }
-
-    // Add assets from multi-network balance with percentages
-    if (multiNetworkBalance.assets) {
-      multiNetworkBalance.assets.forEach((asset) => {
-        const assetValue = calculateAssetValue(asset);
-
-        if (assetValue >= 0.01) {
-          // Filter dust
-          const networkBadge =
-            !asset.isMapped && asset.sourceBalances.length === 1
-              ? asset.sourceBalances[0].networkId === NetworkId.VOI_MAINNET
-                ? 'VOI'
-                : 'ALGO'
-              : undefined;
-
-          const percentage =
-            totalValue > 0 ? (assetValue / totalValue) * 100 : 0;
-          const assetSymbol =
-            asset.symbol || asset.name || `Asset ${asset.assetId}`;
-          const displayName = `${assetSymbol} (${percentage.toFixed(1)}%)`;
-
-          data.push({
-            name: displayName,
-            population: Math.round(assetValue * 100) / 100,
-            color: colors[colorIndex % colors.length],
-            networkBadge,
-            percentage,
-            assetSymbol,
-            imageUrl: asset.sourceBalances[0]?.balance?.imageUrl,
-          });
-          colorIndex++;
-        }
-      });
-    }
+      colorIndex++;
+    });
 
     // Sort by value descending
     return data.sort((a, b) => b.population - a.population);
-  }, [multiNetworkBalance, calculateAssetValue]);
+  }, [accountBalance, nativeToken, calculateNativeValue, calculateAssetValue]);
 
-  const getTotalUsdValue = useCallback((): string => {
-    if (!multiNetworkBalance) return formatCurrency(0);
+  const getAssetsUsdValue = useCallback((): number => {
+    if (!accountBalance) return 0;
+    return (accountBalance.assets ?? []).reduce(
+      (sum, asset) => sum + calculateAssetValue(asset),
+      0
+    );
+  }, [accountBalance, calculateAssetValue]);
 
-    let totalUsdValue = 0;
+  const getTotalUsdValue = useCallback(
+    (): string => formatCurrency(calculateNativeValue() + getAssetsUsdValue()),
+    [calculateNativeValue, getAssetsUsdValue]
+  );
 
-    // Add all asset values (includes native tokens)
-    if (multiNetworkBalance.assets) {
-      multiNetworkBalance.assets.forEach((asset) => {
-        totalUsdValue += calculateAssetValue(asset);
-      });
-    }
-
-    return formatCurrency(totalUsdValue);
-  }, [multiNetworkBalance, calculateAssetValue]);
-
+  // One card: the active network.
   const getNetworkBreakdown = useCallback((): NetworkStats[] => {
-    if (!multiNetworkBalance) return [];
-
-    const stats: NetworkStats[] = [];
-
-    // Voi Network
-    const voiAmount =
-      multiNetworkBalance.perNetworkAmounts[NetworkId.VOI_MAINNET];
-    if (voiAmount !== undefined) {
-      // Calculate value ONLY from balances on this specific network
-      let voiValue = 0;
-      let voiAssetCount = 0;
-
-      multiNetworkBalance.assets.forEach((asset) => {
-        const voiSource = asset.sourceBalances.find(
-          (s) => s.networkId === NetworkId.VOI_MAINNET
-        );
-        if (voiSource) {
-          voiAssetCount++;
-          const sourceAsset = voiSource.balance;
-          if (sourceAsset.usdValue && sourceAsset.amount) {
-            const unitPrice = parseFloat(sourceAsset.usdValue);
-            const amount =
-              typeof sourceAsset.amount === 'bigint'
-                ? Number(sourceAsset.amount)
-                : sourceAsset.amount;
-            const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-            voiValue += normalizedBalance * unitPrice;
-          }
-        }
-      });
-
-      stats.push({
-        networkId: NetworkId.VOI_MAINNET,
-        nativeBalance: voiAmount,
-        assetCount: voiAssetCount,
-        usdValue: voiValue,
-        nativeSymbol: 'VOI',
-      });
-    }
-
-    // Algorand Network
-    const algoAmount =
-      multiNetworkBalance.perNetworkAmounts[NetworkId.ALGORAND_MAINNET];
-    if (algoAmount !== undefined) {
-      // Calculate value ONLY from balances on this specific network
-      let algoValue = 0;
-      let algoAssetCount = 0;
-
-      multiNetworkBalance.assets.forEach((asset) => {
-        const algoSource = asset.sourceBalances.find(
-          (s) => s.networkId === NetworkId.ALGORAND_MAINNET
-        );
-        if (algoSource) {
-          algoAssetCount++;
-          const sourceAsset = algoSource.balance;
-          if (sourceAsset.usdValue && sourceAsset.amount) {
-            const unitPrice = parseFloat(sourceAsset.usdValue);
-            const amount =
-              typeof sourceAsset.amount === 'bigint'
-                ? Number(sourceAsset.amount)
-                : sourceAsset.amount;
-            const normalizedBalance = amount / 10 ** sourceAsset.decimals;
-            algoValue += normalizedBalance * unitPrice;
-          }
-        }
-      });
-
-      stats.push({
-        networkId: NetworkId.ALGORAND_MAINNET,
-        nativeBalance: algoAmount,
-        assetCount: algoAssetCount,
-        usdValue: algoValue,
-        nativeSymbol: 'ALGO',
-      });
-    }
-
-    return stats;
-  }, [multiNetworkBalance]);
+    if (!accountBalance) return [];
+    return [
+      {
+        networkId: currentNetworkConfig.id,
+        networkName: currentNetworkConfig.name,
+        nativeBalance: BigInt(accountBalance.amount),
+        assetCount: 1 + (accountBalance.assets?.length ?? 0),
+        usdValue: calculateNativeValue() + getAssetsUsdValue(),
+        nativeSymbol: currentNetworkConfig.nativeToken,
+      },
+    ];
+  }, [
+    accountBalance,
+    currentNetworkConfig,
+    calculateNativeValue,
+    getAssetsUsdValue,
+  ]);
 
   const navigateToMyAccount = () => {
     navigation.navigate('AccountInfo', {});
@@ -549,7 +473,7 @@ export default function AccountInfoScreen() {
     setRefreshing(true);
     if (isOwnAccount && activeAccount) {
       await Promise.allSettled([
-        loadMultiNetworkBalance(activeAccount.id, true),
+        loadAccountBalance(activeAccount.id, true),
         reloadEnvoiName(),
         loadAccountInfo(),
       ]);
@@ -565,7 +489,7 @@ export default function AccountInfoScreen() {
       calculateAndSetAccountAge(displayAddress);
       if (isOwnAccount && activeAccount) {
         reloadEnvoiName();
-        loadMultiNetworkBalance(activeAccount.id);
+        loadAccountBalance(activeAccount.id);
       }
     }
   }, [
@@ -575,16 +499,16 @@ export default function AccountInfoScreen() {
     loadAccountInfo,
     calculateAndSetAccountAge,
     reloadEnvoiName,
-    loadMultiNetworkBalance,
+    loadAccountBalance,
   ]);
 
   const assetDistribution = generateAssetDistribution();
   const totalValue = getTotalUsdValue();
   const networkStats = getNetworkBreakdown();
-  const assetCount = multiNetworkBalance?.assets
-    ? multiNetworkBalance.assets.length
+  // The native token plus every held asset.
+  const assetCount = accountBalance
+    ? 1 + (accountBalance.assets?.length ?? 0)
     : 0;
-  const networksActive = multiNetworkBalance?.sourceNetworks.length || 0;
 
   if (!displayAddress) {
     return (
@@ -670,7 +594,7 @@ export default function AccountInfoScreen() {
               borderRadius={theme.borderRadius.lg}
             >
               <Text style={styles.statLabel}>Total Portfolio</Text>
-              {isMultiNetworkBalanceLoading ? (
+              {isBalanceLoading && !accountBalance ? (
                 <ActivityIndicator size="small" color={theme.colors.primary} />
               ) : (
                 <Text style={styles.statValue}>{totalValue}</Text>
@@ -683,14 +607,6 @@ export default function AccountInfoScreen() {
             >
               <Text style={styles.statLabel}>Total Assets</Text>
               <Text style={styles.statValue}>{assetCount}</Text>
-            </BlurredContainer>
-
-            <BlurredContainer
-              style={styles.statCard}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <Text style={styles.statLabel}>Networks Active</Text>
-              <Text style={styles.statValue}>{networksActive}</Text>
             </BlurredContainer>
 
             <BlurredContainer
@@ -718,9 +634,7 @@ export default function AccountInfoScreen() {
                       </Text>
                     </View>
                     <Text style={styles.networkName}>
-                      {network.networkId === NetworkId.VOI_MAINNET
-                        ? 'Voi Network'
-                        : 'Algorand Network'}
+                      {network.networkName}
                     </Text>
                   </View>
                   <View style={styles.networkStats}>

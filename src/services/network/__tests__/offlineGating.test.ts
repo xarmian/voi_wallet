@@ -7,16 +7,15 @@ import { DEFAULT_NETWORK_ID } from '@/services/network/config';
  * gate, or one that started importing it when it should not have, fails here.
  *
  * Scope is exactly four services: mimir, price, algorand-price, envoi. The last
- * describe block pins the two that are deliberately NOT gated
- * (token-mapping, snowball) so a later change cannot silently widen it.
+ * describe block pins the one that is deliberately NOT gated (snowball) so a
+ * later change cannot silently widen it.
  */
 
 import algosdk from 'algosdk';
 import type { ConnectivityState } from '@/platform';
 import priceFixture from '@/services/price/__tests__/fixtures/markets-voi.json';
 
-// token-mapping (one of the deliberately-ungated services asserted below)
-// reaches AsyncStorage, whose native module is absent under jest.
+// AsyncStorage's native module is absent under jest.
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
@@ -49,7 +48,6 @@ const MimirApiService = MimirServiceClass.forNetwork(DEFAULT_NETWORK_ID)!;
 import VoiPriceService from '@/services/price';
 import AlgorandPriceService from '@/services/algorand-price';
 import { EnvoiService } from '@/services/envoi';
-import tokenMappingService from '@/services/token-mapping';
 import snowballService from '@/services/snowball';
 
 const ONLINE: ConnectivityState = {
@@ -356,30 +354,6 @@ describe('offline gating of retry ladders (TASK-191)', () => {
   });
 
   describe('services deliberately NOT gated', () => {
-    it('token-mapping still runs its retry ladder while offline', async () => {
-      goOffline();
-
-      // Cached mappings already make an offline failure cheap here, so gating
-      // it would be scope creep. Pin that it is untouched.
-      tokenMappingService.updateConfig({
-        apiUrl: 'https://example.invalid/mappings',
-        retryAttempts: 3,
-        timeout: 50,
-      });
-      jest
-        .spyOn(
-          tokenMappingService as unknown as { sleep: () => Promise<void> },
-          'sleep'
-        )
-        .mockResolvedValue(undefined);
-      fetchMock.mockRejectedValue(new Error('boom'));
-
-      await tokenMappingService.getTokenMappings(true);
-
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(getOfflineCounters().offlineSkips).toBe(0);
-    });
-
     it('snowball still attempts the request while offline', async () => {
       goOffline();
 

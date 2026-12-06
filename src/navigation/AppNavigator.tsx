@@ -21,7 +21,6 @@ import { Theme } from '@/constants/themes';
 
 import HomeScreen from '@/screens/wallet/HomeScreen';
 import AssetDetailScreen from '@/screens/wallet/AssetDetailScreen';
-import MultiNetworkAssetScreen from '@/screens/wallet/MultiNetworkAssetScreen';
 import TransactionDetailScreen from '@/screens/wallet/TransactionDetailScreen';
 import WebViewScreen from '@/screens/wallet/WebViewScreen';
 import SendScreen from '@/screens/wallet/SendScreen';
@@ -361,15 +360,7 @@ export type WalletStackParamList = {
     assetName: string;
     assetId: number;
     accountId: string;
-    mappingId?: string;
     networkId?: string;
-  };
-  MultiNetworkAsset: {
-    assetName: string;
-    assetId: number;
-    accountId: string;
-    mappingId?: string;
-    networkId?: NetworkId;
   };
   TransactionDetail: {
     transaction: TransactionInfo;
@@ -620,10 +611,6 @@ function WalletStackNavigator() {
       >
         <WalletStack.Screen name="HomeMain" component={HomeScreen} />
         <WalletStack.Screen name="AssetDetail" component={AssetDetailScreen} />
-        <WalletStack.Screen
-          name="MultiNetworkAsset"
-          component={MultiNetworkAssetScreen}
-        />
         <WalletStack.Screen
           name="TransactionDetail"
           component={TransactionDetailScreen}

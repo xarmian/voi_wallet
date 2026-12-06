@@ -39,8 +39,11 @@ jest.mock('@/hooks/useThemedStyles', () => ({
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => null,
   useAccountEnvoiName: () => null,
-  useMultiNetworkBalance: () => null,
+  useActiveAccountBalance: () => ({}),
   useWalletStore: () => ({}),
+}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetworkConfig: () => null,
 }));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));

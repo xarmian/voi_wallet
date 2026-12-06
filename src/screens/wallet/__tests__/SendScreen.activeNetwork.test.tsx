@@ -17,11 +17,7 @@ const ALGO = 'algorand-mainnet';
 // ---------------------------------------------------------------------------
 let mockActiveAccount: { id: string; address: string; type?: string } | null;
 let mockCurrentNetwork: string;
-let mockMultiNetworkBalance: unknown;
 let mockRouteParams: Record<string, unknown> | undefined;
-let mockTokenMappings: unknown[];
-// When set, getTokenMappings waits for it before answering.
-let mockTokenMappingsGate: Promise<void> | null;
 
 const mockGetAccountBalance = jest.fn();
 const mockEstimateTransactionCost = jest.fn();
@@ -96,17 +92,6 @@ jest.mock('@/services/transactions', () => ({
   },
 }));
 
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {
-    getCachedMappings: () => mockTokenMappings,
-    getTokenMappings: async () => {
-      if (mockTokenMappingsGate) await mockTokenMappingsGate;
-      return mockTokenMappings;
-    },
-  },
-}));
-
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
     getSigningInfo: jest.fn(async () => null),
@@ -135,7 +120,6 @@ jest.mock('@/utils/address', () => ({
 
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
-  useMultiNetworkBalance: () => ({ balance: mockMultiNetworkBalance }),
 }));
 
 jest.mock('@/store/networkStore', () => ({
@@ -283,54 +267,10 @@ const PROMPT = 'This request is for Algorand; you are on Voi Network.';
 const AMOUNT_PLACEHOLDER = '0.000000';
 const settle = () => act(async () => {});
 
-const dualNativeMappings = [
-  {
-    mappingId: 'm0',
-    tokens: [
-      { networkId: VOI, assetId: 0 },
-      { networkId: ALGO, assetId: 0 },
-    ],
-  },
-];
-const dualNativeMultiBalance = {
-  minBalance: 0n,
-  assets: [
-    {
-      isMapped: true,
-      mappingId: 'm0',
-      sourceBalances: [
-        {
-          networkId: VOI,
-          balance: {
-            assetId: 0,
-            amount: 5_000_000n,
-            decimals: 6,
-            symbol: 'VOI',
-            name: 'Voi',
-          },
-        },
-        {
-          networkId: ALGO,
-          balance: {
-            assetId: 0,
-            amount: 3_000_000n,
-            decimals: 6,
-            symbol: 'ALGO',
-            name: 'Algo',
-          },
-        },
-      ],
-    },
-  ],
-};
-
 beforeEach(() => {
   mockActiveAccount = { id: 'a1', address: 'ADDR_VOI' };
   mockCurrentNetwork = VOI;
-  mockMultiNetworkBalance = { minBalance: 0n, assets: [] };
   mockRouteParams = undefined;
-  mockTokenMappings = [];
-  mockTokenMappingsGate = null;
   mockGetAccountBalance.mockReset();
   mockGetAccountBalance.mockImplementation(async (networkId: string) => ({
     address: 'ADDR',
@@ -406,8 +346,6 @@ describe('a route network that is not active', () => {
 
 describe('the form on the active network', () => {
   it('offers no option on another network', async () => {
-    mockTokenMappings = dualNativeMappings;
-    mockMultiNetworkBalance = dualNativeMultiBalance;
     const screen = await render(<SendScreen />);
     await settle();
     expect(screen.getByTestId(`asset-option-${VOI}-0`)).toBeTruthy();
@@ -416,8 +354,6 @@ describe('the form on the active network', () => {
 
   it('builds on the active network when it is Algorand', async () => {
     mockCurrentNetwork = ALGO;
-    mockTokenMappings = dualNativeMappings;
-    mockMultiNetworkBalance = dualNativeMultiBalance;
     const screen = await render(<SendScreen />);
     await settle();
     expect(screen.getByTestId(`asset-option-${ALGO}-0`)).toBeTruthy();

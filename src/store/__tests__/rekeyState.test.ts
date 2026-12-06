@@ -81,14 +81,6 @@ jest.mock('@/services/envoi', () => ({
   EnvoiService: { forNetwork: () => null },
 }));
 jest.mock('@/services/mimir', () => ({ MimirApiService: {} }));
-jest.mock('@/services/token-mapping', () => ({
-  __esModule: true,
-  default: {},
-  TokenMappingService: {},
-}));
-jest.mock('@/services/network/multi-network', () => ({
-  MultiNetworkBalanceService: {},
-}));
 jest.mock('@/services/notifications', () => ({
   notificationService: { getDeviceId: () => null },
   DEFAULT_NOTIFICATION_PREFERENCES: {},
@@ -376,33 +368,26 @@ describe('balance stamp commit paths', () => {
       ).toBe(network);
     });
   });
-  it.each(['initialize', 'setViewMode'])(
-    '%s hydrates the cache network stamp',
-    async (action) => {
-      mockStorage['@voi_wallet_balance_cache_v2'] = JSON.stringify({
-        ['source_single_voi-mainnet']: {
-          balance: {
-            ...balance,
-            amount: { __bigint: '1' },
-            minBalance: { __bigint: '0' },
-          },
-          lastUpdated: 1,
-          networkId: network,
+  it('initialize hydrates the cache network stamp', async () => {
+    mockStorage['@voi_wallet_balance_cache_v2'] = JSON.stringify({
+      ['source_single_voi-mainnet']: {
+        balance: {
+          ...balance,
+          amount: { __bigint: '1' },
+          minBalance: { __bigint: '0' },
         },
-      });
-      useWalletStore.setState({
-        accountStates: {},
-        viewMode: action === 'initialize' ? 'single-network' : 'multi-network',
-      });
-      if (action === 'initialize') await useWalletStore.getState().initialize();
-      else await useWalletStore.getState().setViewMode('single-network');
-      expect(state().balanceNetworkId).toBe(network);
-      expect(state().balance?.amount).toBe(1n);
-    }
-  );
-  it.each(['initialize', 'setViewMode'])(
+        lastUpdated: 1,
+        networkId: network,
+      },
+    });
+    useWalletStore.setState({ accountStates: {} });
+    await useWalletStore.getState().initialize();
+    expect(state().balanceNetworkId).toBe(network);
+    expect(state().balance?.amount).toBe(1n);
+  });
+  it.each(['initialize'])(
     '%s skips a cache read that a network switch began during, even back to the same network',
-    async (action) => {
+    async () => {
       const key = '@voi_wallet_balance_cache_v2';
       mockStorage[key] = JSON.stringify({
         ['source_single_voi-mainnet']: {
@@ -415,10 +400,7 @@ describe('balance stamp commit paths', () => {
           networkId: network,
         },
       });
-      useWalletStore.setState({
-        accountStates: {},
-        viewMode: action === 'initialize' ? 'single-network' : 'multi-network',
-      });
+      useWalletStore.setState({ accountStates: {} });
       // A switch away and back (A->B->A) starts while the read is in flight:
       // the network id matches again, only the epoch tells them apart.
       const read = mockGetItem.getMockImplementation()!;
@@ -427,63 +409,15 @@ describe('balance stamp commit paths', () => {
         return read(k);
       });
       try {
-        if (action === 'initialize')
-          await useWalletStore.getState().initialize();
-        else await useWalletStore.getState().setViewMode('single-network');
+        await useWalletStore.getState().initialize();
       } finally {
         mockGetItem.mockImplementation(read);
       }
       expect(state()?.balance).toBeUndefined();
       expect(state()?.balanceNetworkId).toBeUndefined();
-      if (action === 'initialize')
-        expect(useWalletStore.getState().isInitialized).toBe(true);
+      expect(useWalletStore.getState().isInitialized).toBe(true);
     }
   );
-  it('drops a cached multi-network balance that maps ASA 2320775407 into VOI', async () => {
-    const source = (networkId: NetworkId, assetId: number, amount: string) => ({
-      networkId,
-      balance: { assetId, amount: { __bigint: amount }, decimals: 6 },
-    });
-    const cached = (sources: ReturnType<typeof source>[]) => ({
-      balance: {
-        address: 'X',
-        combinedAmount: { __bigint: '12' },
-        minBalance: { __bigint: '0' },
-        assets: [
-          {
-            assetId: 0,
-            amount: { __bigint: '12' },
-            decimals: 6,
-            symbol: 'VOI',
-            mappingId: 'voi-voi',
-            isMapped: true,
-            primaryNetwork: network,
-            sourceBalances: sources,
-          },
-        ],
-        sourceNetworks: [network, otherNetwork],
-        perNetworkAmounts: {},
-      },
-      lastUpdated: 1,
-    });
-    mockStorage['@voi_wallet_multi_network_balance_cache'] = JSON.stringify({
-      source_multi: cached([
-        source(network, 0, '5'),
-        source(otherNetwork, 2320775407, '7'),
-      ]),
-      signer_multi: cached([source(network, 0, '5')]),
-    });
-    useWalletStore.setState({
-      accountStates: {},
-      viewMode: 'single-network',
-    });
-    await useWalletStore.getState().setViewMode('multi-network');
-    const states = useWalletStore.getState().accountStates;
-    expect(states.source?.multiNetworkBalance).toBeUndefined();
-    expect(
-      states.signer?.multiNetworkBalance?.assets[0].sourceBalances
-    ).toHaveLength(1);
-  });
   it.each(['account', 'network-switch', 'all'])(
     '%s clear clears the stamp',
     async (action) => {

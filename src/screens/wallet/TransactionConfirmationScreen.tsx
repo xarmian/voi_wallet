@@ -40,9 +40,6 @@ import {
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import tokenMappingService from '@/services/token-mapping';
-import { NetworkService } from '@/services/network';
-import { useMultiNetworkBalance } from '@/store/walletStore';
 
 type TransactionConfirmationScreenRouteProp = RouteProp<
   WalletStackParamList,
@@ -69,7 +66,6 @@ interface TransactionConfirmationParams {
   nftToken?: NFTToken;
   networkId?: string;
   assetImageUrl?: string;
-  mappingId?: string;
 }
 
 export default function TransactionConfirmationScreen() {
@@ -100,9 +96,6 @@ export default function TransactionConfirmationScreen() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
-  const [fallbackImageUrl, setFallbackImageUrl] = useState<string | undefined>(
-    undefined
-  );
 
   const buildTransfer = useCallback(
     (forceMbrPayment = false) =>
@@ -135,11 +128,6 @@ export default function TransactionConfirmationScreen() {
   // Use the unified auth controller
   const authController = useTransactionAuthController();
 
-  // Get multi-network balance to find asset images from other networks
-  const { balance: multiNetworkBalance } = useMultiNetworkBalance(
-    params.fromAccount?.id || ''
-  );
-
   // Display-only: resolves the recipient's Envoi profile for the header. Does
   // NOT feed anything that is signed or confirmed (the transaction is built from
   // route params and signed via the auth controller). Keyed on the one input
@@ -150,23 +138,6 @@ export default function TransactionConfirmationScreen() {
     loadEnvoiProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- display-only Envoi lookup keyed on params.recipient; loadEnvoiProfile is a render-scope helper read at the current commit and intentionally not listed.
   }, [params.recipient]);
-
-  // Display-only: picks a fallback token image from other networks in the same
-  // mapping. Not part of the signing/confirmation data. Keyed on the params that
-  // select the image AND multiNetworkBalance, so a balance that arrives after the
-  // first run refreshes the image. Only loadFallbackImage — a plain render-scope
-  // function read at the current commit — is omitted, so its per-render identity
-  // can't re-fire the lookup.
-  useEffect(() => {
-    loadFallbackImage();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- display-only fallback-image lookup keyed on the mapping/asset/network params + multiNetworkBalance; only loadFallbackImage (a plain render-scope function read at the current commit) is omitted, and nothing here affects what is signed.
-  }, [
-    params.mappingId,
-    params.assetImageUrl,
-    params.assetId,
-    selectedNetworkId,
-    multiNetworkBalance,
-  ]);
 
   useEffect(() => {
     return () => {
@@ -186,96 +157,6 @@ export default function TransactionConfirmationScreen() {
       console.error('Failed to load Envoi profile:', error);
     } finally {
       setIsLoadingProfile(false);
-    }
-  };
-
-  const loadFallbackImage = async () => {
-    // If we already have an asset image, no need for fallback
-    if (params.assetImageUrl) {
-      setFallbackImageUrl(undefined);
-      return;
-    }
-
-    // If no mapping ID, we can't find alternatives
-    if (!params.mappingId) {
-      setFallbackImageUrl(undefined);
-      return;
-    }
-
-    // Don't load fallback for native tokens
-    if (params.assetId === 0 || !params.assetId) {
-      setFallbackImageUrl(undefined);
-      return;
-    }
-
-    try {
-      // Get the token mapping
-      const mapping = tokenMappingService.getMappingForToken(
-        params.assetId,
-        selectedNetworkId
-      );
-
-      if (!mapping) {
-        setFallbackImageUrl(undefined);
-        return;
-      }
-
-      // Try to find an asset with an image URL from the multi-network balance
-      if (multiNetworkBalance?.assets) {
-        for (const asset of multiNetworkBalance.assets) {
-          // Check if this asset is in the same mapping
-          if (asset.mappingId === params.mappingId && asset.imageUrl) {
-            console.log(
-              `[TransactionConfirmation] Using fallback image from ${asset.symbol} on ${asset.primaryNetwork}`
-            );
-            setFallbackImageUrl(asset.imageUrl);
-            return;
-          }
-        }
-      }
-
-      // If we still don't have an image, try fetching asset data from other networks in the mapping
-      for (const token of mapping.tokens) {
-        // Skip the current asset
-        if (
-          token.assetId === params.assetId &&
-          token.networkId === selectedNetworkId
-        ) {
-          continue;
-        }
-
-        try {
-          const networkService = NetworkService.getInstance(token.networkId);
-          const balance = await networkService.getAccountBalance(
-            params.fromAccount.address
-          );
-          const asset = balance?.assets?.find(
-            (a) => a.assetId === token.assetId
-          );
-
-          if (asset?.imageUrl) {
-            console.log(
-              `[TransactionConfirmation] Using fallback image from ${token.symbol} on ${token.networkId}`
-            );
-            setFallbackImageUrl(asset.imageUrl);
-            return;
-          }
-        } catch (error) {
-          console.log(
-            `[TransactionConfirmation] Failed to fetch asset data from ${token.networkId}:`,
-            error
-          );
-          // Continue to next token
-        }
-      }
-
-      setFallbackImageUrl(undefined);
-    } catch (error) {
-      console.error(
-        '[TransactionConfirmation] Failed to load fallback image:',
-        error
-      );
-      setFallbackImageUrl(undefined);
     }
   };
 
@@ -506,7 +387,7 @@ export default function TransactionConfirmationScreen() {
           canSign={true} // Will be validated by unified signer
           networkName={params.networkId ? networkConfig.name : undefined}
           networkColor={params.networkId ? networkConfig.color : undefined}
-          assetImageUrl={params.assetImageUrl || fallbackImageUrl}
+          assetImageUrl={params.assetImageUrl}
         />
       </ScrollView>
 

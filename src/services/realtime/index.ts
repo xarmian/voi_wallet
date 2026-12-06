@@ -24,7 +24,7 @@
  *  - `installChannel` is the ONLY path that creates a channel. Explicit
  *    subscribes, the foreground handler and the backoff timer all funnel
  *    through it, behind a single-flight chain plus a generation token
- *    (same idiom as `isLatestMultiNetworkRequest` in `store/walletStore.ts`).
+ *    (same idiom as `isLatestTransactionsRequest` in `store/walletStore.ts`).
  *    An install that is no longer the newest DISCARDS its channel instead of
  *    installing it.
  *  - Every install tears the previous channel down first. `resubscribe` used

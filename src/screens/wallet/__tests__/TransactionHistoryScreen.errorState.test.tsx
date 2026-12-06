@@ -93,7 +93,6 @@ const baseState = {
   lastError: null,
   balanceError: null,
   transactionsError: null,
-  multiNetworkBalanceError: null,
   recentTransactions: [],
   recentTransactionsScope: 'all',
   isBalanceLoading: false,
@@ -101,8 +100,6 @@ const baseState = {
   balanceLastUpdated: 0,
   isTransactionsLoading: false,
   isEnvoiLoading: false,
-  isMultiNetworkBalanceLoading: false,
-  multiNetworkBalanceLastUpdated: 0,
   transactionsPagination: { hasMore: false, isLoadingMore: false },
 };
 

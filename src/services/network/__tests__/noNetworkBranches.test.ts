@@ -5,16 +5,10 @@ import path from 'path';
 // removing a file's last branch must remove its entry, and a new branch fails.
 const PENDING_FILES = new Set([
   'components/assets/AssetOptInModal.tsx',
-  'components/assets/MultiNetworkAssetItem.tsx',
   'components/auth-account/AuthAccountDiscovery.tsx',
   'screens/wallet/AccountInfoScreen.tsx',
   'screens/wallet/AssetDetailScreen.tsx',
-  'screens/wallet/HomeScreen.tsx',
-  'screens/wallet/MultiNetworkAssetScreen.tsx',
   'screens/wallet/NFTScreen.tsx',
-  'services/network/multi-network.ts',
-  'services/token-mapping/excludedTokens.ts',
-  'services/token-mapping/index.ts',
   'services/walletconnect/config.ts',
   'services/walletconnect/v1/config.ts',
   'types/network.ts',
