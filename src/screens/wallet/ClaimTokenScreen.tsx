@@ -59,7 +59,8 @@ import {
   isLikelyEnvoiName,
   formatAddress,
 } from '@/utils/address';
-import { NetworkId } from '@/types/network';
+import { networkWithCapability } from '@/services/network/config';
+import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
@@ -73,8 +74,9 @@ import {
   flowLapsedSince,
 } from '@/services/auth/flowLapse';
 
-// Claimable tokens are always on Voi network
-const CLAIM_NETWORK_ID = NetworkId.VOI_MAINNET;
+// Claims are on the network that declares them, and it must be the active
+// network to sign: checked before signing opens and again before submit.
+const CLAIM_NETWORK_ID = networkWithCapability('claims')!;
 
 type ClaimTokenRouteProp = RouteProp<WalletStackParamList, 'ClaimToken'>;
 type NavigationProp = NativeStackNavigationProp<
@@ -338,6 +340,7 @@ export default function ClaimTokenScreen() {
 
     try {
       if (!txnGroup) return;
+      assertActiveNetwork(CLAIM_NETWORK_ID);
       hasSubmittedRef.current = false;
 
       // Encode transactions as base64 for UniversalTransactionSigning
@@ -377,6 +380,19 @@ export default function ClaimTokenScreen() {
             // Checked before the latch is taken, with no await before the submit.
             if (flowLapsedSince(result.lapseEpoch)) {
               Alert.alert(FLOW_LAPSE_TITLE, FLOW_WITHHELD_BEFORE_SEND_MESSAGE);
+              return;
+            }
+            // So is a network switch since signing: nothing is sent, the
+            // latch stays open and the group never goes to recovery.
+            try {
+              assertActiveNetwork(CLAIM_NETWORK_ID);
+            } catch (networkError) {
+              Alert.alert(
+                'Claim Failed',
+                networkError instanceof Error
+                  ? networkError.message
+                  : String(networkError)
+              );
               return;
             }
             hasSubmittedRef.current = true;

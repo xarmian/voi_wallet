@@ -60,7 +60,11 @@ import {
   isLikelyEnvoiName,
   formatAddress,
 } from '@/utils/address';
-import { NetworkId } from '@/types/network';
+import { networkWithCapability } from '@/services/network/config';
+import {
+  assertActiveNetwork,
+  NetworkChangedError,
+} from '@/services/network/activeNetwork';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
@@ -74,8 +78,9 @@ import {
   flowLapsedSince,
 } from '@/services/auth/flowLapse';
 
-// Claimable tokens are always on Voi network
-const CLAIM_NETWORK_ID = NetworkId.VOI_MAINNET;
+// Claims are on the network that declares them, and it must be the active
+// network to sign: checked before signing opens and again before submit.
+const CLAIM_NETWORK_ID = networkWithCapability('claims')!;
 
 type ClaimAllRouteProp = RouteProp<
   WalletStackParamList,
@@ -342,6 +347,7 @@ export default function ClaimAllConfirmationScreen() {
 
     try {
       if (!txnGroup) return;
+      assertActiveNetwork(CLAIM_NETWORK_ID);
       hasSubmittedRef.current = false;
 
       // Encode transactions as base64 for UniversalTransactionSigning
@@ -381,6 +387,19 @@ export default function ClaimAllConfirmationScreen() {
             // Checked before the latch is taken, with no await before the submit.
             if (flowLapsedSince(result.lapseEpoch)) {
               Alert.alert(FLOW_LAPSE_TITLE, FLOW_WITHHELD_BEFORE_SEND_MESSAGE);
+              return;
+            }
+            // So is a network switch since signing: nothing is sent, the
+            // latch stays open and the group never goes to recovery.
+            try {
+              assertActiveNetwork(CLAIM_NETWORK_ID);
+            } catch (networkError) {
+              Alert.alert(
+                'Claim Failed',
+                networkError instanceof Error
+                  ? networkError.message
+                  : String(networkError)
+              );
               return;
             }
             hasSubmittedRef.current = true;
@@ -454,6 +473,10 @@ export default function ClaimAllConfirmationScreen() {
         callbackId,
       });
     } catch (error) {
+      if (error instanceof NetworkChangedError) {
+        Alert.alert('Claim Failed', error.message);
+        return;
+      }
       // TASK-41: claim building fails with raw contract/algod strings.
       const { message } = toErrorAlert(error, {
         fallbackMessage: "We couldn't build these claim transactions.",

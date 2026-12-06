@@ -9,8 +9,6 @@ const PENDING_FILES = new Set([
   'components/auth-account/AuthAccountDiscovery.tsx',
   'screens/wallet/AccountInfoScreen.tsx',
   'screens/wallet/AssetDetailScreen.tsx',
-  'screens/wallet/ClaimAllConfirmationScreen.tsx',
-  'screens/wallet/ClaimTokenScreen.tsx',
   'screens/wallet/HomeScreen.tsx',
   'screens/wallet/MultiNetworkAssetScreen.tsx',
   'screens/wallet/NFTScreen.tsx',
