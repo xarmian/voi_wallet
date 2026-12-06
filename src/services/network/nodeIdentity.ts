@@ -105,20 +105,25 @@ const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * One request. A network error is `undefined`; a refused redirect, a final
- * address on http and a 401 or 403 throw, since a retry can't change them.
+ * One request, never started once `signal` (the check's time bound) has
+ * aborted. A network error is `undefined`; an abort, a refused redirect, a
+ * final address on http and a 401 or 403 throw, since a retry can't change
+ * them.
  */
 async function request(
   service: NodeService,
   url: string,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  signal: AbortSignal
 ): Promise<NoRedirectResponse | undefined> {
+  if (signal.aborted) throw new NodeCheckError('unreachable', service);
   let response: NoRedirectResponse;
   try {
-    response = await fetchNoRedirect(url, { headers });
+    response = await fetchNoRedirect(url, { headers, signal });
   } catch (error) {
     if (error instanceof RedirectRefusedError)
       throw new NodeCheckError('redirect', service);
+    if (signal.aborted) throw new NodeCheckError('unreachable', service);
     return undefined;
   }
   if (response.url && !response.url.startsWith('https:'))
@@ -133,20 +138,30 @@ async function request(
   return response;
 }
 
+/** One node's time bound: its abort signal and the time (ms) it ends. */
+interface Bound {
+  signal: AbortSignal;
+  deadline: number;
+}
+
 /**
  * A request, sent once more after a pause when the node wasn't reached or
- * answered 502, 503 or 504 (all inside the check's time bound). A 5xx still
- * there after that is `unavailable`.
+ * answered 502, 503 or 504, if the pause ends inside the check's time bound.
+ * A 5xx still there after that is `unavailable`.
  */
 async function get(
   service: NodeService,
   url: string,
-  headers: Record<string, string>
+  headers: Record<string, string>,
+  bound: Bound
 ): Promise<NoRedirectResponse> {
-  let response = await request(service, url, headers);
-  if (response === undefined || RETRIED_STATUSES.has(response.status)) {
+  let response = await request(service, url, headers, bound.signal);
+  if (
+    (response === undefined || RETRIED_STATUSES.has(response.status)) &&
+    Date.now() + NODE_RETRY_DELAY_MS < bound.deadline
+  ) {
     await pause(NODE_RETRY_DELAY_MS);
-    response = await request(service, url, headers);
+    response = await request(service, url, headers, bound.signal);
   }
   if (response === undefined) throw new NodeCheckError('unreachable', service);
   if (response.status >= 500)
@@ -200,25 +215,34 @@ function compare(
     );
 }
 
-async function checkAlgod(input: NodeCheckInput): Promise<void> {
+async function checkAlgod(input: NodeCheckInput, bound: Bound): Promise<void> {
   const headers: Record<string, string> = input.algodToken
     ? { 'X-Algo-API-Token': input.algodToken }
     : {};
   const response = await get(
     'algod',
     `${input.algodUrl}/v2/transactions/params`,
-    headers
+    headers,
+    bound
   );
   compare('algod', await jsonOf('algod', response), input);
 }
 
-async function checkIndexer(input: NodeCheckInput): Promise<void> {
+async function checkIndexer(
+  input: NodeCheckInput,
+  bound: Bound
+): Promise<void> {
   const headers: Record<string, string> = input.indexerToken
     ? { 'X-Indexer-API-Token': input.indexerToken }
     : {};
   // The health round, not block 1: an indexer started after genesis holds no
   // block 1.
-  const health = await get('indexer', `${input.indexerUrl}/health`, headers);
+  const health = await get(
+    'indexer',
+    `${input.indexerUrl}/health`,
+    headers,
+    bound
+  );
   if (health.status === 404)
     throw new NodeCheckError('no-blocks', 'indexer', undefined, 404);
   const answer = await jsonOf('indexer', health);
@@ -228,30 +252,45 @@ async function checkIndexer(input: NodeCheckInput): Promise<void> {
   const block = await get(
     'indexer',
     `${input.indexerUrl}/v2/blocks/${round}`,
-    headers
+    headers,
+    bound
   );
   compare('indexer', await jsonOf('indexer', block), input);
 }
 
-function bounded(service: NodeService, check: Promise<void>): Promise<void> {
-  return withTimeout(
-    check,
-    NODE_CHECK_TIMEOUT_MS,
-    () => new NodeCheckError('unreachable', service)
-  );
+/**
+ * One node's check, bounded at NODE_CHECK_TIMEOUT_MS. The bound aborts the
+ * request in flight and stops any later one (a retry, the indexer's block),
+ * so a check that has ended sends nothing more.
+ */
+function bounded(
+  service: NodeService,
+  check: (bound: Bound) => Promise<void>
+): Promise<void> {
+  const controller = new AbortController();
+  const bound = {
+    signal: controller.signal,
+    deadline: Date.now() + NODE_CHECK_TIMEOUT_MS,
+  };
+  return withTimeout(check(bound), NODE_CHECK_TIMEOUT_MS, () => {
+    controller.abort();
+    return new NodeCheckError('unreachable', service);
+  });
 }
 
 /**
- * Both nodes, in parallel. Throws NodeCheckError (the algod's first when both
- * fail); logs only the error's kind, the service and the HTTP status (fixed
+ * Both nodes, in parallel. Throws NodeCheckError: a mismatch from either node
+ * first, since it says the network is wrong, else the algod's; logs each
+ * failure with only the error's kind, the service and the HTTP status (fixed
  * words and a number: never the URL, the body or a token).
  */
 export async function checkNodeIdentity(input: NodeCheckInput): Promise<void> {
   const results = await Promise.allSettled([
-    bounded('algod', checkAlgod(input)),
-    bounded('indexer', checkIndexer(input)),
+    bounded('algod', (bound) => checkAlgod(input, bound)),
+    bounded('indexer', (bound) => checkIndexer(input, bound)),
   ]);
   const services: NodeService[] = ['algod', 'indexer'];
+  const errors: NodeCheckError[] = [];
   for (let index = 0; index < results.length; index++) {
     const result = results[index];
     if (result.status === 'rejected') {
@@ -267,9 +306,11 @@ export async function checkNodeIdentity(input: NodeCheckInput): Promise<void> {
       );
       if (!(result.reason instanceof NodeCheckError))
         console.warn('[nodeIdentity] unexpected:', errorKind(result.reason));
-      throw error;
+      errors.push(error);
     }
   }
+  if (errors.length > 0)
+    throw errors.find((error) => error.reason === 'mismatch') ?? errors[0];
 }
 
 /** The check for an installed custom network, with its saved tokens. */

@@ -65,12 +65,16 @@ const requestsTo = (suffix: string) =>
     .length;
 
 /** Answers as `nodesAnswering()` except where `override` returns a response. */
-function answering(override: (url: string) => unknown) {
+function answering(
+  override: (url: string, init: { signal: AbortSignal }) => unknown
+) {
   const base = nodesAnswering();
-  mockFetch.mockImplementation(async (url: string) => {
-    const response = override(url);
-    return response === undefined ? base(url) : response;
-  });
+  mockFetch.mockImplementation(
+    async (url: string, init: { signal: AbortSignal }) => {
+      const response = override(url, init);
+      return response === undefined ? base(url) : response;
+    }
+  );
 }
 
 beforeEach(() => {
@@ -138,6 +142,37 @@ it('an indexer on another chain is a mismatch', async () => {
   const error = await failure();
   expect([error.reason, error.service]).toEqual(['mismatch', 'indexer']);
 });
+
+it.each([
+  ['answers 503', () => fakeResponse({}, 503)],
+  [
+    'is unreachable',
+    () => Promise.reject(new TypeError('Network request failed')),
+  ],
+])(
+  'an indexer on another chain is a mismatch even when the algod %s',
+  async (_name, algod) => {
+    answering((url) => {
+      if (url.endsWith('/v2/transactions/params')) return algod();
+      if (url.includes('/v2/blocks/'))
+        return fakeResponse({
+          'genesis-hash': OTHER_HASH,
+          'genesis-id': 'x-v1',
+        });
+      return undefined;
+    });
+    const error = await failure();
+    expect([error.reason, error.service]).toEqual(['mismatch', 'indexer']);
+    // Both failures are logged, the algod's included.
+    for (const service of ['algod', 'indexer'])
+      expect(console.warn).toHaveBeenCalledWith(
+        '[nodeIdentity] node check failed:',
+        expect.any(String),
+        service,
+        expect.anything()
+      );
+  }
+);
 
 it('a 401 is unauthorized', async () => {
   answering((url) =>
@@ -291,16 +326,19 @@ describe('a busy node gets one retry', () => {
     }
   );
 
-  it('the second request waits the retry pause', async () => {
-    jest.useFakeTimers();
-    failingFirst('/health', 504);
-    const result = checkNodeIdentity(input);
-    await jest.advanceTimersByTimeAsync(NODE_RETRY_DELAY_MS - 1);
-    expect(requestsTo('/health')).toBe(1);
-    await jest.advanceTimersByTimeAsync(1);
-    await expect(result).resolves.toBeUndefined();
-    expect(requestsTo('/health')).toBe(2);
-  });
+  it.each([504, 'network'] as const)(
+    'the second request after a %s waits the retry pause',
+    async (status) => {
+      jest.useFakeTimers();
+      failingFirst('/health', status);
+      const result = checkNodeIdentity(input);
+      await jest.advanceTimersByTimeAsync(NODE_RETRY_DELAY_MS - 1);
+      expect(requestsTo('/health')).toBe(1);
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBeUndefined();
+      expect(requestsTo('/health')).toBe(2);
+    }
+  );
 
   it('a network error and then a 200 passes', async () => {
     failingFirst('/health', 'network');
@@ -333,6 +371,51 @@ describe('a busy node gets one retry', () => {
     const error = await failure();
     expect([error.reason, error.service]).toEqual(['unreachable', 'algod']);
     expect(requestsTo('/v2/transactions/params')).toBe(2);
+  });
+
+  it('a 504 too late in the time bound for a retry is unavailable, with no second request', async () => {
+    jest.useFakeTimers();
+    let first = true;
+    answering((url) => {
+      if (!url.endsWith('/v2/transactions/params') || !first) return undefined;
+      first = false;
+      return new Promise((resolve) =>
+        setTimeout(() => resolve(fakeResponse({}, 504)), 9_500)
+      );
+    });
+    const result = checkNodeIdentity(input).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(10_000);
+    const error = (await result) as NodeCheckError;
+    expect([error.reason, error.service, error.status]).toEqual([
+      'unavailable',
+      'algod',
+      504,
+    ]);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(requestsTo('/v2/transactions/params')).toBe(1);
+  });
+
+  it('the time bound aborts the request in flight, which is not retried', async () => {
+    jest.useFakeTimers();
+    answering((url, init) =>
+      url.startsWith(FIXTURE_INDEXER_URL)
+        ? new Promise((_resolve, reject) =>
+            init.signal.addEventListener('abort', () =>
+              reject(new Error('aborted'))
+            )
+          )
+        : undefined
+    );
+    const result = checkNodeIdentity(input).catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(10_000);
+    const error = (await result) as NodeCheckError;
+    expect([error.reason, error.service]).toEqual(['unreachable', 'indexer']);
+    const [, init] = mockFetch.mock.calls.find(([url]) =>
+      (url as string).endsWith('/health')
+    )!;
+    expect((init as { signal: AbortSignal }).signal.aborted).toBe(true);
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(requestsTo('/health')).toBe(1);
   });
 
   it('a block request is retried too', async () => {
