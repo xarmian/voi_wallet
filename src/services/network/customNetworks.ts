@@ -404,7 +404,13 @@ export function parseTokenRecord(raw: string | null): TokenRecord {
 
 /** The raw secure record, for a fresh read or a rollback capture. May throw. */
 export function readTokenRecordRaw(): Promise<string | null> {
-  return secureStorage.getItem(CUSTOM_NETWORK_TOKENS_KEY);
+  // Bounded for every caller: a hung keychain read must never hold the
+  // switch queue, a save, or a load.
+  return withTimeout(
+    secureStorage.getItem(CUSTOM_NETWORK_TOKENS_KEY),
+    CUSTOM_NETWORKS_READ_TIMEOUT_MS,
+    () => new Error('custom network token read timed out')
+  );
 }
 
 /**
@@ -487,7 +493,7 @@ async function runLoad(): Promise<void> {
         )
       ) {
         try {
-          loaded.tokens = parseTokenRecord(await bounded(readTokenRecordRaw()));
+          loaded.tokens = parseTokenRecord(await readTokenRecordRaw());
         } catch (error) {
           loaded.unreadable = true;
           console.warn(
@@ -535,6 +541,7 @@ export function customNetworkReady(id: NetworkId): boolean {
  */
 export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
   if (customNetworkReady(id)) return;
+  const epoch = wipeEpoch();
   let raw: string | null;
   try {
     raw = await readTokenRecordRaw();
@@ -545,6 +552,8 @@ export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
     );
     throw new NodeCheckError('tokens-unreadable');
   }
+  // A wipe cleared the tokens while this read ran: put none back.
+  if (wipedSince(epoch)) return;
   setAllCustomNetworkTokens(parseTokenRecord(raw));
   tokensUnreadable = false;
 }

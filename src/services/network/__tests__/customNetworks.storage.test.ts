@@ -40,6 +40,7 @@ import {
   CUSTOM_NETWORK_TOKENS_KEY,
   customNetworkReady,
   customNetworkRefusal,
+  ensureCustomNetworkTokens,
   getCustomNetworkLoadState,
   getStoredCustomNetworks,
   installCustomNetworks,
@@ -61,6 +62,7 @@ import {
 } from '../customNetworkTokens';
 import { customNetworkId, findNetworkConfig } from '../config';
 import { runWipeResets } from '@/services/wipe/gate';
+import { NodeCheckError } from '../nodeIdentity';
 
 const ALGOD_TOKEN = 'algod-secret-token-1234';
 const INDEXER_TOKEN = 'indexer-secret-token-5678';
@@ -455,4 +457,70 @@ it('the wipe reset clears the tokens held in memory', () => {
   setAllCustomNetworkTokens({ [ID]: { algod: 'a', indexer: 'i' } });
   runWipeResets();
   expect(getCustomNetworkTokens(ID)).toEqual({ algod: '', indexer: '' });
+});
+
+describe('a token record read that hangs after launch', () => {
+  const hang = () => new Promise<never>(() => {});
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  /** Launch with net 1 needing a token whose read failed. */
+  const loadWithTokensUnreadable = async () => {
+    saveList([storedN(1, true)]);
+    __resetCustomNetworksForTests();
+    memoryPlatform.secureStorage.getItem.mockRejectedValueOnce(
+      new Error('keychain busy')
+    );
+    await loadCustomNetworks();
+    expect(customNetworkReady(storedN(1).id)).toBe(false);
+  };
+
+  it('the re-read before a switch rejects within 5 seconds as tokens-unreadable', async () => {
+    await loadWithTokensUnreadable();
+    jest.useFakeTimers();
+    memoryPlatform.secureStorage.getItem.mockImplementationOnce(hang);
+    const reading = ensureCustomNetworkTokens(storedN(1).id).catch(
+      (error: unknown) => error
+    );
+    await jest.advanceTimersByTimeAsync(5_000);
+    const settled = await Promise.race([reading, Promise.resolve('pending')]);
+    expect(settled).toBeInstanceOf(NodeCheckError);
+    expect((settled as NodeCheckError).reason).toBe('tokens-unreadable');
+  });
+
+  it('add rejects instead of hanging when its token record read hangs', async () => {
+    await loadWithTokensUnreadable();
+    jest.useFakeTimers();
+    memoryPlatform.secureStorage.getItem.mockImplementationOnce(hang);
+    const adding = addCustomNetwork(input()).catch((error: Error) => error);
+    await jest.advanceTimersByTimeAsync(5_000);
+    const settled = await Promise.race([adding, Promise.resolve('pending')]);
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as Error).message).toBe(
+      "Couldn't read saved node tokens. Try again."
+    );
+    expect(getStoredCustomNetworks()).toHaveLength(1);
+  });
+
+  it('a re-read that answers after a wipe puts no token back in memory', async () => {
+    await loadWithTokensUnreadable();
+    let answer!: (raw: string | null) => void;
+    memoryPlatform.secureStorage.getItem.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          answer = resolve;
+        })
+    );
+    const reading = ensureCustomNetworkTokens(storedN(1).id);
+    runWipeResets();
+    answer(
+      JSON.stringify({ [storedN(1).id]: { algod: 'pre-wipe', indexer: '' } })
+    );
+    await reading.catch(() => undefined);
+    expect(getCustomNetworkTokens(storedN(1).id)).toEqual({
+      algod: '',
+      indexer: '',
+    });
+  });
 });
