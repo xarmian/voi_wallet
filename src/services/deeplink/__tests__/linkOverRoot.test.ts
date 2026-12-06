@@ -5,11 +5,15 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 /**
  * Where a link's screen lands in the root stack. A link pushes its screen over
  * the root, so whatever is there (Main, or Onboarding) stays beneath it and
- * leaving the screen goes back to it; only an open scanner is replaced. A
- * signing link needs a set-up wallet (Main in the root stack), and no link
- * lands on top of an open review: both are refused with an alert. A review is
- * open when one is anywhere in the navigation tree: in the root stack, or in
- * any tab's stack, focused or not, and under a root modal too.
+ * leaving the screen goes back to it; only an open scanner is replaced, and a
+ * link into Main pops back to the Main already in the root stack. A signing
+ * link needs a set-up wallet (Main in the root stack), and no link lands on or
+ * over an open review: both are refused with an alert. A review blocks a link
+ * when the review host is showing, when it is in the root stack, when it is on
+ * the focused path inside any root route (a tab's stack, under a root modal
+ * too), or when it is anywhere in the tab the link goes into (Home, for a
+ * payment, send or receive link). A review in another tab that isn't focused
+ * does not block.
  */
 
 import { Alert } from 'react-native';
@@ -313,14 +317,48 @@ describe('links over the root stack', () => {
     });
   });
 
+  describe('with TransactionConfirmation in NFTs while Home is focused', () => {
+    const main = mainWith('Home', {
+      Home: stack(['HomeMain']),
+      NFTs: stack(['NFTMain', 'NFTDetail', 'TransactionConfirmation']),
+    });
+
+    it('a payment link opens Send in Home', async () => {
+      const nav = open([main]);
+      expect(await service.testDeepLink(PAYMENT)).toBe(true);
+      expect(alert).not.toHaveBeenCalled();
+      expect(nav.dispatch).not.toHaveBeenCalled();
+      expect(nav.navigate).toHaveBeenCalledTimes(1);
+      expect(nav.navigate).toHaveBeenCalledWith('Main', {
+        screen: 'Home',
+        params: { screen: 'Send', params: expect.any(Object) },
+      });
+    });
+
+    it('a keyreg link pushes KeyregConfirm', async () => {
+      const nav = open([main]);
+      expect(await service.testDeepLink(KEYREG)).toBe(true);
+      expect(alert).not.toHaveBeenCalled();
+      const action = dispatched(nav);
+      expect(action.type).toBe('PUSH');
+      expect(action.payload.name).toBe('KeyregConfirm');
+    });
+  });
+
   describe.each([
+    [
+      'TransactionConfirmation in Home while Settings is focused',
+      mainWith('Settings', {
+        Home: stack(['HomeMain', 'Send', 'TransactionConfirmation']),
+        Settings: stack(['SettingsMain']),
+      }),
+    ],
     [
       'UniversalTransactionSigning in Home while Settings is focused',
       mainWith('Settings', {
         Home: stack(['HomeMain', 'Swap', 'UniversalTransactionSigning']),
         Settings: stack(['SettingsMain']),
       }),
-      [] as RouteSpec[],
     ],
     [
       'TransactionConfirmation in Home while NFTs is focused',
@@ -328,22 +366,51 @@ describe('links over the root stack', () => {
         Home: stack(['HomeMain', 'Send', 'TransactionConfirmation']),
         NFTs: stack(['NFTMain']),
       }),
-      [] as RouteSpec[],
     ],
-    [
-      'RekeyAccount in Settings under a root modal',
-      mainWith('Settings', {
-        Settings: stack(['SettingsMain', 'RekeyAccount']),
-      }),
-      ['LedgerAccountImport'] as RouteSpec[],
-    ],
-  ])('with %s', (_name, main, above) => {
+  ])('with %s, the target tab of a payment', (_name, main) => {
+    it.each([
+      ['payment', PAYMENT],
+      ['legacy send', LEGACY_SEND],
+    ])('a %s link is refused', async (_type, url) => {
+      const nav = open([main]);
+      await expectRefused(nav, url, REQUEST_OPEN);
+    });
+
+    it('a keyreg link pushes KeyregConfirm over the root', async () => {
+      const nav = open([main]);
+      expect(await service.testDeepLink(KEYREG)).toBe(true);
+      expect(alert).not.toHaveBeenCalled();
+      const action = dispatched(nav);
+      expect(action.type).toBe('PUSH');
+      expect(action.payload.name).toBe('KeyregConfirm');
+    });
+  });
+
+  describe('with RekeyAccount in Settings under a root modal', () => {
+    const main = mainWith('Settings', {
+      Settings: stack(['SettingsMain', 'RekeyAccount']),
+    });
+
     it.each([
       ['keyreg', KEYREG],
       ['payment', PAYMENT],
     ])('a %s link is refused', async (_type, url) => {
-      const nav = open([main, ...above]);
+      const nav = open([main, 'LedgerAccountImport']);
       await expectRefused(nav, url, REQUEST_OPEN);
+    });
+  });
+
+  it('with another root screen over Main, a payment link pops back to that Main', async () => {
+    const nav = open(['Main', 'WalletConnectSessions']);
+    expect(await service.testDeepLink(PAYMENT)).toBe(true);
+    expect(alert).not.toHaveBeenCalled();
+    const action = dispatched(nav);
+    expect(action.type).toBe('NAVIGATE');
+    expect(action.payload.name).toBe('Main');
+    expect(action.payload.pop).toBe(true);
+    expect(action.payload.params).toEqual({
+      screen: 'Home',
+      params: { screen: 'Send', params: expect.any(Object) },
     });
   });
 

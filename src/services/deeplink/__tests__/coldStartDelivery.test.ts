@@ -547,7 +547,7 @@ describe.each(['QRScanner', 'Main', 'WalletConnectSessions'])(
   'payment delivery with %s focused at the root',
   (focused) => {
     it.each(['algorand', 'legacy'])(
-      '%s uses pop only for the scanner',
+      '%s pops back to Main unless Main is on top',
       async (kind) => {
         const address =
           'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
@@ -594,7 +594,9 @@ describe.each(['QRScanner', 'Main', 'WalletConnectSessions'])(
         };
         try {
           expect(await service.testDeepLink(url)).toBe(true);
-          if (focused === 'QRScanner') {
+          // Any other root screen on top: without pop, a second Main would
+          // be pushed above it.
+          if (focused !== 'Main') {
             expect(nav.dispatch).toHaveBeenCalledTimes(1);
             expect(nav.dispatch).toHaveBeenCalledWith({
               type: 'NAVIGATE',

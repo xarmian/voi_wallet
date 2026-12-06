@@ -98,14 +98,15 @@ const INVALID_LINK_TITLE = 'Invalid Link';
 const INVALID_LINK_MESSAGE =
   'This link could not be read. It may be incomplete or damaged.';
 
-// Routes that are a request the person is reviewing: a link never lands on
-// top of one, and a notification tap waits for it to close. One counts
-// anywhere in the navigation tree: in the root stack (KeyregConfirm,
-// AppCallConfirm, AppInfoModal) or in any tab's stack, focused or not, and
-// under a root modal too (TransactionConfirmation in Home or NFTs,
-// RekeyAccount in Settings); UniversalTransactionSigning and
-// RemoteSignerTransactionReview are in both. Links and taps that go into a tab
-// land in its stack whichever tab is focused, so an unfocused one counts.
+// Routes that are a request the person is reviewing. A link or a
+// notification tap never lands on or over one. One blocks when it is in the
+// root stack (KeyregConfirm, AppCallConfirm, AppInfoModal), when it is on the
+// focused path inside any root route (a tab's stack, under a root modal too),
+// or when it is anywhere in the tab the link or tap goes into, focused or not
+// (TransactionConfirmation in Home, for a payment link). A review in another
+// tab that isn't focused does not block: nothing lands there.
+// UniversalTransactionSigning and RemoteSignerTransactionReview are root and
+// tab routes both; TransactionConfirmation and RekeyAccount are tab routes.
 const REVIEW_ROUTES: readonly string[] = [
   'UniversalTransactionSigning',
   'TransactionConfirmation',
@@ -116,22 +117,58 @@ const REVIEW_ROUTES: readonly string[] = [
   'RemoteSignerTransactionReview',
 ];
 
-/** Navigator state as far as the tree walk reads it (may be partial). */
+/** Navigator state as far as the review check reads it (may be partial). */
 type RouteTreeState = {
+  index?: number;
   routes: readonly { name: string; state?: RouteTreeState }[];
 };
 
-/** The names of every route in the navigation tree, nested navigators included. */
-function routeTreeNames(state: RouteTreeState | undefined): string[] {
-  const names: string[] = [];
+const isReviewRoute = (route: { name: string }) =>
+  REVIEW_ROUTES.includes(route.name);
+
+/**
+ * A review route on the focused path from `state` down: every route of each
+ * navigator on the path counts, and the path goes on through the focused
+ * route (the last one when the index is missing).
+ */
+function focusedPathHasReview(state: RouteTreeState | undefined): boolean {
+  for (let current = state; current;) {
+    if (current.routes.some(isReviewRoute)) return true;
+    const focused = current.routes[current.index ?? current.routes.length - 1];
+    current = focused?.state;
+  }
+  return false;
+}
+
+/** A review route anywhere under `state`, focused or not. */
+function treeHasReview(state: RouteTreeState | undefined): boolean {
   const pending = state ? [state] : [];
   for (let current = pending.pop(); current; current = pending.pop()) {
     for (const route of current.routes) {
-      names.push(route.name);
+      if (isReviewRoute(route)) return true;
       if (route.state) pending.push(route.state);
     }
   }
-  return names;
+  return false;
+}
+
+/**
+ * The tab of Main a notification tap goes into: Home for payment-like taps,
+ * Friends for a message tap, none for one that goes to Main itself.
+ */
+function notificationTargetTab(data: NotificationData): string | undefined {
+  switch (data.type) {
+    case 'payment':
+    case 'arc200':
+    case 'arc72':
+    case 'key_registration':
+    case 'test':
+      return 'Home';
+    case 'message':
+      return 'Friends';
+    default:
+      return undefined;
+  }
 }
 
 // The tabs a network can hide, with how to say it isn't there.
@@ -504,43 +541,44 @@ export class DeepLinkService {
     data: NotificationData,
     epoch: number = wipeEpoch()
   ): Promise<void> {
-    return this.whenNoReviewOpen(() =>
-      // A wipe while the tap waited for the review to close drops it.
-      wipedSince(epoch) ? Promise.resolve() : this.navigateForNotification(data)
-    );
+    return this.whenReviewQueueIdle(() => {
+      // A wipe while the tap waited for the review queue drops it.
+      if (wipedSince(epoch)) return Promise.resolve();
+      // A tap that would land on or over an open review is dropped, not held:
+      // it would otherwise jump the person somewhere long after the tap.
+      if (this.reviewBlocks(notificationTargetTab(data))) {
+        Toast.show({
+          type: 'info',
+          text1: 'Request open',
+          text2: 'Finish or close the open request first.',
+        });
+        return Promise.resolve();
+      }
+      return this.navigateForNotification(data);
+    });
   }
 
   /**
-   * Run `run` once no review is open (see isReviewOpen). A tap must not route
-   * the app under a review the person is in the middle of, so it goes after
-   * the last one is done: it re-checks when the WalletConnect review queue
-   * changes and when the root navigation state changes. The wait does not
-   * block the route queue, so other links still run.
+   * Run `run` once the WalletConnect review queue holds nothing: no head and
+   * no result card (a waiting request always has one of the two in front of
+   * it). A tap must not route the app under a review the person is in the
+   * middle of, so it goes after the last one is done. The wait does not block
+   * the route queue, so other links still run.
    */
-  private whenNoReviewOpen(run: () => Promise<void>): Promise<void> {
-    if (!this.isReviewOpen()) return run();
-    const unsubscribes: (() => void)[] = [];
-    let done = false;
-    const check = () => {
-      if (done || this.isReviewOpen()) return;
-      done = true;
-      for (const unsubscribe of unsubscribes) {
-        try {
-          unsubscribe();
-        } catch {}
-      }
+  private whenReviewQueueIdle(run: () => Promise<void>): Promise<void> {
+    const queue = RequestQueue.getInstance();
+    const busy = () => this.isReviewHostShowing();
+    if (!busy()) return run();
+    const unsubscribe = queue.subscribe(() => {
+      if (busy()) return;
+      unsubscribe();
       run().catch((error) => {
         console.error(
           '[DeepLink] Notification navigation failed:',
           redactError(error)
         );
       });
-    };
-    unsubscribes.push(RequestQueue.getInstance().subscribe(check));
-    const ref = this.navigationRef;
-    if (typeof ref?.addListener === 'function') {
-      unsubscribes.push(ref.addListener('state', check));
-    }
+    });
     return Promise.resolve();
   }
 
@@ -777,15 +815,28 @@ export class DeepLinkService {
   }
 
   /**
-   * A review is open: the review host is showing, or a review route is
-   * anywhere in the navigation tree (see REVIEW_ROUTES).
+   * A review blocks a link or tap that goes to `targetTab` (a tab of Main;
+   * none for one that pushes over the root or goes to Main itself): the
+   * review host is showing, a review route is in the root stack or on the
+   * focused path inside any root route, or one is anywhere in the target
+   * tab's stack (see REVIEW_ROUTES).
    */
-  private isReviewOpen(): boolean {
-    return (
-      this.isReviewHostShowing() ||
-      routeTreeNames(this.navigationRef?.getRootState()).some((name) =>
-        REVIEW_ROUTES.includes(name)
-      )
+  private reviewBlocks(targetTab?: string): boolean {
+    if (this.isReviewHostShowing()) return true;
+    const root = this.navigationRef?.getRootState() as
+      RouteTreeState | undefined;
+    if (!root) return false;
+    if (root.routes.some(isReviewRoute)) return true;
+    if (root.routes.some((route) => focusedPathHasReview(route.state))) {
+      return true;
+    }
+    if (!targetTab) return false;
+    return root.routes.some(
+      (route) =>
+        route.name === 'Main' &&
+        treeHasReview(
+          route.state?.routes.find((tab) => tab.name === targetTab)?.state
+        )
     );
   }
 
@@ -794,10 +845,14 @@ export class DeepLinkService {
    * True when refused. A link that needs a wallet (a signing link, or
    * receive) needs a set-up one, read as Main in the root stack (not on a
    * fresh install, an onboarding or import flow, or PIN setup). No link lands
-   * on top of an open review: a link has no reply channel, so nothing is lost
+   * on or over an open review (see reviewBlocks; `targetTab` is the tab the
+   * link goes into, if any): a link has no reply channel, so nothing is lost
    * by opening it again once the review is done.
    */
-  private async refuseLink(needsWallet: boolean): Promise<boolean> {
+  private async refuseLink(
+    needsWallet: boolean,
+    targetTab?: string
+  ): Promise<boolean> {
     if (needsWallet && !this.rootRouteNames().includes('Main')) {
       await showAlert(
         'No Wallet Yet',
@@ -805,7 +860,7 @@ export class DeepLinkService {
       );
       return true;
     }
-    if (this.isReviewOpen()) {
+    if (this.reviewBlocks(targetTab)) {
       await showAlert(
         'Request Already Open',
         'Finish or close the open request, then open the link again.'
@@ -1073,7 +1128,9 @@ export class DeepLinkService {
         parsed.type === 'payment' ||
         parsed.type === 'keyreg' ||
         parsed.type === 'appl';
-      if (await this.refuseLink(signing)) return false;
+      // A payment opens Send in Home; the others push over the root.
+      const targetTab = parsed.type === 'payment' ? 'Home' : undefined;
+      if (await this.refuseLink(signing, targetTab)) return false;
 
       // Route to appropriate handler based on URI type
       console.log(
@@ -1412,7 +1469,7 @@ export class DeepLinkService {
 
       switch (parsed.action) {
         case 'send':
-          if (await this.refuseLink(true)) return false;
+          if (await this.refuseLink(true, 'Home')) return false;
           await this.navigateToRoute({
             screen: 'Main',
             params: {
@@ -1436,7 +1493,7 @@ export class DeepLinkService {
           return true;
 
         case 'receive': {
-          if (await this.refuseLink(true)) return false;
+          if (await this.refuseLink(true, 'Home')) return false;
           // Receive is a WalletStack route under the Home tab; it gets only
           // the params it takes.
           const { assetName, assetId, accountId } = parsed.params;
@@ -1629,11 +1686,14 @@ export class DeepLinkService {
         );
       } else {
         if (
-          rootState?.routes[rootState.index]?.name === 'QRScanner' &&
-          route.screen === 'Main'
+          route.screen === 'Main' &&
+          rootState?.routes.some((entry) => entry.name === 'Main') &&
+          rootState.routes[rootState.index]?.name !== 'Main'
         ) {
-          // The scanner is a root modal: without pop, a second Main is pushed
-          // above it and the scanner stays in the stack.
+          // Another root screen (the scanner, an import flow, a link's
+          // screen) is over Main: without pop, a second Main is pushed above
+          // it. With pop, the app goes back to the Main already there. No
+          // review is popped: one would have refused the link or tap first.
           this.navigationRef.dispatch(
             CommonActions.navigate(route.screen, route.params, { pop: true })
           );
