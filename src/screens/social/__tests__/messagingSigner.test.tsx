@@ -8,6 +8,9 @@ import { getRekeyStateStrict } from '@/store/walletStore';
 import { AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { useNetworkStore } from '@/store/networkStore';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 
 const {
   STANDARD: S,
@@ -59,10 +62,20 @@ jest.mock('@/store/walletStore', () => ({
   useAccounts: () => mockAccounts,
   getRekeyStateStrict: jest.fn(),
 }));
-jest.mock('@/store/networkStore', () => ({
-  useCurrentNetwork: () =>
-    require('@/types/network').NetworkId.ALGORAND_MAINNET,
-}));
+// The published network; a switch through the prompt publishes it.
+jest.mock('@/store/networkStore', () => {
+  const { create } = require('zustand');
+  const store = create(() => ({
+    currentNetwork: require('@/types/network').NetworkId.VOI_MAINNET,
+    switchNetworkTurn: async (id: string) =>
+      store.setState({ currentNetwork: id }),
+  }));
+  return {
+    useNetworkStore: store,
+    useCurrentNetwork: () =>
+      store((state: { currentNetwork: string }) => state.currentNetwork),
+  };
+});
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => mockNavigation,
   useRoute: () => ({ params: { friendAddress: 'FRIEND' } }),
@@ -149,6 +162,8 @@ const explanation =
 const errorText = 'Unable to verify messaging signer. Please try again.';
 beforeEach(() => {
   jest.clearAllMocks();
+  useNetworkStore.setState({ currentNetwork: NetworkId.VOI_MAINNET });
+  setActiveNetworkResolver(() => useNetworkStore.getState().currentNetwork);
   mockFocused = true;
   mockAccount = source();
   mockAccounts = [mockAccount, auth()];
@@ -187,6 +202,15 @@ function assertCapability(
 describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
   '%p',
   (Screen) => {
+    // New Message signs nothing, so it opens on any network; it still checks
+    // the signer on the messaging network while another one is active.
+    beforeEach(() => {
+      if (Screen === NewMessageScreen)
+        useNetworkStore.setState({
+          currentNetwork: NetworkId.ALGORAND_MAINNET,
+        });
+    });
+
     it.each([
       ['direct STANDARD', S, false, undefined, true, false],
       ['direct LEDGER', L, false, undefined, false, true],
@@ -359,4 +383,49 @@ it('fetches threads after registration; the store rejects a stale account (TASK-
     mockMessages.fetchAllThreads.mock.calls.map(([address]) => address)
   ).toEqual(['SOURCE']);
   view.unmount();
+});
+
+// Chat sends and both screens register the messaging key, which sign on the
+// messaging network: opened while another network is active, they offer the
+// switch first instead of failing with the network-changed text.
+describe.each([
+  ['Chat', ChatScreen, 'send-enabled'],
+  ['Inbox', MessagesInboxScreen, 'No messages yet'],
+] as const)('%s opened on another network', (_name, Screen, content) => {
+  const PROMPT = 'This request is for Voi Network; you are on Algorand.';
+  beforeEach(() => {
+    useNetworkStore.setState({ currentNetwork: NetworkId.ALGORAND_MAINNET });
+  });
+
+  it('shows the switch prompt instead of messaging', async () => {
+    const view = await render(<Screen />);
+    expect(view.getByText(PROMPT)).toBeTruthy();
+    expect(view.getByText('Switch')).toBeTruthy();
+    expect(view.queryByText(content)).toBeNull();
+    expect(mockMessages.registerMessagingKey).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('Switch makes the messaging network active and shows messaging', async () => {
+    const view = await render(<Screen />);
+    await act(async () => {
+      await fireEvent.press(view.getByText('Switch'));
+    });
+    expect(useNetworkStore.getState().currentNetwork).toBe(
+      messagingNetworkId()
+    );
+    expect(await view.findByText(content)).toBeTruthy();
+    expect(view.queryByText(PROMPT)).toBeNull();
+    view.unmount();
+  });
+
+  it('Cancel goes back without switching', async () => {
+    const view = await render(<Screen />);
+    await fireEvent.press(view.getByText('Cancel'));
+    expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
+    expect(useNetworkStore.getState().currentNetwork).toBe(
+      NetworkId.ALGORAND_MAINNET
+    );
+    view.unmount();
+  });
 });
