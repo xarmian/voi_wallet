@@ -1,6 +1,6 @@
 /**
  * TASK-425: ASA opt-in and opt-out sign on the network they build and submit
- * on, not the app's active network.
+ * on, not the app's active network. Given no network, they use the active one.
  */
 import algosdk from 'algosdk';
 import { NetworkId } from '@/types/network';
@@ -21,7 +21,15 @@ jest.mock('@/services/secure/keyManager', () => ({
 
 import { NetworkService } from '@/services/network';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import { submitAsaOptIn, submitAsaOptOut } from '../asa';
+import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
+import {
+  buildAsaOptInTransaction,
+  buildAsaOptOutTransaction,
+  submitAsaOptIn,
+  submitAsaOptOut,
+  validateAsaOptIn,
+  validateAsaOptOut,
+} from '../asa';
 
 const mockGetInstance = NetworkService.getInstance as unknown as jest.Mock;
 const mockSignTransaction =
@@ -91,5 +99,28 @@ describe('ASA opt-in/opt-out signing network (TASK-425)', () => {
     expect(mockSignTransaction.mock.calls[0][3]).toBe(
       NetworkId.ALGORAND_MAINNET
     );
+  });
+});
+
+describe('ASA opt-in/opt-out with no network given', () => {
+  afterEach(() => {
+    setActiveNetworkResolver(() => NetworkId.VOI_MAINNET);
+  });
+
+  it('builds and validates on the active network', async () => {
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+    mockGetInstance.mockReturnValue(
+      serviceWith([{ assetId: ASSET_ID, amount: 0 }])
+    );
+
+    await buildAsaOptInTransaction({ assetId: ASSET_ID, from: ADDRESS });
+    await buildAsaOptOutTransaction({ assetId: ASSET_ID, from: ADDRESS });
+    await validateAsaOptIn(ADDRESS, ASSET_ID);
+    await validateAsaOptOut(ADDRESS, ASSET_ID);
+
+    expect(mockGetInstance.mock.calls.length).toBeGreaterThanOrEqual(4);
+    for (const [networkId] of mockGetInstance.mock.calls) {
+      expect(networkId).toBe(NetworkId.ALGORAND_MAINNET);
+    }
   });
 });

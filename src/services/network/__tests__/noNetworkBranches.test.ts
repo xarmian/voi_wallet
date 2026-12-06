@@ -15,7 +15,6 @@ const PENDING_FILES = new Set([
   'services/network/multi-network.ts',
   'services/token-mapping/excludedTokens.ts',
   'services/token-mapping/index.ts',
-  'services/transactions/asa.ts',
   'services/walletconnect/config.ts',
   'services/walletconnect/v1/config.ts',
   'types/network.ts',
