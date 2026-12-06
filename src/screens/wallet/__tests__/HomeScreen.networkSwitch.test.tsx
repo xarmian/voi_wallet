@@ -12,7 +12,7 @@
  */
 
 import React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 const VOI = 'voi-mainnet';
 const ALGO = 'algorand-mainnet';
@@ -438,11 +438,12 @@ it('lists the active network’s assets, with no combined view', async () => {
   expect(view.getByText('asset:VOI')).toBeTruthy();
   expect(view.getByText('asset:Token Seven')).toBeTruthy();
   expect(view.queryByText('All Networks')).toBeNull();
-  expect(
-    view.getByLabelText('Switch network, current Voi Network')
-  ).toBeTruthy();
-  // No per-network breakdown and no network filter.
-  expect(view.queryByText('Voi')).toBeNull();
+  const pill = view.getByLabelText('Switch network, current Voi Network');
+  // The pill names the network by its short name.
+  expect(within(pill).getByText('Voi')).toBeTruthy();
+  // No per-network breakdown and no network filter: the pill's "Voi" is the
+  // only one.
+  expect(view.getAllByText('Voi')).toHaveLength(1);
   expect(view.queryByText('Algorand')).toBeNull();
   expect(view.queryByLabelText(/^Filter assets by/)).toBeNull();
 });

@@ -1107,7 +1107,7 @@ export default function RekeyAccountScreen() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
-          rightAction={<NetworkBadge networkId={networkId} />}
+          rightAction={<NetworkBadge networkId={networkId} compact />}
         />
         <View style={styles.content}>
           <View
@@ -1156,7 +1156,7 @@ export default function RekeyAccountScreen() {
         onAccountSelectorPress={() => {}}
         // Every flow (standard, Ledger, airgap, reverse, post-quantum) runs
         // on this network.
-        rightAction={<NetworkBadge networkId={networkId} />}
+        rightAction={<NetworkBadge networkId={networkId} compact />}
       />
 
       <ScrollView

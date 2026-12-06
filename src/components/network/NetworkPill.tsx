@@ -18,7 +18,7 @@ export default function NetworkPill() {
         accessibilityRole="button"
         accessibilityLabel={`Switch network, current ${config.name}`}
       >
-        <NetworkBadge size="small" />
+        <NetworkBadge compact />
       </Pressable>
       <NetworkSwitcherSheet visible={open} onClose={close} />
     </>

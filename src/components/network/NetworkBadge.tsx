@@ -14,24 +14,31 @@ interface NetworkBadgeProps {
   size?: 'small' | 'medium';
   /** False shows the dot alone (the label still names the network). */
   showName?: boolean;
+  /**
+   * For a screen header, where the title needs the room: the short name at
+   * the small size (a test network keeps its TESTNET mark).
+   */
+  compact?: boolean;
 }
 
 /**
  * Names a network: a colour dot and its name, amber with "TESTNET" for a
  * network that isn't a mainnet. Not interactive; NetworkPill wraps it to
- * open the switcher.
+ * open the switcher. Compact, it shows the short name; the accessibility
+ * label always has the full name.
  */
 export default function NetworkBadge({
   networkId,
   size = 'medium',
   showName = true,
+  compact = false,
 }: NetworkBadgeProps) {
   const themeColors = useThemeColors();
   const activeNetworkId = useCurrentNetwork();
   const config = getNetworkConfig(networkId ?? activeNetworkId);
   const isTestNetwork = config.kind !== 'mainnet';
   const color = isTestNetwork ? TEST_NETWORK_COLOR : config.color;
-  const small = size === 'small';
+  const small = compact || size === 'small';
 
   return (
     <View
@@ -60,7 +67,7 @@ export default function NetworkBadge({
           ]}
           numberOfLines={1}
         >
-          {config.name}
+          {compact ? config.shortName : config.name}
         </Text>
       )}
       {isTestNetwork && (

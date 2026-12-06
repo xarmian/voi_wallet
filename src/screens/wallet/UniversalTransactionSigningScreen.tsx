@@ -1478,7 +1478,7 @@ export function TransactionReview({
         rightAction={
           // The network the request is bound to, which may not be active yet
           boundNetworkId ? (
-            <NetworkBadge networkId={boundNetworkId} />
+            <NetworkBadge networkId={boundNetworkId} compact />
           ) : undefined
         }
       />

@@ -36,6 +36,8 @@ export interface NetworkFeatures {
 export interface NetworkConfiguration {
   id: NetworkId;
   name: string;
+  /** The name where room is short (the header badge): "Voi" for "Voi Network". */
+  shortName: string;
   kind: 'mainnet' | 'testnet' | 'custom';
   color: string;
   nativeToken: string;

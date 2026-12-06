@@ -1453,7 +1453,7 @@ function SendForm() {
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
           onBackPress={() => navigation.goBack()}
-          rightAction={<NetworkBadge />}
+          rightAction={<NetworkBadge compact />}
         />
 
         <KeyboardAwareScrollView

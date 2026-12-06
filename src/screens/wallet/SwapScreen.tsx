@@ -897,7 +897,7 @@ function SwapForm() {
           showBackButton
           onBackPress={() => navigation.goBack()}
           onAccountSelectorPress={handleAccountSelectorPress}
-          rightAction={<NetworkBadge />}
+          rightAction={<NetworkBadge compact />}
         />
 
         <KeyboardAwareScrollView contentContainerStyle={styles.scrollContent}>

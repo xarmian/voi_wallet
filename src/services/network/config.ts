@@ -10,6 +10,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
   {
     id: NetworkId.VOI_MAINNET,
     name: 'Voi Network',
+    shortName: 'Voi',
     kind: 'mainnet',
     color: '#8B5CF6',
     nativeToken: 'VOI',
@@ -58,6 +59,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
   {
     id: NetworkId.ALGORAND_MAINNET,
     name: 'Algorand',
+    shortName: 'Algorand',
     kind: 'mainnet',
     color: '#059669',
     nativeToken: 'ALGO',
@@ -99,6 +101,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
   {
     id: 'algorand-testnet',
     name: 'Algorand Testnet',
+    shortName: 'Algorand',
     kind: 'testnet',
     color: '#F59E0B',
     nativeToken: 'ALGO',

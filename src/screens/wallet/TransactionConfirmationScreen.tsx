@@ -346,7 +346,7 @@ export default function TransactionConfirmationScreen() {
         subtitle="Review transaction details before sending"
         showBackButton
         onBackPress={handleCancel}
-        rightAction={<NetworkBadge networkId={selectedNetworkId} />}
+        rightAction={<NetworkBadge networkId={selectedNetworkId} compact />}
       />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>

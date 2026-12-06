@@ -159,7 +159,7 @@ export default function ReceiveScreen() {
           onAccountSelectorPress={handleAccountSelectorPress}
           showBackButton={true}
           onBackPress={() => navigation.goBack()}
-          rightAction={<NetworkBadge />}
+          rightAction={<NetworkBadge compact />}
         />
 
         <ScrollView

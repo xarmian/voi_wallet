@@ -142,31 +142,37 @@ export default function UniversalHeader({
         {subtitle && (
           <Text
             style={[styles.subtitle, { color: themeColors.textMuted }]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {subtitle}
           </Text>
         )}
       </View>
 
-      {/* Right side: account selector and/or right action */}
-      <View style={styles.rightSideContainer}>
-        {/* Account selector with glass styling */}
-        {showAccountSelector && (
-          <View style={styles.accountSelectorContainer}>
-            <AccountSelector
-              onPress={onAccountSelectorPress ?? (() => {})}
-              compact={true}
-              showBalance={false}
-            />
-          </View>
-        )}
+      {/* Right side: account selector and/or right action. Both sit in the
+          header row itself, so the account selector can give up width before
+          the title does (see accountSelectorContainer). */}
+      {showAccountSelector && (
+        <View style={styles.accountSelectorContainer}>
+          <AccountSelector
+            onPress={onAccountSelectorPress ?? (() => {})}
+            compact={true}
+            showBalance={false}
+          />
+        </View>
+      )}
 
-        {/* Right action area */}
-        {rightAction && (
-          <View style={styles.rightActionContainer}>{rightAction}</View>
-        )}
-      </View>
+      {/* Right action area */}
+      {rightAction && (
+        <View
+          style={[
+            styles.rightActionContainer,
+            showAccountSelector && styles.rightActionAfterSelector,
+          ]}
+        >
+          {rightAction}
+        </View>
+      )}
     </>
   );
 
@@ -278,8 +284,12 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    // The title starts at its full width and fills what is left; it shrinks
+    // (and truncates) only once the account selector is at its minimum.
     titleContainer: {
-      flex: 1,
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 'auto',
       paddingRight: theme.spacing.sm,
     },
     title: {
@@ -297,17 +307,20 @@ const createStyles = (theme: Theme) =>
       fontWeight: theme.typography.caption.fontWeight,
       marginTop: 2,
     },
-    rightSideContainer: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.sm,
-    },
+    // Starts at its minimum and takes free space before the title does
+    // (grow 100 to the title's 1), up to its usual 120: on a narrow phone it
+    // narrows the account name rather than cut the screen's title.
     accountSelectorContainer: {
-      maxWidth: 200,
-      minWidth: 120,
+      flexGrow: 100,
+      flexShrink: 0,
+      flexBasis: 72,
+      maxWidth: 120,
     },
     rightActionContainer: {
       flexDirection: 'row',
       alignItems: 'center',
+    },
+    rightActionAfterSelector: {
+      marginLeft: theme.spacing.sm,
     },
   });

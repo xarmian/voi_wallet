@@ -937,7 +937,7 @@ function AssetDetailContent() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
-          rightAction={<NetworkBadge />}
+          rightAction={<NetworkBadge compact />}
         />
 
         <FlatList
