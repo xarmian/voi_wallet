@@ -165,6 +165,13 @@ export function networkWithCapability(
 ): NetworkId | undefined {
   return NETWORK_REGISTRY.find((cfg) => cfg.capabilities[capability])?.id;
 }
+/**
+ * Whether the person can use this network now: every mainnet in the registry
+ * is; a test network waits on its setting. An unknown id is not available.
+ */
+export function isNetworkAvailable(id: NetworkId): boolean {
+  return NETWORK_REGISTRY.find((cfg) => cfg.id === id)?.kind === 'mainnet';
+}
 export function getNetworkDisplayName(id: NetworkId): string {
   return getNetworkConfig(id).name;
 }
