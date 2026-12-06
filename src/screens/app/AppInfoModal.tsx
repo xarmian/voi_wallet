@@ -8,8 +8,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -23,12 +22,9 @@ import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { NetworkService } from '@/services/network';
 import { decodeBase64Url } from '@/utils/arc0090Uri';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 type AppInfoModalRouteProp = RouteProp<RootStackParamList, 'AppInfoModal'>;
-type AppInfoModalNavigationProp = NativeStackNavigationProp<
-  RootStackParamList,
-  'AppInfoModal'
->;
 
 interface AppInfoParams {
   appId: number;
@@ -77,7 +73,7 @@ export default function AppInfoModal() {
 }
 
 function AppInfoContent() {
-  const navigation = useNavigation<AppInfoModalNavigationProp>();
+  const leave = useLeaveRoute();
   const route = useRoute<AppInfoModalRouteProp>();
   const params = route.params as AppInfoParams;
   const styles = useThemedStyles(createStyles);
@@ -246,9 +242,7 @@ function AppInfoContent() {
     }
   };
 
-  const handleClose = () => {
-    navigation.goBack();
-  };
+  const handleClose = leave;
 
   if (isLoading) {
     return (

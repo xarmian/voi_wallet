@@ -8,8 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -33,12 +32,9 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 type KeyregConfirmScreenRouteProp = RouteProp<
-  RootStackParamList,
-  'KeyregConfirm'
->;
-type KeyregConfirmScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
   'KeyregConfirm'
 >;
@@ -61,7 +57,6 @@ export default function KeyregConfirmScreen() {
 }
 
 function KeyregConfirmContent() {
-  const navigation = useNavigation<KeyregConfirmScreenNavigationProp>();
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
@@ -149,9 +144,10 @@ function KeyregConfirmContent() {
     setShowAuthModal(true);
   }, [account, params, networkId]);
 
+  const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
-    navigation.goBack();
-  }, [navigation]);
+    leave();
+  }, [leave]);
 
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
@@ -168,7 +164,7 @@ function KeyregConfirmContent() {
             : undefined;
       if (unsettled) {
         Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: () => navigation.goBack() },
+          { text: 'OK', onPress: leave },
         ]);
       } else if (success && result?.transactionId) {
         Alert.alert(
@@ -179,7 +175,7 @@ function KeyregConfirmContent() {
           [
             {
               text: 'OK',
-              onPress: () => navigation.goBack(),
+              onPress: leave,
             },
           ]
         );
@@ -197,7 +193,7 @@ function KeyregConfirmContent() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [params.isOnline, navigation]
+    [params.isOnline, leave]
   );
 
   const handleAuthCancel = useCallback(() => {

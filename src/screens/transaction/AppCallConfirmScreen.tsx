@@ -8,8 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -33,16 +32,13 @@ import {
   toUnsettledTransactionAlert,
 } from '@/utils/errorMapping';
 import { RootStackParamList } from '@/navigation/AppNavigator';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 
 // Algorand zero address (used as template placeholder)
 const ZERO_ADDRESS =
   'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAY5HFKQ';
 
 type AppCallConfirmScreenRouteProp = RouteProp<
-  RootStackParamList,
-  'AppCallConfirm'
->;
-type AppCallConfirmScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
   'AppCallConfirm'
 >;
@@ -65,7 +61,6 @@ export default function AppCallConfirmScreen() {
 }
 
 function AppCallConfirmContent() {
-  const navigation = useNavigation<AppCallConfirmScreenNavigationProp>();
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
@@ -185,9 +180,10 @@ function AppCallConfirmContent() {
     setShowAuthModal(true);
   }, [account, senderAddress, params, networkId]);
 
+  const leave = useLeaveRoute();
   const handleCancel = useCallback(() => {
-    navigation.goBack();
-  }, [navigation]);
+    leave();
+  }, [leave]);
 
   const handleAuthComplete = useCallback(
     (success: boolean, result?: any) => {
@@ -204,7 +200,7 @@ function AppCallConfirmContent() {
             : undefined;
       if (unsettled) {
         Alert.alert(unsettled.title, unsettled.message, [
-          { text: 'OK', onPress: () => navigation.goBack() },
+          { text: 'OK', onPress: leave },
         ]);
       } else if (success && result?.transactionId) {
         Alert.alert(
@@ -213,7 +209,7 @@ function AppCallConfirmContent() {
           [
             {
               text: 'OK',
-              onPress: () => navigation.goBack(),
+              onPress: leave,
             },
           ]
         );
@@ -231,7 +227,7 @@ function AppCallConfirmContent() {
         Alert.alert('Transaction Failed', message);
       }
     },
-    [navigation]
+    [leave]
   );
 
   const handleAuthCancel = useCallback(() => {

@@ -12,6 +12,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 import React from 'react';
 import { Text } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
+import { StackActions } from '@react-navigation/native';
 import { useNetworkStore } from '@/store/networkStore';
 
 const VOI = 'voi-mainnet';
@@ -42,6 +43,7 @@ const mockNavigation = {
   canGoBack: jest.fn(() => true),
   goBack: jest.fn(),
   navigate: jest.fn(),
+  dispatch: jest.fn(),
 };
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
@@ -81,6 +83,7 @@ beforeEach(() => {
   mockNavigation.canGoBack.mockReset().mockReturnValue(true);
   mockNavigation.goBack.mockReset();
   mockNavigation.navigate.mockReset();
+  mockNavigation.dispatch.mockReset();
   mockEnsureActiveNetwork.mockReset();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -193,16 +196,19 @@ describe('the default way out, when the screen passes no onCancel', () => {
     expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
   });
 
-  it('goes Home when a link opened the screen as the only route', async () => {
+  it('replaces the screen with Home when a link opened it as the only route', async () => {
     mockNavigation.canGoBack.mockReturnValue(false);
     const view = await render(unhandled);
     await act(async () => {
       fireEvent.press(view.getByText('Reject'));
     });
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
-    expect(mockNavigation.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Home',
-    });
+    // Replaced, not navigated: navigate would push Home and keep the request
+    // under it (leaveRoute.test.ts shows the resulting stacks).
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(mockNavigation.dispatch).toHaveBeenCalledWith(
+      StackActions.replace('Main', { screen: 'Home' })
+    );
     expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
   });
 });

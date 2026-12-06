@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useLeaveRoute } from '@/navigation/leaveRoute';
 import { Ionicons } from '@/components/common/Ionicons';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -43,6 +43,11 @@ interface NetworkSwitchPromptProps {
   onCancel: () => void;
   /** A switch is running: the switch action is disabled meanwhile. */
   switching?: boolean;
+  /**
+   * Pad the button bar clear of the gesture bar, for a parent that doesn't
+   * already keep the bottom safe area.
+   */
+  padBottom?: boolean;
 }
 
 /**
@@ -57,6 +62,7 @@ export function NetworkSwitchPrompt({
   onSwitch,
   onCancel,
   switching = false,
+  padBottom = false,
 }: NetworkSwitchPromptProps) {
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
@@ -85,7 +91,7 @@ export function NetworkSwitchPrompt({
           )}
         </View>
       </ScrollView>
-      <View style={styles.buttonContainer}>
+      <View style={[styles.buttonContainer, padBottom && styles.paddedBottom]}>
         <TouchableOpacity
           style={[styles.button, styles.cancelButton]}
           onPress={onCancel}
@@ -165,10 +171,7 @@ interface RouteNetworkGateProps {
   /** The screen's title, shown above the prompt. */
   title: string;
   cancelLabel: string;
-  /**
-   * The way out. Optional: by default the prompt goes back, or to Home when
-   * the screen is the only route (a link opens it in place of the scanner).
-   */
+  /** The way out. Optional: by default leaveRoute (back, or Home). */
   onCancel?: () => void;
   children: React.ReactNode;
 }
@@ -186,21 +189,13 @@ export function RouteNetworkGate({
   children,
 }: RouteNetworkGateProps) {
   const styles = useThemedStyles(createStyles);
-  const navigation = useNavigation<any>();
+  const leaveScreen = useLeaveRoute();
   const { gate, switching, switchNow } = useRouteNetworkGate(
     networkId,
     cancelLabel
   );
   if (!gate) return <>{children}</>;
-  const leave =
-    onCancel ??
-    (() => {
-      if (navigation.canGoBack()) {
-        navigation.goBack();
-      } else {
-        navigation.navigate('Main', { screen: 'Home' });
-      }
-    });
+  const leave = onCancel ?? leaveScreen;
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
@@ -217,6 +212,7 @@ export function RouteNetworkGate({
         onSwitch={() => void switchNow()}
         onCancel={leave}
         switching={switching}
+        padBottom
       />
     </SafeAreaView>
   );
@@ -269,12 +265,14 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       padding: 16,
       paddingTop: 8,
-      // Clear of the gesture bar on screens with no tab bar, as the gated
-      // screens' own button bars do.
-      paddingBottom: 32,
       backgroundColor: theme.colors.surface,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
+    },
+    // Clear of the gesture bar on screens with no tab bar, as the gated
+    // screens' own button bars are.
+    paddedBottom: {
+      paddingBottom: 32,
     },
     button: {
       flex: 1,
