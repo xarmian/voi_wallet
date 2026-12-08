@@ -4,7 +4,6 @@ import {
   type ExitReason,
   type RequestRef,
 } from '@/services/walletconnect/requestCoordinator';
-import Toast from 'react-native-toast-message';
 import {
   routeReviewBinding,
   type ReviewBinding,
@@ -1362,12 +1361,10 @@ export function TransactionReview({
       !RequestCoordinator.getInstance().isLive(walletConnect.ref)
     ) {
       if (!authController.hasEnteredSigner()) {
-        Toast.show({
-          type: 'info',
-          text1: 'Request expired',
-          text2: 'Nothing was signed. Try again in the dApp.',
+        await endRequest('expired', {
+          title: 'Request expired',
+          message: 'Nothing was signed. Try again in the dApp.',
         });
-        await endRequest('expired');
       } else {
         await endRequest('expired', {
           title: 'Request ended',

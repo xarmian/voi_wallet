@@ -971,7 +971,7 @@ jest.mock('react-native-toast-message', () => ({
 }));
 import Toast from 'react-native-toast-message';
 
-it('DEFECT late Sign refuses before auth initialization or signer with nothing-signed toast', async () => {
+it('DEFECT late Sign refuses before auth initialization or signer and hands the nothing-signed text to the result', async () => {
   const h = await openOutcome({ sign: false });
   const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
   // Move wall time alone: the expiry timer has not fired yet.
@@ -980,12 +980,12 @@ it('DEFECT late Sign refuses before auth initialization or signer with nothing-s
   expect(h.modal().props.visible).toBe(false);
   expect(initialize).not.toHaveBeenCalled();
   expect(h.signer).not.toHaveBeenCalled();
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'info',
-    text1: 'Request expired',
-    text2: 'Nothing was signed. Try again in the dApp.',
+  // One result surface: the text goes to the caller's result, not a toast.
+  expect(Toast.show).not.toHaveBeenCalled();
+  expectEnd('expired', {
+    title: 'Request expired',
+    message: 'Nothing was signed. Try again in the dApp.',
   });
-  expectEnd('expired');
 });
 
 it.each(['success', 'reject', 'end'] as const)(
