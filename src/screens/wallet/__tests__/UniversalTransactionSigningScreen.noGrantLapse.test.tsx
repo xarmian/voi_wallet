@@ -64,7 +64,10 @@ jest.mock('@/screens/wallet/UniversalTransactionSigningScreen', () => {
   };
 });
 let coordinator: RequestCoordinator;
-let onEnd: jest.Mock<Promise<void>, [ExitReason]>;
+let onEnd: jest.Mock<
+  Promise<void>,
+  [ExitReason, unknown?, { title: string; message?: string }?]
+>;
 const wireAnswers: { recorded: boolean; code: number; message: string }[] = [];
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -153,9 +156,13 @@ it.each(
     expect(h.alert).toHaveBeenCalledTimes(1);
     expect(h.alert).toHaveBeenCalledWith('Request ended', STOPPED);
   } else if (reason === 'lock') {
-    expect(h.alert).toHaveBeenCalledTimes(1);
-    expect(h.alert).toHaveBeenCalledWith('Request ended', WC_STOPPED);
+    // The ended request carries the text to its result instead of an alert.
+    expect(h.alert).not.toHaveBeenCalled();
     expectEnd('lapsed');
+    expect(onEnd.mock.calls[0][2]).toEqual({
+      title: 'Request ended',
+      message: WC_STOPPED,
+    });
   } else {
     expect(h.alert).not.toHaveBeenCalled();
     expectEnd('lapsed');

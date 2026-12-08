@@ -1,13 +1,5 @@
 import React, { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
-import {
-  ActivityIndicator,
-  BackHandler,
-  Button,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
 import { useAuth } from '@/contexts/AuthContext';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
@@ -25,7 +17,7 @@ import {
   type HeadSession,
 } from './headSession';
 import HostNavigation from './HostNavigation';
-import { HOST_DISMISS_LABEL } from './hostCopy';
+import ResultCard from './ResultCard';
 
 function HeadBody({ session }: { session: HeadSession }) {
   const params = useSyncExternalStore(
@@ -54,7 +46,7 @@ function HeadBody({ session }: { session: HeadSession }) {
   );
 }
 
-/** The OK action: show the next waiting request, or clear the card. */
+/** The card's action: show the next waiting request, or clear the card. */
 function dismissResultCard(queue: RequestQueue): void {
   if (queue.getSnapshot().waiting.length > 0) queue.advance();
   else queue.dismissResult();
@@ -89,8 +81,8 @@ export default function WalletConnectHost() {
   const locked = authState.isLocked || !authState.isAuthenticated;
   const showing = mayDraw && (!!snapshot.head || !!snapshot.result);
   // While anything is shown, hardware back must not act on the app stack
-  // beneath it. It does what the screen's own back or OK does; under the lock
-  // cover it does nothing, as the cover's own handler does.
+  // beneath it. It does what the screen's own back or the card's button does;
+  // under the lock cover it does nothing, as the cover's own handler does.
   useEffect(() => {
     if (!showing) return;
     const subscription = BackHandler.addEventListener(
@@ -121,25 +113,12 @@ export default function WalletConnectHost() {
         </HostNavigation>
       )}
       {snapshot.result && (
-        <SafeAreaView edges={['top', 'bottom']} style={styles.card}>
-          <Text style={{ color: theme.colors.text }}>
-            {snapshot.result.title}
-          </Text>
-          {snapshot.result.message && (
-            <Text style={{ color: theme.colors.text }}>
-              {snapshot.result.message}
-            </Text>
-          )}
-          <Button
-            title={HOST_DISMISS_LABEL}
-            onPress={() => dismissResultCard(queue)}
-          />
-        </SafeAreaView>
+        <ResultCard
+          result={snapshot.result}
+          waiting={snapshot.waiting.length}
+          onDismiss={() => dismissResultCard(queue)}
+        />
       )}
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: { padding: 16 },
-});

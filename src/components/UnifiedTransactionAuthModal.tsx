@@ -859,6 +859,19 @@ export default function UnifiedTransactionAuthModal({
         );
 
       case 'completed':
+        // A WalletConnect answer is signed here, then returned to the dApp
+        // while this stays up: nothing is complete until it gets there.
+        if (!pendingResult && request?.walletConnectParams?.sessionBinding) {
+          return (
+            <View style={styles.processingContainer}>
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text style={styles.processingTitle}>Sending to the dApp</Text>
+              <Text style={styles.processingMessage}>
+                Returning your signature to the dApp…
+              </Text>
+            </View>
+          );
+        }
         return (
           <View style={styles.successContainer}>
             <Ionicons

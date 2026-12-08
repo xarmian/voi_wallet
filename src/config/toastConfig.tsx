@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { BaseToast, ErrorToast, InfoToast } from 'react-native-toast-message';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { Theme } from '../constants/themes';
@@ -73,44 +73,6 @@ export const createToastConfig = (theme: Theme) => {
         )}
       />
     ),
-
-    walletConnectSuccess: ({ text1, text2, props }: any) => (
-      <View style={styles.customToast}>
-        <View style={styles.customHeader}>
-          <Ionicons name="checkmark-circle" size={36} color={colors.success} />
-          <Text style={styles.customTitle}>{text1}</Text>
-        </View>
-        <Text style={styles.customMessage}>{text2}</Text>
-        {props?.queueSize > 0 && (
-          <View style={styles.queueBadge}>
-            <Ionicons name="list" size={16} color={colors.info} />
-            <Text style={styles.queueText}>
-              {props.queueSize} more request{props.queueSize > 1 ? 's' : ''}{' '}
-              pending
-            </Text>
-          </View>
-        )}
-      </View>
-    ),
-
-    walletConnectRejected: ({ text1, text2, props }: any) => (
-      <View style={[styles.customToast, styles.rejectedToast]}>
-        <View style={styles.customHeader}>
-          <Ionicons name="close-circle" size={36} color={colors.warning} />
-          <Text style={styles.customTitle}>{text1}</Text>
-        </View>
-        <Text style={styles.customMessage}>{text2}</Text>
-        {props?.queueSize > 0 && (
-          <View style={styles.queueBadge}>
-            <Ionicons name="list" size={16} color={colors.info} />
-            <Text style={styles.queueText}>
-              {props.queueSize} more request{props.queueSize > 1 ? 's' : ''}{' '}
-              pending
-            </Text>
-          </View>
-        )}
-      </View>
-    ),
   };
 };
 
@@ -183,56 +145,6 @@ const createStyles = (theme: Theme) => {
       fontWeight: '500',
       color: colors.textSecondary,
       lineHeight: 20,
-    },
-    customToast: {
-      width: '90%',
-      backgroundColor: colors.card,
-      borderRadius: 16,
-      padding: 20,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: 0.2,
-      shadowRadius: 12,
-      elevation: 8,
-      borderLeftWidth: 6,
-      borderLeftColor: colors.success,
-    },
-    rejectedToast: {
-      borderLeftColor: colors.warning,
-    },
-    customHeader: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 12,
-      gap: 12,
-    },
-    customTitle: {
-      fontSize: 20,
-      fontWeight: '700',
-      color: colors.text,
-      flex: 1,
-    },
-    customMessage: {
-      fontSize: 16,
-      fontWeight: '500',
-      color: colors.textSecondary,
-      lineHeight: 22,
-      marginBottom: 8,
-    },
-    queueBadge: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: colors.infoLight,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderRadius: 8,
-      marginTop: 8,
-      gap: 8,
-    },
-    queueText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.info,
     },
   });
 };

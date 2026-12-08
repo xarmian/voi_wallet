@@ -6,20 +6,19 @@ export function createHostSurface(
   queue: RequestQueue
 ): SignRequestSurface {
   return {
-    advancesToNext: false,
     presentReview: (params) => session.presentReview(params),
-    presentError: (message) => {
-      if (!queue.finish(session.item.ref, { title: message }))
-        queue.amendResult(session.item.ref, { title: message });
+    presentError: (title, message) => {
+      const result = { title, message, tone: 'ended' as const };
+      if (!queue.finish(session.item.ref, result))
+        queue.amendResult(session.item.ref, result);
       session.end();
     },
     adoptNavigation: () => {},
-    takeNext: async (approved) => {
-      session.closeInQueue(queue, approved === true);
+    takeNext: async (signed) => {
+      session.closeInQueue(queue, signed !== undefined, signed);
       session.end();
       return { request: null, remaining: queue.getSnapshot().waiting.length };
     },
-    queueSize: async () => queue.getSnapshot().waiting.length,
     leave: () => {},
   };
 }

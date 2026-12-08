@@ -12,6 +12,7 @@ import {
   SignRequestController,
   type SigningReviewParams,
 } from '@/services/walletconnect/signRequestController';
+import type { SignedSummary } from '@/services/walletconnect/signedSummary';
 import { createHostBinding } from './hostBinding';
 import { createHostSurface } from './hostSurface';
 
@@ -79,15 +80,22 @@ export class HeadSession {
    * Finish this head in the queue with the right description. A coordinator
    * close tells the session its reason. Otherwise the caller says whether the
    * person's approval went through (the signed answer reached the dApp, or the
-   * connection succeeded); any other exit reads abandoned.
+   * connection succeeded); any other exit reads abandoned. `signed` is what
+   * a signed answer contained.
    */
-  closeInQueue(queue: RequestQueue, approved = false): boolean {
+  closeInQueue(
+    queue: RequestQueue,
+    approved = false,
+    signed?: SignedSummary
+  ): boolean {
     const { ref } = this.item;
     if (this.lastReason) return queue.closeHead(ref, this.lastReason);
     if (!approved) return queue.closeHead(ref, 'abandoned');
     // The signed answer can reach the dApp after the host already ended the
     // review and wrote its card: correct that card, as presentError does.
-    return queue.finishApproved(ref) || queue.amendApproved(ref);
+    return (
+      queue.finishApproved(ref, signed) || queue.amendApproved(ref, signed)
+    );
   }
 
   getReviewParams = (): SigningReviewParams | null => this.params;

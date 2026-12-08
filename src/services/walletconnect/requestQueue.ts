@@ -1,6 +1,12 @@
 import { redactError } from '@/utils/logRedaction';
 import { RequestCoordinator } from './requestCoordinator';
-import { describeApproved, describeClose } from './resultCopy';
+import {
+  describeApproved,
+  describeClose,
+  type ResultDescription,
+  type ResultTone,
+} from './resultCopy';
+import type { SignedSummary } from './signedSummary';
 import { registerWipeReset } from '@/services/wipe/gate';
 import type { ExitReason, RequestRef } from './requestCoordinator';
 
@@ -25,7 +31,15 @@ export interface QueueResult {
   ref: RequestRef;
   title: string;
   message?: string;
+  tone?: ResultTone;
+  /** The dApp the finished request came from, as queued. */
+  dapp?: QueueDapp;
+  /** What a signed answer that reached the dApp contained. */
+  signed?: SignedSummary;
 }
+
+/** What a result says; `signed` only for a signed answer that reached the dApp. */
+export type ResultInput = ResultDescription & { signed?: SignedSummary };
 
 export interface QueueSnapshot {
   readonly head: QueueItem | null;
@@ -54,14 +68,11 @@ export class RequestQueue {
   private readonly describeClose: (
     reason: ExitReason,
     kind: 'request' | 'proposal'
-  ) => {
-    title: string;
-    message?: string;
-  };
-  private readonly describeApproved: (kind: 'request' | 'proposal') => {
-    title: string;
-    message?: string;
-  };
+  ) => ResultDescription;
+  private readonly describeApproved: (
+    kind: 'request' | 'proposal',
+    signed?: SignedSummary
+  ) => ResultDescription;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribers = new Map<string, () => void>();
   private nextArrivalSeq = 1;
@@ -78,14 +89,11 @@ export class RequestQueue {
       describeClose?: (
         reason: ExitReason,
         kind: 'request' | 'proposal'
-      ) => {
-        title: string;
-        message?: string;
-      };
-      describeApproved?: (kind: 'request' | 'proposal') => {
-        title: string;
-        message?: string;
-      };
+      ) => ResultDescription;
+      describeApproved?: (
+        kind: 'request' | 'proposal',
+        signed?: SignedSummary
+      ) => ResultDescription;
     } = {}
   ) {
     this.coordinator = deps.coordinator ?? RequestCoordinator.getInstance();
@@ -146,10 +154,7 @@ export class RequestQueue {
     return 'queued';
   }
 
-  finish(
-    ref: RequestRef,
-    result: { title: string; message?: string }
-  ): boolean {
+  finish(ref: RequestRef, result: ResultInput): boolean {
     const head = this.snapshot.head;
     if (!head || keyOf(head.ref) !== keyOf(ref)) return false;
     this.unsubscribeRef(head.ref);
@@ -160,15 +165,15 @@ export class RequestQueue {
         ref: head.ref,
         title: result.title,
         message: result.message,
+        tone: result.tone,
+        dapp: head.dapp,
+        signed: result.signed,
       }),
     });
     return true;
   }
 
-  amendResult(
-    ref: RequestRef,
-    result: { title: string; message?: string }
-  ): boolean {
+  amendResult(ref: RequestRef, result: ResultInput): boolean {
     const current = this.snapshot.result;
     if (!current || keyOf(current.ref) !== keyOf(ref)) return false;
     this.update({
@@ -177,6 +182,9 @@ export class RequestQueue {
         ref: current.ref,
         title: result.title,
         message: result.message,
+        tone: result.tone,
+        dapp: current.dapp,
+        signed: result.signed,
       }),
     });
     return true;
@@ -187,24 +195,29 @@ export class RequestQueue {
   }
 
   /**
-   * Correct the current result to approved, for a connection that completed
-   * after the person had already left the review. Only the matching result.
+   * Correct the current result to approved, for an approval that completed
+   * after the person had already left the review. Only the matching result,
+   * and never one that already reads approved.
    */
-  amendApproved(ref: RequestRef): boolean {
-    const approved = this.describeApproved(ref.kind);
+  amendApproved(ref: RequestRef, signed?: SignedSummary): boolean {
+    const approved = this.describeApproved(ref.kind, signed);
     const current = this.snapshot.result;
     if (
       current &&
-      current.title === approved.title &&
-      current.message === approved.message
+      (current.tone === 'success' ||
+        (current.title === approved.title &&
+          current.message === approved.message))
     )
       return false;
-    return this.amendResult(ref, approved);
+    return this.amendResult(ref, { ...approved, signed });
   }
 
   /** Finish the head after the person approved it. */
-  finishApproved(ref: RequestRef): boolean {
-    return this.finish(ref, this.describeApproved(ref.kind));
+  finishApproved(ref: RequestRef, signed?: SignedSummary): boolean {
+    return this.finish(ref, {
+      ...this.describeApproved(ref.kind, signed),
+      signed,
+    });
   }
 
   advance(): boolean {

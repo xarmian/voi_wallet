@@ -79,7 +79,10 @@ jest.mock('@/screens/wallet/UniversalTransactionSigningScreen', () => {
   };
 });
 let coordinator: RequestCoordinator;
-let onEnd: jest.Mock<Promise<void>, [ExitReason]>;
+let onEnd: jest.Mock<
+  Promise<void>,
+  [ExitReason, unknown?, { title: string; message?: string }?]
+>;
 const wireAnswers: { recorded: boolean; code: number; message: string }[] = [];
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -110,14 +113,25 @@ beforeEach(async () => {
     .mockReturnValue({ onEnd });
 });
 afterEach(() => coordinator.__resetForTests());
-const expectEnd = (reason: Exclude<ExitReason, 'session-ended'>) => {
+const expectEnd = (
+  reason: Exclude<ExitReason, 'session-ended'>,
+  shown?: { title: string; message?: string }
+) => {
   expect(onEnd).toHaveBeenCalledTimes(1);
+  // The review hands the request's ending text to the caller, which shows it
+  // on its result: the review itself shows no alert for it.
   expect(onEnd).toHaveBeenCalledWith(
     reason,
-    expect.objectContaining({ navigate: expect.any(Function) })
+    expect.objectContaining({ navigate: expect.any(Function) }),
+    shown
   );
   expect(wireAnswers).toEqual([{ ...EXIT_ANSWERS[reason], recorded: true }]);
 };
+const SIGNING_FAILED = {
+  title: 'Signing failed',
+  message: "Couldn't sign. Try again in the dApp.",
+};
+const ended = (message: string) => ({ title: 'Request ended', message });
 const texts = {
   ...legacyTexts,
   lock: 'Your approval ended before signing finished. Try again in the dApp.',
@@ -174,7 +188,7 @@ it.each(['lapse', 'Cancel', 'failure', 'success'] as const)(
     const firstAlerts =
       firstEnding === 'lapse' || firstEnding === 'failure' ? 1 : 0;
     if (firstEnding === 'failure') {
-      expectEnd('sign-failed');
+      expectEnd('sign-failed', SIGNING_FAILED);
       await h.freshUnlock();
       await fireEvent.press(h.view.getByRole('checkbox'));
       const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
@@ -226,8 +240,12 @@ it('lockedSigningSuccessReachesDappOnce', async () => {
   const h = await openOutcome();
   await h.complete();
   expect(h.onSuccess).toHaveBeenCalledTimes(1);
+  // The signed result goes on as it came, with what the review listed.
   expect(h.onSuccess).toHaveBeenCalledWith(
-    result,
+    expect.objectContaining({
+      ...result,
+      reviewed: [{ signs: true, amount: '0.000001 VOI' }],
+    }),
     expect.objectContaining({ navigate: expect.any(Function) })
   );
   expect(h.alert).not.toHaveBeenCalled();
@@ -240,21 +258,17 @@ it('lockedSigningSuccessReachesDappOnce', async () => {
   expect(h.controller.getState().state).toBe('idle');
   expect(reviewGrant.isValid(key)).toBe(false);
 });
-// DEFECT
-it('lockedSigningFailureShowsAlert', async () => {
+// DEFECT: the ended request's result carries the failure's own text.
+it('lockedSigningFailureEndsWithItsText', async () => {
   const h = await openOutcome();
-  const beforeAlert: boolean[] = [];
-  h.alert.mockImplementation(() => {
-    beforeAlert.push(SessionKeyVault.isUnlocked());
-  });
   await act(async () => {
     h.callbacks().onError!(new Error('TransactionPool.Remember: overspend'));
   });
-  expect(h.alert).toHaveBeenCalledWith(
-    'Not Enough Balance',
-    expect.stringContaining("doesn't have enough balance")
-  );
-  expect(beforeAlert).toEqual([true]);
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd('sign-failed', {
+    title: 'Not Enough Balance',
+    message: expect.stringContaining("doesn't have enough balance"),
+  });
   expect(SessionKeyVault.isUnlocked()).toBe(false);
   expect(h.onSuccess).not.toHaveBeenCalled();
   expect(
@@ -273,13 +287,9 @@ it.each(['lock', 'background', 'rotation'] as const)(
     expect(h.modal().props.message).toBe('');
     await h.complete();
     expect(h.onSuccess).not.toHaveBeenCalled();
-    if (reason === 'background') {
-      expect(h.alert).not.toHaveBeenCalled();
-      expectEnd('lapsed');
-    } else {
-      expect(h.alert).toHaveBeenCalledTimes(1);
-      expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
-    }
+    expect(h.alert).not.toHaveBeenCalled();
+    if (reason === 'background') expectEnd('lapsed');
+    else expectEnd('lapsed', ended(texts.lock));
     // A rotation replaced the vault: the replacement belongs to whoever set it
     // (a normal unlock or the restore flow), so the sitting leaves it alone.
     expect(SessionKeyVault.isUnlocked()).toBe(reason === 'rotation');
@@ -298,9 +308,10 @@ it.each(['batch_transaction', 'keyreg'] as const)(
     await lapse('lock');
     await h.complete();
     expect(h.onSuccess).not.toHaveBeenCalled();
-    expect(h.alert).toHaveBeenCalledWith(
-      'Request ended',
-      type === 'batch_transaction' ? texts.batch : texts.other
+    expect(h.alert).not.toHaveBeenCalled();
+    expectEnd(
+      'lapsed',
+      ended(type === 'batch_transaction' ? texts.batch : texts.other)
     );
     expect(SessionKeyVault.isUnlocked()).toBe(false);
   }
@@ -384,6 +395,10 @@ it.each([
   if (name === 'background') {
     expect(h.alert).not.toHaveBeenCalled();
     expectEnd('lapsed');
+  } else if (['lock', 'rotation', 'batch', 'other'].includes(name)) {
+    // Signed or signing when it lapsed: the request ends with this text.
+    expect(h.alert).not.toHaveBeenCalled();
+    expectEnd('lapsed', ended(message));
   } else {
     expect(h.alert).toHaveBeenCalledWith(
       ['idle', 'unlock'].includes(name) ? 'Approval ended' : 'Request ended',
@@ -493,10 +508,9 @@ it.each(['lock', 'background', 'rotation'] as const)(
     await lapse(reason);
     await h.rejectSigner();
     expect(h.onSuccess).not.toHaveBeenCalled();
-    if (reason === 'background') {
-      expect(h.alert).not.toHaveBeenCalled();
-      expectEnd('lapsed');
-    } else expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
+    expect(h.alert).not.toHaveBeenCalled();
+    if (reason === 'background') expectEnd('lapsed');
+    else expectEnd('lapsed', ended(texts.lock));
     expect(SessionKeyVault.isUnlocked()).toBe(reason === 'rotation');
   }
 );
@@ -749,16 +763,17 @@ it('DEFECT hasEnteredSigner is sticky until initializeSigningFlow', async () => 
   expect(h.controller.hasEnteredSigner()).toBe(false);
 });
 
-it('DEFECT signer entered failure answers sign-failed once with failure copy', async () => {
+it('DEFECT signer entered failure answers sign-failed once and hands its copy to the result', async () => {
   const h = await openOutcome();
   await act(async () => h.callbacks().onError!(new Error('signing failed')));
-  expect(h.alert).toHaveBeenCalledWith(
-    'Signing failed',
-    "Couldn't sign. Try again in the dApp."
-  );
-  expectEnd('sign-failed');
+  expect(h.alert).not.toHaveBeenCalled();
+  const failed = {
+    title: 'Signing failed',
+    message: "Couldn't sign. Try again in the dApp.",
+  };
+  expectEnd('sign-failed', failed);
   await act(async () => h.modal().props.onCancel());
-  expectEnd('sign-failed');
+  expectEnd('sign-failed', failed);
 });
 
 it('DEFECT signer entered Cancel answers declined after modal cleanup', async () => {
@@ -801,10 +816,10 @@ it('DEFECT signer entered ReviewEndedError answers lapsed with post-signer copy'
   const h = await openOutcome();
   await lapse('lock');
   await h.complete();
-  expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
-  expectEnd('lapsed');
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd('lapsed', ended(texts.lock));
   await act(async () => h.modal().props.onCancel());
-  expectEnd('lapsed');
+  expectEnd('lapsed', ended(texts.lock));
 });
 
 it.each([false, true])(
@@ -841,16 +856,16 @@ it.each(['expired', 'session-ended'] as const)(
   async (reason) => {
     const h = await openOutcome({ ledger: true });
     await act(async () => coordinator.settle(mockRequestRef, reason));
-    expect(h.alert).toHaveBeenCalledWith(
-      'Request ended',
-      reason === 'expired'
-        ? 'Request expired. Try again in the dApp.'
-        : 'Connection ended. Reconnect in the dApp.'
-    );
+    expect(h.alert).not.toHaveBeenCalled();
     expect(onEnd).toHaveBeenCalledTimes(1);
     expect(onEnd).toHaveBeenCalledWith(
       reason,
-      expect.objectContaining({ navigate: expect.any(Function) })
+      expect.objectContaining({ navigate: expect.any(Function) }),
+      ended(
+        reason === 'expired'
+          ? 'Request expired. Try again in the dApp.'
+          : 'Connection ended. Reconnect in the dApp.'
+      )
     );
     await act(async () => coordinator.settle(mockRequestRef, reason));
     expect(onEnd).toHaveBeenCalledTimes(1);
@@ -905,11 +920,13 @@ it('DEFECT signer entered timed out lapse is terminal with post-signer timeout c
     jest.spyOn(reviewGrant, 'endReason').mockReturnValue('idle');
     reviewGrant.revoke(false, 'idle');
   });
-  expect(h.alert).toHaveBeenCalledWith(
-    'Request ended',
-    'Your approval timed out before signing finished. Try again in the dApp.'
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd(
+    'lapsed',
+    ended(
+      'Your approval timed out before signing finished. Try again in the dApp.'
+    )
   );
-  expectEnd('lapsed');
 });
 
 it.each(['background', 'failure'] as const)(
@@ -927,7 +944,8 @@ it.each(['background', 'failure'] as const)(
       await act(async () =>
         h.callbacks().onError!(new Error('signing failed'))
       );
-    expectEnd(ending === 'background' ? 'lapsed' : 'sign-failed');
+    if (ending === 'background') expectEnd('lapsed');
+    else expectEnd('sign-failed', SIGNING_FAILED);
   }
 );
 it('DEFECT Android back during grant response publish cannot decline or advance', async () => {
@@ -953,7 +971,7 @@ jest.mock('react-native-toast-message', () => ({
 }));
 import Toast from 'react-native-toast-message';
 
-it('DEFECT late Sign refuses before auth initialization or signer with nothing-signed toast', async () => {
+it('DEFECT late Sign refuses before auth initialization or signer and hands the nothing-signed text to the result', async () => {
   const h = await openOutcome({ sign: false });
   const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
   // Move wall time alone: the expiry timer has not fired yet.
@@ -962,12 +980,12 @@ it('DEFECT late Sign refuses before auth initialization or signer with nothing-s
   expect(h.modal().props.visible).toBe(false);
   expect(initialize).not.toHaveBeenCalled();
   expect(h.signer).not.toHaveBeenCalled();
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'info',
-    text1: 'Request expired',
-    text2: 'Nothing was signed. Try again in the dApp.',
+  // One result surface: the text goes to the caller's result, not a toast.
+  expect(Toast.show).not.toHaveBeenCalled();
+  expectEnd('expired', {
+    title: 'Request expired',
+    message: 'Nothing was signed. Try again in the dApp.',
   });
-  expectEnd('expired');
 });
 
 it.each(['success', 'reject', 'end'] as const)(
@@ -1010,9 +1028,11 @@ it('U6 retained route after signer entry and failed publish never claims nothing
       text2: expect.stringContaining('Nothing was signed'),
     })
   );
-  expect(h.alert).toHaveBeenCalledWith(
-    'Request ended',
-    'Check the dApp, then try again there if you still need it.'
+  expect(h.alert).not.toHaveBeenCalled();
+  expect(onEnd).toHaveBeenLastCalledWith(
+    'expired',
+    expect.objectContaining({ navigate: expect.any(Function) }),
+    ended('Check the dApp, then try again there if you still need it.')
   );
 });
 
@@ -1036,7 +1056,10 @@ it.each(['Cancel', 'failure', 'background', 'late Sign'] as const)(
           ok: false,
         })
       );
-      expectEnd('sign-failed');
+      expectEnd(
+        'sign-failed',
+        ended("That QR code didn't match this request. Try again in the dApp.")
+      );
     } else if (exit === 'background') {
       await lapse('background');
       await waitFor(() => expectEnd('lapsed'));
@@ -1050,9 +1073,11 @@ it.each(['Cancel', 'failure', 'background', 'late Sign'] as const)(
           text2: 'Nothing was signed. Try again in the dApp.',
         })
       );
-      expect(h.alert).toHaveBeenCalledWith(
-        'Request ended',
-        'Check the dApp, then try again there if you still need it.'
+      expect(h.alert).not.toHaveBeenCalled();
+      expect(onEnd).toHaveBeenLastCalledWith(
+        'expired',
+        expect.objectContaining({ navigate: expect.any(Function) }),
+        ended('Check the dApp, then try again there if you still need it.')
       );
     }
   }
@@ -1087,7 +1112,7 @@ it('U8 remote signature then rekey lookup failure answers Request ended once', a
   expect(validate).toHaveReturnedWith({ valid: true });
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(h.controller.hasReceivedSignature()).toBe(true);
-  expectEnd('lapsed');
+  expectEnd('lapsed', SIGNING_FAILED);
   expect(wireAnswers).toEqual([
     { recorded: true, code: -32000, message: 'Request ended.' },
   ]);
@@ -1104,11 +1129,11 @@ it('U8 remote ok:false has no signature and ends sign-failed', async () => {
       ok: false,
     })
   );
-  expectEnd('sign-failed');
+  expectEnd('sign-failed', SIGNING_FAILED);
   expect(h.controller.hasReceivedSignature()).toBe(false);
 });
 
-it('U8 wrong remote QR alerts exactly once with the reason and ends sign-failed once', async () => {
+it('U8 wrong remote QR ends sign-failed once with the reason as its result', async () => {
   const h = await openOutcome({ remote: true, locked: false });
   const account = makeAccount('u8-stale-signer');
   await act(async () =>
@@ -1118,15 +1143,14 @@ it('U8 wrong remote QR alerts exactly once with the reason and ends sign-failed 
       ])
     )
   );
-  expect(h.alert).toHaveBeenCalledTimes(1);
-  expect(h.alert).toHaveBeenCalledWith(
-    'Request ended',
+  expect(h.alert).not.toHaveBeenCalled();
+  const mismatch = ended(
     "That QR code didn't match this request. Try again in the dApp."
   );
-  expectEnd('sign-failed');
+  expectEnd('sign-failed', mismatch);
   expect(h.controller.hasReceivedSignature()).toBe(false);
   await act(async () => h.modal().props.onCancel());
-  expectEnd('sign-failed');
+  expectEnd('sign-failed', mismatch);
 });
 
 it('U8 local signature is recorded when the signer completes', async () => {

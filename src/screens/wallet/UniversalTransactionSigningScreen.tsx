@@ -4,7 +4,6 @@ import {
   type ExitReason,
   type RequestRef,
 } from '@/services/walletconnect/requestCoordinator';
-import Toast from 'react-native-toast-message';
 import {
   routeReviewBinding,
   type ReviewBinding,
@@ -43,7 +42,8 @@ import { AppLockSignal } from '@/services/secure/appLockState';
 import LockedRequestGate, {
   dappHost,
 } from '@/components/walletconnect/LockedRequestGate';
-import { signingSummary } from '@/utils/signingSummary';
+import { safeDappText, signingSummary } from '@/utils/signingSummary';
+import type { ReviewedEntry } from '@/services/walletconnect/signedSummary';
 
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata, AccountType, AssetParams } from '@/types/wallet';
@@ -112,6 +112,7 @@ import { isRequestMismatchError, toErrorAlert } from '@/utils/errorMapping';
 import {
   getNavigationCallbacks,
   clearNavigationCallbacks,
+  type EndDescription,
 } from '@/services/navigation/callbackRegistry';
 
 type UniversalTransactionSigningScreenNavigationProp =
@@ -226,6 +227,47 @@ function decodeNoteForDisplay(note: Uint8Array): string | undefined {
   return text.length > NOTE_DISPLAY_LIMIT
     ? `${text.slice(0, NOTE_DISPLAY_LIMIT)}…`
     : text;
+}
+
+/**
+ * Render an integer base-unit amount EXACTLY.
+ *
+ * `formatAssetBalance` is not used here: it funnels through
+ * `formatTokenBalance`, which does `Number(amount)` and would render a
+ * uint64 above MAX_SAFE_INTEGER as something other than the value being
+ * signed. `formatBaseUnitsToAmount` is exact for any bigint.
+ *
+ * 'pending' shows an asset still resolving as '…'; 'exact' (for a result that
+ * outlives the lookup) shows it as base units, as for an unknown asset.
+ */
+export function describeAmount(
+  txn: { amount?: bigint; assetId?: bigint },
+  assetParams: Record<string, AssetParams | null>,
+  currency: string | null,
+  mode: 'pending' | 'exact'
+): string {
+  if (txn.amount === undefined) {
+    return '';
+  }
+  if (txn.assetId === undefined || txn.assetId === 0n) {
+    const value = formatBaseUnitsToAmount(txn.amount, 6);
+    return currency ? `${value} ${currency}` : `${value} (unknown currency)`;
+  }
+  const key = txn.assetId.toString();
+  if (!(key in assetParams) && mode === 'pending') {
+    // Still resolving — never fall back to the network currency, which is
+    // the lie this task removes.
+    return '…';
+  }
+  const params = assetParams[key];
+  if (!params) {
+    // Decimals unknown: showing a scaled figure would be a guess, so the
+    // exact integer is shown and labelled as such.
+    return `${txn.amount.toString()} base units of ASA #${key}`;
+  }
+  const symbol =
+    safeDappText(params.unitName || params.name || '') || `ASA #${key}`;
+  return `${formatBaseUnitsToAmount(txn.amount, params.decimals)} ${symbol}`;
 }
 
 /**
@@ -517,14 +559,16 @@ export function TransactionReview({
   const styles = useThemedStyles(createStyles);
   const authController = useTransactionAuthController();
 
+  // `shown` is how the request ended, in words: the caller shows it as the
+  // request's result instead of this screen alerting it.
   const endRequest = useCallback(
-    async (reason: ExitReason) => {
+    async (reason: ExitReason, shown?: EndDescription) => {
       if (endedRef.current) return;
       endedRef.current = true;
       authController.cancel();
       endSittingState();
       authController.clearUserCancellation();
-      await onEnd?.(reason, callbackNavigation);
+      await onEnd?.(reason, callbackNavigation, shown);
     },
     [authController, onEnd, endSittingState, callbackNavigation]
   );
@@ -539,13 +583,13 @@ export function TransactionReview({
           (reason !== 'expired' && reason !== 'session-ended')
         )
           return;
-        Alert.alert(
-          'Request ended',
-          reason === 'expired'
-            ? 'Request expired. Try again in the dApp.'
-            : 'Connection ended. Reconnect in the dApp.'
-        );
-        void endRequest(reason);
+        void endRequest(reason, {
+          title: 'Request ended',
+          message:
+            reason === 'expired'
+              ? 'Request expired. Try again in the dApp.'
+              : 'Connection ended. Reconnect in the dApp.',
+        });
       }
     );
   }, [walletConnect?.ref, endRequest]);
@@ -604,6 +648,7 @@ export function TransactionReview({
           reviewLapseHandled.current = true;
           const byUser = authController.wasUserCancelled;
           const enteredSigner = authController.hasEnteredSigner();
+          let shown: EndDescription | undefined;
           if (showAuthModal && !byUser) {
             const timedOut = reviewGrant.endReason(requestKey) === 'idle';
             const error = new ReviewEndedError(
@@ -616,10 +661,12 @@ export function TransactionReview({
                   : 'Unlock to review this request again.',
               enteredSigner ? 'Request ended' : 'Approval ended'
             );
-            Alert.alert(error.title, error.message);
+            shown = { title: error.title, message: error.message };
+            // The review goes on: it says so itself.
+            if (!enteredSigner) Alert.alert(error.title, error.message);
           }
           if (!byUser) {
-            if (enteredSigner) void endRequest('lapsed');
+            if (enteredSigner) void endRequest('lapsed', shown);
             else authController.cancel();
           }
           endSittingState();
@@ -1314,18 +1361,16 @@ export function TransactionReview({
       !RequestCoordinator.getInstance().isLive(walletConnect.ref)
     ) {
       if (!authController.hasEnteredSigner()) {
-        Toast.show({
-          type: 'info',
-          text1: 'Request expired',
-          text2: 'Nothing was signed. Try again in the dApp.',
+        await endRequest('expired', {
+          title: 'Request expired',
+          message: 'Nothing was signed. Try again in the dApp.',
         });
       } else {
-        Alert.alert(
-          'Request ended',
-          'Check the dApp, then try again there if you still need it.'
-        );
+        await endRequest('expired', {
+          title: 'Request ended',
+          message: 'Check the dApp, then try again there if you still need it.',
+        });
       }
-      await endRequest('expired');
       return;
     }
     if (
@@ -1413,6 +1458,23 @@ export function TransactionReview({
     setCurrentRequest(request);
     setShowAuthModal(true);
   };
+  // What the review shows for each entry, for the result after the answer
+  // reaches the dApp. Amounts are exact: the result outlives any lookup.
+  const reviewedEntries = useMemo<ReviewedEntry[]>(
+    () =>
+      parsedTransactions.map((txn, index) => ({
+        signs: txn.signs === true && entrySigners[index]?.kind === 'sign',
+        ...(txn.amount !== undefined && {
+          amount: describeAmount(
+            txn,
+            assetParams,
+            networkInfo.currency,
+            'exact'
+          ),
+        }),
+      })),
+    [parsedTransactions, entrySigners, assetParams, networkInfo.currency]
+  );
   useEffect(() => {
     handleApproveRef.current = handleApprove;
   });
@@ -1426,13 +1488,19 @@ export function TransactionReview({
     }
     try {
       if (success && onSuccess) {
-        await onSuccess(result, callbackNavigation);
+        await onSuccess(
+          walletConnect ? { ...result, reviewed: reviewedEntries } : result,
+          callbackNavigation
+        );
       } else if (!success) {
         const error = result?.error;
         if (error instanceof ReviewEndedError) {
-          Alert.alert(error.title, error.message);
           if (walletConnect && authController.hasEnteredSigner())
-            await endRequest('lapsed');
+            await endRequest('lapsed', {
+              title: error.title,
+              message: error.message,
+            });
+          else Alert.alert(error.title, error.message);
         } else {
           // Signer entry ends any WalletConnect request, including one with no
           // review grant. An
@@ -1445,25 +1513,28 @@ export function TransactionReview({
           });
           // A post-quantum fee refusal (before any key was read) names the fee.
           const feeAlert = walletConnect ? postQuantumFeeAlert(error) : null;
-          if (feeAlert) {
-            Alert.alert(feeAlert.title, feeAlert.message);
-          } else if (ended && isRequestMismatchError(error)) {
-            Alert.alert(
-              'Request ended',
-              "That QR code didn't match this request. Try again in the dApp."
-            );
-          } else if (ended && mappedAlert.title === 'Error') {
-            Alert.alert(
-              'Signing failed',
-              "Couldn't sign. Try again in the dApp."
-            );
-          } else {
-            Alert.alert(mappedAlert.title, mappedAlert.message);
-          }
+          const shown: EndDescription = feeAlert
+            ? feeAlert
+            : ended && isRequestMismatchError(error)
+              ? {
+                  title: 'Request ended',
+                  message:
+                    "That QR code didn't match this request. Try again in the dApp.",
+                }
+              : ended && mappedAlert.title === 'Error'
+                ? {
+                    title: 'Signing failed',
+                    message: "Couldn't sign. Try again in the dApp.",
+                  }
+                : mappedAlert;
+          // An ended request shows this as its result; otherwise the review
+          // goes on and says so itself.
           if (ended)
             await endRequest(
-              authController.hasReceivedSignature() ? 'lapsed' : 'sign-failed'
+              authController.hasReceivedSignature() ? 'lapsed' : 'sign-failed',
+              { title: shown.title, message: shown.message }
             );
+          else Alert.alert(shown.title, shown.message);
         }
       }
     } finally {
@@ -1501,40 +1572,9 @@ export function TransactionReview({
     }
   };
 
-  /**
-   * Render an integer base-unit amount EXACTLY.
-   *
-   * `formatAssetBalance` is not used here: it funnels through
-   * `formatTokenBalance`, which does `Number(amount)` and would render a
-   * uint64 above MAX_SAFE_INTEGER as something other than the value being
-   * signed. `formatBaseUnitsToAmount` is exact for any bigint.
-   */
   const renderAmount = useCallback(
-    (txn: ParsedTransaction): string => {
-      if (txn.amount === undefined) {
-        return '';
-      }
-      if (txn.assetId === undefined || txn.assetId === 0n) {
-        const value = formatBaseUnitsToAmount(txn.amount, 6);
-        return networkInfo.currency
-          ? `${value} ${networkInfo.currency}`
-          : `${value} (unknown currency)`;
-      }
-      const key = txn.assetId.toString();
-      if (!(key in assetParams)) {
-        // Still resolving — never fall back to the network currency, which is
-        // the lie this task removes.
-        return '…';
-      }
-      const params = assetParams[key];
-      if (!params) {
-        // Decimals unknown: showing a scaled figure would be a guess, so the
-        // exact integer is shown and labelled as such.
-        return `${txn.amount.toString()} base units of ASA #${key}`;
-      }
-      const symbol = params.unitName || params.name || `ASA #${key}`;
-      return `${formatBaseUnitsToAmount(txn.amount, params.decimals)} ${symbol}`;
-    },
+    (txn: ParsedTransaction): string =>
+      describeAmount(txn, assetParams, networkInfo.currency, 'pending'),
     [assetParams, networkInfo.currency]
   );
 

@@ -92,31 +92,43 @@ it('DEFECT leave retains the result card', () => {
   h.surface.leave();
   expect(h.queue.getSnapshot()).toBe(snapshot);
 });
-it('DEFECT queueSize counts only waiting items', async () => {
+it('DEFECT presentError puts title and message on the card', () => {
   const h = setup();
-  expect(await h.surface.queueSize()).toBe(1);
+  h.surface.presentError('Request ended', 'Fixture message.');
+  expect(h.queue.getSnapshot().result).toMatchObject({
+    tone: 'ended',
+    title: 'Request ended',
+    message: 'Fixture message.',
+  });
   h.queue.__resetForTests();
-  expect(await h.surface.queueSize()).toBe(0);
 });
+const summary = {
+  networkId: 'voi-mainnet',
+  total: 1,
+  entries: [{ typeLabel: 'Payment', txId: 'ID' }],
+} as never;
 it.each([
   [undefined, false, 'abandoned'],
-  [undefined, true, 'Transaction Signed Successfully'],
+  [undefined, true, 'Transaction signed'],
   ['expired', false, 'expired'],
   ['expired', true, 'expired'],
 ] as const)(
-  'DEFECT takeNext closes with reason %s (approved %s) as %s, never advances or touches a grant',
+  'DEFECT takeNext closes with reason %s (signed %s) as %s, never advances or touches a grant',
   async (reason, approved, title) => {
     const h = setup();
     h.session.lastReason = reason;
     const advance = jest.spyOn(h.queue, 'advance');
     const leave = jest.fn();
     h.session.binding.onLeave(leave);
-    expect(await h.surface.queueSize()).toBe(1);
-    await expect(h.surface.takeNext(approved)).resolves.toEqual({
+    await expect(
+      h.surface.takeNext(approved ? summary : undefined)
+    ).resolves.toEqual({
       request: null,
       remaining: 1,
     });
     expect(h.queue.getSnapshot().result?.title).toBe(title);
+    if (approved && !reason)
+      expect(h.queue.getSnapshot().result?.signed).toBe(summary);
     expect(h.queue.getSnapshot().waiting).toHaveLength(1);
     expect(advance).not.toHaveBeenCalled();
     expect(leave).toHaveBeenCalledTimes(1);

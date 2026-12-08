@@ -18,6 +18,15 @@ import {
 import { LedgerUserRejectedError } from '@/types/wallet';
 
 setupOutcomeHarness();
+const callbackRegistry: typeof import('@/services/navigation/callbackRegistry') = require('@/services/navigation/callbackRegistry');
+// The caller that owns the request: an ended request's text goes to it.
+let onEnd: jest.Mock;
+beforeEach(() => {
+  onEnd = jest.fn(async () => {});
+  jest
+    .spyOn(callbackRegistry, 'getNavigationCallbacks')
+    .mockReturnValue({ onEnd });
+});
 
 // Only requests holding a review capability are in this population.
 // L = locked review sitting; U = unlocked wallet WITH A MINTED GRANT.
@@ -167,15 +176,16 @@ it.each(
     );
     // A Ledger loop is aborted before it signals completion; a software batch has
     // already signed every entry in parallel, so its text is unchanged.
-    // Background ends the request outright (answered, no alert).
+    // Background ends the request outright (answered, no text); the other
+    // lapses end it with their text, shown as its result.
+    expect(h.alert).not.toHaveBeenCalled();
     if (lapsed && route !== 'background')
-      expect(h.alert).toHaveBeenCalledWith(
-        'Request ended',
-        ledger
+      expect(onEnd).toHaveBeenCalledWith('lapsed', expect.anything(), {
+        title: 'Request ended',
+        message: ledger
           ? 'Your approval ended before signing finished. Try again in the dApp.'
-          : texts.batch
-      );
-    else expect(h.alert).not.toHaveBeenCalled();
+          : texts.batch,
+      });
     expect(SessionKeyVault.isUnlocked()).toBe(
       route === 'rotation' || (!locked && route !== 'lock')
     );

@@ -328,6 +328,7 @@ it('uses Request ended by default and the first finish wins over late callbacks'
   expect(queue.getSnapshot().result).toEqual({
     ref: refFor(1),
     title: 'Request ended',
+    tone: 'ended',
   });
   const closed = queue.getSnapshot();
   expect(queue.finish(refFor(1), { title: 'Connect' })).toBe(false);
@@ -528,19 +529,104 @@ describe('result copy defaults (product ruling: by kind and reason)', () => {
     expect(queue.closeHead(ref, reason)).toBe(true);
     expect(queue.getSnapshot().result?.title).toBe(title);
   });
+  it('a declined request says nothing was sent', () => {
+    queue = new RequestQueue({ coordinator });
+    push(refFor(1));
+    expect(queue.closeHead(refFor(1), 'declined')).toBe(true);
+    expect(queue.getSnapshot().result).toMatchObject({
+      tone: 'declined',
+      title: 'Transaction Request Rejected',
+      message: 'Nothing was sent to the dApp.',
+    });
+  });
   it.each([
-    [
-      'request',
-      'Transaction Signed Successfully',
-      'You can now return to the dApp.',
-    ],
+    ['request', 'Transaction signed', undefined],
     ['proposal', 'Success', 'Successfully connected to dApp'],
   ] as const)('%s approved reads %s', (kind, title, message) => {
     queue = new RequestQueue({ coordinator });
     const ref = kind === 'request' ? refFor(1) : proposalRef;
     push(ref);
     expect(queue.finishApproved(ref)).toBe(true);
-    expect(queue.getSnapshot().result).toMatchObject({ title, message });
+    expect(queue.getSnapshot().result).toMatchObject({
+      title,
+      tone: 'success',
+    });
+    expect(queue.getSnapshot().result?.message).toBe(message);
+  });
+  it.each([
+    [0, 'Request answered'],
+    [1, 'Transaction signed'],
+    [3, '3 transactions signed'],
+  ] as const)('a request approved with %s listed reads %s', (n, title) => {
+    queue = new RequestQueue({ coordinator });
+    push(refFor(1));
+    const signed = {
+      networkId: 'voi-mainnet',
+      total: 4,
+      entries: Array.from({ length: n }, () => ({
+        typeLabel: 'Payment',
+        txId: null,
+      })),
+    } as never;
+    expect(queue.finishApproved(refFor(1), signed)).toBe(true);
+    expect(queue.getSnapshot().result).toMatchObject({
+      title,
+      tone: 'success',
+      signed,
+    });
+  });
+});
+
+describe('result card data', () => {
+  const signed = {
+    networkId: 'voi-mainnet',
+    total: 1,
+    entries: [{ typeLabel: 'Payment', txId: 'ID' }],
+  } as never;
+  it('DEFECT finish copies the head dApp onto the result', () => {
+    coordinator.admit(refFor(1));
+    queue.push({
+      ...itemFor(refFor(1)),
+      dapp: { name: 'Fixture dApp', url: 'https://fixture.example' },
+    });
+    expect(queue.finish(refFor(1), { title: 'Request ended' })).toBe(true);
+    expect(queue.getSnapshot().result?.dapp).toEqual({
+      name: 'Fixture dApp',
+      url: 'https://fixture.example',
+    });
+  });
+  it('DEFECT amendApproved replaces an ended card once and keeps its dApp', () => {
+    coordinator.admit(refFor(1));
+    queue.push({ ...itemFor(refFor(1)), dapp: { name: 'Fixture dApp' } });
+    queue.closeHead(refFor(1), 'abandoned');
+    expect(queue.getSnapshot().result?.tone).toBe('ended');
+    expect(queue.amendApproved(refFor(1), signed)).toBe(true);
+    expect(queue.getSnapshot().result).toMatchObject({
+      tone: 'success',
+      title: 'Transaction signed',
+      signed,
+      dapp: { name: 'Fixture dApp' },
+    });
+    const amended = queue.getSnapshot();
+    expect(queue.amendApproved(refFor(1), signed)).toBe(false);
+    expect(queue.getSnapshot()).toBe(amended);
+  });
+  it('DEFECT amendApproved leaves an approved card alone, even one that reads differently', () => {
+    push(refFor(1));
+    const three = {
+      networkId: 'voi-mainnet',
+      total: 3,
+      entries: Array.from({ length: 3 }, () => ({
+        typeLabel: 'Payment',
+        txId: null,
+      })),
+    } as never;
+    expect(queue.finishApproved(refFor(1), three)).toBe(true);
+    const approved = queue.getSnapshot();
+    expect(approved.result?.title).toBe('3 transactions signed');
+    // Without `signed` the amend would read "Transaction signed".
+    expect(queue.amendApproved(refFor(1))).toBe(false);
+    expect(queue.getSnapshot()).toBe(approved);
   });
 });
 

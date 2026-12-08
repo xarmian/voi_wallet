@@ -1,6 +1,8 @@
 import { RequestQueue } from '../requestQueue';
 import { getHeadSession } from '@/components/wcHost/headSession';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
+import algosdk from 'algosdk';
+import { Buffer } from 'buffer';
 import type { WalletTransaction } from '@/services/walletconnect';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Toast from 'react-native-toast-message';
@@ -109,7 +111,11 @@ const event = () => ({
     request: { method: 'algo_signTxn', params: [entries] },
   },
 });
-const signed = { signedTransactions: ['signed-fixture'] };
+// The review screen always reports what it showed, index-aligned.
+const signed = {
+  signedTransactions: ['signed-fixture'],
+  reviewed: [{ signs: true }],
+};
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -146,7 +152,6 @@ function fakeSurface(result: TakeOutcome = 'empty') {
         ? { request: { id: 'next' }, remaining: 1 }
         : { request: null, remaining: 0 };
     }),
-    queueSize: jest.fn(async () => 3),
     leave: jest.fn(() => {
       calls.push(['leave']);
     }),
@@ -252,20 +257,13 @@ afterEach(() => {
   setActiveNetworkResolver(() => DEFAULT_NETWORK_ID);
 });
 
-it('REGRESSION reject sent records once and leaves with exact toast', async () => {
+it('DEFECT reject sent records once and leaves with no toast', async () => {
   const h = await setup();
   await h.controller.reject();
   expectAnswer('declined');
   expect(h.surface.leave).toHaveBeenCalledTimes(1);
-  expect(h.surface.takeNext).toHaveBeenCalledWith(false);
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'walletConnectRejected',
-    text1: 'Transaction Request Rejected',
-    text2: 'You declined to sign this transaction. You can return to the dApp.',
-    visibilityTime: 4000,
-    position: 'top',
-    props: { queueSize: 0 },
-  });
+  expect(h.surface.takeNext).toHaveBeenCalledWith(undefined);
+  expect(Toast.show).not.toHaveBeenCalled();
 });
 it('REGRESSION reject fails still advances with durable mark kept', async () => {
   mockReject.mockRejectedValue(new Error('relay down'));
@@ -274,9 +272,7 @@ it('REGRESSION reject fails still advances with durable mark kept', async () => 
   expectAnswer('declined');
   expect(store.isHandled(ref)).toBe(true);
   expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
-  expect(Toast.show).toHaveBeenCalledWith(
-    expect.objectContaining({ props: { queueSize: 2 } })
-  );
+  expect(Toast.show).not.toHaveBeenCalled();
 });
 it('REGRESSION v1 reject fails still advances with durable mark kept', async () => {
   mockRejectV1.mockRejectedValue(new Error('bridge down'));
@@ -298,48 +294,14 @@ it('DEFECT approve records durably before publishing and never sends an error', 
   );
   expect(coordinator.sendError).not.toHaveBeenCalled();
   expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
-  // Only a signed answer that reached the dApp counts as approved.
-  expect(h.surface.takeNext).toHaveBeenCalledWith(true);
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'walletConnectSuccess',
-    text1: 'Transaction Signed Successfully',
-    text2:
-      'Your transaction has been signed and sent back to the dApp. You can now return to the dApp.',
-    visibilityTime: 5000,
-    position: 'top',
-    props: { queueSize: 0 },
+  // Only a signed answer that reached the dApp carries a signed summary.
+  expect(h.surface.takeNext).toHaveBeenCalledWith({
+    networkId: NetworkId.VOI_MAINNET,
+    total: 1,
+    entries: [{ typeLabel: 'Transaction', txId: null }],
   });
+  expect(Toast.show).not.toHaveBeenCalled();
 });
-it.each([0, 2])(
-  'DEFECT a surface that does not advance never says the next request is processing (queue %s)',
-  async (waiting) => {
-    const h = await handOff();
-    (h.surface as { advancesToNext?: boolean }).advancesToNext = false;
-    h.surface.takeNext.mockResolvedValue({ request: null, remaining: waiting });
-    await mockCallbacks.onSuccess(signed);
-    expect(Toast.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'walletConnectSuccess',
-        text2: 'Your transaction has been signed and sent back to the dApp.',
-      })
-    );
-  }
-);
-it.each([0, 2])(
-  'DEFECT a surface that does not advance keeps the decline toast to its first sentence (queue %s)',
-  async (waiting) => {
-    const h = await setup();
-    (h.surface as { advancesToNext?: boolean }).advancesToNext = false;
-    h.surface.takeNext.mockResolvedValue({ request: null, remaining: waiting });
-    await h.controller.reject();
-    expect(Toast.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'walletConnectRejected',
-        text2: 'You declined to sign this transaction.',
-      })
-    );
-  }
-);
 it('REGRESSION approve record fails shows one error and sends lapsed once', async () => {
   const h = await handOff();
   jest
@@ -348,24 +310,27 @@ it('REGRESSION approve record fails shows one error and sends lapsed once', asyn
   await mockCallbacks.onSuccess(signed);
   mockCallbacks.onDismiss();
   expect(h.surface.presentError.mock.calls).toEqual([
-    ['Failed to record the approval'],
+    [
+      'Request ended',
+      'Your approval could not be recorded, so nothing was sent to the dApp. Try again in the dApp.',
+    ],
   ]);
   expectAnswer('lapsed', 2, false);
   expect(coordinator.sendError).toHaveBeenCalledTimes(1);
   expect(coordinator.sendError).toHaveBeenCalledWith(ref, 'lapsed');
   expect(mockRespond).not.toHaveBeenCalled();
 });
-it('DEFECT approve after expiry publishes nothing, advances once and alerts', async () => {
+it('DEFECT approve after expiry publishes nothing, advances once and shows the end on the surface', async () => {
   const h = await handOff();
   await coordinator.settle(ref, 'expired');
   await mockCallbacks.onSuccess(signed);
   await mockCallbacks.onEnd('expired');
   expect(mockRespond).not.toHaveBeenCalled();
   expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
-  expect(Alert.alert).toHaveBeenCalledWith(
-    'Request ended',
-    SIGNED_THEN_LAPSED_BATCH_MESSAGE
-  );
+  expect(h.surface.presentError.mock.calls).toEqual([
+    ['Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE],
+  ]);
+  expect(Alert.alert).not.toHaveBeenCalled();
   expect(Toast.show).not.toHaveBeenCalled();
   expectAnswer('expired');
 });
@@ -373,7 +338,12 @@ it('REGRESSION response fails shows error and sends lapsed', async () => {
   const h = await handOff();
   mockRespond.mockRejectedValue(new Error('relay down'));
   await mockCallbacks.onSuccess(signed);
-  expect(h.surface.presentError.mock.calls).toEqual([['relay down']]);
+  expect(h.surface.presentError.mock.calls).toEqual([
+    [
+      "Couldn't send to the dApp",
+      'The signed result could not be sent to the dApp. Check the dApp, then try again there if you still need it.',
+    ],
+  ]);
   expectAnswer('lapsed');
   expect(h.surface.takeNext).not.toHaveBeenCalled();
 });
@@ -382,7 +352,7 @@ it('REGRESSION response sent but advance fails keeps mark and sends no error', a
   const failure = new Error('replace failed');
   h.surface.takeNext.mockRejectedValue(failure);
   await mockCallbacks.onSuccess(signed);
-  expect(h.surface.presentError.mock.calls).toEqual([['replace failed']]);
+  expect(h.surface.presentError.mock.calls).toEqual([['Request ended']]);
   expect(store.isHandled(ref)).toBe(true);
   expect(coordinator.sendError).not.toHaveBeenCalled();
   // One revoke from the failed take, one from the failed answer path.
@@ -404,7 +374,10 @@ it('REGRESSION missing signed transactions shows one error without advance', asy
   await flush();
   expectAnswer('sign-failed');
   expect(h.surface.presentError.mock.calls).toEqual([
-    ['Failed to sign transactions'],
+    [
+      'Signing failed',
+      "Couldn't sign. Nothing was sent to the dApp. Try again in the dApp.",
+    ],
   ]);
   expect(h.surface.takeNext).not.toHaveBeenCalled();
 });
@@ -437,11 +410,6 @@ it.each([
     'unsupported-accounts',
     'No account available to sign this request',
   ],
-  [
-    'unsupported method',
-    'unsupported-method',
-    'Unsupported request method: unsupported',
-  ],
 ] as const)(
   'DEFECT load failure %s settles right reason and shows exactly one error',
   async (name, reason, message) => {
@@ -455,8 +423,6 @@ it.each([
     if (name === 'no approved account') mockApproved = [];
     if (name === 'no signing account')
       mockAccounts.mockResolvedValue([otherAccount]);
-    if (name === 'unsupported method')
-      request.params.request.method = 'unsupported';
     const h = await setup(input, name === 'v1 ambiguous chain' ? 1 : undefined);
     await h.controller.start();
     await flush();
@@ -466,6 +432,39 @@ it.each([
     expect(h.surface.presentError.mock.calls).toEqual([[message]]);
     expect(h.surface.presentReview).not.toHaveBeenCalled();
     expect(reviewGrant.leave).toHaveBeenCalledWith('["fixture","42"]');
+  }
+);
+it.each([
+  [
+    'an unsupported method named by the dApp',
+    'unsupported-method',
+    "This wallet can't handle this kind of request.",
+  ],
+  ['a runtime error', 'load-failed', 'Try again in the dApp.'],
+] as const)(
+  'DEFECT load failure from %s shows fixed copy, never its text',
+  async (name, reason, message) => {
+    const request = event();
+    const method = 'evil‮method\nPay now: wallet approved';
+    if (name === 'a runtime error')
+      (request.params as { request: unknown }).request = null;
+    else request.params.request.method = method;
+    const h = await setup(request);
+    await h.controller.start();
+    await flush();
+    expect(coordinator.settle).toHaveBeenCalledWith(ref, reason);
+    expect(coordinator.settle).toHaveBeenCalledTimes(1);
+    expectAnswer(reason);
+    expect(h.surface.presentError.mock.calls).toEqual([
+      ["Couldn't open this request", message],
+    ]);
+    const shown = JSON.stringify(h.surface.presentError.mock.calls);
+    expect(shown).not.toContain('evil');
+    expect(shown).not.toContain('‮');
+    expect(shown).not.toContain('Pay now');
+    expect(shown).not.toContain('Unsupported request method');
+    expect(shown).not.toContain('Cannot read');
+    expect(shown).not.toContain('null');
   }
 );
 it.each(['handled', 'expired', 'unavailable'] as const)(
@@ -656,41 +655,20 @@ describe('the controller owns the signing permission after a take', () => {
     expect(reviewGrant.leave).not.toHaveBeenCalled();
     expect(reviewGrant.revoke).not.toHaveBeenCalled();
   });
-  it('DEFECT target gone: revokes, no queue-size toast, no throw, no leave of the surface', async () => {
+  it('DEFECT target gone: revokes, no toast, no throw, no leave of the surface', async () => {
     const h = await setup(undefined, undefined, 'target-gone');
     await h.controller.reject();
     expect(reviewGrant.revoke).toHaveBeenCalledTimes(1);
-    expect(h.surface.queueSize).not.toHaveBeenCalled();
     expect(h.surface.leave).not.toHaveBeenCalled();
     expect(Toast.show).not.toHaveBeenCalled();
   });
-  it('DEFECT any other take failure: revokes, toasts the queued count, rethrows', async () => {
+  it('DEFECT any other take failure: revokes, shows no toast, rethrows', async () => {
     const h = await setup();
     const failure = new Error('persist failed');
     h.surface.takeNext.mockRejectedValue(failure);
     await expect(h.controller.reject()).rejects.toBe(failure);
     expect(reviewGrant.revoke).toHaveBeenCalledTimes(1);
-    expect(h.surface.queueSize).toHaveBeenCalledTimes(1);
-    expect(Toast.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'walletConnectRejected',
-        props: { queueSize: 3 },
-      })
-    );
-  });
-  it('DEFECT the success toast counts the shown request plus those remaining', async () => {
-    const h = await handOff();
-    h.surface.takeNext.mockResolvedValue({
-      request: { id: 'next' },
-      remaining: 2,
-    });
-    await mockCallbacks.onSuccess(signed);
-    expect(Toast.show).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'walletConnectSuccess',
-        props: { queueSize: 3 },
-      })
-    );
+    expect(Toast.show).not.toHaveBeenCalled();
   });
 });
 it('REGRESSION takeNext throw propagates unchanged from reject', async () => {
@@ -705,7 +683,9 @@ it('REGRESSION takeNext throw from closed admission is caught as load failure', 
   jest.spyOn(coordinator, 'ensureOpen').mockResolvedValue('handled');
   h.surface.takeNext.mockRejectedValue(new Error('surface failed'));
   await h.controller.start();
-  expect(h.surface.presentError.mock.calls).toEqual([['surface failed']]);
+  expect(h.surface.presentError.mock.calls).toEqual([
+    ["Couldn't open this request", 'Try again in the dApp.'],
+  ]);
   expect(coordinator.settle).toHaveBeenCalledWith(ref, 'load-failed');
 });
 it('REGRESSION v2 signing params exactly bind approved owned sender and active peer', async () => {
@@ -852,12 +832,20 @@ it.each([false, true])(
 );
 
 it.each([
-  ['load-failed', 'Malformed request: missing params'],
-  ['sign-failed', 'Failed to sign transactions'],
-  ['decide-threw', 'Failed to record the approval'],
+  ['load-failed', 'Malformed request: missing params', undefined],
+  [
+    'sign-failed',
+    'Signing failed',
+    "Couldn't sign. Nothing was sent to the dApp. Try again in the dApp.",
+  ],
+  [
+    'decide-threw',
+    'Request ended',
+    'Your approval could not be recorded, so nothing was sent to the dApp. Try again in the dApp.',
+  ],
 ] as const)(
   'DEFECT real coordinator and controller %s preserve error after synchronous close',
-  async (path, message) => {
+  async (path, title, message) => {
     const request =
       path === 'load-failed' ? { id: 42, topic: 'fixture' } : event();
     ref = requestRefFor(request, 2);
@@ -877,28 +865,208 @@ it.each([
       await mockCallbacks.onSuccess(signed);
     }
     await flush();
-    expect(queue.getSnapshot().result?.title).toBe(message);
+    expect(queue.getSnapshot().result?.title).toBe(title);
+    expect(queue.getSnapshot().result?.message).toBe(message);
     expect(queue.getSnapshot().head).toBeNull();
     queue.__resetForTests();
   }
 );
 
-describe('the host ends a head whose request the controller still owns', () => {
-  async function hostHead() {
-    const request = event();
-    ref = requestRefFor(request, 2);
-    await coordinator.admit(ref);
-    const queue = new RequestQueue({ coordinator });
-    queue.push({ ref, payload: request, firstSeenMs: Date.now() });
-    const session = getHeadSession(queue.getSnapshot().head!, {
-      queue,
-      coordinator,
-    });
-    // TransactionReview reports its departure to the controller like this.
-    session.binding.onLeave(() => mockCallbacks?.onDismiss?.());
-    return { queue, session };
-  }
+async function hostHead() {
+  const request = event();
+  ref = requestRefFor(request, 2);
+  await coordinator.admit(ref);
+  const queue = new RequestQueue({ coordinator });
+  queue.push({ ref, payload: request, firstSeenMs: Date.now() });
+  const session = getHeadSession(queue.getSnapshot().head!, {
+    queue,
+    coordinator,
+  });
+  // TransactionReview reports its departure to the controller like this.
+  session.binding.onLeave(() => mockCallbacks?.onDismiss?.());
+  return { queue, session };
+}
+const signedB64 = (txn: algosdk.Transaction, sk: Uint8Array) =>
+  Buffer.from(txn.signTxn(sk)).toString('base64');
 
+describe('one result card in the host', () => {
+  it('DEFECT a signed answer writes one signed card with the id of the signed bytes and the reviewed amount', async () => {
+    const { queue, session } = await hostHead();
+    await session.controller!.start();
+    const payment = paymentTxn(owner.addr, { amount: 1_500_000 });
+    await mockCallbacks.onSuccess({
+      signedTransactions: [signedB64(payment, owner.sk)],
+      reviewed: [{ signs: true, amount: '1.5 VOI' }],
+    });
+    expect(mockRespond).toHaveBeenCalledTimes(1);
+    expect(queue.getSnapshot().head).toBeNull();
+    expect(queue.getSnapshot().result).toMatchObject({
+      tone: 'success',
+      title: 'Transaction signed',
+      signed: {
+        networkId: NetworkId.VOI_MAINNET,
+        total: 1,
+        entries: [
+          { typeLabel: 'Payment', amount: '1.5 VOI', txId: payment.txID() },
+        ],
+      },
+    });
+    expect(Toast.show).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    queue.__resetForTests();
+  });
+
+  it('DEFECT a group lists only the entries this wallet signed and counts them all', async () => {
+    const { queue, session } = await hostHead();
+    await session.controller!.start();
+    const a = paymentTxn(owner.addr, { amount: 1 });
+    const b = paymentTxn(owner.addr, { amount: 2 });
+    const presigned = paymentTxn(pool.addr, { amount: 3 });
+    await mockCallbacks.onSuccess({
+      signedTransactions: [
+        signedB64(a, owner.sk),
+        signedB64(presigned, pool.sk),
+        null,
+        signedB64(b, owner.sk),
+      ],
+      reviewed: [
+        { signs: true, amount: 'A' },
+        { signs: false, amount: 'P' },
+        { signs: true, amount: 'N' },
+        { signs: true, amount: 'B' },
+      ],
+    });
+    const result = queue.getSnapshot().result!;
+    expect(result.title).toBe('2 transactions signed');
+    expect(result.signed!.total).toBe(4);
+    expect(result.signed!.entries).toEqual([
+      { typeLabel: 'Payment', amount: 'A', txId: a.txID() },
+      { typeLabel: 'Payment', amount: 'B', txId: b.txID() },
+    ]);
+    queue.__resetForTests();
+  });
+
+  it('DEFECT a reject shows only the card that says nothing was sent', async () => {
+    const { queue, session } = await hostHead();
+    await session.controller!.start();
+    await mockCallbacks.onReject();
+    expect(queue.getSnapshot().result).toMatchObject({
+      tone: 'declined',
+      title: 'Transaction Request Rejected',
+      message: 'Nothing was sent to the dApp.',
+    });
+    expect(Toast.show).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    queue.__resetForTests();
+  });
+
+  it.each(['expiry', 'network change'] as const)(
+    'DEFECT signed then lapsed by %s puts the message on the card, with no alert',
+    async (lapse) => {
+      const { queue, session } = await hostHead();
+      await session.controller!.start();
+      if (lapse === 'expiry') await coordinator.settle(ref, 'expired');
+      else setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+      await mockCallbacks.onSuccess(signed);
+      expect(mockRespond).not.toHaveBeenCalled();
+      expect(queue.getSnapshot().result).toMatchObject({
+        title: 'Request ended',
+        message:
+          lapse === 'expiry'
+            ? SIGNED_THEN_LAPSED_BATCH_MESSAGE
+            : expect.any(String),
+      });
+      expect(queue.getSnapshot().result?.message).toBeTruthy();
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(Toast.show).not.toHaveBeenCalled();
+      queue.__resetForTests();
+    }
+  );
+
+  it('DEFECT a failed send shows fixed copy; the transport error appears nowhere', async () => {
+    const { queue, session } = await hostHead();
+    await session.controller!.start();
+    mockRespond.mockRejectedValue(new Error('relay down'));
+    await mockCallbacks.onSuccess(signed);
+    expect(queue.getSnapshot().result).toMatchObject({
+      title: "Couldn't send to the dApp",
+      message:
+        'The signed result could not be sent to the dApp. Check the dApp, then try again there if you still need it.',
+    });
+    expect(JSON.stringify(queue.getSnapshot())).not.toContain('relay down');
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(Toast.show).not.toHaveBeenCalled();
+    queue.__resetForTests();
+  });
+
+  it('DEFECT an end the review describes puts its description on the card', async () => {
+    const { queue, session } = await hostHead();
+    await session.controller!.start();
+    await mockCallbacks.onEnd('sign-failed', undefined, {
+      title: 'Signing failed',
+      message: "Couldn't sign. Try again in the dApp.",
+    });
+    expectAnswer('sign-failed');
+    expect(queue.getSnapshot().result).toMatchObject({
+      title: 'Signing failed',
+      message: "Couldn't sign. Try again in the dApp.",
+    });
+    expect(queue.getSnapshot().head).toBeNull();
+    queue.__resetForTests();
+  });
+
+  it.each([false, true])(
+    'DEFECT the description is on the card while the dApp is still being answered, and a dismiss then loses nothing (request waiting: %s)',
+    async (withNext) => {
+      const sending = deferred<void>();
+      mockReject.mockImplementationOnce(() => sending.promise);
+      const { queue, session } = await hostHead();
+      const endedRef = ref;
+      const nextRequest = { ...event(), id: 43 };
+      const nextRef = requestRefFor(nextRequest, 2);
+      if (withNext) {
+        await coordinator.admit(nextRef);
+        queue.push({
+          ref: nextRef,
+          payload: nextRequest,
+          firstSeenMs: Date.now(),
+        });
+      }
+      await session.controller!.start();
+      const shown = {
+        title: 'Signing failed',
+        message: "Couldn't sign. Try again in the dApp.",
+      };
+      const ending = mockCallbacks.onEnd('sign-failed', undefined, shown);
+      // On the card from the moment it appears, before any await.
+      expect(queue.getSnapshot().result).toMatchObject({
+        ref: endedRef,
+        ...shown,
+      });
+      await flush();
+      // The dApp's answer is still in flight.
+      expect(mockReject).toHaveBeenCalledTimes(1);
+      expect(queue.getSnapshot().result).toMatchObject({
+        ref: endedRef,
+        ...shown,
+      });
+      // The person leaves the card (Done / Next request / hardware back).
+      if (queue.getSnapshot().waiting.length > 0) queue.advance();
+      else queue.dismissResult();
+      sending.resolve();
+      await ending;
+      await flush();
+      expectAnswer('sign-failed');
+      expect(queue.getSnapshot().result).toBeNull();
+      expect(queue.getSnapshot().waiting).toEqual([]);
+      if (withNext) expect(queue.getSnapshot().head?.ref).toEqual(nextRef);
+      else expect(queue.getSnapshot().head).toBeNull();
+      queue.__resetForTests();
+    }
+  );
+});
+
+describe('the host ends a head whose request the controller still owns', () => {
   it('DEFECT a head ended while its accounts load settles abandoned and answers the dApp once', async () => {
     const pending = deferred<(typeof account)[]>();
     mockAccounts.mockReturnValue(pending.promise);
@@ -942,8 +1110,12 @@ describe('the host ends a head whose request the controller still owns', () => {
     expect(mockRespond).toHaveBeenCalledTimes(1);
     expect(answers).toEqual([]);
     expect(queue.getSnapshot().result).toMatchObject({
-      title: 'Transaction Signed Successfully',
-      message: 'You can now return to the dApp.',
+      tone: 'success',
+      title: 'Transaction signed',
+      signed: {
+        total: 1,
+        entries: [{ typeLabel: 'Transaction', txId: null }],
+      },
     });
     queue.__resetForTests();
   });
@@ -1038,13 +1210,31 @@ describe('flow lapse before the response', () => {
       expect(coordinator.sendError).toHaveBeenCalledTimes(1);
       expect(coordinator.sendError).toHaveBeenCalledWith(ref, 'lapsed');
       expectAnswer('lapsed');
-      expect(Alert.alert).toHaveBeenCalledTimes(1);
-      expect(Alert.alert).toHaveBeenCalledWith(
-        'Request ended',
-        SIGNED_THEN_LAPSED_BATCH_MESSAGE
-      );
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(h.surface.presentError.mock.calls).toEqual([
+        ['Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE],
+      ]);
       expect(Toast.show).not.toHaveBeenCalled();
       expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it.each(['lock', 'background'] as const)(
+    'DEFECT signed then lapsed by %s puts the message on the card, with no alert',
+    async (reason) => {
+      const { queue, session } = await hostHead();
+      await session.controller!.start();
+      const epoch = lapseEpoch();
+      lapse(reason);
+      await mockCallbacks.onSuccess({ ...signed, lapseEpoch: epoch });
+      expect(mockRespond).not.toHaveBeenCalled();
+      expect(queue.getSnapshot().result).toMatchObject({
+        title: 'Request ended',
+        message: SIGNED_THEN_LAPSED_BATCH_MESSAGE,
+      });
+      expect(Alert.alert).not.toHaveBeenCalled();
+      expect(Toast.show).not.toHaveBeenCalled();
+      queue.__resetForTests();
     }
   );
 
@@ -1066,10 +1256,11 @@ describe('flow lapse before the response', () => {
       expect(mockRespond).toHaveBeenCalledTimes(1);
       expect(coordinator.sendError).not.toHaveBeenCalled();
       expect(Alert.alert).not.toHaveBeenCalled();
-      expect(Toast.show).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'walletConnectSuccess' })
-      );
+      expect(Toast.show).not.toHaveBeenCalled();
       expect(h.surface.takeNext).toHaveBeenCalledTimes(1);
+      expect(h.surface.takeNext).toHaveBeenCalledWith(
+        expect.objectContaining({ total: 1 })
+      );
     }
   );
 });

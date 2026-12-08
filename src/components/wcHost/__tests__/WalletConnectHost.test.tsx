@@ -1,5 +1,16 @@
 import React from 'react';
-import { Text, Pressable, StyleSheet, BackHandler } from 'react-native';
+import {
+  Text,
+  Pressable,
+  StyleSheet,
+  BackHandler,
+  Linking,
+} from 'react-native';
+import { NetworkId } from '@/types/network';
+import { getNetworkConfig, setCustomNetworks } from '@/services/network/config';
+import { getTransactionUrl } from '@/utils/blockExplorer';
+import { customConfig } from '@/__tests__/fixtures/customNetwork';
+import type { SignedSummary } from '@/services/walletconnect/signedSummary';
 import { act, render, fireEvent, within } from '@testing-library/react-native';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
@@ -132,7 +143,7 @@ it.each(['proposal', 'request'] as const)(
     expect(mockClearCallbacks).not.toHaveBeenCalled();
     await fireEvent.press(view.getByText('Approve fixture'));
     expect(queue.getSnapshot().result?.title).toBe(
-      kind === 'request' ? 'Transaction Signed Successfully' : 'Success'
+      kind === 'request' ? 'Transaction signed' : 'Success'
     );
     expect(mockLeave).toHaveBeenCalledTimes(1);
   }
@@ -174,7 +185,7 @@ it('DEFECT empty, head, result, dismiss, empty; result advances only with waitin
   expect(view.getByText('fixture message')).toBeTruthy();
   const dismiss = jest.spyOn(queue, 'dismissResult');
   const advance = jest.spyOn(queue, 'advance');
-  await fireEvent.press(view.getByText('OK'));
+  await fireEvent.press(view.getByText('Done'));
   expect(dismiss).toHaveBeenCalledTimes(1);
   expect(view.toJSON()).toBeNull();
   await act(async () => {
@@ -182,7 +193,8 @@ it('DEFECT empty, head, result, dismiss, empty; result advances only with waitin
     push('proposal', 2);
     queue.closeHead(session.item.ref, 'declined');
   });
-  await fireEvent.press(view.getByText('OK'));
+  expect(view.queryByText('Done')).toBeNull();
+  await fireEvent.press(view.getByText('Next request'));
   expect(advance).toHaveBeenCalledTimes(1);
   expect(dismiss).toHaveBeenCalledTimes(1);
   expect(queue.getSnapshot().head?.ref.id).toBe(2);
@@ -379,4 +391,109 @@ it('DEFECT the result card keeps clear of the status bar and home indicator', as
     bottom: 'additive',
   });
   expect(within(view.root!).getByText('fixture result')).toBeTruthy();
+});
+
+describe('the signed card', () => {
+  const txId = `ABCDEFGH${'Q'.repeat(36)}WXYZ1234`;
+  const summary = (
+    networkId: string = NetworkId.VOI_MAINNET
+  ): SignedSummary => ({
+    networkId,
+    total: 1,
+    entries: [{ typeLabel: 'Payment', amount: '1.5 VOI', txId }],
+  });
+  async function showSigned(
+    signed: SignedSummary,
+    { name = 'Fixture dApp', waiting = 0 } = {}
+  ) {
+    queue.push({
+      ref: { version: 2, kind: 'request', topic: 'fixture', id: 1 },
+      payload: {},
+      firstSeenMs: Date.now(),
+      dapp: { name, url: 'https://fixture.example' },
+    });
+    for (let i = 0; i < waiting; i++)
+      queue.push({
+        ref: { version: 2, kind: 'request', topic: 'fixture', id: 10 + i },
+        payload: {},
+        firstSeenMs: Date.now(),
+      });
+    queue.finishApproved(queue.getSnapshot().head!.ref, signed);
+    return render(<WalletConnectHost />);
+  }
+  afterEach(() => setCustomNetworks([]));
+
+  it('DEFECT shows the type, the amount, a short id and an explorer link for the id', async () => {
+    const openURL = jest
+      .spyOn(Linking, 'openURL')
+      .mockResolvedValue(undefined as never);
+    const view = await showSigned(summary());
+    expect(view.getByText('Transaction signed')).toBeTruthy();
+    expect(
+      view.getByText(
+        `Sent to Fixture dApp on ${getNetworkConfig(NetworkId.VOI_MAINNET).name}.`
+      )
+    ).toBeTruthy();
+    expect(view.getByText('Payment · 1.5 VOI')).toBeTruthy();
+    expect(view.getByText('ID ABCDEFGH…WXYZ1234')).toBeTruthy();
+    expect(
+      view.getByText(
+        "Fixture dApp submits it to the network. The explorer shows it once it's submitted."
+      )
+    ).toBeTruthy();
+    expect(view.getByText('Done')).toBeTruthy();
+    await fireEvent.press(view.getByText('View in explorer'));
+    expect(openURL).toHaveBeenCalledWith(
+      getTransactionUrl(txId, NetworkId.VOI_MAINNET)
+    );
+  });
+
+  it('DEFECT a network with no explorer shows the id and no link', async () => {
+    const custom = customConfig();
+    setCustomNetworks([custom]);
+    const view = await showSigned(summary(custom.id));
+    expect(view.getByText('ID ABCDEFGH…WXYZ1234')).toBeTruthy();
+    expect(view.queryByText('View in explorer')).toBeNull();
+  });
+
+  it('DEFECT says how many of the transactions this wallet signed, and marks a missing id', async () => {
+    const view = await showSigned({
+      networkId: NetworkId.VOI_MAINNET,
+      total: 3,
+      entries: [
+        { typeLabel: 'Payment', amount: '1.5 VOI', txId },
+        { typeLabel: 'App call', txId: null },
+      ],
+    });
+    expect(view.getByText('2 transactions signed')).toBeTruthy();
+    expect(
+      view.getByText(
+        'This wallet signed 2 of the 3 transactions in this request.'
+      )
+    ).toBeTruthy();
+    expect(view.getByText('App call')).toBeTruthy();
+    expect(view.getByText('ID unavailable')).toBeTruthy();
+    expect(view.getAllByText('View in explorer')).toHaveLength(1);
+  });
+
+  it("DEFECT with requests waiting the button reads 'Next request' and advances", async () => {
+    const view = await showSigned(summary(), { waiting: 2 });
+    expect(view.queryByText('Done')).toBeNull();
+    expect(view.getByText('2 more requests waiting.')).toBeTruthy();
+    await fireEvent.press(view.getByText('Next request'));
+    expect(queue.getSnapshot().result).toBeNull();
+    expect(queue.getSnapshot().head?.ref.id).toBe(10);
+  });
+
+  it('DEFECT bidi and control characters are stripped from the dApp name', async () => {
+    const view = await showSigned(summary(), {
+      name: '\u202Eppad\u200F',
+    });
+    expect(
+      view.getByText(
+        `Sent to ppad on ${getNetworkConfig(NetworkId.VOI_MAINNET).name}.`
+      )
+    ).toBeTruthy();
+    expect(JSON.stringify(view.toJSON())).not.toMatch(/[\u202E\u200F]/);
+  });
 });
