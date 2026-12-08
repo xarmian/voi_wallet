@@ -13,11 +13,15 @@ export function safeDappText(value: string): string {
     .slice(0, 60);
 }
 
+/**
+ * The one-line summary on the signing sheet. `dapp` names the requester; with
+ * none (a group the wallet built itself) the summary names no website.
+ */
 export function signingSummary(
   transactions: { amount?: bigint; to?: string; assetId?: bigint }[],
   currency: string | null,
   assets: Record<string, AssetParams | null>,
-  dapp = 'the dApp'
+  dapp?: string
 ): string {
   const txn = transactions[0];
   if (transactions.length === 1 && txn.amount !== undefined && txn.to) {
@@ -32,5 +36,7 @@ export function signingSummary(
     }
     return `Send ${amount} to ${txn.to.slice(0, 4)}…${txn.to.slice(-4)}`;
   }
-  return `Sign ${transactions.length} transaction${transactions.length === 1 ? '' : 's'} for ${safeDappText(dapp) || 'the dApp'}`;
+  const count = `Sign ${transactions.length} transaction${transactions.length === 1 ? '' : 's'}`;
+  if (dapp === undefined) return count;
+  return `${count} for ${safeDappText(dapp) || 'the dApp'}`;
 }

@@ -1923,7 +1923,9 @@ export function TransactionReview({
     parsedTransactions,
     networkInfo.currency,
     assetParams,
-    dappHost(walletConnect?.dapp)
+    // A WalletConnect request names its website ("Unknown website" when its
+    // URL is missing or unreadable); a group the wallet built names none.
+    walletConnect ? dappHost(walletConnect.dapp) : undefined
   );
 
   return (
