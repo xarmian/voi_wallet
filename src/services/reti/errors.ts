@@ -15,7 +15,11 @@ export type RetiErrorKind =
   | 'simulateFailed'
   | 'timeout'
   | 'notConfigured'
-  | 'readFailed';
+  | 'readFailed'
+  | 'nodeTooOld'
+  | 'feeTooHigh'
+  | 'unverifiedPool'
+  | 'groupInvalid';
 
 export class RetiError extends Error {
   constructor(
