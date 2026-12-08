@@ -71,7 +71,10 @@ jest.mock('@/screens/wallet/UniversalTransactionSigningScreen', () => {
   };
 });
 let coordinator: RequestCoordinator;
-let onEnd: jest.Mock<Promise<void>, [ExitReason]>;
+let onEnd: jest.Mock<
+  Promise<void>,
+  [ExitReason, unknown?, { title: string; message?: string }?]
+>;
 const wireAnswers: { recorded: boolean; code: number; message: string }[] = [];
 beforeEach(async () => {
   await AsyncStorage.clear();
@@ -102,11 +105,16 @@ beforeEach(async () => {
     .mockReturnValue({ onEnd });
 });
 afterEach(() => coordinator.__resetForTests());
-const expectEnd = (reason: Exclude<ExitReason, 'session-ended'>) => {
+// `shown` is the ending's text, handed to the caller to show as the result.
+const expectEnd = (
+  reason: Exclude<ExitReason, 'session-ended'>,
+  shown?: { title: string; message?: string }
+) => {
   expect(onEnd).toHaveBeenCalledTimes(1);
   expect(onEnd).toHaveBeenCalledWith(
     reason,
-    expect.objectContaining({ navigate: expect.any(Function) })
+    expect.objectContaining({ navigate: expect.any(Function) }),
+    shown
   );
   expect(wireAnswers).toEqual([{ ...EXIT_ANSWERS[reason], recorded: true }]);
 };
@@ -155,8 +163,8 @@ it('lapseAbortsLoopWhenLedgerLookupFailed', async () => {
   });
   expect(h.deviceSign).toHaveBeenCalledTimes(1);
   expect(h.onSuccess).not.toHaveBeenCalled();
-  expect(h.alert).toHaveBeenCalledTimes(1);
-  expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd('lapsed', { title: 'Request ended', message: texts.lock });
   expect(h.modal().props.visible).toBe(false);
 });
 
@@ -241,13 +249,9 @@ it.each(
     await h.finish();
     expect(h.deviceSign).toHaveBeenCalledTimes(1);
     expect(h.onSuccess).not.toHaveBeenCalled();
-    if (reason === 'background') {
-      expect(h.alert).not.toHaveBeenCalled();
-      expectEnd('lapsed');
-    } else {
-      expect(h.alert).toHaveBeenCalledTimes(1);
-      expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
-    }
+    expect(h.alert).not.toHaveBeenCalled();
+    if (reason === 'background') expectEnd('lapsed');
+    else expectEnd('lapsed', { title: 'Request ended', message: texts.lock });
     expect(h.modal().props.visible).toBe(false);
     expect(reviewGrant.isValid(key)).toBe(false);
     expect(reviewGrant.isUnspent(key)).toBe(false);
@@ -267,8 +271,8 @@ it('lapseDoesNotBumpGeneration', async () => {
   expect(signingState(h.controller).cancelledFlowGeneration).toBe(generation);
   await h.finish();
   expect(h.onSuccess).not.toHaveBeenCalled();
-  expect(h.alert).toHaveBeenCalledTimes(1);
-  expect(h.alert).toHaveBeenCalledWith('Request ended', expect.any(String));
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd('lapsed', { title: 'Request ended', message: expect.any(String) });
 });
 
 // Observe real subscriptions and their real unsubscribe functions.
@@ -583,9 +587,8 @@ it.each([3, 1])('lapseDuringLastEntryShowsE:entries=%s', async (entries) => {
     finish(new Uint8Array([1]));
     await Promise.all(h.signerRuns);
   });
-  expect(h.alert).toHaveBeenCalledTimes(1);
-  expect(h.alert).toHaveBeenCalledWith('Request ended', texts.lock);
-  expect(h.alert).not.toHaveBeenCalledWith('Request ended', texts.batch);
+  expect(h.alert).not.toHaveBeenCalled();
+  expectEnd('lapsed', { title: 'Request ended', message: texts.lock });
   expect(h.onSuccess).not.toHaveBeenCalled();
   expect(h.modal().props.visible).toBe(false);
 });

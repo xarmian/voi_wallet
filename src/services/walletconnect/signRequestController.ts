@@ -7,7 +7,7 @@ import {
   type RequestRef,
 } from './requestCoordinator';
 import { requestRefFor, requestExpiryOf } from './requestRefs';
-import { Alert } from 'react-native';
+import { buildSignedSummary, type SignedSummary } from './signedSummary';
 import algosdk from 'algosdk';
 import Toast from 'react-native-toast-message';
 import {
@@ -44,6 +44,7 @@ import { WalletConnectV1Client } from './v1';
 import {
   registerNavigationCallbacks,
   type CallbackNavigation,
+  type EndDescription,
 } from '@/services/navigation/callbackRegistry';
 
 export class WalletConnectLoadError extends Error {
@@ -88,28 +89,20 @@ export interface TakenRequest {
 }
 
 export interface SignRequestSurface {
-  /**
-   * False when the surface leaves the next request waiting until the person
-   * dismisses the result, so a toast must not say the next one is processing.
-   * Absent means true.
-   */
-  readonly advancesToNext?: boolean;
   /** Show the signing review for this request. */
   presentReview(params: SigningReviewParams): void;
-  /** Show a terminal error. */
-  presentError(message: string): void;
+  /** Show how this request ended, as its result. */
+  presentError(title: string, message?: string): void;
   /** Adopt the callback's live navigation, falling back when undefined. */
   adoptNavigation(nav: CallbackNavigation | undefined): void;
   /**
    * Take and present the next waiting request through the surface's queue.
    * Throws NavigationTargetGoneError when it cannot be shown because its place
    * is gone (the request then stays queued). It never touches reviewGrant: the
-   * controller decides whether a signing permission survives. `approved` is
-   * true only when the signed answer reached the dApp.
+   * controller decides whether a signing permission survives. `signed` is
+   * present only when the signed answer reached the dApp.
    */
-  takeNext(approved?: boolean): Promise<TakenRequest>;
-  /** Number of requests queued, for the toast after a failed take. */
-  queueSize(): Promise<number>;
+  takeNext(signed?: SignedSummary): Promise<TakenRequest>;
   /** Leave the finished request when no successor is waiting. */
   leave(): void;
 }
@@ -381,9 +374,9 @@ export class SignRequestController {
             surface.adoptNavigation(nav);
             await this.switchAndReview();
           },
-          onEnd: async (reason, nav) => {
+          onEnd: async (reason, nav, shown) => {
             surface.adoptNavigation(nav);
-            await this.endAndAdvance(reason);
+            await this.endAndAdvance(reason, shown);
           },
           onDismiss: this.forgetIfAbandoned,
         });
@@ -474,11 +467,14 @@ export class SignRequestController {
       } catch {
         await coordinator.sendError(ref, 'lapsed');
         this.settled = true;
-        surface.presentError('Failed to record the approval');
+        surface.presentError(
+          'Request ended',
+          'Your approval could not be recorded, so nothing was sent to the dApp. Try again in the dApp.'
+        );
         return;
       }
       if (!won) {
-        Alert.alert('Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE);
+        surface.presentError('Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE);
         reviewGrant.revoke();
         if (!this.rejecting) {
           this.rejecting = true;
@@ -491,7 +487,7 @@ export class SignRequestController {
       // between this check and the response call.
       if (flowLapsedSince(result.lapseEpoch)) {
         await coordinator.sendError(ref, 'lapsed');
-        Alert.alert('Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE);
+        surface.presentError('Request ended', SIGNED_THEN_LAPSED_BATCH_MESSAGE);
         reviewGrant.revoke();
         if (!this.rejecting) {
           this.rejecting = true;
@@ -504,7 +500,7 @@ export class SignRequestController {
       const networkChanged = this.networkChangedSinceReview();
       if (networkChanged) {
         await coordinator.sendError(ref, 'lapsed');
-        Alert.alert('Request ended', networkChanged.message);
+        surface.presentError('Request ended', networkChanged.message);
         reviewGrant.revoke();
         if (!this.rejecting) {
           this.rejecting = true;
@@ -535,26 +531,14 @@ export class SignRequestController {
         responseSent = true;
         this.rejecting = true;
 
-        await this.advanceAfterEnd(
-          undefined,
-          (queueSize) => {
-            // Show non-blocking toast with queue info
-            Toast.show({
-              type: 'walletConnectSuccess',
-              text1: 'Transaction Signed Successfully',
-              text2:
-                surface.advancesToNext === false
-                  ? 'Your transaction has been signed and sent back to the dApp.'
-                  : `Your transaction has been signed and sent back to the dApp. ${queueSize > 0 ? 'Processing next request...' : 'You can now return to the dApp.'}`,
-              visibilityTime: 5000,
-              position: 'top',
-              props: {
-                queueSize,
-              },
-            });
-          },
-          true
-        );
+        // What the answer carried, read from its own bytes once it was sent.
+        // Synchronous and never throws.
+        const summary = buildSignedSummary({
+          signed: result.signedTransactions,
+          reviewed: result.reviewed,
+          networkId: this.binding!.networkId,
+        });
+        await this.advanceAfterEnd(summary);
       } catch (error) {
         if (!responseSent) {
           await coordinator.sendError(ref, 'lapsed');
@@ -564,16 +548,22 @@ export class SignRequestController {
           'Failed to respond to WalletConnect:',
           redactError(error)
         );
-        const errorMessage =
-          error instanceof Error ? error.message : 'Failed to respond to dApp';
-        surface.presentError(errorMessage);
+        // Fixed copy: transport error text never reaches the result.
+        if (responseSent) surface.presentError('Request ended');
+        else
+          surface.presentError(
+            "Couldn't send to the dApp",
+            'The signed result could not be sent to the dApp. Check the dApp, then try again there if you still need it.'
+          );
       }
     } else {
       // Handle signing failure: nothing was sent to the dApp.
       this.settleExit('sign-failed');
       reviewGrant.revoke();
-      const errorMessage = 'Failed to sign transactions';
-      surface.presentError(errorMessage);
+      surface.presentError(
+        'Signing failed',
+        "Couldn't sign. Nothing was sent to the dApp. Try again in the dApp."
+      );
     }
   };
 
@@ -640,13 +630,18 @@ export class SignRequestController {
 
   // Keep the guard set through removal: coordinator echoes and later ends do
   // not take a second queued request, even after the first advance completes.
-  private endAndAdvance = async (reason: ExitReason = 'declined') => {
+  // `shown` is the review's description of the ending, shown as the result.
+  private endAndAdvance = async (
+    reason: ExitReason = 'declined',
+    shown?: EndDescription
+  ) => {
     const { coordinator, ref } = this;
     if (this.rejecting) return;
     this.rejecting = true;
     this.settled = true;
     await coordinator.settle(ref, reason);
-    await this.advanceAfterEnd(reason);
+    if (shown) this.surface.presentError(shown.title, shown.message);
+    await this.advanceAfterEnd();
   };
 
   /**
@@ -655,63 +650,30 @@ export class SignRequestController {
    * per request waiting at that moment; a gate unlock covers only its own
    * request. Leaving this request ends only its own permission. A failed take
    * revokes, because the sitting can no longer be trusted to match the queue.
-   *
-   * `toast` gets the number of pending requests, counting the one just shown.
-   * It runs even if the take throws (the request then stays queued and is
-   * counted), except when the target is gone; the error still propagates.
+   * The error still propagates, except when the target is gone.
    */
   private takeNextRequest = async (
-    toast: (queueSize: number) => void,
-    approved = false
+    signed?: SignedSummary
   ): Promise<'advanced' | 'empty' | 'target-gone'> => {
     const { surface, requestKey } = this;
     let taken: TakenRequest;
     try {
-      taken = await surface.takeNext(approved);
+      taken = await surface.takeNext(signed);
       if (!taken.request) reviewGrant.leave(requestKey);
     } catch (error) {
       reviewGrant.revoke();
       if (error instanceof NavigationTargetGoneError) return 'target-gone';
-      toast(await surface.queueSize());
       throw error;
     }
-    toast(taken.remaining + (taken.request ? 1 : 0));
     return taken.request ? 'advanced' : 'empty';
   };
 
-  private advanceAfterEnd = async (
-    reason?: ExitReason,
-    toast?: (queueSize: number) => void,
-    approved = false
-  ) => {
+  /** `signed` is present only when the signed answer reached the dApp. */
+  private advanceAfterEnd = async (signed?: SignedSummary) => {
     const { surface } = this;
     if (this.advanced) return;
     this.advanced = true;
-    const nextRequest = await this.takeNextRequest(
-      toast ??
-        ((queueSize) => {
-          if (reason !== 'declined') return;
-          // Show non-blocking toast with queue info when rejection was sent
-          Toast.show({
-            type: 'walletConnectRejected',
-            text1: 'Transaction Request Rejected',
-            text2:
-              surface.advancesToNext === false
-                ? 'You declined to sign this transaction.'
-                : `You declined to sign this transaction. ${
-                    queueSize > 0
-                      ? 'Processing next request...'
-                      : 'You can return to the dApp.'
-                  }`,
-            visibilityTime: 4000,
-            position: 'top',
-            props: {
-              queueSize,
-            },
-          });
-        }),
-      approved
-    );
+    const nextRequest = await this.takeNextRequest(signed);
     if (nextRequest === 'target-gone') return;
     if (nextRequest === 'empty') {
       surface.leave();

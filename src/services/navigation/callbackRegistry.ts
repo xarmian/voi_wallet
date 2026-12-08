@@ -27,11 +27,21 @@ export interface CallbackNavigation {
   replace: (name: string, params?: object) => boolean;
 }
 
+/** How a request ended, in words, for the caller to show as its result. */
+export interface EndDescription {
+  title: string;
+  message?: string;
+}
+
 export interface NavigationCallbacks {
-  /** The target screen ended the request for reason; the caller settles it and moves on. */
+  /**
+   * The target screen ended the request for reason; the caller settles it and
+   * moves on, showing `shown` as the request's result when given.
+   */
   onEnd?: (
     reason: ExitReason,
-    navigation?: CallbackNavigation
+    navigation?: CallbackNavigation,
+    shown?: EndDescription
   ) => Promise<void>;
   onSuccess?: (
     result: unknown,

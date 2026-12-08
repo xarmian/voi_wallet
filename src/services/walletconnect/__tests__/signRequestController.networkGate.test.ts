@@ -155,7 +155,6 @@ function fakeSurface(result: TakeOutcome = 'empty') {
         ? { request: { id: 'next' }, remaining: 1 }
         : { request: null, remaining: 0 };
     }),
-    queueSize: jest.fn(async () => 3),
     leave: jest.fn(() => {
       calls.push(['leave']);
     }),
@@ -349,7 +348,8 @@ it('signatures are not returned when the network changed after the switch', asyn
   await mockCallbacks.onSuccess(signed);
   expect(mockRespond).not.toHaveBeenCalled();
   expectAnswer('lapsed');
-  expect(Alert.alert).toHaveBeenCalledWith(
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(h.surface.presentError).toHaveBeenCalledWith(
     'Request ended',
     new NetworkChangedError(VOI).message
   );

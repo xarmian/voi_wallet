@@ -20,6 +20,23 @@ import {
 } from './helpers/reviewOutcomeHarness';
 
 setupOutcomeHarness();
+const callbackRegistry: typeof import('@/services/navigation/callbackRegistry') = require('@/services/navigation/callbackRegistry');
+// The caller that owns the request: an ended request's text goes to it.
+let onEnd: jest.Mock;
+beforeEach(() => {
+  onEnd = jest.fn(async () => {});
+  jest
+    .spyOn(callbackRegistry, 'getNavigationCallbacks')
+    .mockReturnValue({ onEnd });
+});
+// Sites past signer entry: the request ends and its text is its result.
+const ENDED_SITES: readonly string[] = [
+  'onError-1738',
+  'lapse-1855',
+  'failed-1890',
+  'signCatch-1948',
+  'modalResetAfterDismiss',
+];
 const sites = [
   'init-478',
   'remote-529',
@@ -197,30 +214,33 @@ it.each(
   expect(h.onSuccess).toHaveBeenCalledTimes(delivery ? 1 : 0);
   if (delivery)
     expect(h.onSuccess).toHaveBeenCalledWith(
-      result,
+      expect.objectContaining(result),
       expect.objectContaining({ navigate: expect.any(Function) })
     );
-  if (message && !['mapped', 'overspend'].includes(message))
-    expect(h.alert).toHaveBeenCalledWith(
-      message === texts.unlock || message === texts.remote
-        ? 'Approval ended'
-        : 'Request ended',
-      message
-    );
-  if (message === 'mapped')
-    expect(h.alert).toHaveBeenCalledWith(
-      'Signing failed',
-      "Couldn't sign. Try again in the dApp."
-    );
-  if (site === 'onError-1738')
-    expect(h.alert).toHaveBeenCalledWith(
-      'Not Enough Balance',
-      expect.any(String)
-    );
+  const ended = ENDED_SITES.includes(site);
+  const shown =
+    message === 'mapped'
+      ? {
+          title: 'Signing failed',
+          message: "Couldn't sign. Try again in the dApp.",
+        }
+      : message === 'overspend'
+        ? { title: 'Not Enough Balance', message: expect.any(String) }
+        : message && {
+            title:
+              message === texts.unlock || message === texts.remote
+                ? 'Approval ended'
+                : 'Request ended',
+            message,
+          };
+  if (ended) {
+    expect(h.alert).not.toHaveBeenCalled();
+    expect(onEnd).toHaveBeenCalledTimes(1);
+    expect(onEnd.mock.calls[0][2]).toEqual(shown);
+  } else if (shown)
+    expect(h.alert).toHaveBeenCalledWith(shown.title, shown.message);
   if (delivery || explicit) expect(h.alert).not.toHaveBeenCalled();
-  if (locked && message && site !== 'lapse-1855')
-    expect(shownWithVault).toEqual([true]);
-  if (locked && site === 'lapse-1855') expect(shownWithVault).toEqual([false]);
+  if (locked && message && !ended) expect(shownWithVault).toEqual([true]);
   if (site === 'failed-1890' && !locked) {
     expect(SessionKeyVault.isUnlocked()).toBe(true);
   } else
