@@ -292,6 +292,12 @@ export type RootStackParamList = {
       transactions: WalletTransaction[];
       binding: WalletConnectSessionBinding;
     };
+    /**
+     * An in-app group the wallet built with fees it fixed (staking). Counts
+     * only for bytes registered in memory by the builder; see
+     * walletBuiltGroups.ts.
+     */
+    walletBuiltFees?: true;
   };
   QRScanner: { returnTo?: QRScannerReturnTarget } | undefined;
   QRAccountImport: { isOnboarding?: boolean } | undefined;
@@ -432,6 +438,12 @@ export type WalletStackParamList = {
     swapProvider?: 'deflex' | 'snowball';
     /** ID to retrieve callbacks from registry (avoids serialization warnings) */
     callbackId?: string;
+    /**
+     * An in-app group the wallet built with fees it fixed (staking). Counts
+     * only for bytes registered in memory by the builder; see
+     * walletBuiltGroups.ts.
+     */
+    walletBuiltFees?: true;
   };
   TransactionResult: {
     transactionId?: string;

@@ -66,11 +66,16 @@ import {
   POST_QUANTUM_FEE_ADJUSTED_TITLE,
   POST_QUANTUM_FEE_QUOTE_FAILED_COPY,
   POST_QUANTUM_UNSUPPORTED_COPY,
+  WALLET_BUILT_FEE_TOO_LOW_COPY,
   postQuantumFeeAlert,
   postQuantumFeeBlockedCopy,
   postQuantumRequestedFeeCopy,
 } from '@/services/secure/falcon/postQuantum';
 import { networkFeeQuote, type FeeQuote } from '@/services/transactions/pqFees';
+import {
+  falconSlotsBelowFloor,
+  isWalletBuiltGroup,
+} from '@/services/transactions/walletBuiltGroups';
 import {
   isPreSignedEntry,
   planPostQuantumFees,
@@ -441,6 +446,7 @@ export function TransactionReview({
     chainId,
     walletConnect,
     networkGate,
+    walletBuiltFees,
   } = params;
 
   // DR-15 — the ARC-0001 entries are the single source of truth for a dApp
@@ -729,6 +735,17 @@ export function TransactionReview({
   const boundNetworkId: NetworkId | undefined =
     walletConnect?.binding.networkId ?? networkId;
 
+  // An in-app group the wallet built with its own fees: the route's flag
+  // counts only for the exact bytes the builder registered on this network,
+  // and never for a dApp request. The signer takes the registration itself.
+  const walletBuilt = useMemo(
+    () =>
+      !walletConnect &&
+      walletBuiltFees === true &&
+      isWalletBuiltGroup(transactionBytes, boundNetworkId),
+    [walletConnect, walletBuiltFees, transactionBytes, boundNetworkId]
+  );
+
   /**
    * DR-10 / TASK-251 — an unrecognized chain is an explicit WARNING, never a
    * hidden section. A user must not be asked to approve a transaction on a
@@ -860,8 +877,14 @@ export function TransactionReview({
    */
   const isDappRequest = !!walletConnect;
   const resolutionKey = useMemo(
-    () => [signerAttempt, boundNetworkId ?? '', ...candidateSenders].join('|'),
-    [signerAttempt, boundNetworkId, candidateSenders]
+    () =>
+      [
+        signerAttempt,
+        boundNetworkId ?? '',
+        walletBuilt ? 'built' : '',
+        ...candidateSenders,
+      ].join('|'),
+    [signerAttempt, boundNetworkId, walletBuilt, candidateSenders]
   );
 
   useEffect(() => {
@@ -891,10 +914,11 @@ export function TransactionReview({
                 boundNetworkId
               );
               // A post-quantum signer signs a dApp request (with its own
-              // fee plan below); an in-app batch refuses it whole, so it is
-              // shown declined there.
+              // fee plan below) or a registered wallet-built group; any
+              // other in-app batch refuses it whole, so it is shown declined
+              // there.
               if (routeInfo.kind === 'falcon') {
-                if (!isDappRequest) {
+                if (!isDappRequest && !walletBuilt) {
                   return [
                     address,
                     {
@@ -971,7 +995,13 @@ export function TransactionReview({
     return () => {
       cancelled = true;
     };
-  }, [candidateSenders, boundNetworkId, resolutionKey, isDappRequest]);
+  }, [
+    candidateSenders,
+    boundNetworkId,
+    resolutionKey,
+    isDappRequest,
+    walletBuilt,
+  ]);
 
   /**
    * The resolution that belongs to the CURRENT inputs, or `null` while it is
@@ -1187,6 +1217,7 @@ export function TransactionReview({
   const feeState = useMemo<
     | { status: 'pending' }
     | { status: 'error' }
+    | { status: 'belowFloor' }
     | { status: 'ready'; plan: PostQuantumFeePlan }
   >(() => {
     if (!needsFeeQuote) return { status: 'ready', plan: { kind: 'unchanged' } };
@@ -1194,6 +1225,20 @@ export function TransactionReview({
       return { status: 'pending' };
     }
     if (!feeQuoteState.quote) return { status: 'error' };
+    // A wallet-built group keeps its fees: unchanged, or blocked when a
+    // Falcon slot is below the floor (the signer checks the same).
+    if (walletBuilt) {
+      const low = falconSlotsBelowFloor(
+        decodedTransactions,
+        entrySigners.map(
+          (e) => e.kind === 'sign' && e.resolution.scheme === 'falcon'
+        ),
+        feeQuoteState.quote
+      );
+      return low.length > 0
+        ? { status: 'belowFloor' }
+        : { status: 'ready', plan: { kind: 'unchanged' } };
+    }
     return {
       status: 'ready',
       plan: planPostQuantumFees({
@@ -1211,6 +1256,8 @@ export function TransactionReview({
     feeQuoteKey,
     walletTransactions,
     entrySigners,
+    walletBuilt,
+    decodedTransactions,
   ]);
   const feePlan = feeState.status === 'ready' ? feeState.plan : null;
   /** A plan that settled and doesn't block: the bytes to sign are known. */
@@ -1269,8 +1316,10 @@ export function TransactionReview({
           decodedTransactions,
           sessionBinding: walletConnect?.binding ?? null,
           ...postQuantumReview,
+          ...(walletBuilt ? { walletBuiltFees: true as const } : {}),
         };
   }, [
+    walletBuilt,
     feePlan,
     walletTransactions,
     reviewedSigners,
@@ -1724,6 +1773,25 @@ export function TransactionReview({
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
+        </View>
+      );
+    }
+    if (feeState.status === 'belowFloor') {
+      return (
+        <View testID="pq-fee-blocked-banner" style={styles.feeBlockedContainer}>
+          <View style={styles.networkHeader}>
+            <Ionicons
+              name="close-circle"
+              size={20}
+              color={theme.colors.error}
+            />
+            <Text style={styles.feeBlockedTitle}>
+              {"Can't sign this request"}
+            </Text>
+          </View>
+          <Text style={styles.feeBlockedText}>
+            {WALLET_BUILT_FEE_TOO_LOW_COPY}
+          </Text>
         </View>
       );
     }

@@ -285,6 +285,9 @@ export const postQuantumFeeBlockedCopy = (
   BLOCKED_REASON_COPY[reason] +
   ' The dApp may not support post-quantum accounts. Reject this request, or use a standard account with this dApp.';
 
+/** A wallet-built group whose Falcon fee is below the floor at review. */
+export const WALLET_BUILT_FEE_TOO_LOW_COPY =
+  "This transaction's fee is too low for a post-quantum signature. Go back and try again.";
 export const POST_QUANTUM_FEE_CHANGED_COPY =
   'The network fee changed after you reviewed this request, so nothing was signed. Try again in the dApp.';
 export const POST_QUANTUM_DAPP_FEE_TOO_LOW_COPY =
