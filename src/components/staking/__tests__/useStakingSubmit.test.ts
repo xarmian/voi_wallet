@@ -1,20 +1,35 @@
 /**
  * useStakingSubmit after a confirmed send: the stakes and the validator list
  * are both reloaded, so the validator's totals don't lag the person's own
- * stake.
+ * stake. A send that may have gone through is treated as sent: refreshed,
+ * and the flow left, so the group can't be built and sent again. A network
+ * switch since the build sends nothing and leaves the flow where it is.
  */
 import { act, renderHook } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import {
+  TransactionMaybeSubmittedError,
+  TransactionPendingError,
+} from '@/types/network';
 
 const mockLoadMyStakes = jest.fn();
 const mockLoadValidators = jest.fn();
-const mockSubmitTransaction = jest.fn(async (_signed: Uint8Array[]) => ({
-  txId: 'TXIDTXIDTXIDTXIDTXID',
-  confirmed: true,
-}));
+const mockSubmitTransaction = jest.fn(
+  async (
+    _signed: Uint8Array[]
+  ): Promise<{ txId: string; confirmed: boolean }> => ({
+    txId: 'TXIDTXIDTXIDTXIDTXID',
+    confirmed: true,
+  })
+);
+const mockDispatch = jest.fn();
+const mockLoadAccountBalance = jest.fn();
+const mockRefreshAllBalances = jest.fn();
+const mockAssertActiveNetwork = jest.fn();
 
 jest.mock('react-native-toast-message', () => ({ show: jest.fn() }));
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ dispatch: jest.fn() }),
+  useNavigation: () => ({ dispatch: mockDispatch }),
   CommonActions: { reset: jest.fn((x: unknown) => x) },
 }));
 jest.mock('@/services/network', () => ({
@@ -24,7 +39,7 @@ jest.mock('@/services/network', () => ({
 }));
 jest.mock('@/services/network/activeNetwork', () => ({
   NetworkChangedError: class extends Error {},
-  assertActiveNetwork: jest.fn(),
+  assertActiveNetwork: (...args: unknown[]) => mockAssertActiveNetwork(...args),
 }));
 jest.mock('@/services/auth/flowLapse', () => ({
   FLOW_LAPSE_TITLE: '',
@@ -46,33 +61,104 @@ jest.mock('@/store/stakingStore', () => ({
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: {
     getState: () => ({
-      loadAccountBalance: jest.fn(),
-      refreshAllBalances: jest.fn(),
+      loadAccountBalance: mockLoadAccountBalance,
+      refreshAllBalances: mockRefreshAllBalances,
     }),
   },
 }));
 
 import { useStakingSubmit } from '../useStakingSubmit';
 
+const { NetworkChangedError: MockNetworkChangedError } = jest.requireMock(
+  '@/services/network/activeNetwork'
+) as { NetworkChangedError: new (message: string) => Error };
+
+async function submitOnce(): Promise<boolean> {
+  const { result } = await renderHook(() =>
+    useStakingSubmit({
+      networkId: 'algorand-testnet' as never,
+      address: 'ADDR',
+      accountId: 'acct-1',
+      what: 'Stake',
+    })
+  );
+  let ok = false;
+  await act(async () => {
+    ok = await result.current({ signedTransactions: [new Uint8Array([1])] });
+  });
+  return ok;
+}
+
+/** Every refresh a settled or unsettled send runs, called `times` times. */
+function expectRefreshed(times: number) {
+  expect(mockLoadMyStakes).toHaveBeenCalledTimes(times);
+  expect(mockLoadValidators).toHaveBeenCalledTimes(times);
+  expect(mockLoadAccountBalance).toHaveBeenCalledTimes(times);
+  expect(mockRefreshAllBalances).toHaveBeenCalledTimes(times);
+  if (times > 0) {
+    expect(mockLoadMyStakes).toHaveBeenLastCalledWith('ADDR', { force: true });
+    expect(mockLoadValidators).toHaveBeenLastCalledWith({ force: true });
+    expect(mockLoadAccountBalance).toHaveBeenLastCalledWith('acct-1', true);
+  }
+}
+
 describe('useStakingSubmit', () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
+  let alert: jest.SpyInstance;
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.runOnlyPendingTimers();
+    jest.useRealTimers();
+    alert.mockRestore();
+  });
 
   it('reloads the validator list, not only the stakes, after a confirmed send', async () => {
-    const { result } = await renderHook(() =>
-      useStakingSubmit({
-        networkId: 'algorand-testnet' as never,
-        address: 'ADDR',
-        accountId: 'acct-1',
-        what: 'Stake',
-      })
-    );
-    let ok = false;
-    await act(async () => {
-      ok = await result.current({ signedTransactions: [new Uint8Array([1])] });
-    });
+    const ok = await submitOnce();
     expect(ok).toBe(true);
     expect(mockLoadMyStakes).toHaveBeenCalledWith('ADDR', { force: true });
     expect(mockLoadValidators).toHaveBeenCalledWith({ force: true });
+  });
+
+  it.each([
+    ['not confirmed yet', () => new TransactionPendingError('TXID')],
+    ['may have been submitted', () => new TransactionMaybeSubmittedError()],
+  ])(
+    'an unsettled send (%s) is treated as sent: refreshed now and later, and the flow is left',
+    async (_label, makeError) => {
+      const error = makeError();
+      mockSubmitTransaction.mockRejectedValueOnce(error);
+      const ok = await submitOnce();
+      // True: the screen keeps the group, so it can't be built and sent again.
+      expect(ok).toBe(true);
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert.mock.calls[0][1]).toEqual(
+        expect.stringContaining('transaction history')
+      );
+      expectRefreshed(1);
+      expect(mockDispatch).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        jest.advanceTimersByTime(5000);
+      });
+      expectRefreshed(2);
+    }
+  );
+
+  it('a network switch since the build says so, sends nothing, and stays in the flow', async () => {
+    mockAssertActiveNetwork.mockImplementationOnce(() => {
+      throw new MockNetworkChangedError('The network changed.');
+    });
+    const ok = await submitOnce();
+    expect(ok).toBe(false);
+    expect(mockSubmitTransaction).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('Stake failed', 'The network changed.');
+    expectRefreshed(0);
+    expect(mockDispatch).not.toHaveBeenCalled();
+    await act(async () => {
+      jest.advanceTimersByTime(5000);
+    });
+    expectRefreshed(0);
   });
 });

@@ -4,7 +4,8 @@
  * since signing, check the network is still the one built on (no await
  * between that check and the submit), then announce, refresh the stakes,
  * the validator list and balances now and again after 5 s, and open My
- * stakes.
+ * stakes. A send that may have gone through (pending, or maybe submitted)
+ * is treated the same way, so the flow can't build and send another group.
  */
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
@@ -71,6 +72,35 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
           : (s as Uint8Array)
       );
       const service = NetworkService.getInstance(networkId);
+      // Refresh now and again later, and open My stakes: the end of the
+      // flow for any send that may have reached the network.
+      const leave = () => {
+        const refresh = () => {
+          void loadMyStakes(address, { force: true });
+          void loadValidators({ force: true });
+          const store = useWalletStore.getState();
+          void store.loadAccountBalance(accountId, true);
+          void store.refreshAllBalances();
+        };
+        refresh();
+        // Outlives this screen, which the navigation reset below removes.
+        if (laterRefresh) clearTimeout(laterRefresh);
+        laterRefresh = setTimeout(() => {
+          laterRefresh = null;
+          refresh();
+        }, REFRESH_AGAIN_MS);
+
+        navigation.dispatch((state) =>
+          CommonActions.reset({
+            ...state,
+            routes: [
+              { name: 'HomeMain' },
+              { name: 'Staking', params: { tab: 'stakes' } },
+            ],
+            index: 1,
+          } as Parameters<typeof CommonActions.reset>[0])
+        );
+      };
       let txId: string;
       let confirmed: boolean;
       try {
@@ -91,8 +121,10 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
         }
         const unsettled = toUnsettledTransactionAlert(error);
         if (unsettled) {
+          // It may still be committed: never offer to send it again.
           Alert.alert(unsettled.title, unsettled.message);
-          return false;
+          leave();
+          return true;
         }
         const { message } = toErrorAlert(error, {
           fallbackMessage: `The ${what.toLowerCase()} wasn't sent.`,
@@ -121,31 +153,7 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
             }
       );
 
-      const refresh = () => {
-        void loadMyStakes(address, { force: true });
-        void loadValidators({ force: true });
-        const store = useWalletStore.getState();
-        void store.loadAccountBalance(accountId, true);
-        void store.refreshAllBalances();
-      };
-      refresh();
-      // Outlives this screen, which the navigation reset below removes.
-      if (laterRefresh) clearTimeout(laterRefresh);
-      laterRefresh = setTimeout(() => {
-        laterRefresh = null;
-        refresh();
-      }, REFRESH_AGAIN_MS);
-
-      navigation.dispatch((state) =>
-        CommonActions.reset({
-          ...state,
-          routes: [
-            { name: 'HomeMain' },
-            { name: 'Staking', params: { tab: 'stakes' } },
-          ],
-          index: 1,
-        } as Parameters<typeof CommonActions.reset>[0])
-      );
+      leave();
       return true;
     },
     [target, loadMyStakes, loadValidators, navigation]
