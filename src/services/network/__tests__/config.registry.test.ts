@@ -153,4 +153,24 @@ describe('network registry', () => {
       ).toThrow('Invalid Réti registry id');
     }
   );
+
+  it('pins one https NFDomains host for Réti on each network that has it', () => {
+    expect(
+      NETWORK_REGISTRY.filter((cfg) => cfg.capabilities.reti).map(
+        (cfg) => cfg.capabilities.reti?.nfdApiUrl
+      )
+    ).toEqual(['https://api.nf.domains', 'https://api.testnet.nf.domains']);
+    const cfg = NETWORK_REGISTRY[1];
+    expect(() =>
+      validateRegistry([
+        {
+          ...cfg,
+          capabilities: {
+            ...cfg.capabilities,
+            reti: { registryAppId: 1, nfdApiUrl: 'http://api.nf.domains' },
+          },
+        },
+      ])
+    ).toThrow('Network URLs must use https');
+  });
 });

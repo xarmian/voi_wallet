@@ -94,7 +94,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
     capabilities: {
       pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
       swap: { provider: 'deflex', defaultOutputAssetId: 31566704 },
-      reti: { registryAppId: 2714516089 },
+      reti: { registryAppId: 2714516089, nfdApiUrl: 'https://api.nf.domains' },
     },
   },
   // Shown only with "Show test networks" (isNetworkAvailable). Genesis hash
@@ -133,7 +133,10 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
       rgb: '0, 0, 0',
     },
     capabilities: {
-      reti: { registryAppId: 734834614 },
+      reti: {
+        registryAppId: 734834614,
+        nfdApiUrl: 'https://api.testnet.nf.domains',
+      },
     },
   },
 ];
@@ -496,6 +499,7 @@ export function validateRegistry(
       !(Number.isSafeInteger(c.reti.registryAppId) && c.reti.registryAppId > 0)
     )
       throw new Error('Invalid Réti registry id');
+    if (c.reti?.nfdApiUrl !== undefined) https(c.reti.nfdApiUrl);
     [cfg.algod.url, cfg.indexer.url].forEach(https);
     // A custom network has no explorer: its fields are empty.
     [

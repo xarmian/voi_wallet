@@ -22,8 +22,12 @@ export interface NetworkCapabilities {
   claims?: true;
   messaging?: { storageScope: '' };
   discover?: { url: string };
-  /** Réti pool staking: the registry application's id. */
-  reti?: { registryAppId: number };
+  /**
+   * Réti pool staking: the registry application's id, and the NFDomains API
+   * host asked (only on the person's request) whether an address owns a
+   * segment of an NFD, for a validator gated that way.
+   */
+  reti?: { registryAppId: number; nfdApiUrl?: string };
 }
 
 // Kept for existing UI feature selectors; derived from capabilities in config.
