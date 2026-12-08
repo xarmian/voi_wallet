@@ -77,6 +77,21 @@ describe('findOwnedNfdSegment', () => {
     expect(mockSetItem).not.toHaveBeenCalled();
   });
 
+  it('refuses a redirect, so the request stays on the pinned host', async () => {
+    const fetchImpl = jest.fn(() => answer(owned()));
+    await findOwnedNfdSegment({
+      apiUrl: 'https://api.nf.domains',
+      rootNfdAppId: ROOT,
+      address: ADDRESS,
+      fetchImpl,
+    });
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(init?.redirect).toBe('error');
+  });
+
   it('is 0 when the address owns no segment', async () => {
     const fetchImpl = jest.fn(() => answer({ nfds: [] }));
     await expect(

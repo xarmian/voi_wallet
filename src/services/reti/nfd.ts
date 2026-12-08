@@ -58,6 +58,8 @@ export async function findOwnedNfdSegment(options: {
       const response = await fetchImpl(url.toString(), {
         method: 'GET',
         credentials: 'omit',
+        // A redirect would take the request off the pinned host.
+        redirect: 'error',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
