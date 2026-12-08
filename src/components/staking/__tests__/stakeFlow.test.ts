@@ -159,7 +159,7 @@ describe('maxStakeable', () => {
 });
 
 describe('signerBlockReason', () => {
-  it('lets software, Falcon, Ledger and air-gapped signers through', () => {
+  it('lets software, Falcon and Ledger signers through, and an air-gapped account rekeyed to a key held here', () => {
     expect(
       signerBlockReason(AccountType.STANDARD, {
         kind: 'software',
@@ -184,9 +184,19 @@ describe('signerBlockReason', () => {
     expect(
       signerBlockReason(AccountType.REMOTE_SIGNER, {
         kind: 'software',
-        signingAddress: 'A',
+        signingAddress: 'B',
+        rekeyedTo: 'B',
       })
     ).toBeNull();
+  });
+
+  it('refuses an air-gapped account that signs as itself before anything is built', () => {
+    expect(
+      signerBlockReason(AccountType.REMOTE_SIGNER, {
+        kind: 'software',
+        signingAddress: 'A',
+      })
+    ).toBe("Staking isn't available for air-gapped accounts yet.");
   });
 
   it('says why an account that cannot sign is blocked', () => {

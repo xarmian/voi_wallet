@@ -133,15 +133,22 @@ export function maxStakeable(input: {
 
 /**
  * Why this account can't sign a staking group here, or null when it can.
- * Software, post-quantum, Ledger and air-gapped (remote) signers all sign
- * these groups; an air-gapped signer can't make a post-quantum signature.
+ * Software, post-quantum and Ledger signers sign these groups. An air-gapped
+ * (remote) account signs only through QR codes, which this flow doesn't
+ * offer, so one that signs as itself is refused before anything is built;
+ * nor can an air-gapped signer make a post-quantum signature.
  */
 export function signerBlockReason(
   accountType: AccountType | string | undefined,
   route: SigningRoute
 ): string | null {
   if (route.kind === 'unavailable') return route.reason;
-  if (route.kind === 'falcon' && accountType === AccountType.REMOTE_SIGNER)
+  if (accountType !== AccountType.REMOTE_SIGNER) return null;
+  if (route.kind === 'falcon')
     return "The airgap signer can't make a post-quantum signature.";
+  // Not rekeyed: the software route names the account's own address, whose
+  // key the wallet doesn't hold.
+  if (route.kind === 'software' && route.rekeyedTo === undefined)
+    return "Staking isn't available for air-gapped accounts yet.";
   return null;
 }
