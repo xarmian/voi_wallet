@@ -226,7 +226,7 @@ function requirementText(
     case 'assetIds':
       return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of asset ${requirement.assetIds.map(String).join(', ')}`;
     case 'nfdCreatorAddresses':
-      return `Hold an asset created by an address linked to NFD app ${requirement.nfdAppId}`;
+      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of an asset created by an address linked to NFD app ${requirement.nfdAppId}`;
     case 'nfdSegment':
       return `Own a segment of NFD app ${requirement.rootNfdAppId}`;
     default:
