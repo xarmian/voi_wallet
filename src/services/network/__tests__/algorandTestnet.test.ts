@@ -89,7 +89,10 @@ describe('the registry entry', () => {
     expect(cfg.algod.url).toBe('https://testnet-api.4160.nodely.dev');
     expect(cfg.indexer.url).toBe('https://testnet-idx.4160.nodely.dev');
     expect(cfg.scanOnRestore).toBe(false);
-    expect(cfg.capabilities).toEqual({});
+    // Réti staking only: no Mimir, pricing, swap or messaging.
+    expect(cfg.capabilities).toEqual({
+      reti: { registryAppId: 734834614 },
+    });
     expect(chainIdFor(cfg)).toBe('algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe');
   });
 
