@@ -73,6 +73,9 @@ import { resolveLocale } from '@/utils/formatting';
 type Nav = NativeStackNavigationProp<WalletStackParamList, 'ValidatorDetail'>;
 type Route = RouteProp<WalletStackParamList, 'ValidatorDetail'>;
 
+/** The latest moment a Date can hold, in seconds (8.64e15 ms). */
+const MAX_DATE_SECONDS = 8_640_000_000_000n;
+
 export default function ValidatorDetailScreen() {
   return (
     <CapabilityGate capability="reti" title="Validator">
@@ -313,11 +316,14 @@ function Details({ validator }: { validator: Validator }) {
     return verified ? sum + info.info.balance : sum;
   }, 0n);
 
+  // A timestamp in seconds the validator's owner sets: shown as a date only
+  // within the range a Date holds (exact as a number there).
   const sunset =
-    c.sunsettingOn > 0n
-      ? // A timestamp in seconds, far below 2^53: shown as a date.
-        new Date(Number(c.sunsettingOn) * 1000).toLocaleDateString(locale)
-      : null;
+    c.sunsettingOn === 0n
+      ? null
+      : c.sunsettingOn <= MAX_DATE_SECONDS
+        ? new Date(Number(c.sunsettingOn) * 1000).toLocaleDateString(locale)
+        : `Timestamp ${c.sunsettingOn.toString()}`;
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
