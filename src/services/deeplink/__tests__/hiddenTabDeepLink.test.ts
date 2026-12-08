@@ -106,8 +106,13 @@ describe('a tab the active network does not have', () => {
     mockNetwork = 'voi-mainnet';
     await run();
     expect(Alert.alert).not.toHaveBeenCalled();
+    // Main has no tab state here, so each creates the Friends stack with
+    // FriendsList beneath its screen.
     expect(
-      navigate.mock.calls.map(([, params]) => params.params.screen)
-    ).toEqual(['MessagesInbox', 'Chat']);
+      navigate.mock.calls.map(([, params]) => params.params.state.routes)
+    ).toEqual([
+      [{ name: 'FriendsList' }, { name: 'MessagesInbox' }],
+      [{ name: 'FriendsList' }, { name: 'Chat', params: expect.any(Object) }],
+    ]);
   });
 });

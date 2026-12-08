@@ -112,8 +112,12 @@ describe('ARC-0090 links follow the active network', () => {
       return dispatched[0].payload as { name: string; params: any };
     }
     expect(nav.navigate).toHaveBeenCalledTimes(1);
+    // Main has no tab state here: the link creates the Home stack with
+    // HomeMain beneath its screen.
     const [, params] = nav.navigate.mock.calls[0];
-    return { name: params.params.screen, params: params.params.params };
+    const [root, opened] = params.params.state.routes;
+    expect(root).toEqual({ name: 'HomeMain' });
+    return opened as { name: string; params: any };
   };
 
   it.each([

@@ -234,9 +234,15 @@ describe('notification taps and the review queue', () => {
       queue.dismissResult();
       await flush();
       expect(nav.navigate).toHaveBeenCalledTimes(1);
+      // Main has no tab state yet: the Friends stack is created with
+      // FriendsList beneath the inbox.
       expect(nav.navigate.mock.calls[0][1]).toEqual({
         screen: 'Friends',
-        params: { screen: 'MessagesInbox' },
+        params: {
+          state: {
+            routes: [{ name: 'FriendsList' }, { name: 'MessagesInbox' }],
+          },
+        },
       });
 
       jest.advanceTimersByTime(200);

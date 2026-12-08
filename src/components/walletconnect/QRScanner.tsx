@@ -432,8 +432,8 @@ export default function QRScanner({
       const handled = await deepLinkService.testDeepLink(uri);
 
       if (handled) {
-        // The deep link service already opened the target: payment links pop
-        // back to Main, closing the scanner; asset and app queries replace it.
+        // The deep link service already opened the target: payment and asset
+        // links pop back to Main, closing the scanner; app queries replace it.
         // Calling onSuccess would navigate a second time; no onClose is needed.
       } else {
         // The service did not act on this link (it usually says why in an
