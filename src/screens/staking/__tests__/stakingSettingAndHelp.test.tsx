@@ -214,7 +214,9 @@ describe('Validator details', () => {
     expect(view.getByText('Est. APY')).toBeTruthy();
     expect(view.queryByText('APY')).toBeNull();
     expect(
-      view.getByText("Based on the pool's recent rewards. Not guaranteed.")
+      view.getByText(
+        "Based on recent rewards across this validator's pools. Not guaranteed."
+      )
     ).toBeTruthy();
     expect(
       view.getByText('Run independently, not by Voi Wallet.')

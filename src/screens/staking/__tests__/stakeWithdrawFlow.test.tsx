@@ -5,7 +5,8 @@
  * screen without a submitted result drops the built group, so the next
  * Continue builds and registers a fresh one. Both screens leave when the
  * staking setting is off, and Stake links to About staking from its header
- * and from the disclaimer above Sign and stake.
+ * and from the disclaimer above Sign and stake. Before the first stake on
+ * this install, Stake asks for an acknowledgement; withdrawals never do.
  */
 import React from 'react';
 import {
@@ -30,6 +31,7 @@ import {
 } from '@/services/transactions/walletBuiltGroups';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { useExperimentalStore } from '@/store/experimentalStore';
+import { useStakingPrefsStore } from '@/store/stakingPrefsStore';
 
 const NET = NetworkId.ALGORAND_MAINNET;
 const ADDRESS = algosdk.encodeAddress(new Uint8Array(32).fill(9));
@@ -275,6 +277,8 @@ const disabled = (view: View, id: string) =>
 
 beforeEach(() => {
   useExperimentalStore.setState({ stakingEnabled: true });
+  // The first-stake acknowledgement has its own cases below.
+  useStakingPrefsStore.setState({ firstStakeAcknowledged: true });
   clearWalletBuiltGroups();
   mockFocusListeners.clear();
   mockNavigation.navigate.mockReset();
@@ -293,6 +297,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useExperimentalStore.setState({ stakingEnabled: false });
+  useStakingPrefsStore.setState({ firstStakeAcknowledged: false });
 });
 
 /**
@@ -631,5 +636,92 @@ describe('About staking from Stake', () => {
 
     await fireEvent.press(line);
     expect(mockNavigation.navigate).toHaveBeenCalledWith('StakingHelp');
+  });
+});
+
+describe('The first-stake acknowledgement', () => {
+  const BULLETS = [
+    "Pools are run by independent validators, not by Voi Wallet. Voi Wallet does not vet them and can't recover funds from one.",
+    'Rewards come from the pool, depend on its validator, and are not guaranteed.',
+    "Your ALGO stays in the pool's on-chain contract until you withdraw it. Staking and withdrawing cost network fees.",
+    'Nothing here is financial, investment or tax advice.',
+  ];
+  const acknowledged = () =>
+    useStakingPrefsStore.getState().firstStakeAcknowledged;
+
+  beforeEach(() => {
+    useStakingPrefsStore.setState({ firstStakeAcknowledged: false });
+    mockRouteParams = { networkId: NET, validatorId: '7' };
+  });
+
+  const toReview = async () => {
+    const view = await render(<StakeAmountScreen />);
+    await act(async () => {});
+    await type(view, 'stake-amount', '2000');
+    await press(view, { id: 'stake-continue' });
+    return view;
+  };
+
+  it('the review asks first, and offers Sign and stake only after I understand', async () => {
+    const view = await toReview();
+    expect(view.getByRole('header', { name: 'Before you stake' })).toBeTruthy();
+    for (const bullet of BULLETS) expect(view.getByText(bullet)).toBeTruthy();
+    expect(view.queryByTestId('stake-sign')).toBeNull();
+    expect(view.queryByText('Sign and stake')).toBeNull();
+
+    await press(view, { text: 'I understand' });
+    expect(acknowledged()).toBe(true);
+    expect(view.queryByText('Before you stake')).toBeNull();
+    await press(view, { id: 'stake-sign' });
+    expect(mockNavigation.navigate).toHaveBeenCalledWith(
+      'UniversalTransactionSigning',
+      expect.anything()
+    );
+  });
+
+  it('never shows once acknowledged', async () => {
+    useStakingPrefsStore.setState({ firstStakeAcknowledged: true });
+    const view = await toReview();
+    expect(view.queryByText('Before you stake')).toBeNull();
+    expect(view.getByTestId('stake-sign')).toBeTruthy();
+  });
+
+  it('Cancel leaves it unset, signs nothing, and goes back to the amount', async () => {
+    const view = await toReview();
+    await press(view, { text: 'Cancel' });
+    expect(acknowledged()).toBe(false);
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(view.queryByText('Before you stake')).toBeNull();
+    expect(view.getByTestId('stake-amount').props.value).toBe('2000');
+
+    // The next review asks again.
+    await press(view, { id: 'stake-continue' });
+    expect(view.getByText('Before you stake')).toBeTruthy();
+    expect(view.queryByTestId('stake-sign')).toBeNull();
+  });
+
+  it('About staking opens the help and leaves it unset', async () => {
+    const view = await toReview();
+    const link = view.getByTestId('stake-ack-about');
+    expect(link.props.accessibilityRole).toBe('button');
+    await fireEvent.press(link);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('StakingHelp');
+    expect(acknowledged()).toBe(false);
+    expect(view.getByText('Before you stake')).toBeTruthy();
+  });
+
+  it('a withdrawal never asks', async () => {
+    mockRouteParams = {
+      networkId: NET,
+      validatorId: '7',
+      poolAppId: '1000',
+      poolId: '1',
+    };
+    const view = await render(<WithdrawStakeScreen />);
+    await act(async () => {});
+    await type(view, 'withdraw-amount', '500');
+    await press(view, { id: 'withdraw-continue' });
+    expect(view.queryByText('Before you stake')).toBeNull();
+    expect(view.getByTestId('withdraw-sign')).toBeTruthy();
   });
 });

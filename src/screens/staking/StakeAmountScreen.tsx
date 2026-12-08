@@ -54,6 +54,7 @@ import {
   useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
+import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
 import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -86,6 +87,10 @@ import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
 import { releaseWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
 import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useFirstStakeAcknowledged,
+  useStakingPrefsStore,
+} from '@/store/stakingPrefsStore';
 import {
   useStakesFor,
   useStakingConstraints,
@@ -170,6 +175,10 @@ function StakeAmount() {
   const account = useActiveAccount();
   const address = account?.address;
   const stakes = useStakesFor(address);
+  const firstStakeAcknowledged = useFirstStakeAcknowledged();
+  const acknowledgeFirstStake = useStakingPrefsStore(
+    (s) => s.acknowledgeFirstStake
+  );
 
   const fromList =
     id === null ? undefined : validators.find((v) => v.id === id);
@@ -507,22 +516,31 @@ function StakeAmount() {
             not run or control any pool.
           </Text>
         </TouchableOpacity>
-        <View style={styles.actions}>
-          <GlassButton
-            label="Sign and stake"
-            variant="primary"
-            fullWidth
-            disabled={submitting}
-            onPress={onSign}
-            testID="stake-sign"
+        {firstStakeAcknowledged ? (
+          <View style={styles.actions}>
+            <GlassButton
+              label="Sign and stake"
+              variant="primary"
+              fullWidth
+              disabled={submitting}
+              onPress={onSign}
+              testID="stake-sign"
+            />
+            <GlassButton
+              label="Change amount"
+              variant="secondary"
+              fullWidth
+              onPress={onEdit}
+            />
+          </View>
+        ) : (
+          // Asked once per install, before the first stake.
+          <FirstStakeAcknowledgement
+            onAcknowledge={acknowledgeFirstStake}
+            onCancel={onEdit}
+            onAbout={() => navigation.navigate('StakingHelp')}
           />
-          <GlassButton
-            label="Change amount"
-            variant="secondary"
-            fullWidth
-            onPress={onEdit}
-          />
-        </View>
+        )}
       </GlassCard>
     );
   };

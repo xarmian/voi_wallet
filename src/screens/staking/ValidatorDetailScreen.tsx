@@ -423,7 +423,7 @@ function Details({ validator }: { validator: Validator }) {
         <Row
           label="Est. APY"
           value={apy === null ? '—' : formatBps(apy, locale)}
-          note="Based on the pool's recent rewards. Not guaranteed."
+          note="Based on recent rewards across this validator's pools. Not guaranteed."
         />
         <Row
           label="Payouts"
