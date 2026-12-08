@@ -3,7 +3,13 @@ import type {
   NavigationAction,
   NavigationState,
 } from '@react-navigation/native';
-import { Alert, AppState, type AppStateStatus } from 'react-native';
+import {
+  Alert,
+  AppState,
+  StyleSheet,
+  TouchableOpacity,
+  type AppStateStatus,
+} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Toast from 'react-native-toast-message';
 import {
@@ -89,7 +95,11 @@ jest.mock('@/components/walletconnect/AccountSelectionItem', () => {
     return <Text>{account.label}</Text>;
   };
 });
-jest.mock('@/hooks/useThemedStyles', () => ({ useThemedStyles: () => ({}) }));
+// The real hook over the mocked light theme, so the button styles render.
+jest.mock('@/hooks/useThemedStyles', () => ({
+  useThemedStyles: jest.requireActual('@/hooks/useThemedStyles')
+    .useThemedStyles,
+}));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
@@ -226,6 +236,27 @@ const proposal = {
   proposer: { metadata: { name: 'dApp', icons: [] } },
 };
 
+interface FiberLike {
+  elementType: unknown;
+  memoizedProps: { style?: unknown } | null;
+  return: FiberLike | null;
+}
+
+// The opacity of the style the screen gives the Connect TouchableOpacity.
+// TouchableOpacity animates its host view toward that opacity with the native
+// driver, which never runs under jest, so the host view keeps its mount-time
+// opacity; read the style the screen passes instead.
+const connectOpacity = (
+  screen: Pick<Awaited<ReturnType<typeof render>>, 'getByRole'>
+) => {
+  const host = screen.getByRole('button', { name: 'Connect' });
+  let fiber = (host as unknown as { unstable_fiber: FiberLike | null })
+    .unstable_fiber;
+  while (fiber && fiber.elementType !== TouchableOpacity) fiber = fiber.return;
+  if (!fiber) throw new Error('Connect is not a TouchableOpacity');
+  return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
+};
+
 it('disables approval while probing, shows partial eligibility and errors, and retries', async () => {
   jest
     .mocked(MultiAccountWalletService.getAllAccounts)
@@ -260,6 +291,13 @@ it('disables approval while probing, shows partial eligibility and errors, and r
     />
   );
   expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+  expect(connectOpacity(screen)).toBe(0.5);
+  // Disabled from mount, so the rendered view starts at the dimmed opacity.
+  expect(
+    StyleSheet.flatten(
+      screen.getByRole('button', { name: 'Connect' }).props.style
+    ).opacity
+  ).toBe(0.5);
   await act(async () => {
     release({
       signingAddress: 'RK',
@@ -273,6 +311,7 @@ it('disables approval while probing, shows partial eligibility and errors, and r
     screen.getByText("Couldn't check signing authority for 1 account(s)")
   ).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  expect(connectOpacity(screen)).toBeUndefined();
   expect(screen.getByText('Rekeyed')).toBeTruthy();
   expect(screen.getByText('Standard')).toBeTruthy();
   jest.mocked(Keys.getSigningInfo).mockResolvedValue({
@@ -389,6 +428,7 @@ it.each([true, false])(
     await finish(olderFirst ? 0 : 1);
     if (olderFirst) {
       expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+      expect(connectOpacity(screen)).toBe(0.5);
       expect(screen.getByLabelText('Checking signing authority')).toBeTruthy();
     }
     await finish(olderFirst ? 1 : 0);

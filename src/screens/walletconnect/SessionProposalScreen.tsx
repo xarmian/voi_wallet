@@ -736,6 +736,12 @@ export function ConnectReview({
     );
   })();
 
+  const connectDisabled =
+    probing ||
+    isLoading ||
+    accounts.length === 0 ||
+    selectedAccountIds.size === 0;
+
   return (
     <SafeAreaView
       onTouchStart={() => reviewGrant.touch(requestKey)}
@@ -796,14 +802,14 @@ export function ConnectReview({
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Connect"
-              style={[styles.button, styles.approveButton]}
+              accessibilityState={{ disabled: connectDisabled }}
+              style={[
+                styles.button,
+                styles.approveButton,
+                connectDisabled && styles.approveButtonDisabled,
+              ]}
               onPress={handleApprove}
-              disabled={
-                probing ||
-                isLoading ||
-                accounts.length === 0 ||
-                selectedAccountIds.size === 0
-              }
+              disabled={connectDisabled}
             >
               {isLoading || probing ? (
                 <ActivityIndicator color={theme.colors.buttonText} />
@@ -974,6 +980,9 @@ const createStyles = (theme: Theme) =>
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
+    },
+    approveButtonDisabled: {
+      opacity: 0.5,
     },
     approveButtonText: {
       fontSize: 16,
