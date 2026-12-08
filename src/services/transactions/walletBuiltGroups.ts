@@ -8,7 +8,10 @@
  * plan on top. The registry lives in this process's memory only; nothing
  * outside the app (a link, a dApp request, navigation state) can add to it.
  * A registration is consumed by the signer's first use, expires after
- * WALLET_BUILT_GROUP_TTL_MS, and is cleared by a wipe.
+ * WALLET_BUILT_GROUP_TTL_MS, and is cleared by a wipe. A registration that
+ * was used, released or expired is remembered (its digest only, a bounded
+ * number of them), so a later attempt on those bytes can say the review
+ * expired rather than that the account can't sign.
  */
 import algosdk from 'algosdk';
 import { sha256 } from '@noble/hashes/sha256';
@@ -19,6 +22,21 @@ export const WALLET_BUILT_GROUP_TTL_MS = 15 * 60 * 1000;
 
 /** Registered digests, with when each expires. */
 const registered = new Map<string, number>();
+
+/** How many lapsed digests are remembered; the oldest is forgotten first. */
+const LAPSED_LIMIT = 64;
+/** Digests once registered and now used, released or expired. */
+const lapsed = new Set<string>();
+
+function markLapsed(key: string): void {
+  lapsed.delete(key);
+  lapsed.add(key);
+  while (lapsed.size > LAPSED_LIMIT) {
+    const oldest = lapsed.values().next().value;
+    if (oldest === undefined) break;
+    lapsed.delete(oldest);
+  }
+}
 
 /**
  * The digest of a group on a network: sha256 over the network id and each
@@ -55,6 +73,7 @@ function liveKey(
   if (expires === undefined) return null;
   if (now >= expires) {
     registered.delete(key);
+    markLapsed(key);
     return null;
   }
   return key;
@@ -67,11 +86,13 @@ export function registerWalletBuiltGroup(
   now: number = Date.now()
 ): void {
   for (const [key, expires] of registered)
-    if (now >= expires) registered.delete(key);
-  registered.set(
-    keyOf(transactions, networkId),
-    now + WALLET_BUILT_GROUP_TTL_MS
-  );
+    if (now >= expires) {
+      registered.delete(key);
+      markLapsed(key);
+    }
+  const key = keyOf(transactions, networkId);
+  lapsed.delete(key);
+  registered.set(key, now + WALLET_BUILT_GROUP_TTL_MS);
 }
 
 /** True while `transactions` on `networkId` are registered (not consumed). */
@@ -94,7 +115,26 @@ export function consumeWalletBuiltGroup(
   const key = liveKey(transactions, networkId, now);
   if (key === null) return false;
   registered.delete(key);
+  markLapsed(key);
   return true;
+}
+
+/**
+ * True when `transactions` on `networkId` were registered and are no longer
+ * live: used, released or expired. False for bytes never registered.
+ */
+export function isLapsedWalletBuiltGroup(
+  transactions: readonly string[],
+  networkId: string | undefined,
+  now: number = Date.now()
+): boolean {
+  if (!networkId || transactions.length === 0) return false;
+  if (liveKey(transactions, networkId, now) !== null) return false;
+  try {
+    return lapsed.has(keyOf(transactions, networkId));
+  } catch {
+    return false;
+  }
 }
 
 /** Drop a registration the flow no longer needs. */
@@ -103,7 +143,8 @@ export function releaseWalletBuiltGroup(
   networkId: string
 ): void {
   try {
-    registered.delete(keyOf(transactions, networkId));
+    const key = keyOf(transactions, networkId);
+    if (registered.delete(key)) markLapsed(key);
   } catch {
     // Unreadable bytes were never registered.
   }
@@ -111,6 +152,7 @@ export function releaseWalletBuiltGroup(
 
 export function clearWalletBuiltGroups(): void {
   registered.clear();
+  lapsed.clear();
 }
 
 registerWipeReset('wallet-built-groups', clearWalletBuiltGroups);

@@ -14,6 +14,7 @@ import {
   clearWalletBuiltGroups,
   consumeWalletBuiltGroup,
   falconSlotsBelowFloor,
+  isLapsedWalletBuiltGroup,
   isWalletBuiltGroup,
   registerWalletBuiltGroup,
   releaseWalletBuiltGroup,
@@ -113,6 +114,55 @@ describe('wallet-built group registration', () => {
     registerWalletBuiltGroup(group, 'algorand-mainnet');
     runWipeResets();
     expect(isWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
+  });
+});
+
+describe('a lapsed registration', () => {
+  it('is told apart from bytes never registered once used', () => {
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
+    registerWalletBuiltGroup(group, 'algorand-mainnet');
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
+    expect(consumeWalletBuiltGroup(group, 'algorand-mainnet')).toBe(true);
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(true);
+    // Only for these bytes on this network.
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-testnet')).toBe(false);
+    expect(
+      isLapsedWalletBuiltGroup([b64(pay(3001n)), group[1]], 'algorand-mainnet')
+    ).toBe(false);
+  });
+
+  it('once expired, or released while live', () => {
+    const now = 1_000_000;
+    registerWalletBuiltGroup(group, 'algorand-mainnet', now);
+    expect(
+      consumeWalletBuiltGroup(
+        group,
+        'algorand-mainnet',
+        now + WALLET_BUILT_GROUP_TTL_MS
+      )
+    ).toBe(false);
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(true);
+
+    const other = [b64(pay(4000n))];
+    registerWalletBuiltGroup(other, 'algorand-mainnet');
+    releaseWalletBuiltGroup(other, 'algorand-mainnet');
+    expect(isLapsedWalletBuiltGroup(other, 'algorand-mainnet')).toBe(true);
+  });
+
+  it('a release of bytes never registered marks nothing', () => {
+    releaseWalletBuiltGroup(group, 'algorand-mainnet');
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
+  });
+
+  it('registering the bytes again makes them live, and a clear forgets', () => {
+    registerWalletBuiltGroup(group, 'algorand-mainnet');
+    consumeWalletBuiltGroup(group, 'algorand-mainnet');
+    registerWalletBuiltGroup(group, 'algorand-mainnet');
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
+    expect(isWalletBuiltGroup(group, 'algorand-mainnet')).toBe(true);
+    consumeWalletBuiltGroup(group, 'algorand-mainnet');
+    clearWalletBuiltGroups();
+    expect(isLapsedWalletBuiltGroup(group, 'algorand-mainnet')).toBe(false);
   });
 });
 

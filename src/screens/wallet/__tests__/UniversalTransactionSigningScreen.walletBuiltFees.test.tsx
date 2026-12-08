@@ -10,6 +10,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * changes nothing.
  */
 import React from 'react';
+import { Alert } from 'react-native';
 import { render, waitFor, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
@@ -19,6 +20,8 @@ import { NetworkId } from '@/types/network';
 import {
   POST_QUANTUM_UNSUPPORTED_COPY,
   WALLET_BUILT_FEE_TOO_LOW_COPY,
+  WALLET_BUILT_GROUP_EXPIRED_COPY,
+  WalletBuiltGroupExpiredError,
 } from '@/services/secure/falcon/postQuantum';
 import {
   clearWalletBuiltGroups,
@@ -269,6 +272,29 @@ describe('wallet-built fees on the review', () => {
     expect(params.reviewedPostQuantumSigners).toEqual([F]);
     expect(params.sessionBinding).toBeNull();
     expect(params).not.toHaveProperty('dappTransactions');
+  });
+
+  it('a retry after the registration is used up says the review expired', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const txns = algosdk
+      .assignGroupID([pay(F, 3000), pay(F, 8000, 2)])
+      .map((t) => b64(t));
+    registerWalletBuiltGroup(txns, VOI);
+    const view = await renderScreen(txns, F);
+    await waitFor(() =>
+      expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+    );
+    await pressSign(view);
+    await act(async () => {
+      await mockModalProps.onComplete(false, {
+        error: new WalletBuiltGroupExpiredError(),
+      });
+    });
+    expect(alert).toHaveBeenLastCalledWith(
+      expect.any(String),
+      WALLET_BUILT_GROUP_EXPIRED_COPY
+    );
+    expect(alert.mock.calls.at(-1)?.[1]).not.toMatch(/post-quantum/i);
   });
 
   it('unregistered: the flag changes nothing and the Falcon signer is declined', async () => {

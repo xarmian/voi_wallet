@@ -67,6 +67,8 @@ import {
   POST_QUANTUM_FEE_QUOTE_FAILED_COPY,
   POST_QUANTUM_UNSUPPORTED_COPY,
   WALLET_BUILT_FEE_TOO_LOW_COPY,
+  WALLET_BUILT_GROUP_EXPIRED_TITLE,
+  WalletBuiltGroupExpiredError,
   postQuantumFeeAlert,
   postQuantumFeeBlockedCopy,
   postQuantumRequestedFeeCopy,
@@ -1560,8 +1562,17 @@ export function TransactionReview({
             fallbackMessage: 'Failed to sign transactions.',
             fallbackTitle: 'Error',
           });
-          // A post-quantum fee refusal (before any key was read) names the fee.
-          const feeAlert = walletConnect ? postQuantumFeeAlert(error) : null;
+          // A post-quantum fee refusal (before any key was read) names the
+          // fee; an in-app wallet-built group whose registration is gone
+          // asks for a new review.
+          const feeAlert = walletConnect
+            ? postQuantumFeeAlert(error)
+            : error instanceof WalletBuiltGroupExpiredError
+              ? {
+                  title: WALLET_BUILT_GROUP_EXPIRED_TITLE,
+                  message: error.message,
+                }
+              : null;
           const shown: EndDescription = feeAlert
             ? feeAlert
             : ended && isRequestMismatchError(error)

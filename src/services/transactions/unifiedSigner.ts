@@ -33,6 +33,7 @@ import {
   PostQuantumFeeChangedError,
   PostQuantumSignerChangedError,
   PostQuantumUnsupportedError,
+  WalletBuiltGroupExpiredError,
 } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
@@ -51,6 +52,7 @@ import { planPostQuantumFees } from './pqGroupFees';
 import {
   consumeWalletBuiltGroup,
   falconSlotsBelowFloor,
+  isLapsedWalletBuiltGroup,
 } from './walletBuiltGroups';
 
 /**
@@ -830,12 +832,16 @@ export class UnifiedTransactionSigner {
         'A dApp request cannot be signed as a wallet-built group. Nothing was signed.'
       );
     }
+    const builtBytes = params.transactions.map((wtxn) => wtxn.txn);
     const walletBuilt =
       params.walletBuiltFees === true &&
-      consumeWalletBuiltGroup(
-        params.transactions.map((wtxn) => wtxn.txn),
-        boundNetworkId
-      );
+      consumeWalletBuiltGroup(builtBytes, boundNetworkId);
+    // Bytes registered once, and since used, released or expired: a retry
+    // of a review whose registration is gone.
+    const walletBuiltLapsed =
+      params.walletBuiltFees === true &&
+      !walletBuilt &&
+      isLapsedWalletBuiltGroup(builtBytes, boundNetworkId);
 
     // DR-5/DR-14 fail-closed guard: an absent / disconnected / topic-
     // mismatched session resolves to an EMPTY approved set. Reject the whole
@@ -896,6 +902,10 @@ export class UnifiedTransactionSigner {
       !effectiveBinding &&
       (!walletBuilt || unavailable.length > 0)
     ) {
+      // A wallet-built group whose registration is gone: the review must be
+      // built again, which is not the account's fault.
+      if (walletBuiltLapsed && falcon.length > 0 && unavailable.length === 0)
+        throw new WalletBuiltGroupExpiredError();
       throw new PostQuantumUnsupportedError();
     }
     // The Falcon signers must be the ones the review showed, before any fee

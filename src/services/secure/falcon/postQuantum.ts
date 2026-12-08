@@ -288,6 +288,21 @@ export const postQuantumFeeBlockedCopy = (
 /** A wallet-built group whose Falcon fee is below the floor at review. */
 export const WALLET_BUILT_FEE_TOO_LOW_COPY =
   "This transaction's fee is too low for a post-quantum signature. Go back and try again.";
+export const WALLET_BUILT_GROUP_EXPIRED_TITLE = 'Review expired';
+export const WALLET_BUILT_GROUP_EXPIRED_COPY =
+  'This review has expired, so nothing was signed. Go back and review it again.';
+
+/**
+ * A wallet-built group with a post-quantum signer whose registration was
+ * used by an earlier attempt, released or expired: the review must be built
+ * again. Refused before any key is read.
+ */
+export class WalletBuiltGroupExpiredError extends Error {
+  constructor() {
+    super(WALLET_BUILT_GROUP_EXPIRED_COPY);
+    this.name = 'WalletBuiltGroupExpiredError';
+  }
+}
 export const POST_QUANTUM_FEE_CHANGED_COPY =
   'The network fee changed after you reviewed this request, so nothing was signed. Try again in the dApp.';
 export const POST_QUANTUM_DAPP_FEE_TOO_LOW_COPY =

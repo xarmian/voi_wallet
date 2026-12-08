@@ -91,9 +91,12 @@ import {
   FalconFeeTooLowError,
   PostQuantumSignerChangedError,
   PostQuantumUnsupportedError,
+  WALLET_BUILT_GROUP_EXPIRED_COPY,
+  WalletBuiltGroupExpiredError,
 } from '@/services/secure/falcon/postQuantum';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import {
+  WALLET_BUILT_GROUP_TTL_MS,
   clearWalletBuiltGroups,
   registerWalletBuiltGroup,
 } from '../walletBuiltGroups';
@@ -324,8 +327,65 @@ describe('wallet-built fees', () => {
     expect((await signer.signTransaction(req)).error).toBeUndefined();
     mockGetPrivateKey.mockClear();
     const again = await signer.signTransaction(req);
-    expect(again.error).toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(again.error).toBeInstanceOf(WalletBuiltGroupExpiredError);
     noKeyRead();
+  });
+
+  it('a second planBatch on the same registered bytes says the review expired', async () => {
+    const txns = falconGroup(3000);
+    registerWalletBuiltGroup(txns, NetworkId.VOI_MAINNET);
+    const req = request({
+      transactions: txns,
+      signers: [F, E1],
+      pq: [F],
+      walletBuiltFees: true,
+    });
+    // The first attempt takes the registration, then fails later on (here
+    // the fee quote), as a cancel or a native error would.
+    mockGetSuggestedParams.mockRejectedValueOnce(new Error('offline'));
+    await expect(signer.planBatch(req)).rejects.toThrow(/network fee/);
+    const again = signer.planBatch(req);
+    await expect(again).rejects.toBeInstanceOf(WalletBuiltGroupExpiredError);
+    await expect(signer.planBatch(req)).rejects.toThrow(
+      WALLET_BUILT_GROUP_EXPIRED_COPY
+    );
+    expect(WALLET_BUILT_GROUP_EXPIRED_COPY).toBe(
+      'This review has expired, so nothing was signed. Go back and review it again.'
+    );
+    noKeyRead();
+  });
+
+  it('an expired registration says the review expired', async () => {
+    const txns = falconGroup(3000);
+    registerWalletBuiltGroup(
+      txns,
+      NetworkId.VOI_MAINNET,
+      Date.now() - WALLET_BUILT_GROUP_TTL_MS - 1
+    );
+    const result = await signer.signTransaction(
+      request({
+        transactions: txns,
+        signers: [F, E1],
+        pq: [F],
+        walletBuiltFees: true,
+      })
+    );
+    expect(result.error).toBeInstanceOf(WalletBuiltGroupExpiredError);
+    noKeyRead();
+  });
+
+  it('a used-up registration without a post-quantum signer signs as before', async () => {
+    const txns = algosdk
+      .assignGroupID([pay(E1, 1000), pay(E1, 1000, 2)])
+      .map((t) => b64(t));
+    registerWalletBuiltGroup(txns, NetworkId.VOI_MAINNET);
+    const req = request({
+      transactions: txns,
+      signers: [E1],
+      walletBuiltFees: true,
+    });
+    expect((await signer.signTransaction(req)).error).toBeUndefined();
+    expect((await signer.signTransaction(req)).error).toBeUndefined();
   });
 
   it('a registration on another network does not count', async () => {
