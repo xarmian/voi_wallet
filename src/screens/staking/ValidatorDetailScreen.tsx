@@ -1,7 +1,8 @@
 /**
  * One Réti validator: commission, epoch, limits, pools, saturation, APY,
  * payout health, reward token, entry requirement, sunset and this account's
- * stake here. Read only.
+ * stake here, and the way in to staking with it (disabled, with the reason,
+ * when a stake would be refused).
  */
 import React, { useCallback, useEffect, useMemo } from 'react';
 import {
@@ -22,9 +23,12 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassCard } from '@/components/common/GlassCard';
+import { GlassButton } from '@/components/common/GlassButton';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { SaturationBar } from '@/components/staking/SaturationBar';
+import { stakeBlockText } from '@/components/staking/stakeFlow';
+import { useSignerCheck } from '@/components/staking/StakingFlowParts';
 import { StakingBadge } from '@/components/staking/StakingBadge';
 import {
   formatBaseUnits,
@@ -51,6 +55,7 @@ import {
   maxStakePerPool,
   payoutsStalled,
   saturationBps,
+  stakeCheck,
   type GatingRequirement,
 } from '@/services/reti/rules';
 import { verifyPool } from '@/services/reti/verify';
@@ -245,6 +250,7 @@ const ELIGIBILITY: Record<Eligibility, string> = {
 
 function Details({ validator }: { validator: Validator }) {
   const styles = useThemedStyles(createStyles);
+  const navigation = useNavigation<Nav>();
   const config = useCurrentNetworkConfig();
   const locale = useMemo(() => resolveLocale(), []);
   const constraints = useStakingConstraints();
@@ -315,6 +321,34 @@ function Details({ validator }: { validator: Validator }) {
     }).ok;
     return verified ? sum + info.info.balance : sum;
   }, 0n);
+
+  // Whether a stake would be refused before anything is built: a top-up
+  // into a pool this account is in, else a new stake at the minimum.
+  const signer = useSignerCheck(config.id, account);
+  const inValidator = (stakes?.keys ?? []).some(
+    (k) => k.validatorId === validator.id
+  );
+  const entryCheck = constraints
+    ? stakeCheck({
+        validator,
+        constraints,
+        amount: inValidator ? 1n : c.minEntryStake,
+        stakerKeys: stakes?.keys ?? [],
+        nowSeconds: now,
+        gatingMet: eligibility === 'notMet' ? false : undefined,
+      })
+    : null;
+  const stakeBlocked =
+    signer.reason ??
+    (entryCheck?.blocked && constraints
+      ? stakeBlockText(entryCheck.blocked, {
+          validator,
+          constraints,
+          stakerKeys: stakes?.keys ?? [],
+          format: (v) => algo(v, 6),
+        })
+      : null);
+  const canStake = !!account && signer.checked && !!entryCheck && !stakeBlocked;
 
   // A timestamp in seconds the validator's owner sets: shown as a date only
   // within the range a Date holds (exact as a number there).
@@ -479,6 +513,29 @@ function Details({ validator }: { validator: Validator }) {
           />
         </Section>
       )}
+
+      {account && (
+        <View style={styles.stake}>
+          <GlassButton
+            label="Stake"
+            variant="primary"
+            fullWidth
+            disabled={!canStake}
+            onPress={() =>
+              navigation.navigate('StakeAmount', {
+                validatorId: validator.id.toString(),
+                networkId: config.id,
+              })
+            }
+            testID="validator-stake"
+          />
+          {stakeBlocked && (
+            <Text style={styles.blocked} testID="validator-stake-blocked">
+              {stakeBlocked}
+            </Text>
+          )}
+        </View>
+      )}
     </ScrollView>
   );
 }
@@ -533,4 +590,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     poolText: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 2 },
+    stake: { gap: 8, marginBottom: theme.spacing.md },
+    blocked: { fontSize: 13, color: theme.colors.warning, textAlign: 'center' },
   });

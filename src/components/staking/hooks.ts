@@ -3,9 +3,10 @@
  * gate's eligibility for the active account. Each result belongs to the
  * network and inputs it was read for, and is dropped when they change.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NetworkService } from '@/services/network';
 import type { Validator } from '@/services/reti/decode';
+import { findOwnedNfdSegment, nfdApiUrlFor } from '@/services/reti/nfd';
 import { loadGatingAssetIds, loadHeldAssets } from '@/services/reti/reads';
 import { gatingRequirement, pickValueToVerify } from '@/services/reti/rules';
 import { retiSourceFor } from '@/services/reti/source';
@@ -102,4 +103,71 @@ export function useGatingEligibility(
   if (!validator || type === null || type === 'none') return 'none';
   if (type === 'nfdSegment' || !address) return 'unchecked';
   return result.key === key ? result.value : 'checking';
+}
+
+export type NfdCheckStatus =
+  'unchecked' | 'checking' | 'met' | 'notMet' | 'error';
+
+export interface NfdSegmentCheck {
+  status: NfdCheckStatus;
+  /** The owned segment's app id to offer the contract; 0 until met. */
+  valueToVerify: bigint;
+  /** Ask NFDomains, once per tap. */
+  check: () => Promise<void>;
+}
+
+/**
+ * An NFD segment requirement (type 4), checked with NFDomains only when
+ * `check` is called, never on render. The answer belongs to the network,
+ * validator and address it was asked for and is held in memory only.
+ */
+export function useNfdSegmentCheck(
+  networkId: NetworkId,
+  validator: Validator | undefined,
+  address: string | undefined
+): NfdSegmentCheck {
+  const key = `${networkId}:${validator?.id ?? ''}:${address ?? ''}`;
+  const current = useRef(key);
+  useEffect(() => {
+    current.current = key;
+  }, [key]);
+  const [result, setResult] = useState<{
+    key: string;
+    status: NfdCheckStatus;
+    value: bigint;
+  }>({ key: '', status: 'unchecked', value: 0n });
+
+  const check = useCallback(async () => {
+    const requirement = validator ? gatingRequirement(validator.config) : null;
+    const apiUrl = nfdApiUrlFor(networkId);
+    const asked = key;
+    if (requirement?.type !== 'nfdSegment' || !address || !apiUrl) {
+      setResult({ key: asked, status: 'error', value: 0n });
+      return;
+    }
+    setResult({ key: asked, status: 'checking', value: 0n });
+    try {
+      const value = await findOwnedNfdSegment({
+        apiUrl,
+        rootNfdAppId: requirement.rootNfdAppId,
+        address,
+      });
+      if (current.current !== asked) return;
+      setResult({
+        key: asked,
+        status: value !== 0n ? 'met' : 'notMet',
+        value,
+      });
+    } catch {
+      if (current.current === asked)
+        setResult({ key: asked, status: 'error', value: 0n });
+    }
+  }, [key, networkId, validator, address]);
+
+  const mine = result.key === key;
+  return {
+    status: mine ? result.status : 'unchecked',
+    valueToVerify: mine ? result.value : 0n,
+    check,
+  };
 }

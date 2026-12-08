@@ -446,6 +446,30 @@ export async function loadHeldAssets(
   }));
 }
 
+export interface AccountFunds {
+  /** The balance above the account's minimum balance. */
+  spendable: bigint;
+  held: HeldAsset[];
+}
+
+/** What an account can spend and the assets it holds, in one read. */
+export async function loadAccountFunds(
+  source: RetiSource,
+  address: string,
+  meter: ReadMeter = NO_METER
+): Promise<AccountFunds> {
+  meter.count('algod.account');
+  const account = await timed(source.algod.accountInformation(address).do());
+  const spendable = account.amount - account.minBalance;
+  return {
+    spendable: spendable > 0n ? spendable : 0n,
+    held: (account.assets ?? []).map((holding) => ({
+      assetId: holding.assetId,
+      amount: holding.amount,
+    })),
+  };
+}
+
 /** The ids of the assets an account created. */
 export async function loadCreatedAssetIds(
   source: RetiSource,

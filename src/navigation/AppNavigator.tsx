@@ -149,6 +149,12 @@ const StakingScreen = lazyScreen(
 const ValidatorDetailScreen = lazyScreen(
   () => import('@/screens/staking/ValidatorDetailScreen')
 );
+const StakeAmountScreen = lazyScreen(
+  () => import('@/screens/staking/StakeAmountScreen')
+);
+const WithdrawStakeScreen = lazyScreen(
+  () => import('@/screens/staking/WithdrawStakeScreen')
+);
 
 // Claim flows
 const ClaimableTokensScreen = lazyScreen(
@@ -292,6 +298,12 @@ export type RootStackParamList = {
       transactions: WalletTransaction[];
       binding: WalletConnectSessionBinding;
     };
+    /**
+     * An in-app group the wallet built with fees it fixed (staking). Counts
+     * only for bytes registered in memory by the builder; see
+     * walletBuiltGroups.ts.
+     */
+    walletBuiltFees?: true;
   };
   QRScanner: { returnTo?: QRScannerReturnTarget } | undefined;
   QRAccountImport: { isOnboarding?: boolean } | undefined;
@@ -432,6 +444,12 @@ export type WalletStackParamList = {
     swapProvider?: 'deflex' | 'snowball';
     /** ID to retrieve callbacks from registry (avoids serialization warnings) */
     callbackId?: string;
+    /**
+     * An in-app group the wallet built with fees it fixed (staking). Counts
+     * only for bytes registered in memory by the builder; see
+     * walletBuiltGroups.ts.
+     */
+    walletBuiltFees?: true;
   };
   TransactionResult: {
     transactionId?: string;
@@ -463,6 +481,15 @@ export type WalletStackParamList = {
   Staking: { tab?: 'validators' | 'stakes' } | undefined;
   /** A validator's details. The id is a decimal string (uint64). */
   ValidatorDetail: { validatorId: string };
+  /** Stake with a validator (decimal id) on the network it was opened on. */
+  StakeAmount: { validatorId: string; networkId: NetworkId };
+  /** Withdraw from one of the active account's pools (decimal ids). */
+  WithdrawStake: {
+    validatorId: string;
+    poolId: string;
+    poolAppId: string;
+    networkId: NetworkId;
+  };
   ClaimToken: {
     claimableItem: SerializableClaimableItem;
   };
@@ -660,6 +687,11 @@ function WalletStackNavigator() {
         <WalletStack.Screen
           name="ValidatorDetail"
           component={ValidatorDetailScreen}
+        />
+        <WalletStack.Screen name="StakeAmount" component={StakeAmountScreen} />
+        <WalletStack.Screen
+          name="WithdrawStake"
+          component={WithdrawStakeScreen}
         />
         <WalletStack.Screen name="ClaimToken" component={ClaimTokenScreen} />
         <WalletStack.Screen

@@ -15,7 +15,11 @@ export type RetiErrorKind =
   | 'simulateFailed'
   | 'timeout'
   | 'notConfigured'
-  | 'readFailed';
+  | 'readFailed'
+  | 'nodeTooOld'
+  | 'feeTooHigh'
+  | 'unverifiedPool'
+  | 'groupInvalid';
 
 export class RetiError extends Error {
   constructor(
@@ -72,13 +76,24 @@ export function safeText(value: string): string {
     .slice(0, 60);
 }
 
+/**
+ * A node's failure message without the wrapping that hides its reason: the
+ * leading "transaction <id>:" and every "logic eval error:" and
+ * "inner tx N failed:".
+ */
+function failureReason(message: string): string {
+  return message
+    .replace(/^\s*transaction [A-Z2-7]{52}:\s*/, '')
+    .replace(/(logic eval error|inner tx \d+ failed):\s*/g, '');
+}
+
 /** The RetiError a simulate failure message stands for. */
 export function mapSimulateFailure(message: string): RetiError {
   for (const [pattern, kind, text] of FAILURES)
     if (pattern.test(message)) return new RetiError(kind, text);
   return new RetiError(
     'simulateFailed',
-    `The network refused this: ${safeText(message)}`
+    `The network refused this: ${safeText(failureReason(message))}`
   );
 }
 

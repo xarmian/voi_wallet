@@ -91,7 +91,10 @@ describe('the registry entry', () => {
     expect(cfg.scanOnRestore).toBe(false);
     // Réti staking only: no Mimir, pricing, swap or messaging.
     expect(cfg.capabilities).toEqual({
-      reti: { registryAppId: 734834614 },
+      reti: {
+        registryAppId: 734834614,
+        nfdApiUrl: 'https://api.testnet.nf.domains',
+      },
     });
     expect(chainIdFor(cfg)).toBe('algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe');
   });

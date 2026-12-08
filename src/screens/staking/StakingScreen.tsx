@@ -1,6 +1,7 @@
 /**
  * Staking: the Réti validators on the active network and the active account's
- * stakes. Read only: nothing here builds or signs a transaction.
+ * stakes, with a way to withdraw from each pool (WithdrawStakeScreen builds
+ * and signs).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -32,7 +33,10 @@ import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { FilterChips } from '@/components/staking/FilterChips';
 import { StakeGroupCard } from '@/components/staking/StakeGroupCard';
 import { ValidatorRow } from '@/components/staking/ValidatorRow';
-import { buildStakeGroups } from '@/components/staking/stakeGroups';
+import {
+  buildStakeGroups,
+  type StakePool,
+} from '@/components/staking/stakeGroups';
 import { formatBaseUnits, toSeconds } from '@/components/staking/format';
 import { useAssetUnit } from '@/components/staking/hooks';
 import {
@@ -486,6 +490,16 @@ function MyStakesTab() {
       navigation.navigate('ValidatorDetail', { validatorId: id.toString() }),
     [navigation]
   );
+  const withdraw = useCallback(
+    (pool: StakePool) =>
+      navigation.navigate('WithdrawStake', {
+        validatorId: pool.key.validatorId.toString(),
+        poolId: pool.key.poolId.toString(),
+        poolAppId: pool.key.poolAppId.toString(),
+        networkId: config.id,
+      }),
+    [navigation, config.id]
+  );
 
   const refresh = (
     <RefreshControl
@@ -552,6 +566,7 @@ function MyStakesTab() {
             networkId={config.id}
             locale={locale}
             onPress={openValidator}
+            onWithdraw={withdraw}
           />
         ))}
         {unrecognized.map((pool) => (

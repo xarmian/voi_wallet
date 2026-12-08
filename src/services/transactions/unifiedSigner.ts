@@ -33,6 +33,7 @@ import {
   PostQuantumFeeChangedError,
   PostQuantumSignerChangedError,
   PostQuantumUnsupportedError,
+  WalletBuiltGroupExpiredError,
 } from '@/services/secure/falcon/postQuantum';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
@@ -41,12 +42,18 @@ import {
 } from './batchEligibility';
 import {
   applyFalconPerByteFee,
+  falconMinimumFee,
   networkFeeQuote,
   senderFeeParams,
   surchargeOf,
   type FeeQuote,
 } from './pqFees';
 import { planPostQuantumFees } from './pqGroupFees';
+import {
+  consumeWalletBuiltGroup,
+  falconSlotsBelowFloor,
+  isLapsedWalletBuiltGroup,
+} from './walletBuiltGroups';
 
 /**
  * Error thrown when attempting to sign with a remote signer account directly.
@@ -267,6 +274,16 @@ export interface UnifiedTransactionRequest {
      * key read, when its own Falcon signers at sign time are a different set.
      */
     reviewedPostQuantumSigners?: string[];
+    /**
+     * An in-app group the wallet built with fees it fixed for each signer
+     * (see walletBuiltGroups.ts). Honoured only for bytes the builder
+     * registered in memory on this network, once; without a registration
+     * the request is treated as if it weren't set. With it, a Falcon sender
+     * signs the group as built: no dApp fee plan, and each Falcon slot must
+     * already pay falconMinimumFee. A request bound to a dApp session that
+     * sets it is refused.
+     */
+    walletBuiltFees?: true;
     /**
      * Force sequential (one-at-a-time) signing.
      *
@@ -607,12 +624,14 @@ export class UnifiedTransactionSigner {
 
       // Track signing progress for each transaction. `null` = declined (DR-1).
       const signedTxns: (string | null)[] = [];
-      // Post-quantum signing only for a batch bound to a dApp session, and
-      // only for the entries planBatch verified as Falcon; an in-app batch
-      // with a post-quantum signer was refused in planBatch.
-      const pq = params.sessionBinding
-        ? ({ allowPostQuantum: true } as const)
-        : undefined;
+      // Post-quantum signing only for a batch bound to a dApp session or a
+      // registered wallet-built group, and only for the entries planBatch
+      // verified as Falcon; any other in-app batch with a post-quantum
+      // signer was refused in planBatch.
+      const pq =
+        params.sessionBinding || params.walletBuiltFees
+          ? ({ allowPostQuantum: true } as const)
+          : undefined;
 
       // Ledger requires sequential signing (a hardware device cannot serve
       // concurrent requests). `request.account` only describes the FIRST
@@ -805,6 +824,25 @@ export class UnifiedTransactionSigner {
     // authority is resolved on the transaction's chain, not the active one.
     const boundNetworkId = binding?.networkId ?? request.networkId;
 
+    // Wallet-built fees: never for a dApp request, and only for bytes the
+    // builder registered on this network. The registration is taken here,
+    // before anything else, so it serves one signing attempt.
+    if (params.walletBuiltFees && (binding || params.dappTransactions)) {
+      throw new Error(
+        'A dApp request cannot be signed as a wallet-built group. Nothing was signed.'
+      );
+    }
+    const builtBytes = params.transactions.map((wtxn) => wtxn.txn);
+    const walletBuilt =
+      params.walletBuiltFees === true &&
+      consumeWalletBuiltGroup(builtBytes, boundNetworkId);
+    // Bytes registered once, and since used, released or expired: a retry
+    // of a review whose registration is gone.
+    const walletBuiltLapsed =
+      params.walletBuiltFees === true &&
+      !walletBuilt &&
+      isLapsedWalletBuiltGroup(builtBytes, boundNetworkId);
+
     // DR-5/DR-14 fail-closed guard: an absent / disconnected / topic-
     // mismatched session resolves to an EMPTY approved set. Reject the whole
     // request rather than silently declining every entry — and never
@@ -857,8 +895,17 @@ export class UnifiedTransactionSigner {
       boundNetworkId
     );
     // An in-app batch (a swap or claim group) can't drop one member: the
-    // group would be incomplete. Refuse it whole.
-    if ((falcon.length > 0 || unavailable.length > 0) && !effectiveBinding) {
+    // group would be incomplete. Refuse it whole, unless it is a registered
+    // wallet-built group whose post-quantum signers can all sign here.
+    if (
+      (falcon.length > 0 || unavailable.length > 0) &&
+      !effectiveBinding &&
+      (!walletBuilt || unavailable.length > 0)
+    ) {
+      // A wallet-built group whose registration is gone: the review must be
+      // built again, which is not the account's fault.
+      if (walletBuiltLapsed && falcon.length > 0 && unavailable.length === 0)
+        throw new WalletBuiltGroupExpiredError();
       throw new PostQuantumUnsupportedError();
     }
     // The Falcon signers must be the ones the review showed, before any fee
@@ -875,6 +922,45 @@ export class UnifiedTransactionSigner {
     // `null`), by the same eligibility rule the review screen showed.
     if (unavailable.length > 0) {
       plans = planAll(dappParams, unavailable);
+    }
+
+    // A wallet-built group keeps the fees its builder fixed: no dApp fee
+    // plan. Each Falcon slot must already pay the floor under a fresh quote,
+    // checked before any key is read.
+    if (walletBuilt) {
+      if (falcon.length === 0) return plans;
+      let quote: FeeQuote;
+      try {
+        const { NetworkService } = await import('@/services/network');
+        quote = await networkFeeQuote(
+          NetworkService.getInstance(boundNetworkId)
+        );
+      } catch {
+        throw new FalconSigningCheckError(
+          "Couldn't check the network fee. Go back and try again."
+        );
+      }
+      const isFalconSlot = plans.map(
+        (plan) => plan.action === 'sign' && falcon.includes(plan.sender)
+      );
+      const low = falconSlotsBelowFloor(
+        plans.map((plan) => (plan.action === 'sign' ? plan.txn : undefined)),
+        isFalconSlot,
+        quote
+      );
+      if (low.length > 0) {
+        const plan = plans[low[0]];
+        const txn = plan.action === 'sign' ? plan.txn : undefined;
+        throw new FalconFeeTooLowError(
+          txn?.fee ?? 0n,
+          txn ? falconMinimumFee(txn, quote) : 0n
+        );
+      }
+      return plans.map((plan, i) =>
+        plan.action === 'sign' && isFalconSlot[i]
+          ? { ...plan, falcon: true as const }
+          : plan
+      );
     }
 
     // The Falcon fee plan from the dApp's bytes, these routes and a fresh fee

@@ -3,7 +3,8 @@
  * refuses a falcon route unless the caller opts in. Only the paths the design
  * supports may opt in (TransactionService send/sign/rekey, ASA opt-in/out,
  * unifiedSigner transfers, rekeys, keyreg, app calls, and the batch signer
- * for a session-bound dApp batch only). This walks every source file's syntax
+ * for a session-bound dApp batch or a registered wallet-built group only).
+ * This walks every source file's syntax
  * tree and maps each use of the opt-in key to its file and enclosing
  * function, so a new opt-in anywhere else (the remote signer, messaging, the
  * batch planner) fails here.
@@ -36,7 +37,8 @@ const ALLOWED: Record<string, string[]> = {
     'signRekeyTransaction',
     'signKeyregTransaction',
     'signApplTransaction',
-    // Only for a batch bound to a dApp session; in-app batches refuse whole.
+    // Only for a batch bound to a dApp session or a registered wallet-built
+    // group; other in-app batches refuse whole.
     'signWalletConnectBatch',
   ],
 };
@@ -159,14 +161,17 @@ describe('post-quantum opt-in allow-list', () => {
     expect(banned).toEqual([]);
   });
 
-  it('the batch signer opts in only for a session-bound batch', () => {
+  it('the batch signer opts in only for a session-bound or wallet-built batch', () => {
     const text = fs.readFileSync(
       path.join(root, 'services/transactions/unifiedSigner.ts'),
       'utf8'
     );
+    // planBatch marks an entry Falcon only for a session-bound batch or a
+    // wallet-built group whose registration it took; any other in-app batch
+    // with a post-quantum signer is refused there.
     expect(text).toMatch(
       new RegExp(
-        `params\\.sessionBinding\\s*\\?\\s*\\(\\{\\s*${KEY}\\s*:\\s*true\\s*\\}\\s*as const\\)\\s*:\\s*undefined`
+        `params\\.sessionBinding\\s*\\|\\|\\s*params\\.walletBuiltFees\\s*\\?\\s*\\(\\{\\s*${KEY}\\s*:\\s*true\\s*\\}\\s*as const\\)\\s*:\\s*undefined`
       )
     );
   });
