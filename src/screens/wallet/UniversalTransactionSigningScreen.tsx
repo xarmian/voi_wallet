@@ -1386,6 +1386,7 @@ export function TransactionReview({
     feesSettled &&
     reviewedSigners.length > 0 &&
     (!hasDanger || dangerAcknowledged);
+  const signDisabled = !canSign;
 
   // The post-quantum warning's Continue runs the latest handleApprove, so
   // every check reruns on the current state.
@@ -2045,9 +2046,15 @@ export function TransactionReview({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.button, styles.approveButton]}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: signDisabled }}
+              style={[
+                styles.button,
+                styles.approveButton,
+                signDisabled && styles.approveButtonDisabled,
+              ]}
               onPress={handleApprove}
-              disabled={!canSign}
+              disabled={signDisabled}
             >
               <Text style={styles.approveButtonText}>
                 {requiresReviewUnlock || (grantValid && grantUnspent)
@@ -2358,6 +2365,9 @@ const createStyles = (theme: Theme) =>
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
+    },
+    approveButtonDisabled: {
+      opacity: 0.5,
     },
     approveButtonText: {
       fontSize: 16,

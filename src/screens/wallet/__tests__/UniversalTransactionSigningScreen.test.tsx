@@ -25,7 +25,13 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  */
 
 import React from 'react';
-import { Alert, AppState, type AppStateStatus } from 'react-native';
+import {
+  Alert,
+  AppState,
+  StyleSheet,
+  TouchableOpacity,
+  type AppStateStatus,
+} from 'react-native';
 import { render, waitFor, fireEvent, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
@@ -174,8 +180,10 @@ jest.mock('@/components/common/UniversalHeader', () => ({
   default: () => null,
 }));
 
+// The real styles hook over the mocked light theme, so the button styles render.
 jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
+  useThemedStyles: jest.requireActual('@/hooks/useThemedStyles')
+    .useThemedStyles,
   useThemeColors: () => ({}),
 }));
 
@@ -617,6 +625,68 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
         screen.getByText(/No account in this request can be signed/)
       ).toBeTruthy();
     });
+  });
+});
+
+describe('UniversalTransactionSigningScreen — approve button', () => {
+  const approveButton = (
+    screen: Pick<Awaited<ReturnType<typeof render>>, 'getByRole'>
+  ) => screen.getByRole('button', { name: /^Sign(?: with .+)?$/ });
+  // The opacity of the style the screen gives the Sign TouchableOpacity.
+  // TouchableOpacity animates its host view toward that opacity with the
+  // native driver, which never runs under jest, so the host view keeps its
+  // mount-time opacity; read the style the screen passes instead.
+  type FiberLike = {
+    elementType: unknown;
+    memoizedProps: { style?: unknown } | null;
+    return: FiberLike | null;
+  };
+  const opacityOf = (button: object) => {
+    let fiber = (button as { unstable_fiber: FiberLike | null }).unstable_fiber;
+    while (fiber && fiber.elementType !== TouchableOpacity) {
+      fiber = fiber.return;
+    }
+    if (!fiber) throw new Error('Sign is not a TouchableOpacity');
+    return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
+  };
+
+  it('is disabled and dimmed while nothing in the request can be signed', async () => {
+    const theirs = makeAccount('approve-dimmed').addr;
+    mockAccounts = [];
+
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, theirs, 1)) }],
+      approved: [theirs],
+      reviewedAccount: { address: theirs, label: 'Ghost' },
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/No account in this request can be signed/)
+      ).toBeTruthy();
+    });
+    const button = approveButton(screen);
+    expect(button).toBeDisabled();
+    expect(opacityOf(button)).toBe(0.5);
+    // Disabled from mount, so the rendered view sits at the dimmed opacity.
+    expect(StyleSheet.flatten(button.props.style).opacity).toBe(0.5);
+  });
+
+  it('is enabled and not dimmed once the request can be signed', async () => {
+    const a = makeAccount('approve-ready').addr;
+    mockAccounts = [walletAccount('Alpha', a)];
+    mockRoutes[a] = { kind: 'software', signingAddress: a };
+
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, a, 1)) }],
+      approved: [a],
+      reviewedAccount: { address: a, label: 'Alpha' },
+    });
+
+    await waitFor(() => expect(approveButton(screen)).toBeEnabled());
+    expect(opacityOf(approveButton(screen))).toBeUndefined();
   });
 });
 
