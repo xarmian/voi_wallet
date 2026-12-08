@@ -24,6 +24,7 @@ import * as LocalAuthentication from 'expo-local-authentication';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
+import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
 import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
 import { hapticNotify } from '@/utils/haptics';
@@ -392,6 +393,7 @@ export default function SignerAuthModal({
                     styles.numberText,
                     (isVerifying || isLocked) && styles.numberTextDisabled,
                   ]}
+                  maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
                 >
                   {key}
                 </Text>
