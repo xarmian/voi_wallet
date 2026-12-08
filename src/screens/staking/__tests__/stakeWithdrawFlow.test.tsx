@@ -346,6 +346,26 @@ describe('Stake', () => {
     expect(view.queryByTestId('stake-funds-error')).toBeNull();
   });
 
+  it('Max keeps the minimum balance a reward-token opt-in adds', async () => {
+    mockValidator.config.rewardTokenId = 99n;
+    try {
+      const view = await renderStake();
+      // 10,000 less the 0.24 headroom, five fees of 0.001 and the 0.1
+      // minimum balance the opt-in adds.
+      expect(view.getByText('Available to stake: 9,999.655 ALGO')).toBeTruthy();
+      await press(view, { text: 'Max' });
+      expect(view.getByTestId('stake-amount').props.value).toBe('9999.655');
+      await press(view, { id: 'stake-continue' });
+      expect(mockBuildStake).toHaveBeenCalledTimes(1);
+      expect(mockBuildStake.mock.calls[0][0]).toMatchObject({
+        amount: 9_999_655_000n,
+        optIn: true,
+      });
+    } finally {
+      mockValidator.config.rewardTokenId = 0n;
+    }
+  });
+
   it('a return from the signing screen drops the built group; Continue builds a new one', async () => {
     const view = await renderStake();
     await type(view, 'stake-amount', '2000');

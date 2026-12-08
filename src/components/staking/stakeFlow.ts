@@ -117,17 +117,27 @@ export function withdrawBlockText(
     : 'That is more than this pool holds for you.';
 }
 
+/** Minimum balance one asset opt-in adds to an account, in micro-ALGO. */
+export const ASSET_OPT_IN_MIN_BALANCE = 100_000n;
+
 /**
  * The largest stake the balance allows: spendable, less the fee headroom a
- * build may need, the group's fees and any storage fee. Never below 0.
+ * build may need, the group's fees, any storage fee and, when the group
+ * opts in to the reward token, the minimum balance that opt-in adds. Never
+ * below 0.
  */
 export function maxStakeable(input: {
   spendable: bigint;
   fees: bigint;
   storageFee: bigint;
+  optIn?: boolean;
 }): bigint {
   const left =
-    input.spendable - SIM_FEE_HEADROOM - input.fees - input.storageFee;
+    input.spendable -
+    SIM_FEE_HEADROOM -
+    input.fees -
+    input.storageFee -
+    (input.optIn ? ASSET_OPT_IN_MIN_BALANCE : 0n);
   return left > 0n ? left : 0n;
 }
 

@@ -156,6 +156,33 @@ describe('maxStakeable', () => {
       maxStakeable({ spendable: 1000n, fees: 4000n, storageFee: 0n })
     ).toBe(0n);
   });
+
+  it('also keeps the minimum balance a reward-token opt-in adds', () => {
+    expect(
+      maxStakeable({
+        spendable: 10n * ALGO,
+        fees: 5000n,
+        storageFee: 0n,
+        optIn: true,
+      })
+    ).toBe(10n * ALGO - 240_000n - 5000n - 100_000n);
+    expect(
+      maxStakeable({
+        spendable: 10n * ALGO,
+        fees: 5000n,
+        storageFee: 0n,
+        optIn: false,
+      })
+    ).toBe(10n * ALGO - 240_000n - 5000n);
+    expect(
+      maxStakeable({
+        spendable: 300_000n,
+        fees: 5000n,
+        storageFee: 0n,
+        optIn: true,
+      })
+    ).toBe(0n);
+  });
 });
 
 describe('signerBlockReason', () => {

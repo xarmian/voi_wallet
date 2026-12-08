@@ -227,7 +227,12 @@ function StakeAmount() {
   const fees = (STAKE_TXNS + (holdsToken ? 0n : 1n)) * feePer;
   const maxAmount =
     funds && storageFee !== null
-      ? maxStakeable({ spendable: funds.spendable, fees, storageFee })
+      ? maxStakeable({
+          spendable: funds.spendable,
+          fees,
+          storageFee,
+          optIn: !holdsToken,
+        })
       : null;
 
   let gatingMet: boolean | undefined;
@@ -327,6 +332,7 @@ function StakeAmount() {
           spendable: freshFunds.spendable,
           fees: (STAKE_TXNS + (optIn ? 1n : 0n)) * feePer,
           storageFee: storage,
+          optIn,
         }),
       });
       if (recheck.blocked) {
