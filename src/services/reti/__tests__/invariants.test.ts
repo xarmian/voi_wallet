@@ -29,7 +29,7 @@ const params = (
   fee: 1000n,
   minFee: 1000n,
   firstValid: 1000n,
-  lastValid: 2000n,
+  lastValid: 1200n,
   genesisID: 'mainnet-v1.0',
   genesisHash: GH,
   ...over,
@@ -279,8 +279,8 @@ describe('assertGroupInvariants', () => {
     expect(ruleOf(ungrouped, stakeCtx)).toBe('group');
   });
 
-  it('the validity window is at most 1000 rounds', () => {
-    const wide = { firstValid: 1000n, lastValid: 2001n };
+  it('the validity window is at most 200 rounds', () => {
+    const wide = { firstValid: 1000n, lastValid: 1201n };
     expect(ruleOf(stake({ pay: pay({ params: wide }) }), stakeCtx)).toBe(
       'validity'
     );

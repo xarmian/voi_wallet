@@ -49,8 +49,13 @@ import { verifyPool } from './verify';
 
 /** Fee headroom on the main call while simulating; also the extra-fee cap. */
 export const SIM_FEE_HEADROOM = 240_000n;
-/** The widest validity window a built group may have, in rounds. */
-export const MAX_VALIDITY_ROUNDS = 1000n;
+/**
+ * The validity window of a built group, in rounds. A pool reads
+ * blocks[firstValid - 11] when it rolls its bin over, and the AVM allows a
+ * block read only for rounds after lastValid - 1002, so the window must stay
+ * under 991 rounds. 200 is what Réti's own client uses for addStake.
+ */
+export const MAX_VALIDITY_ROUNDS = 200n;
 const FEE_UNIT = 1_000_000n;
 
 type CallSpec = AppCallSpec & { args: Uint8Array[]; note?: Uint8Array };

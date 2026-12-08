@@ -327,6 +327,15 @@ describe('mapSimulateFailure', () => {
     expect(error.kind).toBe(kind);
   });
 
+  it('shows the reason of an unknown failure, not the transaction id', () => {
+    const error = mapSimulateFailure(
+      'transaction K5O4AQTBHLIJZRCM6Y3Q722LR555R6DF67L5QBJZXSWKXVXM3FKA: logic eval error: inner tx 1 failed: logic eval error: round 70018043 is not available. Details: app=745046173, pc=4427'
+    );
+    expect(error.kind).toBe('simulateFailed');
+    expect(error.message).toContain('round 70018043 is not available');
+    expect(error.message).not.toContain('K5O4AQTB');
+  });
+
   it('keeps only a sanitized copy of an unknown message', () => {
     const error = mapSimulateFailure('weird‮' + 'x'.repeat(200));
     expect(error.message).not.toContain('‮');

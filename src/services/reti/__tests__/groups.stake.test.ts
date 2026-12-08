@@ -22,7 +22,11 @@ jest.mock('@/services/network/activeNetwork', () => {
   };
 });
 
-import { buildStakeGroup, SIM_FEE_HEADROOM } from '../groups';
+import {
+  buildStakeGroup,
+  MAX_VALIDITY_ROUNDS,
+  SIM_FEE_HEADROOM,
+} from '../groups';
 import { RetiError } from '../errors';
 import { falconMinimumFee } from '@/services/transactions/pqFees';
 import {
@@ -293,14 +297,17 @@ describe('buildStakeGroup', () => {
     expect(algosdk.bytesToBigInt(args[2])).toBe(31566704n);
   });
 
-  it('keeps the validity window within 1000 rounds', async () => {
+  it('keeps the window narrow enough for the pool to read block firstValid - 11', async () => {
+    // The pool reads blocks[firstValid - 11]; the AVM allows a block read
+    // only for rounds after lastValid - 1002.
     const node = fakeNode([ok()], {
       apps,
       params: { firstValid: 100n, lastValid: 5000n },
     });
     const built = await buildStakeGroup(input(node));
-    decodeAll(built.transactions).forEach((t) =>
-      expect(t.lastValid - t.firstValid).toBeLessThanOrEqual(1000n)
-    );
+    decodeAll(built.transactions).forEach((t) => {
+      expect(t.lastValid - 1002n).toBeLessThan(t.firstValid - 11n);
+      expect(t.lastValid - t.firstValid).toBe(MAX_VALIDITY_ROUNDS);
+    });
   });
 });
