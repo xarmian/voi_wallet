@@ -284,14 +284,15 @@ function WithdrawStake() {
     setReview(null);
     setPhase('edit');
   }, []);
-  const signBuilt = useSignBuiltGroup({
+  const { sign: signBuilt, submitting } = useSignBuiltGroup({
     account,
     title: 'Confirm withdrawal',
     onSigned: submit,
     onReturn,
   });
   const onSign = () => {
-    if (!review) return;
+    // A signed group is still being sent: nothing else is signed meanwhile.
+    if (!review || submitting) return;
     if (!signBuilt(review.group)) {
       setReview(null);
       setPhase('edit');
@@ -352,6 +353,7 @@ function WithdrawStake() {
           label="Sign and withdraw"
           variant="primary"
           fullWidth
+          disabled={submitting}
           onPress={onSign}
           testID="withdraw-sign"
         />
@@ -441,11 +443,17 @@ function WithdrawStake() {
             )}
             <View style={styles.actions}>
               <GlassButton
-                label={phase === 'building' ? 'Preparing…' : 'Continue'}
+                label={
+                  submitting
+                    ? 'Sending…'
+                    : phase === 'building'
+                      ? 'Preparing…'
+                      : 'Continue'
+                }
                 variant="primary"
                 fullWidth
                 loading={phase === 'building'}
-                disabled={!canContinue}
+                disabled={!canContinue || submitting}
                 onPress={() => void onContinue()}
                 testID="withdraw-continue"
               />

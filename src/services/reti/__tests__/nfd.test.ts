@@ -153,6 +153,33 @@ describe('findOwnedNfdSegment', () => {
   });
 });
 
+describe('findOwnedNfdSegment cancellation', () => {
+  it('aborts the request when the deadline passes', async () => {
+    jest.useFakeTimers();
+    try {
+      let signal: AbortSignal | undefined;
+      const fetchImpl = jest.fn((_url: string, init?: RequestInit) => {
+        signal = init?.signal ?? undefined;
+        return new Promise<never>(() => {});
+      });
+      const asked = findOwnedNfdSegment({
+        apiUrl: 'https://api.nf.domains',
+        rootNfdAppId: ROOT,
+        address: ADDRESS,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      });
+      asked.catch(() => {});
+      expect(signal).toBeDefined();
+      expect(signal?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      await expect(asked).rejects.toBeInstanceOf(RetiError);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe('nfdApiUrlFor', () => {
   it('is pinned per network in config', () => {
     expect(nfdApiUrlFor('algorand-mainnet')).toBe('https://api.nf.domains');

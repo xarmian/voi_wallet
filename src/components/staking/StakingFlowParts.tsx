@@ -168,7 +168,10 @@ export function buildErrorText(error: unknown): string {
  * built again). When this screen is back in focus without a submitted
  * result (Reject, back, or a failure there), the group handed over is
  * dropped: its registration is released and `onReturn` clears the summary,
- * so the next Continue builds and registers a fresh group.
+ * so the next Continue builds and registers a fresh group. While a signed
+ * group is being sent, `submitting` is true: the screen keeps Continue and
+ * Sign off, and a return waits for the send. A send that ends without
+ * success while this screen is in focus drops the group then.
  */
 export function useSignBuiltGroup(options: {
   account: AccountMetadata | null | undefined;
@@ -179,23 +182,41 @@ export function useSignBuiltGroup(options: {
   const navigation = useNavigation<Nav>();
   const { account, title, onSigned, onReturn } = options;
   const handedOver = useRef<BuiltStakingGroup | null>(null);
+  const sending = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const drop = useCallback(() => {
+    const built = handedOver.current;
+    if (!built) return;
+    handedOver.current = null;
+    releaseWalletBuiltGroup(built.transactions, built.networkId);
+    onReturn();
+  }, [onReturn]);
   useFocusEffect(
     useCallback(() => {
-      const built = handedOver.current;
-      if (!built) return;
-      handedOver.current = null;
-      releaseWalletBuiltGroup(built.transactions, built.networkId);
-      onReturn();
-    }, [onReturn])
+      // A send in flight decides what happens to the group when it ends.
+      if (sending.current) return;
+      drop();
+    }, [drop])
   );
-  return useCallback(
+  const sign = useCallback(
     (built: BuiltStakingGroup): boolean => {
+      if (sending.current) return false;
       if (!account || !isWalletBuiltGroup(built.transactions, built.networkId))
         return false;
       const callbackId = registerNavigationCallbacks({
         onSuccess: async (result) => {
           releaseWalletBuiltGroup(built.transactions, built.networkId);
-          await onSigned(result);
+          sending.current = true;
+          setSubmitting(true);
+          let sent = false;
+          try {
+            sent = (await onSigned(result)) === true;
+          } finally {
+            sending.current = false;
+            setSubmitting(false);
+            // Not sent, and the user is already back here: drop it now.
+            if (!sent && navigation.isFocused()) drop();
+          }
         },
         onReject: async () => {
           navigation.goBack();
@@ -213,8 +234,9 @@ export function useSignBuiltGroup(options: {
       });
       return true;
     },
-    [account, title, onSigned, navigation]
+    [account, title, onSigned, navigation, drop]
   );
+  return { sign, submitting };
 }
 
 export function SummaryRow({

@@ -50,20 +50,26 @@ export async function findOwnedNfdSegment(options: {
   url.searchParams.set('state', 'owned');
   url.searchParams.set('view', 'brief');
   url.searchParams.set('limit', '1');
-  // One deadline for the headers and the body: a stalled body times out too.
+  // One deadline for the headers and the body: a stalled body times out too,
+  // and the request is aborted then rather than left open.
+  const controller = new AbortController();
   const body = await withTimeout(
     (async () => {
       const response = await fetchImpl(url.toString(), {
         method: 'GET',
         credentials: 'omit',
         headers: { Accept: 'application/json' },
+        signal: controller.signal,
       });
       if (!response.ok)
         throw new RetiError('readFailed', "Couldn't check with NFDomains.");
       return (await response.json()) as { nfds?: unknown };
     })(),
     READ_TIMEOUT_MS,
-    () => new RetiError('timeout', 'NFDomains took too long to answer.')
+    () => {
+      controller.abort();
+      return new RetiError('timeout', 'NFDomains took too long to answer.');
+    }
   );
   const records = Array.isArray(body?.nfds) ? body.nfds : [];
   for (const record of records as Record<string, unknown>[]) {

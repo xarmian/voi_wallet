@@ -26,6 +26,7 @@ import {
   isWalletBuiltGroup,
   registerWalletBuiltGroup,
 } from '@/services/transactions/walletBuiltGroups';
+import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 
 const NET = NetworkId.ALGORAND_MAINNET;
 const ADDRESS = algosdk.encodeAddress(new Uint8Array(32).fill(9));
@@ -42,12 +43,14 @@ const mockNavigation = {
   navigate: jest.fn(),
   goBack: jest.fn(),
   dispatch: jest.fn(),
+  isFocused: jest.fn(() => true),
 };
 const mockFocusListeners = new Set<() => void>();
 const mockLoadAccountFunds = jest.fn();
 const mockLoadStakerInfos = jest.fn();
 const mockBuildStake = jest.fn();
 const mockBuildWithdraw = jest.fn();
+const mockSubmit = jest.fn(async (_result: unknown) => true);
 const mockStoreActions = {
   loadValidators: jest.fn(),
   lookupValidator: jest.fn(),
@@ -176,7 +179,7 @@ jest.mock('@/components/staking/hooks', () => ({
   useNfdSegmentCheck: () => mockNfd,
 }));
 jest.mock('@/components/staking/useStakingSubmit', () => ({
-  useStakingSubmit: () => jest.fn(async () => true),
+  useStakingSubmit: () => mockSubmit,
 }));
 jest.mock('@/services/secure/keyManager', () => ({
   SecureKeyManager: {
@@ -274,7 +277,39 @@ beforeEach(() => {
   mockBuildStake.mockImplementation(async () => builtGroup('stake'));
   mockBuildWithdraw.mockReset();
   mockBuildWithdraw.mockImplementation(async () => builtGroup('withdraw'));
+  mockSubmit.mockReset();
+  mockSubmit.mockImplementation(async () => true);
 });
+
+/**
+ * Sign the group handed to the signing screen and start its submit, which
+ * stays in flight until the returned `settle` is called with its outcome.
+ */
+const signAndHoldSubmit = async () => {
+  let settle: (sent: boolean) => void = () => {};
+  mockSubmit.mockImplementationOnce(
+    () =>
+      new Promise<boolean>((resolve) => {
+        settle = resolve;
+      })
+  );
+  const params = mockNavigation.navigate.mock.calls.at(-1)?.[1] as {
+    callbackId: string;
+  };
+  const callbacks = getNavigationCallbacks(params.callbackId);
+  let sending: Promise<void> | undefined;
+  await act(async () => {
+    sending = callbacks?.onSuccess?.({ signedTransactions: ['c2lnbmVk'] });
+  });
+  return {
+    settle: async (sent: boolean) => {
+      await act(async () => {
+        settle(sent);
+        await sending;
+      });
+    },
+  };
+};
 
 describe('Stake', () => {
   beforeEach(() => {
@@ -343,6 +378,37 @@ describe('Stake', () => {
   });
 });
 
+describe('Stake while a signed group is being sent', () => {
+  beforeEach(() => {
+    mockRouteParams = { networkId: NET, validatorId: '7' };
+  });
+
+  it('a return keeps the flow blocked until the send settles; a failed send then drops the group', async () => {
+    const view = await render(<StakeAmountScreen />);
+    await act(async () => {});
+    await type(view, 'stake-amount', '2000');
+    await press(view, { id: 'stake-continue' });
+    await press(view, { id: 'stake-sign' });
+    const held = await signAndHoldSubmit();
+
+    // Back while the send is in flight: nothing can build or sign again.
+    await focus();
+    const sign = view.queryByTestId('stake-sign');
+    const next = sign ?? view.getByTestId('stake-continue');
+    expect(next.props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(next);
+    expect(mockBuildStake).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
+
+    // The send failed: the group is dropped and Continue builds afresh.
+    await held.settle(false);
+    expect(view.queryByTestId('stake-sign')).toBeNull();
+    expect(disabled(view, 'stake-continue')).toBe(false);
+    await press(view, { id: 'stake-continue' });
+    expect(mockBuildStake).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('Withdraw', () => {
   beforeEach(() => {
     mockRouteParams = {
@@ -397,5 +463,21 @@ describe('Withdraw', () => {
     expect(view.queryByTestId('withdraw-sign')).toBeNull();
     await press(view, { id: 'withdraw-continue' });
     expect(mockBuildWithdraw).toHaveBeenCalledTimes(2);
+  });
+
+  it('a return while the withdrawal is being sent keeps the flow blocked', async () => {
+    const view = await renderWithdraw();
+    await type(view, 'withdraw-amount', '500');
+    await press(view, { id: 'withdraw-continue' });
+    await press(view, { id: 'withdraw-sign' });
+    const held = await signAndHoldSubmit();
+    await focus();
+    const sign = view.queryByTestId('withdraw-sign');
+    const next = sign ?? view.getByTestId('withdraw-continue');
+    expect(next.props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(next);
+    expect(mockBuildWithdraw).toHaveBeenCalledTimes(1);
+    expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
+    await held.settle(true);
   });
 });
