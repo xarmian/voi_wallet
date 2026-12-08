@@ -3,7 +3,13 @@
  * here, a summary row, the text of a build error, and handing a built group
  * to the signing screen.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -163,14 +169,34 @@ export function buildErrorText(error: unknown): string {
 }
 
 /**
+ * Whether a signed staking group is being sent anywhere in the app. One at a
+ * time: every Stake and Withdraw screen, including one opened again while
+ * an earlier screen's send is still running, waits for it to end.
+ */
+let stakingSendInFlight = false;
+const sendListeners = new Set<() => void>();
+function setStakingSendInFlight(value: boolean): void {
+  stakingSendInFlight = value;
+  sendListeners.forEach((listener) => listener());
+}
+function subscribeStakingSend(listener: () => void): () => void {
+  sendListeners.add(listener);
+  return () => {
+    sendListeners.delete(listener);
+  };
+}
+export const isStakingSendInFlight = (): boolean => stakingSendInFlight;
+
+/**
  * Hand `built` to the signing screen as a wallet-built group. Returns false,
  * without navigating, when its registration has lapsed (the summary must be
  * built again). When this screen is back in focus without a submitted
  * result (Reject, back, or a failure there), the group handed over is
  * dropped: its registration is released and `onReturn` clears the summary,
  * so the next Continue builds and registers a fresh group. While a signed
- * group is being sent, `submitting` is true: the screen keeps Continue and
- * Sign off, and a return waits for the send. A send that ends without
+ * group is being sent, from this screen or any other, `submitting` is
+ * true: the screen keeps Continue and Sign off, and a return to the screen
+ * that sent it waits for the send. A send that ends without
  * success while this screen is in focus drops the group then.
  */
 export function useSignBuiltGroup(options: {
@@ -183,7 +209,10 @@ export function useSignBuiltGroup(options: {
   const { account, title, onSigned, onReturn } = options;
   const handedOver = useRef<BuiltStakingGroup | null>(null);
   const sending = useRef(false);
-  const [submitting, setSubmitting] = useState(false);
+  const submitting = useSyncExternalStore(
+    subscribeStakingSend,
+    isStakingSendInFlight
+  );
   const drop = useCallback(() => {
     const built = handedOver.current;
     if (!built) return;
@@ -200,20 +229,20 @@ export function useSignBuiltGroup(options: {
   );
   const sign = useCallback(
     (built: BuiltStakingGroup): boolean => {
-      if (sending.current) return false;
+      if (sending.current || isStakingSendInFlight()) return false;
       if (!account || !isWalletBuiltGroup(built.transactions, built.networkId))
         return false;
       const callbackId = registerNavigationCallbacks({
         onSuccess: async (result) => {
           releaseWalletBuiltGroup(built.transactions, built.networkId);
           sending.current = true;
-          setSubmitting(true);
+          setStakingSendInFlight(true);
           let sent = false;
           try {
             sent = (await onSigned(result)) === true;
           } finally {
             sending.current = false;
-            setSubmitting(false);
+            setStakingSendInFlight(false);
             // Not sent, and the user is already back here: drop it now.
             if (!sent && navigation.isFocused()) drop();
           }

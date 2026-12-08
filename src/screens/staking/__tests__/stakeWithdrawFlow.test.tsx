@@ -409,6 +409,50 @@ describe('Stake while a signed group is being sent', () => {
   });
 });
 
+describe('One staking send at a time, across screens', () => {
+  const stakeParams = { networkId: NET, validatorId: '7' };
+  const withdrawParams = {
+    networkId: NET,
+    validatorId: '7',
+    poolAppId: '1000',
+    poolId: '1',
+  };
+
+  it('a new Stake or Withdraw screen stays blocked while another one is sending', async () => {
+    mockRouteParams = stakeParams;
+    const view = await render(<StakeAmountScreen key="first" />);
+    await act(async () => {});
+    await type(view, 'stake-amount', '2000');
+    await press(view, { id: 'stake-continue' });
+    await press(view, { id: 'stake-sign' });
+    const held = await signAndHoldSubmit();
+
+    // The user leaves that screen while the send is still running, and
+    // opens Stake again: a new mount of the screen.
+    await view.rerender(<StakeAmountScreen key="again" />);
+    await act(async () => {});
+    await type(view, 'stake-amount', '2000');
+    expect(disabled(view, 'stake-continue')).toBe(true);
+    await fireEvent.press(view.getByTestId('stake-continue'));
+    expect(mockBuildStake).toHaveBeenCalledTimes(1);
+
+    // Or opens Withdraw.
+    mockRouteParams = withdrawParams;
+    await view.rerender(<WithdrawStakeScreen key="withdraw" />);
+    await act(async () => {});
+    await type(view, 'withdraw-amount', '500');
+    expect(disabled(view, 'withdraw-continue')).toBe(true);
+
+    // Once the send settles, a new flow may start.
+    await held.settle(true);
+    mockRouteParams = stakeParams;
+    await view.rerender(<StakeAmountScreen key="after" />);
+    await act(async () => {});
+    await type(view, 'stake-amount', '2000');
+    expect(disabled(view, 'stake-continue')).toBe(false);
+  });
+});
+
 describe('Withdraw', () => {
   beforeEach(() => {
     mockRouteParams = {
