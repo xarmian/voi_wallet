@@ -2,8 +2,9 @@
  * Submitting a signed stake or withdraw group, as the swap does: refuse a
  * group with a declined slot, withhold the send after a lock or background
  * since signing, check the network is still the one built on (no await
- * between that check and the submit), then announce, refresh the stakes
- * and balances now and again after 5 s, and open My stakes.
+ * between that check and the submit), then announce, refresh the stakes,
+ * the validator list and balances now and again after 5 s, and open My
+ * stakes.
  */
 import { useCallback } from 'react';
 import { Alert } from 'react-native';
@@ -49,6 +50,7 @@ interface SigningResult {
 export function useStakingSubmit(target: StakingSubmitTarget) {
   const navigation = useNavigation();
   const loadMyStakes = useStakingStore((s) => s.loadMyStakes);
+  const loadValidators = useStakingStore((s) => s.loadValidators);
 
   return useCallback(
     async (raw: unknown): Promise<boolean> => {
@@ -121,6 +123,7 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
 
       const refresh = () => {
         void loadMyStakes(address, { force: true });
+        void loadValidators({ force: true });
         const store = useWalletStore.getState();
         void store.loadAccountBalance(accountId, true);
         void store.refreshAllBalances();
@@ -145,6 +148,6 @@ export function useStakingSubmit(target: StakingSubmitTarget) {
       );
       return true;
     },
-    [target, loadMyStakes, navigation]
+    [target, loadMyStakes, loadValidators, navigation]
   );
 }
