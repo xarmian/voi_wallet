@@ -15,6 +15,11 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+const mockExpoFetch = jest.fn();
+jest.mock('expo/fetch', () => ({
+  fetch: (...args: unknown[]) => mockExpoFetch(...args),
+}));
+
 import algosdk from 'algosdk';
 import { getNetworkConfig } from '@/services/network/config';
 import { findOwnedNfdSegment, nfdApiUrlFor } from '../nfd';
@@ -77,19 +82,36 @@ describe('findOwnedNfdSegment', () => {
     expect(mockSetItem).not.toHaveBeenCalled();
   });
 
-  it('refuses a redirect, so the request stays on the pinned host', async () => {
-    const fetchImpl = jest.fn(() => answer(owned()));
+  it('never follows a redirect, so the request stays on the pinned host', async () => {
+    // React Native's own fetch can't refuse a redirect; expo/fetch with
+    // 'manual' hands the 3xx back, and it is refused.
+    mockExpoFetch.mockImplementationOnce(() => answer(owned()));
     await findOwnedNfdSegment({
       apiUrl: 'https://api.nf.domains',
       rootNfdAppId: ROOT,
       address: ADDRESS,
-      fetchImpl,
     });
-    const [, init] = fetchImpl.mock.calls[0] as unknown as [
+    expect(mockExpoFetch).toHaveBeenCalledTimes(1);
+    const [, init] = mockExpoFetch.mock.calls[0] as unknown as [
       string,
       RequestInit,
     ];
-    expect(init?.redirect).toBe('error');
+    expect(init?.redirect).toBe('manual');
+    expect(init?.credentials).toBe('omit');
+
+    const json = jest.fn();
+    const fetchImpl = jest.fn(() =>
+      Promise.resolve({ ok: false, status: 302, json } as unknown as Response)
+    );
+    await expect(
+      findOwnedNfdSegment({
+        apiUrl: 'https://api.nf.domains',
+        rootNfdAppId: ROOT,
+        address: ADDRESS,
+        fetchImpl,
+      })
+    ).rejects.toMatchObject({ kind: 'readFailed' });
+    expect(json).not.toHaveBeenCalled();
   });
 
   it('is 0 when the address owns no segment', async () => {
@@ -213,14 +235,13 @@ describe('useNfdSegmentCheck', () => {
     entryGatingType: 4n,
     entryGatingAssets: [ROOT, 0n, 0n, 0n],
   });
-  let fetchSpy: jest.SpyInstance;
+  // The app's request goes through expo/fetch (redirects never followed).
+  const fetchSpy = mockExpoFetch;
   beforeEach(() => {
     mockSetItem.mockClear();
-    fetchSpy = jest
-      .spyOn(globalThis, 'fetch')
-      .mockImplementation(() => answer(owned()));
+    mockExpoFetch.mockReset();
+    mockExpoFetch.mockImplementation(() => answer(owned()));
   });
-  afterEach(() => fetchSpy.mockRestore());
 
   it('sends nothing until asked; then one request to the pinned host', async () => {
     const { result } = await renderHook(() =>

@@ -9,6 +9,7 @@
  * Portions adapted from Réti (https://github.com/algorandfoundation/reti),
  * Copyright (c) 2024 Algorand Foundation, MIT License. See LICENSE.reti.txt.
  */
+import { fetch as expoFetch } from 'expo/fetch';
 import { getNetworkConfig } from '@/services/network/config';
 import { withTimeout } from '@/utils/withTimeout';
 import { READ_TIMEOUT_MS, RetiError } from './errors';
@@ -43,7 +44,7 @@ export async function findOwnedNfdSegment(options: {
   fetchImpl?: typeof fetch;
 }): Promise<bigint> {
   const { apiUrl, rootNfdAppId, address } = options;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const fetchImpl = options.fetchImpl ?? (expoFetch as unknown as typeof fetch);
   const url = new URL('/nfd/v2/search', apiUrl);
   url.searchParams.set('parentAppID', rootNfdAppId.toString());
   url.searchParams.set('owner', address);
@@ -58,8 +59,10 @@ export async function findOwnedNfdSegment(options: {
       const response = await fetchImpl(url.toString(), {
         method: 'GET',
         credentials: 'omit',
-        // A redirect would take the request off the pinned host.
-        redirect: 'error',
+        // A redirect would take the request off the pinned host. React
+        // Native's own fetch can't refuse one; expo/fetch hands a 3xx back
+        // with 'manual', and it is refused below (not ok).
+        redirect: 'manual',
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });
