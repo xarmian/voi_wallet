@@ -508,6 +508,7 @@ describe('Withdraw', () => {
     await press(view, { id: 'withdraw-continue' });
     expect(mockBuildWithdraw.mock.calls[0][0].amount).toBe(500n * ALGO);
     expect(view.getByText('Back to you')).toBeTruthy();
+    expect(view.getByLabelText('Back to you: 500 ALGO')).toBeTruthy();
     expect(view.queryByText('Back to you, at least')).toBeNull();
   });
 
