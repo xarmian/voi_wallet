@@ -28,6 +28,7 @@ import {
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
+import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
 import { useAuth } from '@/contexts/AuthContext';
 import { AccountSecureStorage } from '@/services/secure';
 import type { PinThrottleState } from '@/services/secure';
@@ -798,7 +799,14 @@ export default function LockScreen({
                   onPress={() => handleNumberPress(item)}
                   disabled={inputDisabled}
                 >
-                  <Text style={styles.keypadButtonText}>{item}</Text>
+                  <Text
+                    style={styles.keypadButtonText}
+                    maxFontSizeMultiplier={
+                      KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER
+                    }
+                  >
+                    {item}
+                  </Text>
                 </TouchableOpacity>
               );
             })}

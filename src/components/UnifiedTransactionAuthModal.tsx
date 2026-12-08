@@ -15,6 +15,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
+import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
 import {
   TransactionAuthController,
   TransactionAuthState_Interface,
@@ -517,6 +518,9 @@ export default function UnifiedTransactionAuthModal({
                       styles.numberText,
                       authState.isLocked && styles.numberTextDisabled,
                     ]}
+                    maxFontSizeMultiplier={
+                      KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER
+                    }
                   >
                     {key}
                   </Text>
