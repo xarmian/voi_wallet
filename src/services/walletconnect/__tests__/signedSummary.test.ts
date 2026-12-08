@@ -64,18 +64,28 @@ it('DEFECT undecodable signed bytes list the entry with no id and never throw', 
   ]);
 });
 
-it('DEFECT a reviewed list of another length lists every non-null entry, without amounts', () => {
-  const summary = buildSignedSummary({
-    signed: [b64(pay.signTxn(owner.sk)), null, b64(axfer.signTxn(owner.sk))],
-    reviewed: [{ signs: false, amount: '1 VOI' }],
-    networkId: net,
-  });
-  expect(summary.total).toBe(3);
-  expect(summary.entries).toEqual([
-    { typeLabel: 'Payment', txId: pay.txID() },
-    { typeLabel: 'Asset transfer', txId: axfer.txID() },
-  ]);
-});
+it.each([
+  ['of another length', [{ signs: false, amount: '1 VOI' }]],
+  ['missing', undefined],
+  ['not a list', { 0: { signs: true } }],
+])(
+  'DEFECT a reviewed list %s lists no entry, since none is known to be signed here, and still counts them all',
+  (_name, reviewed) => {
+    // The second entry is a pre-signed passthrough the wallet did not sign.
+    const pool = makeAccount('signed-summary-pool');
+    const presigned = paymentTxn(pool.addr);
+    const summary = buildSignedSummary({
+      signed: [
+        b64(pay.signTxn(owner.sk)),
+        b64(presigned.signTxn(pool.sk)),
+        null,
+      ],
+      reviewed,
+      networkId: net,
+    });
+    expect(summary).toEqual({ networkId: net, total: 3, entries: [] });
+  }
+);
 
 it('DEFECT entries the reviewed list marks as not signed here are counted, not listed', () => {
   const summary = buildSignedSummary({

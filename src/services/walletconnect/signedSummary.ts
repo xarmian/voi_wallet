@@ -57,8 +57,10 @@ function describeSigned(entry: unknown): {
 
 /**
  * What a signed answer contains, for the result shown once it reached the
- * dApp. Entry i is listed when the answer carries it and, if `reviewed` is
- * index-aligned with the answer, the review showed this wallet signing it.
+ * dApp. Entry i is listed when the answer carries it and the review, index-
+ * aligned with the answer, showed this wallet signing it. Without an aligned
+ * review no entry is known to be this wallet's (a pre-signed passthrough
+ * looks the same), so none is listed; `total` still counts them all.
  * Never throws.
  */
 export function buildSignedSummary({
@@ -73,14 +75,13 @@ export function buildSignedSummary({
   const list: unknown[] = Array.isArray(signed) ? signed : [];
   const entries: SignedEntry[] = [];
   try {
-    const review =
-      Array.isArray(reviewed) && reviewed.length === list.length
-        ? (reviewed as Partial<ReviewedEntry>[])
-        : null;
+    if (!Array.isArray(reviewed) || reviewed.length !== list.length)
+      return { networkId, entries, total: list.length };
+    const review = reviewed as Partial<ReviewedEntry>[];
     list.forEach((entry, index) => {
       if (entry === null || entry === undefined) return;
-      const shown = review?.[index];
-      if (review && shown?.signs !== true) return;
+      const shown = review[index];
+      if (shown?.signs !== true) return;
       const amount =
         typeof shown?.amount === 'string' && shown.amount !== ''
           ? shown.amount

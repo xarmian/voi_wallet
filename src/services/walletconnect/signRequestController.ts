@@ -443,16 +443,24 @@ export class SignRequestController {
     } catch (error) {
       reviewGrant.leave(requestKey);
       console.error('Failed to load transaction request:', redactError(error));
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to parse transaction request';
       const reason =
         error instanceof WalletConnectLoadError ? error.reason : 'load-failed';
       this.settleExit(reason);
-      // Route to the dedicated error screen (replace, so the user cannot return
-      // to this now-empty screen) rather than showing an alert on a blank page.
-      surface.presentError(message);
+      // Only our own fixed load-error copy reaches the result. An unsupported
+      // method's text names the dApp's method, and any other error's text is
+      // arbitrary, so both get fixed copy instead.
+      if (
+        error instanceof WalletConnectLoadError &&
+        error.reason !== 'unsupported-method'
+      )
+        surface.presentError(error.message);
+      else
+        surface.presentError(
+          "Couldn't open this request",
+          error instanceof WalletConnectLoadError
+            ? "This wallet can't handle this kind of request."
+            : 'Try again in the dApp.'
+        );
     }
   };
 
@@ -631,6 +639,9 @@ export class SignRequestController {
   // Keep the guard set through removal: coordinator echoes and later ends do
   // not take a second queued request, even after the first advance completes.
   // `shown` is the review's description of the ending, shown as the result.
+  // It goes on the card in the same turn as the close, not after the dApp is
+  // answered: that answer can take a relay round trip, and the person may
+  // leave the card meanwhile.
   private endAndAdvance = async (
     reason: ExitReason = 'declined',
     shown?: EndDescription
@@ -639,8 +650,9 @@ export class SignRequestController {
     if (this.rejecting) return;
     this.rejecting = true;
     this.settled = true;
-    await coordinator.settle(ref, reason);
+    const settling = coordinator.settle(ref, reason);
     if (shown) this.surface.presentError(shown.title, shown.message);
+    await settling;
     await this.advanceAfterEnd();
   };
 

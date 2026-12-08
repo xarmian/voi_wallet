@@ -111,7 +111,11 @@ const event = () => ({
     request: { method: 'algo_signTxn', params: [entries] },
   },
 });
-const signed = { signedTransactions: ['signed-fixture'] };
+// The review screen always reports what it showed, index-aligned.
+const signed = {
+  signedTransactions: ['signed-fixture'],
+  reviewed: [{ signs: true }],
+};
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -406,11 +410,6 @@ it.each([
     'unsupported-accounts',
     'No account available to sign this request',
   ],
-  [
-    'unsupported method',
-    'unsupported-method',
-    'Unsupported request method: unsupported',
-  ],
 ] as const)(
   'DEFECT load failure %s settles right reason and shows exactly one error',
   async (name, reason, message) => {
@@ -424,8 +423,6 @@ it.each([
     if (name === 'no approved account') mockApproved = [];
     if (name === 'no signing account')
       mockAccounts.mockResolvedValue([otherAccount]);
-    if (name === 'unsupported method')
-      request.params.request.method = 'unsupported';
     const h = await setup(input, name === 'v1 ambiguous chain' ? 1 : undefined);
     await h.controller.start();
     await flush();
@@ -435,6 +432,39 @@ it.each([
     expect(h.surface.presentError.mock.calls).toEqual([[message]]);
     expect(h.surface.presentReview).not.toHaveBeenCalled();
     expect(reviewGrant.leave).toHaveBeenCalledWith('["fixture","42"]');
+  }
+);
+it.each([
+  [
+    'an unsupported method named by the dApp',
+    'unsupported-method',
+    "This wallet can't handle this kind of request.",
+  ],
+  ['a runtime error', 'load-failed', 'Try again in the dApp.'],
+] as const)(
+  'DEFECT load failure from %s shows fixed copy, never its text',
+  async (name, reason, message) => {
+    const request = event();
+    const method = 'evil‮method\nPay now: wallet approved';
+    if (name === 'a runtime error')
+      (request.params as { request: unknown }).request = null;
+    else request.params.request.method = method;
+    const h = await setup(request);
+    await h.controller.start();
+    await flush();
+    expect(coordinator.settle).toHaveBeenCalledWith(ref, reason);
+    expect(coordinator.settle).toHaveBeenCalledTimes(1);
+    expectAnswer(reason);
+    expect(h.surface.presentError.mock.calls).toEqual([
+      ["Couldn't open this request", message],
+    ]);
+    const shown = JSON.stringify(h.surface.presentError.mock.calls);
+    expect(shown).not.toContain('evil');
+    expect(shown).not.toContain('‮');
+    expect(shown).not.toContain('Pay now');
+    expect(shown).not.toContain('Unsupported request method');
+    expect(shown).not.toContain('Cannot read');
+    expect(shown).not.toContain('null');
   }
 );
 it.each(['handled', 'expired', 'unavailable'] as const)(
@@ -653,7 +683,9 @@ it('REGRESSION takeNext throw from closed admission is caught as load failure', 
   jest.spyOn(coordinator, 'ensureOpen').mockResolvedValue('handled');
   h.surface.takeNext.mockRejectedValue(new Error('surface failed'));
   await h.controller.start();
-  expect(h.surface.presentError.mock.calls).toEqual([['surface failed']]);
+  expect(h.surface.presentError.mock.calls).toEqual([
+    ["Couldn't open this request", 'Try again in the dApp.'],
+  ]);
   expect(coordinator.settle).toHaveBeenCalledWith(ref, 'load-failed');
 });
 it('REGRESSION v2 signing params exactly bind approved owned sender and active peer', async () => {
@@ -982,6 +1014,56 @@ describe('one result card in the host', () => {
     expect(queue.getSnapshot().head).toBeNull();
     queue.__resetForTests();
   });
+
+  it.each([false, true])(
+    'DEFECT the description is on the card while the dApp is still being answered, and a dismiss then loses nothing (request waiting: %s)',
+    async (withNext) => {
+      const sending = deferred<void>();
+      mockReject.mockImplementationOnce(() => sending.promise);
+      const { queue, session } = await hostHead();
+      const endedRef = ref;
+      const nextRequest = { ...event(), id: 43 };
+      const nextRef = requestRefFor(nextRequest, 2);
+      if (withNext) {
+        await coordinator.admit(nextRef);
+        queue.push({
+          ref: nextRef,
+          payload: nextRequest,
+          firstSeenMs: Date.now(),
+        });
+      }
+      await session.controller!.start();
+      const shown = {
+        title: 'Signing failed',
+        message: "Couldn't sign. Try again in the dApp.",
+      };
+      const ending = mockCallbacks.onEnd('sign-failed', undefined, shown);
+      // On the card from the moment it appears, before any await.
+      expect(queue.getSnapshot().result).toMatchObject({
+        ref: endedRef,
+        ...shown,
+      });
+      await flush();
+      // The dApp's answer is still in flight.
+      expect(mockReject).toHaveBeenCalledTimes(1);
+      expect(queue.getSnapshot().result).toMatchObject({
+        ref: endedRef,
+        ...shown,
+      });
+      // The person leaves the card (Done / Next request / hardware back).
+      if (queue.getSnapshot().waiting.length > 0) queue.advance();
+      else queue.dismissResult();
+      sending.resolve();
+      await ending;
+      await flush();
+      expectAnswer('sign-failed');
+      expect(queue.getSnapshot().result).toBeNull();
+      expect(queue.getSnapshot().waiting).toEqual([]);
+      if (withNext) expect(queue.getSnapshot().head?.ref).toEqual(nextRef);
+      else expect(queue.getSnapshot().head).toBeNull();
+      queue.__resetForTests();
+    }
+  );
 });
 
 describe('the host ends a head whose request the controller still owns', () => {

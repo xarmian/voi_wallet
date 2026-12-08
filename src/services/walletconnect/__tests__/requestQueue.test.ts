@@ -611,10 +611,20 @@ describe('result card data', () => {
     expect(queue.amendApproved(refFor(1), signed)).toBe(false);
     expect(queue.getSnapshot()).toBe(amended);
   });
-  it('DEFECT amendApproved leaves an approved card alone', () => {
+  it('DEFECT amendApproved leaves an approved card alone, even one that reads differently', () => {
     push(refFor(1));
-    expect(queue.finishApproved(refFor(1), signed)).toBe(true);
+    const three = {
+      networkId: 'voi-mainnet',
+      total: 3,
+      entries: Array.from({ length: 3 }, () => ({
+        typeLabel: 'Payment',
+        txId: null,
+      })),
+    } as never;
+    expect(queue.finishApproved(refFor(1), three)).toBe(true);
     const approved = queue.getSnapshot();
+    expect(approved.result?.title).toBe('3 transactions signed');
+    // Without `signed` the amend would read "Transaction signed".
     expect(queue.amendApproved(refFor(1))).toBe(false);
     expect(queue.getSnapshot()).toBe(approved);
   });
