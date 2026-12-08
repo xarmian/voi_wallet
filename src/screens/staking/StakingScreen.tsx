@@ -32,6 +32,7 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { FilterChips } from '@/components/staking/FilterChips';
 import { StakeGroupCard } from '@/components/staking/StakeGroupCard';
+import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { ValidatorRow } from '@/components/staking/ValidatorRow';
 import {
   buildStakeGroups,
@@ -131,6 +132,7 @@ function Staking() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
+          rightAction={<StakingHelpButton />}
         />
         <View style={styles.tabs} accessibilityRole="tablist">
           {tabButton('validators', 'Validators')}

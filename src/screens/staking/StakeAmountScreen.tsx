@@ -10,7 +10,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -48,6 +54,7 @@ import {
   useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
+import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -490,6 +497,16 @@ function StakeAmount() {
             {WARNING_TEXT[w]}
           </Text>
         ))}
+        <TouchableOpacity
+          onPress={() => navigation.navigate('StakingHelp')}
+          accessibilityRole="button"
+          accessibilityHint="Opens About staking"
+        >
+          <Text style={styles.note}>
+            Rewards come from the pool and are not guaranteed. Voi Wallet does
+            not run or control any pool.
+          </Text>
+        </TouchableOpacity>
         <View style={styles.actions}>
           <GlassButton
             label="Sign and stake"
@@ -519,6 +536,7 @@ function StakeAmount() {
         onBackPress={() => navigation.goBack()}
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
+        rightAction={<StakingHelpButton />}
       />
       <ScrollView
         contentContainerStyle={styles.content}

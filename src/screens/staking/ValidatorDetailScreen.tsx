@@ -384,7 +384,11 @@ function Details({ validator }: { validator: Validator }) {
           label="Paid to"
           value={shortAddress(c.validatorCommissionAddress)}
         />
-        <Row label="Owner" value={shortAddress(c.owner)} />
+        <Row
+          label="Owner"
+          value={shortAddress(c.owner)}
+          note="Run independently, not by Voi Wallet."
+        />
         <Row label="Manager" value={shortAddress(c.manager)} />
       </Section>
 
@@ -417,9 +421,9 @@ function Details({ validator }: { validator: Validator }) {
           />
         )}
         <Row
-          label="APY"
+          label="Est. APY"
           value={apy === null ? '—' : formatBps(apy, locale)}
-          note="Moving average of the pools"
+          note="Based on the pool's recent rewards. Not guaranteed."
         />
         <Row
           label="Payouts"

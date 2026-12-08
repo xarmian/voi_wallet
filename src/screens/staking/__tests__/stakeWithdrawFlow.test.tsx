@@ -4,7 +4,8 @@
  * all, whose payout is shown as a lower bound; and a return from the signing
  * screen without a submitted result drops the built group, so the next
  * Continue builds and registers a fresh one. Both screens leave when the
- * staking setting is off.
+ * staking setting is off, and Stake links to About staking from its header
+ * and from the disclaimer above Sign and stake.
  */
 import React from 'react';
 import {
@@ -129,7 +130,13 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: MockView,
 }));
-jest.mock('@/components/common/UniversalHeader', () => () => null);
+// The header renders only its right action (the About staking button).
+jest.mock(
+  '@/components/common/UniversalHeader',
+  () =>
+    ({ rightAction }: { rightAction?: React.ReactNode }) =>
+      rightAction ?? null
+);
 jest.mock('@/components/common/GlassCard', () => ({ GlassCard: MockView }));
 jest.mock('@/components/common/GlassButton', () => ({
   GlassButton: (p: {
@@ -590,5 +597,39 @@ describe('The staking setting', () => {
     await render(<c.Screen />);
     await act(async () => {});
     expect(mockNavigation.goBack).not.toHaveBeenCalled();
+  });
+});
+
+describe('About staking from Stake', () => {
+  const DISCLAIMER =
+    'Rewards come from the pool and are not guaranteed. Voi Wallet does not run or control any pool.';
+
+  beforeEach(() => {
+    mockRouteParams = { networkId: NET, validatorId: '7' };
+  });
+
+  it('the header has an About staking button that opens it', async () => {
+    const view = await render(<StakeAmountScreen />);
+    await act(async () => {});
+    const help = view.getByLabelText('About staking');
+    expect(help.props.accessibilityRole).toBe('button');
+    await fireEvent.press(help);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('StakingHelp');
+  });
+
+  it('the review step shows the disclaimer above Sign and stake, and it opens About staking', async () => {
+    const view = await render(<StakeAmountScreen />);
+    await act(async () => {});
+    // Not on the amount step: it sits with the signing action.
+    expect(view.queryByText(DISCLAIMER)).toBeNull();
+
+    await type(view, 'stake-amount', '2000');
+    await press(view, { id: 'stake-continue' });
+    expect(view.getByTestId('stake-sign')).toBeTruthy();
+    const line = view.getByRole('button', { name: DISCLAIMER });
+    expect(line.props.accessibilityHint).toBe('Opens About staking');
+
+    await fireEvent.press(line);
+    expect(mockNavigation.navigate).toHaveBeenCalledWith('StakingHelp');
   });
 });

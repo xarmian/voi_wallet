@@ -155,6 +155,9 @@ const StakeAmountScreen = lazyScreen(
 const WithdrawStakeScreen = lazyScreen(
   () => import('@/screens/staking/WithdrawStakeScreen')
 );
+const StakingHelpScreen = lazyScreen(
+  () => import('@/screens/staking/StakingHelpScreen')
+);
 
 // Claim flows
 const ClaimableTokensScreen = lazyScreen(
@@ -490,6 +493,8 @@ export type WalletStackParamList = {
     poolAppId: string;
     networkId: NetworkId;
   };
+  /** About staking: what it is, Réti pools, rewards, keys and fees. */
+  StakingHelp: undefined;
   ClaimToken: {
     claimableItem: SerializableClaimableItem;
   };
@@ -693,6 +698,7 @@ function WalletStackNavigator() {
           name="WithdrawStake"
           component={WithdrawStakeScreen}
         />
+        <WalletStack.Screen name="StakingHelp" component={StakingHelpScreen} />
         <WalletStack.Screen name="ClaimToken" component={ClaimTokenScreen} />
         <WalletStack.Screen
           name="ClaimAllConfirmation"
