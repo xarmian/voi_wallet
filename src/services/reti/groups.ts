@@ -110,6 +110,7 @@ export interface BuiltStakingGroup {
   totalLeaving: bigint;
   scheme: SignerScheme;
   optInAssetId: bigint | null;
+  firstValid: bigint;
   lastValid: bigint;
 }
 
@@ -372,6 +373,7 @@ async function build(
     totalLeaving: totalLeavingFrom(txns, staker),
     scheme: fee.scheme,
     optInAssetId: plan.optInAssetId,
+    firstValid: txns[0].firstValid,
     lastValid: txns[0].lastValid,
   };
 }

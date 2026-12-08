@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
+import { GlassButton } from '@/components/common/GlassButton';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { RewardsFigure } from '@/services/reti/history';
@@ -16,6 +17,8 @@ interface StakeGroupCardProps {
   rewardToken?: { unit: string; decimals: number } | null;
   locale?: string;
   onPress: (validatorId: bigint) => void;
+  /** Withdraw from one pool; no button without it. */
+  onWithdraw?: (pool: StakePool) => void;
 }
 
 export function rewardsText(
@@ -48,6 +51,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
   rewardToken,
   locale,
   onPress,
+  onWithdraw,
 }: StakeGroupCardProps) {
   const styles = useThemedStyles(createStyles);
   const title = name ?? `Validator #${group.validatorId}`;
@@ -100,6 +104,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
           pool={pool}
           nativeToken={nativeToken}
           locale={locale}
+          onWithdraw={onWithdraw}
         />
       ))}
     </GlassCard>
@@ -110,10 +115,12 @@ function PoolLine({
   pool,
   nativeToken,
   locale,
+  onWithdraw,
 }: {
   pool: StakePool;
   nativeToken: string;
   locale?: string;
+  onWithdraw?: (pool: StakePool) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   return (
@@ -125,11 +132,23 @@ function PoolLine({
         </Text>
         <StakingBadge label="Verified" tone="success" />
       </View>
-      <Text style={styles.poolValue} numberOfLines={1}>
-        {pool.info
-          ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
-          : "Couldn't read this pool"}
-      </Text>
+      <View style={styles.poolFooter}>
+        <Text style={styles.poolValue} numberOfLines={1}>
+          {pool.info
+            ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
+            : "Couldn't read this pool"}
+        </Text>
+        {onWithdraw && pool.info && pool.info.balance > 0n && (
+          <GlassButton
+            label="Withdraw"
+            size="sm"
+            variant="secondary"
+            onPress={() => onWithdraw(pool)}
+            accessibilityLabel={`Withdraw from pool ${pool.key.poolId}`}
+            testID={`withdraw-pool-${pool.key.poolAppId}`}
+          />
+        )}
+      </View>
     </View>
   );
 }
@@ -168,5 +187,16 @@ const createStyles = (theme: Theme) =>
     },
     poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     poolTitle: { flex: 1, fontSize: 13, color: theme.colors.textSecondary },
-    poolValue: { fontSize: 14, color: theme.colors.text, marginTop: 2 },
+    poolValue: {
+      flexShrink: 1,
+      fontSize: 14,
+      color: theme.colors.text,
+      marginTop: 2,
+    },
+    poolFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
   });
