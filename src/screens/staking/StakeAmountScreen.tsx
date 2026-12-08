@@ -10,7 +10,13 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -48,6 +54,8 @@ import {
   useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
+import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
+import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -77,7 +85,12 @@ import {
 import { retiSourceFor } from '@/services/reti/source';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
 import { releaseWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useFirstStakeAcknowledged,
+  useStakingPrefsStore,
+} from '@/store/stakingPrefsStore';
 import {
   useStakesFor,
   useStakingConstraints,
@@ -111,6 +124,13 @@ const WARNING_TEXT: Record<StakeWarning, string> = {
 
 export default function StakeAmountScreen() {
   const route = useRoute<Route>();
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <NFTBackground>
       <RouteNetworkGate
@@ -155,6 +175,10 @@ function StakeAmount() {
   const account = useActiveAccount();
   const address = account?.address;
   const stakes = useStakesFor(address);
+  const firstStakeAcknowledged = useFirstStakeAcknowledged();
+  const acknowledgeFirstStake = useStakingPrefsStore(
+    (s) => s.acknowledgeFirstStake
+  );
 
   const fromList =
     id === null ? undefined : validators.find((v) => v.id === id);
@@ -482,22 +506,41 @@ function StakeAmount() {
             {WARNING_TEXT[w]}
           </Text>
         ))}
-        <View style={styles.actions}>
-          <GlassButton
-            label="Sign and stake"
-            variant="primary"
-            fullWidth
-            disabled={submitting}
-            onPress={onSign}
-            testID="stake-sign"
+        <TouchableOpacity
+          onPress={() => navigation.navigate('StakingHelp')}
+          accessibilityRole="button"
+          accessibilityHint="Opens About staking"
+        >
+          <Text style={styles.note}>
+            Rewards come from the pool and are not guaranteed. Voi Wallet does
+            not run or control any pool.
+          </Text>
+        </TouchableOpacity>
+        {firstStakeAcknowledged ? (
+          <View style={styles.actions}>
+            <GlassButton
+              label="Sign and stake"
+              variant="primary"
+              fullWidth
+              disabled={submitting}
+              onPress={onSign}
+              testID="stake-sign"
+            />
+            <GlassButton
+              label="Change amount"
+              variant="secondary"
+              fullWidth
+              onPress={onEdit}
+            />
+          </View>
+        ) : (
+          // Asked once per install, before the first stake.
+          <FirstStakeAcknowledgement
+            onAcknowledge={acknowledgeFirstStake}
+            onCancel={onEdit}
+            onAbout={() => navigation.navigate('StakingHelp')}
           />
-          <GlassButton
-            label="Change amount"
-            variant="secondary"
-            fullWidth
-            onPress={onEdit}
-          />
-        </View>
+        )}
       </GlassCard>
     );
   };
@@ -511,6 +554,7 @@ function StakeAmount() {
         onBackPress={() => navigation.goBack()}
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
+        rightAction={<StakingHelpButton />}
       />
       <ScrollView
         contentContainerStyle={styles.content}

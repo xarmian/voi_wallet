@@ -32,6 +32,7 @@ import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { FilterChips } from '@/components/staking/FilterChips';
 import { StakeGroupCard } from '@/components/staking/StakeGroupCard';
+import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { ValidatorRow } from '@/components/staking/ValidatorRow';
 import {
   buildStakeGroups,
@@ -51,6 +52,7 @@ import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import type { Validator } from '@/services/reti/decode';
 import { parseValidatorReference } from '@/services/reti/links';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   useStakesFor,
@@ -76,6 +78,13 @@ type Tab = 'validators' | 'stakes';
 const FIRST_NAMES = 15;
 
 export default function StakingScreen() {
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <CapabilityGate capability="reti" title="Staking">
       <Staking />
@@ -123,6 +132,7 @@ function Staking() {
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
+          rightAction={<StakingHelpButton />}
         />
         <View style={styles.tabs} accessibilityRole="tablist">
           {tabButton('validators', 'Validators')}

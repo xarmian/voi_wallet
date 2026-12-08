@@ -19,6 +19,7 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('@/store/experimentalStore', () => ({
   useIsSwapEnabled: () => true,
   useIsMessagingEnabled: () => true,
+  useIsStakingEnabled: () => true,
 }));
 
 jest.mock('@/store/walletStore', () => ({

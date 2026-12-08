@@ -59,6 +59,7 @@ import {
   type GatingRequirement,
 } from '@/services/reti/rules';
 import { verifyPool } from '@/services/reti/verify';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   useStakesFor,
@@ -82,6 +83,13 @@ type Route = RouteProp<WalletStackParamList, 'ValidatorDetail'>;
 const MAX_DATE_SECONDS = 8_640_000_000_000n;
 
 export default function ValidatorDetailScreen() {
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <CapabilityGate capability="reti" title="Validator">
       <ValidatorDetail />
@@ -376,7 +384,11 @@ function Details({ validator }: { validator: Validator }) {
           label="Paid to"
           value={shortAddress(c.validatorCommissionAddress)}
         />
-        <Row label="Owner" value={shortAddress(c.owner)} />
+        <Row
+          label="Owner"
+          value={shortAddress(c.owner)}
+          note="Run independently, not by Voi Wallet."
+        />
         <Row label="Manager" value={shortAddress(c.manager)} />
       </Section>
 
@@ -409,9 +421,9 @@ function Details({ validator }: { validator: Validator }) {
           />
         )}
         <Row
-          label="APY"
+          label="Est. APY"
           value={apy === null ? '—' : formatBps(apy, locale)}
-          note="Moving average of the pools"
+          note="Based on recent rewards across this validator's pools. Not guaranteed."
         />
         <Row
           label="Payouts"

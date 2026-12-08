@@ -1557,6 +1557,7 @@ export async function restoreExperimental(
       state: {
         swapEnabled: flags.swapEnabled || false,
         messagingEnabled: flags.messagingEnabled || false,
+        stakingEnabled: flags.stakingEnabled || false,
       },
       version: 0,
     };

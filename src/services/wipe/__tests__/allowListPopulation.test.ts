@@ -64,6 +64,8 @@ const KNOWN_WIPED_KEYS = new Set([
   'voi_notifications_offer_dismissed',
   // The one-time post-quantum dApp warning shows again for a fresh wallet.
   'voi_pq_dapp_warning_acknowledged',
+  // The first-stake acknowledgement is asked for again on a fresh wallet.
+  'staking-prefs',
   // PIN settings and setup markers.
   'voi_pin_timeout_minutes',
   'voi_custom_pin_timeout',

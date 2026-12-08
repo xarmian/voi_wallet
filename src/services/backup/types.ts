@@ -295,6 +295,8 @@ export interface BackupExperimentalFlags {
   swapEnabled: boolean;
   /** Messaging feature enabled */
   messagingEnabled: boolean;
+  /** Staking enabled. Absent in backups made before the flag existed. */
+  stakingEnabled?: boolean;
 }
 
 /**

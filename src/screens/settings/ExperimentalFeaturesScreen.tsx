@@ -104,23 +104,21 @@ function SettingToggle({
   );
 }
 
-function falconSelfTestText(
+/** The quantum row's status line for the shared self-test's state. */
+function quantumStatusText(
   state: FalconReadyState,
   result: FalconSelfTestResult | undefined
 ): string {
-  if (state === 'unavailable')
-    return 'Falcon self-test: unavailable on this device';
-  if (state !== 'ready' || !result?.ok) return 'Falcon self-test: running…';
-  const keygen = Math.round(result.keygenMs ?? 0);
-  const sign = Math.round(result.signMs ?? 0);
-  return `Falcon self-test: passed, keygen ${keygen} ms, sign ${sign} ms`;
+  if (state === 'unavailable') return 'Not available on this device';
+  if (state === 'ready' && result?.ok) return 'Available on this device';
+  return 'Checking this device…';
 }
 
 /**
- * Read-only status row, off a signer device: whether this device passes the
- * Falcon self-test, with its keygen and sign timings. It joins the one shared self-test run, started
- * when the app is idle, and never runs the self-test on this screen's
- * interaction path.
+ * Read-only status row, off a signer device: whether this device can hold
+ * quantum-safe (Falcon) accounts, laid out like a setting but with no switch.
+ * It joins the one shared self-test run, started when the app is idle, and
+ * never runs the self-test on this screen's interaction path.
  */
 function FalconSelfTestRow() {
   const { theme } = useTheme();
@@ -153,16 +151,30 @@ function FalconSelfTestRow() {
           marginRight: theme.spacing.md,
         }}
       >
-        <Ionicons name="pulse-outline" size={18} color={theme.colors.primary} />
+        <Ionicons
+          name="shield-checkmark-outline"
+          size={18}
+          color={theme.colors.primary}
+        />
       </View>
       <View style={{ flex: 1 }}>
         <Text
           style={{
-            fontSize: theme.typography.caption.fontSize,
-            color: themeColors.textMuted,
+            fontSize: theme.typography.body.fontSize,
+            fontWeight: '600',
+            color: themeColors.text,
           }}
         >
-          {falconSelfTestText(state, falconSelfTestResult())}
+          Quantum-safe accounts
+        </Text>
+        <Text
+          style={{
+            fontSize: theme.typography.caption.fontSize,
+            color: themeColors.textMuted,
+            marginTop: 2,
+          }}
+        >
+          {quantumStatusText(state, falconSelfTestResult())}
         </Text>
       </View>
     </View>
@@ -222,6 +234,7 @@ export default function ExperimentalFeaturesScreen() {
   const messagingEnabled = useExperimentalStore(
     (state) => state.messagingEnabled
   );
+  const stakingEnabled = useExperimentalStore((state) => state.stakingEnabled);
   const allowUnsupportedNetworks = useExperimentalStore(
     (state) => state.allowUnsupportedNetworks
   );
@@ -229,10 +242,13 @@ export default function ExperimentalFeaturesScreen() {
   const setMessagingEnabled = useExperimentalStore(
     (state) => state.setMessagingEnabled
   );
+  const setStakingEnabled = useExperimentalStore(
+    (state) => state.setStakingEnabled
+  );
   const setAllowUnsupportedNetworks = useExperimentalStore(
     (state) => state.setAllowUnsupportedNetworks
   );
-  // Signer mode offers no post-quantum features, so there is no self-test row,
+  // Signer mode offers no post-quantum features, so there is no quantum row,
   // though the wallet may still hold a post-quantum account there.
   const isSignerMode = useIsSignerMode();
 
@@ -280,6 +296,13 @@ export default function ExperimentalFeaturesScreen() {
               description="Send and receive end-to-end encrypted messages with other wallet users"
               value={messagingEnabled}
               onValueChange={setMessagingEnabled}
+            />
+            <SettingToggle
+              icon="layers-outline"
+              label="Staking"
+              description="Stake ALGO on Algorand with independent Réti staking pools. Pools are run by their operators, not by Voi Wallet."
+              value={stakingEnabled}
+              onValueChange={setStakingEnabled}
             />
             <SettingToggle
               icon="globe-outline"

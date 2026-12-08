@@ -26,19 +26,23 @@ export function visibleTabs(cfg: CapabilitySource): TabName[] {
 
 /**
  * The FAB items a network offers. Send and Receive always; the rest need the
- * network's capability, and Swap and Messages also their experimental flag.
- * Stake needs Réti staking and has no flag.
+ * network's capability, and Swap, Stake and Messages also their experimental
+ * flag (Stake needs Réti staking and the staking flag).
  */
 export function visibleFabItems(
   cfg: CapabilitySource,
-  flags: { swapEnabled: boolean; messagingEnabled: boolean }
+  flags: {
+    swapEnabled: boolean;
+    messagingEnabled: boolean;
+    stakingEnabled: boolean;
+  }
 ): FabItemId[] {
   const { capabilities } = cfg;
   const items: FabItemId[] = [];
   if (capabilities.discover) items.push('discover');
   if (capabilities.swap && flags.swapEnabled) items.push('swap');
   items.push('send', 'receive');
-  if (capabilities.reti) items.push('stake');
+  if (capabilities.reti && flags.stakingEnabled) items.push('stake');
   if (capabilities.claims) items.push('claim');
   if (capabilities.messaging && flags.messagingEnabled) items.push('messages');
   return items;

@@ -264,6 +264,8 @@ describe('wallet-built fees on the review', () => {
 
     await pressSign(view);
     expect(mockModalProps.visible).toBe(true);
+    // A group the wallet built names no website.
+    expect(mockModalProps.message).toBe('Sign 2 transactions');
     const params = mockModalProps.request.walletConnectParams;
     expect(params.walletBuiltFees).toBe(true);
     expect(params.transactions.map((e: { txn: string }) => e.txn)).toEqual(
