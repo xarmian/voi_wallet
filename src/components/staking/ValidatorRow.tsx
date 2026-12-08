@@ -1,0 +1,116 @@
+import React, { memo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { GlassCard } from '@/components/common/GlassCard';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { Theme } from '@/constants/themes';
+import type { Constraints, Validator } from '@/services/reti/decode';
+import { saturationBps, validatorBadges } from '@/services/reti/rules';
+import { StakingBadge } from './StakingBadge';
+import { SaturationBar } from './SaturationBar';
+import { formatBaseUnits, formatBps, formatCommission } from './format';
+
+interface ValidatorRowProps {
+  validator: Validator;
+  name?: string;
+  constraints: Constraints | null;
+  nativeToken: string;
+  nowSeconds: bigint;
+  locale?: string;
+  onPress: (validator: Validator) => void;
+}
+
+/** One validator in the list: name, commission, minimum, saturation, badges. */
+export const ValidatorRow = memo(function ValidatorRow({
+  validator,
+  name,
+  constraints,
+  nativeToken,
+  nowSeconds,
+  locale,
+  onPress,
+}: ValidatorRowProps) {
+  const styles = useThemedStyles(createStyles);
+  const title = name ?? `Validator #${validator.id}`;
+  const badges = constraints
+    ? validatorBadges(validator, constraints, nowSeconds)
+    : null;
+  const saturation = constraints ? saturationBps(validator, constraints) : null;
+  const commission = formatCommission(
+    validator.config.percentToValidator,
+    locale
+  );
+  const minimum = `${formatBaseUnits(validator.config.minEntryStake, 6, 2, locale)} ${nativeToken}`;
+  return (
+    <GlassCard
+      variant="light"
+      padding="md"
+      style={styles.card}
+      onPress={() => onPress(validator)}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, commission ${commission}, minimum ${minimum}`}
+      testID={`validator-row-${validator.id}`}
+    >
+      <View style={styles.header}>
+        <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
+          {title}
+        </Text>
+        {name ? (
+          <Text style={styles.id}>#{validator.id.toString()}</Text>
+        ) : null}
+      </View>
+      <View style={styles.figures}>
+        <Text style={styles.figure} numberOfLines={1}>
+          Commission <Text style={styles.value}>{commission}</Text>
+        </Text>
+        <Text style={styles.figure} numberOfLines={1}>
+          Min <Text style={styles.value}>{minimum}</Text>
+        </Text>
+      </View>
+      {saturation !== null && (
+        <View style={styles.saturation}>
+          <SaturationBar bps={saturation} />
+          <Text style={styles.saturationText}>
+            {formatBps(saturation, locale)} of saturation
+          </Text>
+        </View>
+      )}
+      {badges && (
+        <View style={styles.badges}>
+          {badges.gated && <StakingBadge label="Gated" tone="info" />}
+          {badges.rewardToken && (
+            <StakingBadge label="Reward token" tone="success" />
+          )}
+          {badges.sunsetting && (
+            <StakingBadge label="Sunsetting" tone="warning" />
+          )}
+          {badges.full && <StakingBadge label="Full" tone="error" />}
+          {badges.capped && <StakingBadge label="Capped" tone="error" />}
+        </View>
+      )}
+    </GlassCard>
+  );
+});
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    card: { marginBottom: theme.spacing.sm },
+    header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    title: {
+      flex: 1,
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    id: { fontSize: 12, color: theme.colors.textMuted },
+    figures: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: 6,
+      gap: 12,
+    },
+    figure: { flexShrink: 1, fontSize: 13, color: theme.colors.textSecondary },
+    value: { color: theme.colors.text, fontWeight: '600' },
+    saturation: { marginTop: 8, gap: 4 },
+    saturationText: { fontSize: 11, color: theme.colors.textMuted },
+    badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  });

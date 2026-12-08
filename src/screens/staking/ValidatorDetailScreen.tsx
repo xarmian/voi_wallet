@@ -1,0 +1,536 @@
+/**
+ * One Réti validator: commission, epoch, limits, pools, saturation, APY,
+ * payout health, reward token, entry requirement, sunset and this account's
+ * stake here. Read only.
+ */
+import React, { useCallback, useEffect, useMemo } from 'react';
+import {
+  ActivityIndicator,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import UniversalHeader from '@/components/common/UniversalHeader';
+import { GlassCard } from '@/components/common/GlassCard';
+import { ListEmptyState } from '@/components/common/ListEmptyState';
+import { CapabilityGate } from '@/components/network/CapabilityGate';
+import { SaturationBar } from '@/components/staking/SaturationBar';
+import { StakingBadge } from '@/components/staking/StakingBadge';
+import {
+  formatBaseUnits,
+  formatBps,
+  formatCommission,
+  shortAddress,
+  toSeconds,
+} from '@/components/staking/format';
+import {
+  useAssetUnit,
+  useGatingEligibility,
+  type Eligibility,
+} from '@/components/staking/hooks';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useTheme } from '@/contexts/ThemeContext';
+import { Theme } from '@/constants/themes';
+import type { WalletStackParamList } from '@/navigation/AppNavigator';
+import { HIGH_COMMISSION } from '@/services/reti/abi';
+import type { Validator } from '@/services/reti/decode';
+import { parseValidatorReference } from '@/services/reti/links';
+import {
+  apyBps,
+  gatingRequirement,
+  maxStakePerPool,
+  payoutsStalled,
+  saturationBps,
+  type GatingRequirement,
+} from '@/services/reti/rules';
+import { verifyPool } from '@/services/reti/verify';
+import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  useStakesFor,
+  useStakingConstraints,
+  useStakingListFetchedAt,
+  useStakingListRound,
+  useStakingListStatus,
+  useStakingLookups,
+  useStakingNfdNames,
+  useStakingPoolStates,
+  useStakingStore,
+  useStakingValidators,
+} from '@/store/stakingStore';
+import { useActiveAccount } from '@/store/walletStore';
+import { resolveLocale } from '@/utils/formatting';
+
+type Nav = NativeStackNavigationProp<WalletStackParamList, 'ValidatorDetail'>;
+type Route = RouteProp<WalletStackParamList, 'ValidatorDetail'>;
+
+/** The latest moment a Date can hold, in seconds (8.64e15 ms). */
+const MAX_DATE_SECONDS = 8_640_000_000_000n;
+
+export default function ValidatorDetailScreen() {
+  return (
+    <CapabilityGate capability="reti" title="Validator">
+      <ValidatorDetail />
+    </CapabilityGate>
+  );
+}
+
+function ValidatorDetail() {
+  const styles = useThemedStyles(createStyles);
+  const { theme } = useTheme();
+  const navigation = useNavigation<Nav>();
+  const route = useRoute<Route>();
+  const id = parseValidatorReference(route.params.validatorId);
+  const validators = useStakingValidators();
+  const lookups = useStakingLookups();
+  const listStatus = useStakingListStatus();
+  const names = useStakingNfdNames();
+  const loadValidators = useStakingStore((s) => s.loadValidators);
+  const lookupValidator = useStakingStore((s) => s.lookupValidator);
+  const loadNfdNames = useStakingStore((s) => s.loadNfdNames);
+
+  const fromList =
+    id === null ? undefined : validators.find((v) => v.id === id);
+  const lookup = id === null ? undefined : lookups[id.toString()];
+  const validator =
+    fromList ?? (lookup?.status === 'found' ? lookup.validator : undefined);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadValidators();
+    }, [loadValidators])
+  );
+  useEffect(() => {
+    if (id !== null && !fromList && listStatus === 'ready')
+      void lookupValidator(id);
+  }, [id, fromList, listStatus, lookupValidator]);
+  useEffect(() => {
+    if (validator)
+      void loadNfdNames([
+        { validatorId: validator.id, nfdAppId: validator.config.nfdForInfo },
+      ]);
+  }, [validator, loadNfdNames]);
+
+  const name = validator ? names[validator.id.toString()] : undefined;
+  const title = name ?? (id !== null ? `Validator #${id}` : 'Validator');
+
+  let body: React.ReactNode;
+  if (id === null || lookup?.status === 'missing') {
+    body = (
+      <ListEmptyState
+        icon="help-circle-outline"
+        title={
+          id === null
+            ? 'Not a validator id'
+            : `No validator #${id} in the Réti registry`
+        }
+      />
+    );
+  } else if (!validator) {
+    body = (
+      <View style={styles.loading}>
+        <ActivityIndicator color={theme.colors.primary} />
+      </View>
+    );
+  } else {
+    body = <Details validator={validator} />;
+  }
+
+  return (
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          title={title}
+          subtitle={name && id !== null ? `Validator #${id}` : undefined}
+          showBackButton
+          onBackPress={() => navigation.goBack()}
+          showAccountSelector={false}
+          onAccountSelectorPress={() => {}}
+        />
+        {body}
+      </SafeAreaView>
+    </NFTBackground>
+  );
+}
+
+function Row({
+  label,
+  value,
+  note,
+  tone,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  tone?: 'warning' | 'error';
+}) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View
+      style={styles.row}
+      accessible
+      accessibilityLabel={`${label}: ${value}${note ? `, ${note}` : ''}`}
+    >
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.valueColumn}>
+        <Text
+          style={[
+            styles.value,
+            tone === 'warning' && styles.warning,
+            tone === 'error' && styles.error,
+          ]}
+          numberOfLines={2}
+        >
+          {value}
+        </Text>
+        {note ? <Text style={styles.note}>{note}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
+function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <GlassCard variant="light" padding="md" style={styles.section}>
+      <Text style={styles.sectionTitle} accessibilityRole="header">
+        {title}
+      </Text>
+      {children}
+    </GlassCard>
+  );
+}
+
+function requirementText(
+  requirement: GatingRequirement,
+  locale: string
+): string {
+  switch (requirement.type) {
+    case 'assetsCreatedBy':
+      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of an asset created by ${shortAddress(requirement.creator)}`;
+    case 'assetIds':
+      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of asset ${requirement.assetIds.map(String).join(', ')}`;
+    case 'nfdCreatorAddresses':
+      return `Hold at least ${formatBaseUnits(requirement.minBalance, 0, 0, locale)} base units of an asset created by an address linked to NFD app ${requirement.nfdAppId}`;
+    case 'nfdSegment':
+      return `Own a segment of NFD app ${requirement.rootNfdAppId}`;
+    default:
+      return 'None';
+  }
+}
+
+const ELIGIBILITY: Record<Eligibility, string> = {
+  none: '',
+  unchecked: 'Not checked',
+  checking: 'Checking…',
+  met: 'This account qualifies',
+  notMet: "This account doesn't qualify",
+  unknown: "Couldn't check",
+};
+
+function Details({ validator }: { validator: Validator }) {
+  const styles = useThemedStyles(createStyles);
+  const config = useCurrentNetworkConfig();
+  const locale = useMemo(() => resolveLocale(), []);
+  const constraints = useStakingConstraints();
+  const pools = useStakingPoolStates();
+  const round = useStakingListRound();
+  const fetchedAt = useStakingListFetchedAt();
+  const account = useActiveAccount();
+  const stakes = useStakesFor(account?.address);
+  const token = config.nativeToken;
+  const algo = (amount: bigint, fraction = 2) =>
+    `${formatBaseUnits(amount, 6, fraction, locale)} ${token}`;
+  const registryAppId = BigInt(config.capabilities.reti?.registryAppId ?? 0);
+  const { config: c, state } = validator;
+  const now = toSeconds(fetchedAt);
+
+  const rewardToken = useAssetUnit(config.id, c.rewardTokenId);
+  const requirement = gatingRequirement(c);
+  const eligibility = useGatingEligibility(
+    config.id,
+    validator,
+    account?.address
+  );
+
+  const capacity = constraints ? maxStakePerPool(validator, constraints) : null;
+  const saturation = constraints ? saturationBps(validator, constraints) : null;
+  const apy = apyBps(validator, pools);
+  const firstPool = validator.pools[0]
+    ? pools.get(validator.pools[0].poolAppId.toString())?.state
+    : undefined;
+  const roundsPerDay = firstPool?.roundsPerDay;
+  const epochHours =
+    roundsPerDay && roundsPerDay > 0n
+      ? formatBaseUnits(
+          (c.epochRoundLength * 2400n) / roundsPerDay,
+          2,
+          1,
+          locale
+        )
+      : null;
+  const stalled =
+    round !== null &&
+    validator.pools.some(
+      (p) =>
+        p.totalAlgoStaked > 0n &&
+        payoutsStalled(
+          c.epochRoundLength,
+          pools.get(p.poolAppId.toString())?.state.lastPayout,
+          round
+        )
+    );
+
+  const loadMyStakes = useStakingStore((s) => s.loadMyStakes);
+  const address = account?.address;
+  useFocusEffect(
+    useCallback(() => {
+      if (address) void loadMyStakes(address);
+    }, [address, loadMyStakes])
+  );
+  const yourStake = (stakes?.keys ?? []).reduce((sum, key, i) => {
+    const info = stakes?.infos[i];
+    if (key.validatorId !== validator.id || !info?.ok) return sum;
+    const entry = pools.get(key.poolAppId.toString());
+    const verified = verifyPool(key.poolAppId, key, {
+      registryAppId,
+      creator: entry?.creator,
+      state: entry?.state,
+      validator,
+    }).ok;
+    return verified ? sum + info.info.balance : sum;
+  }, 0n);
+
+  // A timestamp in seconds the validator's owner sets: shown as a date only
+  // within the range a Date holds (exact as a number there).
+  const sunset =
+    c.sunsettingOn === 0n
+      ? null
+      : c.sunsettingOn <= MAX_DATE_SECONDS
+        ? new Date(Number(c.sunsettingOn) * 1000).toLocaleDateString(locale)
+        : `Timestamp ${c.sunsettingOn.toString()}`;
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <Section title="Commission">
+        <Row
+          label="Commission"
+          value={formatCommission(c.percentToValidator, locale)}
+          note={
+            c.percentToValidator >= HIGH_COMMISSION
+              ? 'High commission'
+              : undefined
+          }
+          tone={c.percentToValidator >= HIGH_COMMISSION ? 'warning' : undefined}
+        />
+        <Row
+          label="Paid to"
+          value={shortAddress(c.validatorCommissionAddress)}
+        />
+        <Row label="Owner" value={shortAddress(c.owner)} />
+        <Row label="Manager" value={shortAddress(c.manager)} />
+      </Section>
+
+      <Section title="Stake">
+        <Row
+          label="Epoch"
+          value={`${c.epochRoundLength.toString()} rounds`}
+          note={epochHours ? `About ${epochHours} hours` : undefined}
+        />
+        <Row label="Minimum entry" value={algo(c.minEntryStake)} />
+        {capacity !== null && (
+          <Row label="Capacity per pool" value={algo(capacity, 0)} />
+        )}
+        <Row label="Total staked" value={algo(state.totalAlgoStaked, 0)} />
+        {saturation !== null && constraints && (
+          <View style={styles.saturation}>
+            <Row
+              label="Saturation"
+              value={formatBps(saturation, locale)}
+              note={`Saturated at ${algo(constraints.amtConsideredSaturated, 0)}`}
+              tone={saturation >= 10_000n ? 'warning' : undefined}
+            />
+            <SaturationBar bps={saturation} />
+          </View>
+        )}
+        {constraints && (
+          <Row
+            label="Hard cap"
+            value={algo(constraints.maxAlgoPerValidator, 0)}
+          />
+        )}
+        <Row
+          label="APY"
+          value={apy === null ? '—' : formatBps(apy, locale)}
+          note="Moving average of the pools"
+        />
+        <Row
+          label="Payouts"
+          value={stalled ? 'Payouts may be stalled' : 'On schedule'}
+          tone={stalled ? 'warning' : undefined}
+        />
+      </Section>
+
+      <Section title={`Pools (${validator.pools.length})`}>
+        {validator.pools.length === 0 && (
+          <Text style={styles.note}>This validator has no pools yet.</Text>
+        )}
+        {validator.pools.map((pool) => {
+          const entry = pools.get(pool.poolAppId.toString());
+          const verified = verifyPool(
+            pool.poolAppId,
+            {
+              validatorId: validator.id,
+              poolId: pool.poolId,
+            },
+            {
+              registryAppId,
+              creator: entry?.creator,
+              state: entry?.state,
+              validator,
+            }
+          ).ok;
+          return (
+            <View key={pool.poolAppId.toString()} style={styles.pool}>
+              <View style={styles.poolHeader}>
+                <Text style={styles.poolTitle} numberOfLines={1}>
+                  Pool {pool.poolId.toString()} · app{' '}
+                  {pool.poolAppId.toString()}
+                </Text>
+                {verified ? (
+                  <StakingBadge label="Verified" tone="success" />
+                ) : (
+                  <StakingBadge label="Unverified" tone="warning" />
+                )}
+              </View>
+              <Text style={styles.poolText}>
+                {pool.totalStakers.toString()} of 200 stakers ·{' '}
+                {algo(pool.totalAlgoStaked, 0)}
+                {capacity !== null ? ` of ${algo(capacity, 0)}` : ''}
+              </Text>
+            </View>
+          );
+        })}
+      </Section>
+
+      {(c.rewardTokenId !== 0n || requirement.type !== 'none') && (
+        <Section title="Token and entry">
+          {c.rewardTokenId !== 0n && (
+            <Row
+              label="Reward token"
+              value={
+                rewardToken
+                  ? `${rewardToken.name} (${rewardToken.unit})`
+                  : `Asset ${c.rewardTokenId}`
+              }
+              note={
+                rewardToken
+                  ? `${formatBaseUnits(c.rewardPerPayout, rewardToken.decimals, rewardToken.decimals, locale)} ${rewardToken.unit} per epoch, shared by stake`
+                  : `${c.rewardPerPayout.toString()} base units per epoch`
+              }
+            />
+          )}
+          {requirement.type !== 'none' && (
+            <Row
+              label="Entry requirement"
+              value={requirementText(requirement, locale)}
+              note={ELIGIBILITY[eligibility]}
+              tone={eligibility === 'notMet' ? 'warning' : undefined}
+            />
+          )}
+        </Section>
+      )}
+
+      {(sunset || c.sunsettingTo !== 0n) && (
+        <Section title="Sunset">
+          {sunset && (
+            <Row
+              label={c.sunsettingOn <= now ? 'Sunset on' : 'Sunsets on'}
+              value={sunset}
+              tone="warning"
+            />
+          )}
+          {c.sunsettingTo !== 0n && (
+            <Row label="Moving to" value={`Validator #${c.sunsettingTo}`} />
+          )}
+        </Section>
+      )}
+
+      {account && (
+        <Section title="Your stake here">
+          <Row
+            label="Staked"
+            value={stakes?.fetchedAt ? algo(yourStake, 6) : '—'}
+          />
+        </Section>
+      )}
+    </ScrollView>
+  );
+}
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    container: { flex: 1 },
+    content: { padding: theme.spacing.md, paddingBottom: 40 },
+    loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+    section: { marginBottom: theme.spacing.md },
+    sectionTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: theme.colors.textSecondary,
+      textTransform: 'uppercase',
+      marginBottom: 4,
+    },
+    row: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      paddingVertical: 6,
+      gap: 12,
+    },
+    label: { fontSize: 14, color: theme.colors.textSecondary },
+    valueColumn: { flexShrink: 1, alignItems: 'flex-end' },
+    value: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.text,
+      textAlign: 'right',
+    },
+    warning: { color: theme.colors.warning },
+    error: { color: theme.colors.error },
+    note: {
+      fontSize: 12,
+      color: theme.colors.textMuted,
+      textAlign: 'right',
+      marginTop: 2,
+    },
+    saturation: { gap: 4, paddingBottom: 4 },
+    pool: {
+      paddingVertical: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+    },
+    poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    poolTitle: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    poolText: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 2 },
+  });

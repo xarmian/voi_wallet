@@ -76,6 +76,13 @@ const MENU_ITEMS: MenuItem[] = [
     stackScreen: 'Receive',
   },
   {
+    id: 'stake',
+    label: 'Staking',
+    icon: 'layers-outline',
+    screen: 'Home',
+    stackScreen: 'Staking',
+  },
+  {
     id: 'claim',
     label: 'Claim Tokens',
     icon: 'gift-outline',

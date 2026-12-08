@@ -36,6 +36,7 @@ import { withTimeout } from '@/utils/withTimeout';
 import { errorKind, redactError } from '@/utils/logRedaction';
 import { invalidateBalanceRequests, useWalletStore } from './walletStore';
 import { resetClaimableSession } from './claimableStore';
+import { resetStakingSession } from './stakingStore';
 import { useExperimentalStore } from './experimentalStore';
 
 // Availability follows "Show test networks" (config.ts reads it through this).
@@ -219,8 +220,9 @@ async function switchUnderTurn(
         cacheError
       );
     }
-    // The claimable approvals were fetched on the old network.
+    // The claimable approvals and staking data were read on the old network.
     resetClaimableSession();
+    resetStakingSession();
 
     // Update store state
     set({

@@ -94,6 +94,7 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
     capabilities: {
       pricing: { provider: 'vestige', apiUrl: 'https://api.vestigelabs.org' },
       swap: { provider: 'deflex', defaultOutputAssetId: 31566704 },
+      reti: { registryAppId: 2714516089 },
     },
   },
   // Shown only with "Show test networks" (isNetworkAvailable). Genesis hash
@@ -131,7 +132,9 @@ export const NETWORK_REGISTRY: readonly NetworkConfiguration[] = [
       logo: 'https://algorand.co/hubfs/Website-2024/Typography/algorand-logo-dark.svg',
       rgb: '0, 0, 0',
     },
-    capabilities: {},
+    capabilities: {
+      reti: { registryAppId: 734834614 },
+    },
   },
 ];
 
@@ -488,6 +491,11 @@ export function validateRegistry(
     if (c.claims && !c.mimir) throw new Error('Claims require Mimir');
     if (c.messaging && (!c.mimir || !c.envoi))
       throw new Error('Messaging requires Mimir and Envoi');
+    if (
+      c.reti &&
+      !(Number.isSafeInteger(c.reti.registryAppId) && c.reti.registryAppId > 0)
+    )
+      throw new Error('Invalid Réti registry id');
     [cfg.algod.url, cfg.indexer.url].forEach(https);
     // A custom network has no explorer: its fields are empty.
     [

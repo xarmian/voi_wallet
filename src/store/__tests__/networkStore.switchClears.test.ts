@@ -70,6 +70,7 @@ import { NetworkId } from '@/types/network';
 import { ALL_TRANSACTIONS_SCOPE, useWalletStore } from '../walletStore';
 import { useNetworkStore } from '../networkStore';
 import { useClaimableStore } from '../claimableStore';
+import { useStakingStore } from '../stakingStore';
 
 const accountState = (id: string) =>
   useWalletStore.getState().accountStates[id];
@@ -171,5 +172,22 @@ describe('a network switch clears the previous network’s state', () => {
     expect(claimable.itemsAccountAddress).toBeNull();
     expect(claimable.currentAccountAddress).toBeNull();
     expect(claimable.lastFetchedAt).toEqual({});
+  });
+
+  it('resets the staking session', async () => {
+    useStakingStore.setState({
+      networkId: VOI,
+      listStatus: 'ready',
+      validators: [{ id: 1n }] as never,
+      nfdNames: { '1': 'old.algo' },
+    });
+
+    await useNetworkStore.getState().switchNetworkTurn(ALGO as NetworkId);
+
+    const staking = useStakingStore.getState();
+    expect(staking.networkId).toBeNull();
+    expect(staking.listStatus).toBe('idle');
+    expect(staking.validators).toEqual([]);
+    expect(staking.nfdNames).toEqual({});
   });
 });

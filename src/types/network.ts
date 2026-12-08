@@ -22,6 +22,8 @@ export interface NetworkCapabilities {
   claims?: true;
   messaging?: { storageScope: '' };
   discover?: { url: string };
+  /** Réti pool staking: the registry application's id. */
+  reti?: { registryAppId: number };
 }
 
 // Kept for existing UI feature selectors; derived from capabilities in config.

@@ -125,4 +125,32 @@ describe('network registry', () => {
       'https://allo.info/account/ADDR'
     );
   });
+
+  it('declares Réti staking on Algorand mainnet and testnet only', () => {
+    const withReti = Object.fromEntries(
+      NETWORK_REGISTRY.filter((cfg) => cfg.capabilities.reti).map((cfg) => [
+        cfg.id,
+        cfg.capabilities.reti?.registryAppId,
+      ])
+    );
+    expect(withReti).toEqual({
+      [NetworkId.ALGORAND_MAINNET]: 2714516089,
+      'algorand-testnet': 734834614,
+    });
+  });
+
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Number.NaN])(
+    'rejects a Réti registry id of %s',
+    (registryAppId) => {
+      const cfg = NETWORK_REGISTRY[1];
+      expect(() =>
+        validateRegistry([
+          {
+            ...cfg,
+            capabilities: { ...cfg.capabilities, reti: { registryAppId } },
+          },
+        ])
+      ).toThrow('Invalid Réti registry id');
+    }
+  );
 });

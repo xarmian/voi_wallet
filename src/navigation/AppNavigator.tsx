@@ -142,6 +142,14 @@ function lazyScreen<P extends object>(
 // Swap (→ services/swap → @txnlab/deflex)
 const SwapScreen = lazyScreen(() => import('@/screens/wallet/SwapScreen'));
 
+// Staking (Réti pools)
+const StakingScreen = lazyScreen(
+  () => import('@/screens/staking/StakingScreen')
+);
+const ValidatorDetailScreen = lazyScreen(
+  () => import('@/screens/staking/ValidatorDetailScreen')
+);
+
 // Claim flows
 const ClaimableTokensScreen = lazyScreen(
   () => import('@/screens/wallet/ClaimableTokensScreen')
@@ -451,6 +459,10 @@ export type WalletStackParamList = {
   AccountSearch: undefined;
   ClaimableTokens:
     { pendingRefresh?: boolean; claimedItemIds?: string[] } | undefined;
+  /** Réti staking: the validator list and the active account's stakes. */
+  Staking: { tab?: 'validators' | 'stakes' } | undefined;
+  /** A validator's details. The id is a decimal string (uint64). */
+  ValidatorDetail: { validatorId: string };
   ClaimToken: {
     claimableItem: SerializableClaimableItem;
   };
@@ -643,6 +655,11 @@ function WalletStackNavigator() {
         <WalletStack.Screen
           name="ClaimableTokens"
           component={ClaimableTokensScreen}
+        />
+        <WalletStack.Screen name="Staking" component={StakingScreen} />
+        <WalletStack.Screen
+          name="ValidatorDetail"
+          component={ValidatorDetailScreen}
         />
         <WalletStack.Screen name="ClaimToken" component={ClaimTokenScreen} />
         <WalletStack.Screen

@@ -1,0 +1,133 @@
+{
+  "current-round": 67680035,
+  "transactions": [
+    {
+      "application-transaction": {
+        "access": [],
+        "accounts": [],
+        "application-args": [
+          "Qhtavg==",
+          "BoSRTfpcf9FQjkATdzGps/ykYAjasxQZaSWrHKxrcbw=",
+          "AAAAAAAAAAA="
+        ],
+        "application-id": 2909634834,
+        "box-references": [
+          { "app": 0, "name": "c3Rha2Vycw==" },
+          { "app": 0, "name": null },
+          { "app": 0, "name": null },
+          { "app": 0, "name": null },
+          { "app": 0, "name": null },
+          { "app": 0, "name": null },
+          { "app": 0, "name": null }
+        ],
+        "foreign-apps": [2909634834],
+        "foreign-assets": [],
+        "global-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+        "local-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+        "on-completion": "noop"
+      },
+      "close-rewards": 0,
+      "closing-amount": 0,
+      "confirmed-round": 65526241,
+      "fee": 7000,
+      "first-valid": 65526239,
+      "genesis-hash": "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=",
+      "genesis-id": "mainnet-v1.0",
+      "group": "kP5gNeyxsSjPf4j9Ts6qqVLsD7gVO5JxbEHXVq/Xc6E=",
+      "id": "4K7TBE4D6T3SS57CURRL26HS3O2Y7EZS75R344H4TVAL2G6VBH2Q",
+      "inner-txns": [
+        {
+          "application-transaction": {
+            "access": [],
+            "accounts": [],
+            "application-args": ["L6IsSw==", "AAAAAAAAAF8="],
+            "application-id": 2714516089,
+            "box-references": [],
+            "foreign-apps": [],
+            "foreign-assets": [],
+            "global-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+            "local-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+            "on-completion": "noop"
+          },
+          "close-rewards": 0,
+          "closing-amount": 0,
+          "confirmed-round": 65526241,
+          "fee": 0,
+          "first-valid": 65526239,
+          "intra-round-offset": 146,
+          "last-valid": 65526339,
+          "logs": [
+            "FR98dbUicjF5E/bkLpFPaBSUhIgXQMJf5rAC5reDFcypofFkWnAkVKO/fS0ZCR9FN+lkcyzvhGPw7wXjKAg0ya/hOgo="
+          ],
+          "receiver-rewards": 0,
+          "round-time": 1790739728,
+          "sender": "IDDUHWHY6V32P2L5HFEDQ77LNSZM2CUD2BE5XTJ6IHZPLTFQIHQRVDALD4",
+          "sender-rewards": 0,
+          "tx-type": "appl"
+        },
+        {
+          "close-rewards": 0,
+          "closing-amount": 0,
+          "confirmed-round": 65526241,
+          "fee": 0,
+          "first-valid": 65526239,
+          "intra-round-offset": 146,
+          "last-valid": 65526339,
+          "payment-transaction": {
+            "amount": 5204742831,
+            "close-amount": 0,
+            "receiver": "A2CJCTP2LR75CUEOIAJXOMNJWP6KIYAI3KZRIGLJEWVRZLDLOG6KCWBRNE"
+          },
+          "receiver-rewards": 0,
+          "round-time": 1790739728,
+          "sender": "IDDUHWHY6V32P2L5HFEDQ77LNSZM2CUD2BE5XTJ6IHZPLTFQIHQRVDALD4",
+          "sender-rewards": 0,
+          "tx-type": "pay"
+        },
+        {
+          "application-transaction": {
+            "access": [],
+            "accounts": [],
+            "application-args": [
+              "otxRtQ==",
+              "AAAAAAAAAF8AAAAAAAAAAQAAAACtbYES",
+              "BoSRTfpcf9FQjkATdzGps/ykYAjasxQZaSWrHKxrcbw=",
+              "AAAAATY6Eq8=",
+              "AAAAAAAAAAA=",
+              "gA=="
+            ],
+            "application-id": 2714516089,
+            "box-references": [],
+            "foreign-apps": [],
+            "foreign-assets": [],
+            "global-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+            "local-state-schema": { "num-byte-slice": 0, "num-uint": 0 },
+            "on-completion": "noop"
+          },
+          "close-rewards": 0,
+          "closing-amount": 0,
+          "confirmed-round": 65526241,
+          "fee": 0,
+          "first-valid": 65526239,
+          "intra-round-offset": 146,
+          "last-valid": 65526339,
+          "logs": [
+            "EvS9SwAAAAAAAABfAAEAAAAArW2BEgaEkU36XH/RUI5AE3cxqbP8pGAI2rMUGWklqxysa3G8AAAAATY6Eq8AAAAAAAAAAAAAAAAAAAAA"
+          ],
+          "receiver-rewards": 0,
+          "round-time": 1790739728,
+          "sender": "IDDUHWHY6V32P2L5HFEDQ77LNSZM2CUD2BE5XTJ6IHZPLTFQIHQRVDALD4",
+          "sender-rewards": 0,
+          "tx-type": "appl"
+        }
+      ],
+      "intra-round-offset": 146,
+      "last-valid": 65526339,
+      "receiver-rewards": 0,
+      "round-time": 1790739728,
+      "sender": "LJYCIVFDX56S2GIJD5CTP2LEOMWO7BDD6DXQLYZIBA2MTL7BHIFDNGKZAE",
+      "sender-rewards": 0,
+      "tx-type": "appl"
+    }
+  ]
+}
