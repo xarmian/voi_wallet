@@ -2,8 +2,8 @@
  * Tabs and FAB items follow the active network's capabilities: a network
  * without messaging has no Friends tab and no Messages item, one without NFTs
  * no NFTs tab, and the FAB offers Discover, Swap and Claim only where the
- * network has them. Home, Settings and the Discover slot (the FAB's place in
- * the tab bar) are always there.
+ * network has them, and Stake only where it has Réti staking. Home, Settings
+ * and the Discover slot (the FAB's place in the tab bar) are always there.
  */
 import { getNetworkConfig } from '@/services/network/config';
 import { NetworkId } from '@/types/network';
@@ -56,10 +56,29 @@ describe('visibleFabItems', () => {
       'swap',
       'send',
       'receive',
+      'stake',
     ]);
   });
 
   it('offers Swap on Algorand only with the swap flag', () => {
-    expect(visibleFabItems(algorand, flagsOff)).toEqual(['send', 'receive']);
+    expect(visibleFabItems(algorand, flagsOff)).toEqual([
+      'send',
+      'receive',
+      'stake',
+    ]);
+  });
+
+  it('offers Stake only with the reti capability, whatever the flags', () => {
+    expect(visibleFabItems(voi, flagsOn)).not.toContain('stake');
+    expect(
+      visibleFabItems(
+        { capabilities: { reti: { registryAppId: 1 } } },
+        flagsOff
+      )
+    ).toEqual(['send', 'receive', 'stake']);
+    expect(visibleFabItems({ capabilities: {} }, flagsOn)).toEqual([
+      'send',
+      'receive',
+    ]);
   });
 });

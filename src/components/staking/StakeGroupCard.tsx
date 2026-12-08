@@ -1,0 +1,172 @@
+import React, { memo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { GlassCard } from '@/components/common/GlassCard';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { Theme } from '@/constants/themes';
+import type { RewardsFigure } from '@/services/reti/history';
+import { StakingBadge } from './StakingBadge';
+import { formatBaseUnits } from './format';
+import type { StakeGroup, StakePool } from './stakeGroups';
+
+interface StakeGroupCardProps {
+  group: StakeGroup;
+  name?: string;
+  nativeToken: string;
+  /** The reward token's unit and decimals, when it has one and they're known. */
+  rewardToken?: { unit: string; decimals: number } | null;
+  locale?: string;
+  onPress: (validatorId: bigint) => void;
+}
+
+export function rewardsText(
+  rewards: RewardsFigure,
+  nativeToken: string,
+  locale?: string
+): { value: string; note?: string } {
+  switch (rewards.kind) {
+    case 'history':
+      return {
+        value: `${formatBaseUnits(rewards.amount, 6, 6, locale)} ${nativeToken}`,
+      };
+    case 'reportedByPool':
+      return {
+        value: `${formatBaseUnits(rewards.amount, 6, 6, locale)} ${nativeToken}`,
+        note: 'reported by pool',
+      };
+    case 'updating':
+      return { value: 'Updating…' };
+    default:
+      return { value: '—', note: 'History unavailable' };
+  }
+}
+
+/** One validator's stakes: total, rewards, reward token and each pool. */
+export const StakeGroupCard = memo(function StakeGroupCard({
+  group,
+  name,
+  nativeToken,
+  rewardToken,
+  locale,
+  onPress,
+}: StakeGroupCardProps) {
+  const styles = useThemedStyles(createStyles);
+  const title = name ?? `Validator #${group.validatorId}`;
+  const staked = `${formatBaseUnits(group.staked, 6, 6, locale)} ${nativeToken}`;
+  const rewards = rewardsText(group.rewards, nativeToken, locale);
+  return (
+    <GlassCard
+      variant="light"
+      padding="md"
+      style={styles.card}
+      onPress={() => onPress(group.validatorId)}
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, staked ${staked}, rewards ${rewards.value}${rewards.note ? `, ${rewards.note}` : ''}`}
+      testID={`stake-group-${group.validatorId}`}
+    >
+      <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
+        {title}
+      </Text>
+      <View style={styles.row}>
+        <Text style={styles.label}>Staked</Text>
+        <Text style={styles.value} numberOfLines={1}>
+          {staked}
+          {group.partial ? ' +' : ''}
+        </Text>
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.label}>Rewards</Text>
+        <View style={styles.valueColumn}>
+          <Text style={styles.value} numberOfLines={1}>
+            {rewards.value}
+          </Text>
+          {rewards.note ? (
+            <Text style={styles.note}>{rewards.note}</Text>
+          ) : null}
+        </View>
+      </View>
+      {group.validator.config.rewardTokenId !== 0n && (
+        <View style={styles.row}>
+          <Text style={styles.label}>Pending reward token</Text>
+          <Text style={styles.value} numberOfLines={1}>
+            {rewardToken
+              ? `${formatBaseUnits(group.rewardTokenBalance, rewardToken.decimals, rewardToken.decimals, locale)} ${rewardToken.unit}`
+              : `${group.rewardTokenBalance.toString()} base units`}
+          </Text>
+        </View>
+      )}
+      {group.pools.map((pool) => (
+        <PoolLine
+          key={pool.key.poolAppId.toString()}
+          pool={pool}
+          nativeToken={nativeToken}
+          locale={locale}
+        />
+      ))}
+    </GlassCard>
+  );
+});
+
+function PoolLine({
+  pool,
+  nativeToken,
+  locale,
+}: {
+  pool: StakePool;
+  nativeToken: string;
+  locale?: string;
+}) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <View style={styles.pool}>
+      <View style={styles.poolHeader}>
+        <Text style={styles.poolTitle} numberOfLines={1}>
+          Pool {pool.key.poolId.toString()} · app{' '}
+          {pool.key.poolAppId.toString()}
+        </Text>
+        <StakingBadge label="Verified" tone="success" />
+      </View>
+      <Text style={styles.poolValue} numberOfLines={1}>
+        {pool.info
+          ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
+          : "Couldn't read this pool"}
+      </Text>
+    </View>
+  );
+}
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    card: { marginBottom: theme.spacing.sm },
+    title: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: theme.colors.text,
+      marginBottom: 6,
+    },
+    row: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      marginTop: 4,
+      gap: 12,
+    },
+    label: { fontSize: 13, color: theme.colors.textSecondary },
+    valueColumn: { alignItems: 'flex-end', flexShrink: 1 },
+    value: {
+      flexShrink: 1,
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.text,
+      textAlign: 'right',
+    },
+    note: { fontSize: 11, color: theme.colors.textMuted },
+    pool: {
+      marginTop: 10,
+      paddingTop: 8,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+    },
+    poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    poolTitle: { flex: 1, fontSize: 13, color: theme.colors.textSecondary },
+    poolValue: { fontSize: 14, color: theme.colors.text, marginTop: 2 },
+  });
