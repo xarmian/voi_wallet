@@ -208,9 +208,10 @@ describe('a notification tap while a review is open', () => {
       await flush();
       expect(Toast.show).not.toHaveBeenCalled();
       expect(nav.navigate).toHaveBeenCalledTimes(1);
+      // The Friends stack exists: the inbox is pushed onto it.
       expect(nav.navigate).toHaveBeenCalledWith('Main', {
         screen: 'Friends',
-        params: { screen: 'MessagesInbox' },
+        params: { screen: 'MessagesInbox', initial: false },
       });
 
       jest.advanceTimersByTime(200);

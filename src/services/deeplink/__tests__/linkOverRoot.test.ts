@@ -323,7 +323,7 @@ describe('links over the root stack', () => {
       NFTs: stack(['NFTMain', 'NFTDetail', 'TransactionConfirmation']),
     });
 
-    it('a payment link opens Send in Home', async () => {
+    it('a payment link pushes Send onto the Home stack', async () => {
       const nav = open([main]);
       expect(await service.testDeepLink(PAYMENT)).toBe(true);
       expect(alert).not.toHaveBeenCalled();
@@ -331,7 +331,7 @@ describe('links over the root stack', () => {
       expect(nav.navigate).toHaveBeenCalledTimes(1);
       expect(nav.navigate).toHaveBeenCalledWith('Main', {
         screen: 'Home',
-        params: { screen: 'Send', params: expect.any(Object) },
+        params: { screen: 'Send', params: expect.any(Object), initial: false },
       });
     });
 
@@ -408,9 +408,18 @@ describe('links over the root stack', () => {
       expect(alert).not.toHaveBeenCalled();
       expect(nav.dispatch).not.toHaveBeenCalled();
       expect(nav.navigate).toHaveBeenCalledTimes(1);
+      // A new Main is pushed over the screen: its Home stack is created with
+      // HomeMain beneath Send.
       expect(nav.navigate).toHaveBeenCalledWith('Main', {
         screen: 'Home',
-        params: { screen: 'Send', params: expect.any(Object) },
+        params: {
+          state: {
+            routes: [
+              { name: 'HomeMain' },
+              { name: 'Send', params: expect.any(Object) },
+            ],
+          },
+        },
       });
     }
   );
@@ -425,11 +434,17 @@ describe('links over the root stack', () => {
     expect(await service.testDeepLink(LEGACY_RECEIVE)).toBe(true);
     expect(nav.dispatch).not.toHaveBeenCalled();
     expect(nav.navigate).toHaveBeenCalledTimes(1);
+    // Main has no tab state yet: the Home stack is created with HomeMain
+    // beneath Receive.
     expect(nav.navigate).toHaveBeenCalledWith('Main', {
       screen: 'Home',
       params: {
-        screen: 'Receive',
-        params: { assetName: 'VOI', assetId: 5 },
+        state: {
+          routes: [
+            { name: 'HomeMain' },
+            { name: 'Receive', params: { assetName: 'VOI', assetId: 5 } },
+          ],
+        },
       },
     });
     expect(alert).not.toHaveBeenCalled();

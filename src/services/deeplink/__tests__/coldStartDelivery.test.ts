@@ -148,6 +148,18 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
+/**
+ * The params a link into Home navigates Main with when Main has no tab state
+ * yet (these mocks' root): the Home stack is created with HomeMain beneath
+ * the link's screen.
+ */
+const homeStackWith = (screen: string, params: object) => ({
+  screen: 'Home',
+  params: {
+    state: { routes: [{ name: 'HomeMain' }, { name: screen, params }] },
+  },
+});
+
 const ADDRESS = 'VOIADDRESS';
 const WC_URI =
   'wc:7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9@2?relay-protocol=irn&symKey=587d5484ce2a2a6ee3ba1962fdd7e8588e06200c46823bd18fbd67def96ad303';
@@ -194,18 +206,15 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
 
     expect(mockDeliverCalls).toEqual([`url:${url}`]);
     expect(nav.navigate).toHaveBeenCalledTimes(1);
-    expect(nav.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Home',
-      params: {
-        screen: 'Send',
-        params: {
-          recipient: ADDRESS,
-          amount: '5',
-          note: undefined,
-          networkId: 'voi-mainnet',
-        },
-      },
-    });
+    expect(nav.navigate).toHaveBeenCalledWith(
+      'Main',
+      homeStackWith('Send', {
+        recipient: ADDRESS,
+        amount: '5',
+        note: undefined,
+        networkId: 'voi-mainnet',
+      })
+    );
   });
 
   it('a cold wc: pairing URI is queued and paired once navigation is ready', async () => {
@@ -262,10 +271,10 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
     await flush();
 
     // Receive is a Home tab route; it takes none of the link's params.
-    expect(nav.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Home',
-      params: { screen: 'Receive', params: {} },
-    });
+    expect(nav.navigate).toHaveBeenCalledWith(
+      'Main',
+      homeStackWith('Receive', {})
+    );
   });
 
   it('a cold notification response (unlocked) is queued and routed once navigation is ready', async () => {
@@ -351,10 +360,10 @@ describe('DeepLinkService cold-start delivery (TASK-381)', () => {
 
     expect(remounted.navigate).toHaveBeenCalledTimes(1);
     // Receive is a Home tab route; it takes none of the link's params.
-    expect(remounted.navigate).toHaveBeenCalledWith('Main', {
-      screen: 'Home',
-      params: { screen: 'Receive', params: {} },
-    });
+    expect(remounted.navigate).toHaveBeenCalledWith(
+      'Main',
+      homeStackWith('Receive', {})
+    );
   });
 });
 
@@ -436,11 +445,12 @@ describe('payment links pass their network to Send', () => {
     nav.becomeReady();
     mockUrlListeners.forEach((listener) => listener({ url }));
     await flush();
+    const send = (params: any) => params?.params?.state?.routes?.[1];
     const call = nav.navigate.mock.calls.find(
-      ([name, params]) => name === 'Main' && params?.params?.screen === 'Send'
+      ([name, params]) => name === 'Main' && send(params)?.name === 'Send'
     );
     expect(call).toBeDefined();
-    return call![1].params.params as Record<string, unknown>;
+    return send(call![1]).params as Record<string, unknown>;
   };
 
   it.each([
@@ -505,15 +515,13 @@ describe('ARC-0090 network routing', () => {
       expect(mockSwitchNetwork).not.toHaveBeenCalled();
       expect(nav.navigate).toHaveBeenCalledWith(
         'Main',
-        expect.objectContaining({
-          params: {
-            screen: 'Send',
-            params: expect.objectContaining({
-              asset: '31566704',
-              networkId: 'algorand-mainnet',
-            }),
-          },
-        })
+        homeStackWith(
+          'Send',
+          expect.objectContaining({
+            asset: '31566704',
+            networkId: 'algorand-mainnet',
+          })
+        )
       );
     }
   );
@@ -579,19 +587,14 @@ describe.each(['QRScanner', 'Main', 'WalletConnectSessions'])(
         const url = legacy
           ? `voi://send?to=${address}&amount=1000`
           : `algorand://${address}?amount=1000`;
-        const params = {
-          screen: 'Home',
-          params: {
-            screen: 'Send',
-            params: {
-              recipient: address,
-              amount: '1000',
-              ...(legacy
-                ? { note: undefined, networkId: 'voi-mainnet' }
-                : { networkId: 'algorand-mainnet' }),
-            },
-          },
-        };
+        // Neither Main here has tab state: the Home stack is created.
+        const params = homeStackWith('Send', {
+          recipient: address,
+          amount: '1000',
+          ...(legacy
+            ? { note: undefined, networkId: 'voi-mainnet' }
+            : { networkId: 'algorand-mainnet' }),
+        });
         try {
           expect(await service.testDeepLink(url)).toBe(true);
           if (focused === 'QRScanner') {

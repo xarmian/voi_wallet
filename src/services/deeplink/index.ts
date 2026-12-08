@@ -49,9 +49,16 @@ import {
 } from '@/services/notifications';
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
+import {
+  getAppModeEarly,
+  useRemoteSignerStore,
+} from '@/store/remoteSignerStore';
+import type { AppMode } from '@/types/remoteSigner';
 import { NetworkId } from '@/types/network';
 import { findNetworkConfig } from '@/services/network/config';
 import { visibleTabs, type TabName } from '@/navigation/tabVisibility';
+import { tabLinkParams, type LinkTab } from '@/navigation/tabLink';
+import type { NavState } from '@/navigation/networkSwitchNavigation';
 import { createPendingRouteQueue, PendingRouteQueue } from './pendingRoute';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
@@ -92,6 +99,28 @@ export const V1_BUSY_TOAST = {
 export interface DeepLinkRoute {
   screen: string;
   params?: any;
+  /**
+   * Set by tabRoute: a screen in a tab's stack. navigateToRoute resolves it
+   * against the navigation state when it navigates (see tabLinkParams).
+   */
+  intoTab?: { tab: LinkTab; screen: string; params?: object };
+}
+
+/**
+ * A route to `screen` in `tab`'s stack, opened with the tab's root beneath
+ * it. `params` names the screen the plain nested way, which the hidden-tab
+ * check reads; the params it is navigated with are chosen when it navigates.
+ */
+function tabRoute(
+  tab: LinkTab,
+  screen: string,
+  params?: object
+): DeepLinkRoute {
+  return {
+    screen: 'Main',
+    params: { screen: tab, params: { screen, params } },
+    intoTab: { tab, screen, params },
+  };
 }
 
 const INVALID_LINK_TITLE = 'Invalid Link';
@@ -176,6 +205,15 @@ const HIDEABLE_TABS: Partial<Record<TabName, string>> = {
   Friends: "Messaging isn't",
   NFTs: "NFTs aren't",
 };
+
+/**
+ * The app mode: the remote-signer store's once it has loaded, else the stored
+ * one (a cold-start link can arrive before the store loads).
+ */
+async function currentAppMode(): Promise<AppMode> {
+  const { isInitialized, appMode } = useRemoteSignerStore.getState();
+  return isInitialized ? appMode : getAppModeEarly();
+}
 
 /**
  * The tab a route opens when the active network doesn't show it (Friends or
@@ -635,15 +673,7 @@ export class DeepLinkService {
 
           // Navigate to MessagesInbox, then immediately push Chat on top
           // This ensures the messages store is properly initialized
-          this.navigateToRoute({
-            screen: 'Main',
-            params: {
-              screen: 'Friends',
-              params: {
-                screen: 'MessagesInbox',
-              },
-            },
-          });
+          this.navigateToRoute(tabRoute('Friends', 'MessagesInbox'));
 
           // Small delay to let MessagesInbox initialize, then navigate to Chat
           if (!openChat) break;
@@ -657,18 +687,9 @@ export class DeepLinkService {
               );
               if (active?.address !== data.receiver) return;
             }
-            this.navigateToRoute({
-              screen: 'Main',
-              params: {
-                screen: 'Friends',
-                params: {
-                  screen: 'Chat',
-                  params: {
-                    friendAddress: data.sender,
-                  },
-                },
-              },
-            });
+            this.navigateToRoute(
+              tabRoute('Friends', 'Chat', { friendAddress: data.sender })
+            );
           }, 100);
         }
         break;
@@ -842,12 +863,13 @@ export class DeepLinkService {
 
   /**
    * Refuse a routing link the app can't take now, telling the person why.
-   * True when refused. A link that needs a wallet (a signing link, or
-   * receive) needs a set-up one, read as Main in the root stack (not on a
-   * fresh install, an onboarding or import flow, or PIN setup). No link lands
-   * on or over an open review (see reviewBlocks; `targetTab` is the tab the
-   * link goes into, if any): a link has no reply channel, so nothing is lost
-   * by opening it again once the review is done.
+   * True when refused. A link that needs a wallet (a signing link, receive,
+   * or an asset query, which opens in Home) needs a set-up one, read as Main
+   * in the root stack (not on a fresh install, an onboarding or import flow,
+   * or PIN setup). A link into a tab (`targetTab`) opens a wallet screen in
+   * that tab's stack, which signer mode does not have. No link lands on or
+   * over an open review (see reviewBlocks): a link has no reply channel, so
+   * nothing is lost by opening it again once the review is done.
    */
   private async refuseLink(
     needsWallet: boolean,
@@ -857,6 +879,13 @@ export class DeepLinkService {
       await showAlert(
         'No Wallet Yet',
         'Create or import an account first, then open the link again.'
+      );
+      return true;
+    }
+    if (targetTab && (await currentAppMode()) === 'signer') {
+      await showAlert(
+        'Not Available',
+        "Signer mode can't open this link. Open it on a device in wallet mode."
       );
       return true;
     }
@@ -1128,9 +1157,16 @@ export class DeepLinkService {
         parsed.type === 'payment' ||
         parsed.type === 'keyreg' ||
         parsed.type === 'appl';
-      // A payment opens Send in Home; the others push over the root.
-      const targetTab = parsed.type === 'payment' ? 'Home' : undefined;
-      if (await this.refuseLink(signing, targetTab)) return false;
+      // A payment opens Send in Home and an asset query opens AssetDetail in
+      // Home; the others push over the root. A link into Home needs Main in
+      // the root stack.
+      const targetTab =
+        parsed.type === 'payment' || parsed.type === 'asset-query'
+          ? 'Home'
+          : undefined;
+      if (await this.refuseLink(signing || targetTab === 'Home', targetTab)) {
+        return false;
+      }
 
       // Route to appropriate handler based on URI type
       console.log(
@@ -1239,16 +1275,7 @@ export class DeepLinkService {
         params.fee = parsed.params.fee;
       }
 
-      await this.navigateToRoute({
-        screen: 'Main',
-        params: {
-          screen: 'Home',
-          params: {
-            screen: 'Send',
-            params,
-          },
-        },
-      });
+      await this.navigateToRoute(tabRoute('Home', 'Send', params));
 
       return true;
     } catch (error) {
@@ -1436,22 +1463,17 @@ export class DeepLinkService {
       const walletStore = useWalletStore.getState();
       const activeAccountId = walletStore.wallet?.activeAccountId;
 
-      // AssetDetail is a WalletStack route, not a root one: this lands only
-      // where WalletStack can take it.
-      await this.navigateToRoute(
-        {
-          screen: 'AssetDetail',
-          params: {
-            assetId: parseInt(parsed.assetId),
-            assetName: `Asset ${parsed.assetId}`,
-            accountId: activeAccountId,
-            networkId,
-          },
-        },
-        { replaceScanner: true }
+      // AssetDetail is a route of the Home tab's stack, not of the root
+      // stack: it opens through Main > Home with HomeMain beneath it. An open
+      // scanner is popped on the way (navigateToRoute, for Main).
+      return await this.navigateToRoute(
+        tabRoute('Home', 'AssetDetail', {
+          assetId: parseInt(parsed.assetId),
+          assetName: `Asset ${parsed.assetId}`,
+          accountId: activeAccountId,
+          networkId,
+        })
       );
-
-      return true;
     } catch (error) {
       console.error('Failed to handle asset query URI:', redactError(error));
       return false;
@@ -1470,26 +1492,16 @@ export class DeepLinkService {
       switch (parsed.action) {
         case 'send':
           if (await this.refuseLink(true, 'Home')) return false;
-          await this.navigateToRoute({
-            screen: 'Main',
-            params: {
-              screen: 'Home',
-              params: {
-                screen: 'Send',
-                params: {
-                  recipient: parsed.params.to,
-                  amount: parsed.params.amount,
-                  note: parsed.params.note,
-                  // voi://send pays native VOI, whatever network is current;
-                  // Send offers the switch when Voi isn't active.
-                  networkId: resolveNetworkFromAuthority(
-                    { type: 'none' },
-                    'voi'
-                  ),
-                },
-              },
-            },
-          });
+          await this.navigateToRoute(
+            tabRoute('Home', 'Send', {
+              recipient: parsed.params.to,
+              amount: parsed.params.amount,
+              note: parsed.params.note,
+              // voi://send pays native VOI, whatever network is current;
+              // Send offers the switch when Voi isn't active.
+              networkId: resolveNetworkFromAuthority({ type: 'none' }, 'voi'),
+            })
+          );
           return true;
 
         case 'receive': {
@@ -1508,13 +1520,9 @@ export class DeepLinkService {
             if (Number.isSafeInteger(id)) receiveParams.assetId = id;
           }
           if (accountId) receiveParams.accountId = accountId;
-          await this.navigateToRoute({
-            screen: 'Main',
-            params: {
-              screen: 'Home',
-              params: { screen: 'Receive', params: receiveParams },
-            },
-          });
+          await this.navigateToRoute(
+            tabRoute('Home', 'Receive', receiveParams)
+          );
           return true;
         }
 
@@ -1659,6 +1667,20 @@ export class DeepLinkService {
 
     try {
       const rootState = this.navigationRef.getRootState();
+      // A screen in a tab's stack: pushed onto the stack when it exists,
+      // otherwise the stack is created with the tab's root beneath it.
+      if (route.intoTab) {
+        const { tab, screen, params } = route.intoTab;
+        route = {
+          screen: 'Main',
+          params: tabLinkParams(
+            rootState as NavState | undefined,
+            tab,
+            screen,
+            params
+          ),
+        };
+      }
       const scanner = options?.replaceScanner
         ? rootState?.routes.find((entry) => entry.name === 'QRScanner')
         : undefined;

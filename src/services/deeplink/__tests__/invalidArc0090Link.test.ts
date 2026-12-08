@@ -160,14 +160,23 @@ describe('invalid ARC-0090 links', () => {
     expect(await service.testDeepLink(`voi://${address}?amount=1`)).toBe(true);
     expect(alert).not.toHaveBeenCalled();
     expect(nav.navigate).toHaveBeenCalledTimes(1);
+    // Main has no tab state yet: the Home stack is created with HomeMain
+    // beneath Send.
     expect(nav.navigate).toHaveBeenCalledWith('Main', {
       screen: 'Home',
       params: {
-        screen: 'Send',
-        params: {
-          recipient: address,
-          amount: '1',
-          networkId: 'voi-mainnet',
+        state: {
+          routes: [
+            { name: 'HomeMain' },
+            {
+              name: 'Send',
+              params: {
+                recipient: address,
+                amount: '1',
+                networkId: 'voi-mainnet',
+              },
+            },
+          ],
         },
       },
     });

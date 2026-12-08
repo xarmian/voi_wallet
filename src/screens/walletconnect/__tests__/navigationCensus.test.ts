@@ -211,12 +211,7 @@ const ALLOWLIST = new Map([
     'this',
     'Pairing errors open the error route without persisting the URI, unless the review host is showing, where a toast is used because the pushed route would sit unseen under it; a v1 proposal enters the queue and no route is pushed.'
   ),
-  ...[
-    'handleKeyregUri',
-    'handleApplUri',
-    'handleAppQueryUri',
-    'handleAssetQueryUri',
-  ].map((fn) =>
+  ...['handleKeyregUri', 'handleApplUri', 'handleAppQueryUri'].map((fn) =>
     allow(
       deeplink,
       fn,
@@ -224,6 +219,13 @@ const ALLOWLIST = new Map([
       'this',
       'ARC-0090 link replaces the scanner by source/target when present; otherwise its screen is pushed over the root.'
     )
+  ),
+  allow(
+    deeplink,
+    'handleAssetQueryUri',
+    'navigateToRoute',
+    'this',
+    "Asset link opens AssetDetail in the Home tab's stack through Main, with HomeMain beneath it; a focused root scanner is popped on the way."
   ),
   allow(
     deeplink,
