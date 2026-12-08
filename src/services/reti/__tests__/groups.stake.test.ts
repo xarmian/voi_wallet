@@ -289,6 +289,19 @@ describe('buildStakeGroup', () => {
     expect(built.networkId).toBe(NETWORK);
   });
 
+  it('lets the registration lapse well before the group can expire', async () => {
+    const start = Date.now();
+    const built = await buildStakeGroup(input(fakeNode([ok()], { apps })));
+    // MAX_VALIDITY_ROUNDS at 2 s a round, faster than Algorand's ~2.8 s.
+    const fastestExpiry = Number(MAX_VALIDITY_ROUNDS) * 2000;
+    expect(
+      isWalletBuiltGroup(built.transactions, NETWORK, start + 4 * 60 * 1000)
+    ).toBe(true);
+    expect(
+      isWalletBuiltGroup(built.transactions, NETWORK, start + fastestExpiry)
+    ).toBe(false);
+  });
+
   it('passes the gating value to addStake', async () => {
     const built = await buildStakeGroup(
       input(fakeNode([ok()], { apps }), { valueToVerify: 31566704n })

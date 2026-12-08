@@ -56,6 +56,12 @@ export const SIM_FEE_HEADROOM = 240_000n;
  * under 991 rounds. 200 is what Réti's own client uses for addStake.
  */
 export const MAX_VALIDITY_ROUNDS = 200n;
+/**
+ * How long a built group stays registered for review and signing: well
+ * inside MAX_VALIDITY_ROUNDS (about 9 minutes at Algorand's block time), so
+ * a review left open lapses before its group can no longer be sent.
+ */
+export const GROUP_REVIEW_TTL_MS = 5 * 60 * 1000;
 const FEE_UNIT = 1_000_000n;
 
 type CallSpec = AppCallSpec & { args: Uint8Array[]; note?: Uint8Array };
@@ -364,7 +370,12 @@ async function build(
   );
   const fees = txns.reduce((sum, txn) => sum + txn.fee, 0n);
   const ed25519Fees = BigInt(txns.length) * minFee + extra;
-  registerWalletBuiltGroup(transactions, source.networkId);
+  registerWalletBuiltGroup(
+    transactions,
+    source.networkId,
+    Date.now(),
+    GROUP_REVIEW_TTL_MS
+  );
   return {
     kind: plan.kind,
     networkId: source.networkId,

@@ -8,7 +8,8 @@
  * plan on top. The registry lives in this process's memory only; nothing
  * outside the app (a link, a dApp request, navigation state) can add to it.
  * A registration is consumed by the signer's first use, expires after
- * WALLET_BUILT_GROUP_TTL_MS, and is cleared by a wipe. A registration that
+ * WALLET_BUILT_GROUP_TTL_MS (or the shorter time its builder gives), and is
+ * cleared by a wipe. A registration that
  * was used, released or expired is remembered (its digest only, a bounded
  * number of them), so a later attempt on those bytes can say the review
  * expired rather than that the account can't sign.
@@ -79,11 +80,16 @@ function liveKey(
   return key;
 }
 
-/** Register a group this wallet built, as base64 unsigned transactions. */
+/**
+ * Register a group this wallet built, as base64 unsigned transactions. A
+ * builder whose group expires sooner than WALLET_BUILT_GROUP_TTL_MS passes a
+ * shorter `ttlMs`, so the review lapses before the group does.
+ */
 export function registerWalletBuiltGroup(
   transactions: readonly string[],
   networkId: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  ttlMs: number = WALLET_BUILT_GROUP_TTL_MS
 ): void {
   for (const [key, expires] of registered)
     if (now >= expires) {
@@ -92,7 +98,7 @@ export function registerWalletBuiltGroup(
     }
   const key = keyOf(transactions, networkId);
   lapsed.delete(key);
-  registered.set(key, now + WALLET_BUILT_GROUP_TTL_MS);
+  registered.set(key, now + Math.min(ttlMs, WALLET_BUILT_GROUP_TTL_MS));
 }
 
 /** True while `transactions` on `networkId` are registered (not consumed). */
