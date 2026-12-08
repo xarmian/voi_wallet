@@ -41,6 +41,18 @@ it('reads a stored acknowledgement back on hydration', async () => {
   expect(useStakingPrefsStore.getState().firstStakeAcknowledged).toBe(true);
 });
 
+it('a hydration that a wipe overtakes does not restore the acknowledgement', async () => {
+  await AsyncStorage.setItem(
+    'staking-prefs',
+    JSON.stringify({ state: { firstStakeAcknowledged: true }, version: 0 })
+  );
+  // The read starts, then a wipe runs before it completes.
+  const hydrating = useStakingPrefsStore.persist.rehydrate();
+  runWipeResets();
+  await hydrating;
+  expect(useStakingPrefsStore.getState().firstStakeAcknowledged).toBe(false);
+});
+
 it('is wiped by Delete Everything: not kept, and reset in memory', async () => {
   expect(STAKING_PREFS_KEY).toBe('staking-prefs');
   expect(isKeptKey(STAKING_PREFS_KEY)).toBe(false);

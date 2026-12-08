@@ -9,9 +9,21 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { registerWipeReset } from '@/services/wipe/gate';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 export const STAKING_PREFS_KEY = 'staking-prefs';
+
+// Hydration reads storage asynchronously. A read that a wipe overtakes returns
+// nothing, so it can't restore an acknowledgement the wipe has just cleared.
+const wipeAwareStorage = {
+  getItem: async (name: string): Promise<string | null> => {
+    const epoch = wipeEpoch();
+    const value = await AsyncStorage.getItem(name);
+    return wipedSince(epoch) ? null : value;
+  },
+  setItem: (name: string, value: string) => AsyncStorage.setItem(name, value),
+  removeItem: (name: string) => AsyncStorage.removeItem(name),
+};
 
 interface StakingPrefsState {
   firstStakeAcknowledged: boolean;
@@ -26,7 +38,7 @@ export const useStakingPrefsStore = create<StakingPrefsState>()(
     }),
     {
       name: STAKING_PREFS_KEY,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => wipeAwareStorage),
     }
   )
 );
