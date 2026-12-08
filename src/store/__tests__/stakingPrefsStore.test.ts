@@ -9,7 +9,11 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isKeptKey } from '@/services/wipe/allowList';
-import { runWipeResets } from '@/services/wipe/gate';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 import { STAKING_PREFS_KEY, useStakingPrefsStore } from '../stakingPrefsStore';
 
 beforeEach(async () => {
@@ -51,6 +55,20 @@ it('a hydration that a wipe overtakes does not restore the acknowledgement', asy
   runWipeResets();
   await hydrating;
   expect(useStakingPrefsStore.getState().firstStakeAcknowledged).toBe(false);
+});
+
+it('writes nothing to storage while a wipe is running', async () => {
+  // The wipe opens its window, runs the resets, then sweeps storage. Neither
+  // the reset nor a late acknowledgement may recreate the key in that time.
+  openWipeWindow();
+  try {
+    runWipeResets();
+    useStakingPrefsStore.getState().acknowledgeFirstStake();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await AsyncStorage.getItem('staking-prefs')).toBeNull();
+  } finally {
+    closeWipeWindow();
+  }
 });
 
 it('is wiped by Delete Everything: not kept, and reset in memory', async () => {

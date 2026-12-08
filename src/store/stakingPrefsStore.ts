@@ -9,19 +9,30 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import {
+  isWipeWindowOpen,
+  registerWipeReset,
+  wipeEpoch,
+  wipedSince,
+} from '@/services/wipe/gate';
 
 export const STAKING_PREFS_KEY = 'staking-prefs';
 
-// Hydration reads storage asynchronously. A read that a wipe overtakes returns
-// nothing, so it can't restore an acknowledgement the wipe has just cleared.
+// Storage that a wipe can't be raced through. Hydration reads asynchronously,
+// so a read that a wipe overtakes returns nothing and can't restore an
+// acknowledgement the wipe has just cleared. And nothing is written while a
+// wipe is running (its reset included), so the key can't be recreated after
+// the sweep has listed storage.
 const wipeAwareStorage = {
   getItem: async (name: string): Promise<string | null> => {
     const epoch = wipeEpoch();
     const value = await AsyncStorage.getItem(name);
     return wipedSince(epoch) ? null : value;
   },
-  setItem: (name: string, value: string) => AsyncStorage.setItem(name, value),
+  setItem: async (name: string, value: string): Promise<void> => {
+    if (isWipeWindowOpen()) return;
+    await AsyncStorage.setItem(name, value);
+  },
   removeItem: (name: string) => AsyncStorage.removeItem(name),
 };
 
@@ -43,8 +54,8 @@ export const useStakingPrefsStore = create<StakingPrefsState>()(
   )
 );
 
-// The reset writes `false` before the wipe lists general storage, and the
-// sweep then removes the key.
+// The reset clears the in-memory flag only: it runs inside the wipe window, so
+// wipeAwareStorage writes nothing, and the sweep removes the stored key.
 registerWipeReset('staking-prefs', () => {
   useStakingPrefsStore.setState({ firstStakeAcknowledged: false });
 });
