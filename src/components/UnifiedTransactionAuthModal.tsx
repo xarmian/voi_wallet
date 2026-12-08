@@ -324,7 +324,10 @@ export default function UnifiedTransactionAuthModal({
         return {
           icon: 'hourglass' as const,
           title: 'Processing',
-          message: 'Verifying and submitting your signed transaction...',
+          // A WalletConnect answer goes back to the dApp, which submits it.
+          message: request?.walletConnectParams?.sessionBinding
+            ? 'Verifying your signed transaction before returning it to the dApp...'
+            : 'Verifying and submitting your signed transaction...',
           color: theme.colors.primary,
         };
       case 'error':
