@@ -1,0 +1,284 @@
+{
+  "address": "5Y2WY2NT3XWORLDCN7XXS4IOKXWZHZ2EUWU7DUA65DYCRMLR5NK4KADA6Y",
+  "amount": 1975017282,
+  "amount-without-pending-rewards": 1975017282,
+  "apps-total-extra-pages": 864,
+  "apps-total-schema": {
+    "num-byte-slice": 864,
+    "num-uint": 3168
+  },
+  "assets": [],
+  "created-apps": [
+    {
+      "id": 2714622967,
+      "params": {
+        "creator": "5Y2WY2NT3XWORLDCN7XXS4IOKXWZHZ2EUWU7DUA65DYCRMLR5NK4KADA6Y",
+        "extra-program-pages": 3,
+        "global-state": [
+          {
+            "key": "YWxnb2RWZXI=",
+            "value": {
+              "bytes": "NS4xLjEgcmVsL3N0YWJsZSBbMGNiODI2ZTNdIDogdjEuNS4zIFs1ODhlNTM0XQ==",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "YmluUm91bmRTdGFydA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 67669401
+            }
+          },
+          {
+            "key": "Y3JlYXRvckFwcA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 2714516089
+            }
+          },
+          {
+            "key": "ZXBvY2hOdW1iZXI=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 8158
+            }
+          },
+          {
+            "key": "ZXdtYQ==",
+            "value": {
+              "bytes": "AAAAAAAAAAAAAAAAAAABoA==",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "bGFzdFBheW91dA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 67679714
+            }
+          },
+          {
+            "key": "bWluRW50cnlTdGFrZQ==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1000000000
+            }
+          },
+          {
+            "key": "bnVtU3Rha2Vycw==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 198
+            }
+          },
+          {
+            "key": "cG9vbElk",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1
+            }
+          },
+          {
+            "key": "cmV3YXJkQWNjdW11bGF0b3I=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 138974468
+            }
+          },
+          {
+            "key": "cm91bmRzUGVyRGF5",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 30857
+            }
+          },
+          {
+            "key": "c3Rha2VBY2N1bXVsYXRvcg==",
+            "value": {
+              "bytes": "AAAAAAAAAAABL3Xw+peo4g==",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "c3Rha2Vk",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 2767756254222
+            }
+          },
+          {
+            "key": "dmFsaWRhdG9ySWQ=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1
+            }
+          }
+        ],
+        "global-state-schema": {
+          "num-byte-slice": 3,
+          "num-uint": 11
+        },
+        "local-state-schema": {
+          "num-byte-slice": 0,
+          "num-uint": 0
+        }
+      }
+    },
+    {
+      "id": 2715490944,
+      "params": {
+        "creator": "5Y2WY2NT3XWORLDCN7XXS4IOKXWZHZ2EUWU7DUA65DYCRMLR5NK4KADA6Y",
+        "extra-program-pages": 3,
+        "global-state": [
+          {
+            "key": "YWxnb2RWZXI=",
+            "value": {
+              "bytes": "NS4xLjEgcmVsL3N0YWJsZSBbMGNiODI2ZTMrXSA6IHYxLjUuMyBbNTg4ZTUzNF0=",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "YmluUm91bmRTdGFydA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 67669401
+            }
+          },
+          {
+            "key": "Y3JlYXRvckFwcA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 2714516089
+            }
+          },
+          {
+            "key": "ZXBvY2hOdW1iZXI=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 2037
+            }
+          },
+          {
+            "key": "ZXdtYQ==",
+            "value": {
+              "bytes": "AAAAAAAAAAAAAAAAAAABhA==",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "bGFzdFBheW91dA==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 67680002
+            }
+          },
+          {
+            "key": "bWluRW50cnlTdGFrZQ==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1000000000
+            }
+          },
+          {
+            "key": "bnVtU3Rha2Vycw==",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 104
+            }
+          },
+          {
+            "key": "cG9vbElk",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1
+            }
+          },
+          {
+            "key": "cmV3YXJkQWNjdW11bGF0b3I=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 80485043
+            }
+          },
+          {
+            "key": "cm91bmRzUGVyRGF5",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 30857
+            }
+          },
+          {
+            "key": "c3Rha2VBY2N1bXVsYXRvcg==",
+            "value": {
+              "bytes": "AAAAAAAAAAAAiKqXEf04Tw==",
+              "type": 1,
+              "uint": 0
+            }
+          },
+          {
+            "key": "c3Rha2Vk",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 1246676370410
+            }
+          },
+          {
+            "key": "dmFsaWRhdG9ySWQ=",
+            "value": {
+              "bytes": "",
+              "type": 2,
+              "uint": 19
+            }
+          }
+        ],
+        "global-state-schema": {
+          "num-byte-slice": 3,
+          "num-uint": 11
+        },
+        "local-state-schema": {
+          "num-byte-slice": 0,
+          "num-uint": 0
+        }
+      }
+    }
+  ],
+  "created-assets": [],
+  "min-balance": 773241500,
+  "pending-rewards": 0,
+  "reward-base": 218288,
+  "rewards": 0,
+  "round": 67680035,
+  "status": "Offline",
+  "total-apps-opted-in": 0,
+  "total-assets-opted-in": 0,
+  "total-box-bytes": 1274140,
+  "total-boxes": 5919,
+  "total-created-apps": 2,
+  "total-created-assets": 0
+}
