@@ -18,6 +18,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 import algosdk from 'algosdk';
 import { getNetworkConfig } from '@/services/network/config';
 import { findOwnedNfdSegment, nfdApiUrlFor } from '../nfd';
+import { READ_TIMEOUT_MS, RetiError } from '../errors';
 import { useNfdSegmentCheck } from '@/components/staking/hooks';
 import { validatorWith } from './ruleFixtures';
 
@@ -115,6 +116,40 @@ describe('findOwnedNfdSegment', () => {
         fetchImpl,
       })
     ).rejects.toThrow();
+  });
+
+  it('a body that never arrives times out like a slow answer', async () => {
+    jest.useFakeTimers();
+    try {
+      const fetchImpl = jest.fn(() =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => new Promise<never>(() => {}),
+        } as unknown as Response)
+      );
+      const asked = findOwnedNfdSegment({
+        apiUrl: 'https://api.nf.domains',
+        rootNfdAppId: ROOT,
+        address: ADDRESS,
+        fetchImpl,
+      });
+      let outcome: unknown = 'pending';
+      asked.then(
+        () => {
+          outcome = 'answered';
+        },
+        (error: unknown) => {
+          outcome = error;
+        }
+      );
+      await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(outcome).toBeInstanceOf(RetiError);
+      expect((outcome as RetiError).kind).toBe('timeout');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
