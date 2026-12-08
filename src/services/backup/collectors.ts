@@ -632,6 +632,7 @@ export async function collectExperimental(): Promise<BackupExperimentalFlags> {
       return {
         swapEnabled: false,
         messagingEnabled: false,
+        stakingEnabled: false,
       };
     }
 
@@ -642,12 +643,14 @@ export async function collectExperimental(): Promise<BackupExperimentalFlags> {
     return {
       swapEnabled: state.swapEnabled || false,
       messagingEnabled: state.messagingEnabled || false,
+      stakingEnabled: state.stakingEnabled || false,
     };
   } catch (error) {
     console.warn('Failed to collect experimental flags:', error);
     return {
       swapEnabled: false,
       messagingEnabled: false,
+      stakingEnabled: false,
     };
   }
 }
