@@ -55,6 +55,7 @@ import {
 import { withdrawCheck } from '@/services/reti/rules';
 import { retiSourceFor } from '@/services/reti/source';
 import { releaseWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   useStakesFor,
@@ -75,6 +76,13 @@ const toId = (text: string): bigint | null =>
 
 export default function WithdrawStakeScreen() {
   const route = useRoute<Route>();
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <NFTBackground>
       <RouteNetworkGate

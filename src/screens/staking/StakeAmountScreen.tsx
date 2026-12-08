@@ -77,6 +77,7 @@ import {
 import { retiSourceFor } from '@/services/reti/source';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
 import { releaseWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   useStakesFor,
@@ -111,6 +112,13 @@ const WARNING_TEXT: Record<StakeWarning, string> = {
 
 export default function StakeAmountScreen() {
   const route = useRoute<Route>();
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <NFTBackground>
       <RouteNetworkGate

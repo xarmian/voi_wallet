@@ -59,6 +59,7 @@ import {
   type GatingRequirement,
 } from '@/services/reti/rules';
 import { verifyPool } from '@/services/reti/verify';
+import { useIsStakingEnabled } from '@/store/experimentalStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   useStakesFor,
@@ -82,6 +83,13 @@ type Route = RouteProp<WalletStackParamList, 'ValidatorDetail'>;
 const MAX_DATE_SECONDS = 8_640_000_000_000n;
 
 export default function ValidatorDetailScreen() {
+  const navigation = useNavigation<Nav>();
+  // Staking is an experimental feature: leave while its setting is off,
+  // outside the network gates so it also applies while one is showing.
+  const stakingEnabled = useIsStakingEnabled();
+  useEffect(() => {
+    if (!stakingEnabled) navigation.goBack();
+  }, [stakingEnabled, navigation]);
   return (
     <CapabilityGate capability="reti" title="Validator">
       <ValidatorDetail />

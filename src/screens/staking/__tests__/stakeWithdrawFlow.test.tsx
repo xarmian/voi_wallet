@@ -3,7 +3,8 @@
  * read on Stake says so and can be retried; Withdraw's Max means withdraw
  * all, whose payout is shown as a lower bound; and a return from the signing
  * screen without a submitted result drops the built group, so the next
- * Continue builds and registers a fresh one.
+ * Continue builds and registers a fresh one. Both screens leave when the
+ * staking setting is off.
  */
 import React from 'react';
 import {
@@ -27,6 +28,7 @@ import {
   registerWalletBuiltGroup,
 } from '@/services/transactions/walletBuiltGroups';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
+import { useExperimentalStore } from '@/store/experimentalStore';
 
 const NET = NetworkId.ALGORAND_MAINNET;
 const ADDRESS = algosdk.encodeAddress(new Uint8Array(32).fill(9));
@@ -265,6 +267,7 @@ const disabled = (view: View, id: string) =>
   view.getByTestId(id).props.accessibilityState?.disabled;
 
 beforeEach(() => {
+  useExperimentalStore.setState({ stakingEnabled: true });
   clearWalletBuiltGroups();
   mockFocusListeners.clear();
   mockNavigation.navigate.mockReset();
@@ -279,6 +282,10 @@ beforeEach(() => {
   mockBuildWithdraw.mockImplementation(async () => builtGroup('withdraw'));
   mockSubmit.mockReset();
   mockSubmit.mockImplementation(async () => true);
+});
+
+afterEach(() => {
+  useExperimentalStore.setState({ stakingEnabled: false });
 });
 
 /**
@@ -544,5 +551,44 @@ describe('Withdraw', () => {
     expect(mockBuildWithdraw).toHaveBeenCalledTimes(1);
     expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
     await held.settle(true);
+  });
+});
+
+describe('The staking setting', () => {
+  const cases: {
+    name: string;
+    params: Record<string, string>;
+    Screen: () => React.JSX.Element;
+  }[] = [
+    {
+      name: 'Stake',
+      params: { networkId: NET, validatorId: '7' },
+      Screen: StakeAmountScreen,
+    },
+    {
+      name: 'Withdraw',
+      params: {
+        networkId: NET,
+        validatorId: '7',
+        poolAppId: '1000',
+        poolId: '1',
+      },
+      Screen: WithdrawStakeScreen,
+    },
+  ];
+
+  it.each(cases)('$name goes back on mount when staking is off', async (c) => {
+    useExperimentalStore.setState({ stakingEnabled: false });
+    mockRouteParams = c.params;
+    await render(<c.Screen />);
+    await act(async () => {});
+    expect(mockNavigation.goBack).toHaveBeenCalled();
+  });
+
+  it.each(cases)('$name stays when staking is on', async (c) => {
+    mockRouteParams = c.params;
+    await render(<c.Screen />);
+    await act(async () => {});
+    expect(mockNavigation.goBack).not.toHaveBeenCalled();
   });
 });

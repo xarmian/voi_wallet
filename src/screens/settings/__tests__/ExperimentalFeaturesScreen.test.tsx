@@ -1,12 +1,15 @@
 /**
- * The read-only Falcon self-test row. Post-quantum accounts have no toggle;
- * the row is shown on every device but a signer (airgap) device, joins the shared, idle-scheduled self-test run on
- * mount, and never runs the self-test itself.
+ * The Experimental Features screen. Staking is a toggle backed by the
+ * experimental store. Post-quantum accounts have no toggle: a read-only
+ * "Quantum-safe accounts" status row is shown on every device but a signer
+ * (airgap) device, joins the shared, idle-scheduled self-test run on mount,
+ * never runs the self-test itself, and shows no timings.
  */
 
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
 import ExperimentalFeaturesScreen from '../ExperimentalFeaturesScreen';
+import { useExperimentalStore } from '@/store/experimentalStore';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import type { FalconSelfTestResult } from '@/services/secure/falcon/selfTest';
 
@@ -88,56 +91,89 @@ beforeEach(() => {
   mockState = 'idle';
   mockListeners.clear();
   mockSignerMode = false;
+  useExperimentalStore.setState({ stakingEnabled: false });
 });
 
-it('shows no self-test row on a signer device, and starts no self-test', async () => {
+afterEach(() => {
+  useExperimentalStore.setState({ stakingEnabled: false });
+});
+
+it('shows no quantum row on a signer device, and starts no self-test', async () => {
   settleWith('never');
   mockSignerMode = true;
   const view = await render(<ExperimentalFeaturesScreen />);
 
-  expect(view.queryByText(/Falcon self-test/)).toBeNull();
+  expect(view.queryByText('Quantum-safe accounts')).toBeNull();
   expect(mockStart).not.toHaveBeenCalled();
 });
 
-it('has no post-quantum toggle; the self-test row shows on mount', async () => {
+it('has no post-quantum toggle; the quantum row shows on mount', async () => {
   settleWith('never');
   const view = await render(<ExperimentalFeaturesScreen />);
 
   expect(view.queryByText('Post-quantum accounts')).toBeNull();
-  // Swap, messaging and unsupported networks only.
-  expect(view.getAllByRole('switch')).toHaveLength(3);
-  expect(view.getByText('Falcon self-test: running…')).toBeTruthy();
+  // Swap, messaging, staking and unsupported networks only.
+  expect(view.getAllByRole('switch')).toHaveLength(4);
+  expect(view.getByText('Quantum-safe accounts')).toBeTruthy();
+  expect(view.getByText('Checking this device…')).toBeTruthy();
   expect(mockStart).toHaveBeenCalledTimes(1);
   expect(mockSelfTest).not.toHaveBeenCalled();
 });
 
-it('shows the passed state with rounded timings', async () => {
+it('shows the staking toggle, off by default, and it sets the store', async () => {
+  settleWith('never');
+  const view = await render(<ExperimentalFeaturesScreen />);
+
+  expect(view.getByText('Staking')).toBeTruthy();
+  expect(
+    view.getByText(
+      'Stake ALGO on Algorand with independent Réti staking pools. Pools are run by their operators, not by Voi Wallet.'
+    )
+  ).toBeTruthy();
+  // Swap, messaging, then staking.
+  const toggle = view.getAllByRole('switch')[2];
+  expect(toggle.props.value).toBe(false);
+
+  await act(async () => {
+    fireEvent(toggle, 'valueChange', true);
+  });
+  expect(useExperimentalStore.getState().stakingEnabled).toBe(true);
+  expect(view.getAllByRole('switch')[2].props.value).toBe(true);
+
+  await act(async () => {
+    fireEvent(view.getAllByRole('switch')[2], 'valueChange', false);
+  });
+  expect(useExperimentalStore.getState().stakingEnabled).toBe(false);
+});
+
+it('shows available, without timings, when the self-test passes', async () => {
   settleWith({ ok: true, keygenMs: 41.6, signMs: 7.2 });
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
-  expect(
-    await view.findByText('Falcon self-test: passed, keygen 42 ms, sign 7 ms')
-  ).toBeTruthy();
+  expect(await view.findByText('Available on this device')).toBeTruthy();
+  expect(view.getByText('Quantum-safe accounts')).toBeTruthy();
+  expect(view.queryByText(/\bms\b/)).toBeNull();
+  expect(view.queryByText(/42|7\.2/)).toBeNull();
   expect(mockStart).toHaveBeenCalledTimes(1);
   // The row joins the shared run; it never runs the self-test itself.
   expect(mockSelfTest).not.toHaveBeenCalled();
 });
 
-it('shows the unavailable state when the self-test fails', async () => {
+it('shows not available when the self-test fails', async () => {
   settleWith({ ok: false });
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
-  expect(
-    await view.findByText('Falcon self-test: unavailable on this device')
-  ).toBeTruthy();
+  expect(await view.findByText('Not available on this device')).toBeTruthy();
+  expect(view.queryByText(/\bms\b/)).toBeNull();
 });
 
-it('shows the running state while the self-test is pending', async () => {
+it('shows checking while the self-test is pending', async () => {
   settleWith('never');
 
   const view = await render(<ExperimentalFeaturesScreen />);
 
-  expect(view.getByText('Falcon self-test: running…')).toBeTruthy();
+  expect(view.getByText('Checking this device…')).toBeTruthy();
+  expect(view.queryByText(/\bms\b/)).toBeNull();
 });

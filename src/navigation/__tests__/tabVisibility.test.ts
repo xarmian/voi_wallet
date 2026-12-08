@@ -2,7 +2,8 @@
  * Tabs and FAB items follow the active network's capabilities: a network
  * without messaging has no Friends tab and no Messages item, one without NFTs
  * no NFTs tab, and the FAB offers Discover, Swap and Claim only where the
- * network has them, and Stake only where it has Réti staking. Home, Settings
+ * network has them, and Stake only where it has Réti staking and the staking
+ * setting is on. Home, Settings
  * and the Discover slot (the FAB's place in the tab bar) are always there.
  */
 import { getNetworkConfig } from '@/services/network/config';
@@ -11,8 +12,16 @@ import { visibleFabItems, visibleTabs } from '../tabVisibility';
 
 const voi = getNetworkConfig(NetworkId.VOI_MAINNET);
 const algorand = getNetworkConfig(NetworkId.ALGORAND_MAINNET);
-const flagsOn = { swapEnabled: true, messagingEnabled: true };
-const flagsOff = { swapEnabled: false, messagingEnabled: false };
+const flagsOn = {
+  swapEnabled: true,
+  messagingEnabled: true,
+  stakingEnabled: true,
+};
+const flagsOff = {
+  swapEnabled: false,
+  messagingEnabled: false,
+  stakingEnabled: false,
+};
 
 describe('visibleTabs', () => {
   it('shows every tab on Voi', () => {
@@ -60,22 +69,22 @@ describe('visibleFabItems', () => {
     ]);
   });
 
-  it('offers Swap on Algorand only with the swap flag', () => {
-    expect(visibleFabItems(algorand, flagsOff)).toEqual([
-      'send',
-      'receive',
-      'stake',
-    ]);
+  it('offers Swap and Stake on Algorand only with their flags', () => {
+    expect(visibleFabItems(algorand, flagsOff)).toEqual(['send', 'receive']);
+    expect(
+      visibleFabItems(algorand, { ...flagsOff, stakingEnabled: true })
+    ).toEqual(['send', 'receive', 'stake']);
   });
 
-  it('offers Stake only with the reti capability, whatever the flags', () => {
+  it('offers Stake only with the reti capability and the staking flag', () => {
+    const reti = { capabilities: { reti: { registryAppId: 1 } } };
     expect(visibleFabItems(voi, flagsOn)).not.toContain('stake');
     expect(
-      visibleFabItems(
-        { capabilities: { reti: { registryAppId: 1 } } },
-        flagsOff
-      )
+      visibleFabItems(reti, { ...flagsOff, stakingEnabled: true })
     ).toEqual(['send', 'receive', 'stake']);
+    expect(
+      visibleFabItems(reti, { ...flagsOn, stakingEnabled: false })
+    ).toEqual(['send', 'receive']);
     expect(visibleFabItems({ capabilities: {} }, flagsOn)).toEqual([
       'send',
       'receive',

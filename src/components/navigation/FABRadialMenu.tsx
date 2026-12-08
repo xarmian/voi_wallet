@@ -9,6 +9,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import {
   useIsSwapEnabled,
   useIsMessagingEnabled,
+  useIsStakingEnabled,
 } from '@/store/experimentalStore';
 import {
   View,
@@ -208,6 +209,7 @@ export const FABRadialMenu: React.FC = () => {
   // Experimental feature flags
   const swapEnabled = useIsSwapEnabled();
   const messagingEnabled = useIsMessagingEnabled();
+  const stakingEnabled = useIsStakingEnabled();
   const networkConfig = useCurrentNetworkConfig();
 
   // The items the active network has, behind their experimental flags
@@ -215,9 +217,10 @@ export const FABRadialMenu: React.FC = () => {
     const shown = visibleFabItems(networkConfig, {
       swapEnabled,
       messagingEnabled,
+      stakingEnabled,
     });
     return MENU_ITEMS.filter((item) => shown.includes(item.id));
-  }, [networkConfig, swapEnabled, messagingEnabled]);
+  }, [networkConfig, swapEnabled, messagingEnabled, stakingEnabled]);
 
   // Animation shared values
   const menuProgress = useSharedValue(0);
