@@ -1,12 +1,5 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  useWindowDimensions,
-  type LayoutChangeEvent,
-} from 'react-native';
+import React, { useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
@@ -14,12 +7,9 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import AccountSelector from '../account/AccountSelector';
-import {
-  ACCOUNT_SELECTOR_ICON_WIDTH,
-  ACCOUNT_SELECTOR_MAX_WIDTH,
-  accountSelectorFormFor,
-} from '../account/accountSelectorForm';
+import AccountSelector, {
+  ACCOUNT_SELECTOR_WIDTH,
+} from '../account/AccountSelector';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -76,18 +66,6 @@ export default function UniversalHeader({
   const { theme } = useTheme();
   const hasNFTBackground = !!theme.backgroundImageUrl;
   const isDark = theme.mode === 'dark';
-  const { fontScale } = useWindowDimensions();
-
-  // The account selector's slot is sized by the row (what the title leaves,
-  // between a floor and a ceiling), never by the selector's content, so the
-  // form chosen from its width can't feed back into that width.
-  const [selectorSlotWidth, setSelectorSlotWidth] = useState<number | null>(
-    null
-  );
-  const handleSelectorSlotLayout = useCallback((event: LayoutChangeEvent) => {
-    setSelectorSlotWidth(event.nativeEvent.layout.width);
-  }, []);
-  const selectorForm = accountSelectorFormFor(selectorSlotWidth, fontScale);
 
   // Back button animation
   const backButtonScale = useSharedValue(1);
@@ -159,8 +137,8 @@ export default function UniversalHeader({
             { color: themeColors.text },
           ]}
           numberOfLines={1}
-          // A title that doesn't fit beside the icon-form selector shrinks a
-          // little rather than truncating.
+          // A long title that doesn't fit beside the back button, the account
+          // selector and a right action shrinks a little before truncating.
           adjustsFontSizeToFit
           minimumFontScale={0.8}
           accessibilityRole="header"
@@ -177,21 +155,15 @@ export default function UniversalHeader({
         )}
       </View>
 
-      {/* Right side: account selector and/or right action. Both sit in the
-          header row itself, so the account selector can give up width before
-          the title does (see accountSelectorContainer). */}
+      {/* Right side: account selector and/or right action. The selector's
+          slot is a fixed width (see accountSelectorContainer), so the title
+          gets everything else in the row. */}
       {showAccountSelector && (
         <View
           style={styles.accountSelectorContainer}
-          onLayout={handleSelectorSlotLayout}
           testID="header-account-selector"
         >
-          <AccountSelector
-            onPress={onAccountSelectorPress ?? (() => {})}
-            compact={true}
-            iconOnly={selectorForm === 'icon'}
-            showBalance={false}
-          />
+          <AccountSelector onPress={onAccountSelectorPress ?? (() => {})} />
         </View>
       )}
 
@@ -317,12 +289,14 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    // The title starts at its full width and fills what the selector's slot
-    // leaves; it gives up width only once that slot is at its floor.
+    // The title fills whatever the back button, the account selector and
+    // the right action leave; minWidth 0 lets it shrink below its text width
+    // so the title truncates rather than pushing the controls out.
     titleContainer: {
       flexGrow: 1,
       flexShrink: 1,
       flexBasis: 'auto',
+      minWidth: 0,
       paddingRight: theme.spacing.sm,
     },
     title: {
@@ -340,16 +314,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: theme.typography.caption.fontWeight,
       marginTop: 2,
     },
-    // The slot takes what the title leaves (basis 0, grow 100 to the title's
-    // 1) up to the 200 ceiling, and never less than the icon form. Its width
-    // picks the selector's form (accountSelectorFormFor); the selector hugs
-    // the slot's right edge.
+    // A fixed slot the size of the selector (avatar and chevron): it never
+    // grows or shrinks, whatever the title or the account's name.
     accountSelectorContainer: {
-      flexGrow: 100,
-      flexShrink: 1,
-      flexBasis: 0,
-      minWidth: ACCOUNT_SELECTOR_ICON_WIDTH,
-      maxWidth: ACCOUNT_SELECTOR_MAX_WIDTH,
+      width: ACCOUNT_SELECTOR_WIDTH,
+      flexGrow: 0,
+      flexShrink: 0,
       alignItems: 'flex-end',
     },
     rightActionContainer: {
