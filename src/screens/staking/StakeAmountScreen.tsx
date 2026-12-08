@@ -174,7 +174,11 @@ function StakeAmount() {
   }, [id, fromList, listStatus, lookupValidator]);
 
   const signer = useSignerCheck(networkId, account);
-  const funds = useAccountFunds(networkId, address);
+  const {
+    funds,
+    failed: fundsFailed,
+    retry: retryFunds,
+  } = useAccountFunds(networkId, address);
   const eligibility = useGatingEligibility(networkId, validator, address);
   const nfd = useNfdSegmentCheck(networkId, validator, address);
   const requirement = validator ? gatingRequirement(validator.config) : null;
@@ -377,10 +381,17 @@ function StakeAmount() {
     [networkId, address, account?.id]
   );
   const submit = useStakingSubmit(submitTarget);
+  // Back from the signing screen without a submitted stake: the group is
+  // dropped, and Continue builds a fresh one.
+  const onReturn = useCallback(() => {
+    setReview(null);
+    setPhase('edit');
+  }, []);
   const signBuilt = useSignBuiltGroup({
     account,
     title: 'Confirm stake',
     onSigned: submit,
+    onReturn,
   });
 
   const onSign = () => {
@@ -525,6 +536,29 @@ function StakeAmount() {
                 />
               </View>
             )}
+            {fundsFailed ? (
+              <View style={styles.fundsError} testID="stake-funds-error">
+                <Text style={styles.error}>
+                  {
+                    "Couldn't read this account's balance, so the amount can't be checked yet."
+                  }
+                </Text>
+                <GlassButton
+                  label="Retry"
+                  size="sm"
+                  variant="secondary"
+                  onPress={retryFunds}
+                  testID="stake-funds-retry"
+                />
+              </View>
+            ) : (
+              !funds &&
+              address && (
+                <Text style={styles.note}>
+                  {"Reading this account's balance…"}
+                </Text>
+              )
+            )}
             {validator && (
               <SummaryRow
                 label="Minimum entry"
@@ -615,6 +649,7 @@ const createStyles = (theme: Theme) =>
       marginTop: 8,
     },
     nfd: { gap: 8, marginTop: 8 },
+    fundsError: { gap: 8, marginTop: 8, alignItems: 'flex-start' },
     note: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 4 },
     warning: { fontSize: 13, color: theme.colors.warning, marginTop: 4 },
     error: { fontSize: 13, color: theme.colors.error, marginTop: 8 },

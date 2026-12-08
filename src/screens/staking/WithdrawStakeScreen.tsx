@@ -63,11 +63,7 @@ import {
   useStakingValidators,
 } from '@/store/stakingStore';
 import { useActiveAccount } from '@/store/walletStore';
-import {
-  formatBaseUnitsToAmount,
-  parseAmountToBaseUnits,
-  sanitizeAmountInput,
-} from '@/utils/bigint';
+import { parseAmountToBaseUnits, sanitizeAmountInput } from '@/utils/bigint';
 import { resolveLocale } from '@/utils/formatting';
 
 type Nav = NativeStackNavigationProp<WalletStackParamList, 'WithdrawStake'>;
@@ -98,6 +94,8 @@ interface Review {
   group: BuiltStakingGroup;
   validator: Validator;
   back: bigint;
+  /** Withdraw all: `back` is the balance read at build, a lower bound. */
+  all: boolean;
   rewardTokenBalance: bigint;
 }
 
@@ -259,6 +257,7 @@ function WithdrawStake() {
         group,
         validator: fresh,
         back: amount === 0n ? balance : amount,
+        all: amount === 0n,
         rewardTokenBalance: pending,
       });
       setPhase('review');
@@ -279,10 +278,17 @@ function WithdrawStake() {
     [networkId, address, account?.id]
   );
   const submit = useStakingSubmit(submitTarget);
+  // Back from the signing screen without a submitted withdrawal: the group
+  // is dropped, and Continue builds a fresh one.
+  const onReturn = useCallback(() => {
+    setReview(null);
+    setPhase('edit');
+  }, []);
   const signBuilt = useSignBuiltGroup({
     account,
     title: 'Confirm withdrawal',
     onSigned: submit,
+    onReturn,
   });
   const onSign = () => {
     if (!review) return;
@@ -303,7 +309,16 @@ function WithdrawStake() {
       <Text style={styles.cardTitle} accessibilityRole="header">
         Summary
       </Text>
-      <SummaryRow label="Back to you" value={format(r.back)} strong />
+      {r.all ? (
+        <SummaryRow
+          label="Back to you, at least"
+          value={format(r.back)}
+          note="Rewards paid to the pool before this runs are added"
+          strong
+        />
+      ) : (
+        <SummaryRow label="Back to you" value={format(r.back)} strong />
+      )}
       {r.validator.config.rewardTokenId !== 0n && r.rewardTokenBalance > 0n && (
         <SummaryRow
           label="Reward token paid out"
@@ -408,9 +423,12 @@ function WithdrawStake() {
                       label="Max"
                       size="sm"
                       variant="secondary"
-                      onPress={() =>
-                        onAmount(formatBaseUnitsToAmount(info.balance, 6))
-                      }
+                      // Max is all: the balance grows with each reward
+                      // payout, so a fixed amount could leave a remainder.
+                      onPress={() => {
+                        setAll(true);
+                        setError(null);
+                      }}
                     />
                   </View>
                 )}

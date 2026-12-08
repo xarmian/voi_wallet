@@ -3,9 +3,9 @@
  * here, a summary row, the text of a build error, and handing a built group
  * to the signing screen.
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -88,17 +88,41 @@ export interface FundsView {
   minFee: bigint;
 }
 
+export interface AccountFundsState {
+  /** Null while unknown: being read, or the read failed. */
+  funds: FundsView | null;
+  /** The last read failed; `retry` reads again. */
+  failed: boolean;
+  retry: () => void;
+}
+
 /**
  * The account's spendable balance, held assets and the network's minimum
- * fee, for the amount step (display only: a build reads them again).
+ * fee, for the amount step (display only: a build reads them again). Read
+ * again on `retry` and each time the screen comes back into focus.
  */
 export function useAccountFunds(
   networkId: NetworkId,
   address: string | undefined
-): FundsView | null {
+): AccountFundsState {
   const key = `${networkId}:${address ?? ''}`;
-  const [state, setState] = useState<{ key: string; funds: FundsView } | null>(
-    null
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState<{
+    key: string;
+    funds: FundsView | null;
+    failed: boolean;
+  } | null>(null);
+  const retry = useCallback(() => {
+    // A failed read shows as being read again, not as failed.
+    setState((s) => (s?.failed ? null : s));
+    setAttempt((n) => n + 1);
+  }, []);
+  const focusedBefore = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedBefore.current) retry();
+      focusedBefore.current = true;
+    }, [retry])
   );
   useEffect(() => {
     const source = retiSourceFor(networkId);
@@ -113,14 +137,18 @@ export function useAccountFunds(
           setState({
             key,
             funds: { ...funds, minFee: BigInt(params.minFee) },
+            failed: false,
           });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setState({ key, funds: null, failed: true });
+      });
     return () => {
       live = false;
     };
-  }, [key, networkId, address]);
-  return state?.key === key ? state.funds : null;
+  }, [key, networkId, address, attempt]);
+  const mine = state?.key === key ? state : null;
+  return { funds: mine?.funds ?? null, failed: mine?.failed ?? false, retry };
 }
 
 /** A build error as shown: its message, and that nothing was signed. */
@@ -137,15 +165,29 @@ export function buildErrorText(error: unknown): string {
 /**
  * Hand `built` to the signing screen as a wallet-built group. Returns false,
  * without navigating, when its registration has lapsed (the summary must be
- * built again).
+ * built again). When this screen is back in focus without a submitted
+ * result (Reject, back, or a failure there), the group handed over is
+ * dropped: its registration is released and `onReturn` clears the summary,
+ * so the next Continue builds and registers a fresh group.
  */
 export function useSignBuiltGroup(options: {
   account: AccountMetadata | null | undefined;
   title: string;
   onSigned: (result: unknown) => Promise<unknown>;
+  onReturn: () => void;
 }) {
   const navigation = useNavigation<Nav>();
-  const { account, title, onSigned } = options;
+  const { account, title, onSigned, onReturn } = options;
+  const handedOver = useRef<BuiltStakingGroup | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      const built = handedOver.current;
+      if (!built) return;
+      handedOver.current = null;
+      releaseWalletBuiltGroup(built.transactions, built.networkId);
+      onReturn();
+    }, [onReturn])
+  );
   return useCallback(
     (built: BuiltStakingGroup): boolean => {
       if (!account || !isWalletBuiltGroup(built.transactions, built.networkId))
@@ -159,6 +201,7 @@ export function useSignBuiltGroup(options: {
           navigation.goBack();
         },
       });
+      handedOver.current = built;
       navigation.navigate('UniversalTransactionSigning', {
         transactions: built.transactions,
         // AccountMetadata to the route's legacy type, as the swap does.
