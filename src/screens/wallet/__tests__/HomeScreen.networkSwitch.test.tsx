@@ -5,7 +5,8 @@
  * network filter), the header pill names the active network and opens the
  * switcher over the available networks, the claims banner shows only on a
  * network with claims (and comes back after a switch away and back), and the
- * node notice names the active network.
+ * node notice names the active network. The value card shows the active
+ * account's address with a copy button, whatever the balance's state.
  *
  * The wallet, network and claimable stores are real; the services and the
  * child components are stubs.
@@ -573,5 +574,56 @@ describe('the total across networks', () => {
     expect(view.getByTestId('home-cross-network-total')).toHaveTextContent(
       `All networks ≈ ${formatCurrency(2.5)} · Algorand unavailable`
     );
+  });
+});
+
+describe("the value card's address", () => {
+  const accountState = () =>
+    useWalletStore.getState().accountStates[account.id] as unknown as Record<
+      string,
+      unknown
+    >;
+
+  it('shows the active account’s address on one line with a copy button', async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    const address = view.getByText(account.address);
+    expect(address.props.numberOfLines).toBe(1);
+    expect(address.props.ellipsizeMode).toBe('middle');
+    expect(view.getByRole('button', { name: 'Copy address' })).toBeTruthy();
+  });
+
+  it('shows it while the balance loads', async () => {
+    useWalletStore.setState({
+      accountStates: {
+        [account.id]: {
+          ...accountState(),
+          balance: undefined,
+          isBalanceLoading: true,
+        },
+      } as never,
+    });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByText('Loading balance...')).toBeTruthy();
+    expect(view.getByText(account.address)).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Copy address' })).toBeTruthy();
+  });
+
+  it('shows it when the balance failed to load', async () => {
+    useWalletStore.setState({
+      accountStates: {
+        [account.id]: {
+          ...accountState(),
+          balance: undefined,
+          balanceError: new Error('indexer down'),
+        },
+      } as never,
+    });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(view.getByTestId('home-balance-error')).toBeTruthy();
+    expect(view.getByText(account.address)).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Copy address' })).toBeTruthy();
   });
 });

@@ -54,6 +54,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import AddAccountModal from '@/components/account/AddAccountModal';
 import AssetItem from '@/components/assets/AssetItem';
 import AccountAvatar from '@/components/account/AccountAvatar';
+import AccountAddressLine from '@/components/wallet/AccountAddressLine';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AssetOptInModal from '@/components/assets/AssetOptInModal';
@@ -1210,19 +1211,23 @@ export default function HomeScreen() {
                               ` · ${crossNetworkTotal.unavailable.join(', ')} unavailable`}
                           </Text>
                         )}
-                      {!!activeBalanceError && (
-                        // Data on screen is cached and a refresh failed — say
-                        // so rather than presenting stale numbers as current.
-                        <ErrorStateView
-                          variant="inline"
-                          error={activeBalanceError}
-                          fallbackMessage="Couldn't refresh your balance."
-                          onRetry={retryBalance}
-                          style={styles.balanceStaleNotice}
-                          testID="home-balance-stale"
-                        />
-                      )}
                     </>
+                  )}
+                  {/* Under the value, whatever the balance's state: it stays
+                      mounted as the balance loads, so a post-quantum
+                      account's check is not run again. */}
+                  <AccountAddressLine account={activeAccount} />
+                  {!!activeBalanceError && hasBalanceData && (
+                    // Data on screen is cached and a refresh failed — say
+                    // so rather than presenting stale numbers as current.
+                    <ErrorStateView
+                      variant="inline"
+                      error={activeBalanceError}
+                      fallbackMessage="Couldn't refresh your balance."
+                      onRetry={retryBalance}
+                      style={styles.balanceStaleNotice}
+                      testID="home-balance-stale"
+                    />
                   )}
                 </GlassCard>
                 <GlassCard
