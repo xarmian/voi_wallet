@@ -82,6 +82,21 @@ describe('AccountSelector', () => {
     );
   });
 
+  it.each([
+    ['with an account', { address: ADDRESS, label: LONG_LABEL }],
+    ['with no account', null],
+  ])('has a tap target at least 44 pt tall %s', async (_case, account) => {
+    mockActiveAccount = account;
+    const view = await render(<AccountSelector onPress={jest.fn()} />);
+
+    const root = view.getByRole('button');
+    const { minHeight } = StyleSheet.flatten(root.props.style);
+    const slop = root.props.hitSlop ?? {};
+    expect(
+      (minHeight as number) + (slop.top ?? 0) + (slop.bottom ?? 0)
+    ).toBeGreaterThanOrEqual(44);
+  });
+
   it('fits the avatar, the chevron and their padding', () => {
     // Padding 2x8, avatar 24, gap 4, chevron 14.
     expect(ACCOUNT_SELECTOR_WIDTH).toBe(58);

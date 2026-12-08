@@ -17,6 +17,10 @@ export const ACCOUNT_SELECTOR_WIDTH = 58;
 const AVATAR_SIZE = 24;
 const CHEVRON_SIZE = 14;
 
+// The selector is 36 pt tall to fit the header row; the slop takes its tap
+// target to 44 pt without changing the layout.
+const HIT_SLOP = { top: 4, bottom: 4 };
+
 interface AccountSelectorProps {
   onPress: () => void;
 }
@@ -41,6 +45,7 @@ export default function AccountSelector({ onPress }: AccountSelectorProps) {
       <TouchableOpacity
         style={styles.container}
         onPress={onPress}
+        hitSlop={HIT_SLOP}
         activeOpacity={0.7}
         accessible={true}
         accessibilityRole="button"
@@ -63,6 +68,7 @@ export default function AccountSelector({ onPress }: AccountSelectorProps) {
     <TouchableOpacity
       style={styles.container}
       onPress={onPress}
+      hitSlop={HIT_SLOP}
       activeOpacity={0.7}
       accessible={true}
       accessibilityRole="button"
