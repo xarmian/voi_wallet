@@ -236,6 +236,20 @@ export default function NetworkAssetSelector({
     onSelect(option.networkId, option.assetId);
   };
 
+  // The balance shares the symbol's line and is never cut with an ellipsis: the
+  // symbol gives way to it, and a balance too wide for the line on its own
+  // scales down instead.
+  const renderBalance = (balance: string) => (
+    <Text
+      style={styles.rowBalance}
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      minimumFontScale={0.6}
+    >
+      {balance}
+    </Text>
+  );
+
   const renderPickerRow = ({ item }: { item: AssetOption }) => {
     const isSelected =
       item.assetId === selectedAssetId && item.networkId === selectedNetworkId;
@@ -258,9 +272,16 @@ export default function NetworkAssetSelector({
           placeholderIconSize={20}
         />
         <View style={styles.rowText}>
-          <Text style={styles.rowSymbol} numberOfLines={1}>
-            {item.symbol}
-          </Text>
+          <View style={styles.rowTitleLine}>
+            <Text
+              style={styles.rowSymbol}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {item.symbol}
+            </Text>
+            {renderBalance(balance)}
+          </View>
           <View style={styles.rowNameLine}>
             <Text style={styles.rowName} numberOfLines={1} ellipsizeMode="tail">
               {item.name}
@@ -272,9 +293,6 @@ export default function NetworkAssetSelector({
             )}
           </View>
         </View>
-        <Text style={styles.rowBalance} numberOfLines={1}>
-          {balance}
-        </Text>
         <View style={styles.checkSlot}>
           {isSelected && (
             <Ionicons
@@ -332,7 +350,11 @@ export default function NetworkAssetSelector({
             {selected && selectedConfig ? (
               <>
                 <View style={styles.rowTitleLine}>
-                  <Text style={styles.rowSymbol} numberOfLines={1}>
+                  <Text
+                    style={styles.rowSymbol}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     {selected.symbol}
                   </Text>
                   <View style={styles.rowNetworkChip}>
@@ -347,6 +369,9 @@ export default function NetworkAssetSelector({
                     </Text>
                     {renderNetworkMark(selected.networkId)}
                   </View>
+                  {renderBalance(
+                    formatAssetBalance(selected.balance, selected.decimals)
+                  )}
                 </View>
                 <View style={styles.rowNameLine}>
                   <Text
@@ -369,11 +394,6 @@ export default function NetworkAssetSelector({
               </Text>
             )}
           </View>
-          {selected && (
-            <Text style={styles.rowBalance} numberOfLines={1}>
-              {formatAssetBalance(selected.balance, selected.decimals)}
-            </Text>
-          )}
           <Ionicons
             name="chevron-down"
             size={20}
@@ -567,9 +587,11 @@ const createStyles = (theme: Theme) =>
       fontSize: 11,
       color: theme.colors.textMuted,
     },
+    // Right-aligned on the symbol's line; it keeps its width for the symbol,
+    // and is never wider than the line (it scales down instead).
     rowBalance: {
       flexShrink: 0,
-      maxWidth: '40%',
+      marginLeft: 'auto',
       fontSize: 15,
       fontWeight: '600',
       color: theme.colors.text,

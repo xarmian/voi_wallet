@@ -8,6 +8,7 @@
 import React from 'react';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
+import { formatAssetBalance } from '@/utils/bigint';
 import NetworkAssetSelector from '../NetworkAssetSelector';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -236,5 +237,73 @@ describe('the selected row and the picker', () => {
     const view = await renderSelector({ disabled: true });
     await fireEvent.press(view.getByLabelText(/change token/));
     expect(view.queryByPlaceholderText(SEARCH)).toBeNull();
+  });
+});
+
+describe('a large balance', () => {
+  const VOI = NetworkId.VOI_MAINNET;
+  const NAME = 'Aramid Bridged Token';
+  const big = {
+    networkId: VOI,
+    assetId: 777,
+    balance: 95_588_985_447_012n,
+    decimals: 2,
+    symbol: 'ARAMID',
+    name: NAME,
+  };
+  const options = [
+    { ...native(VOI, 'VOI'), balance: 9_999_985_101_720_000n },
+    big,
+  ];
+  const BALANCE = formatAssetBalance(big.balance, big.decimals);
+
+  // The balance is never cut with an ellipsis: it sits on the symbol's line
+  // and scales down when it alone would overflow; the name has its own line.
+  const expectTwoLineRow = (row: Parameters<typeof within>[0]) => {
+    const balance = within(row).getByText(BALANCE);
+    expect(balance.props.numberOfLines).toBe(1);
+    expect(balance.props.adjustsFontSizeToFit).toBe(true);
+    expect(balance.props.minimumFontScale).toBe(0.6);
+    expect(balance.props.ellipsizeMode).toBeUndefined();
+
+    const symbol = within(row).getByText(big.symbol);
+    expect(symbol.parent).toBeTruthy();
+    expect(within(symbol.parent!).getByText(BALANCE)).toBe(balance);
+
+    const name = within(row).getByText(NAME);
+    expect(name).not.toBe(balance);
+    expect(name.props.numberOfLines).toBe(1);
+    expect(name.props.ellipsizeMode).toBe('tail');
+    expect(name.parent).toBeTruthy();
+    expect(within(name.parent!).queryByText(BALANCE)).toBeNull();
+  };
+
+  it('shows it in full on the symbol line of the selected row', async () => {
+    const view = await render(
+      <NetworkAssetSelector
+        tokenName="Network Tokens"
+        options={options}
+        selectedAssetId={777}
+        selectedNetworkId={VOI}
+        onSelect={jest.fn()}
+      />
+    );
+    expectTwoLineRow(view.getByLabelText(/change token/));
+  });
+
+  it('shows it in full on the symbol line of a picker row', async () => {
+    const view = await render(
+      <NetworkAssetSelector
+        tokenName="Network Tokens"
+        options={options}
+        selectedAssetId={0}
+        selectedNetworkId={VOI}
+        onSelect={jest.fn()}
+      />
+    );
+    await fireEvent.press(view.getByLabelText(/change token/));
+    const rows = view.getAllByRole('radio');
+    expect(rows).toHaveLength(2);
+    expectTwoLineRow(rows[1]);
   });
 });
