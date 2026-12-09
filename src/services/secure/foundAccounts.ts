@@ -17,6 +17,12 @@
  * A restore copies the key into a new account through the import's journaled
  * create, and deletes the found copy only once the new account's slot reads
  * the key back.
+ *
+ * A restore and a remove refuse a wallet account's id twice: here, before any
+ * storage call, and again in the storage method, which reads the wallet inside
+ * the key mutex through the reader passed to it (walletAccountsReader), so a
+ * wallet account added in between is still refused. A release keeps the found
+ * copy in that case.
  */
 import {
   AccountSecureStorage,
@@ -165,6 +171,13 @@ function walletAccountsOf(
   }));
 }
 
+/** The wallet reader the storage methods call inside the key mutex. */
+async function walletAccountsReader() {
+  return walletAccountsOf(
+    (await MultiAccountWalletService.readWalletStrict())?.accounts ?? []
+  );
+}
+
 async function walletOwns(id: string): Promise<boolean> {
   const wallet = await MultiAccountWalletService.readWalletStrict();
   return !!wallet?.accounts.some((account) => account.id === id);
@@ -197,7 +210,8 @@ export async function restoreFoundAccount(
   const hintLabel = hint?.address === listedAddress ? hint.label : undefined;
   const key = await AccountSecureStorage.readQuarantinedKeyForRestore(
     id,
-    listedAddress
+    listedAddress,
+    walletAccountsReader
   );
   let newId: string;
   let upgradeDue: boolean;
@@ -228,7 +242,8 @@ export async function restoreFoundAccount(
     const released = await AccountSecureStorage.releaseRestoredOrphan(
       id,
       newId,
-      listedAddress
+      listedAddress,
+      walletAccountsReader
     );
     return {
       kind: released === 'released' ? 'restored' : 'restored-copy-kept',
@@ -264,6 +279,9 @@ export async function removeFoundAccount(
     // A wallet account's id is never treated as found.
     if (accounts.some((account) => account.id === id))
       throw new FoundAccountNotQuarantinedError();
-    await AccountSecureStorage.deleteQuarantinedOrphan(id, accounts);
+    await AccountSecureStorage.deleteQuarantinedOrphan(
+      id,
+      walletAccountsReader
+    );
   }
 }
