@@ -296,7 +296,7 @@ const createStyles = (theme: Theme) =>
     cancelButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.textMuted,
+      color: theme.colors.text,
     },
     switchButton: {
       backgroundColor: theme.colors.primary,

@@ -1032,7 +1032,7 @@ const createStyles = (theme: Theme) =>
     rejectButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.textMuted,
+      color: theme.colors.text,
     },
     approveButton: {
       backgroundColor: theme.colors.primary,

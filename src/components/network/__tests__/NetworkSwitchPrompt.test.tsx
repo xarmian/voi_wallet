@@ -10,7 +10,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  */
 
 import React from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 import { StackActions } from '@react-navigation/native';
 import { useNetworkStore } from '@/store/networkStore';
@@ -144,6 +144,14 @@ it('a failed switch keeps the prompt with its error and the way back', async () 
   expect(view.queryByText('the form')).toBeNull();
   await fireEvent.press(view.getByText('Cancel'));
   expect(onCancel).toHaveBeenCalledTimes(1);
+});
+
+it('draws the way out in the body text colour, not the muted one that reads as disabled', async () => {
+  const { lightTheme } = require('@/constants/themes');
+  const view = await render(screen(ALGO));
+  expect(StyleSheet.flatten(view.getByText('Cancel').props.style).color).toBe(
+    lightTheme.colors.text
+  );
 });
 
 it('Cancel goes back without switching', async () => {
