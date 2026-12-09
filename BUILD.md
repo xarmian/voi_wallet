@@ -8,8 +8,14 @@ export PATH=$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH
 # Expo Doctor
 npx expo-doctor
 
+# `eas build` computes the project fingerprint on this machine before the
+# build starts, which loads metro.config.js. Its guard needs
+# EXPO_PUBLIC_USE_RN_FETCH=1 in the shell: that step reads neither .env nor the
+# eas.json profile env (which applies only inside the build). The npm
+# build:android:* scripts set it themselves.
+
 # Build preview release for Android on Expo Cloud
-eas build --platform android --profile preview
+EXPO_PUBLIC_USE_RN_FETCH=1 eas build --platform android --profile preview
 
 # Build preview release for Android locally
 npm run build:android:preview
@@ -29,7 +35,7 @@ npx expo prebuild --clean -p android
 npx expo prebuild --platform ios
 
 # Build production (TestFlight, store) release for iOS (locally)
-eas build --platform ios --profile production --local
+EXPO_PUBLIC_USE_RN_FETCH=1 eas build --platform ios --profile production --local
 
 # Submit/upload production iOS release to App Store Connect
 eas submit --platform ios --profile production
