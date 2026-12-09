@@ -1422,6 +1422,12 @@ export function TransactionReview({
     (!hasDanger || dangerAcknowledged) &&
     !scamBlocked;
   const signDisabled = !canSign;
+  // Whether the latest render has an acknowledgement unticked, for Approve
+  // to re-read after its await.
+  const signBlockedRef = useRef(false);
+  useEffect(() => {
+    signBlockedRef.current = scamBlocked || (hasDanger && !dangerAcknowledged);
+  });
 
   // The post-quantum warning's Continue runs the latest handleApprove, so
   // every check reruns on the current state.
@@ -1510,6 +1516,8 @@ export function TransactionReview({
         );
         return;
       }
+      // A box unticked during the read: open nothing.
+      if (signBlockedRef.current) return;
     }
 
     // The account handed to the auth controller must be one of the accounts the

@@ -170,11 +170,12 @@ const config = NETWORK_CONFIGURATIONS[VOI];
 const CHAIN = chainIdFor(config);
 const GH = new Uint8Array(Buffer.from(config.genesisHash, 'base64'));
 
-function pay(sender: string, fee: number) {
+function pay(sender: string, fee: number, rekeyTo?: string) {
   return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
     sender,
     receiver: sender,
     amount: 1,
+    ...(rekeyTo ? { rekeyTo } : {}),
     suggestedParams: {
       flatFee: true,
       fee,
@@ -212,7 +213,17 @@ const suggested = (minFee: bigint) => ({
   genesisHash: GH,
 });
 
-function screenParams(entries: { txn: string }[], reviewed: string) {
+type Verify = {
+  validation: 'VALID' | 'INVALID' | 'UNKNOWN';
+  origin: string;
+  isScam: boolean;
+};
+
+function screenParams(
+  entries: { txn: string }[],
+  reviewed: string,
+  verify?: Verify
+) {
   return {
     transactions: entries.map((e) => e.txn),
     account: mockAccounts.find((a) => a.address === reviewed),
@@ -229,11 +240,16 @@ function screenParams(entries: { txn: string }[], reviewed: string) {
         networkId: VOI,
         approvedAccounts: [F, E, X].map((a) => `${CHAIN}:${a}`),
       },
+      ...(verify ? { verify } : {}),
     },
   };
 }
 
-async function renderScreen(entries: { txn: string }[], reviewed: string) {
+async function renderScreen(
+  entries: { txn: string }[],
+  reviewed: string,
+  verify?: Verify
+) {
   const navigation = {
     canGoBack: () => false,
     goBack: jest.fn(),
@@ -246,7 +262,7 @@ async function renderScreen(entries: { txn: string }[], reviewed: string) {
       route={{ key: 'pq-route', params } as never}
     />
   );
-  const view = await render(element(screenParams(entries, reviewed)));
+  const view = await render(element(screenParams(entries, reviewed, verify)));
   return Object.assign(view, {
     /** The same review, now showing `next` (same request key). */
     showEntries: (next: { txn: string }[], nextReviewed: string) =>
@@ -625,3 +641,68 @@ describe('post-quantum fees on the review', () => {
     expect(mockGetSuggestedParams).not.toHaveBeenCalled();
   });
 });
+
+const SCAM_LABEL = 'Sign a request from a site reported as a scam anyway';
+const DANGER_LABEL = 'Acknowledge dangerous transaction warning';
+const SCAM: Verify = {
+  validation: 'UNKNOWN',
+  origin: 'https://scam.example',
+  isScam: true,
+};
+
+// The acknowledgement read awaits; a box unticked meanwhile must still stop
+// the auth modal from opening.
+describe.each([
+  ['the scam tick', SCAM_LABEL, () => [{ txn: b64(pay(F, 3000)) }], SCAM],
+  [
+    'the rekey danger tick',
+    DANGER_LABEL,
+    () => [{ txn: b64(pay(F, 3000, X)) }],
+    undefined,
+  ],
+] as const)(
+  '%s while the acknowledged read is pending',
+  (_name, label, entries, verify) => {
+    const pressSignDuringRead = async (untick: boolean) => {
+      const reads: ((value: boolean) => void)[] = [];
+      mockReadAcknowledged = () =>
+        new Promise<boolean>((resolve) => reads.push(resolve));
+      const view = await renderScreen(entries(), F, verify);
+      await waitFor(() =>
+        expect(view.getAllByText(/Post-quantum key/).length).toBeGreaterThan(0)
+      );
+      await waitFor(() =>
+        expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+      );
+      expect(view.queryAllByRole('checkbox')).toHaveLength(1);
+      await act(async () => {
+        await fireEvent.press(view.getByLabelText(label));
+      });
+      await act(async () => {
+        fireEvent.press(view.getByText('Sign with PIN'));
+      });
+      expect(reads).toHaveLength(1);
+      if (untick) {
+        await act(async () => {
+          await fireEvent.press(view.getByLabelText(label));
+        });
+      }
+      for (const resolve of [...reads]) {
+        await act(async () => resolve(true));
+      }
+    };
+
+    it('unticked during the read: the auth modal stays closed', async () => {
+      await pressSignDuringRead(true);
+      expect(mockModalProps.visible).toBe(false);
+      expect(mockModalProps.request).toBeNull();
+      expect(mockOpenedRequests).toHaveLength(0);
+    });
+
+    it('left ticked: the auth modal opens', async () => {
+      await pressSignDuringRead(false);
+      expect(mockModalProps.visible).toBe(true);
+      expect(mockOpenedRequests).toHaveLength(1);
+    });
+  }
+);
