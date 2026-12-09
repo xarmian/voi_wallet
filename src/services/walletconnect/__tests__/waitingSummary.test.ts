@@ -1,3 +1,5 @@
+import { chainIdFor, getNetworkConfig } from '@/services/network/config';
+import { NetworkId } from '@/types/network';
 import type { QueueItem, QueueSnapshot } from '../requestQueue';
 import { buildWaitingSummary, dappHost } from '../waitingSummary';
 
@@ -89,6 +91,46 @@ it.each([undefined, '', ' \n\u202e '])(
     ).toBe('Unknown dApp · example.com');
   }
 );
+
+const signingRequest = (network: string): QueueItem =>
+  item({
+    kind: 'request',
+    ref: { version: 2, kind: 'request', topic: 'test-topic', id: 3 },
+    network,
+  });
+
+it('names the Voi mainnet chain id from the network registry', () => {
+  const voi = getNetworkConfig(NetworkId.VOI_MAINNET);
+  expect(voi.name).toBe('Voi Network');
+  expect(
+    buildWaitingSummary(snapshot(signingRequest(chainIdFor(voi))), nowMs)
+      ?.detailLine
+  ).toBe('Voi Network · Sign transactions');
+});
+
+it('names the Algorand mainnet chain id from the network registry', () => {
+  const algorand = getNetworkConfig(NetworkId.ALGORAND_MAINNET);
+  expect(algorand.name).toBe('Algorand');
+  expect(
+    buildWaitingSummary(snapshot(signingRequest(chainIdFor(algorand))), nowMs)
+      ?.detailLine
+  ).toBe('Algorand · Sign transactions');
+});
+
+it('names the Algorand testnet chain id from the network registry', () => {
+  const testnet = getNetworkConfig('algorand-testnet');
+  expect(
+    buildWaitingSummary(snapshot(signingRequest(chainIdFor(testnet))), nowMs)
+      ?.detailLine
+  ).toBe(`${testnet.name} · Sign transactions`);
+});
+
+it('prints a chain id outside the network registry raw', () => {
+  const unknown = 'algorand:unknownChainIdNotInTheRegistry0';
+  expect(
+    buildWaitingSummary(snapshot(signingRequest(unknown)), nowMs)?.detailLine
+  ).toBe(`${unknown} · Sign transactions`);
+});
 
 it('sanitizes hostile names and networks with control and bidi characters', () => {
   const summary = buildWaitingSummary(
