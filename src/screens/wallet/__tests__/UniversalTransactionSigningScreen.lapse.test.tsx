@@ -495,45 +495,49 @@ it.each(
   }
 );
 
-// DEFECT: a published device rejection must survive later grant notifications.
-it('deviceRejectionStaysOnDThroughLaterEmit', async () => {
+// The request a device rejection ends, with no tap: declined, the reason a Close
+// tap on the cancelled state produced before the modal closed itself.
+const expectRejectionEnded = (h: Awaited<ReturnType<typeof pendingLedger>>) => {
+  expectEnd('declined');
+  expect(h.view.queryByText('Transaction Cancelled')).toBeNull();
+  expect(
+    h.view.queryByText('You rejected this transaction on your Ledger device.')
+  ).toBeNull();
+  expect(h.modal().props.visible).toBe(false);
+};
+
+// DEFECT: a device rejection ends the request once; later grant notifications
+// must not end it again or differently.
+it('deviceRejectionEndsDeclinedOnceThroughLaterEmit', async () => {
   const h = await pendingLedger(true);
   await h.ready();
   await waitFor(() => expect(h.deviceSign).toHaveBeenCalledTimes(1));
   // Drive the real device rejection callback through the real signer.
   await h.rejectDevice();
-  const assertD = () => {
-    expect(h.view.getByText('Transaction Cancelled')).toBeTruthy();
-    expect(
-      h.view.getByText('You rejected this transaction on your Ledger device.')
-    ).toBeTruthy();
-    expect(h.modal().props.visible).toBe(true);
-  };
-  assertD();
+  expectRejectionEnded(h);
   await lapse('lock');
   await act(async () => reviewGrant.revoke(false));
   expect(h.alert).not.toHaveBeenCalled();
   expect(h.onSuccess).not.toHaveBeenCalled();
-  assertD();
-  await fireEvent.press(h.view.getByText('Close'));
-  expect(h.modal().props.visible).toBe(false);
+  expectRejectionEnded(h);
 });
 
-// REGRESSION: rejecting the entered entry truthfully shows D even after a lapse.
-it('lapseThenDeviceRejectionShowsD', async () => {
+// REGRESSION: rejecting the entered entry after a lapse still ends the request
+// declined, once, not lapsed.
+it('lapseThenDeviceRejectionEndsDeclinedOnce', async () => {
   const h = await pendingLedger(true);
   await h.ready();
   await waitFor(() => expect(h.deviceSign).toHaveBeenCalledTimes(1));
   await lapse('lock');
   await h.rejectDevice();
-  expect(h.view.getByText('Transaction Cancelled')).toBeTruthy();
-  expect(
-    h.view.getByText('You rejected this transaction on your Ledger device.')
-  ).toBeTruthy();
-  expect(h.modal().props.visible).toBe(true);
+  expectRejectionEnded(h);
   expect(h.alert).not.toHaveBeenCalled();
   expect(h.onSuccess).not.toHaveBeenCalled();
   expect(h.deviceSign).toHaveBeenCalledTimes(1);
+  await act(async () => reviewGrant.revoke(false));
+  expect(h.alert).not.toHaveBeenCalled();
+  expect(h.onSuccess).not.toHaveBeenCalled();
+  expectRejectionEnded(h);
 });
 
 // DEFECT: a pending caller rejection must block every later Sign tap.
@@ -624,16 +628,14 @@ it('abortBeforeParallelStartSignsNothing', async () => {
   }
 });
 
-// DEFECT: the real modal excludes user rejection from onComplete(false); Close owns declined.
-it('DEFECT entered Ledger rejection then Close answers declined once', async () => {
+// DEFECT: the real modal excludes user rejection from onComplete(false); for a
+// WalletConnect request it closes itself, so the rejection answers declined.
+it('DEFECT entered Ledger rejection answers declined once with no tap', async () => {
   const h = await pendingLedger(true);
   await h.ready();
   await waitFor(() => expect(h.deviceSign).toHaveBeenCalledTimes(1));
   await h.rejectDevice();
-  expect(h.view.getByText('Transaction Cancelled')).toBeTruthy();
-  expect(onEnd).not.toHaveBeenCalled();
-  await fireEvent.press(h.view.getByText('Close'));
-  expectEnd('declined');
+  expectRejectionEnded(h);
   await act(async () => h.modal().props.onCancel());
   expectEnd('declined');
 });

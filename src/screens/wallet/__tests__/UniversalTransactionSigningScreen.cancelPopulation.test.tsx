@@ -189,11 +189,22 @@ it.each(
     expect(SessionKeyVault.isUnlocked()).toBe(
       route === 'rotation' || (!locked && route !== 'lock')
     );
+    // A WalletConnect device rejection closes the modal itself and ends the
+    // request declined, once.
     if (route === 'deviceReject' && ledger) {
-      expect(h.view.getByText('Transaction Cancelled')).toBeTruthy();
+      expect(h.view.queryByText('Transaction Cancelled')).toBeNull();
       expect(
-        h.view.getByText('You rejected this transaction on your Ledger device.')
-      ).toBeTruthy();
+        h.view.queryByText(
+          'You rejected this transaction on your Ledger device.'
+        )
+      ).toBeNull();
+      expect(h.modal().props.visible).toBe(false);
+      expect(onEnd).toHaveBeenCalledTimes(1);
+      expect(onEnd).toHaveBeenCalledWith(
+        'declined',
+        expect.anything(),
+        undefined
+      );
     }
   }
 );
