@@ -545,7 +545,7 @@ export function ConnectReview({
           {safeDappText(metadata.name) || 'Unknown dApp'}
         </Text>
         <Text style={styles.dappDescription}>
-          {metadata.description || 'No description provided'}
+          {stripDappText(metadata.description) || 'No description provided'}
         </Text>
         {/* Not shortened: a cut URL could hide its real domain. */}
         {!!dappUrl && <Text style={styles.dappUrl}>{dappUrl}</Text>}

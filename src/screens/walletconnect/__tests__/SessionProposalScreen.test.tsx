@@ -1339,6 +1339,54 @@ describe("the connect review shows the dApp's name and URL as safe text", () => 
   });
 });
 
+describe("the connect review shows the dApp's description as safe text", () => {
+  const renderWithDescription = async (description: string) => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    const described = {
+      ...proposal,
+      proposer: {
+        metadata: {
+          name: 'Described Dapp',
+          url: 'https://described.example',
+          description,
+          icons: [],
+        },
+      },
+    };
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: { proposal: described },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByText('Described Dapp')).toBeTruthy()
+    );
+    return screen;
+  };
+
+  it('drops invisible characters and line breaks a dApp puts in its description', async () => {
+    const screen = await renderWithDescription(
+      'Desc\u2028with\u200bhidden\u202etext'
+    );
+    expect(screen.getByText('Desc withhidden text')).toBeTruthy();
+    expect(screen.queryByText(/[\u200b\u2028\u202e]/)).toBeNull();
+  });
+
+  it('shows the no-description fallback for a description of only invisible characters', async () => {
+    const screen = await renderWithDescription('\u200b\ufeff\u202e');
+    expect(screen.getByText('No description provided')).toBeTruthy();
+  });
+});
+
 describe('a dApp that sends a non-string name or URL', () => {
   it('shows the fallback name and no URL instead of crashing the review', async () => {
     jest
