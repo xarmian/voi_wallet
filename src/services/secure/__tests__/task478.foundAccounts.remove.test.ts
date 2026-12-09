@@ -373,7 +373,8 @@ describe('TASK-478 the delete guard corrects a stale verdict', () => {
       const inspect = jest.spyOn(AccountSecureStorage, 'inspectSecretSlot');
       const reads = spyDecryptors();
       await expect(
-        AccountSecureStorage.deleteQuarantinedOrphan(formatA.id, [
+        // The owner comes from the wallet read inside the mutex.
+        AccountSecureStorage.deleteQuarantinedOrphan(formatA.id, async () => [
           { id: 'owner-no-key', address: formatA.address, type },
         ])
       ).rejects.toBeInstanceOf(FoundAccountOnlyCopyError);

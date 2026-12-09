@@ -205,6 +205,14 @@ export interface QuarantineIndexRow {
   hint?: { address: string; label?: string };
 }
 
+/**
+ * Reads the wallet's accounts for a found-key decision. The found-key methods
+ * call it inside the key mutex, so the decision uses the wallet as it is then.
+ */
+export type FoundKeyWalletReader = () => Promise<
+  readonly { id: string; address: string; type: AccountType | string }[]
+>;
+
 /** TASK-478: the found key does not derive to the address the user chose. */
 export class FoundAccountMismatchError extends Error {
   constructor() {
@@ -3743,19 +3751,53 @@ export class AccountSecureStorage {
   }
 
   /**
+   * The wallet's accounts for a found-key decision, read inside the key mutex
+   * through the caller's reader and bounded like every read here. A read that
+   * rejects, times out or returns a non-array throws AccountStorageError.
+   */
+  private static async readWalletAccountsForFoundKeyLocked(
+    readWalletAccounts: FoundKeyWalletReader
+  ): Promise<Awaited<ReturnType<FoundKeyWalletReader>>> {
+    let accounts: unknown;
+    try {
+      accounts = await this.withTimeout(
+        readWalletAccounts(),
+        this.KEYCHAIN_READ_TIMEOUT_MS,
+        'Wallet read'
+      );
+    } catch {
+      throw new AccountStorageError('Wallet accounts could not be read');
+    }
+    if (!Array.isArray(accounts))
+      throw new AccountStorageError('Wallet accounts could not be read');
+    return accounts;
+  }
+
+  /**
    * The key of a quarantined id, for a restore to `listedAddress` (the caller
    * has a fresh authentication and zeroes the key). A key that does not open is
    * recorded as unreadable; a key that does not derive to `listedAddress` is
    * zeroed and its scan entry dropped, so the next visit scans it again.
+   *
+   * The wallet is read inside this task, through `readWalletAccounts`, before
+   * any key, slot or record is read. A read that fails, times out or returns
+   * no list throws AccountStorageError; an id that is a wallet account's throws
+   * FoundAccountNotQuarantinedError. Either way nothing is read or written.
    */
   static async readQuarantinedKeyForRestore(
     accountId: string,
-    listedAddress: string
+    listedAddress: string,
+    readWalletAccounts: FoundKeyWalletReader
   ): Promise<Uint8Array> {
     return this.runKeyMutationExclusive(async () => {
       if (!(await this.readQuarantinedIdsSalvaged()).includes(accountId)) {
         throw new FoundAccountNotQuarantinedError();
       }
+      // A wallet account's id is never treated as found.
+      const walletAccounts =
+        await this.readWalletAccountsForFoundKeyLocked(readWalletAccounts);
+      if (walletAccounts.some((account) => account?.id === accountId))
+        throw new FoundAccountNotQuarantinedError();
       const key = await this.readQuarantinedKeyLocked(accountId);
       if (!key) {
         try {
@@ -3796,11 +3838,17 @@ export class AccountSecureStorage {
    * tell), best effort, so the kept copy lists without another scan. A
    * 'released' records true for `newId` on the remaining copies of `address`
    * the same way, so they list as duplicates without another scan.
+   *
+   * The wallet is read inside this task, through `readWalletAccounts`, before
+   * the new slot is inspected. A read that fails, times out or returns no list,
+   * or an `oldId` that is a wallet account's, returns 'kept' with nothing
+   * deleted and nothing recorded.
    */
   static async releaseRestoredOrphan(
     oldId: string,
     newId: string,
-    address: string
+    address: string,
+    readWalletAccounts: FoundKeyWalletReader
   ): Promise<'released' | 'kept'> {
     return this.runKeyMutationExclusive(async () => {
       // Set once the new slot was inspected: what a 'kept' records.
@@ -3815,6 +3863,18 @@ export class AccountSecureStorage {
       };
       try {
         if (!(await this.readQuarantinedIdsSalvaged()).includes(oldId))
+          return 'kept' as const;
+        // A wallet account's id is never treated as found. `verdict` is still
+        // unset here, so these returns record nothing.
+        let walletAccounts: Awaited<ReturnType<FoundKeyWalletReader>>;
+        try {
+          walletAccounts =
+            await this.readWalletAccountsForFoundKeyLocked(readWalletAccounts);
+        } catch {
+          console.warn('[foundAccounts] found copy kept: wallet unreadable');
+          return 'kept' as const;
+        }
+        if (walletAccounts.some((account) => account?.id === oldId))
           return 'kept' as const;
         // The new record is a standard account made from the found ed25519 key.
         const slot = await this.inspectSlotUnderOneVaultState(
@@ -3844,7 +3904,12 @@ export class AccountSecureStorage {
   /**
    * Delete a quarantined key from this device (the caller has a fresh
    * authentication). Refused while a storage write for its slot is unresolved.
-   * When the key's scanned address is one of `walletAccounts`, the delete runs
+   * The wallet's accounts are read inside this task, through
+   * `readWalletAccounts`, before any key, slot or record is read: a read that
+   * fails, times out or returns no list throws AccountStorageError, and an id
+   * that is a wallet account's throws FoundAccountNotQuarantinedError, with
+   * nothing read or written either way.
+   * When the key's scanned address is one of those accounts', the delete runs
    * only if that account's own slot reads the key back (checked in this task,
    * without side effects; the stored scan verdict is never trusted here). A
    * watch, Ledger or remote-signer account can't use a stored key
@@ -3859,24 +3924,25 @@ export class AccountSecureStorage {
    */
   static async deleteQuarantinedOrphan(
     accountId: string,
-    walletAccounts: readonly {
-      id: string;
-      address: string;
-      type: AccountType;
-    }[]
+    readWalletAccounts: FoundKeyWalletReader
   ): Promise<void> {
     return this.runKeyMutationExclusive(async () => {
       if (!(await this.readQuarantinedIdsSalvaged()).includes(accountId)) {
         throw new FoundAccountNotQuarantinedError();
       }
+      // A wallet account's id is never treated as found.
+      const walletAccounts =
+        await this.readWalletAccountsForFoundKeyLocked(readWalletAccounts);
+      if (walletAccounts.some((account) => account?.id === accountId))
+        throw new FoundAccountNotQuarantinedError();
       const entry = (await this.readQuarantineScanTolerant())[accountId];
       const address = entry && 'address' in entry ? entry.address : undefined;
       const owner =
         address === undefined
           ? undefined
-          : walletAccounts.find((account) => account.address === address);
+          : walletAccounts.find((account) => account?.address === address);
       if (owner && address !== undefined) {
-        if (!accountTypeHoldsOwnKey(owner.type))
+        if (!accountTypeHoldsOwnKey(owner.type as AccountType))
           throw new FoundAccountOnlyCopyError();
         const slot = await this.inspectSlotUnderOneVaultState(
           owner.id,
