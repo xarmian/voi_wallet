@@ -361,8 +361,10 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
       // Open external links in system browser. The OS may hand a wallet link
       // straight back; it came from this wallet, not from another app.
       noteSelfOpenedLink(url);
-      Linking.openURL(url).catch((error) => {
-        console.warn('[ThemedWebView] Failed to open external URL:', error);
+      // Fixed text only: the error names the URL, which can carry a
+      // WalletConnect pairing key.
+      Linking.openURL(url).catch(() => {
+        console.warn(EXTERNAL_LINK_WARNING);
       });
       return false;
     };
