@@ -1,6 +1,7 @@
 import React from 'react';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Toast from 'react-native-toast-message';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import { HandledStore } from '@/services/walletconnect/handledStore';
 import {
@@ -12,7 +13,10 @@ import { SecureKeyManager as Keys } from '@/services/secure/keyManager';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { VOI_CHAIN_DATA } from '@/services/walletconnect/__tests__/chainFixtures';
-import { WalletConnectUnsupportedChainError } from '@/services/walletconnect';
+import {
+  WalletConnectRestartRequiredError,
+  WalletConnectUnsupportedChainError,
+} from '@/services/walletconnect';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
@@ -39,6 +43,11 @@ jest.mock('@/services/walletconnect', () => ({
       super(
         "This dApp asked to connect on a network Voi Wallet doesn't support."
       );
+    }
+  },
+  WalletConnectRestartRequiredError: class extends Error {
+    constructor() {
+      super('Restart the app to connect to dApps again.');
     }
   },
   WalletConnectService: {
@@ -224,6 +233,17 @@ async function mount() {
 }
 const approve = async (view: Awaited<ReturnType<typeof render>>) =>
   fireEvent.press(view.getByRole('button', { name: 'Connect' }));
+// The card is the only result surface: nothing is shown beside it.
+const expectOnlyTheCard = (card: {
+  title: string;
+  message?: string;
+  tone?: string;
+}) => {
+  expect(queue.getSnapshot().head).toBeNull();
+  expect(queue.getSnapshot().result).toMatchObject({ ref, ...card });
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(Toast.show).not.toHaveBeenCalled();
+};
 
 it('DEFECT approve finishes the head and ignores Main (behaviour question for product at cutover)', async () => {
   const view = await mount();
@@ -234,7 +254,7 @@ it('DEFECT approve finishes the head and ignores Main (behaviour question for pr
   expect(session.lastReason).toBeUndefined();
   expect(mockApprove).toHaveBeenCalledWith(proposal, [account]);
   expect(settle).not.toHaveBeenCalled();
-  expect(queue.getSnapshot().result).toMatchObject({
+  expectOnlyTheCard({
     title: 'Success',
     message: 'Successfully connected to dApp',
   });
@@ -276,7 +296,11 @@ it('DEFECT background closes; inactive keeps the head', async () => {
   await act(async () => changeState('background'));
   expect(settle).toHaveBeenCalledTimes(1);
   expect(settle).toHaveBeenCalledWith(ref, 'background');
-  expect(queue.getSnapshot().result?.title).toBe('background');
+  expectOnlyTheCard({
+    title: 'Request closed',
+    message: 'Try again in the dApp.',
+    tone: 'ended',
+  });
 });
 it.each(['expired', 'session-ended'] as const)(
   'DEFECT %s external close has the route coordinator-call count',
@@ -286,7 +310,14 @@ it.each(['expired', 'session-ended'] as const)(
     await act(async () => {
       await coordinator.settle(ref, reason);
     });
-    expect(queue.getSnapshot().result?.title).toBe(reason);
+    expectOnlyTheCard({
+      title: 'Request ended',
+      message:
+        reason === 'expired'
+          ? 'Request expired. Try again in the dApp.'
+          : 'Connection ended. Reconnect in the dApp.',
+      tone: 'ended',
+    });
     expect(settle).toHaveBeenCalledTimes(1);
   }
 );
@@ -298,6 +329,18 @@ it.each(['handled', 'unavailable'] as const)(
     await render(body());
     await waitFor(() => expect(queue.getSnapshot().head).toBeNull());
     expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
+    if (state === 'handled')
+      expectOnlyTheCard({
+        title: 'Request ended',
+        message:
+          'Request already handled. Check the dApp before you try again.',
+        tone: 'ended',
+      });
+    // Unavailable says nothing of its own: the close's card, no message.
+    else {
+      expectOnlyTheCard({ title: 'abandoned' });
+      expect(queue.getSnapshot().result?.message).toBeUndefined();
+    }
   }
 );
 it('REGRESSION missing proposal never settles on any exit', async () => {
@@ -336,7 +379,12 @@ it('DEFECT load failure settles load-failed and finishes', async () => {
   await waitFor(() => expect(queue.getSnapshot().head).toBeNull());
   expect(settle).toHaveBeenCalledTimes(1);
   expect(settle).toHaveBeenCalledWith(ref, 'load-failed');
-  expect(queue.getSnapshot().result?.title).toBe('load-failed');
+  expectOnlyTheCard({
+    title: "Couldn't load accounts",
+    message: 'Nothing was shared with the dApp. Try again in the dApp.',
+    tone: 'ended',
+  });
+  expect(JSON.stringify(queue.getSnapshot())).not.toContain('offline');
 });
 it('DEFECT second tap during approval decides once', async () => {
   const view = await mount();
@@ -446,26 +494,70 @@ it('DEFECT proposal before signer survives active lock/unlock then reaches the r
   expect(mockApprove).toHaveBeenCalledTimes(1);
 });
 
+const COULD_NOT_CONNECT = "Couldn't connect";
 it.each([
-  [new Error('No signable accounts available'), 'unsupported-accounts'],
-  [new Error('relay unavailable'), 'load-failed'],
+  [
+    new Error('No signable accounts available'),
+    'unsupported-accounts',
+    {
+      title: COULD_NOT_CONNECT,
+      message:
+        'None of the selected accounts can connect on the networks this dApp asked for. Nothing was shared with it.',
+    },
+  ],
+  [
+    new Error('relay unavailable'),
+    'load-failed',
+    {
+      title: COULD_NOT_CONNECT,
+      message: 'The connection could not be completed. Try again in the dApp.',
+    },
+  ],
+  [
+    new WalletConnectRestartRequiredError(),
+    'load-failed',
+    {
+      title: COULD_NOT_CONNECT,
+      message: 'Restart the app to connect to dApps again.',
+    },
+  ],
   // The service already answered the dApp for an unsupported chain.
-  [new WalletConnectUnsupportedChainError(), null],
+  [
+    new WalletConnectUnsupportedChainError(),
+    null,
+    {
+      title: 'Network not supported',
+      message:
+        "This dApp asked to connect on a network Voi Wallet doesn't support. Nothing was shared with it.",
+    },
+  ],
 ] as const)(
-  'DEFECT approval failure %s preserves the route answer and finishes',
-  async (error, reason) => {
+  'DEFECT approval failure %s preserves the route answer and shows only fixed copy on the card',
+  async (error, reason, card) => {
     const view = await mount();
     const sendError = jest.spyOn(coordinator, 'sendError');
     mockApprove.mockRejectedValueOnce(error);
     await approve(view);
     if (reason) expect(sendError).toHaveBeenCalledWith(ref, reason);
     else expect(sendError).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', error.message);
-    expect(queue.getSnapshot().head).toBeNull();
     // A connection that failed after the decision never reads as a success.
-    expect(queue.getSnapshot().result?.title).toBe('abandoned');
+    expectOnlyTheCard({ ...card, tone: 'ended' });
+    // A library's raw text is shown nowhere; only our own errors' fixed copy is.
+    if (Object.getPrototypeOf(error) === Error.prototype)
+      expect(JSON.stringify(queue.getSnapshot())).not.toContain(error.message);
   }
 );
+it('DEFECT approval that lost the decision shows only the card that says the request ended', async () => {
+  const view = await mount();
+  jest.spyOn(coordinator, 'decide').mockResolvedValueOnce(false);
+  await approve(view);
+  expect(mockApprove).not.toHaveBeenCalled();
+  expectOnlyTheCard({
+    title: 'Request ended',
+    message: 'Request expired. Try again in the dApp.',
+    tone: 'ended',
+  });
+});
 it('DEFECT a proposal naming only unsupported networks settles unsupported-chain and finishes silently', async () => {
   params = {
     proposal: {
@@ -535,6 +627,11 @@ it('DEFECT expired admission finishes before loading accounts', async () => {
   await render(body());
   await waitFor(() => expect(queue.getSnapshot().head).toBeNull());
   expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
+  expectOnlyTheCard({
+    title: 'Request ended',
+    message: 'Request expired. Try again in the dApp.',
+    tone: 'ended',
+  });
 });
 it('DEFECT expired coordinator head disappears before another approval can publish', async () => {
   const view = await render(<WalletConnectHost />);
@@ -546,7 +643,10 @@ it('DEFECT expired coordinator head disappears before another approval can publi
   });
   expect(view.queryByRole('button', { name: 'Connect' })).toBeNull();
   expect(mockApprove).not.toHaveBeenCalled();
-  expect(queue.getSnapshot().result?.title).toBe('expired');
+  expectOnlyTheCard({
+    title: 'Request ended',
+    message: 'Request expired. Try again in the dApp.',
+  });
 });
 
 it.each(['approve', 'reject', 'approval failure'] as const)(

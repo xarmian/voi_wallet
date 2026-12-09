@@ -146,3 +146,67 @@ it.each(['finish', 'close', 'reset'] as const)(
     expect(leave).toHaveBeenCalledTimes(1);
   }
 );
+
+describe('showResult puts how the review ended on the result card', () => {
+  it('DEFECT with the head still open, it finishes the head with an ended card', () => {
+    const h = setup();
+    h.binding.showResult('Request closed', 'Try again in the dApp.');
+    expect(h.queue.getSnapshot().head).toBeNull();
+    expect(h.queue.getSnapshot().result).toMatchObject({
+      ref: h.session.item.ref,
+      title: 'Request closed',
+      message: 'Try again in the dApp.',
+      tone: 'ended',
+    });
+    // The exit that follows closes nothing further and keeps the message.
+    expect(h.binding.nav.goBack()).toBe(false);
+    expect(h.queue.getSnapshot().result).toMatchObject({
+      title: 'Request closed',
+      message: 'Try again in the dApp.',
+    });
+    h.queue.__resetForTests();
+  });
+  it('DEFECT with the head already closed, it amends that card', () => {
+    const h = setup();
+    expect(h.binding.nav.goBack()).toBe(true);
+    expect(h.queue.getSnapshot().result?.title).toBe('abandoned');
+    h.binding.showResult(
+      'Request ended',
+      'Connection ended. Reconnect in the dApp.'
+    );
+    expect(h.queue.getSnapshot().result).toMatchObject({
+      ref: h.session.item.ref,
+      title: 'Request ended',
+      message: 'Connection ended. Reconnect in the dApp.',
+      tone: 'ended',
+    });
+    h.queue.__resetForTests();
+  });
+  it("DEFECT it never touches a different request's card", () => {
+    const h = setup();
+    const otherRef = {
+      version: 2 as const,
+      kind: 'proposal' as const,
+      topic: 'fixture',
+      id: 2,
+    };
+    h.queue.push({ ref: otherRef, payload: {}, firstSeenMs: 0 });
+    expect(h.binding.nav.goBack()).toBe(true);
+    expect(h.queue.advance()).toBe(true);
+    expect(h.queue.getSnapshot().head?.ref).toEqual(otherRef);
+    // Another request is the head: nothing of it changes.
+    const withOtherHead = h.queue.getSnapshot();
+    h.binding.showResult('Request ended', 'Should not appear.');
+    expect(h.queue.getSnapshot()).toBe(withOtherHead);
+    // Another request's card: nothing of it changes either.
+    h.queue.finish(otherRef, { title: 'other done' });
+    const withOtherCard = h.queue.getSnapshot();
+    h.binding.showResult('Request ended', 'Should not appear.');
+    expect(h.queue.getSnapshot()).toBe(withOtherCard);
+    expect(h.queue.getSnapshot().result).toMatchObject({
+      ref: otherRef,
+      title: 'other done',
+    });
+    h.queue.__resetForTests();
+  });
+});

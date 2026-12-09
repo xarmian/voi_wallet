@@ -38,6 +38,14 @@ export function createHostBinding(
     },
     navigation: { canGoBack: refuse, goBack: refuse, navigate: refuse },
     onLeave: session.onLeave,
+    // Writes the card the way hostSurface.presentError does: this head's, or
+    // the card its close already wrote. The exit that follows (nav.goBack)
+    // ends the session.
+    showResult: (title, message) => {
+      const result = { title, message, tone: 'ended' as const };
+      if (!queue.finish(session.item.ref, result))
+        queue.amendResult(session.item.ref, result);
+    },
   };
   bindings.set(session, binding);
   return binding;

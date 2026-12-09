@@ -475,17 +475,25 @@ it.each(['handled', 'expired', 'unavailable'] as const)(
     await h.controller.start();
     expect(mockAccounts).not.toHaveBeenCalled();
     expect(h.surface.leave).toHaveBeenCalledTimes(1);
-    if (state === 'unavailable') expect(Toast.show).not.toHaveBeenCalled();
+    // The ending is the result's text, never a toast beside it.
+    expect(Toast.show).not.toHaveBeenCalled();
+    if (state === 'unavailable')
+      expect(h.surface.presentError).not.toHaveBeenCalled();
     else
-      expect(Toast.show).toHaveBeenCalledWith({
-        type: 'info',
-        text1:
-          state === 'expired' ? 'Request expired' : 'Request already handled',
-        text2:
+      expect(h.surface.presentError.mock.calls).toEqual([
+        [
+          'Request ended',
           state === 'expired'
-            ? 'Try again in the dApp.'
-            : 'Check the dApp before you try again.',
-      });
+            ? 'Request expired. Try again in the dApp.'
+            : 'Request already handled. Check the dApp before you try again.',
+        ],
+      ]);
+    // The result is shown before the surface moves on.
+    expect(h.calls.map(([kind]) => kind)).toEqual(
+      state === 'unavailable'
+        ? ['takeNext', 'leave']
+        : ['error', 'takeNext', 'leave']
+    );
   }
 );
 it('REGRESSION reject double tap takes nothing while first answer is in flight', async () => {
@@ -565,6 +573,7 @@ it.each(['open', 'handled', 'expired'] as const)(
     expect(h.surface.takeNext).not.toHaveBeenCalled();
     expect(mockAccounts).not.toHaveBeenCalled();
     expect(Toast.show).not.toHaveBeenCalled();
+    expect(h.surface.presentError).not.toHaveBeenCalled();
   }
 );
 it('REGRESSION dismiss while approval decision is in flight cannot abandon it', async () => {
@@ -684,6 +693,10 @@ it('REGRESSION takeNext throw from closed admission is caught as load failure', 
   h.surface.takeNext.mockRejectedValue(new Error('surface failed'));
   await h.controller.start();
   expect(h.surface.presentError.mock.calls).toEqual([
+    [
+      'Request ended',
+      'Request already handled. Check the dApp before you try again.',
+    ],
     ["Couldn't open this request", 'Try again in the dApp.'],
   ]);
   expect(coordinator.settle).toHaveBeenCalledWith(ref, 'load-failed');
@@ -890,6 +903,33 @@ const signedB64 = (txn: algosdk.Transaction, sk: Uint8Array) =>
   Buffer.from(txn.signTxn(sk)).toString('base64');
 
 describe('one result card in the host', () => {
+  it.each([
+    ['expired', 'Request expired. Try again in the dApp.'],
+    [
+      'handled',
+      'Request already handled. Check the dApp before you try again.',
+    ],
+  ] as const)(
+    'DEFECT a request that is %s on open shows only the card that says so',
+    async (state, message) => {
+      const { queue, session } = await hostHead();
+      jest.spyOn(coordinator, 'ensureOpen').mockResolvedValue(state);
+      await session.controller!.start();
+      await flush();
+      expect(mockAccounts).not.toHaveBeenCalled();
+      expect(queue.getSnapshot().head).toBeNull();
+      expect(queue.getSnapshot().result).toMatchObject({
+        ref,
+        title: 'Request ended',
+        message,
+        tone: 'ended',
+      });
+      expect(Toast.show).not.toHaveBeenCalled();
+      expect(Alert.alert).not.toHaveBeenCalled();
+      queue.__resetForTests();
+    }
+  );
+
   it('DEFECT a signed answer writes one signed card with the id of the signed bytes and the reviewed amount', async () => {
     const { queue, session } = await hostHead();
     await session.controller!.start();

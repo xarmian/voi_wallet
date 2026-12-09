@@ -1,7 +1,7 @@
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({ wallet: undefined }) },
 }));
-import { signingSummary } from '../signingSummary';
+import { safeDappText, signingSummary } from '../signingSummary';
 it('formats payments and uint64 amounts exactly', () => {
   expect(
     signingSummary([{ amount: 12500000n, to: 'ABCDEFGH1234WXYZ' }], 'VOI', {})
@@ -61,4 +61,29 @@ it('strips every bidi control from dApp text, including LRM/RLM/ALM', () => {
       'Sign 1 transaction for evil gro.elpmaxe'
     );
   }
+});
+
+it.each([
+  ['ZERO WIDTH SPACE', '\u200b'],
+  ['ZERO WIDTH NON-JOINER', '\u200c'],
+  ['ZERO WIDTH JOINER', '\u200d'],
+  ['WORD JOINER', '\u2060'],
+  ['ZERO WIDTH NO-BREAK SPACE', '\ufeff'],
+])('removes %s from dApp text', (_name, char) => {
+  expect(safeDappText(`pay${char}pal`)).toBe('paypal');
+});
+it.each([
+  ['LINE SEPARATOR', '\u2028'],
+  ['PARAGRAPH SEPARATOR', '\u2029'],
+])('turns %s in dApp text into a space', (_name, char) => {
+  expect(safeDappText(`first${char}second`)).toBe('first second');
+});
+it('strips zero-width characters and separators before trimming and cutting to 60', () => {
+  const hidden = '\u200b\u200c\u200d\u2060\ufeff'.repeat(20);
+  expect(
+    safeDappText(
+      `\u2028\ufeff Swap\u200bDEX\u2029app ${hidden}${'x'.repeat(70)}`
+    )
+  ).toBe(`SwapDEX app ${'x'.repeat(48)}`);
+  expect(safeDappText('\u200b\u2060\ufeff')).toBe('');
 });

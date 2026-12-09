@@ -1,14 +1,17 @@
 import { AssetParams } from '@/types/wallet';
 import { formatBaseUnitsToAmount } from './bigint';
 
-// Control characters, bidi embeddings/overrides/isolates, and the bidi marks
-// (LRM/RLM, ALM) that can also reorder a dApp-chosen name.
+// Control characters, line/paragraph separators, bidi embeddings/overrides/
+// isolates, and the bidi marks (LRM/RLM, ALM) that can also reorder a
+// dApp-chosen name become spaces. Zero-width characters (ZWSP, ZWNJ, ZWJ, word
+// joiner, BOM), which can hide text or split a lookalike, are removed.
 export function safeDappText(value: string): string {
   return value
     .replace(
-      /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+      /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g,
       ' '
     )
+    .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
     .trim()
     .slice(0, 60);
 }

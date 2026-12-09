@@ -2,6 +2,7 @@ import type {
   NavigationAction,
   NavigationState,
 } from '@react-navigation/native';
+import { Alert } from 'react-native';
 import { routeReviewBinding } from '../reviewBinding';
 
 function fakeRouter(routes: { key: string }[] = [{ key: 'R' }]) {
@@ -57,4 +58,23 @@ it('C2a onLeave listens for beforeRemove and unsubscribes', () => {
   expect(listener).toHaveBeenCalledTimes(1);
   unsubscribe();
   expect(listeners.size).toBe(0);
+});
+
+it('a route review shows how it ended as an alert, since a route has no result card', () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const { navigation, dispatched } = fakeRouter();
+  const binding = routeReviewBinding(navigation, 'R');
+  binding.showResult(
+    'Request ended',
+    'Request expired. Try again in the dApp.'
+  );
+  expect(alert).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledWith(
+    'Request ended',
+    'Request expired. Try again in the dApp.'
+  );
+  // Showing the result never navigates; the review's own exit does.
+  expect(dispatched).toEqual([]);
+  expect(navigation.goBack).not.toHaveBeenCalled();
+  alert.mockRestore();
 });
