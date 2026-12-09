@@ -325,6 +325,7 @@ const COUNTS: Record<string, number> = {
   'src/components/walletconnect/AccountSelectionItem.tsx': 0,
   'src/components/walletconnect/ConnectionStatus.tsx': 0,
   'src/components/walletconnect/DAppInfo.tsx': 0,
+  'src/components/walletconnect/DappVerifyNotice.tsx': 0,
   'src/components/walletconnect/LockedRequestGate.tsx': 0,
   // ARC-0090 and legacy payments delegate to the service without navigation callbacks.
   'src/components/walletconnect/QRScanner.tsx': 0,

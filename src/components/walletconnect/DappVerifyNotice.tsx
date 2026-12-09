@@ -1,0 +1,145 @@
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Ionicons } from '@/components/common/Ionicons';
+import { useTheme } from '@/contexts/ThemeContext';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { Theme } from '@/constants/themes';
+import type { VerifyVerdict } from '@/services/walletconnect/verifyContext';
+
+interface Props {
+  verdict: VerifyVerdict;
+  /** The URL the dApp names, already cleaned for display. */
+  claimedUrl: string;
+  acknowledged: boolean;
+  onToggleAcknowledged: () => void;
+}
+
+const UNNAMED_WEBSITE = 'the website this dApp names';
+
+/**
+ * WalletConnect Verify's warning on the connect review: an orange card when
+ * the request came from a different website than the dApp names, a red card
+ * with an acknowledgement when Verify reports the website as a scam. Draws
+ * nothing otherwise. The parent screen owns the acknowledgement and the gate.
+ */
+export default function DappVerifyNotice({
+  verdict,
+  claimedUrl,
+  acknowledged,
+  onToggleAcknowledged,
+}: Props) {
+  const { theme } = useTheme();
+  const styles = useThemedStyles(createStyles);
+  const claimed = claimedUrl || UNNAMED_WEBSITE;
+
+  if (verdict.kind === 'mismatch') {
+    return (
+      <View style={styles.mismatchContainer}>
+        <Ionicons name="warning" size={24} color={theme.colors.warning} />
+        <View style={styles.content}>
+          <Text style={styles.mismatchTitle}>{"Website doesn't match"}</Text>
+          <Text style={styles.body} selectable>
+            {verdict.origin
+              ? `This request came from ${verdict.origin}, not ${claimed}. Connect only if you expected this.`
+              : `WalletConnect couldn't confirm this request came from ${claimed}. Connect only if you expected this.`}
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (verdict.kind === 'scam') {
+    return (
+      <View style={styles.scamContainer}>
+        <View style={styles.scamHeader}>
+          <Ionicons name="alert-circle" size={24} color={theme.colors.error} />
+          <Text style={styles.scamTitle}>Reported as a scam</Text>
+        </View>
+        <Text style={styles.body} selectable>
+          {`WalletConnect Verify lists ${verdict.origin || claimed} as a known scam or phishing site. A connected dApp can ask you to sign transactions that empty your accounts.`}
+        </Text>
+        <TouchableOpacity
+          style={styles.acknowledgeRow}
+          onPress={onToggleAcknowledged}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: acknowledged }}
+          accessibilityLabel="Connect to a site reported as a scam anyway"
+          activeOpacity={0.7}
+        >
+          <Ionicons
+            name={acknowledged ? 'checkbox' : 'square-outline'}
+            size={24}
+            color={theme.colors.error}
+          />
+          <Text style={styles.acknowledgeText}>
+            I understand the risk and want to connect anyway.
+          </Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  return null;
+}
+
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    mismatchContainer: {
+      flexDirection: 'row',
+      backgroundColor: theme.colors.warning + '20',
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 16,
+    },
+    content: {
+      flex: 1,
+      marginLeft: 12,
+    },
+    mismatchTitle: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.warning,
+      marginBottom: 4,
+    },
+    body: {
+      fontSize: 14,
+      lineHeight: 20,
+      color: theme.colors.text,
+    },
+    scamContainer: {
+      backgroundColor: theme.colors.errorLight,
+      borderWidth: 2,
+      borderColor: theme.colors.error,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 16,
+    },
+    scamHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    scamTitle: {
+      flex: 1,
+      fontSize: 16,
+      fontWeight: '700',
+      color: theme.colors.error,
+      marginLeft: 10,
+    },
+    acknowledgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginTop: 12,
+      paddingTop: 12,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.error + '40',
+    },
+    acknowledgeText: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '600',
+      color: theme.colors.text,
+      marginLeft: 10,
+      lineHeight: 20,
+    },
+  });

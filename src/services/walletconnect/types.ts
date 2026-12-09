@@ -39,6 +39,19 @@ export interface AlgorandNamespace {
   accounts: string[];
 }
 
+/** WalletConnect Verify's check of the website a request came from. */
+export type VerifyValidation = 'VALID' | 'INVALID' | 'UNKNOWN';
+
+/**
+ * The sanitised Verify result for one proposal or request. `origin` is the
+ * website Verify saw, cleaned for display; `verifyUrl` is not kept.
+ */
+export interface DappVerify {
+  validation: VerifyValidation;
+  origin: string;
+  isScam: boolean;
+}
+
 export interface WalletConnectRequestEvent {
   id: number;
   topic: string;
@@ -49,6 +62,8 @@ export interface WalletConnectRequestEvent {
     };
     chainId: string;
   };
+  /** This request's own Verify result; never inherited from the proposal. */
+  verify?: DappVerify;
 }
 
 export interface WalletConnectSession {
@@ -87,6 +102,7 @@ export interface SessionProposal {
   optionalNamespaces?: Record<string, ProposalTypes.RequiredNamespace>;
   sessionProperties?: Record<string, string>;
   expiryTimestamp: number;
+  verify?: DappVerify;
 }
 
 export type WalletConnectEventType =

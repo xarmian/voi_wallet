@@ -40,6 +40,7 @@ import {
   algorandNamespaceChains,
 } from './utils';
 import { DEFAULT_NAMESPACES } from './config';
+import { readVerifyContext } from './verifyContext';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import {
   isRestorableV1Session,
@@ -1482,6 +1483,8 @@ export class WalletConnectService extends EventEmitter {
   private onSessionProposal(
     event: SignClientTypes.EventArguments['session_proposal']
   ): void {
+    // Verify's result is display-only and never logged.
+    const verify = readVerifyContext(event.verifyContext);
     const proposal: SessionProposal = {
       id: event.id,
       pairingTopic: event.params.pairingTopic,
@@ -1493,6 +1496,7 @@ export class WalletConnectService extends EventEmitter {
       optionalNamespaces: event.params.optionalNamespaces,
       sessionProperties: event.params.sessionProperties,
       expiryTimestamp: event.params.expiryTimestamp,
+      ...(verify ? { verify } : {}),
     };
 
     this.emit('session_proposal', proposal);
@@ -1501,6 +1505,8 @@ export class WalletConnectService extends EventEmitter {
   private onSessionRequest(
     event: SignClientTypes.EventArguments['session_request']
   ): void {
+    // Each request carries its own Verify result, read afresh.
+    const verify = readVerifyContext(event.verifyContext);
     const requestEvent: WalletConnectRequestEvent = {
       id: event.id,
       topic: event.topic,
@@ -1508,6 +1514,7 @@ export class WalletConnectService extends EventEmitter {
         request: event.params.request,
         chainId: event.params.chainId,
       },
+      ...(verify ? { verify } : {}),
     };
 
     this.emit('session_request', requestEvent);
