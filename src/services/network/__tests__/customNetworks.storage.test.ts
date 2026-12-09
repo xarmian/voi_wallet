@@ -587,11 +587,22 @@ describe('a token record write that times out', () => {
     return Promise.race([caught, Promise.resolve('pending')]);
   };
   const listNow = () => memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY);
+  type RealNetworkStore =
+    (typeof import('@/store/networkStore'))['useNetworkStore'];
+  /** The real store and its state before a test changed it. */
+  let realStoreBefore: {
+    store: RealNetworkStore;
+    state: ReturnType<RealNetworkStore['getState']>;
+  } | null = null;
   /** Run saves on the real switch queue; returns the real network store. */
   const onRealSwitchQueue = () => {
     const real = jest.requireActual<typeof import('@/store/networkStore')>(
       '@/store/networkStore'
     );
+    realStoreBefore ??= {
+      store: real.useNetworkStore,
+      state: real.useNetworkStore.getState(),
+    };
     mockSwitchQueue = real.withSwitchTurn;
     // The status probe after a switch would reach the network.
     real.useNetworkStore.setState({ refreshNetworkStatus: async () => {} });
@@ -601,6 +612,10 @@ describe('a token record write that times out', () => {
     jest.useRealTimers();
     mockSwitchQueue = null;
     setCustomNetworkInstallTurn((fn) => fn());
+    if (realStoreBefore) {
+      realStoreBefore.store.setState(realStoreBefore.state, true);
+      realStoreBefore = null;
+    }
   });
 
   it('add rejects within the bound, writing no list, and a later switch runs', async () => {
@@ -811,6 +826,88 @@ describe('a token record write that times out', () => {
     late.land();
     await __lateTokenWriteForTests();
     expect(recordNow()).toBeUndefined();
+  });
+
+  it('an undo that lands after a wipe is deleted', async () => {
+    const net = storedN(1, true);
+    saveList([net]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [net.id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    await loadCustomNetworks();
+    const before = recordNow();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const undo = lateSet();
+    const settled = await timedOut(
+      addCustomNetwork(
+        input({
+          name: 'Second',
+          genesisHash: hashOf(9),
+          genesisId: 'second-v1',
+        })
+      )
+    );
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    late.land();
+    await jest.advanceTimersByTimeAsync(0);
+    // No wipe yet: the undo, putting back the record from before, is in flight.
+    expect(memoryPlatform.secureStorage.setItem).toHaveBeenLastCalledWith(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      before
+    );
+    runWipeResets();
+    undo.land();
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBeUndefined();
+  });
+
+  it('a token re-read during a late write throws without reading, then reads once it settles', async () => {
+    const net = storedN(1, true);
+    saveList([net]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [net.id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    __resetCustomNetworksForTests();
+    memoryPlatform.secureStorage.getItem.mockRejectedValueOnce(
+      new Error('keychain busy')
+    );
+    await loadCustomNetworks();
+    expect(customNetworkReady(net.id)).toBe(false);
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(
+      addCustomNetwork(
+        input({
+          name: 'Second',
+          genesisHash: hashOf(9),
+          genesisId: 'second-v1',
+        })
+      )
+    );
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    memoryPlatform.secureStorage.getItem.mockClear();
+    const error = await ensureCustomNetworkTokens(net.id).catch(
+      (thrown: unknown) => thrown
+    );
+    expect(error).toBeInstanceOf(NodeCheckError);
+    expect((error as NodeCheckError).reason).toBe('tokens-unreadable');
+    expect(memoryPlatform.secureStorage.getItem).not.toHaveBeenCalledWith(
+      CUSTOM_NETWORK_TOKENS_KEY
+    );
+
+    late.land();
+    await __lateTokenWriteForTests();
+    await expect(ensureCustomNetworkTokens(net.id)).resolves.toBe(undefined);
+    expect(memoryPlatform.secureStorage.getItem).toHaveBeenCalledWith(
+      CUSTOM_NETWORK_TOKENS_KEY
+    );
+    expect(getCustomNetworkTokens(net.id)).toEqual({
+      algod: 'a1',
+      indexer: 'i1',
+    });
   });
 
   it('a write that fails after the bound changes nothing and stops refusing saves', async () => {

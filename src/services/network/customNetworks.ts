@@ -475,6 +475,12 @@ function trackLateTokenWrite(followUp: Promise<void>): void {
   lateTokenWrite = tracked;
 }
 
+/** Once the wipe window closes, delete the token record. */
+async function deleteTokenRecordAfterWipe(): Promise<void> {
+  await wipeWindowClosed();
+  await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+}
+
 /** Once a timed-out write settles: undo it if it landed. Never rejects. */
 async function settleLateTokenWrite(
   write: Promise<void>,
@@ -488,10 +494,10 @@ async function settleLateTokenWrite(
       return;
     }
     if (wipedSince(epoch)) {
-      await wipeWindowClosed();
-      await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+      await deleteTokenRecordAfterWipe();
     } else if (undo) {
       await undo();
+      if (wipedSince(epoch)) await deleteTokenRecordAfterWipe();
     }
   } catch (error) {
     console.warn(
@@ -656,6 +662,8 @@ export function customNetworkReady(id: NetworkId): boolean {
  */
 export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
   if (customNetworkReady(id)) return;
+  // The record may hold a failed save's tokens until its undo lands.
+  if (lateTokenWrite) throw new NodeCheckError('tokens-unreadable');
   const epoch = wipeEpoch();
   let raw: string | null;
   try {
