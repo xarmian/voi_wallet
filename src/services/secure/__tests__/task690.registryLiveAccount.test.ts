@@ -211,6 +211,20 @@ describe('a wallet-owned registry id is released', () => {
     expect(mismatchWarns(warn)).toEqual([]);
   });
 
+  it('T13: with no Falcon account owning a registry id, the release never waits for the Falcon self-test', async () => {
+    const { v2, formatA } = await restoredInPlaceOverFoundKey();
+    const readiness = jest.fn(async () => true);
+    mockFalconReadiness = readiness;
+
+    await boot();
+    unlock();
+    await runPostUnlockSweep();
+
+    expect(readRegistry()).toEqual([v2.id]);
+    expect(envelope(formatA.id)).toEqual({ formatA: false, v2: 1 });
+    expect(readiness).not.toHaveBeenCalled();
+  });
+
   it('T2: a wallet-owned registry id whose slot is empty is released at a locked boot', async () => {
     const { v2, formatA } = await pinDeviceWithTwoOrphans();
     mockPlatform.__secure.delete(SECRET(formatA.id));

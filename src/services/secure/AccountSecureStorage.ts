@@ -3158,18 +3158,47 @@ export class AccountSecureStorage {
    * scan map and notice record. Slots, metadata, the account list, the
    * journal, scan verdicts and unexplained-removal records are not touched.
    *
-   * It first waits for the shared Falcon self-test (whenFalconReady), outside
-   * the key mutex because the self-test can take seconds: until it settles a
-   * Falcon key reads unreadable and would stay quarantined. Where Falcon is
-   * unavailable its keys still read unreadable and are kept.
+   * When a Falcon wallet account owns a registry id, it first waits for the
+   * shared Falcon self-test (whenFalconReady), outside the key mutex because
+   * the self-test can take seconds: until it settles a Falcon key reads
+   * unreadable and would stay quarantined. Where Falcon is unavailable its
+   * keys still read unreadable and are kept.
    */
   static async releaseWalletOwnedQuarantinedIds(
     readWalletAccounts: () => Promise<
       readonly { id: string; type: AccountType | string; address: string }[]
     >
   ): Promise<{ released: string[]; mismatched: string[] }> {
-    // Never rejects; the boolean is not needed (see above).
-    await whenFalconReady();
+    // Only when a Falcon wallet account owns a registry id, so a device with
+    // no such account never starts the self-test from here. These two reads
+    // only decide whether to wait; the mutex task below re-reads everything
+    // and decides from its own reads. A failed read here skips the wait, and
+    // a Falcon key then reads unreadable and is kept.
+    try {
+      const pending = await this.readQuarantinedIdsSalvaged({
+        timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
+      });
+      if (pending.length > 0) {
+        const accounts = await this.withTimeout(
+          readWalletAccounts(),
+          this.KEYCHAIN_READ_TIMEOUT_MS,
+          'Wallet read'
+        );
+        if (
+          Array.isArray(accounts) &&
+          accounts.some(
+            (account) =>
+              keyKindOf(account?.type) === 'falcon' &&
+              pending.includes(account.id)
+          )
+        ) {
+          // Never rejects; the boolean is not needed (see above).
+          await whenFalconReady();
+        }
+      }
+    } catch {
+      // Skip the wait; see above.
+    }
     return this.runKeyMutationExclusive(async () => {
       const released: string[] = [];
       const mismatched: string[] = [];
