@@ -35,7 +35,7 @@ export function dappFromMetadata(meta: unknown): QueueDapp | undefined {
   return Object.keys(dapp).length > 0 ? dapp : undefined;
 }
 
-/** The chain a request targets, as the summary prints it. */
+/** The chain id a request targets; the summary names it from the registry. */
 function networkOf(requestEvent: unknown): string | undefined {
   const chainId = (requestEvent as { params?: { chainId?: unknown } })?.params
     ?.chainId;

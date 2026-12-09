@@ -1,3 +1,4 @@
+import { networkByChainId } from '@/services/network/config';
 import { safeDappText } from '@/utils/signingSummary';
 import type { QueueDapp, QueueSnapshot } from './requestQueue';
 import { describeAge } from './requestTiming';
@@ -28,7 +29,10 @@ export function buildWaitingSummary(
   const count = (snapshot.head ? 1 : 0) + snapshot.waiting.length;
   const name = safeDappText(first.dapp?.name ?? '') || 'Unknown dApp';
   const host = safeDappText(dappHost(first.dapp)) || 'Unknown website';
-  const network = safeDappText(first.network ?? '');
+  const rawNetwork = first.network ?? '';
+  const network = safeDappText(
+    networkByChainId(rawNetwork)?.name ?? rawNetwork
+  );
   const action = first.kind === 'proposal' ? 'Connect' : 'Sign transactions';
 
   return {
