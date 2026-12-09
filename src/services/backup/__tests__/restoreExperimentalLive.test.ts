@@ -204,4 +204,34 @@ describe('restoring Experimental flags on a fresh device', () => {
       showTestNetworks: true,
     });
   });
+
+  it('the device flags come from the saved record, even if the store has not loaded it yet', async () => {
+    // The saved record has the developer flags on, while the store in memory
+    // still holds its defaults (launch hydration not finished).
+    asyncStore.set(
+      KEY,
+      JSON.stringify({
+        state: {
+          ...DEFAULTS,
+          allowUnsupportedNetworks: true,
+          showTestNetworks: true,
+        },
+        version: 0,
+      })
+    );
+    expect(useExperimentalStore.getState().showTestNetworks).toBe(false);
+
+    await restore({ swapEnabled: true, messagingEnabled: false });
+
+    expect(storedFlags()).toEqual({
+      swapEnabled: true,
+      messagingEnabled: false,
+      stakingEnabled: false,
+      allowUnsupportedNetworks: true,
+      showTestNetworks: true,
+    });
+    const live = useExperimentalStore.getState();
+    expect(live.allowUnsupportedNetworks).toBe(true);
+    expect(live.showTestNetworks).toBe(true);
+  });
 });

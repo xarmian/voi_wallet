@@ -1547,6 +1547,36 @@ export async function restoreFriends(friends: Friend[]): Promise<number> {
 }
 
 /**
+ * The Experimental flags a backup does not carry (unsupported networks, test
+ * networks), as this device has them saved. Read from the saved record rather
+ * than the store, which may not have finished loading it at launch; the
+ * store's values are the fallback when the record can't be read.
+ */
+async function deviceOnlyExperimentalFlags(): Promise<{
+  allowUnsupportedNetworks: boolean;
+  showTestNetworks: boolean;
+}> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEYS.EXPERIMENTAL);
+    const saved: unknown = raw ? JSON.parse(raw)?.state : null;
+    if (saved && typeof saved === 'object') {
+      const state = saved as Record<string, unknown>;
+      return {
+        allowUnsupportedNetworks: state.allowUnsupportedNetworks === true,
+        showTestNetworks: state.showTestNetworks === true,
+      };
+    }
+  } catch {
+    // Fall back to the store below.
+  }
+  const live = useExperimentalStore.getState();
+  return {
+    allowUnsupportedNetworks: live.allowUnsupportedNetworks,
+    showTestNetworks: live.showTestNetworks,
+  };
+}
+
+/**
  * Restore experimental feature flags from backup
  */
 export async function restoreExperimental(
@@ -1554,16 +1584,14 @@ export async function restoreExperimental(
 ): Promise<void> {
   try {
     // Zustand persist format. A backup carries only the feature flags; the
-    // developer flags (unsupported networks, test networks) keep this
-    // device's values rather than being reset to off.
-    const current = useExperimentalStore.getState();
+    // developer flags keep this device's values rather than being reset to
+    // off.
     const experimentalState = {
       state: {
         swapEnabled: flags.swapEnabled || false,
         messagingEnabled: flags.messagingEnabled || false,
         stakingEnabled: flags.stakingEnabled || false,
-        allowUnsupportedNetworks: current.allowUnsupportedNetworks,
-        showTestNetworks: current.showTestNetworks,
+        ...(await deviceOnlyExperimentalFlags()),
       },
       version: 0,
     };
