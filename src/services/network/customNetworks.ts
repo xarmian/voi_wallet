@@ -5,13 +5,15 @@
  * entry is skipped, a newer format loads nothing (and saving is refused), an
  * unreadable token record still loads the list, and a list that can't be read
  * leaves the load state `failed` (saving is refused until a restart). Each
- * read is bounded: one that doesn't answer counts as unreadable.
+ * read is bounded: one that doesn't answer counts as unreadable. Each write of
+ * the token record is bounded too: one that doesn't answer fails the save.
  */
 import { Buffer } from 'buffer';
 import { secureStorage, storage } from '@/platform';
 import type { NetworkConfiguration, NetworkId } from '@/types/network';
 import { errorKind } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import {
   registerWipeReset,
   wipeEpoch,
@@ -40,6 +42,8 @@ export const CUSTOM_NETWORK_TOKENS_KEY = 'voi_custom_network_tokens';
 const STORAGE_VERSION = 1;
 /** Each storage read of a load; a hung one counts as a failed read. */
 export const CUSTOM_NETWORKS_READ_TIMEOUT_MS = 5_000;
+/** Each secure write of the token record; a hung one fails the save. */
+export const CUSTOM_NETWORKS_WRITE_TIMEOUT_MS = WRITE_TIMEOUT_MS;
 /** How long an add, edit or delete waits for the saved list to load. */
 export const CUSTOM_NETWORKS_MANAGE_WAIT_MS = 6_000;
 /** SecureStore refuses a value over 2048 bytes. */
@@ -232,7 +236,8 @@ export async function discardIfWiped(epoch: number): Promise<boolean> {
   await wipeWindowClosed();
   const removals = [
     () => storage.removeItem(CUSTOM_NETWORKS_STORAGE_KEY),
-    () => secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY),
+    () =>
+      boundedSecureWrite(secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY)),
   ];
   for (const remove of removals) {
     try {
@@ -414,8 +419,25 @@ export function readTokenRecordRaw(): Promise<string | null> {
 }
 
 /**
+ * A secure write or delete of the token record, bounded so a hung keychain
+ * never holds the switch queue: past the bound it throws, a fresh error each
+ * time, with a sentence for the person. Plain withTimeout, no unknown-write
+ * journal: these are node API tokens, not wallet keys. A write that answers
+ * after the bound may still land; the next save re-reads the record and prunes
+ * it to the saved list, which drops a late token for a network not in it.
+ */
+function boundedSecureWrite(write: Promise<void>): Promise<void> {
+  return withTimeout(
+    write,
+    CUSTOM_NETWORKS_WRITE_TIMEOUT_MS,
+    () => new Error("Couldn't save node tokens. Try again.")
+  );
+}
+
+/**
  * Write `record` keeping only ids in `keep`, dropping ids with no token, and
- * deleting the record when nothing is left. Throws when it is too long.
+ * deleting the record when nothing is left. Throws when it is too long, or
+ * when the write doesn't answer within CUSTOM_NETWORKS_WRITE_TIMEOUT_MS.
  */
 export async function writeTokenRecord(
   record: TokenRecord,
@@ -427,23 +449,34 @@ export async function writeTokenRecord(
     if (tokens && (tokens.algod || tokens.indexer)) pruned[id] = tokens;
   }
   if (Object.keys(pruned).length === 0) {
-    await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+    await boundedSecureWrite(
+      secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY)
+    );
     return pruned;
   }
   const json = JSON.stringify(pruned);
   if (Buffer.byteLength(json, 'utf8') > MAX_TOKEN_RECORD_BYTES)
     throw new Error('These tokens are too long to store.');
-  await secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, json);
+  await boundedSecureWrite(
+    secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, json)
+  );
   return pruned;
 }
 
-/** Put back a captured raw record (or remove it when there was none). */
+/**
+ * Put back a captured raw record (or remove it when there was none). Throws
+ * when the write doesn't answer within CUSTOM_NETWORKS_WRITE_TIMEOUT_MS.
+ */
 export async function restoreTokenRecord(raw: string | null): Promise<void> {
   if (raw === null) {
-    await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+    await boundedSecureWrite(
+      secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY)
+    );
     return;
   }
-  await secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, raw);
+  await boundedSecureWrite(
+    secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, raw)
+  );
 }
 
 export async function writeStoredList(
