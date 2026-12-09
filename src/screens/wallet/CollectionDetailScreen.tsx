@@ -21,6 +21,7 @@ import { NFTToken, ARC72Collection } from '@/types/nft';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 
 const { width } = Dimensions.get('window');
 const itemSize = (width - 60) / 2; // 2 columns with padding
@@ -352,7 +353,7 @@ export default function CollectionDetailScreen() {
       edges={['top']}
     >
       <UniversalHeader
-        title={collection.name}
+        title={safeDappText(collection.name)}
         subtitle={`${collection.totalSupply.toLocaleString()} items • ${collection.uniqueOwners.toLocaleString()} owners`}
         onAccountSelectorPress={() => {}}
         showAccountSelector={false}

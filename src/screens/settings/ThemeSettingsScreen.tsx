@@ -27,6 +27,7 @@ import {
   useSafeAreaInsets,
 } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 
@@ -193,7 +194,7 @@ export default function ThemeSettingsScreen() {
                   )}
                   <View style={styles.nftToggleInfo}>
                     <Text style={styles.nftToggleLabel}>
-                      {nftThemeData?.nftName || 'Use NFT Theme'}
+                      {safeDappText(nftThemeData?.nftName) || 'Use NFT Theme'}
                     </Text>
                     {nftThemeData && (
                       <Text style={styles.nftToggleSubtext}>

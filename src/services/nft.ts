@@ -9,6 +9,7 @@ import {
 } from '@/types/nft';
 import { NFT_CONSTANTS, NFT_ERROR_MESSAGES } from '@/constants/nft';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
+import { safeDappText, stripDappText } from '@/utils/dappText';
 
 export class NFTService {
   /**
@@ -112,14 +113,12 @@ export class NFTService {
         throw new Error(NFT_ERROR_MESSAGES.INVALID_METADATA_STRUCTURE);
       }
 
-      // Ensure required fields have safe defaults
+      // Ensure required fields have safe defaults. The name and description
+      // are chosen by the token creator, so control, bidi and invisible
+      // characters are stripped before anything renders them.
       return {
-        name:
-          typeof parsed.name === 'string' ? parsed.name : `Token #${tokenId}`,
-        description:
-          typeof parsed.description === 'string'
-            ? parsed.description
-            : undefined,
+        name: stripDappText(parsed.name) || `Token #${tokenId}`,
+        description: stripDappText(parsed.description) || undefined,
         image: typeof parsed.image === 'string' ? parsed.image : undefined,
         image_integrity:
           typeof parsed.image_integrity === 'string'
@@ -170,7 +169,7 @@ export class NFTService {
    * Get display name for an NFT
    */
   static getDisplayName(nft: NFTToken): string {
-    return nft.metadata.name || `Token #${nft.tokenId}`;
+    return safeDappText(nft.metadata.name) || `Token #${nft.tokenId}`;
   }
 
   /**
@@ -275,7 +274,13 @@ export class NFTService {
         currentRound: data['current-round'],
         totalCount: data['total-count'],
         nextToken: data['next-token'],
-        collections: data.collections,
+        // Collection names are creator-chosen too; a missing (null) name is
+        // kept as is, since callers filter on it.
+        collections: data.collections.map((collection) =>
+          typeof collection.name === 'string'
+            ? { ...collection, name: stripDappText(collection.name) }
+            : collection
+        ),
       };
     } catch (error) {
       console.error('Error fetching collections:', error);

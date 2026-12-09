@@ -10,6 +10,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { ARC72Collection } from '@/types/nft';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 
 interface CollectionListItemProps {
   collection: ARC72Collection;
@@ -98,7 +99,7 @@ export default function CollectionListItem({
             style={[styles.name, { color: theme.colors.text }]}
             numberOfLines={1}
           >
-            {collection.name}
+            {safeDappText(collection.name)}
           </Text>
           {collection.verified === 1 && (
             <Ionicons

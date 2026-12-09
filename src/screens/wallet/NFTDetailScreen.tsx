@@ -21,6 +21,7 @@ import { NetworkId } from '@/types/network';
 import { NFTStackParamList } from '@/navigation/AppNavigator';
 import { NFTService } from '@/services/nft';
 import { useTheme } from '@/contexts/ThemeContext';
+import { stripDappText } from '@/utils/dappText';
 
 const { width } = Dimensions.get('window');
 const imageSize = width - 40;
@@ -156,6 +157,7 @@ export default function NFTDetailScreen() {
   };
 
   const showImage = NFTService.hasValidImage(nft) && !imageError;
+  const description = stripDappText(nft.metadata.description);
 
   return (
     <SafeAreaView
@@ -280,16 +282,16 @@ export default function NFTDetailScreen() {
             {NFTService.getDisplayName(nft)}
           </Text>
 
-          {nft.metadata.description && (
+          {description ? (
             <Text
               style={[
                 styles.nftDescription,
                 { color: theme.colors.textSecondary },
               ]}
             >
-              {nft.metadata.description}
+              {description}
             </Text>
-          )}
+          ) : null}
 
           <View style={styles.section}>
             <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
