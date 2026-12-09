@@ -732,6 +732,39 @@ it('REGRESSION v2 signing params exactly bind approved owned sender and active p
     ],
   ]);
 });
+describe("the request's own Verify result reaches the review", () => {
+  const verify = {
+    validation: 'INVALID' as const,
+    origin: 'https://other.example',
+    isScam: true,
+  };
+  it('DEFECT a v2 request passes its verify through', async () => {
+    const h = await setup({ ...event(), verify });
+    await h.controller.start();
+    expect(
+      h.surface.presentReview.mock.calls[0][0].walletConnect.verify
+    ).toEqual(verify);
+  });
+  it('REGRESSION a v2 request without verify has no verify key', async () => {
+    const h = await setup(event());
+    await h.controller.start();
+    expect(
+      'verify' in h.surface.presentReview.mock.calls[0][0].walletConnect
+    ).toBe(false);
+  });
+  it('REGRESSION a v1 request carries no verify', async () => {
+    const request = { ...event(), verify };
+    request.params.chainId = 416001;
+    mockApproved = [`${ALGORAND_MAINNET_CHAIN_DATA.chainId}:${owner.addr}`];
+    setActiveNetworkResolver(() => NetworkId.ALGORAND_MAINNET);
+    const h = await setup(request, 1);
+    await h.controller.start();
+    expect(h.surface.presentReview).toHaveBeenCalledTimes(1);
+    expect(
+      'verify' in h.surface.presentReview.mock.calls[0][0].walletConnect
+    ).toBe(false);
+  });
+});
 it('REGRESSION v1 signing params chain comes from resolveV1Chain and uses v1 approve', async () => {
   const h = await handOff(1);
   const params = h.surface.presentReview.mock.calls[0][0];

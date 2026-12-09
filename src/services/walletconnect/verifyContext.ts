@@ -28,7 +28,26 @@ export function readVerifyContext(raw: unknown): DappVerify | undefined {
   }
 }
 
-/** What the connect review shows for a Verify result. */
+/**
+ * This request's own Verify result, re-read through readVerifyContext from the
+ * `verify` the service put on it. Undefined for WalletConnect v1 (no Verify),
+ * when the request has none, or on malformed input. Never throws.
+ */
+export function requestVerifyOf(
+  requestEvent: unknown,
+  version: number | undefined
+): DappVerify | undefined {
+  try {
+    if (version === 1) return undefined;
+    if (!requestEvent || typeof requestEvent !== 'object') return undefined;
+    const verify: unknown = (requestEvent as { verify?: unknown }).verify;
+    return readVerifyContext({ verified: verify });
+  } catch {
+    return undefined;
+  }
+}
+
+/** What the connect and signing reviews show for a Verify result. */
 export type VerifyVerdict =
   | { kind: 'none' }
   | { kind: 'verified' }

@@ -8,6 +8,8 @@ import {
 } from './requestCoordinator';
 import { requestRefFor, requestExpiryOf } from './requestRefs';
 import { buildSignedSummary, type SignedSummary } from './signedSummary';
+import { requestVerifyOf } from './verifyContext';
+import type { DappVerify } from './types';
 import algosdk from 'algosdk';
 import {
   WalletConnectService,
@@ -68,6 +70,8 @@ export interface SigningReviewParams {
     binding: WalletConnectSessionBinding;
     requestKey: string;
     dapp: { name?: string; url?: string; icon?: string } | undefined;
+    /** This request's own Verify result (v2 only); absent when it has none. */
+    verify?: DappVerify;
   };
   /** The request's network isn't active: its review shows the row first. */
   networkGate?: NetworkGate;
@@ -388,6 +392,8 @@ export class SignRequestController {
                 activeNetworkId,
                 canSwitch: isNetworkAvailable(chainNetworkId),
               };
+        // The request's own Verify result, never the proposal's or the session's.
+        const verify = requestVerifyOf(requestEvent, version);
         const signingParams: SigningReviewParams = {
           // Display bytes. `walletConnect.transactions` below is the authority
           // for both review and signing; this stays index-aligned with it.
@@ -421,6 +427,7 @@ export class SignRequestController {
                   }
                 : undefined;
             })(),
+            ...(verify ? { verify } : {}),
           },
           ...(networkGate && { networkGate }),
         };
