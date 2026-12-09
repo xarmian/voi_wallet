@@ -73,6 +73,7 @@ jest.mock('@/services/network/config', () => ({
 import { DeepLinkService } from '../index';
 import {
   arrivedByLink,
+  bindProposalToLink,
   clearLinkMarks,
   noteSelfOpenedLink,
 } from '@/services/walletconnect/returnToDapp';
@@ -165,6 +166,8 @@ describe('links the OS delivers are marked for the return to the dApp', () => {
       url: `voi://wc?uri=${encodeURIComponent(PAIRING)}`,
     });
     await flush();
+    // The mark carries over to the first proposal admitted on that pairing.
+    bindProposalToLink(pairingRef);
     expect(arrivedByLink(pairingRef)).toBe(true);
   });
 
@@ -190,6 +193,7 @@ describe('links the OS delivers are marked for the return to the dApp', () => {
     mockUrlListeners[0]({ url: REQUEST_LINK });
     mockUrlListeners[0]({ url: pairingLink });
     await flush();
+    bindProposalToLink(pairingRef);
     expect(arrivedByLink(sessionRef)).toBe(false);
     expect(arrivedByLink(pairingRef)).toBe(false);
   });
@@ -205,6 +209,7 @@ describe('links the OS delivers are marked for the return to the dApp', () => {
   it('a scanned (testDeepLink) link marks nothing', async () => {
     await service.testDeepLink(PAIRING);
     await service.testDeepLink(REQUEST_LINK);
+    bindProposalToLink(pairingRef);
     expect(arrivedByLink(pairingRef)).toBe(false);
     expect(arrivedByLink(sessionRef)).toBe(false);
   });

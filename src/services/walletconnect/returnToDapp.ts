@@ -109,6 +109,10 @@ class MarkSet {
     return this.keys.has(key);
   }
 
+  delete(key: string): void {
+    this.keys.delete(key);
+  }
+
   clear(): void {
     this.keys.clear();
   }
@@ -126,8 +130,14 @@ const isRequestId = (id: unknown): id is string =>
 const requestKey = (topic: string, requestId: string): string =>
   `${topic}\n${requestId}`;
 
-/** Pairing topics: a pairing link brings one proposal. */
+/**
+ * Pairing topics a link named, waiting for the proposal it brings. A dApp may
+ * send more proposals over the same pairing later (a reconnect), so the mark
+ * is handed to the first proposal admitted on it and then gone.
+ */
 const linkedPairings = new MarkSet();
+/** (pairing topic, proposal id) pairs: a mark covers that proposal alone. */
+const linkedProposals = new MarkSet();
 /** (session topic, request id) pairs: a mark covers that request alone. */
 const linkedRequests = new MarkSet();
 
@@ -167,6 +177,7 @@ function takeSelfOpened(url: string): boolean {
 
 export function clearLinkMarks(): void {
   linkedPairings.clear();
+  linkedProposals.clear();
   linkedRequests.clear();
   selfOpened.length = 0;
 }
@@ -229,9 +240,24 @@ export function noteOsLink(url: unknown): void {
   }
 }
 
+/**
+ * Call once a v2 proposal is admitted to be shown: if a link named its
+ * pairing, that link brought this proposal, and the pairing mark moves to it.
+ * A later proposal on the same pairing finds no mark. Never throws.
+ */
+export function bindProposalToLink(ref: RequestRef | null | undefined): void {
+  if (!ref || ref.version !== 2 || ref.kind !== 'proposal') return;
+  if (typeof ref.topic !== 'string' || !linkedPairings.has(ref.topic)) return;
+  const id = String(ref.id);
+  linkedPairings.delete(ref.topic);
+  if (isRequestId(id)) linkedProposals.add(requestKey(ref.topic, id));
+}
+
 export function arrivedByLink(ref: RequestRef | null | undefined): boolean {
   if (!ref || ref.version !== 2 || typeof ref.topic !== 'string') return false;
-  if (ref.kind === 'proposal') return linkedPairings.has(ref.topic);
+  if (ref.kind === 'proposal') {
+    return linkedProposals.has(requestKey(ref.topic, String(ref.id)));
+  }
   if (ref.kind === 'request') {
     return linkedRequests.has(requestKey(ref.topic, String(ref.id)));
   }

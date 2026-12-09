@@ -8,6 +8,7 @@ import {
 } from '../requestQueue';
 import {
   arrivedByLink,
+  bindProposalToLink,
   clearLinkMarks,
   noteOsLink,
   noteSelfOpenedLink,
@@ -34,11 +35,15 @@ const requestRef = (
   topic,
   id,
 });
-const proposalRef = (topic: string, version: 1 | 2 = 2): RequestRef => ({
+const proposalRef = (
+  topic: string,
+  version: 1 | 2 = 2,
+  id: number | string = 1
+): RequestRef => ({
   version,
   kind: 'proposal',
   topic,
-  id: 1,
+  id,
 });
 
 beforeEach(() => clearLinkMarks());
@@ -237,6 +242,7 @@ describe('link marks', () => {
     ],
   ])('a %s pairing link marks its pairing topic', (_name, url) => {
     noteOsLink(url);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC));
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(true);
     expect(arrivedByLink(requestRef(PAIRING_TOPIC))).toBe(false);
   });
@@ -256,6 +262,8 @@ describe('link marks', () => {
     ['a broken escape', 'https://www.getvoi.app/wc?uri=%E0%A4%A'],
   ])('%s marks nothing and never throws', (_name, url) => {
     expect(() => noteOsLink(url)).not.toThrow();
+    bindProposalToLink(proposalRef(PAIRING_TOPIC));
+    bindProposalToLink(proposalRef('garbage'));
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
     expect(arrivedByLink(proposalRef('garbage'))).toBe(false);
     expect(arrivedByLink(requestRef('garbage'))).toBe(false);
@@ -264,6 +272,7 @@ describe('link marks', () => {
   it('a v1 ref never reads as arrived by link', () => {
     noteOsLink(REQUEST_LINK);
     noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 1));
     expect(arrivedByLink(requestRef('sessiona', 1))).toBe(false);
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 1))).toBe(false);
   });
@@ -272,7 +281,16 @@ describe('link marks', () => {
     noteOsLink(REQUEST_LINK);
     noteOsLink(PAIRING);
     runWipeResets();
+    bindProposalToLink(proposalRef(PAIRING_TOPIC));
     expect(arrivedByLink(requestRef('sessiona'))).toBe(false);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
+  });
+
+  it('a wipe clears a proposal already bound to its link', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(true);
+    runWipeResets();
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
   });
 
@@ -283,6 +301,64 @@ describe('link marks', () => {
     expect(arrivedByLink(requestRef('s0', 2, 0))).toBe(false);
     expect(arrivedByLink(requestRef('s1', 2, 1))).toBe(true);
     expect(arrivedByLink(requestRef('s64', 2, 64))).toBe(true);
+  });
+});
+
+describe('a pairing link brings one proposal', () => {
+  it('a marked pairing alone offers nothing until a proposal is bound to it', () => {
+    noteOsLink(PAIRING);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
+  });
+
+  it('the first proposal admitted on a linked pairing is offered', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 7));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 7))).toBe(true);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, '7'))).toBe(true);
+  });
+
+  it('a later proposal on the same pairing (a reconnect) is not offered', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 7));
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 8));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 7))).toBe(true);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 8))).toBe(false);
+  });
+
+  it('a proposal admitted with no pairing mark is not offered', () => {
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 7));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 7))).toBe(false);
+    // A pairing link after that admission does not reach back to it.
+    noteOsLink(PAIRING);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 7))).toBe(false);
+  });
+
+  it('only a v2 proposal binds, and only on its own pairing', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 1, 7));
+    bindProposalToLink(requestRef(PAIRING_TOPIC, 2, 7));
+    bindProposalToLink(proposalRef('another-pairing', 2, 7));
+    bindProposalToLink(null as unknown as RequestRef);
+    // The pairing mark is still there for the v2 proposal on it.
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 9));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 9))).toBe(true);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 1, 7))).toBe(false);
+    expect(arrivedByLink(requestRef(PAIRING_TOPIC, 2, 7))).toBe(false);
+    expect(arrivedByLink(proposalRef('another-pairing', 2, 7))).toBe(false);
+  });
+
+  it('a second link for the pairing brings one more proposal', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 7));
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 8));
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 2, 8))).toBe(true);
+  });
+
+  it('a proposal mark is not a request mark', () => {
+    noteOsLink(PAIRING);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC, 2, 7));
+    expect(arrivedByLink(requestRef(PAIRING_TOPIC, 2, 7))).toBe(false);
   });
 });
 
@@ -305,6 +381,7 @@ describe('links the wallet opened itself', () => {
     const url = `voi://wc?uri=${encodeURIComponent(PAIRING)}`;
     noteSelfOpenedLink(url);
     noteOsLink(url);
+    bindProposalToLink(proposalRef(PAIRING_TOPIC));
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
   });
 
