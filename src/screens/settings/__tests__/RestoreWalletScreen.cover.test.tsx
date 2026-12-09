@@ -55,6 +55,15 @@ jest.mock('@/store/walletStore', () => ({
       wallet: { accounts: new Array(mockAccountCount).fill({}) },
     }),
 }));
+// A fresh restore applies the restored network and app mode through these.
+jest.mock('@/store/networkStore', () => ({
+  useNetworkStore: { getState: () => ({ applySavedNetwork: async () => {} }) },
+}));
+jest.mock('@/store/remoteSignerStore', () => ({
+  useRemoteSignerStore: { getState: () => ({ appMode: 'wallet' }) },
+  readStoredAppMode: async () => 'wallet',
+}));
+jest.mock('expo-updates', () => ({ reloadAsync: jest.fn() }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
   useThemeColors: () => ({}),

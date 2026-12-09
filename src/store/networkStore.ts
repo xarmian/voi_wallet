@@ -128,10 +128,31 @@ interface NetworkStoreState extends NetworkState {
   switchNetworkTurn: (networkId: NetworkId) => Promise<void>;
   refreshNetworkStatus: (networkId?: NetworkId) => Promise<void>;
   initializeNetwork: () => Promise<void>;
+  /**
+   * Switch to the saved network, on a switch turn, when launch would use it
+   * and it is not the current one (a restore wrote it while the app ran).
+   * Never rejects: a failure is logged and the store stays where it was.
+   */
+  applySavedNetwork: () => Promise<void>;
 
   // Computed properties
   currentNetworkConfig: NetworkConfiguration;
   isCurrentNetworkHealthy: boolean;
+}
+
+/**
+ * Whether a saved network id is one the person can use now: an unknown id (a
+ * deleted custom network, or one not loaded in time), a test network while
+ * they are hidden, or a custom network whose token can't be read is not.
+ */
+function savedNetworkUsable(
+  savedNetworkId: NetworkId | null | undefined
+): savedNetworkId is NetworkId {
+  return (
+    !!savedNetworkId &&
+    isNetworkAvailable(savedNetworkId) &&
+    customNetworkReady(savedNetworkId)
+  );
 }
 
 // Monotonic per-network refresh tokens. A refresh publishes its result only if
@@ -307,16 +328,9 @@ export const useNetworkStore = create<NetworkStoreState>()(
 
         let networkToUse = DEFAULT_NETWORK_ID;
 
-        // Use the saved network if the person can use it now; an unknown id
-        // (a deleted custom network, or one not loaded in time), a test
-        // network while they are hidden, or a custom network whose token
-        // can't be read falls back to the default, unsaved, so the next
-        // launch tries again.
-        if (
-          savedNetworkId &&
-          isNetworkAvailable(savedNetworkId) &&
-          customNetworkReady(savedNetworkId)
-        ) {
+        // Use the saved network if the person can use it now; one they can't
+        // falls back to the default, unsaved, so the next launch tries again.
+        if (savedNetworkUsable(savedNetworkId)) {
           networkToUse = savedNetworkId;
         }
 
@@ -366,6 +380,32 @@ export const useNetworkStore = create<NetworkStoreState>()(
     async switchNetworkTurn(networkId: NetworkId) {
       if (await queueSwitch(networkId, get, set))
         void get().refreshNetworkStatus(networkId);
+    },
+
+    async applySavedNetwork() {
+      try {
+        // Read on the turn, so a switch or custom network edit queued before
+        // it has finished, and launch's rules judge the id it left saved.
+        const switchedTo = await withSwitchTurn(async () => {
+          const savedNetworkId = await AppStorage.getSelectedNetwork();
+          if (
+            !savedNetworkUsable(savedNetworkId) ||
+            savedNetworkId === get().currentNetwork
+          ) {
+            return null;
+          }
+          return (await switchUnderTurn(savedNetworkId, get, set))
+            ? savedNetworkId
+            : null;
+        });
+        // Off the turn, as switchNetworkTurn does.
+        if (switchedTo) void get().refreshNetworkStatus(switchedTo);
+      } catch (error) {
+        console.warn(
+          '[NetworkStore] saved network not applied:',
+          errorKind(error)
+        );
+      }
     },
 
     async refreshNetworkStatus(networkId?: NetworkId) {
