@@ -5,7 +5,7 @@
  * In edit the genesis is read-only and saved tokens are never shown. The
  * active network can't be edited; the screen offers a switch away instead.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -18,12 +18,12 @@ import {
   View,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
 import {
   SafeAreaView,
   useSafeAreaInsets,
-  type EdgeInsets,
 } from 'react-native-safe-area-context';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { Theme } from '@/constants/themes';
@@ -63,7 +63,10 @@ export default function CustomNetworkFormScreen() {
   const networkId = route.params?.networkId;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
+  // Inside a tab the tab bar already clears the home indicator; outside one,
+  // keep the safe-area inset.
+  const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
+  const bottomInset = tabBarHeight > 0 ? 0 : insets.bottom;
   const currentNetwork = useCurrentNetwork();
 
   // Read once: the form edits a snapshot of the saved entry.
@@ -91,6 +94,14 @@ export default function CustomNetworkFormScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const checkingRef = useRef(false);
+
+  // Check and save (and any form error) is pinned below the scroll view, so
+  // it's reachable without scrolling a form taller than the screen.
+  const showFooter = !isActive || !!formError;
+  const styles = useMemo(
+    () => createStyles(theme, bottomInset, showFooter),
+    [theme, bottomInset, showFooter]
+  );
 
   const locked = checking || isActive;
   const errors = validateCustomNetworkInput(
@@ -304,28 +315,6 @@ export default function CustomNetworkFormScreen() {
             </Text>
           )}
 
-          {formError && <Text style={styles.formError}>{formError}</Text>}
-
-          {!isActive && (
-            <TouchableOpacity
-              style={[styles.primaryButton, checking && styles.buttonBusy]}
-              onPress={() => void handleSave()}
-              disabled={checking}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: checking, busy: checking }}
-            >
-              {checking && (
-                <ActivityIndicator
-                  size="small"
-                  color={StyleSheet.flatten(styles.primaryButtonText)?.color}
-                />
-              )}
-              <Text style={styles.primaryButtonText}>
-                {checking ? 'Checking node…' : 'Check and save'}
-              </Text>
-            </TouchableOpacity>
-          )}
-
           {isEdit && (
             <TouchableOpacity
               style={styles.deleteButton}
@@ -337,17 +326,54 @@ export default function CustomNetworkFormScreen() {
             </TouchableOpacity>
           )}
         </ScrollView>
+        {showFooter && (
+          <View style={styles.footer} testID="custom-network-footer">
+            {formError && <Text style={styles.formError}>{formError}</Text>}
+
+            {!isActive && (
+              <TouchableOpacity
+                style={[styles.primaryButton, checking && styles.buttonBusy]}
+                onPress={() => void handleSave()}
+                disabled={checking}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: checking, busy: checking }}
+              >
+                {checking && (
+                  <ActivityIndicator
+                    size="small"
+                    color={StyleSheet.flatten(styles.primaryButtonText)?.color}
+                  />
+                )}
+                <Text style={styles.primaryButtonText}>
+                  {checking ? 'Checking node…' : 'Check and save'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </SafeAreaView>
     </NFTBackground>
   );
 }
 
-const createStyles = (theme: Theme, insets: EdgeInsets) =>
+const createStyles = (
+  theme: Theme,
+  bottomInset: number,
+  footerShown: boolean
+) =>
   StyleSheet.create({
     container: { flex: 1 },
     content: {
       padding: 16,
-      paddingBottom: 24 + insets.bottom,
+      // With the footer showing, it carries the bottom inset instead.
+      paddingBottom: footerShown ? 24 : 24 + bottomInset,
+    },
+    footer: {
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      paddingBottom: 12 + bottomInset,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     privacy: {
       fontSize: 13,

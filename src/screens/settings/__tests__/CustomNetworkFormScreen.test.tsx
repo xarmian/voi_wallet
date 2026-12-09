@@ -5,8 +5,8 @@
  * network can't be edited at all.
  */
 import React from 'react';
-import { Alert } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { Alert, StyleSheet } from 'react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 let mockParams: { networkId?: string } | undefined;
 const mockNavigation = {
@@ -39,18 +39,25 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+let mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return {
     SafeAreaView: View,
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaInsets: () => mockInsets,
   };
 });
+// The screen reads the tab bar height from bottom-tabs; the real module needs
+// the full navigation library, which is mocked above.
+jest.mock('@react-navigation/bottom-tabs', () => ({
+  BottomTabBarHeightContext: require('react').createContext(undefined),
+}));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
 
+import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
 import CustomNetworkFormScreen from '../CustomNetworkFormScreen';
 import { customEntry } from '@/__tests__/fixtures/customNetwork';
 import { installCustomNetworks } from '@/services/network/customNetworks';
@@ -63,6 +70,7 @@ const PRIVACY =
 beforeEach(() => {
   mockParams = undefined;
   mockCurrentNetwork = 'voi-mainnet';
+  mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
   mockNavigation.goBack.mockReset();
   mockNavigation.setOptions.mockReset();
   mockAdd.mockReset().mockResolvedValue(entry.id);
@@ -224,5 +232,110 @@ describe('edit', () => {
     });
     expect(mockDelete).toHaveBeenCalledWith(entry.id);
     expect(mockNavigation.goBack).toHaveBeenCalled();
+  });
+});
+
+type Node = {
+  type: unknown;
+  props: Record<string, unknown>;
+  parent: Node | null;
+};
+
+// The form's ScrollView: the host scroll view holding the privacy line.
+const scrollViewOf = (view: Awaited<ReturnType<typeof render>>) => {
+  for (
+    let n = (view.getByText(PRIVACY) as unknown as Node).parent;
+    n;
+    n = n.parent
+  ) {
+    if (n.type === 'RCTScrollView')
+      return n as unknown as Parameters<typeof within>[0];
+  }
+  throw new Error('no ScrollView around the form');
+};
+
+const footerPaddingBottom = (view: Awaited<ReturnType<typeof render>>) =>
+  StyleSheet.flatten(view.getByTestId('custom-network-footer').props.style)
+    .paddingBottom;
+
+describe('primary action stays on screen', () => {
+  it('DEFECT Check and save sits in a footer outside the scroll view', async () => {
+    const view = await render(<CustomNetworkFormScreen />);
+    expect(
+      within(view.getByTestId('custom-network-footer')).getByText(
+        'Check and save'
+      )
+    ).toBeTruthy();
+    expect(within(scrollViewOf(view)).queryByText('Check and save')).toBeNull();
+  });
+
+  it('DEFECT a save error shows in the footer, above the button', async () => {
+    const failure = new NodeCheckError('mismatch', 'indexer', {
+      genesisId: 'other-v1',
+      genesisHash: 'OTHER',
+    });
+    mockAdd.mockRejectedValue(failure);
+    const view = await render(<CustomNetworkFormScreen />);
+    await fill(view);
+    await fireEvent.press(view.getByText('Check and save'));
+    expect(await view.findByText(failure.message)).toBeTruthy();
+    const footer = within(view.getByTestId('custom-network-footer'));
+    const error = footer.getByText(failure.message) as unknown as Node;
+    expect(within(scrollViewOf(view)).queryByText(failure.message)).toBeNull();
+    expect(view.getAllByText(failure.message)).toHaveLength(1);
+    // The error comes before the button in the footer.
+    const children = (
+      view.getByTestId('custom-network-footer') as unknown as {
+        children: unknown[];
+      }
+    ).children;
+    const button = footer.getByText('Check and save') as unknown as Node;
+    const indexIn = (node: Node) => {
+      for (let n: Node | null = node; n; n = n.parent) {
+        const i = children.indexOf(n);
+        if (i >= 0) return i;
+      }
+      return -1;
+    };
+    expect(indexIn(error)).toBeGreaterThanOrEqual(0);
+    expect(indexIn(error)).toBeLessThan(indexIn(button));
+  });
+
+  it('in a tab, the footer adds no home-indicator inset', async () => {
+    mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
+    const view = await render(
+      <BottomTabBarHeightContext.Provider value={83}>
+        <CustomNetworkFormScreen />
+      </BottomTabBarHeightContext.Provider>
+    );
+    expect(footerPaddingBottom(view)).toBe(12);
+  });
+
+  it('outside a tab, the footer keeps the home-indicator inset', async () => {
+    mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
+    const view = await render(<CustomNetworkFormScreen />);
+    expect(footerPaddingBottom(view)).toBe(46);
+  });
+
+  it('REGRESSION the active network shows no footer button', async () => {
+    installCustomNetworks(
+      [{ ...entry, algodTokenSet: true, indexerTokenSet: false }],
+      { [entry.id]: { algod: 'saved-token', indexer: '' } }
+    );
+    mockParams = { networkId: entry.id };
+    mockCurrentNetwork = entry.id;
+    const view = await render(<CustomNetworkFormScreen />);
+    expect(view.queryByText('Check and save')).toBeNull();
+    expect(view.queryByTestId('custom-network-footer')).toBeNull();
+  });
+
+  it('REGRESSION edit mode keeps Delete network in the scroll view', async () => {
+    installCustomNetworks(
+      [{ ...entry, algodTokenSet: true, indexerTokenSet: false }],
+      { [entry.id]: { algod: 'saved-token', indexer: '' } }
+    );
+    mockParams = { networkId: entry.id };
+    const view = await render(<CustomNetworkFormScreen />);
+    expect(within(scrollViewOf(view)).getByText('Delete network')).toBeTruthy();
   });
 });
