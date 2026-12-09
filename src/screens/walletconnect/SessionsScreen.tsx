@@ -17,6 +17,7 @@ import { SettingsStackParamList } from '@/navigation/AppNavigator';
 import {
   WalletConnectService,
   WalletConnectSession,
+  WalletConnectMetadata,
 } from '@/services/walletconnect';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import {
@@ -26,6 +27,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
+import { safeDappText, stripDappText } from '@/utils/signingSummary';
 
 type SessionsScreenNavigationProp = NativeStackNavigationProp<
   SettingsStackParamList,
@@ -34,6 +36,13 @@ type SessionsScreenNavigationProp = NativeStackNavigationProp<
 
 interface Props {
   navigation: SessionsScreenNavigationProp;
+}
+
+// The dApp's metadata, from the session or, failing that, from its peer.
+function peerOf(
+  session: WalletConnectSession
+): Partial<WalletConnectMetadata> | undefined {
+  return session.peerMetadata || session.peer?.metadata;
 }
 
 export default function SessionsScreen({ navigation }: Props) {
@@ -65,10 +74,10 @@ export default function SessionsScreen({ navigation }: Props) {
   }, [loadSessions]);
 
   const handleDisconnect = useCallback(
-    async (session: WalletConnectSession) => {
+    async (session: WalletConnectSession, peerName: string) => {
       Alert.alert(
         'Disconnect Session',
-        `Are you sure you want to disconnect from ${session.peerMetadata?.name || 'Unknown dApp'}?`,
+        `Are you sure you want to disconnect from ${peerName}?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -99,11 +108,12 @@ export default function SessionsScreen({ navigation }: Props) {
 
   const renderSessionItem = (session: WalletConnectSession) => {
     const accounts = session.namespaces?.algorand?.accounts || [];
-    const peer = session.peerMetadata || session.peer?.metadata || ({} as any);
+    const peer = peerOf(session);
     const peerIcons = peer?.icons || [];
-    const peerName = peer?.name || 'Unknown dApp';
-    const peerUrl = peer?.url || '';
-    const peerDescription = peer?.description || '';
+    const peerName = safeDappText(peer?.name) || 'Unknown dApp';
+    // Not shortened: a cut URL could hide its real domain.
+    const peerUrl = stripDappText(peer?.url);
+    const peerDescription = stripDappText(peer?.description);
 
     return (
       <View key={session.topic} style={styles.sessionItem}>
@@ -124,7 +134,7 @@ export default function SessionsScreen({ navigation }: Props) {
           </View>
           <TouchableOpacity
             style={styles.disconnectButton}
-            onPress={() => handleDisconnect(session)}
+            onPress={() => handleDisconnect(session, peerName)}
             accessibilityRole="button"
             accessibilityLabel={`Disconnect ${peerName}`}
           >
