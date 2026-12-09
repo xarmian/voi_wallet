@@ -96,3 +96,36 @@ describe('stripDappText', () => {
     expect(stripDappText(` ${url} `)).toBe(url);
   });
 });
+
+describe('invisible format characters a dApp can hide in its text', () => {
+  it.each([
+    ['soft hyphen', '\u00ad'],
+    ['combining grapheme joiner', '\u034f'],
+    ['Hangul fillers', '\u115f\u1160\u3164\uffa0'],
+    ['Khmer inherent vowels', '\u17b4\u17b5'],
+    ['Mongolian selectors', '\u180b\u180e\u180f'],
+    ['invisible operators and deprecated format', '\u2061\u2064\u206a\u206f'],
+    ['variation selectors', '\ufe00\ufe0f'],
+    ['reserved specials', '\ufff0\ufff8'],
+    ['shorthand format controls', '\ud82f\udca0\ud82f\udca3'],
+    ['musical format controls', '\ud834\udd73\ud834\udd7a'],
+    ['tag characters', '\udb40\udc01\udb40\udc7f\udb43\udfff'],
+  ])('removes %s', (_name, hidden) => {
+    expect(stripDappText(`Te${hidden}st`)).toBe('Test');
+    expect(safeDappText(`Te${hidden}st`)).toBe('Test');
+  });
+
+  it('keeps ordinary non-ASCII text', () => {
+    expect(safeDappText('Caf\u00e9 \u65e5\u672c \ud83d\ude80')).toBe(
+      'Caf\u00e9 \u65e5\u672c \ud83d\ude80'
+    );
+  });
+
+  it.each([[42], [null], [undefined], [{ name: 'x' }], [['a']]])(
+    'treats a non-string value (%p) as empty instead of throwing',
+    (value) => {
+      expect(stripDappText(value)).toBe('');
+      expect(safeDappText(value)).toBe('');
+    }
+  );
+});

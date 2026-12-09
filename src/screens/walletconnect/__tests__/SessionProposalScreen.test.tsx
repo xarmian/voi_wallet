@@ -1338,3 +1338,29 @@ describe("the connect review shows the dApp's name and URL as safe text", () => 
     expect(screen.queryByText(/[\u200b\u2028\ufeff\u202e]/)).toBeNull();
   });
 });
+
+describe('a dApp that sends a non-string name or URL', () => {
+  it('shows the fallback name and no URL instead of crashing the review', async () => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    const odd = {
+      ...proposal,
+      proposer: { metadata: { name: 42, url: 7, icons: [] } },
+    };
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: { proposal: odd },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() => expect(screen.getByText('Unknown dApp')).toBeTruthy());
+    expect(screen.queryByText('7')).toBeNull();
+  });
+});

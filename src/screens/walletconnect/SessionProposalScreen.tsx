@@ -528,7 +528,7 @@ export function ConnectReview({
       : proposal?.proposer.metadata;
 
     if (!metadata) return null;
-    const dappUrl = stripDappText(metadata.url ?? '');
+    const dappUrl = stripDappText(metadata.url);
 
     return (
       <View style={styles.dappContainer}>
@@ -542,7 +542,7 @@ export function ConnectReview({
           />
         )}
         <Text style={styles.dappName}>
-          {safeDappText(metadata.name ?? '') || 'Unknown dApp'}
+          {safeDappText(metadata.name) || 'Unknown dApp'}
         </Text>
         <Text style={styles.dappDescription}>
           {metadata.description || 'No description provided'}
