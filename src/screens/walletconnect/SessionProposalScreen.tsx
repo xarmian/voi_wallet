@@ -24,6 +24,11 @@ import {
   v1ProposalRefFor,
 } from '@/services/walletconnect/requestRefs';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
+import DappVerifyNotice from '@/components/walletconnect/DappVerifyNotice';
+import {
+  NO_VERDICT,
+  verifyVerdict,
+} from '@/services/walletconnect/verifyContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 
@@ -177,6 +182,28 @@ export function ConnectReview({
       AppState.currentState !== 'inactive'
   );
   const canReview = !requiresReviewUnlock || (grantValid && foreground);
+
+  // WalletConnect Verify's verdict on the website (v2 only; v1 has no Verify).
+  const claimedUrl = isV1
+    ? ''
+    : stripDappText(proposal?.proposer.metadata?.url);
+  const verdict = isV1
+    ? NO_VERDICT
+    : verifyVerdict(proposal?.verify, claimedUrl);
+  // The scam acknowledgement belongs to one proposal: held as that proposal's
+  // id, so a different proposal starts unticked. It is never saved, and it is
+  // cleared (during render, as the lock gate takes over) whenever the gate
+  // replaces the review, so a review shown again starts unticked.
+  const [acknowledgedProposalId, setAcknowledgedProposalId] = useState<
+    number | null
+  >(null);
+  if (!canReview && acknowledgedProposalId !== null)
+    setAcknowledgedProposalId(null);
+  const scamAcknowledged =
+    canReview &&
+    acknowledgedProposalId !== null &&
+    acknowledgedProposalId === proposal?.id;
+  const scamBlocked = verdict.kind === 'scam' && !scamAcknowledged;
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -365,6 +392,9 @@ export function ConnectReview({
    * false when Connect stops here (the warning shown, or a check failed).
    */
   const readyToApprove = async (): Promise<boolean> => {
+    // A website reported as a scam connects only once the risk is
+    // acknowledged for this proposal.
+    if (scamBlocked) return false;
     // TASK-438: connecting shares account addresses, so it needs review access.
     if (requiresReviewUnlock && !reviewGrant.isValid(requestKey)) return false;
     if (accounts.length === 0) {
@@ -549,6 +579,16 @@ export function ConnectReview({
         </Text>
         {/* Not shortened: a cut URL could hide its real domain. */}
         {!!dappUrl && <Text style={styles.dappUrl}>{dappUrl}</Text>}
+        {verdict.kind === 'verified' && !!dappUrl && (
+          <View style={styles.verifiedRow}>
+            <Ionicons
+              name="checkmark-circle"
+              size={14}
+              color={theme.colors.success}
+            />
+            <Text style={styles.verifiedText}>Domain verified</Text>
+          </View>
+        )}
       </View>
     );
   };
@@ -796,7 +836,8 @@ export function ConnectReview({
     probing ||
     isLoading ||
     accounts.length === 0 ||
-    selectedAccountIds.size === 0;
+    selectedAccountIds.size === 0 ||
+    scamBlocked;
 
   return (
     <SafeAreaView
@@ -833,6 +874,16 @@ export function ConnectReview({
             showsVerticalScrollIndicator={false}
           >
             {renderDAppInfo()}
+            <DappVerifyNotice
+              verdict={verdict}
+              claimedUrl={claimedUrl}
+              acknowledged={scamAcknowledged}
+              onToggleAcknowledged={() =>
+                setAcknowledgedProposalId(
+                  scamAcknowledged ? null : (proposal?.id ?? null)
+                )
+              }
+            />
             {ref && <RequestAgeLabel requestRef={ref} />}
             {renderPermissions()}
             {renderAccounts()}
@@ -922,6 +973,17 @@ const createStyles = (theme: Theme) =>
       fontSize: 12,
       color: theme.colors.primary,
       textAlign: 'center',
+    },
+    verifiedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: 4,
+    },
+    verifiedText: {
+      fontSize: 12,
+      color: theme.colors.textMuted,
+      marginLeft: 4,
     },
     permissionsContainer: {
       backgroundColor: theme.colors.surface,

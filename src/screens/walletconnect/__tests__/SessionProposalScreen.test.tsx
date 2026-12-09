@@ -1437,3 +1437,250 @@ describe('a dApp that sends a non-string name or URL', () => {
     expect(screen.queryByText('7')).toBeNull();
   });
 });
+
+describe('Verify verdict on the connect review', () => {
+  const claimed = 'https://good.example';
+  const verify = (
+    validation: 'VALID' | 'INVALID' | 'UNKNOWN',
+    origin: string,
+    isScam = false
+  ) => ({ validation, origin, isScam });
+  const verifiedProposal = (verdict?: object, id = proposal.id) => ({
+    ...proposal,
+    id,
+    proposer: {
+      metadata: { name: 'Verify dApp', url: claimed, icons: [] },
+    },
+    ...(verdict ? { verify: verdict } : {}),
+  });
+  const MISMATCH_TITLE = "Website doesn't match";
+  const SCAM_TITLE = 'Reported as a scam';
+  const ACKNOWLEDGE = 'Connect to a site reported as a scam anyway';
+  // Waits until the accounts are read and the probe has settled.
+  const settled = async (screen: Awaited<ReturnType<typeof render>>) => {
+    await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+    await waitFor(() =>
+      expect(screen.queryByLabelText('Checking signing authority')).toBeNull()
+    );
+  };
+  const mount = async (params: object) => {
+    const props = {
+      navigation: navigationStub() as unknown as ScreenProps['navigation'],
+      route: { key: 'proposal-route', params } as ScreenProps['route'],
+    };
+    const screen = await render(<SessionProposalScreen {...props} />);
+    await settled(screen);
+    return { screen, props };
+  };
+  const connect = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByRole('button', { name: 'Connect' });
+  // Calls Connect's press handler directly, past the disabled touchable, so
+  // the check inside the approval path is exercised on its own.
+  const pressPastDisabled = async (
+    screen: Awaited<ReturnType<typeof render>>
+  ) => {
+    let node = connect(screen);
+    while (!node.props.onClick) node = node.parent!;
+    await act(async () => {
+      await node.props.onClick();
+    });
+  };
+  const titleColor = (
+    screen: Awaited<ReturnType<typeof render>>,
+    title: string
+  ) => StyleSheet.flatten(screen.getByText(title).props.style).color;
+
+  it('shows "Domain verified" for a VALID proposal and no card', async () => {
+    const { screen } = await mount({
+      proposal: verifiedProposal(verify('VALID', claimed)),
+    });
+    expect(screen.getByText('Domain verified')).toBeTruthy();
+    expect(screen.queryByText(MISMATCH_TITLE)).toBeNull();
+    expect(screen.queryByText(SCAM_TITLE)).toBeNull();
+    expect(connect(screen)).toBeEnabled();
+  });
+
+  it.each([
+    ['UNKNOWN', verify('UNKNOWN', claimed)],
+    ['missing', undefined],
+  ])(
+    'shows nothing for a %s verdict and leaves Connect enabled',
+    async (_name, verdict) => {
+      const { screen } = await mount({ proposal: verifiedProposal(verdict) });
+      expect(screen.queryByText('Domain verified')).toBeNull();
+      expect(screen.queryByText(MISMATCH_TITLE)).toBeNull();
+      expect(screen.queryByText(SCAM_TITLE)).toBeNull();
+      expect(connect(screen)).toBeEnabled();
+    }
+  );
+
+  it('shows the mismatch card naming both websites for INVALID and still connects', async () => {
+    const shown = verifiedProposal(verify('INVALID', 'https://evil.example'));
+    const { screen } = await mount({ proposal: shown });
+    expect(screen.getByText(MISMATCH_TITLE)).toBeTruthy();
+    expect(
+      screen.getByText(
+        'This request came from https://evil.example, not https://good.example. Connect only if you expected this.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText('Domain verified')).toBeNull();
+    expect(screen.queryByText(SCAM_TITLE)).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(connect(screen)).toBeEnabled();
+    await fireEvent.press(connect(screen));
+    await waitFor(() => expect(mockApprove).toHaveBeenCalledTimes(1));
+    expect(mockApprove.mock.calls[0][0]).toBe(shown);
+  });
+
+  it('says the request could not be confirmed when INVALID names the same website', async () => {
+    const { screen } = await mount({
+      proposal: verifiedProposal(verify('INVALID', claimed)),
+    });
+    expect(
+      screen.getByText(
+        "WalletConnect couldn't confirm this request came from https://good.example. Connect only if you expected this."
+      )
+    ).toBeTruthy();
+  });
+
+  it('blocks Connect on a scam report until the risk is acknowledged', async () => {
+    const shown = verifiedProposal(
+      verify('INVALID', 'https://evil.example', true)
+    );
+    const { screen } = await mount({ proposal: shown });
+    expect(screen.getByText(SCAM_TITLE)).toBeTruthy();
+    expect(
+      screen.getByText(
+        'WalletConnect Verify lists https://evil.example as a known scam or phishing site. A connected dApp can ask you to sign transactions that empty your accounts.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(MISMATCH_TITLE)).toBeNull();
+    const box = screen.getByRole('checkbox', { name: ACKNOWLEDGE });
+    expect(box).not.toBeChecked();
+    expect(connect(screen)).toBeDisabled();
+    expect(screen.getByText('Reject')).toBeEnabled();
+    await pressPastDisabled(screen);
+    expect(mockApprove).not.toHaveBeenCalled();
+
+    await fireEvent.press(box);
+    expect(screen.getByRole('checkbox', { name: ACKNOWLEDGE })).toBeChecked();
+    expect(connect(screen)).toBeEnabled();
+    await fireEvent.press(connect(screen));
+    await waitFor(() => expect(mockApprove).toHaveBeenCalledTimes(1));
+    expect(mockApprove.mock.calls[0][0]).toBe(shown);
+  });
+
+  it('shows only the scam card for a VALID proposal reported as a scam', async () => {
+    const { screen } = await mount({
+      proposal: verifiedProposal(verify('VALID', claimed, true)),
+    });
+    expect(screen.getByText(SCAM_TITLE)).toBeTruthy();
+    expect(
+      screen.getByText(
+        'WalletConnect Verify lists https://good.example as a known scam or phishing site. A connected dApp can ask you to sign transactions that empty your accounts.'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText('Domain verified')).toBeNull();
+    expect(screen.queryByText(MISMATCH_TITLE)).toBeNull();
+    expect(connect(screen)).toBeDisabled();
+  });
+
+  it('starts unticked again when the review moves to a different proposal', async () => {
+    const { screen, props } = await mount({
+      proposal: verifiedProposal(
+        verify('INVALID', 'https://evil.example', true)
+      ),
+    });
+    await fireEvent.press(screen.getByRole('checkbox', { name: ACKNOWLEDGE }));
+    expect(connect(screen)).toBeEnabled();
+
+    await screen.rerender(
+      <SessionProposalScreen
+        {...props}
+        route={
+          {
+            key: 'proposal-route',
+            params: {
+              proposal: verifiedProposal(
+                verify('INVALID', 'https://evil.example', true),
+                7462
+              ),
+            },
+          } as ScreenProps['route']
+        }
+      />
+    );
+    await settled(screen);
+    expect(
+      screen.getByRole('checkbox', { name: ACKNOWLEDGE })
+    ).not.toBeChecked();
+    expect(connect(screen)).toBeDisabled();
+    await pressPastDisabled(screen);
+    expect(mockApprove).not.toHaveBeenCalled();
+  });
+
+  it('starts unticked again when the lock gate replaces the review and it is shown again', async () => {
+    const { screen, props } = await mount({
+      proposal: verifiedProposal(
+        verify('INVALID', 'https://evil.example', true)
+      ),
+    });
+    await fireEvent.press(screen.getByRole('checkbox', { name: ACKNOWLEDGE }));
+    expect(connect(screen)).toBeEnabled();
+    try {
+      mockLocked = true;
+      await screen.rerender(<SessionProposalScreen {...props} />);
+      expect(screen.getByText('Unlock to review')).toBeTruthy();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+    } finally {
+      mockLocked = false;
+    }
+    await screen.rerender(<SessionProposalScreen {...props} />);
+    await settled(screen);
+    expect(
+      screen.getByRole('checkbox', { name: ACKNOWLEDGE })
+    ).not.toBeChecked();
+    expect(connect(screen)).toBeDisabled();
+  });
+
+  it('draws the scam title in the error colour and the mismatch title in the warning colour', async () => {
+    const { lightTheme } = require('@/constants/themes');
+    const scam = await mount({
+      proposal: verifiedProposal(verify('UNKNOWN', claimed, true)),
+    });
+    expect(titleColor(scam.screen, SCAM_TITLE)).toBe(lightTheme.colors.error);
+    await cleanup();
+    const mismatch = await mount({
+      proposal: verifiedProposal(verify('INVALID', 'https://evil.example')),
+    });
+    expect(titleColor(mismatch.screen, MISMATCH_TITLE)).toBe(
+      lightTheme.colors.warning
+    );
+  });
+
+  it('shows nothing on a v1 connect review', async () => {
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: {
+              version: 1,
+              sessionRequest: {
+                ...v1Request,
+                peerMeta: { name: 'v1 dApp', url: claimed, icons: [] },
+                verify: verify('INVALID', 'https://evil.example', true),
+              },
+            },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() => expect(connect(screen)).toBeEnabled());
+    expect(screen.queryByText('Domain verified')).toBeNull();
+    expect(screen.queryByText(MISMATCH_TITLE)).toBeNull();
+    expect(screen.queryByText(SCAM_TITLE)).toBeNull();
+  });
+});
