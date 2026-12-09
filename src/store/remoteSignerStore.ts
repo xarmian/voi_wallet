@@ -123,6 +123,19 @@ export async function getAppModeEarly(): Promise<AppMode> {
 }
 
 /**
+ * The app mode storage holds now, read fresh each call (getAppModeEarly keeps
+ * the mode the app launched in). 'wallet' when the read fails.
+ */
+export async function readStoredAppMode(): Promise<AppMode> {
+  try {
+    const value = await AsyncStorage.getItem(STORAGE_KEYS.APP_MODE);
+    return value === 'signer' ? 'signer' : 'wallet';
+  } catch {
+    return 'wallet';
+  }
+}
+
+/**
  * Generate a unique device ID for this signer device.
  *
  * Uses a CSPRNG (`getCrypto().randomUUID()`) rather than `Math.random`, which

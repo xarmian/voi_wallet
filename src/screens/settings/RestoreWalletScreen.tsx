@@ -17,9 +17,15 @@ import {
 } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import * as DocumentPicker from 'expo-document-picker';
+import * as Updates from 'expo-updates';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useWalletStore } from '@/store/walletStore';
+import { useNetworkStore } from '@/store/networkStore';
+import {
+  readStoredAppMode,
+  useRemoteSignerStore,
+} from '@/store/remoteSignerStore';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -48,6 +54,7 @@ import {
   RESTORE_ADDS_TEXT,
   SETTINGS_STAY_TEXT,
 } from '@/services/backup/restoreReport';
+import { errorKind } from '@/utils/logRedaction';
 
 // How long a verified old PIN keeps the session vault filled on this screen.
 const OLD_PIN_SESSION_MS = 5 * 60 * 1000;
@@ -59,6 +66,11 @@ const PASSWORD_SUBTITLE =
 const FALCON_CHECK_SUBTITLE =
   'Checking that this device can use post-quantum accounts…';
 const POST_QUANTUM_REFUSED_TITLE = "Can't restore on this device";
+// A fresh restore whose app mode differs from the running one restarts in it.
+const RESTART_IN_SIGNER_MODE_TEXT =
+  'This backup is from a device in Signer Mode. The app restarts now in Signer Mode; then set your PIN.';
+const RESTART_IN_WALLET_MODE_TEXT =
+  'This backup is from a device in Wallet Mode. The app restarts now in Wallet Mode; then set your PIN.';
 
 /** Post-quantum accounts the file adds with their keys (absent: none). */
 const postQuantumCount = (info: BackupInfo): number =>
@@ -372,6 +384,11 @@ export default function RestoreWalletScreen() {
 
       // Reload theme to reflect restored settings
       await reloadTheme();
+      // A fresh device also took the file's network, which the running store
+      // read only at launch. It never fails or holds up the restore.
+      if (result.settingsRestored) {
+        void useNetworkStore.getState().applySavedNetwork();
+      }
 
       // Report what happened to each record. The words are product's and are
       // built (and tested) in restoreReport.
@@ -388,16 +405,56 @@ export default function RestoreWalletScreen() {
             // from onboarding the auth state is re-read, which now finds a
             // wallet and a PIN and lands on the normal unlock (DOC-507 3.6).
             if (result.settingsRestored) {
-              navigation.dispatch(
-                CommonActions.reset({
-                  index: 0,
-                  routes: [
-                    {
-                      name: 'SecuritySetup',
-                      params: { source: 'restore' },
+              const toSecuritySetup = () =>
+                navigation.dispatch(
+                  CommonActions.reset({
+                    index: 0,
+                    routes: [
+                      {
+                        name: 'SecuritySetup',
+                        params: { source: 'restore' },
+                      },
+                    ],
+                  })
+                );
+              // The file's app mode is read only at launch. When it differs
+              // from the mode running now, the app restarts in it; boot then
+              // finds the pending-PIN marker the restore set and asks for the
+              // PIN there.
+              const storedMode = await readStoredAppMode();
+              if (storedMode === useRemoteSignerStore.getState().appMode) {
+                toSecuritySetup();
+                return;
+              }
+              Alert.alert(
+                'Restart Required',
+                storedMode === 'signer'
+                  ? RESTART_IN_SIGNER_MODE_TEXT
+                  : RESTART_IN_WALLET_MODE_TEXT,
+                [
+                  {
+                    text: 'Restart',
+                    onPress: async () => {
+                      if (__DEV__) {
+                        Alert.alert(
+                          'Development Mode',
+                          'Please manually restart the app for changes to take effect.'
+                        );
+                        toSecuritySetup();
+                        return;
+                      }
+                      try {
+                        await Updates.reloadAsync();
+                      } catch (error) {
+                        console.warn(
+                          '[RestoreWalletScreen] restart failed:',
+                          errorKind(error)
+                        );
+                        toSecuritySetup();
+                      }
                     },
-                  ],
-                })
+                  },
+                ]
               );
             } else if (isOnboarding) {
               // The old-PIN vault is cleared first: the normal unlock fills it

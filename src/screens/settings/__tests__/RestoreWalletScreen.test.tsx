@@ -81,6 +81,21 @@ jest.mock('@/store/walletStore', () => ({
     { getState: () => ({ refresh: mockRefresh }) }
   ),
 }));
+// A fresh restore makes the running app follow the restored network and mode.
+const mockApplySavedNetwork = jest.fn(async () => {});
+jest.mock('@/store/networkStore', () => ({
+  useNetworkStore: {
+    getState: () => ({ applySavedNetwork: mockApplySavedNetwork }),
+  },
+}));
+let mockRunningMode: 'wallet' | 'signer' = 'wallet';
+const mockReadStoredAppMode = jest.fn(async () => 'wallet');
+jest.mock('@/store/remoteSignerStore', () => ({
+  useRemoteSignerStore: { getState: () => ({ appMode: mockRunningMode }) },
+  readStoredAppMode: () => mockReadStoredAppMode(),
+}));
+const mockReloadAsync = jest.fn(async () => {});
+jest.mock('expo-updates', () => ({ reloadAsync: () => mockReloadAsync() }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
   useThemeColors: () => ({}),
@@ -229,6 +244,10 @@ beforeEach(() => {
   mockFoundKeyRead.mockReset().mockResolvedValue(false);
   mockFalconState = 'idle';
   mockFalconListeners.clear();
+  mockApplySavedNetwork.mockReset().mockResolvedValue(undefined);
+  mockRunningMode = 'wallet';
+  mockReadStoredAppMode.mockReset().mockResolvedValue('wallet');
+  mockReloadAsync.mockReset().mockResolvedValue(undefined);
   jest.restoreAllMocks();
 });
 
@@ -1188,5 +1207,129 @@ describe('post-quantum accounts in a backup file', () => {
       restoreResult(false, [record('added')], { postQuantumAccountCount: 1 })
     );
     expect(message).toContain('1 post-quantum account(s) restored.');
+  });
+});
+
+describe('a fresh restore applies the restored network and app mode', () => {
+  const SIGNER_RESTART =
+    'This backup is from a device in Signer Mode. The app restarts now in Signer Mode; then set your PIN.';
+  const WALLET_RESTART =
+    'This backup is from a device in Wallet Mode. The app restarts now in Wallet Mode; then set your PIN.';
+  const DEV_RESTART =
+    'Please manually restart the app for changes to take effect.';
+  const SECURITY_SETUP_RESET = {
+    type: 'RESET',
+    index: 0,
+    routes: [{ name: 'SecuritySetup', params: { source: 'restore' } }],
+  };
+
+  const devGlobal = globalThis as unknown as { __DEV__: boolean };
+  const wasDev = devGlobal.__DEV__;
+  afterEach(() => {
+    devGlobal.__DEV__ = wasDev;
+  });
+
+  /** A fresh restore, OK pressed; returns the Restart Required alert, if any. */
+  async function freshRestoreAndOk() {
+    mockParams = { isOnboarding: true };
+    const { pressOk, alert } = await restoreThroughScreen(restoreResult(true));
+    await act(async () => {
+      await pressOk();
+    });
+    const restart = alert.mock.calls.find(
+      ([title]) => title === 'Restart Required'
+    ) as
+      [string, string, { text: string; onPress: () => unknown }[]] | undefined;
+    return { alert, restart };
+  }
+
+  it('applies the saved network once, at the restore', async () => {
+    mockParams = { isOnboarding: true };
+    await restoreThroughScreen(restoreResult(true));
+    expect(mockApplySavedNetwork).toHaveBeenCalledTimes(1);
+  });
+
+  it('a restore onto a wallet that had accounts applies nothing and checks no mode', async () => {
+    mockAccountCount = 2;
+    mockReadStoredAppMode.mockResolvedValue('signer');
+    const { pressOk, alert } = await restoreThroughScreen(restoreResult(false));
+    await act(async () => {
+      await pressOk();
+    });
+    expect(mockApplySavedNetwork).not.toHaveBeenCalled();
+    expect(mockReadStoredAppMode).not.toHaveBeenCalled();
+    expect(mockReloadAsync).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('the same mode as the running app lands on SecuritySetup as before', async () => {
+    mockRunningMode = 'signer';
+    mockReadStoredAppMode.mockResolvedValue('signer');
+    const { restart } = await freshRestoreAndOk();
+    expect(mockReadStoredAppMode).toHaveBeenCalledTimes(1);
+    expect(restart).toBeUndefined();
+    expect(mockReloadAsync).not.toHaveBeenCalled();
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0]).toMatchObject(SECURITY_SETUP_RESET);
+  });
+
+  it('a Signer Mode backup restarts the app in Signer Mode instead of going on', async () => {
+    devGlobal.__DEV__ = false;
+    mockReadStoredAppMode.mockResolvedValue('signer');
+    const { restart } = await freshRestoreAndOk();
+    expect(restart).toBeDefined();
+    const [, message, buttons] = restart!;
+    expect(message).toBe(SIGNER_RESTART);
+    expect(buttons.map((b) => b.text)).toEqual(['Restart']);
+    // Nothing moves until Restart is pressed.
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(mockReloadAsync).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await buttons[0].onPress();
+    });
+    expect(mockReloadAsync).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('a Wallet Mode backup on an app running in Signer Mode restarts in Wallet Mode', async () => {
+    devGlobal.__DEV__ = false;
+    mockRunningMode = 'signer';
+    mockReadStoredAppMode.mockResolvedValue('wallet');
+    const { restart } = await freshRestoreAndOk();
+    expect(restart![1]).toBe(WALLET_RESTART);
+    await act(async () => {
+      await restart![2][0].onPress();
+    });
+    expect(mockReloadAsync).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).not.toHaveBeenCalled();
+  });
+
+  it('a failed reload falls back to SecuritySetup', async () => {
+    devGlobal.__DEV__ = false;
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockReadStoredAppMode.mockResolvedValue('signer');
+    mockReloadAsync.mockRejectedValue(new Error('reload failed'));
+    const { restart } = await freshRestoreAndOk();
+    await act(async () => {
+      await restart![2][0].onPress();
+    });
+    expect(mockReloadAsync).toHaveBeenCalledTimes(1);
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0]).toMatchObject(SECURITY_SETUP_RESET);
+  });
+
+  it('in development, asks for a manual restart and lands on SecuritySetup', async () => {
+    devGlobal.__DEV__ = true;
+    mockReadStoredAppMode.mockResolvedValue('signer');
+    const { restart, alert } = await freshRestoreAndOk();
+    await act(async () => {
+      await restart![2][0].onPress();
+    });
+    expect(mockReloadAsync).not.toHaveBeenCalled();
+    expect(alert).toHaveBeenLastCalledWith('Development Mode', DEV_RESTART);
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0]).toMatchObject(SECURITY_SETUP_RESET);
   });
 });
