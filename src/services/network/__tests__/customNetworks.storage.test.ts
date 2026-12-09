@@ -43,6 +43,7 @@ import {
   FIXTURE_INDEXER_URL,
 } from '@/__tests__/fixtures/customNetwork';
 import {
+  __lateTokenWriteForTests,
   __resetCustomNetworksForTests,
   CUSTOM_NETWORKS_STORAGE_KEY,
   CUSTOM_NETWORK_TOKENS_KEY,
@@ -535,9 +536,56 @@ describe('a token record read that hangs after launch', () => {
   });
 });
 
-describe('a token record write that never answers', () => {
+describe('a token record write that times out', () => {
   const SAVE_FAILED = "Couldn't save node tokens. Try again.";
+  const STILL_SAVING =
+    'Node tokens are still being saved. Try again in a moment.';
   const hang = () => new Promise<never>(() => {});
+  const recordNow = () => memoryStores.secure.get(CUSTOM_NETWORK_TOKENS_KEY);
+  /**
+   * The next secure setItem answers only when landed (writing then) or
+   * failed (writing nothing).
+   */
+  const lateSet = () => {
+    const late = {
+      land: () => {},
+      fail: (_error: Error) => {},
+    };
+    memoryPlatform.secureStorage.setItem.mockImplementationOnce(
+      (key: string, value: string) =>
+        new Promise<void>((resolve, reject) => {
+          late.land = () => {
+            memoryStores.secure.set(key, value);
+            resolve();
+          };
+          late.fail = reject;
+        })
+    );
+    return late;
+  };
+  /** The next secure deleteItem answers only when landed (deleting then). */
+  const lateDelete = () => {
+    const late = { land: () => {} };
+    memoryPlatform.secureStorage.deleteItem.mockImplementationOnce(
+      (key: string) =>
+        new Promise<void>((resolve) => {
+          late.land = () => {
+            memoryStores.secure.delete(key);
+            resolve();
+          };
+        })
+    );
+    return late;
+  };
+  /** Run `save` past the write bound; returns what it settled with. */
+  const timedOut = async (save: Promise<unknown>) => {
+    const caught = save.then(
+      () => 'resolved',
+      (error: Error) => error
+    );
+    await jest.advanceTimersByTimeAsync(CUSTOM_NETWORKS_WRITE_TIMEOUT_MS);
+    return Promise.race([caught, Promise.resolve('pending')]);
+  };
   const listNow = () => memoryStores.plain.get(CUSTOM_NETWORKS_STORAGE_KEY);
   /** Run saves on the real switch queue; returns the real network store. */
   const onRealSwitchQueue = () => {
@@ -652,5 +700,132 @@ describe('a token record write that never answers', () => {
       Promise.resolve('pending'),
     ]);
     expect(settled).toBe(true);
+  });
+
+  it("an add's write that lands after the bound is undone", async () => {
+    saveList([storedN(1)]);
+    await loadCustomNetworks();
+    const before = listNow();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(addCustomNetwork(input()));
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    late.land();
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBeUndefined();
+    expect(listNow()).toBe(before);
+  });
+
+  it("an edit's write that lands after the bound is undone", async () => {
+    const net = storedN(1, true);
+    saveList([net]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [net.id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    await loadCustomNetworks();
+    const before = recordNow();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(
+      editCustomNetwork(
+        net.id,
+        input({ algodToken: 'new-token', indexerToken: '' })
+      )
+    );
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    late.land();
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBe(before);
+  });
+
+  it("a delete's write that lands after the bound is undone, tokens back", async () => {
+    const withTokens = storedN(1, true);
+    saveList([withTokens, storedN(2)]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [withTokens.id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    await loadCustomNetworks();
+    const before = recordNow();
+    jest.useFakeTimers();
+    const late = lateDelete();
+    const settled = await timedOut(deleteCustomNetwork(withTokens.id));
+    expect((settled as Error).message).toBe(
+      "Couldn't delete this network's saved tokens. Try again."
+    );
+    late.land();
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBe(before);
+    expect(getStoredCustomNetworks().map((n) => n.id)).toContain(withTokens.id);
+  });
+
+  it('refuses saves until a timed-out write has settled, then saves', async () => {
+    saveList([storedN(1)]);
+    await loadCustomNetworks();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(addCustomNetwork(input()));
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    const record = recordNow();
+    const list = listNow();
+    memoryStores.events.length = 0;
+    await expect(addCustomNetwork(input())).rejects.toThrow(STILL_SAVING);
+    await expect(
+      editCustomNetwork(storedN(1).id, input({ name: 'Renamed' }))
+    ).rejects.toThrow(STILL_SAVING);
+    expect(memoryStores.events).toEqual([]);
+    expect(recordNow()).toBe(record);
+    expect(listNow()).toBe(list);
+
+    late.land();
+    await __lateTokenWriteForTests();
+    await expect(addCustomNetwork(input())).resolves.toBe(ID);
+    expect(secureRecord()).toEqual({
+      [ID]: { algod: ALGOD_TOKEN, indexer: INDEXER_TOKEN },
+    });
+    expect(getStoredCustomNetworks().map((n) => n.id)).toContain(ID);
+  });
+
+  it('a write that lands after the bound and after a wipe is deleted', async () => {
+    const net = storedN(1, true);
+    saveList([net]);
+    memoryStores.secure.set(
+      CUSTOM_NETWORK_TOKENS_KEY,
+      JSON.stringify({ [net.id]: { algod: 'a1', indexer: 'i1' } })
+    );
+    await loadCustomNetworks();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(
+      addCustomNetwork(
+        input({
+          name: 'Second',
+          genesisHash: hashOf(9),
+          genesisId: 'second-v1',
+        })
+      )
+    );
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    runWipeResets();
+    late.land();
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBeUndefined();
+  });
+
+  it('a write that fails after the bound changes nothing and stops refusing saves', async () => {
+    saveList([storedN(1)]);
+    await loadCustomNetworks();
+    jest.useFakeTimers();
+    const late = lateSet();
+    const settled = await timedOut(addCustomNetwork(input()));
+    expect((settled as Error).message).toBe(SAVE_FAILED);
+    const record = recordNow();
+    await expect(addCustomNetwork(input())).rejects.toThrow(STILL_SAVING);
+    late.fail(new Error('keychain busy'));
+    await __lateTokenWriteForTests();
+    expect(recordNow()).toBe(record);
+    expect(__lateTokenWriteForTests()).toBeNull();
+    await expect(addCustomNetwork(input())).resolves.toBe(ID);
   });
 });

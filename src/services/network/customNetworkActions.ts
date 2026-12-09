@@ -22,6 +22,7 @@ import {
 } from './config';
 import {
   assertCustomNetworksManageable,
+  assertNoLateTokenWrite,
   discardIfWiped,
   ensureCustomNetworkTokens,
   entryFromInput,
@@ -104,6 +105,7 @@ async function commit(
   },
   tokenError?: string
 ): Promise<void> {
+  assertNoLateTokenWrite();
   let raw: string | null;
   try {
     raw = await readTokenRecordRaw();
@@ -120,7 +122,8 @@ async function commit(
   try {
     written = await writeTokenRecord(
       record,
-      list.map((entry) => entry.id)
+      list.map((entry) => entry.id),
+      raw
     );
   } catch (error) {
     if (await discardIfWiped(epoch)) return;
