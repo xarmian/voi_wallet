@@ -211,17 +211,27 @@ export class NFTService {
   }
 
   /**
-   * Format properties for display
+   * Format properties for display. Keys and values are creator-chosen, so they
+   * are shown as safe text; a property whose key is only invisible characters
+   * is left out.
    */
   static formatProperties(nft: NFTToken): { key: string; value: string }[] {
     if (!nft.metadata.properties) {
       return [];
     }
 
-    return Object.entries(nft.metadata.properties).map(([key, value]) => ({
-      key: key.charAt(0).toUpperCase() + key.slice(1),
-      value: String(value),
-    }));
+    return Object.entries(nft.metadata.properties).flatMap(
+      ([rawKey, value]) => {
+        const key = safeDappText(rawKey);
+        if (!key) return [];
+        return [
+          {
+            key: key.charAt(0).toUpperCase() + key.slice(1),
+            value: stripDappText(String(value)),
+          },
+        ];
+      }
+    );
   }
 
   /**

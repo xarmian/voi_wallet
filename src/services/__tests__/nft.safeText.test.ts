@@ -53,13 +53,15 @@ describe('NFT metadata and collection names are safe text', () => {
   };
 
   it('strips bidi overrides and zero-width characters from a token name', async () => {
-    const [nft] = await fetchTokens([token('7', { name: 'Good‮Name​X' })]);
+    const [nft] = await fetchTokens([
+      token('7', { name: 'Good\u202eName\u200bX' }),
+    ]);
     expect(nft.metadata.name).toBe('Good NameX');
     expect(NFTService.getDisplayName(nft)).toBe('Good NameX');
   });
 
   it('falls back to the token number when the name is only invisible characters', async () => {
-    const [nft] = await fetchTokens([token('8', { name: '​⁦' })]);
+    const [nft] = await fetchTokens([token('8', { name: '\u200b\u2066' })]);
     expect(nft.metadata.name).toBe('Token #8');
     expect(NFTService.getDisplayName(nft)).toBe('Token #8');
   });
@@ -73,7 +75,7 @@ describe('NFT metadata and collection names are safe text', () => {
     const [nft] = await fetchTokens([
       token('10', {
         name: 'n',
-        description: 'line1\nline2 end',
+        description: 'line1\nline2\u2028end',
       }),
     ]);
     expect(nft.metadata.description).toBe('line1 line2 end');
@@ -81,7 +83,7 @@ describe('NFT metadata and collection names are safe text', () => {
 
   it('drops a description made only of invisible characters', async () => {
     const [nft] = await fetchTokens([
-      token('11', { name: 'n', description: '​﻿‮' }),
+      token('11', { name: 'n', description: '\u200b\ufeff\u202e' }),
     ]);
     expect(nft.metadata.description).toBeUndefined();
   });
@@ -96,13 +98,13 @@ describe('NFT metadata and collection names are safe text', () => {
     const nft = {
       contractId: 1,
       tokenId: '13',
-      metadata: { name: 'x‮y' },
+      metadata: { name: 'x\u202ey' },
     } as unknown as NFTToken;
     expect(NFTService.getDisplayName(nft)).toBe('x y');
     const blank = {
       contractId: 1,
       tokenId: '14',
-      metadata: { name: '​' },
+      metadata: { name: '\u200b' },
     } as unknown as NFTToken;
     expect(NFTService.getDisplayName(blank)).toBe('Token #14');
   });
@@ -113,7 +115,7 @@ describe('NFT metadata and collection names are safe text', () => {
         'current-round': 1,
         'total-count': 2,
         collections: [
-          { contractId: 1, name: 'Evil‮Coll​ection', totalSupply: 1 },
+          { contractId: 1, name: 'Evil\u202eColl\u200bection', totalSupply: 1 },
           { contractId: 2, name: null, totalSupply: 1 },
         ],
       })
@@ -121,5 +123,24 @@ describe('NFT metadata and collection names are safe text', () => {
     const result = await NFTService.fetchCollections();
     expect(result.collections[0].name).toBe('Evil Collection');
     expect(result.collections[1].name).toBeNull();
+  });
+
+  it('strips property keys and values, and drops a property whose key is invisible', () => {
+    const nft = {
+      contractId: 1,
+      tokenId: '15',
+      metadata: {
+        name: 'n',
+        properties: {
+          'rar‮ity': 'Le​gend ary',
+          '​⁦': 'hidden',
+          level: 3,
+        },
+      },
+    } as unknown as NFTToken;
+    expect(NFTService.formatProperties(nft)).toEqual([
+      { key: 'Rar ity', value: 'Legend ary' },
+      { key: 'Level', value: '3' },
+    ]);
   });
 });
