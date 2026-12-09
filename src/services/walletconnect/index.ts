@@ -40,7 +40,6 @@ import {
   algorandNamespaceChains,
 } from './utils';
 import { DEFAULT_NAMESPACES } from './config';
-import { noteApprovedSession } from './returnToDapp';
 import { useExperimentalStore } from '@/store/experimentalStore';
 import {
   isRestorableV1Session,
@@ -1054,7 +1053,6 @@ export class WalletConnectService extends EventEmitter {
       // A session approved on the wiped wallet's Core is never cached or
       // reported as connected.
       this.refuseAfterWipe(epoch);
-      noteApprovedSession(proposal.pairingTopic, session.topic);
 
       // Get the complete session data from the client after approval
       // The approve() response might not have all the data populated

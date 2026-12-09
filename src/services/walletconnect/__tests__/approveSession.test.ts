@@ -602,14 +602,18 @@ describe('return-to-dApp link marks', () => {
   });
   afterAll(() => clearLinkMarks());
 
-  it('approving a proposal whose pairing came by OS link marks the new session', async () => {
+  // Link marks are per request: a session approved on a pairing that came by
+  // link is not marked, so its later requests (which may arrive over the
+  // relay with the wallet opened from the launcher) offer no return.
+  it('approving a proposal whose pairing came by OS link marks nothing for the new session', async () => {
     noteOsLink('wc:pairing-topic@2?relay-protocol=irn&symKey=00');
     await WalletConnectService.getInstance().approveSession(
       proposalWith([VOI]),
       [account('AAAA')]
     );
     expect(mockApprove).toHaveBeenCalledTimes(1);
-    expect(arrivedByLink(sessionRef)).toBe(true);
+    expect(arrivedByLink(sessionRef)).toBe(false);
+    expect(arrivedByLink({ ...sessionRef, id: 2 })).toBe(false);
   });
 
   it('approving a proposal from an unmarked pairing marks nothing', async () => {

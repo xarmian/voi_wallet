@@ -505,7 +505,7 @@ describe('the signed card', () => {
 
 describe('return to the dApp', () => {
   const originalOS = Platform.OS;
-  const TOPIC = 'linked-session';
+  const TOPIC = 'linkedsession';
   let exitApp: jest.SpyInstance;
   let openURL: jest.SpyInstance;
   beforeEach(() => {
@@ -536,15 +536,19 @@ describe('return to the dApp', () => {
     returnScheme,
     name = 'Sample dApp',
     waiting = 0,
+    linkedId = 1,
   }: {
     os?: 'ios' | 'android';
     arrived?: boolean;
     returnScheme?: string;
     name?: string;
     waiting?: number;
+    linkedId?: number;
   } = {}) {
     Platform.OS = os;
-    if (arrived) noteOsLink(`wc:abc@2/wc?requestId=1&sessionTopic=${TOPIC}`);
+    if (arrived) {
+      noteOsLink(`wc:abc@2/wc?requestId=${linkedId}&sessionTopic=${TOPIC}`);
+    }
     pushRequest(TOPIC, 1, {
       name,
       url: 'https://sample.example',
@@ -579,6 +583,13 @@ describe('return to the dApp', () => {
 
   it('not arrived by link: only Done', async () => {
     const view = await showResult({ arrived: false });
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.queryByText(/Return to/)).toBeNull();
+    expect(view.getByText('Done')).toBeTruthy();
+  });
+
+  it('a link for another request on the same session: only Done', async () => {
+    const view = await showResult({ linkedId: 2 });
     expect(view.queryByText(/Back to/)).toBeNull();
     expect(view.queryByText(/Return to/)).toBeNull();
     expect(view.getByText('Done')).toBeTruthy();

@@ -175,6 +175,49 @@ describe('wake links', () => {
     expect(mockWcService.pair).not.toHaveBeenCalled();
   });
 
+  // Empty or malformed wake parameters are not a wake link: such a link takes
+  // the path it took before wake links were accepted.
+  it.each([
+    'voi://wc?requestId=&sessionTopic=t',
+    'voi://wc?requestId=1&sessionTopic=',
+    'voi://wc?requestId=abc&sessionTopic=t',
+    'voi://wc?requestId=1&sessionTopic=a/b',
+    'voi://wc?requestId=1&sessionTopic=a%2Fb',
+    'https://www.getvoi.app/wc?requestId=&sessionTopic=',
+    'https://www.getvoi.app/wc?requestId=&sessionTopic=t',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=',
+    'https://www.getvoi.app/wc?requestId=abc&sessionTopic=t',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=a/b',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=a%2Fb',
+  ])('%s is not a wake link: one Invalid Link alert', async (url) => {
+    expect(await service.testDeepLink(url)).toBe(false);
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).toHaveBeenCalledWith(
+      'Invalid Link',
+      'This link could not be read. It may be incomplete or damaged.',
+      expect.any(Array)
+    );
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(mockWcService.pair).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'wc:abc@2/wc?requestId=&sessionTopic=t',
+    'wc:abc@2/wc?requestId=1&sessionTopic=',
+    'wc:abc@2/wc?requestId=abc&sessionTopic=t',
+    'wc:abc@2/wc?requestId=1&sessionTopic=a%2Fb',
+    'wc:abc@2?requestId=&sessionTopic=t',
+    'wc:abc@2?requestId=1&sessionTopic=a/b',
+  ])('%s is not a wake link: the pairing error', async (url) => {
+    expect(await service.testDeepLink(url)).toBe(false);
+    expect(alert).not.toHaveBeenCalled();
+    expect(nav.navigate).toHaveBeenCalledTimes(1);
+    expect(nav.navigate).toHaveBeenCalledWith('WalletConnectError', {
+      error: expect.any(String),
+    });
+    expect(mockWcService.pair).not.toHaveBeenCalled();
+  });
+
   it('routes a malformed wc uri inside voi://wc to the pairing error, as voi://connect does', async () => {
     const url = 'voi://wc?uri=' + encodeURIComponent('wc:garbage');
     expect(await service.testDeepLink(url)).toBe(false);

@@ -13,6 +13,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { noteSelfOpenedLink } from '@/services/walletconnect/returnToDapp';
 
 const mountedWebViews = new Set<() => Promise<void>>();
 
@@ -310,7 +311,9 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
         return true;
       }
 
-      // Open external links in system browser
+      // Open external links in system browser. The OS may hand a wallet link
+      // straight back; it came from this wallet, not from another app.
+      noteSelfOpenedLink(url);
       Linking.openURL(url).catch((error) => {
         console.warn('[ThemedWebView] Failed to open external URL:', error);
       });

@@ -9,8 +9,8 @@ import {
 import {
   arrivedByLink,
   clearLinkMarks,
-  noteApprovedSession,
   noteOsLink,
+  noteSelfOpenedLink,
   performReturn,
   returnPlan,
   returnSchemeOf,
@@ -24,11 +24,15 @@ const PAIRING_TOPIC =
   '7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9';
 const PAIRING = `wc:${PAIRING_TOPIC}@2?relay-protocol=irn&symKey=587d5484ce2a2a6ee3ba1962fdd7e8588e06200c46823bd18fbd67def96ad303`;
 
-const requestRef = (topic: string, version: 1 | 2 = 2): RequestRef => ({
+const requestRef = (
+  topic: string,
+  version: 1 | 2 = 2,
+  id: number | string = 1
+): RequestRef => ({
   version,
   kind: 'request',
   topic,
-  id: 1,
+  id,
 });
 const proposalRef = (topic: string, version: 1 | 2 = 2): RequestRef => ({
   version,
@@ -175,18 +179,49 @@ describe("every scheme the app's own config registers is refused", () => {
 });
 
 describe('link marks', () => {
-  it('a request link marks its session topic', () => {
-    noteOsLink('wc:abc@2/wc?requestId=1&sessionTopic=session-a');
-    expect(arrivedByLink(requestRef('session-a'))).toBe(true);
-    expect(arrivedByLink(requestRef('session-b'))).toBe(false);
+  const REQUEST_LINK = 'wc:abc@2/wc?requestId=1&sessionTopic=sessiona';
+
+  it('a request link marks its session and request id together', () => {
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+    expect(arrivedByLink(requestRef('sessionb'))).toBe(false);
+  });
+
+  it('another request on the marked session is not marked', () => {
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona', 2, 2))).toBe(false);
+    expect(arrivedByLink(requestRef('sessiona', 2, 11))).toBe(false);
+    expect(arrivedByLink(requestRef('sessiona', 2, 1))).toBe(true);
+  });
+
+  it('matches a request id by its decimal text', () => {
+    noteOsLink('wc:abc@2/wc?requestId=1733000000000123&sessionTopic=sessiona');
+    expect(arrivedByLink(requestRef('sessiona', 2, 1733000000000123))).toBe(
+      true
+    );
+    expect(arrivedByLink(requestRef('sessiona', 2, '1733000000000123'))).toBe(
+      true
+    );
   });
 
   it.each([
-    'voi://wc?requestId=1&sessionTopic=session-a',
-    'https://www.getvoi.app/wc?requestId=1&sessionTopic=session-a',
-  ])('the wrapped request link %s marks its session topic', (url) => {
+    ['no requestId', 'wc:abc@2/wc?sessionTopic=sessiona'],
+    ['an empty requestId', 'wc:abc@2/wc?requestId=&sessionTopic=sessiona'],
+    ['no sessionTopic', 'wc:abc@2/wc?requestId=1'],
+    ['voi://wc with no requestId', 'voi://wc?sessionTopic=sessiona'],
+  ])('a request link with %s marks nothing', (_name, url) => {
     noteOsLink(url);
-    expect(arrivedByLink(requestRef('session-a'))).toBe(true);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(false);
+    expect(arrivedByLink(requestRef(''))).toBe(false);
+  });
+
+  it.each([
+    'voi://wc?requestId=1&sessionTopic=sessiona',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=sessiona',
+  ])('the wrapped request link %s marks its request', (url) => {
+    noteOsLink(url);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+    expect(arrivedByLink(requestRef('sessiona', 2, 2))).toBe(false);
   });
 
   it.each([
@@ -226,39 +261,95 @@ describe('link marks', () => {
     expect(arrivedByLink(requestRef('garbage'))).toBe(false);
   });
 
-  it('an approved session is marked when its pairing came by link', () => {
-    noteOsLink(PAIRING);
-    noteApprovedSession(PAIRING_TOPIC, 'new-session');
-    expect(arrivedByLink(requestRef('new-session'))).toBe(true);
-  });
-
-  it('an approved session is not marked when its pairing did not', () => {
-    noteApprovedSession(PAIRING_TOPIC, 'new-session');
-    expect(arrivedByLink(requestRef('new-session'))).toBe(false);
-  });
-
   it('a v1 ref never reads as arrived by link', () => {
-    noteOsLink('wc:abc@2/wc?requestId=1&sessionTopic=session-a');
+    noteOsLink(REQUEST_LINK);
     noteOsLink(PAIRING);
-    expect(arrivedByLink(requestRef('session-a', 1))).toBe(false);
+    expect(arrivedByLink(requestRef('sessiona', 1))).toBe(false);
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC, 1))).toBe(false);
   });
 
   it('a wipe clears the marks', () => {
-    noteOsLink('wc:abc@2/wc?requestId=1&sessionTopic=session-a');
+    noteOsLink(REQUEST_LINK);
     noteOsLink(PAIRING);
     runWipeResets();
-    expect(arrivedByLink(requestRef('session-a'))).toBe(false);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(false);
     expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
   });
 
-  it('the 65th mark evicts the first', () => {
+  it('the 65th request mark evicts the first', () => {
     for (let i = 0; i < 65; i++) {
-      noteOsLink(`wc:abc@2/wc?requestId=1&sessionTopic=s${i}`);
+      noteOsLink(`wc:abc@2/wc?requestId=${i}&sessionTopic=s${i}`);
     }
-    expect(arrivedByLink(requestRef('s0'))).toBe(false);
-    expect(arrivedByLink(requestRef('s1'))).toBe(true);
-    expect(arrivedByLink(requestRef('s64'))).toBe(true);
+    expect(arrivedByLink(requestRef('s0', 2, 0))).toBe(false);
+    expect(arrivedByLink(requestRef('s1', 2, 1))).toBe(true);
+    expect(arrivedByLink(requestRef('s64', 2, 64))).toBe(true);
+  });
+});
+
+describe('links the wallet opened itself', () => {
+  const REQUEST_LINK = 'wc:abc@2/wc?requestId=1&sessionTopic=sessiona';
+  let now: number;
+
+  beforeEach(() => {
+    now = 1_000_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+
+  it('a link the wallet opened marks nothing when the OS hands it back', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(false);
+  });
+
+  it('a pairing link the wallet opened marks nothing', () => {
+    const url = `voi://wc?uri=${encodeURIComponent(PAIRING)}`;
+    noteSelfOpenedLink(url);
+    noteOsLink(url);
+    expect(arrivedByLink(proposalRef(PAIRING_TOPIC))).toBe(false);
+  });
+
+  it('a different link still marks', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    noteOsLink('wc:abc@2/wc?requestId=2&sessionTopic=sessiona');
+    expect(arrivedByLink(requestRef('sessiona', 2, 2))).toBe(true);
+  });
+
+  it('is matched once: the same link delivered again marks', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    noteOsLink(REQUEST_LINK);
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+  });
+
+  it('suppresses for 60 seconds, not longer', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    now += 60_000;
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(false);
+
+    noteSelfOpenedLink(REQUEST_LINK);
+    now += 60_001;
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+  });
+
+  it('keeps the 8 most recent links', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    for (let i = 0; i < 8; i++) noteSelfOpenedLink(`https://x.example/${i}`);
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+  });
+
+  it('a wipe forgets them', () => {
+    noteSelfOpenedLink(REQUEST_LINK);
+    runWipeResets();
+    noteOsLink(REQUEST_LINK);
+    expect(arrivedByLink(requestRef('sessiona'))).toBe(true);
+  });
+
+  it('never throws on a non-string', () => {
+    expect(() => noteSelfOpenedLink(undefined)).not.toThrow();
+    expect(() => noteSelfOpenedLink(42)).not.toThrow();
   });
 });
 

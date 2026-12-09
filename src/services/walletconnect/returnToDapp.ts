@@ -85,46 +85,90 @@ export function returnSchemeOf(native: unknown): string | null {
   return scheme;
 }
 
-// --- Link marks: which pairings and sessions came in through an OS link ---
+// --- Link marks: which requests and pairings came in through an OS link ---
 
 const MAX_MARKS = 64;
 const MAX_TOPIC_LENGTH = 128;
+const MAX_REQUEST_ID_LENGTH = 32;
 
+/** Insertion-ordered keys, the oldest evicted past MAX_MARKS. */
 class MarkSet {
-  private readonly topics = new Set<string>();
+  private readonly keys = new Set<string>();
 
-  add(topic: unknown): void {
-    if (
-      typeof topic !== 'string' ||
-      topic.length === 0 ||
-      topic.length > MAX_TOPIC_LENGTH
-    ) {
-      return;
-    }
-    this.topics.delete(topic);
-    this.topics.add(topic);
-    while (this.topics.size > MAX_MARKS) {
-      const oldest = this.topics.values().next().value;
+  add(key: string): void {
+    this.keys.delete(key);
+    this.keys.add(key);
+    while (this.keys.size > MAX_MARKS) {
+      const oldest = this.keys.values().next().value;
       if (oldest === undefined) break;
-      this.topics.delete(oldest);
+      this.keys.delete(oldest);
     }
   }
 
-  has(topic: string): boolean {
-    return this.topics.has(topic);
+  has(key: string): boolean {
+    return this.keys.has(key);
   }
 
   clear(): void {
-    this.topics.clear();
+    this.keys.clear();
   }
 }
 
+const isTopic = (topic: unknown): topic is string =>
+  typeof topic === 'string' &&
+  topic.length > 0 &&
+  topic.length <= MAX_TOPIC_LENGTH;
+
+const isRequestId = (id: unknown): id is string =>
+  typeof id === 'string' && id.length > 0 && id.length <= MAX_REQUEST_ID_LENGTH;
+
+/** One key per (session topic, request id): a newline is in neither. */
+const requestKey = (topic: string, requestId: string): string =>
+  `${topic}\n${requestId}`;
+
+/** Pairing topics: a pairing link brings one proposal. */
 const linkedPairings = new MarkSet();
-const linkedSessions = new MarkSet();
+/** (session topic, request id) pairs: a mark covers that request alone. */
+const linkedRequests = new MarkSet();
+
+// --- Links the wallet opened itself, which the OS may hand straight back ---
+
+const MAX_SELF_OPENED = 8;
+const SELF_OPENED_TTL_MS = 60_000;
+const selfOpened: { url: string; at: number }[] = [];
+
+function dropStaleSelfOpened(now: number): void {
+  for (let i = selfOpened.length - 1; i >= 0; i--) {
+    if (now - selfOpened[i].at > SELF_OPENED_TTL_MS) selfOpened.splice(i, 1);
+  }
+}
+
+/**
+ * Record a link the wallet is about to open itself (a page in its browser
+ * opening a `wc:` link, say). If the OS hands it back within 60 seconds,
+ * noteOsLink ignores it once: it did not come from another app.
+ */
+export function noteSelfOpenedLink(url: unknown): void {
+  if (typeof url !== 'string') return;
+  const now = Date.now();
+  dropStaleSelfOpened(now);
+  selfOpened.push({ url, at: now });
+  while (selfOpened.length > MAX_SELF_OPENED) selfOpened.shift();
+}
+
+/** True (and forgotten) when the wallet itself opened `url` recently. */
+function takeSelfOpened(url: string): boolean {
+  dropStaleSelfOpened(Date.now());
+  const index = selfOpened.findIndex((entry) => entry.url === url);
+  if (index < 0) return false;
+  selfOpened.splice(index, 1);
+  return true;
+}
 
 export function clearLinkMarks(): void {
   linkedPairings.clear();
-  linkedSessions.clear();
+  linkedRequests.clear();
+  selfOpened.length = 0;
 }
 
 registerWipeReset('walletconnect-return-links', clearLinkMarks);
@@ -155,22 +199,28 @@ function unwrapped(url: string): string | null {
 
 function markLink(url: string): void {
   const wake = wakeLinkSessionTopic(url);
-  if (wake.sessionTopic) {
-    linkedSessions.add(wake.sessionTopic);
+  if (wake.wake) {
+    // Only a wake link naming both its session and its request marks it.
+    if (isTopic(wake.sessionTopic) && isRequestId(wake.requestId)) {
+      linkedRequests.add(requestKey(wake.sessionTopic, wake.requestId));
+    }
     return;
   }
   if (isWalletConnectPairingUri(url)) {
-    linkedPairings.add(parseWalletConnectUri(url).topic);
+    const topic = parseWalletConnectUri(url).topic;
+    if (isTopic(topic)) linkedPairings.add(topic);
   }
 }
 
 /**
- * Record a link the OS delivered: a request link marks its session, a pairing
- * link marks its pairing. Scanned links are never noted. Never throws.
+ * Record a link the OS delivered: a request link marks that one request (its
+ * session topic and request id), a pairing link marks its pairing. Scanned
+ * links and links the wallet opened itself are never noted. Never throws.
  */
 export function noteOsLink(url: unknown): void {
   try {
     if (typeof url !== 'string') return;
+    if (takeSelfOpened(url)) return;
     markLink(url);
     const inner = unwrapped(url);
     if (inner) markLink(inner);
@@ -179,20 +229,12 @@ export function noteOsLink(url: unknown): void {
   }
 }
 
-/** A session approved on a pairing that came by link came by link too. */
-export function noteApprovedSession(
-  pairingTopic: unknown,
-  sessionTopic: unknown
-): void {
-  if (typeof pairingTopic === 'string' && linkedPairings.has(pairingTopic)) {
-    linkedSessions.add(sessionTopic);
-  }
-}
-
 export function arrivedByLink(ref: RequestRef | null | undefined): boolean {
   if (!ref || ref.version !== 2 || typeof ref.topic !== 'string') return false;
   if (ref.kind === 'proposal') return linkedPairings.has(ref.topic);
-  if (ref.kind === 'request') return linkedSessions.has(ref.topic);
+  if (ref.kind === 'request') {
+    return linkedRequests.has(requestKey(ref.topic, String(ref.id)));
+  }
   return false;
 }
 

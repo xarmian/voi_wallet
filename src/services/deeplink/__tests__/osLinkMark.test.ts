@@ -74,6 +74,7 @@ import { DeepLinkService } from '../index';
 import {
   arrivedByLink,
   clearLinkMarks,
+  noteSelfOpenedLink,
 } from '@/services/walletconnect/returnToDapp';
 
 const makeNavRef = () => {
@@ -109,11 +110,11 @@ const makeNavRef = () => {
 const PAIRING_TOPIC =
   '7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9';
 const PAIRING = `wc:${PAIRING_TOPIC}@2?relay-protocol=irn&symKey=587d5484ce2a2a6ee3ba1962fdd7e8588e06200c46823bd18fbd67def96ad303`;
-const REQUEST_LINK = 'wc:abc@2/wc?requestId=1&sessionTopic=session-a';
+const REQUEST_LINK = 'wc:abc@2/wc?requestId=1&sessionTopic=sessiona';
 const sessionRef = {
   version: 2 as const,
   kind: 'request' as const,
-  topic: 'session-a',
+  topic: 'sessiona',
   id: 1,
 };
 const pairingRef = {
@@ -170,6 +171,33 @@ describe('links the OS delivers are marked for the return to the dApp', () => {
   it('the launch link marks its session', async () => {
     mockLinking.getInitialURL.mockResolvedValue(REQUEST_LINK);
     await service.initialize();
+    await flush();
+    expect(arrivedByLink(sessionRef)).toBe(true);
+  });
+
+  it('a request link marks only the request it names', async () => {
+    await service.initialize();
+    mockUrlListeners[0]({ url: REQUEST_LINK });
+    await flush();
+    expect(arrivedByLink({ ...sessionRef, id: 2 })).toBe(false);
+  });
+
+  it('a link the wallet opened itself, handed back by the OS, marks nothing', async () => {
+    await service.initialize();
+    const pairingLink = `voi://wc?uri=${encodeURIComponent(PAIRING)}`;
+    noteSelfOpenedLink(REQUEST_LINK);
+    noteSelfOpenedLink(pairingLink);
+    mockUrlListeners[0]({ url: REQUEST_LINK });
+    mockUrlListeners[0]({ url: pairingLink });
+    await flush();
+    expect(arrivedByLink(sessionRef)).toBe(false);
+    expect(arrivedByLink(pairingRef)).toBe(false);
+  });
+
+  it('a different link than the one the wallet opened still marks', async () => {
+    await service.initialize();
+    noteSelfOpenedLink('wc:abc@2/wc?requestId=2&sessionTopic=sessiona');
+    mockUrlListeners[0]({ url: REQUEST_LINK });
     await flush();
     expect(arrivedByLink(sessionRef)).toBe(true);
   });

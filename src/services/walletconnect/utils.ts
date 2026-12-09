@@ -133,25 +133,44 @@ export function isWalletConnectRequestUri(uri: string): boolean {
 export interface WakeLink {
   wake: boolean;
   sessionTopic?: string;
+  requestId?: string;
 }
 
 const notWake = (): WakeLink => ({ wake: false });
 
-/** A request query: both requestId and sessionTopic. */
+/** A WalletConnect request id: 1-32 decimal digits. */
+const WAKE_REQUEST_ID = /^[0-9]{1,32}$/;
+/** A WalletConnect topic (hex): 1-128 letters and digits. */
+const WAKE_SESSION_TOPIC = /^[A-Za-z0-9]{1,128}$/;
+
+/**
+ * A request query: a requestId of 1-32 decimal digits and a sessionTopic of
+ * 1-128 letters and digits. Anything else is not a wake query.
+ */
 function wakeFromQuery(params: URLSearchParams): WakeLink {
-  if (!params.has('requestId') || !params.has('sessionTopic')) return notWake();
+  const requestId = params.get('requestId');
   const sessionTopic = params.get('sessionTopic');
-  return sessionTopic ? { wake: true, sessionTopic } : { wake: true };
+  if (
+    requestId === null ||
+    sessionTopic === null ||
+    !WAKE_REQUEST_ID.test(requestId) ||
+    !WAKE_SESSION_TOPIC.test(sessionTopic)
+  ) {
+    return notWake();
+  }
+  return { wake: true, sessionTopic, requestId };
 }
 
 /**
  * Whether `url` only wakes the wallet for a request that arrives over the
- * relay (nothing to pair, nothing to show), and the session topic it names.
+ * relay (nothing to pair, nothing to show), and the session topic and request
+ * id it names.
  *
- * Wake links: `wc:` or `wc://` alone; a `wc:` URI whose query has requestId
- * and sessionTopic and no relay-protocol or symKey (with or without the `/wc`
- * path); `voi://wc` alone; `voi://wc?…` and `https://www.getvoi.app/wc?…`
- * whose query has requestId and sessionTopic and no `uri`. Never throws.
+ * Wake links: `wc:` or `wc://` alone; a `wc:` URI whose query has a valid
+ * requestId and sessionTopic and no relay-protocol or symKey (with or without
+ * the `/wc` path); `voi://wc` alone; `voi://wc?…` and
+ * `https://www.getvoi.app/wc?…` whose query has a valid requestId and
+ * sessionTopic and no `uri`. Never throws.
  */
 export function wakeLinkSessionTopic(url: unknown): WakeLink {
   try {

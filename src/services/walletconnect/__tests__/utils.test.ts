@@ -792,18 +792,62 @@ describe('sanitizeMetadata', () => {
 // ===========================================================================
 
 describe('wakeLinkSessionTopic', () => {
+  it.each(['wc:', 'wc://', 'voi://wc'])(
+    '%s is a wake link naming no request',
+    (url) => {
+      expect(wakeLinkSessionTopic(url)).toEqual({ wake: true });
+    }
+  );
+
   it.each([
-    ['wc:', undefined],
-    ['wc://', undefined],
-    ['wc:abc@2/wc?requestId=1&sessionTopic=t', 't'],
-    ['wc:abc@2?requestId=1&sessionTopic=t', 't'],
-    ['voi://wc', undefined],
-    ['voi://wc?requestId=1&sessionTopic=t', 't'],
-    ['https://www.getvoi.app/wc?requestId=1&sessionTopic=t', 't'],
-  ])('%s is a wake link', (url, sessionTopic) => {
-    expect(wakeLinkSessionTopic(url)).toEqual(
-      sessionTopic ? { wake: true, sessionTopic } : { wake: true }
-    );
+    'wc:abc@2/wc?requestId=1&sessionTopic=t',
+    'wc:abc@2?requestId=1&sessionTopic=t',
+    'voi://wc?requestId=1&sessionTopic=t',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=t',
+  ])('%s is a wake link naming its session and request', (url) => {
+    expect(wakeLinkSessionTopic(url)).toEqual({
+      wake: true,
+      sessionTopic: 't',
+      requestId: '1',
+    });
+  });
+
+  it('accepts a 32-digit request id and a 128-character hex topic', () => {
+    const requestId = '1'.repeat(32);
+    const sessionTopic = 'aB3'.repeat(42) + 'f0';
+    expect(sessionTopic).toHaveLength(128);
+    expect(
+      wakeLinkSessionTopic(
+        `wc:abc@2/wc?requestId=${requestId}&sessionTopic=${sessionTopic}`
+      )
+    ).toEqual({ wake: true, sessionTopic, requestId });
+  });
+
+  describe('a request query with empty or malformed values is not a wake link', () => {
+    const prefixes = [
+      'wc:abc@2/wc?',
+      'wc:abc@2?',
+      'voi://wc?',
+      'https://www.getvoi.app/wc?',
+    ];
+    it.each([
+      ['an empty requestId', 'requestId=&sessionTopic=t'],
+      ['an empty sessionTopic', 'requestId=1&sessionTopic='],
+      ['both empty', 'requestId=&sessionTopic='],
+      ['a non-numeric requestId', 'requestId=abc&sessionTopic=t'],
+      ['a negative requestId', 'requestId=-1&sessionTopic=t'],
+      ['a fractional requestId', 'requestId=1.5&sessionTopic=t'],
+      ['a 33-digit requestId', `requestId=${'1'.repeat(33)}&sessionTopic=t`],
+      ['a topic with a slash', 'requestId=1&sessionTopic=a/b'],
+      ['a topic with an encoded slash', 'requestId=1&sessionTopic=a%2Fb'],
+      ['a topic with a hyphen', 'requestId=1&sessionTopic=a-b'],
+      ['a topic with a space', 'requestId=1&sessionTopic=a%20b'],
+      ['a 129-character topic', `requestId=1&sessionTopic=${'a'.repeat(129)}`],
+    ])('%s', (_name, query) => {
+      for (const prefix of prefixes) {
+        expect(wakeLinkSessionTopic(prefix + query)).toEqual({ wake: false });
+      }
+    });
   });
 
   it.each([
