@@ -74,6 +74,9 @@ export default function OfflineBanner() {
   );
 }
 
+const offlineBannerInk = (theme: Theme) =>
+  theme.mode === 'light' ? '#FFFFFF' : '#1C1C1E';
+
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
@@ -93,16 +96,17 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       gap: theme.spacing.xs,
     },
-    // Fixed dark ink: this banner is filled with theme.colors.warning, which is
-    // a mid-lightness hue in the static palettes and in generated NFT themes
-    // alike, so a theme text colour would lose contrast against it.
+    // Fixed ink chosen by mode: this banner is filled with theme.colors.warning.
+    // Light themes (static and generated) darken warning to meet 4.5:1 against
+    // white, so white ink reads on it; dark themes keep a mid-lightness warning
+    // that needs dark ink. A theme text colour would lose contrast either way.
     icon: {
-      color: '#1C1C1E',
+      color: offlineBannerInk(theme),
     },
     text: {
       fontSize: 13,
       fontWeight: '600',
-      color: '#1C1C1E',
+      color: offlineBannerInk(theme),
       textAlign: 'center',
     },
   });
