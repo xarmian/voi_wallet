@@ -5,13 +5,15 @@
  * entry is skipped, a newer format loads nothing (and saving is refused), an
  * unreadable token record still loads the list, and a list that can't be read
  * leaves the load state `failed` (saving is refused until a restart). Each
- * read is bounded: one that doesn't answer counts as unreadable.
+ * read is bounded: one that doesn't answer counts as unreadable. Each write of
+ * the token record is bounded too: one that doesn't answer fails the save.
  */
 import { Buffer } from 'buffer';
 import { secureStorage, storage } from '@/platform';
 import type { NetworkConfiguration, NetworkId } from '@/types/network';
 import { errorKind } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
+import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import {
   registerWipeReset,
   wipeEpoch,
@@ -40,6 +42,8 @@ export const CUSTOM_NETWORK_TOKENS_KEY = 'voi_custom_network_tokens';
 const STORAGE_VERSION = 1;
 /** Each storage read of a load; a hung one counts as a failed read. */
 export const CUSTOM_NETWORKS_READ_TIMEOUT_MS = 5_000;
+/** Each secure write of the token record; a hung one fails the save. */
+export const CUSTOM_NETWORKS_WRITE_TIMEOUT_MS = WRITE_TIMEOUT_MS;
 /** How long an add, edit or delete waits for the saved list to load. */
 export const CUSTOM_NETWORKS_MANAGE_WAIT_MS = 6_000;
 /** SecureStore refuses a value over 2048 bytes. */
@@ -232,7 +236,8 @@ export async function discardIfWiped(epoch: number): Promise<boolean> {
   await wipeWindowClosed();
   const removals = [
     () => storage.removeItem(CUSTOM_NETWORKS_STORAGE_KEY),
-    () => secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY),
+    () =>
+      boundedSecureWrite(secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY)),
   ];
   for (const remove of removals) {
     try {
@@ -413,37 +418,153 @@ export function readTokenRecordRaw(): Promise<string | null> {
   );
 }
 
+/** The follow-up of every timed-out token-record write still settling. */
+let lateTokenWrite: Promise<void> | null = null;
+const TIMED_OUT = Symbol('timed out');
+
+/** Throws while a timed-out token-record write hasn't settled. */
+export function assertNoLateTokenWrite(): void {
+  if (lateTokenWrite)
+    throw new Error(
+      'Node tokens are still being saved. Try again in a moment.'
+    );
+}
+
+/**
+ * A secure write or delete of the token record, bounded so a hung keychain
+ * never holds the switch queue: past the bound it throws, a fresh error each
+ * time, with a sentence for the person. Plain bound, no unknown-write journal:
+ * these are node API tokens, not wallet keys. A write that lands after the
+ * bound is undone with `undo`, or deleted when a wipe started since, and
+ * saves are refused until it settles.
+ */
+async function boundedSecureWrite(
+  write: Promise<void>,
+  undo?: () => Promise<void>
+): Promise<void> {
+  const epoch = wipeEpoch();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const outcome = await Promise.race([
+      write,
+      new Promise<typeof TIMED_OUT>((resolve) => {
+        timer = setTimeout(
+          () => resolve(TIMED_OUT),
+          CUSTOM_NETWORKS_WRITE_TIMEOUT_MS
+        );
+      }),
+    ]);
+    if (outcome !== TIMED_OUT) return;
+  } finally {
+    clearTimeout(timer);
+  }
+  trackLateTokenWrite(settleLateTokenWrite(write, epoch, undo));
+  throw new Error("Couldn't save node tokens. Try again.");
+}
+
+/** Hold `followUp` (and any earlier one) as the late write saves wait for. */
+function trackLateTokenWrite(followUp: Promise<void>): void {
+  const previous = lateTokenWrite;
+  const tracked: Promise<void> = (
+    previous
+      ? Promise.all([previous, followUp]).then(() => undefined)
+      : followUp
+  ).finally(() => {
+    if (lateTokenWrite === tracked) lateTokenWrite = null;
+  });
+  lateTokenWrite = tracked;
+}
+
+/** Once the wipe window closes, delete the token record. */
+async function deleteTokenRecordAfterWipe(): Promise<void> {
+  await wipeWindowClosed();
+  await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+}
+
+/** Once a timed-out write settles: undo it if it landed. Never rejects. */
+async function settleLateTokenWrite(
+  write: Promise<void>,
+  epoch: number,
+  undo?: () => Promise<void>
+): Promise<void> {
+  try {
+    try {
+      await write;
+    } catch {
+      return;
+    }
+    if (wipedSince(epoch)) {
+      await deleteTokenRecordAfterWipe();
+    } else if (undo) {
+      await undo();
+      if (wipedSince(epoch)) await deleteTokenRecordAfterWipe();
+    }
+  } catch (error) {
+    console.warn(
+      '[customNetworks] late token write follow-up failed:',
+      errorKind(error)
+    );
+  }
+}
+
 /**
  * Write `record` keeping only ids in `keep`, dropping ids with no token, and
- * deleting the record when nothing is left. Throws when it is too long.
+ * deleting the record when nothing is left. `previous` is the raw record read
+ * before, put back if the write lands after its bound. Throws when it is too
+ * long, or when the write doesn't answer within
+ * CUSTOM_NETWORKS_WRITE_TIMEOUT_MS.
  */
 export async function writeTokenRecord(
   record: TokenRecord,
-  keep: readonly NetworkId[]
+  keep: readonly NetworkId[],
+  previous: string | null
 ): Promise<TokenRecord> {
+  const undo = () => restoreTokenRecordUnbounded(previous);
   const pruned: TokenRecord = {};
   for (const id of keep) {
     const tokens = record[id];
     if (tokens && (tokens.algod || tokens.indexer)) pruned[id] = tokens;
   }
   if (Object.keys(pruned).length === 0) {
-    await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
+    await boundedSecureWrite(
+      secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY),
+      undo
+    );
     return pruned;
   }
   const json = JSON.stringify(pruned);
   if (Buffer.byteLength(json, 'utf8') > MAX_TOKEN_RECORD_BYTES)
     throw new Error('These tokens are too long to store.');
-  await secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, json);
+  await boundedSecureWrite(
+    secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, json),
+    undo
+  );
   return pruned;
 }
 
-/** Put back a captured raw record (or remove it when there was none). */
-export async function restoreTokenRecord(raw: string | null): Promise<void> {
+/** restoreTokenRecord without the bound, for undoing a late write. */
+async function restoreTokenRecordUnbounded(raw: string | null): Promise<void> {
   if (raw === null) {
     await secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY);
     return;
   }
   await secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, raw);
+}
+
+/**
+ * Put back a captured raw record (or remove it when there was none). Throws
+ * when the write doesn't answer within CUSTOM_NETWORKS_WRITE_TIMEOUT_MS.
+ */
+export async function restoreTokenRecord(raw: string | null): Promise<void> {
+  if (raw === null) {
+    await boundedSecureWrite(
+      secureStorage.deleteItem(CUSTOM_NETWORK_TOKENS_KEY)
+    );
+    return;
+  }
+  await boundedSecureWrite(
+    secureStorage.setItem(CUSTOM_NETWORK_TOKENS_KEY, raw)
+  );
 }
 
 export async function writeStoredList(
@@ -541,6 +662,8 @@ export function customNetworkReady(id: NetworkId): boolean {
  */
 export async function ensureCustomNetworkTokens(id: NetworkId): Promise<void> {
   if (customNetworkReady(id)) return;
+  // The record may hold a failed save's tokens until its undo lands.
+  if (lateTokenWrite) throw new NodeCheckError('tokens-unreadable');
   const epoch = wipeEpoch();
   let raw: string | null;
   try {
@@ -574,4 +697,9 @@ export function __resetCustomNetworksForTests(): void {
   storageLocked = false;
   loadState = 'pending';
   loadPromise = null;
+  lateTokenWrite = null;
+}
+
+export function __lateTokenWriteForTests(): Promise<void> | null {
+  return lateTokenWrite;
 }
