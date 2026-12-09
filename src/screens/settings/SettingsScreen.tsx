@@ -39,6 +39,7 @@ import { AccountMetadata, AccountType, isBackupVerified } from '@/types/wallet';
 import { useIsCurrentNetworkHealthy } from '@/store/networkStore';
 import NetworkIndicator from '@/components/network/NetworkIndicator';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -655,7 +656,7 @@ export default function SettingsScreen() {
 
     // Append NFT theme info if enabled
     if (nftThemeEnabled && nftThemeData) {
-      return `${baseTheme} • ${nftThemeData.nftName || 'NFT Theme'}`;
+      return `${baseTheme} • ${safeDappText(nftThemeData.nftName) || 'NFT Theme'}`;
     }
 
     return baseTheme;

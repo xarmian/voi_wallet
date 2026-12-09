@@ -46,7 +46,8 @@ export interface NFTCollectionResponse {
 
 export interface ARC72Collection {
   contractId: number;
-  name: string;
+  // The indexer can return no name; anything but a string is normalized to null.
+  name: string | null;
   totalSupply: number;
   mintRound: number;
   blacklisted: boolean;

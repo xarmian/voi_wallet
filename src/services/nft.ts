@@ -9,6 +9,18 @@ import {
 } from '@/types/nft';
 import { NFT_CONSTANTS, NFT_ERROR_MESSAGES } from '@/constants/nft';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
+import { safeDappText, stripDappText } from '@/utils/dappText';
+
+// A property value from token metadata as text. Metadata is parsed JSON, so a
+// value can be an object whose `toString` is not a function, which makes
+// String() throw; such a value reads as empty instead.
+function propertyText(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '';
+  }
+}
 
 export class NFTService {
   /**
@@ -112,14 +124,12 @@ export class NFTService {
         throw new Error(NFT_ERROR_MESSAGES.INVALID_METADATA_STRUCTURE);
       }
 
-      // Ensure required fields have safe defaults
+      // Ensure required fields have safe defaults. The name and description
+      // are chosen by the token creator, so control, bidi and invisible
+      // characters are stripped before anything renders them.
       return {
-        name:
-          typeof parsed.name === 'string' ? parsed.name : `Token #${tokenId}`,
-        description:
-          typeof parsed.description === 'string'
-            ? parsed.description
-            : undefined,
+        name: stripDappText(parsed.name) || `Token #${tokenId}`,
+        description: stripDappText(parsed.description) || undefined,
         image: typeof parsed.image === 'string' ? parsed.image : undefined,
         image_integrity:
           typeof parsed.image_integrity === 'string'
@@ -170,7 +180,7 @@ export class NFTService {
    * Get display name for an NFT
    */
   static getDisplayName(nft: NFTToken): string {
-    return nft.metadata.name || `Token #${nft.tokenId}`;
+    return safeDappText(nft.metadata.name) || `Token #${nft.tokenId}`;
   }
 
   /**
@@ -212,17 +222,27 @@ export class NFTService {
   }
 
   /**
-   * Format properties for display
+   * Format properties for display. Keys and values are creator-chosen, so they
+   * are shown as safe text; a property whose key is only invisible characters
+   * is left out.
    */
   static formatProperties(nft: NFTToken): { key: string; value: string }[] {
     if (!nft.metadata.properties) {
       return [];
     }
 
-    return Object.entries(nft.metadata.properties).map(([key, value]) => ({
-      key: key.charAt(0).toUpperCase() + key.slice(1),
-      value: String(value),
-    }));
+    return Object.entries(nft.metadata.properties).flatMap(
+      ([rawKey, value]) => {
+        const key = safeDappText(rawKey);
+        if (!key) return [];
+        return [
+          {
+            key: key.charAt(0).toUpperCase() + key.slice(1),
+            value: stripDappText(propertyText(value)),
+          },
+        ];
+      }
+    );
   }
 
   /**
@@ -275,7 +295,15 @@ export class NFTService {
         currentRound: data['current-round'],
         totalCount: data['total-count'],
         nextToken: data['next-token'],
-        collections: data.collections,
+        // Collection names are creator-chosen too. A missing or non-string
+        // name becomes null, which callers filter on.
+        collections: data.collections.map((collection) => ({
+          ...collection,
+          name:
+            typeof collection.name === 'string'
+              ? stripDappText(collection.name)
+              : null,
+        })),
       };
     } catch (error) {
       console.error('Error fetching collections:', error);

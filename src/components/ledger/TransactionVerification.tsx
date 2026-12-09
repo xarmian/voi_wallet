@@ -7,6 +7,7 @@ import { Theme } from '@/constants/themes';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { formatAddress } from '@/utils/address';
 import { NFTToken } from '@/types/nft';
+import { NFTService } from '@/services/nft';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
 
 interface TransactionVerificationProps {
@@ -148,7 +149,7 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
 
         {isNftTransfer && nftToken && (
           <Text style={styles.nftName}>
-            {nftToken.metadata.name || `Token #${nftToken.tokenId}`}
+            {NFTService.getDisplayName(nftToken)}
           </Text>
         )}
 

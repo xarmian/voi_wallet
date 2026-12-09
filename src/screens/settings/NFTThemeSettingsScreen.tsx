@@ -29,6 +29,7 @@ import { useActiveAccount } from '@/store/walletStore';
 import { NFTService } from '@/services/nft';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 import CollectionBrowser from '@/components/nft/CollectionBrowser';
 import NFTGridView from '@/components/nft/NFTGridView';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -333,7 +334,7 @@ export default function NFTThemeSettingsScreen() {
             style={[styles.collectionHeaderName, { color: theme.colors.text }]}
             numberOfLines={1}
           >
-            {selectedCollection.name}
+            {safeDappText(selectedCollection.name)}
           </Text>
           <Text
             style={[

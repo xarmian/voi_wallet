@@ -52,6 +52,7 @@ import {
 import { NetworkId } from '@/types/network';
 import { getNetworkConfig } from '@/services/network/config';
 import { NFTToken } from '@/types/nft';
+import { safeDappText, stripDappText } from '@/utils/dappText';
 import {
   resolveAddressOrName,
   isLikelyEnvoiName,
@@ -1265,7 +1266,7 @@ function SendForm() {
           recipientName: resolvedName || undefined,
           amount: '1', // Display as 1 NFT
           assetSymbol:
-            contextNftToken.metadata.name ||
+            safeDappText(contextNftToken.metadata.name) ||
             `Token #${contextNftToken.tokenId}`,
           assetId: undefined,
           assetType: 'arc72',
@@ -1436,6 +1437,7 @@ function SendForm() {
   };
 
   const { theme } = useTheme();
+  const nftDescription = stripDappText(contextNftToken?.metadata.description);
 
   return (
     <NFTBackground>
@@ -1477,7 +1479,7 @@ function SendForm() {
                   )}
                   <View style={styles.nftTokenInfo}>
                     <Text style={styles.nftTokenName}>
-                      {contextNftToken.metadata.name ||
+                      {safeDappText(contextNftToken.metadata.name) ||
                         `Token #${contextNftToken.tokenId}`}
                     </Text>
                     <Text style={styles.nftTokenId}>
@@ -1486,11 +1488,11 @@ function SendForm() {
                     <Text style={styles.nftTokenContract}>
                       Contract: {contextNftToken.contractId}
                     </Text>
-                    {contextNftToken.metadata.description && (
+                    {nftDescription ? (
                       <Text style={styles.nftTokenDescription}>
-                        {contextNftToken.metadata.description}
+                        {nftDescription}
                       </Text>
-                    )}
+                    ) : null}
                   </View>
                 </View>
               </View>
