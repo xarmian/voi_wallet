@@ -499,6 +499,11 @@ describe('reconcileCrossStoreHalfState — non-STANDARD owners (TASK-419)', () =
   });
 });
 
+/** Settles the microtasks and one macrotask after a started release. */
+async function flushStartedRelease() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
 describe('reconcileCrossStoreHalfState — releases wallet-owned quarantine entries', () => {
   afterEach(() => {
     downgraded.mockReturnValue(false);
@@ -574,6 +579,8 @@ describe('reconcileCrossStoreHalfState — releases wallet-owned quarantine entr
     );
 
     const result = await reconcileCrossStoreHalfState();
+    // The release is started, not awaited: let its rejection settle.
+    await flushStartedRelease();
 
     expect(result).toEqual({
       ran: true,
@@ -590,6 +597,42 @@ describe('reconcileCrossStoreHalfState — releases wallet-owned quarantine entr
       expect.anything()
     );
     warn.mockRestore();
+    log.mockRestore();
+  });
+
+  it('a release that never settles does not hold the pass: it resolves with the unchanged result', async () => {
+    setup({
+      blob: ['owned'],
+      list: ['owned', 'orphan'],
+      secrets: ['owned', 'orphan'],
+    });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    secure.releaseWalletOwnedQuarantinedIds.mockReturnValueOnce(
+      new Promise(() => {})
+    );
+    const held = Symbol('held');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const result = await Promise.race([
+      reconcileCrossStoreHalfState(),
+      new Promise<typeof held>((resolve) => {
+        timer = setTimeout(() => resolve(held), 1000);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    expect(secure.releaseWalletOwnedQuarantinedIds).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      ran: true,
+      reportOnly: undefined,
+      skippedUnresolved: undefined,
+      orphanSecretsDeleted: [],
+      orphanSecretsQuarantined: ['orphan'],
+      phantomAccountsPruned: [],
+      phantomAccountsSkippedLive: [],
+      staleJournalDropped: [],
+    });
     log.mockRestore();
   });
 });

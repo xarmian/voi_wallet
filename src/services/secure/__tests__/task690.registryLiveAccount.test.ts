@@ -22,6 +22,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 jest.mock('@/store/walletStore', () => ({
   removePersistedBalanceCaches: jest.fn(async () => {}),
 }));
+// The release waits for the shared Falcon self-test; each test decides when
+// that wait ends (at once unless a test holds it).
+let mockFalconReadiness: () => Promise<boolean> = async () => true;
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  ...jest.requireActual('@/services/secure/falcon/falconReady'),
+  whenFalconReady: () => mockFalconReadiness(),
+}));
 
 import algosdk from 'algosdk';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -31,12 +38,15 @@ import { restoreAccounts } from '@/services/backup/restorers';
 import { wipeAllLocalData } from '@/services/wipe';
 import { AccountType } from '@/types/wallet';
 import { readFoundAccountsSummary } from '../foundAccounts';
+import * as falconKeys from '../falcon/falconKeys';
+import { runFalconSelfTest } from '../falcon/selfTest';
 import {
   LEGACY,
   PIN,
   SECRET,
   SEEN_KEY,
-  boot,
+  boot as bootOnly,
+  addWatch,
   mockPlatform,
   newKey,
   pinDeviceWithTwoOrphans,
@@ -154,12 +164,31 @@ async function restoredInPlaceOverFoundKey() {
 }
 
 let warn: jest.SpyInstance;
+let release: jest.SpyInstance;
 beforeEach(() => {
   resetAll();
   jest.restoreAllMocks();
+  mockFalconReadiness = async () => true;
   warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
+  release = jest.spyOn(
+    AccountSecureStorage,
+    'releaseWalletOwnedQuarantinedIds'
+  );
 });
+
+/**
+ * One boot, then a wait for the quarantine release the reconcile started
+ * (it does not await it), so the registry reads its outcome.
+ */
+async function boot() {
+  const before = release.mock.results.length;
+  const result = await bootOnly();
+  await Promise.allSettled(
+    release.mock.results.slice(before).map((r) => r.value)
+  );
+  return result;
+}
 
 describe('a wallet-owned registry id is released', () => {
   it('T1: PIN set, restored in place over a Format-A found key: kept at a locked boot, released after unlock, then swept to the PIN envelope', async () => {
@@ -372,5 +401,111 @@ describe('the post-unlock step', () => {
     await expect(runPostUnlockSweep()).resolves.toBeUndefined();
 
     expect(sweep).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a Falcon account restored over its found key', () => {
+  beforeAll(async () => {
+    expect((await runFalconSelfTest()).ok).toBe(true);
+  });
+
+  /** A Falcon key written by an interrupted create (no wallet account). */
+  async function writeUnboundFalconKey(id: string) {
+    const entropy = algosdk.generateAccount().sk.slice(0, 32);
+    const derived = falconKeys.deriveFalcon(entropy);
+    const now = new Date().toISOString();
+    const publicKey = Buffer.from(
+      algosdk.decodeAddress(derived.address).publicKey
+    ).toString('hex');
+    await AccountSecureStorage.storeAccountForCreation(
+      {
+        id,
+        address: derived.address,
+        publicKey,
+        type: AccountType.FALCON,
+        scheme: 'f1',
+        salt: derived.salt,
+        falconPublicKey: falconKeys.falconPublicKeyHex(derived.publicKey),
+        label: `Lost ${id}`,
+        color: '#000000',
+        isHidden: false,
+        createdAt: now,
+        importedAt: now,
+        lastUsed: now,
+        hasBackup: false,
+        backupVerified: false,
+      } as never,
+      entropy.slice(),
+      AccountSecureStorage.getResetGeneration()
+    );
+    const record = {
+      id,
+      address: derived.address,
+      publicKey,
+      type: AccountType.FALCON,
+      scheme: 'f1',
+      salt: derived.salt,
+      label: 'Restored',
+      color: '#123456',
+      isHidden: false,
+      createdAt: now,
+      mnemonic: algosdk.mnemonicFromSeed(entropy),
+      hasBackup: true,
+    } as never;
+    return { id, record };
+  }
+
+  it('T12: PIN set, restored in place: with Falcon readiness pending at unlock nothing is inspected; once it settles the id is released and swept to the PIN envelope', async () => {
+    await addWatch();
+    await AccountSecureStorage.setupPin(PIN, 'pin');
+    unlock();
+    const f = await writeUnboundFalconKey('orphan-falcon');
+    await boot();
+    expect(readRegistry()).toEqual([f.id]);
+    unlock();
+    const restored = await restoreAccounts([f.record]);
+    expect(restored.records.map((r) => r.outcome)).toEqual(['added-in-place']);
+    expect(envelope(f.id)).toEqual({ formatA: true, v2: 0 });
+
+    await boot();
+    expect(readRegistry()).toEqual([f.id]);
+
+    // A cold start: the Falcon self-test has not settled, so a Falcon key
+    // reads unreadable until it does.
+    let available = false;
+    jest
+      .spyOn(falconKeys, 'isFalconAvailable')
+      .mockImplementation(() => available);
+    let settle!: () => void;
+    mockFalconReadiness = () =>
+      new Promise<boolean>((resolve) => {
+        settle = () => {
+          available = true;
+          resolve(true);
+        };
+      });
+    const inspect = jest.spyOn(
+      AccountSecureStorage as unknown as {
+        inspectSlotUnderOneVaultState: (...args: unknown[]) => unknown;
+      },
+      'inspectSlotUnderOneVaultState'
+    );
+
+    unlock();
+    const sweep = runPostUnlockSweep();
+    for (let i = 0; i < 5; i++)
+      await new Promise((resolve) => setImmediate(resolve));
+
+    expect(inspect).not.toHaveBeenCalled();
+    expect(readRegistry()).toEqual([f.id]);
+    expect(envelope(f.id)).toEqual({ formatA: true, v2: 0 });
+
+    settle();
+    await sweep;
+
+    expect(inspect).toHaveBeenCalledWith(f.id, expect.any(String), 'falcon');
+    expect(readRegistry()).toEqual([]);
+    expect(envelope(f.id)).toEqual({ formatA: false, v2: 1 });
+    expect(mismatchWarns(warn)).toEqual([]);
   });
 });

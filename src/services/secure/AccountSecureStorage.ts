@@ -19,6 +19,7 @@ import {
   type StoredKeyKind,
 } from '@/utils/keyIdentity';
 import { FALCON_ENTROPY_BYTES } from './falcon/falconKeys';
+import { whenFalconReady } from './falcon/falconReady';
 
 // Use crypto-js (pure JS, works in RN/Expo and browser) with explicit side-effect imports
 import CryptoJS from 'crypto-js';
@@ -3156,12 +3157,19 @@ export class AccountSecureStorage {
    * throws), then, best effort, drops the released ids from the found-accounts
    * scan map and notice record. Slots, metadata, the account list, the
    * journal, scan verdicts and unexplained-removal records are not touched.
+   *
+   * It first waits for the shared Falcon self-test (whenFalconReady), outside
+   * the key mutex because the self-test can take seconds: until it settles a
+   * Falcon key reads unreadable and would stay quarantined. Where Falcon is
+   * unavailable its keys still read unreadable and are kept.
    */
   static async releaseWalletOwnedQuarantinedIds(
     readWalletAccounts: () => Promise<
       readonly { id: string; type: AccountType | string; address: string }[]
     >
   ): Promise<{ released: string[]; mismatched: string[] }> {
+    // Never rejects; the boolean is not needed (see above).
+    await whenFalconReady();
     return this.runKeyMutationExclusive(async () => {
       const released: string[] = [];
       const mismatched: string[] = [];
