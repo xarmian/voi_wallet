@@ -366,9 +366,14 @@ export default function ShowRecoveryPhraseScreen() {
                   <Ionicons
                     name={hasCopied ? 'checkmark' : 'copy'}
                     size={20}
-                    color="white"
+                    color={hasCopied ? theme.colors.onSuccess : 'white'}
                   />
-                  <Text style={styles.actionButtonText}>
+                  <Text
+                    style={[
+                      styles.actionButtonText,
+                      hasCopied && styles.copiedButtonText,
+                    ]}
+                  >
                     {hasCopied ? 'Copied!' : 'Copy to Clipboard'}
                   </Text>
                 </TouchableOpacity>
@@ -488,6 +493,9 @@ const createStyles = (theme: Theme) =>
     },
     copiedButton: {
       backgroundColor: theme.colors.success,
+    },
+    copiedButtonText: {
+      color: theme.colors.onSuccess,
     },
     shareButton: {
       backgroundColor: theme.colors.card,

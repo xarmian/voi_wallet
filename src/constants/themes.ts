@@ -55,6 +55,8 @@ export interface Theme {
     inputBorder: string;
     buttonBackground: string;
     buttonText: string;
+    /** Ink for text and icons drawn on a solid `success` fill. */
+    onSuccess: string;
     modalBackground: string;
     overlay: string;
     shadow: string;
@@ -165,10 +167,10 @@ export const lightTheme: Theme = {
     placeholder: '#AEAEB2',
     border: 'rgba(0, 0, 0, 0.08)',
     borderLight: 'rgba(0, 0, 0, 0.04)',
-    success: '#30D158',
-    // Darker than the dark-theme tones: warning/error are drawn as text and
-    // icons on white and on their own pale tints, and must meet WCAG AA
-    // (4.5:1) there. The tints below stay bright.
+    // Darker than the dark-theme tones: success/warning/error are drawn as
+    // text and icons on white and on their own pale tints, and must meet
+    // WCAG AA (4.5:1) there. The tints below stay bright.
+    success: '#19712F',
     warning: '#A34700',
     error: '#B91C1C',
     info: '#007AFF',
@@ -180,6 +182,7 @@ export const lightTheme: Theme = {
     inputBorder: 'rgba(0, 0, 0, 0.08)',
     buttonBackground: '#007AFF',
     buttonText: '#FFFFFF',
+    onSuccess: '#FFFFFF',
     modalBackground: 'rgba(255, 255, 255, 0.95)',
     overlay: 'rgba(0, 0, 0, 0.4)',
     shadow: '#000000',
@@ -400,6 +403,7 @@ export const darkTheme: Theme = {
     inputBorder: 'rgba(255, 255, 255, 0.12)',
     buttonBackground: '#0A84FF',
     buttonText: '#FFFFFF',
+    onSuccess: '#0A0A0F',
     modalBackground: 'rgba(28, 28, 36, 0.95)',
     overlay: 'rgba(0, 0, 0, 0.65)',
     shadow: '#000000',
