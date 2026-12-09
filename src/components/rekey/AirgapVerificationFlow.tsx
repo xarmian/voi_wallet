@@ -421,7 +421,7 @@ export function AirgapVerificationFlow({
               <Text
                 style={[
                   styles.primaryButtonText,
-                  { color: theme.colors.buttonText },
+                  { color: theme.colors.onSuccess },
                 ]}
               >
                 Continue

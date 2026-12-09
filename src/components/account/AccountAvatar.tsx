@@ -316,6 +316,7 @@ export default function AccountAvatar({
     return {
       iconName: rekeyState.canSign ? 'key' : 'lock-closed',
       color: rekeyState.canSign ? themeColors.success : themeColors.warning,
+      ink: rekeyState.canSign ? themeColors.onSuccess : undefined,
     };
   };
 
@@ -443,12 +444,13 @@ export default function AccountAvatar({
             },
           ]}
         >
-          {/* Fixed white glyph: sits on the semantic success/warning badge
-              fill, not on a theme surface, so buttonText is the wrong ink. */}
+          {/* The glyph sits on the semantic badge fill, not on a theme
+              surface, so buttonText is the wrong ink: onSuccess on the
+              success fill, fixed white on the others. */}
           <Ionicons
             name={rekeyIndicator.iconName as any}
             size={size * 0.2}
-            color="#FFFFFF"
+            color={rekeyIndicator.ink ?? '#FFFFFF'}
           />
         </View>
       )}

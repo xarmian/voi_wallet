@@ -119,9 +119,14 @@ export default function MnemonicDisplay({
           <Ionicons
             name={hasCopied ? 'checkmark' : 'copy'}
             size={20}
-            color="white"
+            color={hasCopied ? theme.colors.onSuccess : 'white'}
           />
-          <Text style={styles.copyButtonText}>
+          <Text
+            style={[
+              styles.copyButtonText,
+              hasCopied && styles.copiedButtonText,
+            ]}
+          >
             {hasCopied ? 'Copied!' : 'Copy to Clipboard'}
           </Text>
         </TouchableOpacity>
@@ -256,6 +261,9 @@ const createStyles = (theme: Theme) =>
     },
     copiedButton: {
       backgroundColor: theme.colors.success,
+    },
+    copiedButtonText: {
+      color: theme.colors.onSuccess,
     },
     copyButtonText: {
       marginLeft: theme.spacing.sm,

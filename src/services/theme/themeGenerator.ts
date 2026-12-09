@@ -2,6 +2,9 @@ import { Theme } from '@/constants/themes';
 import { ExtractedColors, ColorPalette } from './colorExtraction';
 import { compositeOver, contrastRatio } from '@/utils/colorContrast';
 
+// Near-black ink for solid success fills (the dark theme's background).
+const ON_SUCCESS_DARK = '#0A0A0F';
+
 /**
  * Generate a Theme object from extracted NFT colors
  */
@@ -78,10 +81,16 @@ export function generateThemeFromColors(
     : darkenColor(colors.background || colors.dominant, 0.05);
 
   // Semantic colors - derive from primary or use defaults
-  const success = generateSemanticColor(primary, 'success', isDark);
-  // In light mode warning/error are drawn as text on these pale surfaces and
-  // on their own tints, so darken them until they meet WCAG AA there.
+  // In light mode success/warning/error are drawn as text on these pale
+  // surfaces and on their own tints, so darken them until they meet WCAG AA
+  // there.
   const semanticSurfaces = [background, surface, card];
+  const success = isDark
+    ? generateSemanticColor(primary, 'success', isDark)
+    : ensureSemanticTextContrast(
+        generateSemanticColor(primary, 'success', isDark),
+        semanticSurfaces
+      );
   const warning = isDark
     ? generateSemanticColor(primary, 'warning', isDark)
     : ensureSemanticTextContrast(
@@ -103,6 +112,12 @@ export function generateThemeFromColors(
   const inputBorder = border;
   const buttonBackground = primary;
   const buttonText = ensureContrast(primary, '#FFFFFF') ? '#FFFFFF' : text;
+  // Ink on a solid success fill: whichever of white and near-black reads
+  // better on the final success colour.
+  const onSuccess =
+    contrastRatio('#FFFFFF', success) >= contrastRatio(ON_SUCCESS_DARK, success)
+      ? '#FFFFFF'
+      : ON_SUCCESS_DARK;
   const modalBackground = isDark ? surface : card;
   const overlay = isDark ? 'rgba(0, 0, 0, 0.6)' : 'rgba(0, 0, 0, 0.4)';
 
@@ -340,6 +355,7 @@ export function generateThemeFromColors(
       inputBorder,
       buttonBackground,
       buttonText,
+      onSuccess,
       modalBackground,
       overlay,
       shadow: '#000000',

@@ -77,7 +77,7 @@ export default function BackupProgressModal({
                       <Ionicons
                         name="checkmark"
                         size={14}
-                        color={colors.buttonText}
+                        color={colors.onSuccess}
                       />
                     ) : isCurrent ? (
                       <ActivityIndicator

@@ -696,9 +696,16 @@ export default function TransactionReviewScreen() {
               <Ionicons
                 name="checkmark-circle-outline"
                 size={20}
-                color={theme.colors.buttonText}
+                color={
+                  signBlocked ? theme.colors.buttonText : theme.colors.onSuccess
+                }
               />
-              <Text style={styles.signButtonText}>
+              <Text
+                style={[
+                  styles.signButtonText,
+                  signBlocked && styles.signButtonTextDisabled,
+                ]}
+              >
                 Sign {isGroup ? `All ${totalTxns}` : ''}
               </Text>
             </>
@@ -950,6 +957,9 @@ const createStyles = (theme: Theme) =>
     signButtonText: {
       fontSize: 16,
       fontWeight: '600',
+      color: theme.colors.onSuccess,
+    },
+    signButtonTextDisabled: {
       color: theme.colors.buttonText,
     },
   });

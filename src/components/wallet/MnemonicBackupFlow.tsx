@@ -370,7 +370,7 @@ export default function MnemonicBackupFlow({
           <Text
             style={[
               styles.continueButtonText,
-              { color: theme.colors.background },
+              { color: theme.colors.onSuccess },
             ]}
           >
             {requireVerification
