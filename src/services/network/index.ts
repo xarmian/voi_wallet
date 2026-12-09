@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import { getActiveNetworkId } from './activeNetwork';
 import { withTimeout } from '@/utils/withTimeout';
+import { safeDappText } from '@/utils/dappText';
 import { fetchBuffered, type BufferedResponse } from '@/utils/fetchBuffered';
 import { getRekeyStatusEpoch } from '@/services/wallet/rekeyStatusInvalidation';
 import {
@@ -85,6 +86,12 @@ const ASSET_METADATA_CONCURRENCY = 8;
 // cached, so each refresh gets further. Longer than one request timeout
 // (REQUEST_TIMEOUT_MS) so a single slow lookup is not cut short by it.
 const ASSET_METADATA_BUDGET_MS = 20_000;
+
+// An ASA's name and unit name are chosen by its creator: hand them out as safe
+// text. A value that is empty once stripped stays unset, so callers' fallbacks
+// still apply.
+const safeAssetText = (value: unknown): string | undefined =>
+  safeDappText(value) || undefined;
 
 // Re-export types for backwards compatibility
 export type {
@@ -457,8 +464,8 @@ export class NetworkService {
           }
           const params = {
             decimals,
-            name: assetInfo.params?.name,
-            unitName: assetInfo.params?.unitName,
+            name: safeAssetText(assetInfo.params?.name),
+            unitName: safeAssetText(assetInfo.params?.unitName),
           };
           this.assetParamsCache.set(assetKey, params);
           return {
@@ -736,8 +743,8 @@ export class NetworkService {
       assetId,
       amount: holding.amount,
       decimals,
-      name: assetInfo?.params?.name ?? mimirMeta?.name,
-      unitName: assetInfo?.params?.unitName,
+      name: safeAssetText(assetInfo?.params?.name) ?? mimirMeta?.name,
+      unitName: safeAssetText(assetInfo?.params?.unitName),
       symbol: mimirMeta?.symbol,
       imageUrl: mimirMeta?.imageUrl,
       usdValue: mimirMeta?.usdValue,
@@ -1902,8 +1909,8 @@ export class NetworkService {
       }
       const params: AssetParams = {
         decimals: Number(assetInfo.params.decimals ?? 0),
-        name: assetInfo.params.name,
-        unitName: assetInfo.params.unitName,
+        name: safeAssetText(assetInfo.params.name),
+        unitName: safeAssetText(assetInfo.params.unitName),
       };
       this.assetParamsCache.set(assetKey, params);
       return params;
