@@ -933,11 +933,33 @@ export default function UnifiedTransactionAuthModal({
     }
   };
 
-  const handleCloseAfterError = () => {
+  const handleCloseAfterError = useCallback(() => {
     userCancelledRef.current = true;
     controller.resetAfterDismiss();
     onCancel();
-  };
+  }, [controller, onCancel]);
+
+  // WalletConnect's result card is the one result surface: a user rejection
+  // closes the modal as a Close tap would, since the modal's own cancelled state
+  // would be a second tap. userCancelledRef, set by handleCloseAfterError and by
+  // every Cancel path, keeps this to one onCancel.
+  const isWalletConnectRequest = !!request?.walletConnectParams?.sessionBinding;
+  useEffect(() => {
+    if (
+      visible &&
+      isUserRejectedError &&
+      isWalletConnectRequest &&
+      !userCancelledRef.current &&
+      !hasCalledOnComplete.current
+    ) {
+      handleCloseAfterError();
+    }
+  }, [
+    visible,
+    isUserRejectedError,
+    isWalletConnectRequest,
+    handleCloseAfterError,
+  ]);
 
   const renderButtons = () => {
     // Remote signer flow buttons
