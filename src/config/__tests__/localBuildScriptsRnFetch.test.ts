@@ -22,6 +22,22 @@ const localEasBuilds = Object.entries(pkg.scripts).filter(
     /\beas\s+build\b/.test(command) && /(^|\s)--local(\s|$)/.test(command)
 );
 
+// The words before `eas build` must all be environment assignments on that one
+// command (a value may be a $(...) substitution), so a separator such as `;`
+// or `&&` can't attach the flag to a different command.
+const ASSIGNMENT = String.raw`[A-Za-z_][A-Za-z0-9_]*=(?:\$\([^()]*\)|[^\s;&|()]+)`;
+const ASSIGNMENTS_ONLY = new RegExp(`^(?:\\s*${ASSIGNMENT})*\\s*$`);
+
+function setsFlagForEasBuild(command: string): boolean {
+  const easAt = command.search(/\beas\s+build\b/);
+  if (easAt < 0) return false;
+  const prefix = command.slice(0, easAt);
+  return (
+    ASSIGNMENTS_ONLY.test(prefix) &&
+    /(^|\s)EXPO_PUBLIC_USE_RN_FETCH=1\s/.test(prefix)
+  );
+}
+
 describe('local EAS build scripts', () => {
   it('finds the local build scripts', () => {
     expect(localEasBuilds.map(([name]) => name).sort()).toEqual([
@@ -34,11 +50,30 @@ describe('local EAS build scripts', () => {
   it.each(localEasBuilds)(
     '%s sets EXPO_PUBLIC_USE_RN_FETCH=1',
     (_, command) => {
-      // An environment assignment on the script's own command line, before
-      // `eas build`, so it reaches the host-side fingerprint step.
-      const easAt = command.search(/\beas\s+build\b/);
-      const prefix = command.slice(0, easAt);
-      expect(prefix).toMatch(/(^|\s)EXPO_PUBLIC_USE_RN_FETCH=1\s/);
+      // An environment assignment on the `eas build` command itself, so it
+      // reaches the host-side fingerprint step.
+      expect(setsFlagForEasBuild(command)).toBe(true);
     }
   );
+
+  it.each([
+    ['no flag', 'eas build --local'],
+    ['flag 0', 'EXPO_PUBLIC_USE_RN_FETCH=0 eas build --local'],
+    [
+      'flag on another command',
+      'EXPO_PUBLIC_USE_RN_FETCH=1 echo ok; eas build --local',
+    ],
+    ['flag before &&', 'EXPO_PUBLIC_USE_RN_FETCH=1 true && eas build --local'],
+    ['flag after eas build', 'eas build --local EXPO_PUBLIC_USE_RN_FETCH=1 '],
+  ])('rejects %s', (_, command) => {
+    expect(setsFlagForEasBuild(command)).toBe(false);
+  });
+
+  it('accepts the flag beside a $(...) assignment', () => {
+    expect(
+      setsFlagForEasBuild(
+        'EXPO_PUBLIC_USE_RN_FETCH=1 G=$(base64 -i ./g.json) eas build --local'
+      )
+    ).toBe(true);
+  });
 });
