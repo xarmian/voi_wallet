@@ -1,7 +1,7 @@
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: { getState: () => ({ wallet: undefined }) },
 }));
-import { safeDappText, signingSummary } from '../signingSummary';
+import { safeDappText, signingSummary, stripDappText } from '../signingSummary';
 it('formats payments and uint64 amounts exactly', () => {
   expect(
     signingSummary([{ amount: 12500000n, to: 'ABCDEFGH1234WXYZ' }], 'VOI', {})
@@ -86,4 +86,13 @@ it('strips zero-width characters and separators before trimming and cutting to 6
     )
   ).toBe(`SwapDEX app ${'x'.repeat(48)}`);
   expect(safeDappText('\u200b\u2060\ufeff')).toBe('');
+});
+
+describe('stripDappText', () => {
+  it('cleans like safeDappText but never shortens, so a long URL keeps its domain', () => {
+    const url = `https://${'a'.repeat(70)}.example.com/path`;
+    expect(stripDappText(url)).toBe(url);
+    expect(safeDappText(url)).toHaveLength(60);
+    expect(stripDappText(` ${url} `)).toBe(url);
+  });
 });

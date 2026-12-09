@@ -1303,3 +1303,38 @@ it('scopes its navigation to the screen route key', async () => {
   await fireEvent.press(screen.getByText('Header back'));
   expect(navigation.dispatch).not.toHaveBeenCalled();
 });
+
+describe("the connect review shows the dApp's name and URL as safe text", () => {
+  it('drops invisible characters and line breaks a dApp puts in its name and URL', async () => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    const named = {
+      ...proposal,
+      proposer: {
+        metadata: {
+          name: 'Test\u200b\u200bDapp\u2028Line2\ufeff',
+          url: 'https://exa\u200bmple.com\u202e',
+          icons: [],
+        },
+      },
+    };
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: { proposal: named },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByText('TestDapp Line2')).toBeTruthy()
+    );
+    expect(screen.getByText('https://example.com')).toBeTruthy();
+    expect(screen.queryByText(/[\u200b\u2028\ufeff\u202e]/)).toBeNull();
+  });
+});

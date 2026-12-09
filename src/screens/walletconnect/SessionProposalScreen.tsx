@@ -36,6 +36,7 @@ import {
   WalletConnectUnsupportedChainError,
 } from '@/services/walletconnect';
 import { describeClose } from '@/services/walletconnect/resultCopy';
+import { safeDappText, stripDappText } from '@/utils/signingSummary';
 import { resolveV1Chain } from '@/services/walletconnect/v1/config';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -527,6 +528,7 @@ export function ConnectReview({
       : proposal?.proposer.metadata;
 
     if (!metadata) return null;
+    const dappUrl = stripDappText(metadata.url ?? '');
 
     return (
       <View style={styles.dappContainer}>
@@ -539,11 +541,14 @@ export function ConnectReview({
             placeholder={require('../../../assets/icon.png')}
           />
         )}
-        <Text style={styles.dappName}>{metadata.name}</Text>
+        <Text style={styles.dappName}>
+          {safeDappText(metadata.name ?? '') || 'Unknown dApp'}
+        </Text>
         <Text style={styles.dappDescription}>
           {metadata.description || 'No description provided'}
         </Text>
-        {metadata.url && <Text style={styles.dappUrl}>{metadata.url}</Text>}
+        {/* Not shortened: a cut URL could hide its real domain. */}
+        {!!dappUrl && <Text style={styles.dappUrl}>{dappUrl}</Text>}
       </View>
     );
   };
