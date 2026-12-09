@@ -5,6 +5,8 @@ export interface WalletConnectMetadata {
   description: string;
   url: string;
   icons: string[];
+  /** Where the dApp asks to be returned to; only the native link is kept. */
+  redirect?: { native?: string };
 }
 
 export interface WalletConnectChainData {

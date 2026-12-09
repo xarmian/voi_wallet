@@ -36,6 +36,7 @@ import {
   advertisedMethods,
   getProposalChains,
   isProposalUnofferable,
+  wakeLinkSessionTopic,
 } from '../utils';
 import { ALGORAND_METHODS, WALLETCONNECT_HANDLED_METHODS } from '../config';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
@@ -753,6 +754,137 @@ describe('sanitizeMetadata', () => {
     });
     expect(out.icons).toEqual([]);
     expect(out.name).toBe('X');
+  });
+
+  it('keeps a string redirect.native and drops universal and linkMode', () => {
+    const out = sanitizeMetadata({
+      name: 'X',
+      redirect: {
+        native: 'mydapp://pay',
+        universal: 'https://dapp.example/return',
+        linkMode: true,
+      },
+    });
+    expect(out.redirect).toEqual({ native: 'mydapp://pay' });
+  });
+
+  it.each([
+    ['a non-string native', { native: 42 }],
+    ['an oversized native', { native: 'mydapp://' + 'a'.repeat(504) }],
+    ['a redirect with only universal', { universal: 'https://dapp.example' }],
+    ['a non-object redirect', 'mydapp://'],
+  ])('drops %s', (_name, redirect) => {
+    const out = sanitizeMetadata({ name: 'X', redirect });
+    expect(out).not.toHaveProperty('redirect');
+  });
+
+  it('keeps a native of exactly 512 characters', () => {
+    const native = 'mydapp://' + 'a'.repeat(503);
+    expect(native).toHaveLength(512);
+    expect(sanitizeMetadata({ redirect: { native } }).redirect).toEqual({
+      native,
+    });
+  });
+});
+
+// ===========================================================================
+// wakeLinkSessionTopic
+// ===========================================================================
+
+describe('wakeLinkSessionTopic', () => {
+  it.each(['wc:', 'wc://', 'voi://wc'])(
+    '%s is a wake link naming no request',
+    (url) => {
+      expect(wakeLinkSessionTopic(url)).toEqual({ wake: true });
+    }
+  );
+
+  it.each([
+    'wc:abc@2/wc?requestId=1&sessionTopic=t',
+    'wc:abc@2?requestId=1&sessionTopic=t',
+    'voi://wc?requestId=1&sessionTopic=t',
+    'https://www.getvoi.app/wc?requestId=1&sessionTopic=t',
+  ])('%s is a wake link naming its session and request', (url) => {
+    expect(wakeLinkSessionTopic(url)).toEqual({
+      wake: true,
+      sessionTopic: 't',
+      requestId: '1',
+    });
+  });
+
+  it('accepts a 32-digit request id and a 128-character hex topic', () => {
+    const requestId = '1'.repeat(32);
+    const sessionTopic = 'aB3'.repeat(42) + 'f0';
+    expect(sessionTopic).toHaveLength(128);
+    expect(
+      wakeLinkSessionTopic(
+        `wc:abc@2/wc?requestId=${requestId}&sessionTopic=${sessionTopic}`
+      )
+    ).toEqual({ wake: true, sessionTopic, requestId });
+  });
+
+  describe('a request query with empty or malformed values is not a wake link', () => {
+    const prefixes = [
+      'wc:abc@2/wc?',
+      'wc:abc@2?',
+      'voi://wc?',
+      'https://www.getvoi.app/wc?',
+    ];
+    it.each([
+      ['an empty requestId', 'requestId=&sessionTopic=t'],
+      ['an empty sessionTopic', 'requestId=1&sessionTopic='],
+      ['both empty', 'requestId=&sessionTopic='],
+      ['a non-numeric requestId', 'requestId=abc&sessionTopic=t'],
+      ['a negative requestId', 'requestId=-1&sessionTopic=t'],
+      ['a fractional requestId', 'requestId=1.5&sessionTopic=t'],
+      ['a 33-digit requestId', `requestId=${'1'.repeat(33)}&sessionTopic=t`],
+      ['a topic with a slash', 'requestId=1&sessionTopic=a/b'],
+      ['a topic with an encoded slash', 'requestId=1&sessionTopic=a%2Fb'],
+      ['a topic with a hyphen', 'requestId=1&sessionTopic=a-b'],
+      ['a topic with a space', 'requestId=1&sessionTopic=a%20b'],
+      ['a 129-character topic', `requestId=1&sessionTopic=${'a'.repeat(129)}`],
+    ])('%s', (_name, query) => {
+      for (const prefix of prefixes) {
+        expect(wakeLinkSessionTopic(prefix + query)).toEqual({ wake: false });
+      }
+    });
+  });
+
+  it.each([
+    ['a pairing uri', 'wc:abc@2?relay-protocol=irn&symKey=00'],
+    [
+      'a request query with relay-protocol',
+      'wc:abc@2/wc?requestId=1&sessionTopic=t&relay-protocol=irn',
+    ],
+    [
+      'a request query with symKey',
+      'wc:abc@2?requestId=1&sessionTopic=t&symKey=00',
+    ],
+    ['a request query without sessionTopic', 'wc:abc@2/wc?requestId=1'],
+    ['a request query without requestId', 'wc:abc@2/wc?sessionTopic=t'],
+    ['wc: with a topic only', 'wc:garbage'],
+    ['voi://wc with a uri', 'voi://wc?uri=x&requestId=1&sessionTopic=t'],
+    ['voi://wc with another query', 'voi://wc?foo=bar'],
+    ['voi://connect', 'voi://connect?requestId=1&sessionTopic=t'],
+    ['the universal link without a query', 'https://www.getvoi.app/wc'],
+    [
+      'the universal link with a uri',
+      'https://www.getvoi.app/wc?uri=x&requestId=1&sessionTopic=t',
+    ],
+    ['another host', 'https://evil.example/wc?requestId=1&sessionTopic=t'],
+    ['another path', 'https://www.getvoi.app/other?requestId=1&sessionTopic=t'],
+    ['an algorand link', 'algorand://wc?requestId=1&sessionTopic=t'],
+    ['an empty string', ''],
+  ])('%s is not a wake link', (_name, url) => {
+    expect(wakeLinkSessionTopic(url)).toEqual({ wake: false });
+  });
+
+  it.each([undefined, null, 42, {}, ['wc:']])('never throws on %p', (value) => {
+    expect(wakeLinkSessionTopic(value)).toEqual({ wake: false });
+  });
+
+  it('never throws on a malformed universal link', () => {
+    expect(wakeLinkSessionTopic('https://')).toEqual({ wake: false });
   });
 });
 

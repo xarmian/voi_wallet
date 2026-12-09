@@ -13,6 +13,10 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { noteSelfOpenedLink } from '@/services/walletconnect/returnToDapp';
+
+/** Every navigation reaches handleShouldStartLoadWithRequest. */
+const ALL_ORIGINS = ['*'];
 
 const mountedWebViews = new Set<() => Promise<void>>();
 
@@ -28,6 +32,26 @@ if (Platform.OS !== 'web') {
   const webviewModule = require('react-native-webview');
   WebView = webviewModule.WebView;
 }
+
+/**
+ * True when react-native-webview's default whitelist (`http://*`, `https://*`
+ * and `about:blank`) lets `url` through. Mirrors the library's extractOrigin
+ * and pattern matching (WebViewShared.tsx), which it does not export: a URL
+ * that fails here is one the library would have opened itself, without the
+ * wallet's handler seeing it.
+ */
+export function passesDefaultWhitelist(url: string): boolean {
+  const match = /^[A-Za-z][A-Za-z0-9+\-.]+:(\/\/)?[^/]*/.exec(url);
+  const origin = match === null ? '' : match[0];
+  return (
+    /^about:blank/.test(origin) ||
+    /^http:\/\/.*/.test(origin) ||
+    /^https:\/\/.*/.test(origin)
+  );
+}
+
+/** Fixed text: a `wc:` link carries its pairing key, so it is never printed. */
+const EXTERNAL_LINK_WARNING = '[ThemedWebView] Could not open a link';
 
 // Cross-platform alert helper
 const showAlert = (title: string, message: string) => {
@@ -266,6 +290,30 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
     };
 
     const handleShouldStartLoadWithRequest = (request: any) => {
+      const requestUrl = request?.url;
+      if (typeof requestUrl !== 'string') {
+        return false;
+      }
+      // The WebView passes every navigation here (originWhitelist ['*']).
+      // One the library's default whitelist would have stopped is handled as
+      // the library did, before any other check, and recorded first: the OS
+      // may hand a wallet link straight back, and it came from this wallet.
+      if (!passesDefaultWhitelist(requestUrl)) {
+        noteSelfOpenedLink(requestUrl);
+        Linking.canOpenURL(requestUrl)
+          .then((supported) => {
+            if (supported) {
+              return Linking.openURL(requestUrl);
+            }
+            console.warn(EXTERNAL_LINK_WARNING);
+            return undefined;
+          })
+          .catch(() => {
+            console.warn(EXTERNAL_LINK_WARNING);
+          });
+        return false;
+      }
+
       const customResult = customShouldStartLoadWithRequest
         ? customShouldStartLoadWithRequest(request)
         : undefined;
@@ -310,7 +358,9 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
         return true;
       }
 
-      // Open external links in system browser
+      // Open external links in system browser. The OS may hand a wallet link
+      // straight back; it came from this wallet, not from another app.
+      noteSelfOpenedLink(url);
       Linking.openURL(url).catch((error) => {
         console.warn('[ThemedWebView] Failed to open external URL:', error);
       });
@@ -429,6 +479,7 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
           onLoadEnd={handleLoadEnd}
           onError={handleError}
           onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
+          originWhitelist={ALL_ORIGINS}
         />
       </>
     );

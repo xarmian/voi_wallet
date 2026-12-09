@@ -17,6 +17,7 @@ import { Theme } from '@/constants/themes';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useWalletStore } from '@/store/walletStore';
+import { noteSelfOpenedLink } from '@/services/walletconnect/returnToDapp';
 import {
   FALCON_COPY_BLOCKED_TITLE,
   falconAddressCopyRefusal,
@@ -102,6 +103,9 @@ const SocialLinkButton: React.FC<SocialLinkProps> = ({ platform, url }) => {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const handlePress = () => {
+    // A profile's link can be a wallet link; if the OS hands it back, it came
+    // from this wallet, not from another app.
+    noteSelfOpenedLink(url);
     Linking.openURL(url).catch((err) => {
       console.error('Failed to open URL:', err);
     });

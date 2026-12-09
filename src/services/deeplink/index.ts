@@ -12,6 +12,7 @@ import {
   isWalletConnectPairingUri,
   isWalletConnectRequestUri,
   isVoiUri,
+  wakeLinkSessionTopic,
   detectWalletConnectVersion,
   parseWalletConnectV1Uri,
 } from '@/services/walletconnect/utils';
@@ -19,6 +20,7 @@ import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import { feedQueue } from '@/services/walletconnect/feedQueue';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
+import { noteOsLink } from '@/services/walletconnect/returnToDapp';
 import {
   proposalArrival,
   requestArrival,
@@ -125,6 +127,8 @@ function tabRoute(
 }
 
 const INVALID_LINK_TITLE = 'Invalid Link';
+/** `voi://wc`, alone or with a query: a wake link or a wrapped pairing uri. */
+const VOI_WC_LINK = /^voi:\/\/wc(\?|$)/;
 const INVALID_LINK_MESSAGE =
   'This link could not be read. It may be incomplete or damaged.';
 
@@ -361,6 +365,9 @@ export class DeepLinkService {
    * runs once.
    */
   private deliverUrl(url: string): Promise<void> {
+    // Only links the OS delivers are noted for the return to the dApp; a
+    // scanned link (testDeepLink) is not.
+    noteOsLink(url);
     return this.routeQueue.deliver(`url:${url}`, async () => {
       await this.handleUrl(url);
     });
@@ -747,6 +754,7 @@ export class DeepLinkService {
 
     // Voi URI handler (ARC-0090)
     this.registerHandler('voi', async (url: string) => {
+      if (VOI_WC_LINK.test(url)) return this.handleVoiWcUri(url);
       return this.handleArc0090Uri(url);
     });
 
@@ -792,6 +800,10 @@ export class DeepLinkService {
 
   private async handleWalletConnectUri(url: string): Promise<boolean> {
     try {
+      // A wake link only brings the wallet forward: its request arrives over
+      // the relay. Nothing to pair, show or refuse.
+      if (wakeLinkSessionTopic(url).wake) return true;
+
       if (!isWalletConnectUri(url)) {
         await showAlert(INVALID_LINK_TITLE, INVALID_LINK_MESSAGE);
         return false;
@@ -1548,6 +1560,22 @@ export class DeepLinkService {
     }
   }
 
+  /**
+   * `voi://wc`: a wake link, or `voi://wc?uri=<wc pairing uri>`, which pairs
+   * exactly as `voi://connect?wc_uri=` does.
+   */
+  private async handleVoiWcUri(url: string): Promise<boolean> {
+    try {
+      if (wakeLinkSessionTopic(url).wake) return true;
+      return await this.handleWalletConnectUri(
+        this.parseVoiUri(url).params.uri || ''
+      );
+    } catch (error) {
+      console.error('Failed to handle voi://wc URI:', redactError(error));
+      return false;
+    }
+  }
+
   private async handleUniversalLink(url: string): Promise<boolean> {
     try {
       // Parse the URL to check if it's a www.getvoi.app link
@@ -1563,6 +1591,8 @@ export class DeepLinkService {
 
       // Handle /wc path for WalletConnect
       if (urlObj.pathname.startsWith('/wc')) {
+        if (wakeLinkSessionTopic(url).wake) return true;
+
         // Extract the WalletConnect URI from query parameters
         // Support both 'uri' and direct WC parameters
         const wcUri = urlObj.searchParams.get('uri');

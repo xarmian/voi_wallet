@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Linking,
   ScrollView,
@@ -17,8 +17,20 @@ import {
   useSecureScreen,
 } from '@/hooks/useSecureScreen';
 import type { QueueResult } from '@/services/walletconnect/requestQueue';
+import type {
+  ReturnOutcome,
+  ReturnPlan,
+} from '@/services/walletconnect/returnToDapp';
 import { copyToClipboard } from '@/utils/clipboard';
-import { resultActionLabel, signedCardCopy, waitingLine } from './hostCopy';
+import {
+  HOST_DONE_LABEL,
+  resultActionLabel,
+  returnFailedLine,
+  returnHint,
+  returnLabel,
+  signedCardCopy,
+  waitingLine,
+} from './hostCopy';
 
 /** A signed card names transaction ids: kept out of captures like the review. */
 function SignedPrivacyGuard(): null {
@@ -38,14 +50,48 @@ export default function ResultCard({
   result,
   waiting,
   onDismiss,
+  plan = null,
+  onReturn,
 }: {
   result: QueueResult;
   /** Requests waiting behind this result. */
   waiting: number;
   onDismiss: () => void;
+  /** The return to the dApp the host offers now; recomputed every render. */
+  plan?: ReturnPlan | null;
+  onReturn?: () => Promise<ReturnOutcome>;
 }) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Only on the person's tap; after a failed open the card offers Done only.
+  const offersReturn =
+    !!onReturn &&
+    !failed &&
+    (plan?.kind === 'background' || plan?.kind === 'open');
+  const returnLine = failed
+    ? returnFailedLine(result.dapp)
+    : plan?.kind === 'hint'
+      ? returnHint(result.dapp)
+      : null;
+  const onReturnPress = async () => {
+    if (busy || !onReturn) return;
+    setBusy(true);
+    try {
+      const outcome = await onReturn();
+      if (outcome === 'failed' && mounted.current) setFailed(true);
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  };
   const tone = result.tone ?? 'ended';
   const signed = result.signed
     ? signedCardCopy(result.signed, result.dapp)
@@ -105,14 +151,30 @@ export default function ResultCard({
             {more && <Text style={styles.note}>{more}</Text>}
           </>
         )}
+        {returnLine && <Text style={styles.note}>{returnLine}</Text>}
       </ScrollView>
       <TouchableOpacity
         accessibilityRole="button"
-        style={styles.button}
-        onPress={onDismiss}
+        accessibilityState={{ disabled: busy }}
+        disabled={busy}
+        style={[styles.button, busy && styles.buttonBusy]}
+        onPress={offersReturn ? () => void onReturnPress() : onDismiss}
       >
-        <Text style={styles.buttonText}>{resultActionLabel(waiting)}</Text>
+        <Text style={styles.buttonText}>
+          {offersReturn ? returnLabel(result.dapp) : resultActionLabel(waiting)}
+        </Text>
       </TouchableOpacity>
+      {offersReturn && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          style={[styles.secondaryButton, busy && styles.buttonBusy]}
+          onPress={onDismiss}
+        >
+          <Text style={styles.secondaryButtonText}>{HOST_DONE_LABEL}</Text>
+        </TouchableOpacity>
+      )}
     </SafeAreaView>
   );
 }
@@ -159,6 +221,18 @@ const createStyles = (theme: Theme) =>
     },
     buttonText: {
       color: theme.colors.buttonText,
+      fontSize: 16,
+      fontWeight: '600',
+    },
+    buttonBusy: { opacity: 0.5 },
+    secondaryButton: {
+      borderRadius: 12,
+      paddingVertical: 14,
+      marginTop: 8,
+      alignItems: 'center',
+    },
+    secondaryButtonText: {
+      color: theme.colors.primary,
       fontSize: 16,
       fontWeight: '600',
     },

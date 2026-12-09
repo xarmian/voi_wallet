@@ -28,6 +28,7 @@ import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator'
 import { createCoordinatorTransport } from '@/services/walletconnect/coordinatorTransport';
 import { setupIncompleteGuard } from '@/services/walletconnect/entryGuard';
 import { feedQueue } from '@/services/walletconnect/feedQueue';
+import { bindProposalToLink } from '@/services/walletconnect/returnToDapp';
 import {
   proposalArrival,
   requestArrival,
@@ -225,6 +226,9 @@ export const initializeServices = async ({
               proposal.expiryTimestamp
             );
             if (admission.action !== 'show') return;
+            // A link that named this pairing brought this proposal, not a
+            // later one sent over the same pairing.
+            bindProposalToLink(ref);
             // Close only the QR scanner, so the person lands on the host
             // rather than on the scan that produced the link.
             try {

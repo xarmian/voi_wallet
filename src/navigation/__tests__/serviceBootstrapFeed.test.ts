@@ -23,6 +23,11 @@ import {
   requestRefFor,
   proposalRefFor,
 } from '@/services/walletconnect/requestRefs';
+import {
+  arrivedByLink,
+  clearLinkMarks,
+  noteOsLink,
+} from '@/services/walletconnect/returnToDapp';
 
 const mockTransport: jest.Mocked<CoordinatorTransport> = {
   rejectRequestV2: jest.fn<
@@ -104,6 +109,8 @@ jest.mock('@/services/deeplink/extensionHandler', () => ({
   extensionDeepLinkHandler: { initialize: jest.fn(), cleanup: jest.fn() },
 }));
 jest.mock('@/services/walletconnect/utils', () => ({
+  // The real parsers: the link marks read pairing links with them.
+  ...jest.requireActual('@/services/walletconnect/utils'),
   isWalletConnectUri: jest.fn(() => false),
 }));
 jest.mock('@/services/notifications', () => ({
@@ -507,6 +514,74 @@ describe('only an arrival the coordinator says to show is fed', () => {
     // Nothing was admitted for this arrival, so the scanner stays open.
     expect(mockNav.goBack).not.toHaveBeenCalled();
     noRouteWasUsed();
+  });
+});
+
+describe('a pairing link brings one proposal, bound when it is admitted', () => {
+  const PAIRING_TOPIC =
+    '7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9';
+  const PAIRING_LINK = `wc:${PAIRING_TOPIC}@2?relay-protocol=irn&symKey=587d5484ce2a2a6ee3ba1962fdd7e8588e06200c46823bd18fbd67def96ad303`;
+
+  beforeEach(() => clearLinkMarks());
+  afterEach(() => clearLinkMarks());
+
+  it('the first proposal admitted on a linked pairing is offered a return', async () => {
+    await boot();
+    noteOsLink(PAIRING_LINK);
+
+    await emit('session_proposal', proposal(7, PAIRING_TOPIC));
+
+    expect(queue.getSnapshot().head?.ref.id).toBe(7);
+    expect(arrivedByLink(proposalRefFor(proposal(7, PAIRING_TOPIC)))).toBe(
+      true
+    );
+  });
+
+  it('a second proposal on the same pairing is not offered a return', async () => {
+    await boot();
+    noteOsLink(PAIRING_LINK);
+
+    await emit('session_proposal', proposal(7, PAIRING_TOPIC));
+    await emit('session_proposal', proposal(8, PAIRING_TOPIC));
+
+    expect(queue.getSnapshot().waiting.map((w) => w.ref.id)).toEqual([8]);
+    expect(arrivedByLink(proposalRefFor(proposal(7, PAIRING_TOPIC)))).toBe(
+      true
+    );
+    expect(arrivedByLink(proposalRefFor(proposal(8, PAIRING_TOPIC)))).toBe(
+      false
+    );
+  });
+
+  it('a proposal admitted with no pairing link is not offered a return', async () => {
+    await boot();
+
+    await emit('session_proposal', proposal(7, PAIRING_TOPIC));
+    noteOsLink(PAIRING_LINK);
+
+    expect(queue.getSnapshot().head?.ref.id).toBe(7);
+    expect(arrivedByLink(proposalRefFor(proposal(7, PAIRING_TOPIC)))).toBe(
+      false
+    );
+  });
+
+  it('a proposal not shown (a duplicate) does not use up the pairing link', async () => {
+    await boot();
+    const first = proposal(7, PAIRING_TOPIC);
+    // Shown before any link: nothing to bind.
+    await emit('session_proposal', first);
+    noteOsLink(PAIRING_LINK);
+
+    // The same proposal again is suppressed as a duplicate.
+    await emit('session_proposal', first);
+    expect(arrivedByLink(proposalRefFor(first))).toBe(false);
+
+    // The link is still there for the next proposal shown on the pairing.
+    await emit('session_proposal', proposal(8, PAIRING_TOPIC));
+    expect(queue.getSnapshot().waiting.map((w) => w.ref.id)).toEqual([8]);
+    expect(arrivedByLink(proposalRefFor(proposal(8, PAIRING_TOPIC)))).toBe(
+      true
+    );
   });
 });
 

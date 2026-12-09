@@ -674,3 +674,25 @@ describe('flood limit', () => {
     expect(queue.push(itemFor(refFor(77)))).toBe('not-open');
   });
 });
+
+it('dismissResult(ref) refuses a ref that is not the current result', () => {
+  push(refFor(1));
+  queue.finish(refFor(1), result);
+  const snapshot = queue.getSnapshot();
+  expect(queue.dismissResult(refFor(2))).toBe(false);
+  expect(queue.dismissResult(refFor(1, 'proposal'))).toBe(false);
+  expect(queue.getSnapshot()).toBe(snapshot);
+  expect(queue.dismissResult(refFor(1))).toBe(true);
+  expect(queue.getSnapshot().result).toBeNull();
+  expect(queue.dismissResult(refFor(1))).toBe(false);
+});
+
+it("push carries the dApp's return scheme to the result", () => {
+  coordinator.admit(refFor(1));
+  queue.push({
+    ...itemFor(refFor(1)),
+    dapp: { name: 'Sample dApp', returnScheme: 'mydapp' },
+  });
+  queue.finishApproved(refFor(1));
+  expect(queue.getSnapshot().result?.dapp?.returnScheme).toBe('mydapp');
+});

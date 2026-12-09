@@ -130,6 +130,84 @@ export function isWalletConnectRequestUri(uri: string): boolean {
   return params.has('requestId') && params.has('sessionTopic');
 }
 
+export interface WakeLink {
+  wake: boolean;
+  sessionTopic?: string;
+  requestId?: string;
+}
+
+const notWake = (): WakeLink => ({ wake: false });
+
+/** A WalletConnect request id: 1-32 decimal digits. */
+const WAKE_REQUEST_ID = /^[0-9]{1,32}$/;
+/** A WalletConnect topic (hex): 1-128 letters and digits. */
+const WAKE_SESSION_TOPIC = /^[A-Za-z0-9]{1,128}$/;
+
+/**
+ * A request query: a requestId of 1-32 decimal digits and a sessionTopic of
+ * 1-128 letters and digits. Anything else is not a wake query.
+ */
+function wakeFromQuery(params: URLSearchParams): WakeLink {
+  const requestId = params.get('requestId');
+  const sessionTopic = params.get('sessionTopic');
+  if (
+    requestId === null ||
+    sessionTopic === null ||
+    !WAKE_REQUEST_ID.test(requestId) ||
+    !WAKE_SESSION_TOPIC.test(sessionTopic)
+  ) {
+    return notWake();
+  }
+  return { wake: true, sessionTopic, requestId };
+}
+
+/**
+ * Whether `url` only wakes the wallet for a request that arrives over the
+ * relay (nothing to pair, nothing to show), and the session topic and request
+ * id it names.
+ *
+ * Wake links: `wc:` or `wc://` alone; a `wc:` URI whose query has a valid
+ * requestId and sessionTopic and no relay-protocol or symKey (with or without
+ * the `/wc` path); `voi://wc` alone; `voi://wc?…` and
+ * `https://www.getvoi.app/wc?…` whose query has a valid requestId and
+ * sessionTopic and no `uri`. Never throws.
+ */
+export function wakeLinkSessionTopic(url: unknown): WakeLink {
+  try {
+    if (typeof url !== 'string') return notWake();
+    if (url === 'wc:' || url === 'wc://' || url === 'voi://wc') {
+      return { wake: true };
+    }
+    if (url.startsWith('wc:')) {
+      const at = url.indexOf('?');
+      if (at < 0) return notWake();
+      const params = new URLSearchParams(url.slice(at + 1));
+      if (params.has('relay-protocol') || params.has('symKey')) {
+        return notWake();
+      }
+      return wakeFromQuery(params);
+    }
+    if (url.startsWith('voi://wc?')) {
+      const params = new URLSearchParams(url.slice('voi://wc?'.length));
+      return params.has('uri') ? notWake() : wakeFromQuery(params);
+    }
+    if (url.startsWith('https://')) {
+      const parsed = new URL(url);
+      if (
+        parsed.hostname !== 'www.getvoi.app' ||
+        (parsed.pathname !== '/wc' && parsed.pathname !== '/wc/') ||
+        parsed.searchParams.has('uri')
+      ) {
+        return notWake();
+      }
+      return wakeFromQuery(parsed.searchParams);
+    }
+    return notWake();
+  } catch {
+    return notWake();
+  }
+}
+
 export function parseWalletConnectRequestUri(uri: string): {
   requestId?: number;
   sessionTopic?: string;
@@ -476,13 +554,26 @@ export function truncateAddress(address: string, chars = 4): string {
   return `${address.slice(0, chars)}...${address.slice(-chars)}`;
 }
 
-export function sanitizeMetadata(metadata: any) {
-  return {
+/** Longest redirect.native kept from a dApp's metadata. */
+export const MAX_REDIRECT_NATIVE_LENGTH = 512;
+
+export function sanitizeMetadata(metadata: any): WalletConnectMetadata {
+  const sanitized: WalletConnectMetadata = {
     name: metadata?.name || 'Unknown dApp',
     description: metadata?.description || 'No description provided',
     url: metadata?.url || '',
     icons: Array.isArray(metadata?.icons) ? metadata.icons : [],
   };
+  // Only redirect.native is kept (the return to the dApp reads its scheme);
+  // redirect.universal and linkMode never reach app state.
+  const native: unknown = metadata?.redirect?.native;
+  if (
+    typeof native === 'string' &&
+    native.length <= MAX_REDIRECT_NATIVE_LENGTH
+  ) {
+    sanitized.redirect = { native };
+  }
+  return sanitized;
 }
 
 /**

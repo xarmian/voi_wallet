@@ -1,8 +1,19 @@
 import React, { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
-import { ActivityIndicator, BackHandler, StyleSheet, View } from 'react-native';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Platform,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { useAuth } from '@/contexts/AuthContext';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
+import {
+  arrivedByLink,
+  performReturn,
+  returnPlan,
+} from '@/services/walletconnect/returnToDapp';
 import { hostMayDraw } from '@/navigation/lockCoverCondition';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
@@ -100,6 +111,17 @@ export default function WalletConnectHost() {
   }, [showing, locked, queue]);
   if (!mayDraw) return null;
   if (!snapshot.head && !snapshot.result) return null;
+  const result = snapshot.result;
+  // Recomputed on every render: a request that starts waiting replaces the
+  // return with Next request.
+  const plan = result
+    ? returnPlan(
+        result,
+        snapshot.waiting.length,
+        Platform.OS,
+        arrivedByLink(result.ref)
+      )
+    : null;
   return (
     <View
       style={[
@@ -112,11 +134,22 @@ export default function WalletConnectHost() {
           <HeadBody key={headKey(session.item.ref)} session={session} />
         </HostNavigation>
       )}
-      {snapshot.result && (
+      {result && (
         <ResultCard
-          result={snapshot.result}
+          key={headKey(result.ref)}
+          result={result}
           waiting={snapshot.waiting.length}
           onDismiss={() => dismissResultCard(queue)}
+          plan={plan}
+          onReturn={
+            plan
+              ? async () => {
+                  const outcome = await performReturn(plan, result.ref, queue);
+                  if (outcome === 'skipped') dismissResultCard(queue);
+                  return outcome;
+                }
+              : undefined
+          }
         />
       )}
     </View>
