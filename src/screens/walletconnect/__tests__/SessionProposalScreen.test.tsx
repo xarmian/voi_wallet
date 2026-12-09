@@ -38,6 +38,7 @@ import {
   ALGORAND_MAINNET_CHAIN_DATA,
 } from '@/services/walletconnect/__tests__/chainFixtures';
 import { setTestNetworksShownResolver } from '@/services/network/config';
+import { WalletConnectUnsupportedChainError } from '@/services/walletconnect';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
@@ -59,6 +60,13 @@ jest.mock('@/services/walletconnect', () => ({
   ...jest.requireActual('@/services/walletconnect/config'),
   getNetworkNameByChainId: jest.requireActual('@/services/walletconnect/utils')
     .getNetworkNameByChainId,
+  WalletConnectUnsupportedChainError: class extends Error {
+    constructor() {
+      super(
+        "This dApp asked to connect on a network Voi Wallet doesn't support."
+      );
+    }
+  },
   WalletConnectService: {
     getInstance: () => ({
       approveSession: mockApprove,
@@ -929,15 +937,16 @@ it.each([false, true])(
 );
 
 it.each([
-  ['relay unavailable', 'load-failed'],
-  ['This dApp requires a network this wallet does not support.', null],
+  [new Error('relay unavailable'), 'load-failed'],
+  // The service already answered the dApp for an unsupported chain.
+  [new WalletConnectUnsupportedChainError(), null],
 ] as const)(
   'DEFECT approval throw %s closes with correct answer',
-  async (message, reason) => {
+  async (error, reason) => {
     const { navigation, screen } = await mountProposal();
-    mockApprove.mockRejectedValue(new Error(message));
+    mockApprove.mockRejectedValue(error);
     await pressApprove(screen);
-    expect(Alert.alert).toHaveBeenCalledWith('Error', message);
+    expect(Alert.alert).toHaveBeenCalledWith('Error', error.message);
     expect(navigation.dispatch).toHaveBeenCalledTimes(1);
     await endAgain(navigation, screen);
     if (reason) expectAnswer(reason);
@@ -984,6 +993,88 @@ it('DEFECT account load failure answers load-failed and closes', async () => {
   await waitFor(() => expectAnswer('load-failed'));
   await endAgain(navigation, screen);
   expectAnswer('load-failed');
+});
+
+describe('a proposal for networks the wallet does not offer', () => {
+  const BETANET = 'algorand:mFgazF-2uRS1tMiL9dsj01hJGySEmPN2';
+  const mount = (params: object) => {
+    const navigation = navigationStub();
+    return render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          { key: 'proposal-route', params } as unknown as ScreenProps['route']
+        }
+      />
+    ).then((screen) => ({ navigation, screen }));
+  };
+
+  it('answers unsupported-chain once, silently, without accounts or Connect', async () => {
+    const betanetOnly = {
+      ...proposal,
+      requiredNamespaces: {},
+      optionalNamespaces: {
+        algorand: { chains: [BETANET], methods: [], events: [] },
+      },
+    };
+    jest.mocked(MultiAccountWalletService.getAllAccounts).mockClear();
+    const settle = jest.spyOn(coordinator, 'settle');
+    const { navigation, screen } = await mount({ proposal: betanetOnly });
+    await waitFor(() => expectAnswer('unsupported-chain'));
+    expect(settle).toHaveBeenCalledWith(ref, 'unsupported-chain');
+    expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+    expect(screen.queryByText('Standard')).toBeNull();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(Toast.show).not.toHaveBeenCalled();
+    expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
+    expect(mockApprove).not.toHaveBeenCalled();
+    await endAgain(navigation, screen);
+    expectAnswer('unsupported-chain');
+  });
+
+  it('still loads a proposal with one supported and one unsupported optional chain', async () => {
+    const mixed = {
+      ...proposal,
+      requiredNamespaces: {},
+      optionalNamespaces: {
+        algorand: {
+          chains: [BETANET, VOI_CHAIN_DATA.chainId],
+          methods: [],
+          events: [],
+        },
+      },
+    };
+    const { navigation, screen } = await mount({ proposal: mixed });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+    );
+    expect(screen.getByText('Standard')).toBeTruthy();
+    expect(screen.getByText('Networks: Voi Network')).toBeTruthy();
+    expect(answers).toEqual([]);
+    expect(navigation.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('lists no supported network on the locked gate', async () => {
+    mockLocked = true;
+    try {
+      const { screen } = await mount({
+        proposal: {
+          ...proposal,
+          requiredNamespaces: {},
+          optionalNamespaces: {
+            algorand: { chains: [BETANET], methods: [], events: [] },
+          },
+        },
+      });
+      expect(screen.getByText('Unlock to review')).toBeTruthy();
+      expect(screen.getByText('Unknown')).toBeTruthy();
+      expect(screen.queryByText(/Voi Network/)).toBeNull();
+      expect(answers).toEqual([]);
+    } finally {
+      mockLocked = false;
+    }
+  });
 });
 
 it.each(['expired', 'session-ended'] as const)(

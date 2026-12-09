@@ -27,6 +27,14 @@ export function describeClose(
       tone: 'declined',
     };
   }
+  if (kind === 'proposal' && reason === 'unsupported-chain') {
+    return {
+      title: 'Network not supported',
+      message:
+        "This dApp asked to connect on a network Voi Wallet doesn't support. Nothing was shared with it.",
+      tone: 'ended',
+    };
+  }
   return ENDED;
 }
 

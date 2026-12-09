@@ -35,6 +35,7 @@ import {
   getNetworkByGenesisHash,
   advertisedMethods,
   getProposalChains,
+  isProposalUnofferable,
 } from '../utils';
 import { ALGORAND_METHODS, WALLETCONNECT_HANDLED_METHODS } from '../config';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
@@ -1072,6 +1073,78 @@ describe('chain-keyed namespaces', () => {
     });
     expect(getProposalChains(proposal, true)).toEqual([VOI]);
     expect(areAllRequiredChainsSupported(proposal)).toBe(true);
+  });
+});
+
+// A proposal the wallet cannot offer any network for, with "Allow unsupported
+// networks" off: one requiring an unsupported chain, or one naming chains of
+// which none is supported (e.g. a dApp on Algorand Betanet only).
+describe('isProposalUnofferable', () => {
+  const BETANET = 'algorand:mFgazF-2uRS1tMiL9dsj01hJGySEmPN2';
+  const chains = (list: string[]): Record<string, Namespace> => ({
+    algorand: { chains: list, methods: [], events: [] },
+  });
+
+  it('is true for an optional-only unsupported chain', () => {
+    const proposal = makeProposal({ optionalNamespaces: chains([BETANET]) });
+    expect(isProposalUnofferable(proposal, false)).toBe(true);
+  });
+
+  it('is true when a required chain is unsupported among supported ones', () => {
+    const proposal = makeProposal({
+      requiredNamespaces: chains([VOI, BETANET]),
+    });
+    expect(isProposalUnofferable(proposal, false)).toBe(true);
+  });
+
+  it('is false for one supported and one unsupported optional chain', () => {
+    const proposal = makeProposal({
+      optionalNamespaces: chains([BETANET, ALGO]),
+    });
+    expect(isProposalUnofferable(proposal, false)).toBe(false);
+  });
+
+  it('is false when the proposal names no chain', () => {
+    expect(isProposalUnofferable(makeProposal({}), false)).toBe(false);
+    expect(
+      isProposalUnofferable(
+        makeProposal({
+          requiredNamespaces: undefined,
+          optionalNamespaces: undefined,
+        }),
+        false
+      )
+    ).toBe(false);
+  });
+
+  it('is false with the flag on, even for only unsupported chains', () => {
+    const proposal = makeProposal({
+      requiredNamespaces: chains([BETANET]),
+      optionalNamespaces: chains([UNSUPPORTED_CHAIN]),
+    });
+    expect(isProposalUnofferable(proposal, true)).toBe(false);
+  });
+
+  it('is true for an unsupported chain-keyed namespace', () => {
+    const proposal = makeProposal({
+      optionalNamespaces: {
+        [BETANET]: { methods: ['algo_signTxn'], events: [] },
+      },
+    });
+    expect(isProposalUnofferable(proposal, false)).toBe(true);
+  });
+
+  it('getProposalChains offers nothing when only unsupported chains are named (flag off)', () => {
+    expect(
+      getProposalChains(
+        makeProposal({ optionalNamespaces: chains([BETANET]) }),
+        false
+      )
+    ).toEqual([]);
+  });
+
+  it('getProposalChains offers the supported chains when no chain is named', () => {
+    expect(getProposalChains(makeProposal({}), false)).toEqual([VOI, ALGO]);
   });
 });
 

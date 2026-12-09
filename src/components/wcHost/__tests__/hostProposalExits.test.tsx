@@ -12,6 +12,7 @@ import { SecureKeyManager as Keys } from '@/services/secure/keyManager';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { VOI_CHAIN_DATA } from '@/services/walletconnect/__tests__/chainFixtures';
+import { WalletConnectUnsupportedChainError } from '@/services/walletconnect';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
@@ -33,6 +34,13 @@ jest.mock('@/services/walletconnect', () => ({
   ...jest.requireActual('@/services/walletconnect/config'),
   getNetworkNameByChainId: jest.requireActual('@/services/walletconnect/utils')
     .getNetworkNameByChainId,
+  WalletConnectUnsupportedChainError: class extends Error {
+    constructor() {
+      super(
+        "This dApp asked to connect on a network Voi Wallet doesn't support."
+      );
+    }
+  },
   WalletConnectService: {
     getInstance: () => ({
       approveSession: mockApprove,
@@ -439,24 +447,50 @@ it('DEFECT proposal before signer survives active lock/unlock then reaches the r
 });
 
 it.each([
-  ['No signable accounts available', 'unsupported-accounts'],
-  ['relay unavailable', 'load-failed'],
-  ['This dApp requires a network this wallet does not support.', null],
+  [new Error('No signable accounts available'), 'unsupported-accounts'],
+  [new Error('relay unavailable'), 'load-failed'],
+  // The service already answered the dApp for an unsupported chain.
+  [new WalletConnectUnsupportedChainError(), null],
 ] as const)(
   'DEFECT approval failure %s preserves the route answer and finishes',
-  async (message, reason) => {
+  async (error, reason) => {
     const view = await mount();
     const sendError = jest.spyOn(coordinator, 'sendError');
-    mockApprove.mockRejectedValueOnce(new Error(message));
+    mockApprove.mockRejectedValueOnce(error);
     await approve(view);
     if (reason) expect(sendError).toHaveBeenCalledWith(ref, reason);
     else expect(sendError).not.toHaveBeenCalled();
-    expect(Alert.alert).toHaveBeenCalledWith('Error', message);
+    expect(Alert.alert).toHaveBeenCalledWith('Error', error.message);
     expect(queue.getSnapshot().head).toBeNull();
     // A connection that failed after the decision never reads as a success.
     expect(queue.getSnapshot().result?.title).toBe('abandoned');
   }
 );
+it('DEFECT a proposal naming only unsupported networks settles unsupported-chain and finishes silently', async () => {
+  params = {
+    proposal: {
+      ...proposal,
+      requiredNamespaces: {},
+      optionalNamespaces: {
+        algorand: {
+          chains: ['algorand:mFgazF-2uRS1tMiL9dsj01hJGySEmPN2'],
+          methods: [],
+          events: [],
+        },
+      },
+    } as unknown as typeof proposal,
+  };
+  const settle = jest.spyOn(coordinator, 'settle');
+  const view = await render(body());
+  await waitFor(() => expect(queue.getSnapshot().head).toBeNull());
+  expect(settle).toHaveBeenCalledTimes(1);
+  expect(settle).toHaveBeenCalledWith(ref, 'unsupported-chain');
+  expect(queue.getSnapshot().result?.title).toBe('unsupported-chain');
+  expect(session.lastReason).toBe('unsupported-chain');
+  expect(view.queryByRole('button', { name: 'Connect' })).toBeNull();
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(mockApprove).not.toHaveBeenCalled();
+});
 it('DEFECT the host stops drawing a drawn proposal: it settles abandoned once and ends the head', async () => {
   const view = await render(<WalletConnectHost />);
   await waitFor(() =>

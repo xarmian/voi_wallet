@@ -332,7 +332,7 @@ const COUNTS: Record<string, number> = {
   [signingFile]: 7,
   [qr]: 5,
   [send]: 1,
-  'src/screens/walletconnect/SessionProposalScreen.tsx': 10,
+  'src/screens/walletconnect/SessionProposalScreen.tsx': 11,
   [bootstrap]: 1,
   [deeplink]: 12,
   [sessions]: 3,

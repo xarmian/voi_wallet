@@ -1,4 +1,4 @@
-import { SignClientTypes } from '@walletconnect/types';
+import { ISignClient, SignClientTypes } from '@walletconnect/types';
 import {
   getSdkError,
   buildApprovedNamespaces,
@@ -33,7 +33,7 @@ import {
   isSessionExpired,
   getProposalChains,
   resolveProposalEligibility,
-  areAllRequiredChainsSupported,
+  isProposalUnofferable,
   normalizeV1Metadata,
   parseAccountAddress,
   advertisedMethods,
@@ -92,6 +92,15 @@ export class WalletConnectRestartRequiredError extends Error {
   constructor() {
     super('Restart the app to connect to dApps again.');
     this.name = 'WalletConnectRestartRequiredError';
+  }
+}
+
+export class WalletConnectUnsupportedChainError extends Error {
+  constructor() {
+    super(
+      "This dApp asked to connect on a network Voi Wallet doesn't support."
+    );
+    this.name = 'WalletConnectUnsupportedChainError';
   }
 }
 
@@ -932,33 +941,13 @@ export class WalletConnectService extends EventEmitter {
       const allowUnsupportedNetworks =
         useExperimentalStore.getState().allowUnsupportedNetworks;
 
-      if (!allowUnsupportedNetworks) {
-        // Default / strict mode: a proposal that REQUIRES any chain this wallet
-        // does not support is rejected outright — approving it would publish the
-        // wallet's addresses as signable on an unrecognized chain. Note this is
-        // the "ALL required supported" predicate, not "at least one".
-        if (!areAllRequiredChainsSupported(proposal)) {
-          // Send the dApp a protocol-level rejection, then surface the failure
-          // to the caller (SessionProposalScreen shows the thrown message).
-          this.refuseAfterWipe(epoch);
-          try {
-            await signClient.reject({
-              id: proposal.id,
-              reason: getSdkError('UNSUPPORTED_CHAINS'),
-            });
-          } catch (rejectError) {
-            console.error(
-              'Failed to reject unsupported-chain proposal:',
-              redactError(rejectError)
-            );
-          }
-          this.emit('session_rejected', proposal);
-          throw new Error(
-            'This dApp requires a network this wallet does not support. ' +
-              'To connect on an unrecognized network (e.g. a local devnet), ' +
-              'enable "Allow unsupported networks" in Experimental Features.'
-          );
-        }
+      // Default / strict mode (flag OFF): a proposal that REQUIRES any chain
+      // this wallet does not support is rejected outright — approving it would
+      // publish the wallet's addresses as signable on an unrecognized chain
+      // ("ALL required supported", not "at least one"). So is one that names
+      // chains of which none is supported: there is nothing to approve.
+      if (isProposalUnofferable(proposal, allowUnsupportedNetworks)) {
+        await this.refuseUnsupportedChains(signClient, proposal, epoch);
       }
       let chainsToInclude = getProposalChains(
         proposal,
@@ -1039,6 +1028,16 @@ export class WalletConnectService extends EventEmitter {
         methods: approvedNamespaces.algorand?.methods?.length ?? 0,
       });
 
+      // The SDK refuses to approve without a namespace that carries accounts;
+      // answer the dApp as an unsupported-chain proposal instead.
+      if (
+        !Object.values(approvedNamespaces).some(
+          (namespace) => namespace.accounts?.length > 0
+        )
+      ) {
+        await this.refuseUnsupportedChains(signClient, proposal, epoch);
+      }
+
       this.refuseAfterWipe(epoch);
       let session: { topic: string };
       try {
@@ -1070,12 +1069,42 @@ export class WalletConnectService extends EventEmitter {
       this.emit('session_approved', sessionWithMetadata);
       this.emit('sessions_changed');
     } catch (error) {
-      if (error instanceof WalletConnectRestartRequiredError) throw error;
+      if (
+        error instanceof WalletConnectRestartRequiredError ||
+        error instanceof WalletConnectUnsupportedChainError
+      )
+        throw error;
       console.error('Failed to approve session:', redactError(error));
       throw new Error(
         `Session approval failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
     }
+  }
+
+  /**
+   * Answer the dApp with a protocol-level UNSUPPORTED_CHAINS rejection, then
+   * surface the failure to the caller, which shows the thrown message and
+   * sends no answer of its own.
+   */
+  private async refuseUnsupportedChains(
+    signClient: Pick<ISignClient, 'reject'>,
+    proposal: SessionProposal,
+    epoch: number
+  ): Promise<never> {
+    this.refuseAfterWipe(epoch);
+    try {
+      await signClient.reject({
+        id: proposal.id,
+        reason: getSdkError('UNSUPPORTED_CHAINS'),
+      });
+    } catch (rejectError) {
+      console.error(
+        'Failed to reject unsupported-chain proposal:',
+        redactError(rejectError)
+      );
+    }
+    this.emit('session_rejected', proposal);
+    throw new WalletConnectUnsupportedChainError();
   }
 
   async rejectSession(proposal: SessionProposal): Promise<void> {
