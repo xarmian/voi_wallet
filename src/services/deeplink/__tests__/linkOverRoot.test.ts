@@ -450,6 +450,43 @@ describe('links over the root stack', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
+  // The link's author chooses assetName, and Receive shows it in its title:
+  // it arrives as safe text (bidi controls and separators become spaces,
+  // invisible characters go, cut to 60), and a name left empty is dropped.
+  it.each([
+    [
+      'a bidi override becomes a space',
+      'AB%E2%80%AECD',
+      { assetName: 'AB CD' },
+    ],
+    ['a zero-width space is removed', 'V%E2%80%8BOI', { assetName: 'VOI' }],
+    [
+      'a name of only invisible characters is dropped',
+      '%E2%80%8B%E2%80%AE',
+      {},
+    ],
+    ['an ordinary name is unchanged', 'VOI', { assetName: 'VOI' }],
+    ['a long name is cut to 60', 'X'.repeat(70), { assetName: 'X'.repeat(60) }],
+  ])("a legacy receive link's assetName: %s", async (_case, encoded, name) => {
+    const nav = open(['Main']);
+    expect(
+      await service.testDeepLink(`voi://receive?assetName=${encoded}&assetId=5`)
+    ).toBe(true);
+    expect(nav.navigate).toHaveBeenCalledTimes(1);
+    expect(nav.navigate).toHaveBeenCalledWith('Main', {
+      screen: 'Home',
+      params: {
+        state: {
+          routes: [
+            { name: 'HomeMain' },
+            { name: 'Receive', params: { ...name, assetId: 5 } },
+          ],
+        },
+      },
+    });
+    expect(alert).not.toHaveBeenCalled();
+  });
+
   it('with the review host showing a request, a keyreg link is refused', async () => {
     snapshot = { head: { ref: { id: 1 } }, result: null };
     const nav = open(['Main']);

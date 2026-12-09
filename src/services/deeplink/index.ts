@@ -28,6 +28,7 @@ import {
   v1ProposalRefFor,
 } from '@/services/walletconnect/requestRefs';
 import { redactSensitiveForLog, redactError } from '@/utils/logRedaction';
+import { safeDappText } from '@/utils/dappText';
 import {
   isArc0090Uri,
   parseArc0090Uri,
@@ -1514,7 +1515,10 @@ export class DeepLinkService {
             assetId?: number;
             accountId?: string;
           } = {};
-          if (assetName) receiveParams.assetName = assetName;
+          // The link's author chooses assetName, and Receive shows it in its
+          // title: keep it as safe text, and drop a name left empty.
+          const name = safeDappText(assetName);
+          if (name) receiveParams.assetName = name;
           if (assetId && /^\d+$/.test(assetId)) {
             const id = Number(assetId);
             if (Number.isSafeInteger(id)) receiveParams.assetId = id;
