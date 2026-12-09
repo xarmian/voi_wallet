@@ -49,6 +49,7 @@ import {
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { useExperimentalStore } from '@/store/experimentalStore';
 import {
   deriveFalcon,
   falconPublicKeyHex,
@@ -1552,12 +1553,17 @@ export async function restoreExperimental(
   flags: BackupExperimentalFlags
 ): Promise<void> {
   try {
-    // Zustand persist format
+    // Zustand persist format. A backup carries only the feature flags; the
+    // developer flags (unsupported networks, test networks) keep this
+    // device's values rather than being reset to off.
+    const current = useExperimentalStore.getState();
     const experimentalState = {
       state: {
         swapEnabled: flags.swapEnabled || false,
         messagingEnabled: flags.messagingEnabled || false,
         stakingEnabled: flags.stakingEnabled || false,
+        allowUnsupportedNetworks: current.allowUnsupportedNetworks,
+        showTestNetworks: current.showTestNetworks,
       },
       version: 0,
     };
@@ -1566,6 +1572,10 @@ export async function restoreExperimental(
       STORAGE_KEYS.EXPERIMENTAL,
       JSON.stringify(experimentalState)
     );
+    // The store hydrated at launch and does not read storage again: load the
+    // restored record now, so the flags take effect without a restart and a
+    // later toggle does not write the old values back over them.
+    await useExperimentalStore.persist.rehydrate();
   } catch (error) {
     console.warn('Failed to restore experimental flags:', error);
   }
