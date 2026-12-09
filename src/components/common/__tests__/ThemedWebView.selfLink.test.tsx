@@ -249,6 +249,25 @@ test('a page on another origin still opens in the system browser', async () => {
   expect(openURL).toHaveBeenCalledWith('https://other.example/');
 });
 
+test('a page on another origin that fails to open warns without the link', async () => {
+  const link =
+    'https://www.getvoi.app/wc?uri=wc%3Aabc%402%3Frelay-protocol%3Dirn%26symKey%3D00';
+  custom.mockReturnValue(undefined);
+  openURL.mockRejectedValue(new Error(`Unable to open URL: ${link}`));
+  await renderLoaded();
+  expect(navigate(link)).toBe(false);
+  await flush();
+  expect(openURL).toHaveBeenCalledWith(link);
+  expect(warn).toHaveBeenCalledTimes(1);
+  // Fixed text only: the error names the link.
+  expect(
+    warn.mock.calls[0].every((arg: unknown) => typeof arg === 'string')
+  ).toBe(true);
+  const printed = JSON.stringify(warn.mock.calls);
+  expect(printed).not.toContain('symKey');
+  expect(printed).not.toContain('getvoi.app');
+});
+
 describe('passesDefaultWhitelist matches the library default whitelist', () => {
   it.each([
     ['https://dapp.example/', true],
