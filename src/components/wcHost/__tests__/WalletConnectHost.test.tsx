@@ -5,6 +5,7 @@ import {
   StyleSheet,
   BackHandler,
   Linking,
+  Platform,
 } from 'react-native';
 import { NetworkId } from '@/types/network';
 import { getNetworkConfig, setCustomNetworks } from '@/services/network/config';
@@ -16,6 +17,10 @@ import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import type { ReviewBinding } from '@/services/walletconnect/reviewBinding';
 import type { SigningReviewParams } from '@/services/walletconnect/signRequestController';
+import {
+  clearLinkMarks,
+  noteOsLink,
+} from '@/services/walletconnect/returnToDapp';
 import { getHeadSession } from '../headSession';
 import WalletConnectHost from '../WalletConnectHost';
 
@@ -495,5 +500,179 @@ describe('the signed card', () => {
       )
     ).toBeTruthy();
     expect(JSON.stringify(view.toJSON())).not.toMatch(/[\u202E\u200F]/);
+  });
+});
+
+describe('return to the dApp', () => {
+  const originalOS = Platform.OS;
+  const TOPIC = 'linked-session';
+  let exitApp: jest.SpyInstance;
+  let openURL: jest.SpyInstance;
+  beforeEach(() => {
+    clearLinkMarks();
+    exitApp = jest.spyOn(BackHandler, 'exitApp').mockImplementation(() => {});
+    openURL = jest
+      .spyOn(Linking, 'openURL')
+      .mockResolvedValue(undefined as never);
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    Platform.OS = originalOS;
+    clearLinkMarks();
+  });
+
+  function pushRequest(topic: string, id: number, dapp?: object) {
+    queue.push({
+      ref: { version: 2, kind: 'request', topic, id },
+      payload: {},
+      firstSeenMs: Date.now(),
+      dapp,
+    });
+  }
+
+  async function showResult({
+    os = 'android',
+    arrived = true,
+    returnScheme,
+    name = 'Sample dApp',
+    waiting = 0,
+  }: {
+    os?: 'ios' | 'android';
+    arrived?: boolean;
+    returnScheme?: string;
+    name?: string;
+    waiting?: number;
+  } = {}) {
+    Platform.OS = os;
+    if (arrived) noteOsLink(`wc:abc@2/wc?requestId=1&sessionTopic=${TOPIC}`);
+    pushRequest(TOPIC, 1, {
+      name,
+      url: 'https://sample.example',
+      ...(returnScheme ? { returnScheme } : {}),
+    });
+    for (let i = 0; i < waiting; i++) pushRequest('other', 10 + i);
+    queue.closeHead(queue.getSnapshot().head!.ref, 'declined');
+    return render(<WalletConnectHost />);
+  }
+
+  it('android, arrived by link: Back to the dApp moves the wallet back and clears the card; Done stays', async () => {
+    const view = await showResult();
+    expect(view.getByText('fixture result')).toBeTruthy();
+    expect(view.getByText('Done')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(view.getByText('Back to Sample dApp'));
+    });
+    expect(exitApp).toHaveBeenCalledTimes(1);
+    expect(openURL).not.toHaveBeenCalled();
+    expect(queue.getSnapshot().result).toBeNull();
+  });
+
+  it('Done beside the return clears the card and returns nowhere', async () => {
+    const view = await showResult();
+    await act(async () => {
+      fireEvent.press(view.getByText('Done'));
+    });
+    expect(queue.getSnapshot().result).toBeNull();
+    expect(exitApp).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('not arrived by link: only Done', async () => {
+    const view = await showResult({ arrived: false });
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.queryByText(/Return to/)).toBeNull();
+    expect(view.getByText('Done')).toBeTruthy();
+  });
+
+  it('a request waiting: only Next request', async () => {
+    const view = await showResult({ waiting: 1 });
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.queryByText('Done')).toBeNull();
+    expect(view.getByText('Next request')).toBeTruthy();
+  });
+
+  it('a request arriving while the card shows replaces the return with Next request', async () => {
+    const view = await showResult();
+    expect(view.getByText('Back to Sample dApp')).toBeTruthy();
+    await act(async () => {
+      pushRequest('other', 10);
+    });
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.queryByText('Done')).toBeNull();
+    expect(view.getByText('Next request')).toBeTruthy();
+  });
+
+  it('ios with a native scheme: Back opens the scheme alone, then clears the card', async () => {
+    const view = await showResult({ os: 'ios', returnScheme: 'mydapp' });
+    await act(async () => {
+      fireEvent.press(view.getByText('Back to Sample dApp'));
+    });
+    expect(openURL).toHaveBeenCalledTimes(1);
+    expect(openURL).toHaveBeenCalledWith('mydapp://');
+    expect(exitApp).not.toHaveBeenCalled();
+    expect(queue.getSnapshot().result).toBeNull();
+  });
+
+  it('ios: while the open is pending both buttons are disabled', async () => {
+    let finish!: () => void;
+    openURL.mockImplementation(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+    const dismiss = jest.spyOn(queue, 'dismissResult');
+    const view = await showResult({ os: 'ios', returnScheme: 'mydapp' });
+    await act(async () => {
+      fireEvent.press(view.getByText('Back to Sample dApp'));
+    });
+    await act(async () => {
+      fireEvent.press(view.getByText('Back to Sample dApp'));
+      fireEvent.press(view.getByText('Done'));
+    });
+    expect(openURL).toHaveBeenCalledTimes(1);
+    expect(dismiss).not.toHaveBeenCalled();
+    await act(async () => {
+      finish();
+    });
+    expect(queue.getSnapshot().result).toBeNull();
+  });
+
+  it('ios: a refused open says so and the card keeps only Done', async () => {
+    openURL.mockRejectedValue(new Error('Unable to open URL: mydapp://'));
+    const view = await showResult({ os: 'ios', returnScheme: 'mydapp' });
+    await act(async () => {
+      fireEvent.press(view.getByText('Back to Sample dApp'));
+    });
+    expect(
+      view.getByText("Couldn't open Sample dApp. Return to it yourself.")
+    ).toBeTruthy();
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.getAllByText('Done')).toHaveLength(1);
+    expect(queue.getSnapshot().result).not.toBeNull();
+    await act(async () => {
+      fireEvent.press(view.getByText('Done'));
+    });
+    expect(queue.getSnapshot().result).toBeNull();
+  });
+
+  it('ios with no native scheme: a hint line, no button to return', async () => {
+    const view = await showResult({ os: 'ios' });
+    expect(view.getByText('Return to Sample dApp to continue.')).toBeTruthy();
+    expect(view.queryByText(/Back to/)).toBeNull();
+    expect(view.getByText('Done')).toBeTruthy();
+  });
+
+  it('bidi and control characters are stripped from the name on the button', async () => {
+    const view = await showResult({ name: '\u202ESample\u200F' });
+    expect(view.getByText('Back to Sample')).toBeTruthy();
+    expect(JSON.stringify(view.toJSON())).not.toMatch(/[\u202E\u200F]/);
+  });
+
+  it('a long name is cut to 24 characters', async () => {
+    const view = await showResult({ name: 'A'.repeat(30) });
+    expect(view.getByText(`Back to ${'A'.repeat(24)}…`)).toBeTruthy();
+  });
+
+  it('a dApp with no name is named by its host', async () => {
+    const view = await showResult({ name: '' });
+    expect(view.getByText('Back to sample.example')).toBeTruthy();
   });
 });

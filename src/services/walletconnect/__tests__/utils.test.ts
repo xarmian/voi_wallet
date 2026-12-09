@@ -755,6 +755,36 @@ describe('sanitizeMetadata', () => {
     expect(out.icons).toEqual([]);
     expect(out.name).toBe('X');
   });
+
+  it('keeps a string redirect.native and drops universal and linkMode', () => {
+    const out = sanitizeMetadata({
+      name: 'X',
+      redirect: {
+        native: 'mydapp://pay',
+        universal: 'https://dapp.example/return',
+        linkMode: true,
+      },
+    });
+    expect(out.redirect).toEqual({ native: 'mydapp://pay' });
+  });
+
+  it.each([
+    ['a non-string native', { native: 42 }],
+    ['an oversized native', { native: 'mydapp://' + 'a'.repeat(504) }],
+    ['a redirect with only universal', { universal: 'https://dapp.example' }],
+    ['a non-object redirect', 'mydapp://'],
+  ])('drops %s', (_name, redirect) => {
+    const out = sanitizeMetadata({ name: 'X', redirect });
+    expect(out).not.toHaveProperty('redirect');
+  });
+
+  it('keeps a native of exactly 512 characters', () => {
+    const native = 'mydapp://' + 'a'.repeat(503);
+    expect(native).toHaveLength(512);
+    expect(sanitizeMetadata({ redirect: { native } }).redirect).toEqual({
+      native,
+    });
+  });
 });
 
 // ===========================================================================

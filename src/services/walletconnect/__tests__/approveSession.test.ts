@@ -97,6 +97,7 @@ import {
   WalletConnectService,
   WalletConnectUnsupportedChainError,
 } from '../index';
+import { arrivedByLink, clearLinkMarks, noteOsLink } from '../returnToDapp';
 
 const account = (address: string): AccountMetadata =>
   ({
@@ -578,4 +579,45 @@ it('REGRESSION rejectProposal redacts failures and rethrows a session rejection 
     'relay unavailable'
   );
   log.mockRestore();
+});
+
+describe('return-to-dApp link marks', () => {
+  const sessionRef = {
+    version: 2 as const,
+    kind: 'request' as const,
+    topic: 'session-topic',
+    id: 1,
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    clearLinkMarks();
+    mockAllowUnsupportedNetworks = false;
+    jest.mocked(Keys.getSigningInfo).mockResolvedValue({
+      canSign: true,
+      signingAddress: 'AAAA',
+      isRekeyed: false,
+      scheme: 'ed25519' as const,
+    });
+  });
+  afterAll(() => clearLinkMarks());
+
+  it('approving a proposal whose pairing came by OS link marks the new session', async () => {
+    noteOsLink('wc:pairing-topic@2?relay-protocol=irn&symKey=00');
+    await WalletConnectService.getInstance().approveSession(
+      proposalWith([VOI]),
+      [account('AAAA')]
+    );
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+    expect(arrivedByLink(sessionRef)).toBe(true);
+  });
+
+  it('approving a proposal from an unmarked pairing marks nothing', async () => {
+    await WalletConnectService.getInstance().approveSession(
+      proposalWith([VOI]),
+      [account('AAAA')]
+    );
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+    expect(arrivedByLink(sessionRef)).toBe(false);
+  });
 });

@@ -1,5 +1,6 @@
 import type { RequestRef } from './requestCoordinator';
 import type { QueueDapp, QueueItem } from './requestQueue';
+import { returnSchemeOf } from './returnToDapp';
 
 export type ArrivalItem = Omit<QueueItem, 'arrivalSeq' | 'kind'>;
 
@@ -7,6 +8,7 @@ interface PeerMetadataLike {
   name?: unknown;
   url?: unknown;
   icons?: unknown;
+  redirect?: unknown;
 }
 
 interface SessionLike {
@@ -24,7 +26,7 @@ const text = (value: unknown): string | undefined =>
  */
 export function dappFromMetadata(meta: unknown): QueueDapp | undefined {
   if (!meta || typeof meta !== 'object') return undefined;
-  const { name, url, icons } = meta as PeerMetadataLike;
+  const { name, url, icons, redirect } = meta as PeerMetadataLike;
   const dapp: QueueDapp = {};
   const n = text(name);
   const u = text(url);
@@ -32,6 +34,12 @@ export function dappFromMetadata(meta: unknown): QueueDapp | undefined {
   if (n) dapp.name = n;
   if (u) dapp.url = u;
   if (icon) dapp.icon = icon;
+  const returnScheme = returnSchemeOf(
+    redirect && typeof redirect === 'object'
+      ? (redirect as { native?: unknown }).native
+      : undefined
+  );
+  if (returnScheme) dapp.returnScheme = returnScheme;
   return Object.keys(dapp).length > 0 ? dapp : undefined;
 }
 

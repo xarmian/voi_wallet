@@ -535,13 +535,26 @@ export function truncateAddress(address: string, chars = 4): string {
   return `${address.slice(0, chars)}...${address.slice(-chars)}`;
 }
 
-export function sanitizeMetadata(metadata: any) {
-  return {
+/** Longest redirect.native kept from a dApp's metadata. */
+export const MAX_REDIRECT_NATIVE_LENGTH = 512;
+
+export function sanitizeMetadata(metadata: any): WalletConnectMetadata {
+  const sanitized: WalletConnectMetadata = {
     name: metadata?.name || 'Unknown dApp',
     description: metadata?.description || 'No description provided',
     url: metadata?.url || '',
     icons: Array.isArray(metadata?.icons) ? metadata.icons : [],
   };
+  // Only redirect.native is kept (the return to the dApp reads its scheme);
+  // redirect.universal and linkMode never reach app state.
+  const native: unknown = metadata?.redirect?.native;
+  if (
+    typeof native === 'string' &&
+    native.length <= MAX_REDIRECT_NATIVE_LENGTH
+  ) {
+    sanitized.redirect = { native };
+  }
+  return sanitized;
 }
 
 /**

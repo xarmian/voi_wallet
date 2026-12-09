@@ -14,6 +14,8 @@ export interface QueueDapp {
   name?: string;
   url?: string;
   icon?: string;
+  /** The validated scheme of the dApp's redirect.native (returnToDapp). */
+  returnScheme?: string;
 }
 
 export interface QueueItem {
@@ -231,9 +233,11 @@ export class RequestQueue {
     return true;
   }
 
-  dismissResult(): boolean {
+  /** With `ref`, only when that ref's result is the one shown. */
+  dismissResult(ref?: RequestRef): boolean {
     if (!this.snapshot.result || this.snapshot.waiting.length !== 0)
       return false;
+    if (ref && keyOf(this.snapshot.result.ref) !== keyOf(ref)) return false;
     this.update({ ...this.snapshot, result: null });
     return true;
   }

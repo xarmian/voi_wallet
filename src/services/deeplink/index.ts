@@ -20,6 +20,7 @@ import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import { feedQueue } from '@/services/walletconnect/feedQueue';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
+import { noteOsLink } from '@/services/walletconnect/returnToDapp';
 import {
   proposalArrival,
   requestArrival,
@@ -364,6 +365,9 @@ export class DeepLinkService {
    * runs once.
    */
   private deliverUrl(url: string): Promise<void> {
+    // Only links the OS delivers are noted for the return to the dApp; a
+    // scanned link (testDeepLink) is not.
+    noteOsLink(url);
     return this.routeQueue.deliver(`url:${url}`, async () => {
       await this.handleUrl(url);
     });

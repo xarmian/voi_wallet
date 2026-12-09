@@ -13,6 +13,36 @@ export function resultActionLabel(waiting: number): string {
   return waiting > 0 ? HOST_NEXT_LABEL : HOST_DONE_LABEL;
 }
 
+const RETURN_NAME_MAX = 24;
+
+/** The dApp's name for the return copy: its name, else its host, cut short. */
+function returnName(dapp: QueueDapp | undefined): string {
+  const host = dappHost(dapp);
+  const name =
+    safeDappText(dapp?.name ?? '') ||
+    (host === 'Unknown website' ? '' : safeDappText(host)) ||
+    'the dApp';
+  const chars = Array.from(name);
+  return chars.length > RETURN_NAME_MAX
+    ? `${chars.slice(0, RETURN_NAME_MAX).join('')}…`
+    : name;
+}
+
+/** The button that returns the person to the dApp. */
+export function returnLabel(dapp: QueueDapp | undefined): string {
+  return `Back to ${returnName(dapp)}`;
+}
+
+/** Shown when the wallet cannot return to the dApp itself. */
+export function returnHint(dapp: QueueDapp | undefined): string {
+  return `Return to ${returnName(dapp)} to continue.`;
+}
+
+/** Shown when opening the dApp failed. */
+export function returnFailedLine(dapp: QueueDapp | undefined): string {
+  return `Couldn't open ${returnName(dapp)}. Return to it yourself.`;
+}
+
 export function waitingLine(waiting: number): string | null {
   if (waiting <= 0) return null;
   return `${waiting} more request${waiting === 1 ? '' : 's'} waiting.`;
