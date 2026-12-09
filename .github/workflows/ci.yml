@@ -14,6 +14,9 @@ jobs:
   test:
     name: Lint & unit tests
     runs-on: ubuntu-latest
+    # A normal run takes about 10-18 minutes. The cap makes a hung run fail
+    # fast instead of holding the check for GitHub's 6-hour default.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -79,6 +82,9 @@ jobs:
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
+    # A normal run takes about 1-2 minutes. The cap makes a hung run fail
+    # fast instead of holding the check for GitHub's 6-hour default.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
