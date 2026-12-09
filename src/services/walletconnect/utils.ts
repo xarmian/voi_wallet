@@ -355,7 +355,37 @@ export function getProposalChains(
         ]),
       ]
     : detectRequestedChains(proposal);
-  return chains.length ? chains : supportedChainIds();
+  if (chains.length) return chains;
+  // Chains named but none supported: nothing to offer (flag OFF). Only a
+  // proposal that names no chain is offered the supported ones.
+  if (!allowUnsupportedNetworks && proposalChains(proposal).length) return [];
+  return supportedChainIds();
+}
+
+/** Every chain a proposal names, required then optional. */
+function proposalChains(proposal: SessionProposal): string[] {
+  return [
+    ...namespaceChains(proposal.requiredNamespaces),
+    ...namespaceChains(proposal.optionalNamespaces),
+  ];
+}
+
+/**
+ * True when the wallet cannot offer this proposal with "Allow unsupported
+ * networks" OFF: a required chain is unsupported, or the proposal names
+ * chains of which none is supported. Always false with the flag ON. A
+ * proposal that names no chain is offerable (it is offered the supported
+ * chains).
+ */
+export function isProposalUnofferable(
+  proposal: SessionProposal,
+  allowUnsupportedNetworks: boolean
+): boolean {
+  if (allowUnsupportedNetworks) return false;
+  if (!areAllRequiredChainsSupported(proposal)) return true;
+  const named = proposalChains(proposal);
+  const supported = supportedChainIds();
+  return named.length > 0 && !named.some((chain) => supported.includes(chain));
 }
 
 /**

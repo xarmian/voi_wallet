@@ -33,6 +33,7 @@ import {
   SessionProposal,
   getNetworkNameByChainId,
   supportedChainIds,
+  WalletConnectUnsupportedChainError,
 } from '@/services/walletconnect';
 import { resolveV1Chain } from '@/services/walletconnect/v1/config';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
@@ -42,6 +43,7 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import {
   getNetworkByChainId,
   getProposalChains,
+  isProposalUnofferable,
   namespaceChains,
   resolveProposalEligibility,
 } from '@/services/walletconnect/utils';
@@ -97,6 +99,15 @@ export function ConnectReview({
 
   // Determine which version we're handling
   const isV1 = version === 1 || !!v1SessionRequest;
+  // A v2 proposal for networks the wallet doesn't offer is refused on load
+  // and its review is never drawn.
+  const unofferable =
+    !isV1 &&
+    !!proposal &&
+    isProposalUnofferable(
+      proposal,
+      useExperimentalStore.getState().allowUnsupportedNetworks
+    );
 
   const coordinator = RequestCoordinator.getInstance();
   const proposalId = proposal?.id;
@@ -268,6 +279,15 @@ export function ConnectReview({
         }
         setAdmitted(true);
       }
+      if (unofferable) {
+        // Answered as unsupported chains; the result card tells the person.
+        if (!decidedRef.current && ref) {
+          decidedRef.current = true;
+          void coordinator.settle(ref, 'unsupported-chain');
+          scoped.goBack();
+        }
+        return;
+      }
       const allAccounts = await MultiAccountWalletService.getAllAccounts();
       const v1Chain = resolveV1Chain(v1SessionRequest?.chainId);
       const chains = isV1
@@ -434,7 +454,11 @@ export function ConnectReview({
       console.error('Failed to approve session:', redactError(error));
       const message =
         error instanceof Error ? error.message : 'Failed to connect to dApp';
-      if (!approved && ref && !message.includes('requires a network')) {
+      if (
+        !approved &&
+        ref &&
+        !(error instanceof WalletConnectUnsupportedChainError)
+      ) {
         await coordinator.sendError(
           ref,
           message.includes('No signable accounts')
@@ -770,7 +794,7 @@ export function ConnectReview({
           biometricEnabled={authState.biometricEnabled}
           onReject={handleReject}
         />
-      ) : (
+      ) : unofferable ? null : (
         <>
           <ScrollView
             style={styles.scrollView}

@@ -27,6 +27,9 @@ import { SessionProposal } from '../types';
 const VOI = VOI_CHAIN_DATA.chainId;
 const ALGO = ALGORAND_MAINNET_CHAIN_DATA.chainId;
 const UNSUPPORTED = 'eip155:1';
+const BETANET = 'algorand:mFgazF-2uRS1tMiL9dsj01hJGySEmPN2';
+const UNSUPPORTED_MESSAGE =
+  "This dApp asked to connect on a network Voi Wallet doesn't support.";
 
 // index.ts imports AsyncStorage at load time; use the library's official jest
 // mock so the native module resolves under the test runtime.
@@ -90,7 +93,10 @@ jest.mock('@/services/walletconnect/v1', () => ({
   },
 }));
 
-import { WalletConnectService } from '../index';
+import {
+  WalletConnectService,
+  WalletConnectUnsupportedChainError,
+} from '../index';
 
 const account = (address: string): AccountMetadata =>
   ({
@@ -151,11 +157,14 @@ describe('WalletConnectService.approveSession — config-gated chain policy', ()
 
   describe('flag OFF (default, strict per-chain policy)', () => {
     it('REJECTS a proposal whose required chains include an unsupported chain', async () => {
-      await expect(
-        service.approveSession(proposalWith([VOI, UNSUPPORTED]), [
-          account('AAAA'),
-        ])
-      ).rejects.toThrow(/Session approval failed/);
+      const approval = service.approveSession(
+        proposalWith([VOI, UNSUPPORTED]),
+        [account('AAAA')]
+      );
+      await expect(approval).rejects.toBeInstanceOf(
+        WalletConnectUnsupportedChainError
+      );
+      await expect(approval).rejects.toThrow(UNSUPPORTED_MESSAGE);
 
       // The dApp gets a protocol-level rejection with the UNSUPPORTED_CHAINS
       // reason, and the session is NOT approved.
@@ -177,8 +186,64 @@ describe('WalletConnectService.approveSession — config-gated chain policy', ()
 
       await expect(
         service.approveSession(proposal, [account('AAAA')])
-      ).rejects.toThrow(/Session approval failed/);
+      ).rejects.toBeInstanceOf(WalletConnectUnsupportedChainError);
       expect(mockApprove).not.toHaveBeenCalled();
+    });
+
+    // Rejects the proposal as UNSUPPORTED_CHAINS and throws the unwrapped
+    // error, never reaching the SDK approval or the account checks.
+    const expectUnsupportedRefusal = async (approval: Promise<void>) => {
+      const error = await approval.then(
+        () => {
+          throw new Error('approveSession resolved');
+        },
+        (thrown: unknown) => thrown
+      );
+      expect(error).toBeInstanceOf(WalletConnectUnsupportedChainError);
+      expect((error as Error).message).toBe(UNSUPPORTED_MESSAGE);
+      expect((error as Error).message).not.toMatch(
+        /Session approval failed|Missing or invalid|No signable accounts/
+      );
+      expect(mockReject).toHaveBeenCalledTimes(1);
+      expect((mockReject.mock.calls as any)[0][0]).toEqual({
+        id: 1,
+        reason: { code: 5100, message: 'UNSUPPORTED_CHAINS' },
+      });
+      expect(mockApprove).not.toHaveBeenCalled();
+    };
+
+    it('REJECTS a proposal naming only an unsupported optional chain, before the account checks', async () => {
+      const rejected = jest.fn();
+      service.on('session_rejected', rejected);
+      try {
+        await expectUnsupportedRefusal(
+          service.approveSession(proposalWith(undefined, [BETANET]), [
+            account('AAAA'),
+          ])
+        );
+        expect(rejected).toHaveBeenCalledTimes(1);
+      } finally {
+        service.off('session_rejected', rejected);
+      }
+      expect(Keys.getSigningInfo).not.toHaveBeenCalled();
+    });
+
+    it('REJECTS a proposal requiring an unsupported chain with the unsupported-chain error', async () => {
+      await expectUnsupportedRefusal(
+        service.approveSession(proposalWith([BETANET], [VOI]), [
+          account('AAAA'),
+        ])
+      );
+      expect(Keys.getSigningInfo).not.toHaveBeenCalled();
+    });
+
+    it('REJECTS when the approved namespaces come out empty, without calling approve', async () => {
+      const { buildApprovedNamespaces } = require('@walletconnect/utils');
+      buildApprovedNamespaces.mockImplementationOnce(() => ({}));
+      await expectUnsupportedRefusal(
+        service.approveSession(proposalWith([VOI], [ALGO]), [account('AAAA')])
+      );
+      expect(buildApprovedNamespaces).toHaveBeenCalledTimes(1);
     });
 
     it('APPROVES a supported-only proposal, DROPPING unsupported OPTIONAL chains', async () => {
@@ -215,6 +280,15 @@ describe('WalletConnectService.approveSession — config-gated chain policy', ()
       const chains = approvedChains();
       expect(chains).toContain(UNSUPPORTED);
       expect(chains).toContain(VOI);
+    });
+
+    it('does not refuse up front when only unsupported chains are named', async () => {
+      await service.approveSession(proposalWith(undefined, [BETANET]), [
+        account('AAAA'),
+      ]);
+      expect(mockReject).not.toHaveBeenCalled();
+      expect(mockApprove).toHaveBeenCalledTimes(1);
+      expect(approvedChains()).toEqual([BETANET]);
     });
 
     it('unions unsupported OPTIONAL chains too', async () => {
@@ -417,7 +491,7 @@ describe('chain-keyed required namespace (real SDK namespace builder)', () => {
         keyedProposal(UNKNOWN_ALGORAND),
         [account('RK')]
       )
-    ).rejects.toThrow(/Session approval failed/);
+    ).rejects.toBeInstanceOf(WalletConnectUnsupportedChainError);
     expect((mockReject.mock.calls as any)[0][0].reason.message).toBe(
       'UNSUPPORTED_CHAINS'
     );

@@ -47,10 +47,8 @@ describe('test networks hidden', () => {
       ALGO,
     ]);
     expect(areAllRequiredChainsSupported(proposal([VOI, TESTNET]))).toBe(false);
-    expect(getProposalChains(proposal([], [TESTNET]), false)).toEqual([
-      VOI,
-      ALGO,
-    ]);
+    // A proposal naming only the hidden test chain is offered nothing.
+    expect(getProposalChains(proposal([], [TESTNET]), false)).toEqual([]);
   });
 
   it('still names the test chain', () => {

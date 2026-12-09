@@ -88,7 +88,13 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 jest.mock('@walletconnect/utils', () => ({
   getSdkError: () => ({ code: 6000, message: 'disconnected' }),
-  buildApprovedNamespaces: () => ({ algorand: { chains: [], accounts: [] } }),
+  // Echo the wallet's namespaces: an approval with no accounts is refused
+  // before the SDK call.
+  buildApprovedNamespaces: ({
+    supportedNamespaces,
+  }: {
+    supportedNamespaces: unknown;
+  }) => supportedNamespaces,
 }));
 jest.mock('../utils', () => ({
   ...jest.requireActual('../utils'),
