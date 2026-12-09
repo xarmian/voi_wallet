@@ -31,6 +31,7 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import NFTGridView from '@/components/nft/NFTGridView';
 import CollectionBrowser from '@/components/nft/CollectionBrowser';
 import { useTheme } from '@/contexts/ThemeContext';
+import { safeDappText } from '@/utils/dappText';
 import { networkWithCapability } from '@/services/network/config';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -391,7 +392,7 @@ export default function NFTScreen() {
                 ]}
                 numberOfLines={1}
               >
-                {selectedCollection.name}
+                {safeDappText(selectedCollection.name)}
               </Text>
               <Text
                 style={[
@@ -538,7 +539,7 @@ export default function NFTScreen() {
             viewMode === 'my-nfts'
               ? `${myNFTs.length} NFT${myNFTs.length !== 1 ? 's' : ''}`
               : viewMode === 'collection-tokens' && selectedCollection
-                ? selectedCollection.name
+                ? safeDappText(selectedCollection.name)
                 : 'Browse Collections'
           }
           onAccountSelectorPress={() => setIsAccountModalVisible(true)}

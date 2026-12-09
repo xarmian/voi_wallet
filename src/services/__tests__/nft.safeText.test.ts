@@ -132,8 +132,8 @@ describe('NFT metadata and collection names are safe text', () => {
       metadata: {
         name: 'n',
         properties: {
-          'rar‮ity': 'Le​gend ary',
-          '​⁦': 'hidden',
+          'rar\u202eity': 'Le\u200bgend\u2028ary',
+          '\u200b\u2066': 'hidden',
           level: 3,
         },
       },
@@ -141,6 +141,40 @@ describe('NFT metadata and collection names are safe text', () => {
     expect(NFTService.formatProperties(nft)).toEqual([
       { key: 'Rar ity', value: 'Legend ary' },
       { key: 'Level', value: '3' },
+    ]);
+  });
+
+  it('turns a non-string collection name into null', async () => {
+    fetchMock.mockImplementationOnce(() =>
+      jsonResponse({
+        'current-round': 1,
+        'total-count': 2,
+        collections: [
+          { contractId: 3, name: { evil: true }, totalSupply: 1 },
+          { contractId: 4, name: 42, totalSupply: 1 },
+        ],
+      })
+    );
+    const result = await NFTService.fetchCollections();
+    expect(result.collections[0].name).toBeNull();
+    expect(result.collections[1].name).toBeNull();
+  });
+
+  it('does not throw on a property value whose conversion to text throws', () => {
+    const nft = {
+      contractId: 1,
+      tokenId: '16',
+      metadata: {
+        name: 'n',
+        properties: JSON.parse(
+          '{"rarity":{"toString":"bad"},"tags":["a","b"],"ok":true}'
+        ),
+      },
+    } as unknown as NFTToken;
+    expect(NFTService.formatProperties(nft)).toEqual([
+      { key: 'Rarity', value: '' },
+      { key: 'Tags', value: 'a,b' },
+      { key: 'Ok', value: 'true' },
     ]);
   });
 });

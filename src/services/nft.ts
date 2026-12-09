@@ -11,6 +11,17 @@ import { NFT_CONSTANTS, NFT_ERROR_MESSAGES } from '@/constants/nft';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 import { safeDappText, stripDappText } from '@/utils/dappText';
 
+// A property value from token metadata as text. Metadata is parsed JSON, so a
+// value can be an object whose `toString` is not a function, which makes
+// String() throw; such a value reads as empty instead.
+function propertyText(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '';
+  }
+}
+
 export class NFTService {
   /**
    * Validate Algorand address format
@@ -227,7 +238,7 @@ export class NFTService {
         return [
           {
             key: key.charAt(0).toUpperCase() + key.slice(1),
-            value: stripDappText(String(value)),
+            value: stripDappText(propertyText(value)),
           },
         ];
       }
@@ -284,13 +295,15 @@ export class NFTService {
         currentRound: data['current-round'],
         totalCount: data['total-count'],
         nextToken: data['next-token'],
-        // Collection names are creator-chosen too; a missing (null) name is
-        // kept as is, since callers filter on it.
-        collections: data.collections.map((collection) =>
-          typeof collection.name === 'string'
-            ? { ...collection, name: stripDappText(collection.name) }
-            : collection
-        ),
+        // Collection names are creator-chosen too. A missing or non-string
+        // name becomes null, which callers filter on.
+        collections: data.collections.map((collection) => ({
+          ...collection,
+          name:
+            typeof collection.name === 'string'
+              ? stripDappText(collection.name)
+              : null,
+        })),
       };
     } catch (error) {
       console.error('Error fetching collections:', error);
