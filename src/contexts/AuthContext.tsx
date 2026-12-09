@@ -10,6 +10,7 @@ import React, {
 import { AppState, Platform, AppStateStatus } from 'react-native';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { reconcileCrossStoreHalfState } from '@/services/wallet/crossStoreReconcile';
+import { runPostUnlockSweep } from '@/services/wallet/postUnlockSweep';
 import { AccountSecureStorage } from '@/services/secure';
 import {
   isPinSetupPending,
@@ -1202,11 +1203,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           lastActivity: Date.now(),
         }));
         updateActivity();
-        // Fire-and-forget post-unlock migration sweep (DOC-137 §4.5 trigger 2,
-        // PR5): upgrade idle device-key (Format A) accounts to the user-secret
-        // v2 wrap under the just-verified secret. Sequential + vault-fresh per
-        // account; NEVER blocks the unlock, all failures swallowed internally.
-        void AccountSecureStorage.migrateAllAccountsToV2();
+        // Fire-and-forget post-unlock work: release the quarantine entries a
+        // wallet account owns (TASK-690), then the migration sweep (DOC-137
+        // §4.5 trigger 2, PR5), which upgrades idle device-key (Format A)
+        // accounts to the user-secret v2 wrap under the just-verified secret.
+        // Sequential + vault-fresh per account; NEVER blocks the unlock, all
+        // failures swallowed internally.
+        void runPostUnlockSweep();
         return true;
       }
 
@@ -1348,11 +1351,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           lastActivity: Date.now(),
         }));
         updateActivity();
-        // Fire-and-forget post-unlock migration sweep (DOC-137 §4.5 trigger 2,
-        // PR5): the vault was just populated from the biometric-convenience
-        // secret, so idle Format-A accounts can be upgraded to v2 under it. NEVER
-        // blocks the unlock; failures swallowed internally.
-        void AccountSecureStorage.migrateAllAccountsToV2();
+        // Fire-and-forget post-unlock work: release the quarantine entries a
+        // wallet account owns (TASK-690), then the migration sweep (DOC-137
+        // §4.5 trigger 2, PR5): the vault was just populated from the
+        // biometric-convenience secret, so idle Format-A accounts can be
+        // upgraded to v2 under it. NEVER blocks the unlock; failures swallowed
+        // internally.
+        void runPostUnlockSweep();
         return true;
       }
 

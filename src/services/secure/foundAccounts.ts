@@ -2,8 +2,14 @@
  * TASK-478: accounts whose keys were found on this device.
  *
  * The boot reconcile quarantines a key that no wallet account owns (an
- * interrupted create, a lost wallet record). This module is the only caller of
- * the storage methods that read or delete such a key:
+ * interrupted create, a lost wallet record). A wallet account's id is never a
+ * found key: once a wallet account owns a quarantined id (a restore stored it
+ * there), the boot reconcile and the post-unlock step take the id off the
+ * registry when its slot is empty or reads that account's own key
+ * (releaseWalletOwnedQuarantinedIds, TASK-690).
+ *
+ * This module is the only caller of the storage methods that read or delete
+ * such a key:
  *  - the summary reads no key: ids, presence of the found keys, and the public
  *    scan results. It reads no wallet account's slot either: whether a wallet
  *    account still holds its own key is the scan's recorded verdict;

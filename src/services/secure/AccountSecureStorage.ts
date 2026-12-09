@@ -1560,6 +1560,10 @@ export class AccountSecureStorage {
     // TASK-478: a quarantined key is read only by the found-accounts scan and
     // restore, behind a fresh authentication, so the sweep leaves it in the
     // envelope it was found in. A registry that cannot be read skips the sweep.
+    // TASK-690: an id a wallet account owns is not a found key; the boot
+    // reconcile and the post-unlock step (releaseWalletOwnedQuarantinedIds)
+    // take it off the registry once its slot is empty or reads the account's
+    // own key, so this sweep then migrates it like any other account.
     let skip: Set<string>;
     try {
       skip = new Set(await this.readQuarantinedIdsSalvaged());
@@ -3120,6 +3124,147 @@ export class AccountSecureStorage {
       if (next.length === 0) await storage.removeItem(this.QUARANTINED_IDS_KEY);
       else
         await storage.setItem(this.QUARANTINED_IDS_KEY, JSON.stringify(next));
+    });
+  }
+
+  /**
+   * TASK-690: take the quarantine-registry ids a wallet account now owns off
+   * the registry. A wallet account's id is never a found key (TASK-478's rule,
+   * foundAccounts.ts), but a restore can store a live account under an id the
+   * boot reconcile quarantined earlier, and while the registry names it the
+   * unlock sweep skips its key, which keeps its device-key envelope.
+   *
+   * For each registry id a wallet account owns, its slot is inspected once
+   * (inspectSlotUnderOneVaultState, no side effects). Released: an empty slot
+   * (any account type, listed or not), or a slot that reads back the
+   * account's own key when the type holds its own key and the id is on the
+   * account list. Kept: a slot holding another address's key (returned in
+   * `mismatched` and logged by id only), anything that does not open (a
+   * locked vault, a corrupt payload), a key under a watch, Ledger or
+   * remote-signer account, a key under an unlisted id, and any id whose
+   * inspection throws. Registry ids no wallet account owns are never touched.
+   *
+   * One key-mutation task, and every decision comes from reads taken inside
+   * it: the registry (strict; a failed or corrupt read releases nothing), the
+   * wallet accounts through `readWalletAccounts` and the account list (both
+   * bounded; a failure releases nothing). On a PIN device every stored key
+   * reads unreadable while the vault is locked, so the boot call releases
+   * only empty slots there and the post-unlock call releases key-matching
+   * ones.
+   *
+   * Writes the registry once when something is released (a failed write
+   * throws), then, best effort, drops the released ids from the found-accounts
+   * scan map and notice record. Slots, metadata, the account list, the
+   * journal, scan verdicts and unexplained-removal records are not touched.
+   */
+  static async releaseWalletOwnedQuarantinedIds(
+    readWalletAccounts: () => Promise<
+      readonly { id: string; type: AccountType | string; address: string }[]
+    >
+  ): Promise<{ released: string[]; mismatched: string[] }> {
+    return this.runKeyMutationExclusive(async () => {
+      const released: string[] = [];
+      const mismatched: string[] = [];
+      let registry: string[];
+      try {
+        registry = await this.readQuarantinedIdsStrict({
+          timeoutMs: this.KEYCHAIN_READ_TIMEOUT_MS,
+        });
+      } catch {
+        console.warn('[quarantine] registry unreadable; nothing released');
+        return { released, mismatched };
+      }
+      if (registry.length === 0) return { released, mismatched };
+
+      let walletAccounts: readonly {
+        id: string;
+        type: AccountType | string;
+        address: string;
+      }[];
+      let listedIds: Set<string>;
+      try {
+        walletAccounts = await this.withTimeout(
+          readWalletAccounts(),
+          this.KEYCHAIN_READ_TIMEOUT_MS,
+          'Wallet read'
+        );
+        if (!Array.isArray(walletAccounts)) return { released, mismatched };
+        listedIds = new Set(
+          await this.withTimeout(
+            this.readAccountListStrict(),
+            this.KEYCHAIN_READ_TIMEOUT_MS,
+            'quarantine release account list read'
+          )
+        );
+      } catch {
+        return { released, mismatched };
+      }
+
+      for (const id of registry) {
+        const owner = walletAccounts.find((account) => account?.id === id);
+        if (!owner) continue;
+        let state: SecretSlotInspection['state'];
+        try {
+          state = (
+            await this.inspectSlotUnderOneVaultState(
+              id,
+              owner.address,
+              keyKindOf(owner.type)
+            )
+          ).state;
+        } catch {
+          continue;
+        }
+        if (state === 'empty') {
+          released.push(id);
+        } else if (
+          state === 'key-matches' &&
+          accountTypeHoldsOwnKey(owner.type as AccountType) &&
+          listedIds.has(id)
+        ) {
+          released.push(id);
+        } else if (state === 'key-other') {
+          mismatched.push(id);
+          console.warn(
+            '[quarantine] wallet id holds another key; kept quarantined:',
+            id
+          );
+        }
+      }
+      if (released.length === 0) return { released, mismatched };
+
+      const drop = new Set(released);
+      const remaining = registry.filter((id) => !drop.has(id));
+      if (remaining.length === 0)
+        await storage.removeItem(this.QUARANTINED_IDS_KEY);
+      else
+        await storage.setItem(
+          this.QUARANTINED_IDS_KEY,
+          JSON.stringify(remaining)
+        );
+
+      try {
+        const scan = await this.readQuarantineScanTolerant();
+        let changed = false;
+        for (const id of released) {
+          if (Object.prototype.hasOwnProperty.call(scan, id)) {
+            delete scan[id];
+            changed = true;
+          }
+        }
+        if (changed) await this.writeQuarantineScanLocked(scan);
+      } catch {
+        console.warn('[quarantine] found-accounts record cleanup failed');
+      }
+      try {
+        const seen = await this.readFoundNoticeSeen();
+        const keep = seen.filter((id) => !drop.has(id));
+        if (keep.length !== seen.length)
+          await this.writeFoundNoticeSeenLocked(keep);
+      } catch {
+        console.warn('[quarantine] found-accounts record cleanup failed');
+      }
+      return { released, mismatched };
     });
   }
 
