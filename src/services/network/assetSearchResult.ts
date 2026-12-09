@@ -1,3 +1,5 @@
+import { safeDappText } from '@/utils/dappText';
+
 export interface AssetSearchResult {
   assetId: number;
   name: string;
@@ -30,8 +32,10 @@ export function toAssetSearchResult(
   const assetId = Number(asset.index);
   return {
     assetId,
-    name: params.name || `Asset ${assetId}`,
-    unitName: params.unitName || params['unit-name'] || '',
+    // Chosen by the asset's creator, so shown as safe text.
+    name: safeDappText(params.name) || `Asset ${assetId}`,
+    unitName:
+      safeDappText(params.unitName) || safeDappText(params['unit-name']),
     total: BigInt(params.total),
     decimals: Number(params.decimals),
     creator: String(params.creator),

@@ -19,6 +19,7 @@ import { getNetworkConfig } from '../network/config';
 import { NetworkId } from '@/types/network';
 import { getActiveNetworkId } from '@/services/network/activeNetwork';
 import { fetchBuffered } from '@/utils/fetchBuffered';
+import { safeDappText } from '@/utils/dappText';
 
 const TINYMAN_ASA_LIST_URL = 'https://asa-list.tinyman.org/assets.json';
 const CACHE_TTL = 15 * 60 * 1000; // 15 minutes
@@ -126,8 +127,9 @@ export class DeflexSwapService implements SwapProvider {
         .filter(([_, token]) => !token.deleted) // Filter out deleted tokens
         .map(([id, token]: [string, TinymanAsaToken]) => ({
           id: parseInt(id, 10),
-          symbol: token.unit_name || '',
-          name: token.name || '',
+          // Chosen by the token creator, so kept as safe text.
+          symbol: safeDappText(token.unit_name),
+          name: safeDappText(token.name),
           decimals: token.decimals || 0,
           logoUrl: token.logo?.png || token.logo?.svg,
           verified: true, // Tinyman list is curated

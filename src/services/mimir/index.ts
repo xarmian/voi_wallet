@@ -5,6 +5,7 @@ import { shouldSkipForOffline } from '@/services/network/offline';
 import { fetchBuffered, BufferedResponse } from '@/utils/fetchBuffered';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
+import { safeDappText } from '@/utils/dappText';
 
 export interface MimirAsset {
   name: string;
@@ -216,7 +217,15 @@ export class MimirApiService {
         throw new MimirApiError('Invalid response format from Mimir API');
       }
 
-      return data;
+      // Token names and symbols are chosen by the token creator.
+      return {
+        ...data,
+        balances: data.balances.map((balance) => ({
+          ...balance,
+          name: safeDappText(balance.name),
+          symbol: safeDappText(balance.symbol),
+        })),
+      };
     } catch (error) {
       if (error instanceof MimirApiError) {
         throw error;
@@ -408,7 +417,15 @@ export class MimirApiService {
         );
       }
 
-      return data;
+      // Token names and symbols are chosen by the token creator.
+      return {
+        ...data,
+        tokens: data.tokens.map((token) => ({
+          ...token,
+          name: safeDappText(token.name),
+          symbol: safeDappText(token.symbol),
+        })),
+      };
     } catch (error) {
       if (error instanceof MimirApiError) {
         throw error;

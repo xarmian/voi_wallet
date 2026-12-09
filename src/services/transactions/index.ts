@@ -57,6 +57,7 @@ import {
 import { ledgerTransportService } from '@/services/ledger/transport';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { useWalletStore } from '@/store/walletStore';
+import { safeDappText } from '@/utils/dappText';
 import { errorKind, redactError } from '@/utils/logRedaction';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
@@ -1147,8 +1148,8 @@ export class TransactionService {
                   .getAssetByID(params.assetId)
                   .do();
                 const assetName =
-                  assetInfo.params?.name ||
-                  assetInfo.params?.unitName ||
+                  safeDappText(assetInfo.params?.name) ||
+                  safeDappText(assetInfo.params?.unitName) ||
                   `Asset ${params.assetId}`;
                 errors.push(
                   `Recipient must opt-in to receive ${assetName} (Asset ID: ${params.assetId}). ` +

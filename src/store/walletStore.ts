@@ -46,6 +46,7 @@ import { invalidateAccountSubscribePasses } from '@/services/notifications/subsc
 import { realtimeService } from '@/services/realtime';
 import { redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
+import { safeDappText } from '@/utils/dappText';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   deriveRekeyState,
@@ -465,6 +466,27 @@ const persistBalanceCache = async (
   }
 };
 
+// Token names and symbols cached before they were made safe at ingest are read
+// as safe text when the cache hydrates the screen. Only the in-memory copy
+// changes; the stored cache is not rewritten.
+const safeCachedText = (value: unknown): string | undefined =>
+  safeDappText(value) || undefined;
+
+const safeCachedBalance = (balance: AccountBalance): AccountBalance => {
+  if (!Array.isArray(balance.assets)) return balance;
+  return {
+    ...balance,
+    assets: balance.assets.map((asset) => {
+      if (!asset || typeof asset !== 'object') return asset;
+      const safe = { ...asset };
+      for (const key of ['name', 'unitName', 'symbol'] as const) {
+        if (key in asset) safe[key] = safeCachedText(asset[key]);
+      }
+      return safe;
+    }),
+  };
+};
+
 const loadPersistedBalanceCache = async (): Promise<
   Record<string, PersistedBalanceData>
 > => {
@@ -747,7 +769,7 @@ export const useWalletStore = create<WalletState>()(
             ) {
               accountStates[account.id] = {
                 ...accountStates[account.id],
-                balance: persistedData.balance,
+                balance: safeCachedBalance(persistedData.balance),
                 balanceNetworkId: persistedData.networkId,
                 balanceLastUpdated: persistedData.lastUpdated,
               };

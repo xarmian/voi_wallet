@@ -14,6 +14,7 @@ import {
   TokensResponse,
 } from './types';
 import { fetchBuffered } from '@/utils/fetchBuffered';
+import { safeDappText } from '@/utils/dappText';
 
 const SNOWBALL_API_BASE_URL = 'https://api.snowballswap.com';
 const REQUEST_TIMEOUT = 10000; // 10 seconds
@@ -170,10 +171,13 @@ export class SnowballApiService {
         return this.tokensCache?.data || [];
       }
 
-      // Normalize token IDs to numbers
+      // Normalize token IDs to numbers; names and symbols are chosen by the
+      // token creator, so keep them as safe text.
       const normalizedTokens = tokens.map((token) => ({
         ...token,
         id: typeof token.id === 'string' ? parseInt(token.id, 10) : token.id,
+        symbol: safeDappText(token.symbol),
+        name: safeDappText(token.name),
       }));
 
       this.tokensCache = {
