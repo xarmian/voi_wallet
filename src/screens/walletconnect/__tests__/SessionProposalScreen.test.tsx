@@ -38,7 +38,10 @@ import {
   ALGORAND_MAINNET_CHAIN_DATA,
 } from '@/services/walletconnect/__tests__/chainFixtures';
 import { setTestNetworksShownResolver } from '@/services/network/config';
-import { WalletConnectUnsupportedChainError } from '@/services/walletconnect';
+import {
+  WalletConnectRestartRequiredError,
+  WalletConnectUnsupportedChainError,
+} from '@/services/walletconnect';
 
 const mockApprove = jest.fn();
 const mockV1Approve = jest.fn();
@@ -65,6 +68,11 @@ jest.mock('@/services/walletconnect', () => ({
       super(
         "This dApp asked to connect on a network Voi Wallet doesn't support."
       );
+    }
+  },
+  WalletConnectRestartRequiredError: class extends Error {
+    constructor() {
+      super('Restart the app to connect to dApps again.');
     }
   },
   WalletConnectService: {
@@ -196,6 +204,16 @@ const navigationStub = () => {
 import { ConnectReview } from '../SessionProposalScreen';
 import { routeReviewBinding } from '@/services/walletconnect/reviewBinding';
 
+// Every result the review shows through its binding, in order.
+const shownResult = jest.fn();
+// The route's result surface is an alert (it has no card): the only alert or
+// toast a review ending shows is the result itself, through the binding.
+const expectOnlyResult = (title: string, message: string) => {
+  expect(shownResult.mock.calls).toEqual([[title, message]]);
+  expect(jest.mocked(Alert.alert).mock.calls).toEqual([[title, message]]);
+  expect(Toast.show).not.toHaveBeenCalled();
+};
+
 // A route stand-in: the host is the production surface now, so this binds the
 // review to the stub navigation the way a router-hosted surface would.
 function SessionProposalScreen({
@@ -208,10 +226,16 @@ function SessionProposalScreen({
     params?: React.ComponentProps<typeof ConnectReview>['params'];
   };
 }) {
-  const binding = React.useMemo(
-    () => routeReviewBinding(navigation, route.key),
-    [navigation, route.key]
-  );
+  const binding = React.useMemo(() => {
+    const routeBinding = routeReviewBinding(navigation, route.key);
+    return {
+      ...routeBinding,
+      showResult: (title: string, message?: string) => {
+        shownResult(title, message);
+        routeBinding.showResult(title, message);
+      },
+    };
+  }, [navigation, route.key]);
   return <ConnectReview params={route.params} binding={binding} />;
 }
 
@@ -338,9 +362,9 @@ it('disables approval while probing, shows partial eligibility and errors, and r
 });
 
 // TASK-518: navigate('Main') pushes a second Main, so Back from Home exposed
-// the already-approved Connect page. Success pops its own Connect route
-// BEFORE the alert, and the alert is information only.
-it('U6 pops its own Connect route before the success alert, B untouched', async () => {
+// the already-approved Connect page. Success pops its own Connect route and
+// shows no alert: the presenting surface's result says it connected.
+it('U6 pops its own Connect route on success and shows no alert, B untouched', async () => {
   jest
     .mocked(MultiAccountWalletService.getAllAccounts)
     .mockResolvedValue([standard]);
@@ -377,16 +401,14 @@ it('U6 pops its own Connect route before the success alert, B untouched', async 
     expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
   );
   await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
-  await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+  await waitFor(() => expect(order).toEqual(['pop']));
 
   expect(navigation.dispatch).toHaveBeenCalledWith(expect.any(Function));
-  expect(navigation.navigate).not.toHaveBeenCalledWith('Main');
-  expect(order).toEqual(['pop', 'alert']);
-  // The alert carries no navigation: nothing runs when it is acknowledged.
-  const buttons = alertSpy.mock.calls[0][2];
-  buttons?.forEach((button) => button.onPress?.());
   expect(navigation.navigate).not.toHaveBeenCalled();
   expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+  expect(alertSpy).not.toHaveBeenCalled();
+  expect(shownResult).not.toHaveBeenCalled();
+  expect(Toast.show).not.toHaveBeenCalled();
   alertSpy.mockRestore();
 });
 
@@ -869,9 +891,9 @@ it.each([false, true])(
     await pressApprove(screen);
     expect(recorded).toEqual([true]);
     expect(navigation.dispatch).toHaveBeenCalledWith(expect.any(Function));
-    expect(navigation.dispatch.mock.invocationCallOrder[0]).toBeLessThan(
-      jest.mocked(Alert.alert).mock.invocationCallOrder[0]
-    );
+    // Success shows no alert beside the result.
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(shownResult).not.toHaveBeenCalled();
     expect(settle).not.toHaveBeenCalled();
     await screen.unmount();
     expect(settle).not.toHaveBeenCalled();
@@ -887,11 +909,12 @@ it('DEFECT approval of a ref already closed by expiry never publishes', async ()
   await coordinator.settle(ref, 'expired');
   await pressApprove(screen);
   expect(mockApprove).not.toHaveBeenCalled();
-  expect(Alert.alert).toHaveBeenCalledWith(
-    'Request ended',
-    'Request expired. Try again in the dApp.'
-  );
+  expectOnlyResult('Request ended', 'Request expired. Try again in the dApp.');
   expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+  // The result is shown before the review leaves.
+  expect(shownResult.mock.invocationCallOrder[0]).toBeLessThan(
+    navigation.dispatch.mock.invocationCallOrder[0]
+  );
   await endAgain(navigation, screen);
   expectAnswer('expired');
 });
@@ -924,9 +947,9 @@ it.each([false, true])(
       new Error('No signable accounts available')
     );
     await pressApprove(screen);
-    expect(Alert.alert).toHaveBeenCalledWith(
-      'Error',
-      'No signable accounts available'
+    expectOnlyResult(
+      "Couldn't connect",
+      'None of the selected accounts can connect on the networks this dApp asked for. Nothing was shared with it.'
     );
     expect(navigation.dispatch).toHaveBeenCalledTimes(1);
     if (v1) expect(answers).toEqual([{ recorded: true, version: 1 }]);
@@ -937,16 +960,36 @@ it.each([false, true])(
 );
 
 it.each([
-  [new Error('relay unavailable'), 'load-failed'],
+  [
+    new Error('relay unavailable'),
+    'load-failed',
+    "Couldn't connect",
+    'The connection could not be completed. Try again in the dApp.',
+  ],
+  [
+    new WalletConnectRestartRequiredError(),
+    'load-failed',
+    "Couldn't connect",
+    'Restart the app to connect to dApps again.',
+  ],
   // The service already answered the dApp for an unsupported chain.
-  [new WalletConnectUnsupportedChainError(), null],
+  [
+    new WalletConnectUnsupportedChainError(),
+    null,
+    'Network not supported',
+    "This dApp asked to connect on a network Voi Wallet doesn't support. Nothing was shared with it.",
+  ],
 ] as const)(
-  'DEFECT approval throw %s closes with correct answer',
-  async (error, reason) => {
+  'DEFECT approval throw %s closes with correct answer and fixed copy',
+  async (error, reason, title, message) => {
     const { navigation, screen } = await mountProposal();
     mockApprove.mockRejectedValue(error);
     await pressApprove(screen);
-    expect(Alert.alert).toHaveBeenCalledWith('Error', error.message);
+    expectOnlyResult(title, message);
+    if (Object.getPrototypeOf(error) === Error.prototype)
+      expect(JSON.stringify(shownResult.mock.calls)).not.toContain(
+        error.message
+      );
     expect(navigation.dispatch).toHaveBeenCalledTimes(1);
     await endAgain(navigation, screen);
     if (reason) expectAnswer(reason);
@@ -954,7 +997,7 @@ it.each([
   }
 );
 
-it('DEFECT background closes and toasts once; inactive keeps request open', async () => {
+it('DEFECT background closes and shows its result once; inactive keeps request open', async () => {
   const { navigation, screen } = await mountProposal();
   await act(async () => changeAppState('inactive'));
   expect(answers).toEqual([]);
@@ -963,11 +1006,10 @@ it('DEFECT background closes and toasts once; inactive keeps request open', asyn
   await act(async () => changeAppState('background'));
   await waitFor(() => expectAnswer('background'));
   expect(navigation.dispatch).toHaveBeenCalledTimes(1);
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'info',
-    text1: 'Request closed',
-    text2: 'Try again in the dApp.',
-  });
+  expectOnlyResult('Request closed', 'Try again in the dApp.');
+  expect(shownResult.mock.invocationCallOrder[0]).toBeLessThan(
+    navigation.dispatch.mock.invocationCallOrder[0]
+  );
   await endAgain(navigation, screen);
   expectAnswer('background');
 });
@@ -989,7 +1031,10 @@ it('DEFECT account load failure answers load-failed and closes', async () => {
     />
   );
   await waitFor(() => expect(navigation.dispatch).toHaveBeenCalledTimes(1));
-  expect(Alert.alert).toHaveBeenCalledWith('Error', 'Failed to load accounts');
+  expectOnlyResult(
+    "Couldn't load accounts",
+    'Nothing was shared with the dApp. Try again in the dApp.'
+  );
   await waitFor(() => expectAnswer('load-failed'));
   await endAgain(navigation, screen);
   expectAnswer('load-failed');
@@ -1084,7 +1129,7 @@ it.each(['expired', 'session-ended'] as const)(
     await act(async () => {
       await coordinator.settle(ref, reason);
     });
-    expect(Alert.alert).toHaveBeenCalledWith(
+    expectOnlyResult(
       'Request ended',
       reason === 'expired'
         ? 'Request expired. Try again in the dApp.'
@@ -1148,6 +1193,8 @@ it.each([false, true])(
     await pressApprove(screen);
     expect(v1 ? mockV1Approve : mockApprove).toHaveBeenCalledTimes(1);
     expect(Alert.alert).toHaveBeenCalledWith('Error', 'navigation failed');
+    // Approved: no result describes this, so the alert stays.
+    expect(shownResult).not.toHaveBeenCalled();
     expect(answers).toEqual([]);
     expect(navigation.dispatch).toHaveBeenCalledTimes(1);
   }
@@ -1172,17 +1219,17 @@ it.each(['expired', 'handled', 'unavailable'] as const)(
     );
     await waitFor(() => expect(navigation.dispatch).toHaveBeenCalledTimes(1));
     expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
-    if (ending === 'unavailable') expect(Toast.show).not.toHaveBeenCalled();
-    else
-      expect(Toast.show).toHaveBeenCalledWith({
-        type: 'info',
-        text1:
-          ending === 'expired' ? 'Request expired' : 'Request already handled',
-        text2:
-          ending === 'expired'
-            ? 'Try again in the dApp.'
-            : 'Check the dApp before you try again.',
-      });
+    expect(Toast.show).not.toHaveBeenCalled();
+    if (ending === 'unavailable') {
+      expect(shownResult).not.toHaveBeenCalled();
+      expect(Alert.alert).not.toHaveBeenCalled();
+    } else
+      expectOnlyResult(
+        'Request ended',
+        ending === 'expired'
+          ? 'Request expired. Try again in the dApp.'
+          : 'Request already handled. Check the dApp before you try again.'
+      );
   }
 );
 
@@ -1207,11 +1254,7 @@ it('U6 expired proposal delivered after its deadline never reads accounts', asyn
   );
   await waitFor(() => expect(navigation.dispatch).toHaveBeenCalledTimes(1));
   expect(MultiAccountWalletService.getAllAccounts).not.toHaveBeenCalled();
-  expect(Toast.show).toHaveBeenCalledWith({
-    type: 'info',
-    text1: 'Request expired',
-    text2: 'Try again in the dApp.',
-  });
+  expectOnlyResult('Request ended', 'Request expired. Try again in the dApp.');
 });
 
 it.each(['background', 'second tap'] as const)(
@@ -1259,4 +1302,65 @@ it('scopes its navigation to the screen route key', async () => {
   );
   await fireEvent.press(screen.getByText('Header back'));
   expect(navigation.dispatch).not.toHaveBeenCalled();
+});
+
+describe("the connect review shows the dApp's name and URL as safe text", () => {
+  it('drops invisible characters and line breaks a dApp puts in its name and URL', async () => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    const named = {
+      ...proposal,
+      proposer: {
+        metadata: {
+          name: 'Test\u200b\u200bDapp\u2028Line2\ufeff',
+          url: 'https://exa\u200bmple.com\u202e',
+          icons: [],
+        },
+      },
+    };
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: { proposal: named },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() =>
+      expect(screen.getByText('TestDapp Line2')).toBeTruthy()
+    );
+    expect(screen.getByText('https://example.com')).toBeTruthy();
+    expect(screen.queryByText(/[\u200b\u2028\ufeff\u202e]/)).toBeNull();
+  });
+});
+
+describe('a dApp that sends a non-string name or URL', () => {
+  it('shows the fallback name and no URL instead of crashing the review', async () => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    const odd = {
+      ...proposal,
+      proposer: { metadata: { name: 42, url: 7, icons: [] } },
+    };
+    const navigation = navigationStub();
+    const screen = await render(
+      <SessionProposalScreen
+        navigation={navigation as unknown as ScreenProps['navigation']}
+        route={
+          {
+            key: 'proposal-route',
+            params: { proposal: odd },
+          } as unknown as ScreenProps['route']
+        }
+      />
+    );
+    await waitFor(() => expect(screen.getByText('Unknown dApp')).toBeTruthy());
+    expect(screen.queryByText('7')).toBeNull();
+  });
 });

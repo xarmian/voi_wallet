@@ -9,7 +9,6 @@ import {
 import { requestRefFor, requestExpiryOf } from './requestRefs';
 import { buildSignedSummary, type SignedSummary } from './signedSummary';
 import algosdk from 'algosdk';
-import Toast from 'react-native-toast-message';
 import {
   WalletConnectService,
   type WalletTransaction,
@@ -184,18 +183,14 @@ export class SignRequestController {
           : () => {};
       if (state !== 'open') {
         this.settled = true;
+        // The ending is the result's own text, not a toast beside it.
         if (state === 'expired' || state === 'handled') {
-          Toast.show({
-            type: 'info',
-            text1:
-              state === 'expired'
-                ? 'Request expired'
-                : 'Request already handled',
-            text2:
-              state === 'expired'
-                ? 'Try again in the dApp.'
-                : 'Check the dApp before you try again.',
-          });
+          surface.presentError(
+            'Request ended',
+            state === 'expired'
+              ? 'Request expired. Try again in the dApp.'
+              : 'Request already handled. Check the dApp before you try again.'
+          );
         }
         await this.advanceAfterEnd();
         return;

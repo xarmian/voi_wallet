@@ -374,7 +374,10 @@ it('backgrounding while the acknowledgement read is pending, then reading false,
   await act(async () => {
     resolveRead(false);
   });
-  expect(alert).not.toHaveBeenCalled();
+  // No warning: the only alert is the route's result for the background close.
+  expect(alert.mock.calls).toEqual([
+    ['Request closed', 'Try again in the dApp.'],
+  ]);
   expect(decide).not.toHaveBeenCalled();
   expect(mockApprove).not.toHaveBeenCalled();
 });

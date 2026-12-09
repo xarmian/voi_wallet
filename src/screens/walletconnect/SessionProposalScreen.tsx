@@ -17,7 +17,6 @@ import {
   AppState,
 } from 'react-native';
 import { Image } from 'expo-image';
-import Toast from 'react-native-toast-message';
 import { redactError } from '@/utils/logRedaction';
 import { RequestCoordinator } from '@/services/walletconnect/requestCoordinator';
 import {
@@ -33,8 +32,11 @@ import {
   SessionProposal,
   getNetworkNameByChainId,
   supportedChainIds,
+  WalletConnectRestartRequiredError,
   WalletConnectUnsupportedChainError,
 } from '@/services/walletconnect';
+import { describeClose } from '@/services/walletconnect/resultCopy';
+import { safeDappText, stripDappText } from '@/utils/signingSummary';
 import { resolveV1Chain } from '@/services/walletconnect/v1/config';
 import { WalletConnectV1Client } from '@/services/walletconnect/v1';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -73,6 +75,29 @@ import {
   acknowledgePostQuantumDappWarning,
   isPostQuantumDappWarningAcknowledged,
 } from '@/services/walletconnect/postQuantumDappWarning';
+
+const COULD_NOT_CONNECT = "Couldn't connect";
+
+/**
+ * How a connection that failed before it went through reads as the result.
+ * Fixed copy only: a library's error text never reaches the person.
+ */
+function connectFailure(error: unknown): { title: string; message?: string } {
+  if (error instanceof WalletConnectUnsupportedChainError)
+    return describeClose('unsupported-chain', 'proposal');
+  if (error instanceof WalletConnectRestartRequiredError)
+    return { title: COULD_NOT_CONNECT, message: error.message };
+  if (error instanceof Error && error.message.includes('No signable accounts'))
+    return {
+      title: COULD_NOT_CONNECT,
+      message:
+        'None of the selected accounts can connect on the networks this dApp asked for. Nothing was shared with it.',
+    };
+  return {
+    title: COULD_NOT_CONNECT,
+    message: 'The connection could not be completed. Try again in the dApp.',
+  };
+}
 
 /** What the host hands a connect review: a v2 proposal, or a v1 session request. */
 export interface ConnectParams {
@@ -161,17 +186,13 @@ export function ConnectReview({
         if (!decidedRef.current && !approvingRef.current && ref) {
           decidedRef.current = true;
           void coordinator.settle(ref, 'background');
+          binding.showResult('Request closed', 'Try again in the dApp.');
           scoped.goBack();
-          Toast.show({
-            type: 'info',
-            text1: 'Request closed',
-            text2: 'Try again in the dApp.',
-          });
         }
       }
     });
     return () => subscription.remove();
-  }, [coordinator, ref, scoped]);
+  }, [coordinator, ref, scoped, binding]);
 
   // However the screen is left, this proposal leaves the sitting.
   // Leaving without choosing is reported by `beforeRemove` below (a navigation
@@ -195,7 +216,7 @@ export function ConnectReview({
       if (decidedRef.current || admittingRef.current) return;
       decidedRef.current = true;
       if (reason === 'expired' || reason === 'session-ended') {
-        Alert.alert(
+        binding.showResult(
           'Request ended',
           reason === 'expired'
             ? 'Request expired. Try again in the dApp.'
@@ -204,7 +225,7 @@ export function ConnectReview({
         scoped.goBack();
       }
     });
-  }, [coordinator, ref, scoped, admitted]);
+  }, [coordinator, ref, scoped, binding, admitted]);
 
   const handleBack = () => {
     if (!decidedRef.current && ref) {
@@ -262,17 +283,12 @@ export function ConnectReview({
         if (state !== 'open') {
           decidedRef.current = true;
           if (state === 'expired' || state === 'handled') {
-            Toast.show({
-              type: 'info',
-              text1:
-                state === 'expired'
-                  ? 'Request expired'
-                  : 'Request already handled',
-              text2:
-                state === 'expired'
-                  ? 'Try again in the dApp.'
-                  : 'Check the dApp before you try again.',
-            });
+            binding.showResult(
+              'Request ended',
+              state === 'expired'
+                ? 'Request expired. Try again in the dApp.'
+                : 'Request already handled. Check the dApp before you try again.'
+            );
           }
           scoped.goBack();
           return;
@@ -314,10 +330,13 @@ export function ConnectReview({
     } catch (error) {
       if (current !== generation.current) return;
       console.error('Failed to load accounts:', redactError(error));
-      Alert.alert('Error', 'Failed to load accounts');
       if (!decidedRef.current && ref) {
         decidedRef.current = true;
         void coordinator.settle(ref, 'load-failed');
+        binding.showResult(
+          "Couldn't load accounts",
+          'Nothing was shared with the dApp. Try again in the dApp.'
+        );
         scoped.goBack();
       }
     } finally {
@@ -427,7 +446,10 @@ export function ConnectReview({
       }
       if (!won) {
         decidedRef.current = true;
-        Alert.alert('Request ended', 'Request expired. Try again in the dApp.');
+        binding.showResult(
+          'Request ended',
+          'Request expired. Try again in the dApp.'
+        );
         scoped.goBack();
         return;
       }
@@ -447,9 +469,9 @@ export function ConnectReview({
 
       approved = true;
 
-      // Leave only this Connect route before the alert; stacked requests stay.
+      // Leave only this Connect route; stacked requests stay. The presenting
+      // surface's result says it connected.
       scoped.popOrReplace('Main');
-      Alert.alert('Success', 'Successfully connected to dApp');
     } catch (error) {
       console.error('Failed to approve session:', redactError(error));
       const message =
@@ -466,8 +488,14 @@ export function ConnectReview({
             : 'load-failed'
         );
       }
-      Alert.alert('Error', message);
-      if (!approved) scoped.goBack();
+      if (!approved) {
+        const { title, message: shown } = connectFailure(error);
+        binding.showResult(title, shown);
+        scoped.goBack();
+      } else {
+        // Connected, then leaving failed: no result describes this.
+        Alert.alert('Error', message);
+      }
     } finally {
       approvingRef.current = false;
       setIsLoading(false);
@@ -500,6 +528,7 @@ export function ConnectReview({
       : proposal?.proposer.metadata;
 
     if (!metadata) return null;
+    const dappUrl = stripDappText(metadata.url);
 
     return (
       <View style={styles.dappContainer}>
@@ -512,11 +541,14 @@ export function ConnectReview({
             placeholder={require('../../../assets/icon.png')}
           />
         )}
-        <Text style={styles.dappName}>{metadata.name}</Text>
+        <Text style={styles.dappName}>
+          {safeDappText(metadata.name) || 'Unknown dApp'}
+        </Text>
         <Text style={styles.dappDescription}>
           {metadata.description || 'No description provided'}
         </Text>
-        {metadata.url && <Text style={styles.dappUrl}>{metadata.url}</Text>}
+        {/* Not shortened: a cut URL could hide its real domain. */}
+        {!!dappUrl && <Text style={styles.dappUrl}>{dappUrl}</Text>}
       </View>
     );
   };

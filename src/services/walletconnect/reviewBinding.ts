@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 import {
   scopedNavigation,
   type ScopedNavigation,
@@ -32,6 +33,8 @@ export interface ReviewBinding {
   };
   /** Called when the presenting surface is removed, however it was left. */
   onLeave(listener: () => void): () => void;
+  /** Show how this review ended as the presenting surface's result. */
+  showResult(title: string, message?: string): void;
 }
 
 export function routeReviewBinding(
@@ -42,5 +45,7 @@ export function routeReviewBinding(
     nav: scopedNavigation(navigation, routeKey),
     navigation,
     onLeave: (listener) => navigation.addListener('beforeRemove', listener),
+    // A route has no result card: its result is an alert.
+    showResult: (title, message) => Alert.alert(title, message),
   };
 }
