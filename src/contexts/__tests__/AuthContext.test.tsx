@@ -73,6 +73,7 @@ jest.mock('@/services/secure', () => ({
     verifyPin: jest.fn(),
     getCredentialSource: jest.fn(),
     migrateAllAccountsToV2: jest.fn(),
+    releaseWalletOwnedQuarantinedIds: jest.fn(),
     setupPin: jest.fn(),
     setBiometricSecret: jest.fn(),
     setBiometricEnabled: jest.fn(),
@@ -171,6 +172,8 @@ const mockVerifyPin = AccountSecureStorage.verifyPin as jest.Mock;
 const mockGetCredentialSource =
   AccountSecureStorage.getCredentialSource as jest.Mock;
 const mockMigrate = AccountSecureStorage.migrateAllAccountsToV2 as jest.Mock;
+const mockRelease =
+  AccountSecureStorage.releaseWalletOwnedQuarantinedIds as jest.Mock;
 const mockVaultSet = SessionKeyVault.set as jest.Mock;
 const mockBiometricUnlock = unlockVaultWithBiometrics as jest.Mock;
 const mockEnterLocked = enterLockedState as jest.Mock;
@@ -300,6 +303,7 @@ beforeEach(() => {
   mockVerifyPin.mockResolvedValue(true);
   mockGetCredentialSource.mockResolvedValue('pin');
   mockMigrate.mockResolvedValue(undefined);
+  mockRelease.mockResolvedValue({ released: [], mismatched: [] });
   mockBiometricUnlock.mockResolvedValue({ status: 'unlocked' });
   // TASK-213: default to NO restore-in-progress breadcrumb so the key-bearing
   // guard stays fail-closed (recovery) exactly as before; opt-in per test.
@@ -1015,6 +1019,45 @@ describe('AuthContext — PIN unlock', () => {
     expect(mockSetUnlocked).toHaveBeenCalledWith(true);
   });
 
+  it('after the unlock, releases wallet-owned quarantine entries before the sweep', async () => {
+    const { result } = await mountAuth();
+
+    let ok!: boolean;
+    await act(async () => {
+      ok = await result.current.unlock(TEST_PIN);
+    });
+    await flush();
+
+    expect(ok).toBe(true);
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockMigrate).toHaveBeenCalledTimes(1);
+    expect(mockRelease.mock.invocationCallOrder[0]).toBeLessThan(
+      mockMigrate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('a failed quarantine release neither fails the unlock nor stops the sweep', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockRelease.mockRejectedValue(new Error('registry write failed'));
+    const { result } = await mountAuth();
+
+    let ok!: boolean;
+    await act(async () => {
+      ok = await result.current.unlock(TEST_PIN);
+    });
+    await flush();
+
+    expect(ok).toBe(true);
+    expect(result.current.authState.isLocked).toBe(false);
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockMigrate).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[unlock] quarantine release failed:',
+      expect.anything()
+    );
+    warnSpy.mockRestore();
+  });
+
   it('rejects an invalid PIN and stays locked without touching the vault', async () => {
     mockVerifyPin.mockResolvedValue(false);
     const { result } = await mountAuth();
@@ -1201,6 +1244,45 @@ describe('AuthContext — biometric unlock', () => {
     // authenticating or loading the session vault.
     expect(mockBiometricUnlock).toHaveBeenCalledWith('Unlock your wallet');
     expect(mockSetUnlocked).toHaveBeenCalledWith(true);
+  });
+
+  it('after a biometric unlock, releases wallet-owned quarantine entries before the sweep', async () => {
+    const { result } = await mountAuth();
+
+    let ok!: boolean;
+    await act(async () => {
+      ok = await result.current.unlockWithBiometrics();
+    });
+    await flush();
+
+    expect(ok).toBe(true);
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockMigrate).toHaveBeenCalledTimes(1);
+    expect(mockRelease.mock.invocationCallOrder[0]).toBeLessThan(
+      mockMigrate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('a failed quarantine release neither fails a biometric unlock nor stops the sweep', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockRelease.mockRejectedValue(new Error('registry write failed'));
+    const { result } = await mountAuth();
+
+    let ok!: boolean;
+    await act(async () => {
+      ok = await result.current.unlockWithBiometrics();
+    });
+    await flush();
+
+    expect(ok).toBe(true);
+    expect(result.current.authState.isLocked).toBe(false);
+    expect(mockRelease).toHaveBeenCalledTimes(1);
+    expect(mockMigrate).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[unlock] quarantine release failed:',
+      expect.anything()
+    );
+    warnSpy.mockRestore();
   });
 
   it('stays locked when biometric auth is cancelled', async () => {

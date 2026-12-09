@@ -22,6 +22,10 @@ jest.mock('@/services/secure', () => ({
     readQuarantinedIdsSalvaged: jest.fn(async () => []),
     addQuarantinedIds: jest.fn(async () => {}),
     removeQuarantinedIds: jest.fn(async () => {}),
+    releaseWalletOwnedQuarantinedIds: jest.fn(async () => ({
+      released: [],
+      mismatched: [],
+    })),
     readReconcileRecoveryMarker: jest.fn(async () => false),
     setReconcileRecoveryMarker: jest.fn(async () => {}),
     clearReconcileRecoveryMarker: jest.fn(async () => {}),
@@ -51,12 +55,21 @@ jest.mock('../index', () => ({
     getStandardAccountIdsStrict: jest.fn(),
     getBlobAccountIdsStrict: jest.fn(),
     pruneStandardAccounts: jest.fn(async () => true),
+    readWalletStrict: jest.fn(async () => null),
   },
 }));
 
+jest.mock('@/services/secure/boundedWrites', () => ({
+  ...jest.requireActual('@/services/secure/boundedWrites'),
+  hasDowngradedMarkers: jest.fn(() => false),
+}));
+
 import { AccountSecureStorage } from '@/services/secure';
+import { hasDowngradedMarkers } from '@/services/secure/boundedWrites';
 import { MultiAccountWalletService } from '../index';
 import { reconcileCrossStoreHalfState } from '../crossStoreReconcile';
+
+const downgraded = hasDowngradedMarkers as unknown as jest.Mock;
 
 const secure = AccountSecureStorage as unknown as {
   readAccountListStrict: jest.Mock;
@@ -67,6 +80,8 @@ const secure = AccountSecureStorage as unknown as {
   dropPendingCreateEntries: jest.Mock;
   readQuarantinedIdsSalvaged: jest.Mock;
   addQuarantinedIds: jest.Mock;
+  releaseWalletOwnedQuarantinedIds: jest.Mock;
+  readReconcileRecoveryMarker: jest.Mock;
   recordUnexplainedRemovals: jest.Mock;
   recordUnexplainedRemovalsLocked: jest.Mock;
   runWithConfirmedAbsentSecrets: jest.Mock;
@@ -75,6 +90,7 @@ const wallet = MultiAccountWalletService as unknown as {
   getStandardAccountIdsStrict: jest.Mock;
   getBlobAccountIdsStrict: jest.Mock;
   pruneStandardAccounts: jest.Mock;
+  readWalletStrict: jest.Mock;
 };
 
 /**
@@ -480,5 +496,143 @@ describe('reconcileCrossStoreHalfState — non-STANDARD owners (TASK-419)', () =
 
     expect(secure.deleteAccount).not.toHaveBeenCalled();
     expect(secure.dropPendingCreateEntries).not.toHaveBeenCalled();
+  });
+});
+
+/** Settles the microtasks and one macrotask after a started release. */
+async function flushStartedRelease() {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+describe('reconcileCrossStoreHalfState — releases wallet-owned quarantine entries', () => {
+  afterEach(() => {
+    downgraded.mockReturnValue(false);
+    secure.readReconcileRecoveryMarker.mockResolvedValue(false);
+  });
+
+  it('calls the release once on a destructive pass when the registry names an id', async () => {
+    setup({ blob: ['owned'], list: ['owned'], secrets: ['owned'] });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+
+    const result = await reconcileCrossStoreHalfState();
+
+    expect(result.ran).toBe(true);
+    expect(secure.releaseWalletOwnedQuarantinedIds).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the release a reader that reads the wallet strictly when called', async () => {
+    setup({ blob: ['owned'], list: ['owned'], secrets: ['owned'] });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    const accounts = [{ id: 'owned', type: 'standard', address: 'addr' }];
+    wallet.readWalletStrict.mockResolvedValue({ accounts });
+
+    await reconcileCrossStoreHalfState();
+
+    const reader = secure.releaseWalletOwnedQuarantinedIds.mock.calls[0][0];
+    expect(wallet.readWalletStrict).not.toHaveBeenCalled();
+    await expect(reader()).resolves.toEqual(accounts);
+    wallet.readWalletStrict.mockResolvedValue(null);
+    await expect(reader()).resolves.toEqual([]);
+  });
+
+  it('does not call the release when the registry is empty', async () => {
+    setup({ blob: ['owned'], list: ['owned'], secrets: ['owned'] });
+
+    await reconcileCrossStoreHalfState();
+
+    expect(secure.releaseWalletOwnedQuarantinedIds).not.toHaveBeenCalled();
+  });
+
+  it('does not call the release when the recovery marker is set', async () => {
+    setup({ blob: ['owned'], list: ['owned'], secrets: ['owned'] });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    secure.readReconcileRecoveryMarker.mockResolvedValue(true);
+
+    const result = await reconcileCrossStoreHalfState();
+
+    expect(result.reportOnly).toBe(true);
+    expect(secure.releaseWalletOwnedQuarantinedIds).not.toHaveBeenCalled();
+  });
+
+  it('does not call the release while a downgraded write marker exists', async () => {
+    setup({ blob: ['owned'], list: ['owned'], secrets: ['owned'] });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    downgraded.mockReturnValue(true);
+
+    const result = await reconcileCrossStoreHalfState();
+
+    expect(result.reportOnly).toBe(true);
+    expect(secure.releaseWalletOwnedQuarantinedIds).not.toHaveBeenCalled();
+  });
+
+  it('a rejecting release still resolves the pass with an unchanged result', async () => {
+    setup({
+      blob: ['owned'],
+      list: ['owned', 'orphan'],
+      secrets: ['owned', 'orphan'],
+    });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    secure.releaseWalletOwnedQuarantinedIds.mockRejectedValueOnce(
+      new Error('registry write failed')
+    );
+
+    const result = await reconcileCrossStoreHalfState();
+    // The release is started, not awaited: let its rejection settle.
+    await flushStartedRelease();
+
+    expect(result).toEqual({
+      ran: true,
+      reportOnly: undefined,
+      skippedUnresolved: undefined,
+      orphanSecretsDeleted: [],
+      orphanSecretsQuarantined: ['orphan'],
+      phantomAccountsPruned: [],
+      phantomAccountsSkippedLive: [],
+      staleJournalDropped: [],
+    });
+    expect(warn).toHaveBeenCalledWith(
+      '[bootReconcile] quarantine release failed:',
+      expect.anything()
+    );
+    warn.mockRestore();
+    log.mockRestore();
+  });
+
+  it('a release that never settles does not hold the pass: it resolves with the unchanged result', async () => {
+    setup({
+      blob: ['owned'],
+      list: ['owned', 'orphan'],
+      secrets: ['owned', 'orphan'],
+    });
+    secure.readQuarantinedIdsSalvaged.mockResolvedValue(['owned']);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    secure.releaseWalletOwnedQuarantinedIds.mockReturnValueOnce(
+      new Promise(() => {})
+    );
+    const held = Symbol('held');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const result = await Promise.race([
+      reconcileCrossStoreHalfState(),
+      new Promise<typeof held>((resolve) => {
+        timer = setTimeout(() => resolve(held), 1000);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    expect(secure.releaseWalletOwnedQuarantinedIds).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      ran: true,
+      reportOnly: undefined,
+      skippedUnresolved: undefined,
+      orphanSecretsDeleted: [],
+      orphanSecretsQuarantined: ['orphan'],
+      phantomAccountsPruned: [],
+      phantomAccountsSkippedLive: [],
+      staleJournalDropped: [],
+    });
+    log.mockRestore();
   });
 });

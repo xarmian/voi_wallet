@@ -24,6 +24,17 @@
 // as owners deleted that key on every launch. WATCH / LEDGER / REMOTE_SIGNER
 // accounts hold no secret; only STANDARD accounts are pruned as phantoms.
 //
+// Quarantine release (TASK-690): after the repairs, a destructive pass starts
+// a release of the quarantine-registry ids a wallet account now owns
+// (AccountSecureStorage.releaseWalletOwnedQuarantinedIds): an empty slot, or a
+// slot that reads back the account's own key. It decides from its own reads
+// inside the key mutex, never from this pass's Phase-1 values. The pass does
+// not await it: the AuthContext caller times the whole pass out, and a timeout
+// routes boot on a stale verdict, so the release must add nothing to the
+// pass's timing or result. With a PIN set the vault is locked here, so only
+// empty slots release at boot; the post-unlock step releases the rest. Best
+// effort, counts-only logging.
+//
 // Bounded + never blocks boot: each probe is time-bounded, and the AuthContext
 // caller additionally wraps the whole call in a timeout + best-effort catch, so
 // a reconcile failure degrades to "no repair this boot", never a stuck splash.
@@ -354,6 +365,41 @@ export async function reconcileCrossStoreHalfState(
       '[bootReconcile] Phase 2 repair partially failed:',
       redactError(error)
     );
+  }
+
+  // TASK-690: release the quarantine-registry ids a wallet account now owns (a
+  // restore can store a live account under a quarantined id). Destructive passes
+  // only, and only when the registry named something; the release re-reads the
+  // registry, the wallet and the account list inside the key mutex and decides
+  // from those reads alone. Started, not awaited: the caller's boot timeout
+  // covers this whole pass, so the release (a mutex wait, a Falcon readiness
+  // wait, several reads) must not delay it, and this pass's result never
+  // depends on it. Best effort: a failure keeps every id quarantined.
+  if (!nonDestructive && !hasDowngradedMarkers() && quarantinedIds.length > 0) {
+    // An async wrapper, so even a synchronous throw lands in the catch.
+    void (async () => {
+      try {
+        const { released, mismatched } =
+          await AccountSecureStorage.releaseWalletOwnedQuarantinedIds(
+            async () =>
+              (await MultiAccountWalletService.readWalletStrict())?.accounts ??
+              []
+          );
+        if (released.length > 0)
+          console.log(
+            `[bootReconcile] released ${released.length} quarantine entr(ies) the wallet owns`
+          );
+        if (mismatched.length > 0)
+          console.log(
+            `[bootReconcile] kept ${mismatched.length} wallet-owned quarantine entr(ies) holding another key`
+          );
+      } catch (error) {
+        console.warn(
+          '[bootReconcile] quarantine release failed:',
+          redactError(error)
+        );
+      }
+    })();
   }
 
   if (
