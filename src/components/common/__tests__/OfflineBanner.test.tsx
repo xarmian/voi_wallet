@@ -7,10 +7,12 @@
  */
 
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
 import OfflineBanner from '../OfflineBanner';
 import type { ConnectivityState } from '@/platform';
+import { contrastRatio } from '@/utils/colorContrast';
 
 const ONLINE: ConnectivityState = {
   isConnected: true,
@@ -43,8 +45,15 @@ jest.mock('@/platform', () => ({
       : !state.isConnected,
 }));
 
+let mockThemeMode: 'light' | 'dark' = 'light';
+
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({
+    theme:
+      mockThemeMode === 'dark'
+        ? require('@/constants/themes').darkTheme
+        : require('@/constants/themes').lightTheme,
+  }),
 }));
 
 jest.mock(
@@ -65,6 +74,7 @@ jest.mock('react-native-safe-area-context', () => ({
 beforeEach(() => {
   mockCurrent = ONLINE;
   mockEmit = null;
+  mockThemeMode = 'light';
 });
 
 // The hook also primes itself with an async `getState()`; settle it so the
@@ -100,6 +110,23 @@ describe('OfflineBanner', () => {
     });
     expect(queryByTestId('offline-banner')).toBeNull();
   });
+
+  // The banner is filled with theme.colors.warning; its ink must meet WCAG AA
+  // on that fill in both modes (light-mode warning is a dark orange).
+  it.each(['light', 'dark'] as const)(
+    'draws its text at 4.5:1 or better on the warning fill (%s)',
+    async (mode) => {
+      mockThemeMode = mode;
+      mockCurrent = OFFLINE;
+      const { getByTestId, getByText } = await render(<OfflineBanner />);
+      await settle();
+      const fill = StyleSheet.flatten(getByTestId('offline-banner').props.style)
+        .backgroundColor as string;
+      const ink = StyleSheet.flatten(getByText(/offline/).props.style)
+        .color as string;
+      expect(contrastRatio(ink, fill)).toBeGreaterThanOrEqual(4.5);
+    }
+  );
 
   it('unsubscribes on unmount', async () => {
     const { unmount } = await render(<OfflineBanner />);

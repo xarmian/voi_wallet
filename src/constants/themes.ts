@@ -166,8 +166,11 @@ export const lightTheme: Theme = {
     border: 'rgba(0, 0, 0, 0.08)',
     borderLight: 'rgba(0, 0, 0, 0.04)',
     success: '#30D158',
-    warning: '#FF9F0A',
-    error: '#FF453A',
+    // Darker than the dark-theme tones: warning/error are drawn as text and
+    // icons on white and on their own pale tints, and must meet WCAG AA
+    // (4.5:1) there. The tints below stay bright.
+    warning: '#A34700',
+    error: '#B91C1C',
     info: '#007AFF',
     statusBar: 'dark-content',
     tabIconActive: '#007AFF',

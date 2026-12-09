@@ -1,5 +1,6 @@
 import { Theme } from '@/constants/themes';
 import { ExtractedColors, ColorPalette } from './colorExtraction';
+import { compositeOver, contrastRatio } from '@/utils/colorContrast';
 
 /**
  * Generate a Theme object from extracted NFT colors
@@ -78,8 +79,21 @@ export function generateThemeFromColors(
 
   // Semantic colors - derive from primary or use defaults
   const success = generateSemanticColor(primary, 'success', isDark);
-  const warning = generateSemanticColor(primary, 'warning', isDark);
-  const error = generateSemanticColor(primary, 'error', isDark);
+  // In light mode warning/error are drawn as text on these pale surfaces and
+  // on their own tints, so darken them until they meet WCAG AA there.
+  const semanticSurfaces = [background, surface, card];
+  const warning = isDark
+    ? generateSemanticColor(primary, 'warning', isDark)
+    : ensureSemanticTextContrast(
+        generateSemanticColor(primary, 'warning', isDark),
+        semanticSurfaces
+      );
+  const error = isDark
+    ? generateSemanticColor(primary, 'error', isDark)
+    : ensureSemanticTextContrast(
+        generateSemanticColor(primary, 'error', isDark),
+        semanticSurfaces
+      );
   const info = primary;
 
   // UI element colors
@@ -701,4 +715,50 @@ function ensureInteractiveContrast(
   }
 
   return adjustedColor;
+}
+
+// Alphas the app draws a semantic colour's tinted card backgrounds at: the
+// hex suffixes `${color}10`..`${color}25`, and the 0.14 `<token>Light` tint.
+const SEMANTIC_TINT_ALPHAS = [0x10, 0x12, 0x15, 0x20, 0x25]
+  .map((suffix) => suffix / 255)
+  .concat(0.14);
+
+/**
+ * Light mode: darken a semantic (warning/error) colour, one HSL lightness
+ * point at a time with hue and saturation kept, until it meets WCAG AA
+ * (4.5:1) as text on each surface and on its own tints over each surface.
+ * A colour that already passes is returned unchanged.
+ */
+export function ensureSemanticTextContrast(
+  color: string,
+  surfaces: string[]
+): string {
+  const minContrastRatio = 4.5; // WCAG AA standard
+  const opaqueSurfaces = surfaces.filter((s) => hexToRgb(s) !== null);
+  const rgb = hexToRgb(color);
+  if (!rgb || opaqueSurfaces.length === 0) return color;
+
+  const passes = (candidate: string): boolean => {
+    const c = hexToRgb(candidate)!;
+    return opaqueSurfaces.every(
+      (surface) =>
+        contrastRatio(candidate, surface) >= minContrastRatio &&
+        SEMANTIC_TINT_ALPHAS.every(
+          (alpha) =>
+            contrastRatio(
+              candidate,
+              compositeOver(`rgba(${c.r}, ${c.g}, ${c.b}, ${alpha})`, surface)
+            ) >= minContrastRatio
+        )
+    );
+  };
+
+  if (passes(color)) return color;
+
+  const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
+  for (let l = Math.ceil(hsl.l) - 1; l >= 0; l--) {
+    const candidate = hslToHex(hsl.h, hsl.s, l);
+    if (passes(candidate)) return candidate;
+  }
+  return '#000000';
 }
