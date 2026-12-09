@@ -130,6 +130,65 @@ export function isWalletConnectRequestUri(uri: string): boolean {
   return params.has('requestId') && params.has('sessionTopic');
 }
 
+export interface WakeLink {
+  wake: boolean;
+  sessionTopic?: string;
+}
+
+const notWake = (): WakeLink => ({ wake: false });
+
+/** A request query: both requestId and sessionTopic. */
+function wakeFromQuery(params: URLSearchParams): WakeLink {
+  if (!params.has('requestId') || !params.has('sessionTopic')) return notWake();
+  const sessionTopic = params.get('sessionTopic');
+  return sessionTopic ? { wake: true, sessionTopic } : { wake: true };
+}
+
+/**
+ * Whether `url` only wakes the wallet for a request that arrives over the
+ * relay (nothing to pair, nothing to show), and the session topic it names.
+ *
+ * Wake links: `wc:` or `wc://` alone; a `wc:` URI whose query has requestId
+ * and sessionTopic and no relay-protocol or symKey (with or without the `/wc`
+ * path); `voi://wc` alone; `voi://wc?…` and `https://www.getvoi.app/wc?…`
+ * whose query has requestId and sessionTopic and no `uri`. Never throws.
+ */
+export function wakeLinkSessionTopic(url: unknown): WakeLink {
+  try {
+    if (typeof url !== 'string') return notWake();
+    if (url === 'wc:' || url === 'wc://' || url === 'voi://wc') {
+      return { wake: true };
+    }
+    if (url.startsWith('wc:')) {
+      const at = url.indexOf('?');
+      if (at < 0) return notWake();
+      const params = new URLSearchParams(url.slice(at + 1));
+      if (params.has('relay-protocol') || params.has('symKey')) {
+        return notWake();
+      }
+      return wakeFromQuery(params);
+    }
+    if (url.startsWith('voi://wc?')) {
+      const params = new URLSearchParams(url.slice('voi://wc?'.length));
+      return params.has('uri') ? notWake() : wakeFromQuery(params);
+    }
+    if (url.startsWith('https://')) {
+      const parsed = new URL(url);
+      if (
+        parsed.hostname !== 'www.getvoi.app' ||
+        (parsed.pathname !== '/wc' && parsed.pathname !== '/wc/') ||
+        parsed.searchParams.has('uri')
+      ) {
+        return notWake();
+      }
+      return wakeFromQuery(parsed.searchParams);
+    }
+    return notWake();
+  } catch {
+    return notWake();
+  }
+}
+
 export function parseWalletConnectRequestUri(uri: string): {
   requestId?: number;
   sessionTopic?: string;

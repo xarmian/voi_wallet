@@ -36,6 +36,7 @@ import {
   advertisedMethods,
   getProposalChains,
   isProposalUnofferable,
+  wakeLinkSessionTopic,
 } from '../utils';
 import { ALGORAND_METHODS, WALLETCONNECT_HANDLED_METHODS } from '../config';
 import { VOI_CHAIN_DATA, ALGORAND_MAINNET_CHAIN_DATA } from './chainFixtures';
@@ -753,6 +754,63 @@ describe('sanitizeMetadata', () => {
     });
     expect(out.icons).toEqual([]);
     expect(out.name).toBe('X');
+  });
+});
+
+// ===========================================================================
+// wakeLinkSessionTopic
+// ===========================================================================
+
+describe('wakeLinkSessionTopic', () => {
+  it.each([
+    ['wc:', undefined],
+    ['wc://', undefined],
+    ['wc:abc@2/wc?requestId=1&sessionTopic=t', 't'],
+    ['wc:abc@2?requestId=1&sessionTopic=t', 't'],
+    ['voi://wc', undefined],
+    ['voi://wc?requestId=1&sessionTopic=t', 't'],
+    ['https://www.getvoi.app/wc?requestId=1&sessionTopic=t', 't'],
+  ])('%s is a wake link', (url, sessionTopic) => {
+    expect(wakeLinkSessionTopic(url)).toEqual(
+      sessionTopic ? { wake: true, sessionTopic } : { wake: true }
+    );
+  });
+
+  it.each([
+    ['a pairing uri', 'wc:abc@2?relay-protocol=irn&symKey=00'],
+    [
+      'a request query with relay-protocol',
+      'wc:abc@2/wc?requestId=1&sessionTopic=t&relay-protocol=irn',
+    ],
+    [
+      'a request query with symKey',
+      'wc:abc@2?requestId=1&sessionTopic=t&symKey=00',
+    ],
+    ['a request query without sessionTopic', 'wc:abc@2/wc?requestId=1'],
+    ['a request query without requestId', 'wc:abc@2/wc?sessionTopic=t'],
+    ['wc: with a topic only', 'wc:garbage'],
+    ['voi://wc with a uri', 'voi://wc?uri=x&requestId=1&sessionTopic=t'],
+    ['voi://wc with another query', 'voi://wc?foo=bar'],
+    ['voi://connect', 'voi://connect?requestId=1&sessionTopic=t'],
+    ['the universal link without a query', 'https://www.getvoi.app/wc'],
+    [
+      'the universal link with a uri',
+      'https://www.getvoi.app/wc?uri=x&requestId=1&sessionTopic=t',
+    ],
+    ['another host', 'https://evil.example/wc?requestId=1&sessionTopic=t'],
+    ['another path', 'https://www.getvoi.app/other?requestId=1&sessionTopic=t'],
+    ['an algorand link', 'algorand://wc?requestId=1&sessionTopic=t'],
+    ['an empty string', ''],
+  ])('%s is not a wake link', (_name, url) => {
+    expect(wakeLinkSessionTopic(url)).toEqual({ wake: false });
+  });
+
+  it.each([undefined, null, 42, {}, ['wc:']])('never throws on %p', (value) => {
+    expect(wakeLinkSessionTopic(value)).toEqual({ wake: false });
+  });
+
+  it('never throws on a malformed universal link', () => {
+    expect(wakeLinkSessionTopic('https://')).toEqual({ wake: false });
   });
 });
 
