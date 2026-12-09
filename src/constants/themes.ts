@@ -183,7 +183,7 @@ export const lightTheme: Theme = {
     buttonBackground: '#007AFF',
     buttonText: '#FFFFFF',
     onSuccess: '#FFFFFF',
-    modalBackground: 'rgba(255, 255, 255, 0.95)',
+    modalBackground: '#FFFFFF',
     overlay: 'rgba(0, 0, 0, 0.4)',
     shadow: '#000000',
     // Glass-specific colors
@@ -404,7 +404,7 @@ export const darkTheme: Theme = {
     buttonBackground: '#0A84FF',
     buttonText: '#FFFFFF',
     onSuccess: '#0A0A0F',
-    modalBackground: 'rgba(28, 28, 36, 0.95)',
+    modalBackground: '#1C1C24',
     overlay: 'rgba(0, 0, 0, 0.65)',
     shadow: '#000000',
     // Glass-specific colors - optimized for dark mode glass effects

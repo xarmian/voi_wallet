@@ -51,3 +51,22 @@ describe('onSuccess ink on a solid success fill (WCAG AA)', () => {
     expect(contrastRatio(onSuccess, success)).toBeGreaterThanOrEqual(AA);
   });
 });
+
+function isOpaque(color: string): boolean {
+  if (/^#[0-9A-Fa-f]{6}$/.test(color)) {
+    return true;
+  }
+  const rgba = color.match(
+    /^rgba\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*([0-9.]+)\s*\)$/
+  );
+  return rgba !== null && parseFloat(rgba[1]) === 1;
+}
+
+describe('modalBackground is opaque', () => {
+  it.each([
+    ['lightTheme', lightTheme],
+    ['darkTheme', darkTheme],
+  ])('%s: modalBackground hides the screen beneath', (_name, theme) => {
+    expect(isOpaque(theme.colors.modalBackground)).toBe(true);
+  });
+});
