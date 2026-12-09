@@ -1339,6 +1339,31 @@ describe("the connect review shows the dApp's name and URL as safe text", () => 
   });
 });
 
+it('draws Reject in the body text colour, not the muted one that reads as disabled', async () => {
+  jest
+    .mocked(MultiAccountWalletService.getAllAccounts)
+    .mockResolvedValue([standard]);
+  const navigation = navigationStub();
+  const screen = await render(
+    <SessionProposalScreen
+      navigation={navigation as unknown as ScreenProps['navigation']}
+      route={
+        {
+          key: 'proposal-route',
+          params: { proposal },
+        } as unknown as ScreenProps['route']
+      }
+    />
+  );
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeTruthy()
+  );
+  const { lightTheme } = require('@/constants/themes');
+  expect(StyleSheet.flatten(screen.getByText('Reject').props.style).color).toBe(
+    lightTheme.colors.text
+  );
+});
+
 describe("the connect review shows the dApp's description as safe text", () => {
   const renderWithDescription = async (description: string) => {
     jest

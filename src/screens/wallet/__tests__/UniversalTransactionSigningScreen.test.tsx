@@ -690,6 +690,27 @@ describe('UniversalTransactionSigningScreen — approve button', () => {
   });
 });
 
+describe('UniversalTransactionSigningScreen — reject button', () => {
+  it('draws Reject in the body text colour, not the muted one that reads as disabled', async () => {
+    const a = makeAccount('reject-colour').addr;
+    mockAccounts = [walletAccount('Alpha', a)];
+    mockRoutes[a] = { kind: 'software', signingAddress: a };
+
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, a, 1)) }],
+      approved: [a],
+      reviewedAccount: { address: a, label: 'Alpha' },
+    });
+
+    await waitFor(() => expect(screen.getByText('Reject')).toBeTruthy());
+    const { lightTheme } = require('@/constants/themes');
+    expect(
+      StyleSheet.flatten(screen.getByText('Reject').props.style).color
+    ).toBe(lightTheme.colors.text);
+  });
+});
+
 describe('UniversalTransactionSigningScreen — unknown chain', () => {
   it('warns instead of hiding the network section', async () => {
     const owner = makeAccount('chain-unknown').addr;
