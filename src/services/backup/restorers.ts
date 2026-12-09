@@ -49,6 +49,7 @@ import {
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { keyKindOf } from '@/utils/keyIdentity';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { useExperimentalStore } from '@/store/experimentalStore';
 import {
   deriveFalcon,
   falconPublicKeyHex,
@@ -1546,18 +1547,51 @@ export async function restoreFriends(friends: Friend[]): Promise<number> {
 }
 
 /**
+ * The Experimental flags a backup does not carry (unsupported networks, test
+ * networks), as this device has them saved. Read from the saved record rather
+ * than the store, which may not have finished loading it at launch; the
+ * store's values are the fallback when the record can't be read.
+ */
+async function deviceOnlyExperimentalFlags(): Promise<{
+  allowUnsupportedNetworks: boolean;
+  showTestNetworks: boolean;
+}> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEYS.EXPERIMENTAL);
+    const saved: unknown = raw ? JSON.parse(raw)?.state : null;
+    if (saved && typeof saved === 'object') {
+      const state = saved as Record<string, unknown>;
+      return {
+        allowUnsupportedNetworks: state.allowUnsupportedNetworks === true,
+        showTestNetworks: state.showTestNetworks === true,
+      };
+    }
+  } catch {
+    // Fall back to the store below.
+  }
+  const live = useExperimentalStore.getState();
+  return {
+    allowUnsupportedNetworks: live.allowUnsupportedNetworks,
+    showTestNetworks: live.showTestNetworks,
+  };
+}
+
+/**
  * Restore experimental feature flags from backup
  */
 export async function restoreExperimental(
   flags: BackupExperimentalFlags
 ): Promise<void> {
   try {
-    // Zustand persist format
+    // Zustand persist format. A backup carries only the feature flags; the
+    // developer flags keep this device's values rather than being reset to
+    // off.
     const experimentalState = {
       state: {
         swapEnabled: flags.swapEnabled || false,
         messagingEnabled: flags.messagingEnabled || false,
         stakingEnabled: flags.stakingEnabled || false,
+        ...(await deviceOnlyExperimentalFlags()),
       },
       version: 0,
     };
@@ -1566,6 +1600,10 @@ export async function restoreExperimental(
       STORAGE_KEYS.EXPERIMENTAL,
       JSON.stringify(experimentalState)
     );
+    // The store hydrated at launch and does not read storage again: load the
+    // restored record now, so the flags take effect without a restart and a
+    // later toggle does not write the old values back over them.
+    await useExperimentalStore.persist.rehydrate();
   } catch (error) {
     console.warn('Failed to restore experimental flags:', error);
   }

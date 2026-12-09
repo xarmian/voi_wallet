@@ -52,10 +52,14 @@ it('restores the staking flag', async () => {
     stakingEnabled: true,
   });
   const stored = JSON.parse((await AsyncStorage.getItem(KEY)) ?? '{}');
+  // The developer flags are not in a backup: they keep this device's values
+  // (off here).
   expect(stored.state).toEqual({
     swapEnabled: true,
     messagingEnabled: false,
     stakingEnabled: true,
+    allowUnsupportedNetworks: false,
+    showTestNetworks: false,
   });
 });
 
