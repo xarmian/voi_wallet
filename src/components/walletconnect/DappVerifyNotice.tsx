@@ -12,12 +12,30 @@ interface Props {
   claimedUrl: string;
   acknowledged: boolean;
   onToggleAcknowledged: () => void;
+  /** The review it sits on: the copy names that action. Defaults to connect. */
+  action?: 'connect' | 'sign';
 }
+
+const COPY = {
+  connect: {
+    verb: 'Connect',
+    scamRisk:
+      'A connected dApp can ask you to sign transactions that empty your accounts.',
+    acknowledgeLabel: 'Connect to a site reported as a scam anyway',
+    acknowledge: 'I understand the risk and want to connect anyway.',
+  },
+  sign: {
+    verb: 'Sign',
+    scamRisk: 'Signing a request from this site can empty your accounts.',
+    acknowledgeLabel: 'Sign a request from a site reported as a scam anyway',
+    acknowledge: 'I understand the risk and want to sign anyway.',
+  },
+} as const;
 
 const UNNAMED_WEBSITE = 'the website this dApp names';
 
 /**
- * WalletConnect Verify's warning on the connect review: an orange card when
+ * WalletConnect Verify's warning on the connect or signing review: an orange card when
  * the request came from a different website than the dApp names, a red card
  * with an acknowledgement when Verify reports the website as a scam. Draws
  * nothing otherwise. The parent screen owns the acknowledgement and the gate.
@@ -27,10 +45,12 @@ export default function DappVerifyNotice({
   claimedUrl,
   acknowledged,
   onToggleAcknowledged,
+  action = 'connect',
 }: Props) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const claimed = claimedUrl || UNNAMED_WEBSITE;
+  const copy = COPY[action];
 
   if (verdict.kind === 'mismatch') {
     return (
@@ -40,8 +60,8 @@ export default function DappVerifyNotice({
           <Text style={styles.mismatchTitle}>{"Website doesn't match"}</Text>
           <Text style={styles.body} selectable>
             {verdict.origin
-              ? `This request came from ${verdict.origin}, not ${claimed}. Connect only if you expected this.`
-              : `WalletConnect couldn't confirm this request came from ${claimed}. Connect only if you expected this.`}
+              ? `This request came from ${verdict.origin}, not ${claimed}. ${copy.verb} only if you expected this.`
+              : `WalletConnect couldn't confirm this request came from ${claimed}. ${copy.verb} only if you expected this.`}
           </Text>
         </View>
       </View>
@@ -56,14 +76,14 @@ export default function DappVerifyNotice({
           <Text style={styles.scamTitle}>Reported as a scam</Text>
         </View>
         <Text style={styles.body} selectable>
-          {`WalletConnect Verify lists ${verdict.origin || claimed} as a known scam or phishing site. A connected dApp can ask you to sign transactions that empty your accounts.`}
+          {`WalletConnect Verify lists ${verdict.origin || claimed} as a known scam or phishing site. ${copy.scamRisk}`}
         </Text>
         <TouchableOpacity
           style={styles.acknowledgeRow}
           onPress={onToggleAcknowledged}
           accessibilityRole="checkbox"
           accessibilityState={{ checked: acknowledged }}
-          accessibilityLabel="Connect to a site reported as a scam anyway"
+          accessibilityLabel={copy.acknowledgeLabel}
           activeOpacity={0.7}
         >
           <Ionicons
@@ -71,9 +91,7 @@ export default function DappVerifyNotice({
             size={24}
             color={theme.colors.error}
           />
-          <Text style={styles.acknowledgeText}>
-            I understand the risk and want to connect anyway.
-          </Text>
+          <Text style={styles.acknowledgeText}>{copy.acknowledge}</Text>
         </TouchableOpacity>
       </View>
     );
