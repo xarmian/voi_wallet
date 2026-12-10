@@ -57,6 +57,7 @@ import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountAddressLine from '@/components/wallet/AccountAddressLine';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import AssetOptInModal from '@/components/assets/AssetOptInModal';
 import AssetFilterModal from '@/components/assets/AssetFilterModal';
@@ -211,6 +212,7 @@ export default function HomeScreen() {
   const currentNetworkConfig = useCurrentNetworkConfig();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
   const { theme } = useTheme();
 
   // The optional total across the mainnets ("Show total across networks").
@@ -1199,7 +1201,10 @@ export default function HomeScreen() {
                     )
                   ) : (
                     <>
-                      <Text style={styles.balance}>
+                      <Text
+                        style={styles.balance}
+                        {...(enlarged && FIT_ONE_LINE)}
+                      >
                         {calculateTotalUsdValue}
                       </Text>
                       {crossNetworkTotalEnabled &&

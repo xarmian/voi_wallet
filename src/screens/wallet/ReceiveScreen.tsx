@@ -27,6 +27,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
@@ -61,6 +62,7 @@ type ReceiveScreenNavigationProp = CompositeNavigationProp<
 export default function ReceiveScreen() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
   const themeColors = useThemeColors();
   const navigation = useNavigation<ReceiveScreenNavigationProp>();
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
@@ -182,6 +184,7 @@ export default function ReceiveScreen() {
               </Text>
               <Text
                 style={[styles.balanceAmount, { color: theme.colors.text }]}
+                {...(enlarged && FIT_ONE_LINE)}
               >
                 {formatBalance(accountBalance.amount)} {nativeToken}
               </Text>

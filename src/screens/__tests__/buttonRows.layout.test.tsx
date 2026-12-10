@@ -1,13 +1,17 @@
 /**
- * Rows of side-by-side buttons under large text.
+ * Rows of side-by-side buttons, and the amounts and labelled rows around
+ * them, under large text.
  *
  * In equal columns a label is fitted to its column, so above the default text
  * size "Explorer" was drawn smaller than at the default size. Above it the
  * rows now wrap and each button keeps its label's width. At the default text
  * size every row and button has exactly the styles it had before.
  *
- * Home's row is covered in HomeScreen.networkSwitch.test.tsx, whose harness
- * it needs.
+ * An amount is fitted to one line, so it never splits inside its digits, and
+ * a label and its value or badge wrap instead of squeezing each other.
+ *
+ * Home's row and value are covered in HomeScreen.networkSwitch.test.tsx, whose
+ * harness they need.
  */
 
 import React from 'react';
@@ -56,8 +60,19 @@ const mockBalance = {
   minBalance: 0n,
   assets: [],
 };
+const mockTimestamp = new Date(2024, 0, 2).getTime();
 const mockAccountState = {
-  recentTransactions: [],
+  recentTransactionsScope: '7_asa',
+  recentTransactions: [
+    {
+      id: 'tx',
+      type: 'asset-transfer',
+      from: 'OTHER',
+      to: 'ADDR',
+      amount: 5n,
+      timestamp: mockTimestamp,
+    },
+  ],
   isTransactionsLoading: false,
 };
 jest.mock('@/store/walletStore', () => ({
@@ -270,3 +285,113 @@ it.each([1, 3.571])(
     ).toEqual({ flex: 1 });
   }
 );
+
+const WRAPPED_ITEM = {
+  flexGrow: 1,
+  flexShrink: 0,
+  flexBasis: 'auto',
+  maxWidth: '100%',
+};
+const styleOf = (node: { props: { style?: unknown } }) =>
+  StyleSheet.flatten(node.props.style as never) as Record<string, unknown>;
+
+const mount = async (
+  Screen: React.ComponentType,
+  params: Record<string, unknown> | undefined,
+  fontScale: number
+) => {
+  mockFontScale = fontScale;
+  mockRouteParams = params;
+  const view = await render(<Screen />);
+  await act(async () => {});
+  return view;
+};
+const ASSET = { assetName: 'Asset', assetId: 7, accountId: 'a' };
+
+// In a fitted text only the line count is checked, so an amount gets one line.
+describe.each([
+  ['Receive', ReceiveScreen, undefined, /^1.* VOI$/],
+  ['Asset details', AssetDetailScreen, ASSET, /^0 Asset$/],
+] as const)('%s, the balance', (_name, Screen, params, balance) => {
+  it.each([
+    [1, undefined, undefined],
+    [2, 1, true],
+  ])(
+    'at font scale %s has numberOfLines %s and adjustsFontSizeToFit %s',
+    async (fontScale, numberOfLines, adjustsFontSizeToFit) => {
+      const view = await mount(Screen, params, fontScale);
+      const { props } = view.getByText(balance);
+
+      expect(props.numberOfLines).toBe(numberOfLines);
+      expect(props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+    }
+  );
+});
+
+describe('Asset details, a transaction row', () => {
+  const renderRow = async (fontScale: number) => {
+    const view = await mount(AssetDetailScreen, ASSET, fontScale);
+    const type = view.getByText('Asset Transfer');
+    const badge = view.getByText('Received').parent!;
+    const amount = view.getByText('+5 Asset');
+    const date = view.getByText(new Date(mockTimestamp).toLocaleDateString());
+    // The type stays with its icon, beside the badge; the amount is beside
+    // the date.
+    expect(type.parent!.parent).toBe(badge.parent);
+    expect(amount.parent!.parent).toBe(date.parent);
+    return {
+      type: styleOf(type),
+      typeGroup: styleOf(type.parent!),
+      typeRow: styleOf(badge.parent!),
+      amount,
+      amountBox: styleOf(amount.parent!),
+      amountRow: styleOf(date.parent!),
+    };
+  };
+
+  it('is unchanged at the default text size', async () => {
+    const row = await renderRow(1);
+
+    expect(row.type.flex).toBe(1);
+    expect(row.typeGroup).toStrictEqual({
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+    });
+    expect(row.typeRow).toStrictEqual({
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 2,
+    });
+    expect(row.amount.props.numberOfLines).toBe(1);
+    expect(row.amount.props.ellipsizeMode).toBe('tail');
+    expect(row.amount.props.adjustsFontSizeToFit).toBeUndefined();
+    expect(row.amountBox).toStrictEqual({ flex: 1 });
+    expect(row.amountRow).toStrictEqual({
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'flex-end',
+    });
+  });
+
+  it.each([2, 3.1])(
+    'wraps the badge and the date, and fits the amount, at font scale %s',
+    async (fontScale) => {
+      const row = await renderRow(fontScale);
+
+      expect(row.type).not.toHaveProperty('flex');
+      expect(row.type.flexShrink).toBe(1);
+      expect(row.typeGroup).toStrictEqual({
+        flexDirection: 'row',
+        alignItems: 'center',
+        ...WRAPPED_ITEM,
+      });
+      expect(row.typeRow.flexWrap).toBe('wrap');
+      expect(row.amount.props.numberOfLines).toBe(1);
+      expect(row.amount.props.ellipsizeMode).toBeUndefined();
+      expect(row.amount.props.adjustsFontSizeToFit).toBe(true);
+      expect(row.amountBox).toStrictEqual(WRAPPED_ITEM);
+      expect(row.amountRow.flexWrap).toBe('wrap');
+    }
+  );
+});
