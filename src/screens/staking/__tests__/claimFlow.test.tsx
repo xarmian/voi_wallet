@@ -20,6 +20,7 @@ import { ALGO, validatorWith } from '@/services/reti/__tests__/ruleFixtures';
 import type { BuiltStakingGroup } from '@/services/reti/groups';
 import {
   clearWalletBuiltGroups,
+  isWalletBuiltGroup,
   registerWalletBuiltGroup,
 } from '@/services/transactions/walletBuiltGroups';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -37,7 +38,12 @@ const mockPoolKey = {
   poolId: 1n,
   poolAppId: 1000n,
 };
+const OTHER = algosdk.encodeAddress(new Uint8Array(32).fill(8));
 const mockAccount = { id: 'acct-1', address: ADDRESS, type: 'standard' };
+const mockOtherAccount = { id: 'acct-2', address: OTHER, type: 'standard' };
+// The active account, which a test can switch while the screen is open.
+let mockActiveAccount = mockAccount;
+const mockAccountListeners = new Set<() => void>();
 let mockRouteParams: Record<string, string> = {};
 const mockNavigation = {
   navigate: jest.fn(),
@@ -142,9 +148,21 @@ jest.mock('@/components/network/NetworkSwitchPrompt', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => mockConfig,
 }));
-jest.mock('@/store/walletStore', () => ({
-  useActiveAccount: () => mockAccount,
-}));
+jest.mock('@/store/walletStore', () => {
+  const ReactActual = jest.requireActual('react');
+  return {
+    useActiveAccount: () =>
+      ReactActual.useSyncExternalStore(
+        (listener: () => void) => {
+          mockAccountListeners.add(listener);
+          return () => {
+            mockAccountListeners.delete(listener);
+          };
+        },
+        () => mockActiveAccount
+      ),
+  };
+});
 jest.mock('@/store/stakingStore', () => ({
   useStakingValidators: () => [mockValidator],
   useStakingPoolStates: () => mockPoolStates,
@@ -187,11 +205,29 @@ import ClaimStakeRewardScreen from '../ClaimStakeRewardScreen';
 import { StakeGroupCard } from '@/components/staking/StakeGroupCard';
 
 let builds = 0;
-/** A built claim group whose bytes are registered, as the builder does. */
-function builtClaim(optIn: boolean): BuiltStakingGroup {
+/**
+ * A built claim group sent by `sender`, whose bytes are registered, as the
+ * builder does.
+ */
+function builtClaim(optIn: boolean, sender: string): BuiltStakingGroup {
   builds += 1;
+  const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+    sender,
+    receiver: sender,
+    amount: 0,
+    note: new TextEncoder().encode(`claim-group-${builds}`),
+    suggestedParams: {
+      fee: 1000,
+      flatFee: true,
+      minFee: 1000,
+      firstValid: 1,
+      lastValid: 200,
+      genesisHash: new Uint8Array(32),
+      genesisID: 'test',
+    },
+  });
   const transactions = [
-    Buffer.from(`claim-group-${builds}`).toString('base64'),
+    Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
   ];
   registerWalletBuiltGroup(transactions, NET);
   return {
@@ -240,9 +276,12 @@ beforeEach(() => {
   mockLoadStakerInfos.mockReset();
   mockLoadStakerInfos.mockResolvedValue([infoWith(250n)]);
   mockBuildClaim.mockReset();
-  mockBuildClaim.mockImplementation(async (input: { optIn: boolean }) =>
-    builtClaim(input.optIn)
+  mockBuildClaim.mockImplementation(
+    async (input: { optIn: boolean; staker: string }) =>
+      builtClaim(input.optIn, input.staker)
   );
+  mockActiveAccount = mockAccount;
+  mockAccountListeners.clear();
   mockSubmit.mockReset();
   mockSubmit.mockImplementation(async () => true);
 });
@@ -250,6 +289,23 @@ beforeEach(() => {
 afterEach(() => {
   useExperimentalStore.setState({ stakingEnabled: false });
 });
+
+/** Make `other` the active account, as the account switcher does. */
+const switchAccount = async (other: typeof mockAccount) => {
+  await act(async () => {
+    mockActiveAccount = other;
+    mockAccountListeners.forEach((listener) => listener());
+  });
+};
+
+/** A promise the test settles. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
 
 const renderClaim = async () => {
   const view = await render(<ClaimStakeRewardScreen />);
@@ -409,6 +465,74 @@ describe('ClaimStakeRewardScreen', () => {
     await fireEvent.press(view.getByText('Cancel'));
     expect(view.queryByTestId('claim-sign')).toBeNull();
     expect(view.getByTestId('claim-continue')).toBeTruthy();
+  });
+
+  it('Sign refuses a group sent by another account and navigates nowhere', async () => {
+    mockBuildClaim.mockImplementation(async (input: { optIn: boolean }) =>
+      builtClaim(input.optIn, OTHER)
+    );
+    const view = await renderClaim();
+    await fireEvent.press(view.getByTestId('claim-continue'));
+    await fireEvent.press(view.getByTestId('claim-sign'));
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
+    expect(view.queryByTestId('claim-sign')).toBeNull();
+    expect(
+      view.getByText('This summary expired. Review it again.')
+    ).toBeTruthy();
+  });
+
+  it('Sign hands over a group sent by the active account', async () => {
+    const view = await renderClaim();
+    await fireEvent.press(view.getByTestId('claim-continue'));
+    await fireEvent.press(view.getByTestId('claim-sign'));
+    expect(mockNavigation.navigate).toHaveBeenCalledWith(
+      'UniversalTransactionSigning',
+      expect.objectContaining({ account: mockAccount })
+    );
+  });
+
+  it('an account switch while the reads are pending builds nothing and shows no review', async () => {
+    const reads = deferred<unknown>();
+    mockLoadStakerInfos.mockReturnValueOnce(reads.promise);
+    const view = await renderClaim();
+    await fireEvent.press(view.getByTestId('claim-continue'));
+    await switchAccount(mockOtherAccount);
+    await act(async () => {
+      reads.resolve([infoWith(250n)]);
+    });
+    expect(mockBuildClaim).not.toHaveBeenCalled();
+    expect(view.queryByTestId('claim-sign')).toBeNull();
+    expect(view.queryByTestId('claim-blocked')).toBeNull();
+    expect(view.getByTestId('claim-continue')).toBeTruthy();
+  });
+
+  it('an account switch while the build is pending releases the group and shows no review', async () => {
+    const build = deferred<BuiltStakingGroup>();
+    mockBuildClaim.mockReturnValueOnce(build.promise);
+    const view = await renderClaim();
+    await fireEvent.press(view.getByTestId('claim-continue'));
+    expect(mockBuildClaim).toHaveBeenCalledTimes(1);
+    await switchAccount(mockOtherAccount);
+    const built = builtClaim(false, ADDRESS);
+    await act(async () => {
+      build.resolve(built);
+    });
+    expect(isWalletBuiltGroup(built.transactions, NET)).toBe(false);
+    expect(view.queryByTestId('claim-sign')).toBeNull();
+    expect(view.queryByTestId('claim-blocked')).toBeNull();
+    expect(view.getByTestId('claim-continue')).toBeTruthy();
+  });
+
+  it('an account switch with the review open drops it and its group', async () => {
+    const view = await renderClaim();
+    await fireEvent.press(view.getByTestId('claim-continue'));
+    const built: BuiltStakingGroup = await mockBuildClaim.mock.results[0].value;
+    expect(view.getByTestId('claim-sign')).toBeTruthy();
+    await switchAccount(mockOtherAccount);
+    expect(view.queryByTestId('claim-sign')).toBeNull();
+    expect(isWalletBuiltGroup(built.transactions, NET)).toBe(false);
+    expect(view.getByTestId('claim-continue')).toBeTruthy();
+    expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
 
   it('goes back on mount when staking is off', async () => {
