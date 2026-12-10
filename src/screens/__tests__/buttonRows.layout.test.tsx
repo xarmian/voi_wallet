@@ -11,9 +11,10 @@
  */
 
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, ViewStyle } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
+import AirgapHomeScreen from '../remoteSigner/AirgapHomeScreen';
 import FriendProfileScreen from '../social/FriendProfileScreen';
 import MyProfileScreen from '../social/MyProfileScreen';
 import AssetDetailScreen from '../wallet/AssetDetailScreen';
@@ -44,6 +45,7 @@ let mockRouteParams: Record<string, unknown> | undefined;
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockRouteParams }),
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
+  useIsFocused: () => true,
 }));
 
 const mockAccount = { id: 'a', address: 'ADDR', type: 'standard' };
@@ -64,6 +66,7 @@ jest.mock('@/store/walletStore', () => ({
     selector({
       loadAssetTransactions: async () => {},
       loadMoreAssetTransactions: async () => {},
+      isInitialized: true,
     }),
   useAccountState: () => mockAccountState,
   useAccountBalance: () => ({ balance: mockBalance }),
@@ -133,6 +136,7 @@ jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
 }));
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/envoi/EnvoiProfileCard', () => () => null);
+jest.mock('@/components/account/AccountAvatar', () => () => null);
 jest.mock('@/components/account/AccountListModal', () => () => null);
 jest.mock('@/components/account/AddAccountModal', () => () => null);
 jest.mock('@/components/UnifiedAuthModal', () => () => null);
@@ -141,7 +145,15 @@ jest.mock(
   () => () => null
 );
 
-const ROWS = [
+const ROWS: {
+  name: string;
+  Screen: React.ComponentType;
+  params: Record<string, unknown> | undefined;
+  labels: string[];
+  row: ViewStyle;
+  /** Set when each button sits in a wrapper: the wrapper's own styles. */
+  wrapper?: { base: ViewStyle; column: ViewStyle };
+}[] = [
   {
     name: 'My Profile, Quick Actions',
     Screen: MyProfileScreen,
@@ -175,40 +187,68 @@ const ROWS = [
       gap: 16,
     },
   },
+  {
+    name: 'Airgap home, secondary actions',
+    Screen: AirgapHomeScreen,
+    params: undefined,
+    labels: ['Import from Wallet', 'Export Accounts'],
+    row: { flexDirection: 'row', gap: 16 },
+    wrapper: {
+      base: {
+        borderRadius: 16,
+        backgroundColor: 'rgba(255, 255, 255, 0.85)',
+        overflow: 'hidden',
+      },
+      column: { flex: 1, flexBasis: 0 },
+    },
+  },
 ];
 
-const renderRow = async ({ Screen, params, labels }: (typeof ROWS)[number]) => {
+/** The row and its items: the buttons, or their wrappers if they have them. */
+const renderRow = async ({
+  Screen,
+  params,
+  labels,
+  wrapper,
+}: (typeof ROWS)[number]) => {
   mockRouteParams = params;
   const view = await render(<Screen />);
   await act(async () => {});
   const buttons = labels.map((label) => view.getByTestId(`button-${label}`));
-  const row = buttons[0].parent!;
-  // All of the row's buttons are in it, and nothing else is.
-  expect(row.children).toEqual(buttons);
+  const items = wrapper ? buttons.map((button) => button.parent!) : buttons;
+  const row = items[0].parent!;
+  // All of the row's items are in it, and nothing else is.
+  expect(row.children).toEqual(items);
   return {
     row: StyleSheet.flatten(row.props.style),
-    buttons: buttons.map((button) => StyleSheet.flatten(button.props.style)),
+    items: items.map((item) => StyleSheet.flatten(item.props.style)),
   };
 };
 
 describe.each(ROWS)('$name', (screen) => {
   it('is unchanged at the default text size', async () => {
     mockFontScale = 1;
-    const { row, buttons } = await renderRow(screen);
+    const { row, items } = await renderRow(screen);
 
     expect(row).toEqual(screen.row);
-    for (const button of buttons) expect(button).toEqual({ flex: 1 });
+    for (const item of items) {
+      expect(item).toEqual({
+        ...screen.wrapper?.base,
+        ...(screen.wrapper?.column ?? { flex: 1 }),
+      });
+    }
   });
 
   it.each([1.786, 3.571])(
     'wraps, each button as wide as its label needs, at font scale %s',
     async (fontScale) => {
       mockFontScale = fontScale;
-      const { row, buttons } = await renderRow(screen);
+      const { row, items } = await renderRow(screen);
 
       expect(row).toEqual({ ...screen.row, flexWrap: 'wrap' });
-      for (const button of buttons) {
-        expect(button).toStrictEqual({
+      for (const item of items) {
+        expect(item).toStrictEqual({
+          ...screen.wrapper?.base,
           flexGrow: 1,
           flexShrink: 1,
           flexBasis: 'auto',
