@@ -1,7 +1,8 @@
 /**
  * Staking: the Réti validators on the active network and the active account's
  * stakes, with a way to withdraw from each pool (WithdrawStakeScreen builds
- * and signs).
+ * and signs) and to claim a pool's pending reward token
+ * (ClaimStakeRewardScreen).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -510,6 +511,16 @@ function MyStakesTab() {
       }),
     [navigation, config.id]
   );
+  const claim = useCallback(
+    (pool: StakePool) =>
+      navigation.navigate('ClaimStakeReward', {
+        validatorId: pool.key.validatorId.toString(),
+        poolId: pool.key.poolId.toString(),
+        poolAppId: pool.key.poolAppId.toString(),
+        networkId: config.id,
+      }),
+    [navigation, config.id]
+  );
 
   const refresh = (
     <RefreshControl
@@ -577,6 +588,7 @@ function MyStakesTab() {
             locale={locale}
             onPress={openValidator}
             onWithdraw={withdraw}
+            onClaim={claim}
           />
         ))}
         {unrecognized.map((pool) => (

@@ -1,6 +1,7 @@
 /**
- * assertGroupInvariants: every rule a built stake or withdraw group must keep
- * before it is handed to the signer, each with a group that breaks it.
+ * assertGroupInvariants: every rule a built stake, withdraw or claim group
+ * must keep before it is handed to the signer, each with a group that breaks
+ * it.
  */
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -81,6 +82,10 @@ const removeStake = (staker = STAKER, o?: Over) =>
     'main',
     o
   );
+/** claimTokens() by its literal selector, independent of the ABI table. */
+const CLAIM_TOKENS = algosdk.hexToBytes('f5892d56');
+const claimTokens = (extra: Uint8Array[] = [], o?: Over) =>
+  appCall(POOL_APP, [CLAIM_TOKENS, ...extra], 'main', o);
 const pay = (
   o: Over & { receiver?: string; amount?: bigint; close?: string } = {}
 ) =>
@@ -133,6 +138,11 @@ const withdrawCtx: InvariantContext = {
   quote,
 };
 
+const claimCtx: InvariantContext = {
+  ...withdrawCtx,
+  kind: 'claim',
+};
+
 const stake = (parts: Partial<Record<string, algosdk.Transaction>> = {}) =>
   group(
     [
@@ -150,6 +160,16 @@ const withdraw = (parts: Partial<Record<string, algosdk.Transaction>> = {}) =>
       parts.gas1 ?? gas(POOL_APP, '1'),
       parts.gas2 ?? gas(POOL_APP, '2'),
       parts.main ?? removeStake(),
+    ].filter((t): t is algosdk.Transaction => !!t)
+  );
+
+const claim = (parts: Partial<Record<string, algosdk.Transaction>> = {}) =>
+  group(
+    [
+      parts.optIn,
+      parts.gas1 ?? gas(POOL_APP, '1'),
+      parts.gas2 ?? gas(POOL_APP, '2'),
+      parts.main ?? claimTokens(),
     ].filter((t): t is algosdk.Transaction => !!t)
   );
 
@@ -302,6 +322,53 @@ describe('assertGroupInvariants', () => {
     expect(ruleOf(stake({ main: gas(REGISTRY, 'x') }), stakeCtx)).toBe('shape');
     expect(ruleOf(withdraw({ main: gas(POOL_APP, 'x') }), withdrawCtx)).toBe(
       'shape'
+    );
+  });
+});
+
+describe('assertGroupInvariants for a claim', () => {
+  it('passes a valid claim group, with or without the opt-in', () => {
+    expect(ruleOf(claim(), claimCtx)).toBeNull();
+    expect(ruleOf(claim({ optIn: optIn() }), claimCtx)).toBeNull();
+  });
+
+  it('sends no payment', () => {
+    expect(ruleOf(claim({ optIn: pay() }), claimCtx)).toBe('payment');
+  });
+
+  it('calls only the verified pool', () => {
+    expect(ruleOf(claim({ gas1: gas(REGISTRY, '1') }), claimCtx)).toBe(
+      'appCall'
+    );
+    expect(
+      ruleOf(claim({ main: appCall(1001n, [CLAIM_TOKENS], 'main') }), claimCtx)
+    ).toBe('appCall');
+    expect(ruleOf(claim(), { ...claimCtx, poolAppId: 1001n })).toBe('appCall');
+  });
+
+  it('the main call is claimTokens() with no other argument', () => {
+    expect(
+      ruleOf(
+        claim({ main: claimTokens([algosdk.bigIntToBytes(1n, 8)]) }),
+        claimCtx
+      )
+    ).toBe('claimArgs');
+  });
+
+  it('the main call is last and uses claimTokens', () => {
+    expect(ruleOf(claim({ main: removeStake() }), claimCtx)).toBe('shape');
+    expect(ruleOf(claim({ main: gas(POOL_APP, 'x') }), claimCtx)).toBe('shape');
+  });
+
+  it('an opt-in is only of the reward token', () => {
+    expect(ruleOf(claim({ optIn: optIn({ asset: 1n }) }), claimCtx)).toBe(
+      'assetTransfer'
+    );
+  });
+
+  it('the validator has a reward token', () => {
+    expect(ruleOf(claim(), { ...claimCtx, rewardTokenId: 0n })).toBe(
+      'claimToken'
     );
   });
 });

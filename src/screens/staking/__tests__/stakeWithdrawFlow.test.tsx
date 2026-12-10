@@ -42,7 +42,12 @@ const mockPoolKey = {
   poolId: 1n,
   poolAppId: 1000n,
 };
+const OTHER = algosdk.encodeAddress(new Uint8Array(32).fill(8));
 const mockAccount = { id: 'acct-1', address: ADDRESS, type: 'standard' };
+const mockOtherAccount = { id: 'acct-2', address: OTHER, type: 'standard' };
+// The active account, which a test can switch while the screen is open.
+let mockActiveAccount = mockAccount;
+const mockAccountListeners = new Set<() => void>();
 let mockRouteParams: Record<string, string> = {};
 const mockNavigation = {
   navigate: jest.fn(),
@@ -169,9 +174,21 @@ jest.mock('@/components/network/NetworkSwitchPrompt', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => mockConfig,
 }));
-jest.mock('@/store/walletStore', () => ({
-  useActiveAccount: () => mockAccount,
-}));
+jest.mock('@/store/walletStore', () => {
+  const ReactActual = jest.requireActual('react');
+  return {
+    useActiveAccount: () =>
+      ReactActual.useSyncExternalStore(
+        (listener: () => void) => {
+          mockAccountListeners.add(listener);
+          return () => {
+            mockAccountListeners.delete(listener);
+          };
+        },
+        () => mockActiveAccount
+      ),
+  };
+});
 jest.mock('@/store/stakingStore', () => ({
   useStakingValidators: () => [mockValidator],
   useStakingLookups: () => mockLookups,
@@ -229,11 +246,32 @@ import WithdrawStakeScreen from '../WithdrawStakeScreen';
 const FUNDS = { spendable: 10_000n * ALGO, held: [] };
 
 let builds = 0;
-/** A built group whose bytes are registered, as the real builder does. */
-function builtGroup(kind: 'stake' | 'withdraw'): BuiltStakingGroup {
+/**
+ * A built group sent by `sender`, whose bytes are registered, as the real
+ * builder does.
+ */
+function builtGroup(
+  kind: 'stake' | 'withdraw',
+  sender: string
+): BuiltStakingGroup {
   builds += 1;
+  const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+    sender,
+    receiver: sender,
+    amount: 0,
+    note: new TextEncoder().encode(`${kind}-group-${builds}`),
+    suggestedParams: {
+      fee: 1000,
+      flatFee: true,
+      minFee: 1000,
+      firstValid: 1,
+      lastValid: 1000,
+      genesisHash: new Uint8Array(32),
+      genesisID: 'test',
+    },
+  });
   const transactions = [
-    Buffer.from(`${kind}-group-${builds}`).toString('base64'),
+    Buffer.from(algosdk.encodeUnsignedTransaction(txn)).toString('base64'),
   ];
   registerWalletBuiltGroup(transactions, NET);
   return {
@@ -288,9 +326,15 @@ beforeEach(() => {
   mockLoadStakerInfos.mockReset();
   mockLoadStakerInfos.mockResolvedValue(mockStakes.infos);
   mockBuildStake.mockReset();
-  mockBuildStake.mockImplementation(async () => builtGroup('stake'));
+  mockBuildStake.mockImplementation(async (input: { staker: string }) =>
+    builtGroup('stake', input.staker)
+  );
   mockBuildWithdraw.mockReset();
-  mockBuildWithdraw.mockImplementation(async () => builtGroup('withdraw'));
+  mockBuildWithdraw.mockImplementation(async (input: { staker: string }) =>
+    builtGroup('withdraw', input.staker)
+  );
+  mockActiveAccount = mockAccount;
+  mockAccountListeners.clear();
   mockSubmit.mockReset();
   mockSubmit.mockImplementation(async () => true);
 });
@@ -299,6 +343,23 @@ afterEach(() => {
   useExperimentalStore.setState({ stakingEnabled: false });
   useStakingPrefsStore.setState({ firstStakeAcknowledged: false });
 });
+
+/** Make `other` the active account, as the account switcher does. */
+const switchAccount = async (other: typeof mockAccount) => {
+  await act(async () => {
+    mockActiveAccount = other;
+    mockAccountListeners.forEach((listener) => listener());
+  });
+};
+
+/** A promise the test settles. */
+function deferred<T>() {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
 
 /**
  * Sign the group handed to the signing screen and start its submit, which
@@ -564,6 +625,115 @@ describe('Withdraw', () => {
     expect(mockNavigation.navigate).toHaveBeenCalledTimes(1);
     await held.settle(true);
   });
+});
+
+describe('An account switch on Stake and Withdraw', () => {
+  const cases = [
+    {
+      name: 'Stake',
+      params: { networkId: NET, validatorId: '7' } as Record<string, string>,
+      Screen: StakeAmountScreen,
+      prefix: 'stake',
+      build: mockBuildStake,
+      kind: 'stake' as const,
+      amount: '2000',
+    },
+    {
+      name: 'Withdraw',
+      params: {
+        networkId: NET,
+        validatorId: '7',
+        poolAppId: '1000',
+        poolId: '1',
+      },
+      Screen: WithdrawStakeScreen,
+      prefix: 'withdraw',
+      build: mockBuildWithdraw,
+      kind: 'withdraw' as const,
+      amount: '500',
+    },
+  ];
+  const ready = async (c: (typeof cases)[number]) => {
+    mockRouteParams = c.params;
+    const view = await render(<c.Screen />);
+    await act(async () => {});
+    await type(view, `${c.prefix}-amount`, c.amount);
+    expect(disabled(view, `${c.prefix}-continue`)).toBe(false);
+    return view;
+  };
+
+  it.each(cases)(
+    '$name: a switch while the reads are pending builds nothing and shows no review',
+    async (c) => {
+      const reads = deferred<unknown>();
+      const view = await ready(c);
+      // The next read is Continue's.
+      mockLoadAccountFunds.mockReturnValueOnce(reads.promise);
+      await press(view, { id: `${c.prefix}-continue` });
+      await switchAccount(mockOtherAccount);
+      await act(async () => {
+        reads.resolve(FUNDS);
+      });
+      expect(c.build).not.toHaveBeenCalled();
+      expect(view.queryByTestId(`${c.prefix}-sign`)).toBeNull();
+      expect(view.getByTestId(`${c.prefix}-continue`)).toBeTruthy();
+    }
+  );
+
+  it.each(cases)(
+    '$name: a switch while the build is pending releases the group and shows no review',
+    async (c) => {
+      const build = deferred<BuiltStakingGroup>();
+      c.build.mockReturnValueOnce(build.promise);
+      const view = await ready(c);
+      await press(view, { id: `${c.prefix}-continue` });
+      expect(c.build).toHaveBeenCalledTimes(1);
+      await switchAccount(mockOtherAccount);
+      const built = builtGroup(c.kind, ADDRESS);
+      await act(async () => {
+        build.resolve(built);
+      });
+      expect(isWalletBuiltGroup(built.transactions, NET)).toBe(false);
+      expect(view.queryByTestId(`${c.prefix}-sign`)).toBeNull();
+      expect(view.getByTestId(`${c.prefix}-continue`)).toBeTruthy();
+    }
+  );
+
+  it.each(cases)(
+    '$name: a switch with the review open drops it and its group',
+    async (c) => {
+      const view = await ready(c);
+      await press(view, { id: `${c.prefix}-continue` });
+      const built: BuiltStakingGroup = await c.build.mock.results[0].value;
+      expect(view.getByTestId(`${c.prefix}-sign`)).toBeTruthy();
+      await switchAccount(mockOtherAccount);
+      expect(view.queryByTestId(`${c.prefix}-sign`)).toBeNull();
+      expect(isWalletBuiltGroup(built.transactions, NET)).toBe(false);
+      expect(view.getByTestId(`${c.prefix}-continue`)).toBeTruthy();
+      expect(mockNavigation.navigate).not.toHaveBeenCalledWith(
+        'UniversalTransactionSigning',
+        expect.anything()
+      );
+    }
+  );
+
+  it.each(cases)(
+    '$name: Sign refuses a group sent by another account',
+    async (c) => {
+      c.build.mockImplementationOnce(async () => builtGroup(c.kind, OTHER));
+      const view = await ready(c);
+      await press(view, { id: `${c.prefix}-continue` });
+      await press(view, { id: `${c.prefix}-sign` });
+      expect(mockNavigation.navigate).not.toHaveBeenCalledWith(
+        'UniversalTransactionSigning',
+        expect.anything()
+      );
+      expect(view.queryByTestId(`${c.prefix}-sign`)).toBeNull();
+      expect(
+        view.getByText('This summary expired. Review it again.')
+      ).toBeTruthy();
+    }
+  );
 });
 
 describe('The staking setting', () => {

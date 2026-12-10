@@ -19,6 +19,11 @@ interface StakeGroupCardProps {
   onPress: (validatorId: bigint) => void;
   /** Withdraw from one pool; no button without it. */
   onWithdraw?: (pool: StakePool) => void;
+  /**
+   * Claim one pool's pending reward token; no button without it, nor for a
+   * validator without a reward token or a pool with none pending.
+   */
+  onClaim?: (pool: StakePool) => void;
 }
 
 export function rewardsText(
@@ -52,6 +57,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
   locale,
   onPress,
   onWithdraw,
+  onClaim,
 }: StakeGroupCardProps) {
   const styles = useThemedStyles(createStyles);
   const title = name ?? `Validator #${group.validatorId}`;
@@ -105,6 +111,9 @@ export const StakeGroupCard = memo(function StakeGroupCard({
           nativeToken={nativeToken}
           locale={locale}
           onWithdraw={onWithdraw}
+          onClaim={
+            group.validator.config.rewardTokenId !== 0n ? onClaim : undefined
+          }
         />
       ))}
     </GlassCard>
@@ -116,11 +125,14 @@ function PoolLine({
   nativeToken,
   locale,
   onWithdraw,
+  onClaim,
 }: {
   pool: StakePool;
   nativeToken: string;
   locale?: string;
   onWithdraw?: (pool: StakePool) => void;
+  /** Given only when the validator has a reward token. */
+  onClaim?: (pool: StakePool) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   return (
@@ -138,16 +150,28 @@ function PoolLine({
             ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
             : "Couldn't read this pool"}
         </Text>
-        {onWithdraw && pool.info && pool.info.balance > 0n && (
-          <GlassButton
-            label="Withdraw"
-            size="sm"
-            variant="secondary"
-            onPress={() => onWithdraw(pool)}
-            accessibilityLabel={`Withdraw from pool ${pool.key.poolId}`}
-            testID={`withdraw-pool-${pool.key.poolAppId}`}
-          />
-        )}
+        <View style={styles.poolActions}>
+          {onClaim && pool.info && pool.info.rewardTokenBalance > 0n && (
+            <GlassButton
+              label="Claim"
+              size="sm"
+              variant="secondary"
+              onPress={() => onClaim(pool)}
+              accessibilityLabel={`Claim reward token from pool ${pool.key.poolId}`}
+              testID={`claim-pool-${pool.key.poolAppId}`}
+            />
+          )}
+          {onWithdraw && pool.info && pool.info.balance > 0n && (
+            <GlassButton
+              label="Withdraw"
+              size="sm"
+              variant="secondary"
+              onPress={() => onWithdraw(pool)}
+              accessibilityLabel={`Withdraw from pool ${pool.key.poolId}`}
+              testID={`withdraw-pool-${pool.key.poolAppId}`}
+            />
+          )}
+        </View>
       </View>
     </View>
   );
@@ -195,8 +219,17 @@ const createStyles = (theme: Theme) =>
     },
     poolFooter: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
+    },
+    // At large text sizes the buttons wrap under the balance and each other.
+    poolActions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      gap: 8,
+      marginLeft: 'auto',
     },
   });

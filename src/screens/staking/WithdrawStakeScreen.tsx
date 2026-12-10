@@ -6,6 +6,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -177,6 +178,21 @@ function WithdrawStake() {
     const { transactions, networkId: built } = review.group;
     return () => releaseWalletBuiltGroup(transactions, built);
   }, [review]);
+  // The active account's address now, for a build in flight to check it
+  // is still the account the build started for.
+  const addressRef = useRef(address);
+  useLayoutEffect(() => {
+    addressRef.current = address;
+  }, [address]);
+  // Another account became active: a summary built for the last one is
+  // dropped (the effect above releases its group), and so is any error.
+  const [shownFor, setShownFor] = useState(address);
+  if (shownFor !== address) {
+    setShownFor(address);
+    setReview(null);
+    setPhase((p) => (p === 'review' ? 'edit' : p));
+    setError(null);
+  }
 
   let amount: bigint | null = null;
   if (all) amount = 0n;
@@ -218,6 +234,16 @@ function WithdrawStake() {
       return;
     const source = retiSourceFor(networkId);
     if (!source) return;
+    // The account this build is for. When the screen is gone, or another
+    // account is active, by the time a read or the build comes back, the
+    // result is dropped and the screen is back at edit.
+    const builtFor = address;
+    const abandoned = (): boolean => {
+      if (!mounted.current) return true;
+      if (addressRef.current === builtFor) return false;
+      setPhase('edit');
+      return true;
+    };
     setPhase('building');
     setError(null);
     try {
@@ -226,6 +252,7 @@ function WithdrawStake() {
         loadStakerInfos(source, address, [key]),
         loadAccountFunds(source, address),
       ]);
+      if (abandoned()) return;
       if (!fresh)
         throw new RetiError(
           'readFailed',
@@ -257,7 +284,7 @@ function WithdrawStake() {
         amount,
         optIn,
       });
-      if (!mounted.current) {
+      if (abandoned()) {
         releaseWalletBuiltGroup(group.transactions, group.networkId);
         return;
       }
@@ -270,7 +297,7 @@ function WithdrawStake() {
       });
       setPhase('review');
     } catch (e) {
-      if (!mounted.current) return;
+      if (abandoned()) return;
       setError(buildErrorText(e));
       setPhase('edit');
     }
