@@ -1,11 +1,5 @@
 import React, { useCallback, useMemo } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  useWindowDimensions,
-} from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
@@ -69,7 +63,6 @@ export default function UniversalHeader({
 }: UniversalHeaderProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
-  const grown = useWindowDimensions().fontScale > 1;
   const { theme } = useTheme();
   const hasNFTBackground = !!theme.backgroundImageUrl;
   const isDark = theme.mode === 'dark';
@@ -143,15 +136,11 @@ export default function UniversalHeader({
             largeTitle ? styles.largeTitle : styles.title,
             { color: themeColors.text },
           ]}
-          // At the default text size the title stays on one line and a long
-          // one shrinks to fit beside the back button, the account selector
-          // and a right action, as before. Above the default size it may wrap
-          // onto a second line, and only a title that still doesn't fit in two
-          // lines is shrunk. No minimumFontScale: the new architecture's text
-          // layout (iOS and Android) ignores it and floors the shrink at 4pt,
-          // so it set no real limit.
-          numberOfLines={grown ? 2 : 1}
+          numberOfLines={1}
+          // A long title that doesn't fit beside the back button, the account
+          // selector and a right action shrinks a little before truncating.
           adjustsFontSizeToFit
+          minimumFontScale={0.8}
           accessibilityRole="header"
         >
           {title}
@@ -289,10 +278,8 @@ const createStyles = (theme: Theme) =>
       position: 'relative',
       zIndex: 1,
     },
-    // The back button keeps its full 36pt box beside a title of any size.
     backButton: {
       marginRight: theme.spacing.sm,
-      flexShrink: 0,
     },
     backButtonInner: {
       width: 36,

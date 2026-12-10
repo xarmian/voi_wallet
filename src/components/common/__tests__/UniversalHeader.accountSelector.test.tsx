@@ -35,21 +35,6 @@ jest.mock('@/store/networkStore', () => ({
 }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
 
-let mockFontScale = 1;
-jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
-  __esModule: true,
-  default: () => ({
-    width: 390,
-    height: 844,
-    scale: 3,
-    fontScale: mockFontScale,
-  }),
-}));
-
-afterEach(() => {
-  mockFontScale = 1;
-});
-
 const layout = (width: number) => ({
   nativeEvent: { layout: { x: 0, y: 0, width, height: 40 } },
 });
@@ -124,11 +109,5 @@ describe('UniversalHeader title', () => {
     expect(style.flexGrow).toBe(1);
     expect(style.flexShrink).toBe(1);
     expect(style.minWidth).toBe(0);
-  });
-
-  it('may wrap onto a second line above the default text size', async () => {
-    mockFontScale = 3.1;
-    const view = await renderHeader('Confirm Transaction');
-    expect(view.getByRole('header').props.numberOfLines).toBe(2);
   });
 });

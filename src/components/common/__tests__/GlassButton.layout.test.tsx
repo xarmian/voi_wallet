@@ -121,7 +121,7 @@ describe('GlassButton layout', () => {
     });
 
     it.each(SIZES)(
-      '$size: the container is the fixed-height one',
+      '$size: the container styles are the fixed-height ones',
       async ({ size, height, borderRadius }) => {
         const { container } = await renderStyles(size);
 
@@ -141,7 +141,7 @@ describe('GlassButton layout', () => {
     );
 
     it.each(SIZES)(
-      '$size: the content row has no vertical padding',
+      '$size: the content row styles have no vertical padding',
       async ({ size, paddingHorizontal }) => {
         const { content } = await renderStyles(size);
 
@@ -156,7 +156,7 @@ describe('GlassButton layout', () => {
     );
 
     it.each(SIZES)(
-      '$size: the label does not shrink',
+      '$size: the label styles have no flexShrink',
       async ({ size, fontSize }) => {
         const { label } = await renderStyles(size);
 
@@ -173,7 +173,7 @@ describe('GlassButton layout', () => {
 
   describe('above the default text size', () => {
     it.each(SIZES)(
-      '$size: the button grows with a padded label that may wrap',
+      '$size: sets minHeight, vertical padding and label flexShrink',
       async ({ size, height, paddingHorizontal, paddingVertical }) => {
         mockFontScale = 3.1;
         const { container, content, label } = await renderStyles(size);
@@ -188,7 +188,7 @@ describe('GlassButton layout', () => {
     );
 
     it.each(SIZES)(
-      '$size: a one-line label just above the default size does not grow the button',
+      '$size: the padding plus an estimated one-line label is within minHeight at 1.1',
       async ({ size, height, fontSize, iconSize }) => {
         mockFontScale = 1.1;
         const { content } = await renderStyles(size);
@@ -204,7 +204,7 @@ describe('GlassButton layout', () => {
   });
 
   it.each([1, 3.1])(
-    'lets a caller-supplied height win at font scale %s',
+    'keeps a caller-supplied height and sets no minHeight at font scale %s',
     async (fontScale) => {
       mockFontScale = fontScale;
       const { container } = await renderStyles('md', { height: 40 });
