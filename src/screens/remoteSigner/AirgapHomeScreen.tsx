@@ -12,6 +12,7 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -36,6 +37,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import {
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+  wordFitMultiplier,
+} from '@/hooks/useEnlargedText';
+import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -62,11 +69,18 @@ type NavigationProp = CompositeNavigationProp<
 
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
+const HERO_SUBTITLE =
+  'Offline transaction signing device.\n' +
+  'Keep this device disconnected from the internet.';
+
 export default function AirgapHomeScreen() {
   const navigation = useNavigation<NavigationProp>();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const colors = useThemeColors();
+  const { theme } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const enlarged = useEnlargedText();
 
   // State
   const [isAccountListVisible, setIsAccountListVisible] = useState(false);
@@ -268,9 +282,23 @@ export default function AirgapHomeScreen() {
                   />
                 </Animated.View>
                 <Text style={styles.heroTitle}>Air-gapped Signer</Text>
-                <Text style={styles.heroSubtitle}>
-                  Offline transaction signing device.{'\n'}
-                  Keep this device disconnected from the internet.
+                <Text
+                  style={styles.heroSubtitle}
+                  // So 'disconnected' stays whole. The line height scales
+                  // with the same multiplier.
+                  maxFontSizeMultiplier={
+                    enlarged
+                      ? wordFitMultiplier(
+                          HERO_SUBTITLE,
+                          15,
+                          // Less the screen's padding and the card's, each
+                          // spacing.lg on both sides.
+                          windowWidth - 4 * theme.spacing.lg
+                        )
+                      : undefined
+                  }
+                >
+                  {HERO_SUBTITLE}
                 </Text>
               </View>
             </GlassCard>
@@ -332,12 +360,22 @@ export default function AirgapHomeScreen() {
           {/* Signable accounts section */}
           <Animated.View entering={FadeInDown.delay(400).springify()}>
             <GlassCard variant="light" padding="md">
-              <View style={styles.accountsHeader}>
-                <Text style={styles.accountsTitle}>
+              <View
+                style={[
+                  styles.accountsHeader,
+                  enlarged && styles.accountsHeaderWrapped,
+                ]}
+              >
+                <Text
+                  style={[styles.accountsTitle, enlarged && WRAPPED_ROW_ITEM]}
+                >
                   Signing Accounts ({signableAccounts.length})
                 </Text>
                 <TouchableOpacity
-                  style={styles.addAccountButton}
+                  style={[
+                    styles.addAccountButton,
+                    enlarged && styles.addAccountButtonWrapped,
+                  ]}
                   onPress={() => setIsAddAccountVisible(true)}
                 >
                   <Ionicons name="add" size={18} color={colors.buttonText} />
@@ -505,6 +543,15 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: theme.spacing.md,
+    },
+    // Above the default text size the Add button moves below a title it
+    // doesn't fit beside, right-aligned.
+    accountsHeaderWrapped: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
+    },
+    addAccountButtonWrapped: {
+      marginLeft: 'auto',
     },
     accountsTitle: {
       fontSize: 17,

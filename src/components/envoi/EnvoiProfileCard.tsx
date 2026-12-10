@@ -6,16 +6,23 @@ import {
   TouchableOpacity,
   Linking,
   Alert,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@/components/common/Ionicons';
 import { formatAddress } from '@/utils/address';
 import { EnvoiNameInfo } from '@/services/envoi';
+import {
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+  wordFitMultiplier,
+} from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassCard } from '@/components/common/GlassCard';
+import { useTheme } from '@/contexts/ThemeContext';
 import { useWalletStore } from '@/store/walletStore';
 import { noteSelfOpenedLink } from '@/services/walletconnect/returnToDapp';
 import {
@@ -221,9 +228,17 @@ export default function EnvoiProfileCard({
 }: EnvoiProfileCardProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
+  const { theme } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const enlarged = useEnlargedText();
   const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
   const displayName = envoiProfile?.name || name;
   const bio = envoiProfile?.bio;
+  // The width of the card's content: the window less, on each side, the
+  // padding of the screen (spacing.md at most), of the card (spacing.lg) and
+  // of the glass card's content (spacing.md).
+  const contentWidth =
+    windowWidth - 2 * (2 * theme.spacing.md + theme.spacing.lg);
   const socialLinks = envoiProfile?.socialLinks;
 
   const renderBio = () => {
@@ -308,7 +323,12 @@ export default function EnvoiProfileCard({
     <GlassCard style={styles.container} variant="medium">
       {title && <Text style={styles.title}>{title}</Text>}
 
-      <View style={styles.profileContainer}>
+      <View
+        style={[
+          styles.profileContainer,
+          enlarged && styles.profileContainerWrapped,
+        ]}
+      >
         <View style={styles.avatarContainer}>
           {envoiProfile?.avatar ? (
             <Image
@@ -330,8 +350,16 @@ export default function EnvoiProfileCard({
           )}
         </View>
 
-        <View style={styles.profileInfo}>
-          <Text style={styles.profileName}>
+        <View style={enlarged ? WRAPPED_ROW_ITEM : styles.profileInfo}>
+          <Text
+            style={styles.profileName}
+            // A name keeps its words whole; an address can break anywhere.
+            maxFontSizeMultiplier={
+              enlarged && displayName
+                ? wordFitMultiplier(displayName, 20, contentWidth)
+                : undefined
+            }
+          >
             {displayName || formatAddress(address)}
           </Text>
 
@@ -372,6 +400,12 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: theme.spacing.sm,
+    },
+    // Above the default text size a name that doesn't fit beside the avatar
+    // moves below it, to the card's full width.
+    profileContainerWrapped: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.sm,
     },
     avatarContainer: {
       marginRight: theme.spacing.sm,

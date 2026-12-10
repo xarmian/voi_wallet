@@ -32,6 +32,9 @@ jest.mock('@/hooks/useThemedStyles', () => {
     useThemeColors: () => lightTheme.colors,
   };
 });
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);

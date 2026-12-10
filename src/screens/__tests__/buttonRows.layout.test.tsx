@@ -307,6 +307,7 @@ const mount = async (
   return view;
 };
 const ASSET = { assetName: 'Asset', assetId: 7, accountId: 'a' };
+const FRIEND = { envoiName: 'pal.voi' };
 
 // In a fitted text only the line count is checked, so an amount gets one line.
 describe.each([
@@ -394,4 +395,87 @@ describe('Asset details, a transaction row', () => {
       expect(row.amountRow.flexWrap).toBe('wrap');
     }
   );
+});
+
+describe('Friend Profile, a detail row', () => {
+  const ROW = {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  };
+  const renderDetail = async (fontScale: number) => {
+    const view = await mount(FriendProfileScreen, FRIEND, fontScale);
+    const value = view.getByText('pal.voi');
+    expect(view.getByText('Envoi Name').parent).toBe(value.parent);
+    return { value: styleOf(value), row: styleOf(value.parent!) };
+  };
+
+  it('is one line at the default text size', async () => {
+    const { value, row } = await renderDetail(1);
+
+    expect(row).toStrictEqual(ROW);
+    expect(Object.keys(value).sort()).toEqual([
+      'color',
+      'fontSize',
+      'fontWeight',
+    ]);
+  });
+
+  it('drops the value under its label, right-aligned, at large text', async () => {
+    const { value, row } = await renderDetail(2);
+
+    expect(row).toStrictEqual({
+      ...ROW,
+      flexWrap: 'wrap',
+      columnGap: 16,
+      rowGap: 4,
+    });
+    expect(value).toMatchObject({ ...WRAPPED_ITEM, textAlign: 'right' });
+  });
+});
+
+describe('Airgap home', () => {
+  const renderHome = async (fontScale: number) => {
+    const view = await mount(AirgapHomeScreen, undefined, fontScale);
+    const title = view.getByText(/^Signing Accounts/);
+    const add = view.getByText('Add').parent!;
+    expect(add.parent).toBe(title.parent);
+    return {
+      subtitle: view.getByText(/^Offline transaction signing device/),
+      title: styleOf(title),
+      add: styleOf(add),
+      header: styleOf(title.parent!),
+    };
+  };
+  const HEADER = {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  };
+
+  it('is unchanged at the default text size', async () => {
+    const { subtitle, title, add, header } = await renderHome(1);
+
+    expect(subtitle.props.maxFontSizeMultiplier).toBeUndefined();
+    expect(header).toStrictEqual(HEADER);
+    expect(title).not.toHaveProperty('flexGrow');
+    expect(add).not.toHaveProperty('marginLeft');
+  });
+
+  it("keeps 'disconnected' and the Add button whole at large text", async () => {
+    const { subtitle, title, add, header } = await renderHome(3.1);
+
+    // 12 characters on the 390 window's line, less 24 + 24 on each side.
+    expect(subtitle.props.maxFontSizeMultiplier).toBeCloseTo(
+      294 / (12 * 15 * 0.62),
+      5
+    );
+    // The line height scales with the font, so it needs no change.
+    expect(styleOf(subtitle).lineHeight).toBe(22);
+    expect(header).toStrictEqual({ ...HEADER, flexWrap: 'wrap', gap: 8 });
+    expect(title).toMatchObject(WRAPPED_ITEM);
+    expect(add.marginLeft).toBe('auto');
+  });
 });
