@@ -14,6 +14,17 @@ import { render, fireEvent, act } from '@testing-library/react-native';
 import TransactionHistoryScreen from '../TransactionHistoryScreen';
 import { lightTheme } from '@/constants/themes';
 
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
+
 const mockLoadAllTransactions = jest.fn(async () => {});
 
 // Mutable account UI state driven per test.
@@ -261,3 +272,23 @@ describe('TransactionHistoryScreen error surfacing', () => {
     expect(queryByTestId('transactions-error')).toBeNull();
   });
 });
+
+it.each([1, 3.1])(
+  'keeps the words of its title whole at font scale %s',
+  async (fontScale) => {
+    mockFontScale = fontScale;
+    const view = await render(<TransactionHistoryScreen />);
+    const { maxFontSizeMultiplier } = view.getByText(
+      'Transaction History'
+    ).props;
+
+    if (fontScale === 1) expect(maxFontSizeMultiplier).toBeUndefined();
+    // 'Transaction', 11 characters, on the title's line.
+    else
+      expect(maxFontSizeMultiplier).toBeCloseTo(
+        (390 - 2 * lightTheme.spacing.lg - 2 * lightTheme.spacing.xs - 88) /
+          (11 * 18 * 0.62)
+      );
+    mockFontScale = 1;
+  }
+);

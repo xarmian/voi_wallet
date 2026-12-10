@@ -668,7 +668,8 @@ describe('the Send / Receive / History row', () => {
     const { row, buttons } = await renderRow();
 
     expect(row).toEqual(ROW);
-    for (const button of buttons) expect(button).toEqual({ flex: 1 });
+    for (const button of buttons)
+      expect(button).toEqual({ flexGrow: 1, width: 0 });
   });
 
   it.each([1.786, 3.571])(

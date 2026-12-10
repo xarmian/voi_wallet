@@ -18,6 +18,7 @@ import React from 'react';
 import { StyleSheet, ViewStyle } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
+import { ROW_ITEM } from '@/hooks/useEnlargedText';
 import AirgapHomeScreen from '../remoteSigner/AirgapHomeScreen';
 import FriendProfileScreen from '../social/FriendProfileScreen';
 import MyProfileScreen from '../social/MyProfileScreen';
@@ -167,7 +168,7 @@ const ROWS: {
   labels: string[];
   row: ViewStyle;
   /** Set when each button sits in a wrapper: the wrapper's own styles. */
-  wrapper?: { base: ViewStyle; column: ViewStyle };
+  wrapper?: { base: ViewStyle };
 }[] = [
   {
     name: 'My Profile, Quick Actions',
@@ -214,7 +215,6 @@ const ROWS: {
         backgroundColor: 'rgba(255, 255, 255, 0.85)',
         overflow: 'hidden',
       },
-      column: { flex: 1, flexBasis: 0 },
     },
   },
 ];
@@ -249,7 +249,7 @@ describe.each(ROWS)('$name', (screen) => {
     for (const item of items) {
       expect(item).toEqual({
         ...screen.wrapper?.base,
-        ...(screen.wrapper?.column ?? { flex: 1 }),
+        ...ROW_ITEM,
       });
     }
   });
@@ -353,9 +353,9 @@ describe('Asset details, a transaction row', () => {
   it('is unchanged at the default text size', async () => {
     const row = await renderRow(1);
 
-    expect(row.type.flex).toBe(1);
+    expect(row.type).toMatchObject(ROW_ITEM);
     expect(row.typeGroup).toStrictEqual({
-      flex: 1,
+      ...ROW_ITEM,
       flexDirection: 'row',
       alignItems: 'center',
     });
@@ -367,7 +367,7 @@ describe('Asset details, a transaction row', () => {
     expect(row.amount.props.numberOfLines).toBe(1);
     expect(row.amount.props.ellipsizeMode).toBe('tail');
     expect(row.amount.props.adjustsFontSizeToFit).toBeUndefined();
-    expect(row.amountBox).toStrictEqual({ flex: 1 });
+    expect(row.amountBox).toStrictEqual(ROW_ITEM);
     expect(row.amountRow).toStrictEqual({
       flexDirection: 'row',
       justifyContent: 'space-between',

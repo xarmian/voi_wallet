@@ -21,9 +21,22 @@ export const FIT_ONE_LINE = Object.freeze({
 } as const);
 
 /**
+ * A row item that takes the space its siblings leave, as `flex: 1` does, for
+ * one that becomes a WRAPPED_ROW_ITEM when the text is enlarged. The layout
+ * engine keeps a measured flex basis when the style changes to a definite one
+ * (`flex: 1` is a basis of 0), so after the text size went back down with the
+ * app open the item kept its large-text width and pushed its siblings off the
+ * row. A width of 0 lays out the same and always replaces the measured one.
+ */
+export const ROW_ITEM = Object.freeze({
+  flexGrow: 1,
+  width: 0,
+} as const) satisfies ViewStyle;
+
+/**
  * The item of a `flexWrap: 'wrap'` row that fills its line: what doesn't fit
  * beside it moves to the next line, and it is never wider than the row. It
- * replaces `flex: 1`, whose basis is 0, and has no flexShrink: the layout
+ * replaces ROW_ITEM, whose basis is 0, and has no flexShrink: the layout
  * engine reads the basis of a row's only item that both grows and shrinks as
  * 0 too, and either way the row would never wrap.
  */

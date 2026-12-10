@@ -18,6 +18,7 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import {
   FIT_ONE_LINE,
+  ROW_ITEM,
   WRAPPED_ROW_ITEM,
   useEnlargedText,
 } from '@/hooks/useEnlargedText';
@@ -620,7 +621,7 @@ function AssetDetailContent() {
                   <View
                     style={[
                       styles.transactionTypeGroup,
-                      enlarged ? WRAPPED_ROW_ITEM : styles.fill,
+                      enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
                     ]}
                   >
                     <Ionicons
@@ -632,7 +633,7 @@ function AssetDetailContent() {
                     <Text
                       style={[
                         styles.transactionType,
-                        enlarged ? styles.shrink : styles.fill,
+                        enlarged ? styles.shrink : ROW_ITEM,
                       ]}
                     >
                       {formatTransactionType(tx.type)}
@@ -677,7 +678,7 @@ function AssetDetailContent() {
                 enlarged && styles.rowWrapped,
               ]}
             >
-              <View style={enlarged ? WRAPPED_ROW_ITEM : styles.fill}>
+              <View style={enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM}>
                 <Text
                   style={[
                     styles.transactionAmountText,
@@ -1211,9 +1212,6 @@ const createStyles = (theme: Theme) =>
     rowWrapped: {
       flexWrap: 'wrap',
       columnGap: theme.spacing.sm,
-    },
-    fill: {
-      flex: 1,
     },
     shrink: {
       flexShrink: 1,

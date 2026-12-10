@@ -8,6 +8,7 @@ import { renderHook } from '@testing-library/react-native';
 
 import {
   FIT_ONE_LINE,
+  ROW_ITEM,
   WRAPPED_ROW_ITEM,
   useEnlargedText,
   wordFitMultiplier,
@@ -50,6 +51,13 @@ it('the shared props and styles cannot be changed by a user of them', () => {
     maxWidth: '100%',
   });
   expect(Object.isFrozen(WRAPPED_ROW_ITEM)).toBe(true);
+});
+
+it('a row item has no flex or flexBasis, whose measured value would be kept', () => {
+  // The width of 0 is its basis; `flex: 1` or a flexBasis is only read while
+  // the layout engine has no measured basis from the large-text style.
+  expect(ROW_ITEM).toStrictEqual({ flexGrow: 1, width: 0 });
+  expect(Object.isFrozen(ROW_ITEM)).toBe(true);
 });
 
 describe('wordFitMultiplier', () => {

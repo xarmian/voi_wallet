@@ -75,10 +75,11 @@ it('is unchanged at the default text size', async () => {
   mockFontScale = 1;
   const { type, typeMultiplier, typeGroup, header, amount } = await renderRow();
 
-  expect(type.flex).toBe(1);
+  expect(type).toMatchObject({ flexGrow: 1, width: 0 });
   expect(typeMultiplier).toBeUndefined();
   expect(typeGroup).toStrictEqual({
-    flex: 1,
+    flexGrow: 1,
+    width: 0,
     flexDirection: 'row',
     alignItems: 'center',
   });
@@ -100,7 +101,7 @@ it.each([2, 3.1])(
     const { type, typeMultiplier, typeGroup, header, amount } =
       await renderRow();
 
-    expect(type).not.toHaveProperty('flex');
+    expect(type).not.toHaveProperty('width');
     expect(type.flexShrink).toBe(1);
     // 'Received', 8 characters, on the 203 its icons and the paddings leave.
     expect(typeMultiplier).toBeCloseTo(203 / (8 * 16 * 0.62), 5);
@@ -116,5 +117,33 @@ it.each([2, 3.1])(
     expect(amount.props.numberOfLines).toBe(1);
     expect(amount.props.adjustsFontSizeToFit).toBe(true);
     expect(StyleSheet.flatten(amount.props.style).alignSelf).toBe('stretch');
+  }
+);
+
+it.each([1, 3.1])(
+  'keeps an application id whole at font scale %s',
+  async (fontScale) => {
+    mockFontScale = fontScale;
+    const view = await render(
+      <TransactionListItem
+        transaction={
+          {
+            id: 'tx',
+            type: 'application-call',
+            from: 'ME',
+            to: '',
+            amount: 0n,
+            timestamp: TIMESTAMP,
+            applicationId: 745046173,
+          } as unknown as TransactionInfo
+        }
+        activeAccountAddress="ME"
+        onPress={() => {}}
+      />
+    );
+
+    const { maxFontSizeMultiplier } = view.getByText('App 745046173').props;
+    if (fontScale === 1) expect(maxFontSizeMultiplier).toBeUndefined();
+    else expect(maxFontSizeMultiplier).toBeCloseTo(203 / (9 * 14 * 0.62), 5);
   }
 );

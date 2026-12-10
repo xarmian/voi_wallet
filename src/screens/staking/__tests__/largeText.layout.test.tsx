@@ -263,7 +263,7 @@ describe('Validator details', () => {
       textAlign: 'right',
     });
     expect(poolTitle.props.numberOfLines).toBe(1);
-    expect(styleOf(poolTitle).flex).toBe(1);
+    expect(styleOf(poolTitle)).toMatchObject({ flexGrow: 1, width: 0 });
     expect(styleOf(poolTitle.parent!)).toStrictEqual({
       flexDirection: 'row',
       alignItems: 'center',
@@ -279,7 +279,7 @@ describe('Validator details', () => {
     expect(valueText.props.numberOfLines).toBeUndefined();
     expect(poolTitle.props.numberOfLines).toBeUndefined();
     expect(styleOf(poolTitle)).toMatchObject(ITEM);
-    expect(styleOf(poolTitle)).not.toHaveProperty('flex');
+    expect(styleOf(poolTitle)).not.toHaveProperty('width');
     expect(styleOf(poolTitle.parent!).flexWrap).toBe('wrap');
   });
 });
@@ -296,6 +296,22 @@ it.each([
       const { props } = view.getByText(label);
       expect(props.numberOfLines).toBe(numberOfLines);
       expect(props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+    }
+  }
+);
+
+it.each([
+  [1, 1, undefined],
+  [2, undefined, 'wrap'],
+])(
+  'at font scale %s a validator in the list has figures of numberOfLines %s and flexWrap %s',
+  async (fontScale, numberOfLines, flexWrap) => {
+    mockFontScale = fontScale;
+    const view = await mount(StakingScreen);
+    for (const label of [/^Commission /, /^Min /]) {
+      const figure = view.getByText(label);
+      expect(figure.props.numberOfLines).toBe(numberOfLines);
+      expect(styleOf(figure.parent!).flexWrap).toBe(flexWrap);
     }
   }
 );

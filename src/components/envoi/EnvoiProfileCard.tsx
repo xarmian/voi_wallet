@@ -14,6 +14,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { formatAddress } from '@/utils/address';
 import { EnvoiNameInfo } from '@/services/envoi';
 import {
+  ROW_ITEM,
   WRAPPED_ROW_ITEM,
   useEnlargedText,
   wordFitMultiplier,
@@ -350,7 +351,7 @@ export default function EnvoiProfileCard({
           )}
         </View>
 
-        <View style={enlarged ? WRAPPED_ROW_ITEM : styles.profileInfo}>
+        <View style={enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM}>
           <Text
             style={styles.profileName}
             // A name keeps its words whole; an address can break anywhere.
@@ -415,9 +416,6 @@ const createStyles = (theme: Theme) =>
       height: 64,
       borderRadius: 32,
       backgroundColor: theme.colors.glassBackground,
-    },
-    profileInfo: {
-      flex: 1,
     },
     profileName: {
       fontSize: 20,

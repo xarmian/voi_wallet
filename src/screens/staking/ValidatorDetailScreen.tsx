@@ -45,7 +45,11 @@ import {
   useGatingEligibility,
   type Eligibility,
 } from '@/components/staking/hooks';
-import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
+import {
+  ROW_ITEM,
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
@@ -438,7 +442,7 @@ function Details({ validator }: { validator: Validator }) {
                 <Text
                   style={[
                     styles.poolTitle,
-                    enlarged ? WRAPPED_ROW_ITEM : styles.fill,
+                    enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
                   ]}
                   numberOfLines={enlarged ? undefined : 1}
                 >
@@ -568,7 +572,6 @@ const createStyles = (theme: Theme) =>
     // Above the default text size the badge moves below a title it doesn't
     // fit beside, so the app id stays whole.
     poolHeaderWrapped: { flexWrap: 'wrap' },
-    fill: { flex: 1 },
     poolTitle: {
       fontSize: 14,
       fontWeight: '600',

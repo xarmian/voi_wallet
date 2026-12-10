@@ -27,7 +27,10 @@ it.each([0.85, 1])(
     const { result } = await renderHook(() => useButtonRowStyles());
 
     expect(result.current.row).toBeUndefined();
-    expect(StyleSheet.flatten(result.current.button)).toEqual({ flex: 1 });
+    expect(StyleSheet.flatten(result.current.button)).toEqual({
+      flexGrow: 1,
+      width: 0,
+    });
   }
 );
 

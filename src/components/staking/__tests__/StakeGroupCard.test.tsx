@@ -182,7 +182,7 @@ describe('StakeGroupCard large text', () => {
 });
 
 it.each([
-  [1, undefined, { flex: 1 }],
+  [1, undefined, { flexGrow: 1, width: 0 }],
   [
     2,
     'wrap',

@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   ListRenderItem,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -28,6 +29,7 @@ import {
   useWalletStore,
 } from '@/store/walletStore';
 import TransactionListItem from '@/components/transaction/TransactionListItem';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { serializeTransactionForNavigation } from '@/utils/navigationParams';
@@ -60,6 +62,13 @@ export default function TransactionHistoryScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const enlarged = useEnlargedText();
+  const { width: windowWidth } = useWindowDimensions();
+  // The title's width: the window less the header's padding (spacing.lg on
+  // both sides), the back button (24 and spacing.xs on both sides), the
+  // title's margin (32) and the spacer (32).
+  const titleWidth =
+    windowWidth - 2 * theme.spacing.lg - 2 * theme.spacing.xs - 88;
   const currentNetwork = useCurrentNetwork();
 
   const { updateActivity } = useAuth();
@@ -398,7 +407,16 @@ export default function TransactionHistoryScreen() {
           >
             <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Transaction History</Text>
+          <Text
+            style={styles.headerTitle}
+            maxFontSizeMultiplier={
+              enlarged
+                ? wordFitMultiplier('Transaction History', 18, titleWidth)
+                : undefined
+            }
+          >
+            Transaction History
+          </Text>
           <View style={styles.headerSpacer} />
         </BlurredContainer>
 

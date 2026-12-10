@@ -528,9 +528,6 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.md,
     },
     secondaryButtonWrapper: {
-      // Equal columns at the default text size, with the row styles' flex: 1;
-      // above it their flexBasis replaces this one.
-      flexBasis: 0,
       borderRadius: theme.borderRadius.lg,
       backgroundColor:
         theme.mode === 'dark'

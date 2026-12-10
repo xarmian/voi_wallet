@@ -16,6 +16,7 @@ import TransactionAddressDisplay from './TransactionAddressDisplay';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import {
   FIT_ONE_LINE,
+  ROW_ITEM,
   WRAPPED_ROW_ITEM,
   useEnlargedText,
   wordFitMultiplier,
@@ -302,7 +303,7 @@ const TransactionListItem = React.memo(
               <View
                 style={[
                   styles.typeGroup,
-                  enlarged ? WRAPPED_ROW_ITEM : styles.fill,
+                  enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
                 ]}
               >
                 <Ionicons
@@ -314,7 +315,7 @@ const TransactionListItem = React.memo(
                 <Text
                   style={[
                     styles.transactionType,
-                    enlarged ? styles.shrink : styles.fill,
+                    enlarged ? styles.shrink : ROW_ITEM,
                   ]}
                   maxFontSizeMultiplier={
                     enlarged
@@ -349,7 +350,18 @@ const TransactionListItem = React.memo(
             </View>
 
             {transaction.type === 'application-call' ? (
-              <Text style={styles.applicationCall}>
+              <Text
+                style={styles.applicationCall}
+                maxFontSizeMultiplier={
+                  enlarged
+                    ? wordFitMultiplier(
+                        String(transaction.applicationId ?? ''),
+                        14,
+                        typeWidth
+                      )
+                    : undefined
+                }
+              >
                 {transaction.applicationId
                   ? `App ${transaction.applicationId}`
                   : 'App Call'}
@@ -454,9 +466,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '700',
       color: theme.colors.text,
-    },
-    fill: {
-      flex: 1,
     },
     shrink: {
       flexShrink: 1,

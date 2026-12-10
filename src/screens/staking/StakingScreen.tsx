@@ -676,7 +676,11 @@ const createStyles = (theme: Theme) =>
     },
     tabTextActive: { color: theme.colors.primary, fontWeight: '600' },
     // The label is fitted to its box: the whole tab.
-    tabTextEnlarged: { alignSelf: 'stretch', textAlign: 'center' },
+    tabTextEnlarged: {
+      alignSelf: 'stretch',
+      textAlign: 'center',
+      marginHorizontal: 6,
+    },
     list: { flex: 1 },
     listContent: {
       paddingHorizontal: theme.spacing.md,

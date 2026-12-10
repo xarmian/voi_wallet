@@ -56,7 +56,7 @@ it('keeps the name beside the avatar at the default text size', async () => {
   const { props, info, row } = await renderName('someone.voi');
 
   expect(props.maxFontSizeMultiplier).toBeUndefined();
-  expect(info).toStrictEqual({ flex: 1 });
+  expect(info).toStrictEqual({ flexGrow: 1, width: 0 });
   expect(row).toStrictEqual({
     flexDirection: 'row',
     alignItems: 'center',
