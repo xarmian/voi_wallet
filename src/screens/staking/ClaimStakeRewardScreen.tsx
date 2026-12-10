@@ -100,7 +100,11 @@ export default function ClaimStakeRewardScreen() {
 
 interface Review {
   group: BuiltStakingGroup;
-  /** The pending balance read at build: a lower bound. */
+  /**
+   * The pending balance read at build. The pool pays what is pending when
+   * the group runs, which can be more (an epoch payout) or nothing (a claim
+   * or withdrawal made elsewhere meanwhile).
+   */
   pending: bigint;
 }
 
@@ -279,9 +283,9 @@ function ClaimStakeReward() {
         Summary
       </Text>
       <SummaryRow
-        label="Reward token claimed, at least"
+        label="Reward token pending now"
         value={tokenText(r.pending)}
-        note="Any paid to the pool before this runs is added"
+        note="The pool pays out what is pending when this runs"
         strong
       />
       {r.group.optInAssetId !== null && (

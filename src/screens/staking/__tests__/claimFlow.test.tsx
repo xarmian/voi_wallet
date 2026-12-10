@@ -4,7 +4,7 @@
  * some is pending there; the Claim screen reads again at Continue and
  * refuses when nothing is pending then, notes an opt-in when the token isn't
  * held, keeps Continue off for an account that can't sign, and summarises
- * the claim (the token as a lower bound, fees, total leaving) before handing
+ * the claim (the token pending now, fees, total leaving) before handing
  * it to the signing screen as "Confirm claim".
  */
 import React from 'react';
@@ -371,12 +371,12 @@ describe('ClaimStakeRewardScreen', () => {
     expect(mockBuildClaim).not.toHaveBeenCalled();
   });
 
-  it('the review shows the token claimed as a lower bound, fees and total leaving', async () => {
+  it('the review shows the token pending now, fees and total leaving', async () => {
     const view = await renderClaim();
     await fireEvent.press(view.getByTestId('claim-continue'));
     expect(
       view.getByLabelText(
-        'Reward token claimed, at least: 2.5 TKN, Any paid to the pool before this runs is added'
+        'Reward token pending now: 2.5 TKN, The pool pays out what is pending when this runs'
       )
     ).toBeTruthy();
     expect(view.getByLabelText('Network fees: 0.004 ALGO')).toBeTruthy();
