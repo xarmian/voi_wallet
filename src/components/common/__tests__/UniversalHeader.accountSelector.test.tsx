@@ -101,7 +101,8 @@ describe('UniversalHeader title', () => {
     const view = await renderHeader(title);
     const titleText = view.getByRole('header');
     expect(titleText.props.children).toBe(title);
-    expect(titleText.props.numberOfLines).toBe(1);
+    // Up to two lines, so a title at a large text size wraps, not truncates.
+    expect(titleText.props.numberOfLines).toBe(2);
 
     const style = StyleSheet.flatten(
       hostViewAbove(titleText as unknown as Node).props.style as never

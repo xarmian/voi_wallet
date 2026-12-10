@@ -136,11 +136,13 @@ export default function UniversalHeader({
             largeTitle ? styles.largeTitle : styles.title,
             { color: themeColors.text },
           ]}
-          numberOfLines={1}
-          // A long title that doesn't fit beside the back button, the account
-          // selector and a right action shrinks a little before truncating.
+          // At large text sizes the title wraps onto a second line rather than
+          // truncating at one; only a title that still doesn't fit in two
+          // lines beside the controls is shrunk. No minimumFontScale: the new
+          // architecture's text layout (iOS and Android) ignores it and floors
+          // the shrink at 4pt, so it set no real limit.
+          numberOfLines={2}
           adjustsFontSizeToFit
-          minimumFontScale={0.8}
           accessibilityRole="header"
         >
           {title}
@@ -278,8 +280,10 @@ const createStyles = (theme: Theme) =>
       position: 'relative',
       zIndex: 1,
     },
+    // The back button keeps its full 36pt box beside a title of any size.
     backButton: {
       marginRight: theme.spacing.sm,
+      flexShrink: 0,
     },
     backButtonInner: {
       width: 36,

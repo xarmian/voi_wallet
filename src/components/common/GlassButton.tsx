@@ -136,29 +136,34 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     }
   }, [glow, disabled, loading, reducedMotion, glowOpacity]);
 
-  // Size configurations
+  // Size configurations. minHeight is the button's height at the default text
+  // size; paddingVertical only matters once a scaled-up label outgrows it
+  // (label line + 2 * paddingVertical stays under minHeight at default size).
   const sizeConfig = useMemo(() => {
     switch (size) {
       case 'sm':
         return {
-          height: 36,
+          minHeight: 36,
           paddingHorizontal: theme.spacing.md,
+          paddingVertical: 6,
           fontSize: 14,
           iconSize: 16,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.md,
         };
       case 'lg':
         return {
-          height: 56,
+          minHeight: 56,
           paddingHorizontal: theme.spacing.xl,
+          paddingVertical: 10,
           fontSize: 17,
           iconSize: 22,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.xl,
         };
       default: // md
         return {
-          height: 48,
+          minHeight: 48,
           paddingHorizontal: theme.spacing.lg,
+          paddingVertical: 8,
           fontSize: 16,
           iconSize: 20,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.lg,
@@ -281,13 +286,18 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     opacity: glowOpacity.value,
   }));
 
-  // Container styles
+  // A caller that pins a height keeps it, as before: a leftover minHeight
+  // would otherwise override a smaller caller height in layout.
+  const callerSetsHeight = StyleSheet.flatten(style)?.height !== undefined;
+
+  // Container styles. The size's height is a minimum, so a label scaled up by
+  // the system text size grows the button instead of being clipped by it.
   const containerStyles = useMemo(
     (): StyleProp<ViewStyle> =>
       [
         styles.container,
         {
-          height: sizeConfig.height,
+          ...(callerSetsHeight ? null : { minHeight: sizeConfig.minHeight }),
           borderRadius: sizeConfig.borderRadius,
           borderColor: variantConfig.borderColor,
           borderWidth:
@@ -297,7 +307,15 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         fullWidth && styles.fullWidth,
         style as ViewStyle,
       ].filter(Boolean),
-    [sizeConfig, variantConfig, variant, disabled, fullWidth, style]
+    [
+      sizeConfig,
+      variantConfig,
+      variant,
+      disabled,
+      fullWidth,
+      style,
+      callerSetsHeight,
+    ]
   );
 
   // Text styles
@@ -408,7 +426,10 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       <View
         style={[
           styles.content,
-          { paddingHorizontal: sizeConfig.paddingHorizontal },
+          {
+            paddingHorizontal: sizeConfig.paddingHorizontal,
+            paddingVertical: sizeConfig.paddingVertical,
+          },
         ]}
       >
         {loading ? (
@@ -462,8 +483,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 1,
   },
+  // flexShrink lets a long or scaled-up label wrap beside its icon rather
+  // than overflow the button.
   label: {
     textAlign: 'center',
+    flexShrink: 1,
   },
   iconLeft: {
     marginRight: 8,
