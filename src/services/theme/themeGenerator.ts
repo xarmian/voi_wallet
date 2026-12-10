@@ -1,9 +1,17 @@
-import { Theme } from '@/constants/themes';
+import { Theme, darkTheme } from '@/constants/themes';
 import { ExtractedColors, ColorPalette } from './colorExtraction';
-import { compositeOver, contrastRatio } from '@/utils/colorContrast';
+import {
+  compositeOver,
+  contrastRatio,
+  relativeLuminance,
+} from '@/utils/colorContrast';
 
 // Near-black ink for solid success fills (the dark theme's background).
 const ON_SUCCESS_DARK = '#0A0A0F';
+
+// Alpha of the success/warning/error `<token>Light` tints, by mode. The
+// semantic contrast check reads the same values, so the two cannot drift.
+const SEMANTIC_LIGHT_TINT_ALPHA = { light: 0.14, dark: 0.22 } as const;
 
 /**
  * Generate a Theme object from extracted NFT colors
@@ -163,9 +171,9 @@ export function generateThemeFromColors(
   // Tinted variants of semantic colors (compose over any surface)
   const primaryLight = hexToRgba(primary, isDark ? 0.22 : 0.14);
   const infoLight = hexToRgba(info, isDark ? 0.22 : 0.14);
-  const successLight = hexToRgba(success, isDark ? 0.22 : 0.14);
-  const warningLight = hexToRgba(warning, isDark ? 0.22 : 0.14);
-  const errorLight = hexToRgba(error, isDark ? 0.22 : 0.14);
+  const successLight = hexToRgba(success, SEMANTIC_LIGHT_TINT_ALPHA[mode]);
+  const warningLight = hexToRgba(warning, SEMANTIC_LIGHT_TINT_ALPHA[mode]);
+  const errorLight = hexToRgba(error, SEMANTIC_LIGHT_TINT_ALPHA[mode]);
 
   // Disabled/inert control state (neutral, theme-independent)
   const disabled = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.10)';
@@ -737,20 +745,21 @@ function ensureInteractiveContrast(
 }
 
 // Alphas the app draws a semantic colour's tinted card backgrounds at: the
-// hex suffixes `${color}10`..`${color}25` in both modes, plus the
-// `<token>Light` tint (0.14 in light mode, 0.22 in dark mode).
+// hex suffixes `${color}10`..`${color}25` in both modes, plus the mode's
+// `<token>Light` tint (SEMANTIC_LIGHT_TINT_ALPHA).
 const SEMANTIC_TINT_ALPHAS = {
   light: [0x10, 0x12, 0x15, 0x20, 0x25]
     .map((suffix) => suffix / 255)
-    .concat(0.14),
+    .concat(SEMANTIC_LIGHT_TINT_ALPHA.light),
   dark: [0x10, 0x12, 0x15, 0x20, 0x25]
     .map((suffix) => suffix / 255)
-    .concat(0.22),
+    .concat(SEMANTIC_LIGHT_TINT_ALPHA.dark),
 };
 
 // Highest WCAG relative luminance a generated dark theme's card may have:
-// above it, semantic text cannot reach AA on its own tint over the card.
-export const DARK_CARD_MAX_LUMINANCE = 0.064;
+// the static dark theme's card, so success/warning/error keep their colour
+// and still reach AA on their own tint over the card.
+export const DARK_CARD_MAX_LUMINANCE = relativeLuminance(darkTheme.colors.card);
 
 /**
  * Dark mode: scale `base` (all RGB channels by one factor, so its hue is

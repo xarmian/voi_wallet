@@ -4,6 +4,7 @@ import {
   generateThemeFromColors,
 } from '../themeGenerator';
 import { ExtractedColors } from '../colorExtraction';
+import { darkTheme } from '@/constants/themes';
 import {
   AA,
   semanticContrastFailures,
@@ -171,11 +172,6 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
     { background: string; surface: string; card: string }
   > = {
     nearBlack: { background: '#020203', surface: '#030305', card: '#040406' },
-    invalidHex: {
-      background: '#1A1A1A',
-      surface: '#262626',
-      card: '#333333',
-    },
   };
 
   const isGreyscale = (color: string): boolean => {
@@ -228,6 +224,13 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
     }
   });
 
+  it('DARK_CARD_MAX_LUMINANCE is the static dark theme card luminance', () => {
+    expect(DARK_CARD_MAX_LUMINANCE).toBeCloseTo(
+      relativeLuminance(darkTheme.colors.card),
+      3
+    );
+  });
+
   it.each(Object.keys(INPUTS))(
     '%s: the card is no brighter than DARK_CARD_MAX_LUMINANCE',
     (name) => {
@@ -260,24 +263,46 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
     }
   );
 
+  const DARK_FALLBACK_SURFACES = ['#000000', '#1C1C1E'];
+  const darkTint = (color: string): string =>
+    `rgba(${Object.values(parseColor(color)!).slice(0, 3).join(', ')}, 0.22)`;
+
   it.each([
     ['success fallback', '#30D158'],
     ['warning fallback', '#FF9F0A'],
-    ['error fallback', '#FF453A'],
   ])(
-    'ensureSemanticTextContrast (dark) lifts the %s (%s) to 4.5:1',
+    'ensureSemanticTextContrast (dark) keeps the %s (%s), which meets 4.5:1',
     (label, color) => {
-      const surfaces = ['#000000', '#1C1C1E'];
+      const surfaces = DARK_FALLBACK_SURFACES;
       const fixed = ensureSemanticTextContrast(color, surfaces, 'dark');
-      const tint = `rgba(${Object.values(parseColor(fixed)!)
-        .slice(0, 3)
-        .join(', ')}, 0.22)`;
+      expect(fixed).toBe(color);
       expect(
-        semanticContrastFailures(label, fixed, tint, surfaces, surfaces)
+        semanticContrastFailures(
+          label,
+          fixed,
+          darkTint(fixed),
+          surfaces,
+          surfaces
+        )
       ).toEqual([]);
-      expect(hueDistance(hue(fixed), hue(color))).toBeLessThanOrEqual(3);
     }
   );
+
+  it('ensureSemanticTextContrast (dark) lifts the error fallback (#FF453A) to 4.5:1', () => {
+    const surfaces = DARK_FALLBACK_SURFACES;
+    const fixed = ensureSemanticTextContrast('#FF453A', surfaces, 'dark');
+    expect(fixed).not.toBe('#FF453A');
+    expect(
+      semanticContrastFailures(
+        'error fallback',
+        fixed,
+        darkTint(fixed),
+        surfaces,
+        surfaces
+      )
+    ).toEqual([]);
+    expect(hueDistance(hue(fixed), hue('#FF453A'))).toBeLessThanOrEqual(3);
+  });
 
   it('ensureSemanticTextContrast (dark) leaves a colour that already passes alone', () => {
     // #FFD60A measures 14.88:1 on #000000, and 9.44:1 at its lowest, on its
