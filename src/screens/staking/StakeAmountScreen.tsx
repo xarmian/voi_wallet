@@ -17,7 +17,6 @@ import {
   Text,
   TouchableOpacity,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -58,14 +57,10 @@ import {
 } from '@/components/staking/StakingFlowParts';
 import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
 import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
+import { useCardWordFit } from '@/components/staking/useCardWordFit';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
-import {
-  WRAPPED_ROW_ITEM,
-  useEnlargedText,
-  wordFitMultiplier,
-} from '@/hooks/useEnlargedText';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { NetworkService } from '@/services/network';
@@ -164,8 +159,7 @@ interface Review {
 
 function StakeAmount() {
   const styles = useThemedStyles(createStyles);
-  const { theme } = useTheme();
-  const { width: windowWidth } = useWindowDimensions();
+  const wordFit = useCardWordFit();
   const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -618,17 +612,7 @@ function StakeAmount() {
                     styles.note,
                     enlarged ? WRAPPED_ROW_ITEM : styles.maxText,
                   ]}
-                  maxFontSizeMultiplier={
-                    enlarged
-                      ? wordFitMultiplier(
-                          format(maxAmount),
-                          13,
-                          // Less the screen's padding and the card's, each
-                          // spacing.md on both sides.
-                          windowWidth - 4 * theme.spacing.md
-                        )
-                      : undefined
-                  }
+                  maxFontSizeMultiplier={wordFit(format(maxAmount), 13)}
                 >
                   Available to stake: {format(maxAmount)}
                 </Text>

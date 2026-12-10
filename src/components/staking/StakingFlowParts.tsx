@@ -30,6 +30,7 @@ import {
 import type { NetworkId } from '@/types/network';
 import type { AccountMetadata, WalletAccount } from '@/types/wallet';
 import { signerBlockReason } from './stakeFlow';
+import { useCardWordFit } from './useCardWordFit';
 
 type Nav = NativeStackNavigationProp<WalletStackParamList>;
 
@@ -307,6 +308,7 @@ export function SummaryRow({
   valueLines?: number;
 }) {
   const styles = useThemedStyles(createStyles);
+  const wordFit = useCardWordFit();
   // Above the default text size the row wraps: a value that doesn't fit
   // beside its label moves to its own line, right-aligned, and wraps at
   // words (unwrapped, the label kept its width and the value was squeezed
@@ -330,6 +332,7 @@ export function SummaryRow({
             tone === 'error' && styles.error,
           ]}
           numberOfLines={grown ? undefined : valueLines}
+          maxFontSizeMultiplier={wordFit(value, strong ? 16 : 14)}
         >
           {value}
         </Text>

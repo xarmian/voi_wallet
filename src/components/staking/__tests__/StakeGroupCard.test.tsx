@@ -162,6 +162,23 @@ describe('StakeGroupCard large text', () => {
       }))
     );
   });
+
+  it.each([1, 3.1])(
+    'caps the amounts where their digits would split (font scale %s)',
+    async (fontScale) => {
+      mockFontScale = fontScale;
+      const view = await card(groupWith(TOKEN, 250n), {
+        rewardToken: { unit: 'TKN', decimals: 2 },
+      });
+      const amounts = [...view.getAllByText(STAKED), view.getByText('2.5 TKN')];
+
+      expect(amounts).toHaveLength(3);
+      for (const { props } of amounts)
+        expect(props.maxFontSizeMultiplier).toEqual(
+          fontScale === 1 ? undefined : expect.any(Number)
+        );
+    }
+  );
 });
 
 it.each([
