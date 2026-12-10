@@ -15,6 +15,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import { TransactionInfo, AssetBalance } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
@@ -96,6 +97,7 @@ export default function AssetDetailScreen() {
 
 function AssetDetailContent() {
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const themeColors = useThemeColors();
   const { theme } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
@@ -777,7 +779,7 @@ function AssetDetailContent() {
         })()}
       </GlassCard>
 
-      <View style={styles.actionButtonsContainer}>
+      <View style={[styles.actionButtonsContainer, buttonRow.row]}>
         <GlassButton
           variant="secondary"
           size="md"
@@ -792,7 +794,7 @@ function AssetDetailContent() {
               networkId: currentNetwork,
             })
           }
-          style={styles.actionButton}
+          style={buttonRow.button}
         />
 
         {isSwappable && isSwapEnabled && (
@@ -811,7 +813,7 @@ function AssetDetailContent() {
                 networkId: currentNetwork,
               })
             }
-            style={styles.actionButton}
+            style={buttonRow.button}
           />
         )}
 
@@ -828,7 +830,7 @@ function AssetDetailContent() {
               accountId,
             })
           }
-          style={styles.actionButton}
+          style={buttonRow.button}
         />
       </View>
 
@@ -1107,9 +1109,6 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       marginBottom: theme.spacing.lg,
       gap: theme.spacing.sm,
-    },
-    actionButton: {
-      flex: 1,
     },
     optOutButton: {
       backgroundColor: theme.colors.card,

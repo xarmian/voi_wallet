@@ -10,7 +10,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import algosdk from 'algosdk';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -304,14 +304,21 @@ export function SummaryRow({
   strong?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
+  // Above the default text size the row wraps: a value that doesn't fit
+  // beside its label moves to its own line, right-aligned, and wraps at
+  // words (unwrapped, the label kept its width and the value was squeezed
+  // to one character per line). Not at the default size: whether the value
+  // column fits counts the note's width too, so a long note would move a
+  // value that fits beside its label onto a line of its own.
+  const grown = useWindowDimensions().fontScale > 1;
   return (
     <View
-      style={styles.row}
+      style={[styles.row, grown && styles.rowWrap]}
       accessible
       accessibilityLabel={`${label}: ${value}${note ? `, ${note}` : ''}`}
     >
-      <Text style={styles.label}>{label}</Text>
-      <View style={styles.valueColumn}>
+      <Text style={[styles.label, grown && styles.labelWrap]}>{label}</Text>
+      <View style={[styles.valueColumn, grown && styles.valueColumnWrap]}>
         <Text
           style={[
             styles.value,
@@ -337,8 +344,15 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 6,
       gap: 12,
     },
+    // The wrapped value sits close under its label, not a row's gap away.
+    rowWrap: { flexWrap: 'wrap', rowGap: 2 },
     label: { fontSize: 14, color: theme.colors.textSecondary },
+    // A label wider than the row wraps instead of running past it.
+    labelWrap: { flexShrink: 1 },
     valueColumn: { flexShrink: 1, alignItems: 'flex-end' },
+    // On the label's line it takes the rest of the line; on its own line, all
+    // of it. Either way its content stays right-aligned.
+    valueColumnWrap: { flexGrow: 1 },
     value: {
       fontSize: 14,
       fontWeight: '600',

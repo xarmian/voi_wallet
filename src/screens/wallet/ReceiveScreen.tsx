@@ -26,6 +26,7 @@ import type {
 import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useActiveAccount, useActiveAccountBalance } from '@/store/walletStore';
@@ -59,6 +60,7 @@ type ReceiveScreenNavigationProp = CompositeNavigationProp<
 
 export default function ReceiveScreen() {
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const themeColors = useThemeColors();
   const navigation = useNavigation<ReceiveScreenNavigationProp>();
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
@@ -267,20 +269,20 @@ export default function ReceiveScreen() {
                 </GlassCard>
               </View>
 
-              <View style={styles.buttonContainer}>
+              <View style={[styles.buttonContainer, buttonRow.row]}>
                 <GlassButton
                   variant="primary"
                   label="Copy Address"
                   icon="copy-outline"
                   onPress={copyAddress}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                 />
                 <GlassButton
                   variant="secondary"
                   label="Share Address"
                   icon="share-outline"
                   onPress={shareAddress}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                 />
               </View>
             </>
@@ -444,8 +446,5 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       gap: theme.spacing.md,
-    },
-    actionButton: {
-      flex: 1,
     },
   });

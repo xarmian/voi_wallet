@@ -6,13 +6,16 @@
  * switcher over the available networks, the claims banner shows only on a
  * network with claims (and comes back after a switch away and back), and the
  * node notice names the active network. The value card shows the active
- * account's address with a copy button, whatever the balance's state.
+ * account's address with a copy button, whatever the balance's state. Above
+ * the default text size the Send / Receive / History row wraps, so no label is
+ * shrunk into a column.
  *
  * The wallet, network and claimable stores are real; the services and the
  * child components are stubs.
  */
 
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 const VOI = 'voi-mainnet';
@@ -134,9 +137,15 @@ jest.mock('@/contexts/AuthContext', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
-  useThemeColors: () => ({}),
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn(), dispatch: jest.fn() }),
@@ -244,9 +253,14 @@ jest.mock('@/components/common/GlassCard', () => passthrough('GlassCard'));
 jest.mock('@/components/common/NFTBackground', () =>
   passthrough('NFTBackground')
 );
-jest.mock('@/components/common/GlassButton', () => ({
-  GlassButton: () => null,
-}));
+jest.mock('@/components/common/GlassButton', () => {
+  const { View } = require('react-native');
+  return {
+    GlassButton: ({ label, style }: { label: string; style: unknown }) => (
+      <View testID={`button-${label}`} style={style} />
+    ),
+  };
+});
 jest.mock('@/components/wallet/HomeEmptyState', () => ({
   __esModule: true,
   default: () => null,
@@ -364,6 +378,7 @@ beforeEach(() => {
     algodHeight: 1,
     indexerHealth: true,
   };
+  mockFontScale = 1;
   mockApprovals = [];
   mockGetApprovals.mockClear();
   resetClaimableSession();
@@ -626,4 +641,50 @@ describe("the value card's address", () => {
     expect(view.getByText(account.address)).toBeTruthy();
     expect(view.getByRole('button', { name: 'Copy address' })).toBeTruthy();
   });
+});
+
+describe('the Send / Receive / History row', () => {
+  const ROW = {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 16,
+    gap: 8,
+  };
+  const renderRow = async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    const buttons = ['Send', 'Receive', 'History'].map((label) =>
+      view.getByTestId(`button-${label}`)
+    );
+    const row = buttons[0].parent!;
+    expect(row.children).toEqual(buttons);
+    return {
+      row: StyleSheet.flatten(row.props.style),
+      buttons: buttons.map((button) => StyleSheet.flatten(button.props.style)),
+    };
+  };
+
+  it('is three equal columns at the default text size', async () => {
+    const { row, buttons } = await renderRow();
+
+    expect(row).toEqual(ROW);
+    for (const button of buttons) expect(button).toEqual({ flex: 1 });
+  });
+
+  it.each([1.786, 3.571])(
+    'wraps, each button as wide as its label needs, at font scale %s',
+    async (fontScale) => {
+      mockFontScale = fontScale;
+      const { row, buttons } = await renderRow();
+
+      expect(row).toEqual({ ...ROW, flexWrap: 'wrap' });
+      for (const button of buttons) {
+        expect(button).toStrictEqual({
+          flexGrow: 1,
+          flexShrink: 1,
+          flexBasis: 'auto',
+        });
+      }
+    }
+  );
 });

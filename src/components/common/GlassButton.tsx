@@ -15,6 +15,7 @@ import {
   TextStyle,
   StyleProp,
   AccessibilityRole,
+  useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -136,13 +137,20 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     }
   }, [glow, disabled, loading, reducedMotion, glowOpacity]);
 
-  // Size configurations
+  // Above the default text size the button grows with its label instead of
+  // clipping it: the size's height becomes a minimum, the content row gets
+  // vertical padding, and the label may shrink and wrap beside its icon. At
+  // the default size and below, none of that applies and the height is fixed.
+  const grown = useWindowDimensions().fontScale > 1;
+
+  // Size configurations. paddingVertical is used only when grown.
   const sizeConfig = useMemo(() => {
     switch (size) {
       case 'sm':
         return {
           height: 36,
           paddingHorizontal: theme.spacing.md,
+          paddingVertical: 6,
           fontSize: 14,
           iconSize: 16,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.md,
@@ -151,6 +159,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         return {
           height: 56,
           paddingHorizontal: theme.spacing.xl,
+          paddingVertical: 10,
           fontSize: 17,
           iconSize: 22,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.xl,
@@ -159,6 +168,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         return {
           height: 48,
           paddingHorizontal: theme.spacing.lg,
+          paddingVertical: 8,
           fontSize: 16,
           iconSize: 20,
           borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.lg,
@@ -281,13 +291,19 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     opacity: glowOpacity.value,
   }));
 
+  // A caller's height overrides the size's through style order. It has no
+  // effect on minHeight, which would win over a smaller caller height in
+  // layout, so a grown button drops minHeight when the caller sets a height.
+  const callerSetsHeight = StyleSheet.flatten(style)?.height !== undefined;
+
   // Container styles
   const containerStyles = useMemo(
     (): StyleProp<ViewStyle> =>
       [
         styles.container,
+        !grown && { height: sizeConfig.height },
+        grown && !callerSetsHeight && { minHeight: sizeConfig.height },
         {
-          height: sizeConfig.height,
           borderRadius: sizeConfig.borderRadius,
           borderColor: variantConfig.borderColor,
           borderWidth:
@@ -297,7 +313,16 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         fullWidth && styles.fullWidth,
         style as ViewStyle,
       ].filter(Boolean),
-    [sizeConfig, variantConfig, variant, disabled, fullWidth, style]
+    [
+      sizeConfig,
+      variantConfig,
+      variant,
+      disabled,
+      fullWidth,
+      style,
+      grown,
+      callerSetsHeight,
+    ]
   );
 
   // Text styles
@@ -305,6 +330,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     (): StyleProp<TextStyle> =>
       [
         styles.label,
+        grown && styles.labelGrow,
         {
           fontSize: sizeConfig.fontSize,
           color: variantConfig.textColor,
@@ -313,8 +339,19 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         },
         labelStyle as TextStyle,
       ].filter(Boolean),
-    [sizeConfig.fontSize, variantConfig.textColor, labelStyle]
+    [sizeConfig.fontSize, variantConfig.textColor, labelStyle, grown]
   );
+
+  // When grown, the label fits to at most one line per word, so a word wider
+  // than the line normally shrinks the label instead of splitting. Only the
+  // line count is checked: a multi-word label can still split a word when part
+  // of it shares a line with another word.
+  const labelFitProps = grown
+    ? {
+        numberOfLines: label.trim().split(/\s+/).length,
+        adjustsFontSizeToFit: true,
+      }
+    : undefined;
 
   // Render icon
   const renderIcon = () => {
@@ -409,6 +446,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         style={[
           styles.content,
           { paddingHorizontal: sizeConfig.paddingHorizontal },
+          grown && { paddingVertical: sizeConfig.paddingVertical },
         ]}
       >
         {loading ? (
@@ -416,7 +454,9 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         ) : (
           <>
             {icon && iconPosition === 'left' && renderIcon()}
-            <AnimatedText style={textStyles}>{label}</AnimatedText>
+            <AnimatedText style={textStyles} {...labelFitProps}>
+              {label}
+            </AnimatedText>
             {icon && iconPosition === 'right' && renderIcon()}
           </>
         )}
@@ -464,6 +504,9 @@ const styles = StyleSheet.create({
   },
   label: {
     textAlign: 'center',
+  },
+  labelGrow: {
+    flexShrink: 1,
   },
   iconLeft: {
     marginRight: 8,

@@ -35,6 +35,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -64,6 +65,7 @@ const NO_ACCOUNTS: AccountMetadata[] = [];
 export default function AirgapHomeScreen() {
   const navigation = useNavigation<NavigationProp>();
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const colors = useThemeColors();
 
   // State
@@ -291,9 +293,9 @@ export default function AirgapHomeScreen() {
           {/* Secondary actions */}
           <Animated.View
             entering={FadeInDown.delay(300).springify()}
-            style={styles.secondaryActions}
+            style={[styles.secondaryActions, buttonRow.row]}
           >
-            <View style={styles.secondaryButtonWrapper}>
+            <View style={[styles.secondaryButtonWrapper, buttonRow.button]}>
               <GlassButton
                 variant="secondary"
                 size="md"
@@ -303,7 +305,7 @@ export default function AirgapHomeScreen() {
                 fullWidth
               />
             </View>
-            <View style={styles.secondaryButtonWrapper}>
+            <View style={[styles.secondaryButtonWrapper, buttonRow.button]}>
               <GlassButton
                 variant="secondary"
                 size="md"
@@ -488,7 +490,8 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.md,
     },
     secondaryButtonWrapper: {
-      flex: 1,
+      // Equal columns at the default text size, with the row styles' flex: 1;
+      // above it their flexBasis replaces this one.
       flexBasis: 0,
       borderRadius: theme.borderRadius.lg,
       backgroundColor:

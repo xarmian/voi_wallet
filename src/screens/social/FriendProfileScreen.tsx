@@ -22,6 +22,7 @@ import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { useFriendsStore } from '@/store/friendsStore';
@@ -48,6 +49,7 @@ export type FriendProfileRouteProp = RouteProp<
 
 export default function FriendProfileScreen() {
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const { theme } = useTheme();
   const navigation = useNavigation();
   const route = useRoute<FriendProfileRouteProp>();
@@ -311,7 +313,7 @@ export default function FriendProfileScreen() {
             borderRadius={theme.borderRadius.lg}
           >
             <Text style={styles.cardTitle}>Quick Actions</Text>
-            <View style={styles.actionRow}>
+            <View style={[styles.actionRow, buttonRow.row]}>
               {isMessagingEnabled && (
                 <GlassButton
                   variant="secondary"
@@ -319,7 +321,7 @@ export default function FriendProfileScreen() {
                   label="Message"
                   icon="chatbubble"
                   onPress={handleMessage}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                 />
               )}
               <GlassButton
@@ -328,7 +330,7 @@ export default function FriendProfileScreen() {
                 label="Send"
                 icon="paper-plane"
                 onPress={handleSend}
-                style={styles.actionButton}
+                style={buttonRow.button}
               />
               <GlassButton
                 variant="secondary"
@@ -336,7 +338,7 @@ export default function FriendProfileScreen() {
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
-                style={styles.actionButton}
+                style={buttonRow.button}
               />
             </View>
             <View style={[styles.actionRow, { marginTop: theme.spacing.sm }]}>

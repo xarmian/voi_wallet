@@ -56,6 +56,7 @@ import AssetItem from '@/components/assets/AssetItem';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import AccountAddressLine from '@/components/wallet/AccountAddressLine';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import AssetOptInModal from '@/components/assets/AssetOptInModal';
 import AssetFilterModal from '@/components/assets/AssetFilterModal';
@@ -209,6 +210,7 @@ export default function HomeScreen() {
   const currentNetwork = useCurrentNetwork();
   const currentNetworkConfig = useCurrentNetworkConfig();
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const { theme } = useTheme();
 
   // The optional total across the mainnets ("Show total across networks").
@@ -1288,7 +1290,11 @@ export default function HomeScreen() {
               )}
 
               <Animated.View
-                style={[styles.actionButtonsRow, actionsAnimatedStyle]}
+                style={[
+                  styles.actionButtonsRow,
+                  buttonRow.row,
+                  actionsAnimatedStyle,
+                ]}
               >
                 <GlassButton
                   variant="secondary"
@@ -1296,7 +1302,7 @@ export default function HomeScreen() {
                   icon="send"
                   label="Send"
                   onPress={handleSend}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                   tint={theme.colors.primary}
                   pill
                 />
@@ -1306,7 +1312,7 @@ export default function HomeScreen() {
                   icon="download"
                   label="Receive"
                   onPress={handleReceive}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                   tint={theme.colors.success}
                   pill
                 />
@@ -1316,7 +1322,7 @@ export default function HomeScreen() {
                   icon="time"
                   label="History"
                   onPress={handleHistory}
-                  style={styles.actionButton}
+                  style={buttonRow.button}
                   // Accent purple: no semantic theme role maps to it
                   tint="#AF52DE"
                   pill
@@ -1716,9 +1722,6 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       marginBottom: theme.spacing.md,
       gap: theme.spacing.sm,
-    },
-    actionButton: {
-      flex: 1,
     },
     actionButtonText: {
       fontSize: theme.typography.bodySmall.fontSize,
