@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { RewardsFigure } from '@/services/reti/history';
@@ -140,10 +141,13 @@ function PoolLine({
   onClaim?: (pool: StakePool) => void;
 }) {
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
   return (
     <View style={styles.pool}>
-      <View style={styles.poolHeader}>
-        <Text style={styles.poolTitle}>
+      <View style={[styles.poolHeader, enlarged && styles.poolHeaderWrapped]}>
+        <Text
+          style={[styles.poolTitle, enlarged ? WRAPPED_ROW_ITEM : styles.fill]}
+        >
           Pool {pool.key.poolId.toString()} · app{' '}
           {pool.key.poolAppId.toString()}
         </Text>
@@ -220,7 +224,11 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
     },
     poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    poolTitle: { flex: 1, fontSize: 13, color: theme.colors.textSecondary },
+    // Above the default text size the badge moves below a title it doesn't
+    // fit beside, so the app id stays whole.
+    poolHeaderWrapped: { flexWrap: 'wrap' },
+    poolTitle: { fontSize: 13, color: theme.colors.textSecondary },
+    fill: { flex: 1 },
     poolValue: {
       flexShrink: 1,
       fontSize: 14,

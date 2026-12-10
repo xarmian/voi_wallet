@@ -296,12 +296,15 @@ export function SummaryRow({
   note,
   tone,
   strong,
+  valueLines,
 }: {
   label: string;
   value: string;
   note?: string;
   tone?: 'warning' | 'error';
   strong?: boolean;
+  /** Line limit of the value, at the default text size and below only. */
+  valueLines?: number;
 }) {
   const styles = useThemedStyles(createStyles);
   // Above the default text size the row wraps: a value that doesn't fit
@@ -326,6 +329,7 @@ export function SummaryRow({
             tone === 'warning' && styles.warning,
             tone === 'error' && styles.error,
           ]}
+          numberOfLines={grown ? undefined : valueLines}
         >
           {value}
         </Text>

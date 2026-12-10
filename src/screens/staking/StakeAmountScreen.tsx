@@ -17,6 +17,7 @@ import {
   Text,
   TouchableOpacity,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -58,7 +59,13 @@ import {
 import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
 import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
+import {
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+  wordFitMultiplier,
+} from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { NetworkService } from '@/services/network';
@@ -157,6 +164,9 @@ interface Review {
 
 function StakeAmount() {
   const styles = useThemedStyles(createStyles);
+  const { theme } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { networkId } = route.params;
@@ -602,8 +612,24 @@ function StakeAmount() {
               testID="stake-amount"
             />
             {maxAmount !== null && (
-              <View style={styles.maxRow}>
-                <Text style={styles.note}>
+              <View style={[styles.maxRow, enlarged && styles.maxRowWrapped]}>
+                <Text
+                  style={[
+                    styles.note,
+                    enlarged ? WRAPPED_ROW_ITEM : styles.maxText,
+                  ]}
+                  maxFontSizeMultiplier={
+                    enlarged
+                      ? wordFitMultiplier(
+                          format(maxAmount),
+                          13,
+                          // Less the screen's padding and the card's, each
+                          // spacing.md on both sides.
+                          windowWidth - 4 * theme.spacing.md
+                        )
+                      : undefined
+                  }
+                >
                   Available to stake: {format(maxAmount)}
                 </Text>
                 <GlassButton
@@ -734,6 +760,10 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       marginTop: 8,
     },
+    // Above the default text size Max moves below a text it doesn't fit
+    // beside, right-aligned.
+    maxRowWrapped: { flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
+    maxText: { flexShrink: 1 },
     nfd: { gap: 8, marginTop: 8 },
     fundsError: { gap: 8, marginTop: 8, alignItems: 'flex-start' },
     note: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 4 },
