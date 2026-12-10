@@ -52,6 +52,7 @@ export const SIGNATURES = {
   addStake: 'addStake(pay,uint64,uint64)(uint64,uint64,uint64)',
   removeStake: 'removeStake(address,uint64)void',
   getStakerInfo: 'getStakerInfo(address)(address,uint64,uint64,uint64,uint64)',
+  claimTokens: 'claimTokens()void',
 } as const;
 
 export const METHODS = {
@@ -63,6 +64,7 @@ export const METHODS = {
   addStake: algosdk.ABIMethod.fromSignature(SIGNATURES.addStake),
   removeStake: algosdk.ABIMethod.fromSignature(SIGNATURES.removeStake),
   getStakerInfo: algosdk.ABIMethod.fromSignature(SIGNATURES.getStakerInfo),
+  claimTokens: algosdk.ABIMethod.fromSignature(SIGNATURES.claimTokens),
 };
 
 /** ARC-4 return value log prefix. */

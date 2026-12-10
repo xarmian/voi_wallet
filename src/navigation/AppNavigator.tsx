@@ -155,6 +155,9 @@ const StakeAmountScreen = lazyScreen(
 const WithdrawStakeScreen = lazyScreen(
   () => import('@/screens/staking/WithdrawStakeScreen')
 );
+const ClaimStakeRewardScreen = lazyScreen(
+  () => import('@/screens/staking/ClaimStakeRewardScreen')
+);
 const StakingHelpScreen = lazyScreen(
   () => import('@/screens/staking/StakingHelpScreen')
 );
@@ -493,6 +496,16 @@ export type WalletStackParamList = {
     poolAppId: string;
     networkId: NetworkId;
   };
+  /**
+   * Claim the reward token pending in one of the active account's pools,
+   * without withdrawing (decimal ids).
+   */
+  ClaimStakeReward: {
+    validatorId: string;
+    poolId: string;
+    poolAppId: string;
+    networkId: NetworkId;
+  };
   /** About staking: what it is, Réti pools, rewards, keys and fees. */
   StakingHelp: undefined;
   ClaimToken: {
@@ -697,6 +710,10 @@ function WalletStackNavigator() {
         <WalletStack.Screen
           name="WithdrawStake"
           component={WithdrawStakeScreen}
+        />
+        <WalletStack.Screen
+          name="ClaimStakeReward"
+          component={ClaimStakeRewardScreen}
         />
         <WalletStack.Screen name="StakingHelp" component={StakingHelpScreen} />
         <WalletStack.Screen name="ClaimToken" component={ClaimTokenScreen} />

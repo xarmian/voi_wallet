@@ -29,6 +29,7 @@ describe('Réti ABI', () => {
       addStake: 'bf5259d0',
       removeStake: '421b5abe',
       getStakerInfo: '5cfbb057',
+      claimTokens: 'f5892d56',
     });
   });
 

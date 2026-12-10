@@ -1,10 +1,10 @@
 /**
- * Submitting a signed stake or withdraw group, as the swap does: refuse a
- * group with a declined slot, withhold the send after a lock or background
- * since signing, check the network is still the one built on (no await
- * between that check and the submit), then announce, refresh the stakes,
- * the validator list and balances now and again after 5 s, and open My
- * stakes. A send that may have gone through (pending, or maybe submitted)
+ * Submitting a signed stake, withdraw or claim group, as the swap does:
+ * refuse a group with a declined slot, withhold the send after a lock or
+ * background since signing, check the network is still the one built on (no
+ * await between that check and the submit), then announce, refresh the
+ * stakes, the validator list and balances now and again after 5 s, and open
+ * My stakes. A send that may have gone through (pending, or maybe submitted)
  * is treated the same way, so the flow can't build and send another group.
  */
 import { useCallback } from 'react';
@@ -39,8 +39,8 @@ export interface StakingSubmitTarget {
   networkId: NetworkId;
   address: string;
   accountId: string;
-  /** "Stake" or "Withdrawal", for the messages. */
-  what: 'Stake' | 'Withdrawal';
+  /** "Stake", "Withdrawal" or "Claim", for the messages. */
+  what: 'Stake' | 'Withdrawal' | 'Claim';
 }
 
 interface SigningResult {

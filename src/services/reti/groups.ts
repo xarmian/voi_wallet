@@ -1,13 +1,16 @@
 /**
- * Réti stake and withdraw groups, built, checked and registered for signing.
+ * Réti stake, withdraw and claim groups, built, checked and registered for
+ * signing.
  *
  * Stake:    [opt-in?, registry gas() "1", registry gas() "2",
  *            pay staker -> registry address (stake + any storage fee),
  *            registry addStake(pay, validatorId, valueToVerify)]
  * Withdraw: [opt-in?, pool gas() "1", pool gas() "2",
  *            pool removeStake(staker, amount | 0 for all)]
- * The opt-in goes first: removeStake pays the reward token out through an
- * inner transfer.
+ * Claim:    [opt-in?, pool gas() "1", pool gas() "2", pool claimTokens()]
+ * The opt-in goes first: removeStake and claimTokens pay the reward token
+ * out through an inner transfer (pool 1 pays it directly; any other pool
+ * has the registry ask pool 1 to pay it).
  *
  * A build: simulate with ed25519 fees and headroom on the main call and
  * unnamed resources allowed; map a refusal; size the extra fee the inner
@@ -102,8 +105,17 @@ export interface WithdrawGroupInput extends GroupContext {
   optIn: boolean;
 }
 
+export interface ClaimGroupInput extends GroupContext {
+  validator: Validator;
+  /** The staker's pool, from their pool set. */
+  pool: PoolKey;
+  /** The pending reward token in this pool, freshly read. */
+  rewardTokenBalance: bigint;
+  optIn: boolean;
+}
+
 export interface BuiltStakingGroup {
-  kind: 'stake' | 'withdraw';
+  kind: 'stake' | 'withdraw' | 'claim';
   networkId: NetworkId;
   /** The unsigned transactions, base64, in group order. */
   transactions: string[];
@@ -298,7 +310,7 @@ export function totalLeavingFrom(
 }
 
 interface Plan {
-  kind: 'stake' | 'withdraw';
+  kind: 'stake' | 'withdraw' | 'claim';
   specs: Spec[];
   /** The main call's index (the last). */
   main: number;
@@ -499,6 +511,53 @@ export async function buildWithdrawGroup(
   });
 }
 
+/**
+ * Build, check and register a claim of the reward token pending in one
+ * verified pool, without withdrawing any stake.
+ */
+export async function buildClaimGroup(
+  input: ClaimGroupInput
+): Promise<BuiltStakingGroup> {
+  const { source, staker, validator, pool } = input;
+  assertActiveNetwork(source.networkId);
+  await assertVerifiedPool(source, validator, pool);
+  const rewardTokenId = validator.config.rewardTokenId;
+  if (rewardTokenId === 0n)
+    throw new RetiError('groupInvalid', 'This validator has no reward token.');
+  if (input.rewardTokenBalance <= 0n)
+    throw new RetiError(
+      'groupInvalid',
+      'Nothing to claim from this pool right now.'
+    );
+  const specs: Spec[] = [];
+  if (input.optIn)
+    specs.push({ type: 'axfer', sender: staker, assetId: rewardTokenId });
+  specs.push(
+    appCall(staker, pool.poolAppId, [METHODS.gas.getSelector()], '1'),
+    appCall(staker, pool.poolAppId, [METHODS.gas.getSelector()], '2'),
+    appCall(staker, pool.poolAppId, [METHODS.claimTokens.getSelector()])
+  );
+  return build(input, {
+    kind: 'claim',
+    specs,
+    main: specs.length - 1,
+    method: METHODS.claimTokens,
+    poolFrom: async () => pool,
+    invariants: {
+      kind: 'claim',
+      staker,
+      registryAppId: source.registryAppId,
+      genesisHash: source.genesisHash,
+      validatorId: validator.id,
+      poolAppId: pool.poolAppId,
+      payment: 0n,
+      rewardTokenId,
+    },
+    payment: 0n,
+    optInAssetId: input.optIn ? rewardTokenId : null,
+  });
+}
+
 export type InvariantRule =
   | 'sender'
   | 'rekey'
@@ -512,7 +571,9 @@ export type InvariantRule =
   | 'assetTransfer'
   | 'shape'
   | 'removeStakeAddress'
-  | 'addStakeValidator';
+  | 'addStakeValidator'
+  | 'claimArgs'
+  | 'claimToken';
 
 export class GroupInvariantError extends RetiError {
   constructor(public readonly rule: InvariantRule) {
@@ -525,14 +586,14 @@ export class GroupInvariantError extends RetiError {
 }
 
 export interface InvariantContext {
-  kind: 'stake' | 'withdraw';
+  kind: 'stake' | 'withdraw' | 'claim';
   staker: string;
   registryAppId: bigint;
   /** The network's genesis hash, base64. */
   genesisHash: string;
   /** The validator the summary names. */
   validatorId: bigint;
-  /** Withdraw: the verified pool's app. */
+  /** Withdraw and claim: the verified pool's app. */
   poolAppId?: bigint;
   /** Stake: what the payment must send. */
   payment: bigint;
@@ -642,7 +703,9 @@ export function assertGroupInvariants(
   const mainSelector = bytesToHex(
     (ctx.kind === 'stake'
       ? METHODS.addStake
-      : METHODS.removeStake
+      : ctx.kind === 'claim'
+        ? METHODS.claimTokens
+        : METHODS.removeStake
     ).getSelector()
   );
   const body = txns[0].type === 'axfer' ? txns.slice(1) : [...txns];
@@ -660,7 +723,10 @@ export function assertGroupInvariants(
     fail('shape');
 
   const args = body[body.length - 1].applicationCall!.appArgs;
-  if (ctx.kind === 'withdraw') {
+  if (ctx.kind === 'claim') {
+    if (args.length !== 1) fail('claimArgs');
+    if (ctx.rewardTokenId === 0n) fail('claimToken');
+  } else if (ctx.kind === 'withdraw') {
     const staker = algosdk.decodeAddress(ctx.staker).publicKey;
     if (!sameBytes(args[1], staker)) fail('removeStakeAddress');
   } else if (
