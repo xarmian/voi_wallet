@@ -15,6 +15,7 @@ import {
   TextStyle,
   StyleProp,
   AccessibilityRole,
+  useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -318,11 +319,19 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     ]
   );
 
+  // Above the default text size the label may shrink, so a scaled-up label
+  // wraps beside its icon rather than overflowing the button. Not at the
+  // default size: a label in a narrow button (an icon and a short word in a
+  // row of small buttons) keeps using the content row's horizontal padding
+  // and stays on one line, as it always has.
+  const grown = useWindowDimensions().fontScale > 1;
+
   // Text styles
   const textStyles = useMemo(
     (): StyleProp<TextStyle> =>
       [
         styles.label,
+        grown && styles.labelGrow,
         {
           fontSize: sizeConfig.fontSize,
           color: variantConfig.textColor,
@@ -331,7 +340,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         },
         labelStyle as TextStyle,
       ].filter(Boolean),
-    [sizeConfig.fontSize, variantConfig.textColor, labelStyle]
+    [sizeConfig.fontSize, variantConfig.textColor, labelStyle, grown]
   );
 
   // Render icon
@@ -483,10 +492,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     zIndex: 1,
   },
-  // flexShrink lets a long or scaled-up label wrap beside its icon rather
-  // than overflow the button.
   label: {
     textAlign: 'center',
+  },
+  labelGrow: {
     flexShrink: 1,
   },
   iconLeft: {

@@ -6,6 +6,8 @@
  * ("I understand" drew as "I understan"; a wrapped label kept only its top
  * half). The size is now a minimum: the button is exactly as tall as before
  * at the default text size and grows with a label that needs more room.
+ * Above the default text size the label may also shrink and wrap beside its
+ * icon; at the default size it lays out exactly as before.
  */
 
 import React from 'react';
@@ -43,6 +45,21 @@ jest.mock('react-native-reanimated', () => {
   };
 });
 
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
+
+afterEach(() => {
+  mockFontScale = 1;
+});
+
 const SIZES = [
   { size: 'sm', minHeight: 36, fontSize: 14, iconSize: 16 },
   { size: 'md', minHeight: 48, fontSize: 16, iconSize: 20 },
@@ -67,19 +84,42 @@ describe('GlassButton layout', () => {
     }
   );
 
-  it.each(SIZES)(
-    '$size: the label may shrink and wrap instead of overflowing',
-    async ({ size }) => {
-      const { getByText } = await render(
-        <GlassButton
-          label="I understand"
-          size={size}
-          icon="checkmark"
-          onPress={() => {}}
-        />
-      );
+  const renderLabel = async (size: (typeof SIZES)[number]['size']) => {
+    const { getByText } = await render(
+      <GlassButton
+        label="I understand"
+        size={size}
+        icon="checkmark"
+        onPress={() => {}}
+      />
+    );
+    return StyleSheet.flatten(getByText('I understand').props.style);
+  };
 
-      const label = StyleSheet.flatten(getByText('I understand').props.style);
+  it.each(SIZES)(
+    '$size: at the default text size the label style is exactly as before',
+    async ({ size, fontSize }) => {
+      const label = await renderLabel(size);
+
+      // No flexShrink: a width-constrained button (an icon and a label in a
+      // narrow slot) keeps its label on one line, as it always has.
+      expect(label).toEqual({
+        textAlign: 'center',
+        fontSize,
+        color: expect.any(String),
+        fontWeight: '600',
+        letterSpacing: 0.3,
+      });
+      expect(label.flexShrink).toBeUndefined();
+    }
+  );
+
+  it.each(SIZES)(
+    '$size: above the default text size the label may shrink and wrap instead of overflowing',
+    async ({ size }) => {
+      mockFontScale = 3.1;
+      const label = await renderLabel(size);
+
       expect(label.flexShrink).toBe(1);
       expect(label.textAlign).toBe('center');
     }

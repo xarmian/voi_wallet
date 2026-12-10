@@ -1,5 +1,11 @@
 import React, { useCallback, useMemo } from 'react';
-import { View, Text, StyleSheet, Pressable } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  useWindowDimensions,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
@@ -63,6 +69,7 @@ export default function UniversalHeader({
 }: UniversalHeaderProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
+  const grown = useWindowDimensions().fontScale > 1;
   const { theme } = useTheme();
   const hasNFTBackground = !!theme.backgroundImageUrl;
   const isDark = theme.mode === 'dark';
@@ -136,12 +143,14 @@ export default function UniversalHeader({
             largeTitle ? styles.largeTitle : styles.title,
             { color: themeColors.text },
           ]}
-          // At large text sizes the title wraps onto a second line rather than
-          // truncating at one; only a title that still doesn't fit in two
-          // lines beside the controls is shrunk. No minimumFontScale: the new
-          // architecture's text layout (iOS and Android) ignores it and floors
-          // the shrink at 4pt, so it set no real limit.
-          numberOfLines={2}
+          // At the default text size the title stays on one line and a long
+          // one shrinks to fit beside the back button, the account selector
+          // and a right action, as before. Above the default size it may wrap
+          // onto a second line, and only a title that still doesn't fit in two
+          // lines is shrunk. No minimumFontScale: the new architecture's text
+          // layout (iOS and Android) ignores it and floors the shrink at 4pt,
+          // so it set no real limit.
+          numberOfLines={grown ? 2 : 1}
           adjustsFontSizeToFit
           accessibilityRole="header"
         >
