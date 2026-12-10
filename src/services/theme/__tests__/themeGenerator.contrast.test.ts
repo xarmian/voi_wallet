@@ -1,4 +1,5 @@
 import {
+  DARK_CARD_MAX_LUMINANCE,
   ensureSemanticTextContrast,
   generateThemeFromColors,
 } from '../themeGenerator';
@@ -7,7 +8,11 @@ import {
   AA,
   semanticContrastFailures,
 } from '@/__tests__/fixtures/semanticContrast';
-import { contrastRatio, parseColor } from '@/utils/colorContrast';
+import {
+  contrastRatio,
+  parseColor,
+  relativeLuminance,
+} from '@/utils/colorContrast';
 
 // NFT-like inputs: [primary, dominant/background].
 const INPUTS: Record<string, [string, string]> = {
@@ -141,96 +146,145 @@ describe('generateThemeFromColors light mode: semantic text contrast', () => {
   });
 });
 
-describe('generateThemeFromColors dark mode is unchanged', () => {
-  // Captured from the generator before the light-mode contrast fix.
-  const DARK_EXPECTED: Record<
+describe('generateThemeFromColors dark mode: semantic text contrast', () => {
+  type Token = 'warning' | 'error' | 'success';
+  const TOKENS: Token[] = ['warning', 'error', 'success'];
+
+  // Dark-mode warning/error/success the generator produced before the
+  // contrast fix (generateSemanticColor's output), used only to check the
+  // fix keeps their hue. Every one of them failed AA, so all of them change.
+  const DARK_BEFORE: Record<string, Record<Token, string>> = {
+    blue: { warning: '#78ED12', error: '#ED12B3', success: '#12ED78' },
+    green: { warning: '#A6B847', error: '#B89547', success: '#47B852' },
+    red: { warning: '#E3791C', error: '#E31C1C', success: '#93E31C' },
+    purple: { warning: '#CB3634', error: '#CB3478', success: '#34CBA5' },
+    nearBlack: { warning: '#817E7E', error: '#817E80', success: '#7E8180' },
+    nearWhite: { warning: '#8C8673', error: '#8C7A73', success: '#7A8C73' },
+    // Greyscale: the fallback primary is white, so the hue is undefined.
+    invalidHex: { warning: '#808080', error: '#808080', success: '#808080' },
+  };
+
+  // Dark background/surface/card for inputs whose card was already under
+  // DARK_CARD_MAX_LUMINANCE: the cap leaves them byte-identical.
+  const SURFACES_UNDER_CAP: Record<
     string,
-    {
-      warning: string;
-      error: string;
-      warningLight: string;
-      errorLight: string;
-      glowError: string;
-      success: string;
-      successLight: string;
-    }
+    { background: string; surface: string; card: string }
   > = {
-    blue: {
-      warning: '#78ED12',
-      error: '#ED12B3',
-      warningLight: 'rgba(120, 237, 18, 0.22)',
-      errorLight: 'rgba(237, 18, 179, 0.22)',
-      glowError: 'rgba(237, 18, 179, 0.45)',
-      success: '#12ED78',
-      successLight: 'rgba(18, 237, 120, 0.22)',
-    },
-    green: {
-      warning: '#A6B847',
-      error: '#B89547',
-      warningLight: 'rgba(166, 184, 71, 0.22)',
-      errorLight: 'rgba(184, 149, 71, 0.22)',
-      glowError: 'rgba(184, 149, 71, 0.45)',
-      success: '#47B852',
-      successLight: 'rgba(71, 184, 82, 0.22)',
-    },
-    red: {
-      warning: '#E3791C',
-      error: '#E31C1C',
-      warningLight: 'rgba(227, 121, 28, 0.22)',
-      errorLight: 'rgba(227, 28, 28, 0.22)',
-      glowError: 'rgba(227, 28, 28, 0.45)',
-      success: '#93E31C',
-      successLight: 'rgba(147, 227, 28, 0.22)',
-    },
-    purple: {
-      warning: '#CB3634',
-      error: '#CB3478',
-      warningLight: 'rgba(203, 54, 52, 0.22)',
-      errorLight: 'rgba(203, 52, 120, 0.22)',
-      glowError: 'rgba(203, 52, 120, 0.45)',
-      success: '#34CBA5',
-      successLight: 'rgba(52, 203, 165, 0.22)',
-    },
-    nearBlack: {
-      warning: '#817E7E',
-      error: '#817E80',
-      warningLight: 'rgba(129, 126, 126, 0.22)',
-      errorLight: 'rgba(129, 126, 128, 0.22)',
-      glowError: 'rgba(129, 126, 128, 0.45)',
-      success: '#7E8180',
-      successLight: 'rgba(126, 129, 128, 0.22)',
-    },
-    nearWhite: {
-      warning: '#8C8673',
-      error: '#8C7A73',
-      warningLight: 'rgba(140, 134, 115, 0.22)',
-      errorLight: 'rgba(140, 122, 115, 0.22)',
-      glowError: 'rgba(140, 122, 115, 0.45)',
-      success: '#7A8C73',
-      successLight: 'rgba(122, 140, 115, 0.22)',
-    },
+    nearBlack: { background: '#020203', surface: '#030305', card: '#040406' },
     invalidHex: {
-      warning: '#808080',
-      error: '#808080',
-      warningLight: 'rgba(128, 128, 128, 0.22)',
-      errorLight: 'rgba(128, 128, 128, 0.22)',
-      glowError: 'rgba(128, 128, 128, 0.45)',
-      success: '#808080',
-      successLight: 'rgba(128, 128, 128, 0.22)',
+      background: '#1A1A1A',
+      surface: '#262626',
+      card: '#333333',
     },
   };
 
-  it.each(Object.keys(INPUTS))('%s: semantic colours match', (name) => {
+  const isGreyscale = (color: string): boolean => {
+    const { r, g, b } = parseColor(color)!;
+    return r === g && g === b;
+  };
+
+  it.each(Object.keys(INPUTS))(
+    '%s: warning, error and success meet 4.5:1 on the theme surfaces and their tints',
+    (name) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
+      const surfaces = [c.background, c.surface, c.card];
+      expect([
+        ...semanticContrastFailures(
+          `${name} warning`,
+          c.warning,
+          c.warningLight,
+          surfaces,
+          surfaces
+        ),
+        ...semanticContrastFailures(
+          `${name} error`,
+          c.error,
+          c.errorLight,
+          surfaces,
+          surfaces
+        ),
+        ...semanticContrastFailures(
+          `${name} success`,
+          c.success,
+          c.successLight,
+          surfaces,
+          surfaces
+        ),
+      ]).toEqual([]);
+    }
+  );
+
+  it.each(
+    Object.keys(INPUTS).flatMap((name) =>
+      TOKENS.map((token) => [name, token] as const)
+    )
+  )('%s %s: lightening keeps the hue', (name, token) => {
     const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
-    expect({
-      warning: c.warning,
-      error: c.error,
-      warningLight: c.warningLight,
-      errorLight: c.errorLight,
-      glowError: c.glowError,
-      success: c.success,
-      successLight: c.successLight,
-    }).toEqual(DARK_EXPECTED[name]);
+    const before = DARK_BEFORE[name][token];
+    if (isGreyscale(before)) {
+      expect(isGreyscale(c[token])).toBe(true);
+    } else {
+      expect(hueDistance(hue(c[token]), hue(before))).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it.each(Object.keys(INPUTS))(
+    '%s: the card is no brighter than DARK_CARD_MAX_LUMINANCE',
+    (name) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
+      expect(relativeLuminance(c.card)).toBeLessThanOrEqual(
+        DARK_CARD_MAX_LUMINANCE
+      );
+    }
+  );
+
+  it.each(Object.keys(SURFACES_UNDER_CAP))(
+    '%s: a card already under the cap leaves the surfaces unchanged',
+    (name) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
+      expect({
+        background: c.background,
+        surface: c.surface,
+        card: c.card,
+      }).toEqual(SURFACES_UNDER_CAP[name]);
+    }
+  );
+
+  it.each(Object.keys(INPUTS))(
+    '%s: body text meets 4.5:1 on each surface',
+    (name) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
+      for (const surface of [c.background, c.surface, c.card]) {
+        expect(contrastRatio(c.text, surface)).toBeGreaterThanOrEqual(AA);
+      }
+    }
+  );
+
+  it.each([
+    ['success fallback', '#30D158'],
+    ['warning fallback', '#FF9F0A'],
+    ['error fallback', '#FF453A'],
+  ])(
+    'ensureSemanticTextContrast (dark) lifts the %s (%s) to 4.5:1',
+    (label, color) => {
+      const surfaces = ['#000000', '#1C1C1E'];
+      const fixed = ensureSemanticTextContrast(color, surfaces, 'dark');
+      const tint = `rgba(${Object.values(parseColor(fixed)!)
+        .slice(0, 3)
+        .join(', ')}, 0.22)`;
+      expect(
+        semanticContrastFailures(label, fixed, tint, surfaces, surfaces)
+      ).toEqual([]);
+      expect(hueDistance(hue(fixed), hue(color))).toBeLessThanOrEqual(3);
+    }
+  );
+
+  it('ensureSemanticTextContrast (dark) leaves a colour that already passes alone', () => {
+    // #FFD60A measures 14.88:1 on #000000, and 9.44:1 at its lowest, on its
+    // own 0.22 tint over #000000.
+    expect(ensureSemanticTextContrast('#FFD60A', ['#000000'], 'dark')).toBe(
+      '#FFD60A'
+    );
   });
 });
 

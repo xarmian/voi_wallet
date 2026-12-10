@@ -33,16 +33,22 @@ export function generateThemeFromColors(
   };
 
   // Background colors - generate first as they're needed for contrast validation
+  // Dark surfaces come from the base scaled down until the card is dark
+  // enough (see DARK_CARD_MAX_LUMINANCE); a dark base is used as is.
+  const darkSurfaceBase = isDark
+    ? capDarkSurfaceBase(colors.background || colors.dominant)
+    : '';
+
   const background = isDark
-    ? darkenColor(colors.background || colors.dominant, 0.8)
+    ? darkenColor(darkSurfaceBase, 0.8)
     : lightenColor(colors.background || colors.dominant, 0.95);
 
   const surface = isDark
-    ? darkenColor(colors.background || colors.dominant, 0.7)
+    ? darkenColor(darkSurfaceBase, 0.7)
     : lightenColor(colors.background || colors.dominant, 0.85);
 
   const card = isDark
-    ? darkenColor(colors.background || colors.dominant, 0.6)
+    ? darkenColor(darkSurfaceBase, 0.6)
     : lightenColor(colors.background || colors.dominant, 0.9);
 
   // Tab background for contrast validation
@@ -81,28 +87,25 @@ export function generateThemeFromColors(
     : darkenColor(colors.background || colors.dominant, 0.05);
 
   // Semantic colors - derive from primary or use defaults
-  // In light mode success/warning/error are drawn as text on these pale
-  // surfaces and on their own tints, so darken them until they meet WCAG AA
-  // there.
+  // In both modes success/warning/error are drawn as text on these surfaces
+  // and on their own tints, so adjust them until they meet WCAG AA there:
+  // darken them on light surfaces, lighten them on dark ones.
   const semanticSurfaces = [background, surface, card];
-  const success = isDark
-    ? generateSemanticColor(primary, 'success', isDark)
-    : ensureSemanticTextContrast(
-        generateSemanticColor(primary, 'success', isDark),
-        semanticSurfaces
-      );
-  const warning = isDark
-    ? generateSemanticColor(primary, 'warning', isDark)
-    : ensureSemanticTextContrast(
-        generateSemanticColor(primary, 'warning', isDark),
-        semanticSurfaces
-      );
-  const error = isDark
-    ? generateSemanticColor(primary, 'error', isDark)
-    : ensureSemanticTextContrast(
-        generateSemanticColor(primary, 'error', isDark),
-        semanticSurfaces
-      );
+  const success = ensureSemanticTextContrast(
+    generateSemanticColor(primary, 'success', isDark),
+    semanticSurfaces,
+    isDark ? 'dark' : 'light'
+  );
+  const warning = ensureSemanticTextContrast(
+    generateSemanticColor(primary, 'warning', isDark),
+    semanticSurfaces,
+    isDark ? 'dark' : 'light'
+  );
+  const error = ensureSemanticTextContrast(
+    generateSemanticColor(primary, 'error', isDark),
+    semanticSurfaces,
+    isDark ? 'dark' : 'light'
+  );
   const info = primary;
 
   // UI element colors
@@ -734,20 +737,67 @@ function ensureInteractiveContrast(
 }
 
 // Alphas the app draws a semantic colour's tinted card backgrounds at: the
-// hex suffixes `${color}10`..`${color}25`, and the 0.14 `<token>Light` tint.
-const SEMANTIC_TINT_ALPHAS = [0x10, 0x12, 0x15, 0x20, 0x25]
-  .map((suffix) => suffix / 255)
-  .concat(0.14);
+// hex suffixes `${color}10`..`${color}25` in both modes, plus the
+// `<token>Light` tint (0.14 in light mode, 0.22 in dark mode).
+const SEMANTIC_TINT_ALPHAS = {
+  light: [0x10, 0x12, 0x15, 0x20, 0x25]
+    .map((suffix) => suffix / 255)
+    .concat(0.14),
+  dark: [0x10, 0x12, 0x15, 0x20, 0x25]
+    .map((suffix) => suffix / 255)
+    .concat(0.22),
+};
+
+// Highest WCAG relative luminance a generated dark theme's card may have:
+// above it, semantic text cannot reach AA on its own tint over the card.
+export const DARK_CARD_MAX_LUMINANCE = 0.064;
 
 /**
- * Light mode: darken a semantic (warning/error) colour, one HSL lightness
- * point at a time with hue and saturation kept, until it meets WCAG AA
- * (4.5:1) as text on each surface and on its own tints over each surface.
- * A colour that already passes is returned unchanged.
+ * Dark mode: scale `base` (all RGB channels by one factor, so its hue is
+ * kept) by the largest factor that brings the card derived from it,
+ * `darkenColor(base, 0.6)`, to or under DARK_CARD_MAX_LUMINANCE. A base whose
+ * card is already under the cap, or that does not parse, is returned as is.
+ */
+function capDarkSurfaceBase(base: string): string {
+  const rgb = hexToRgb(base);
+  if (!rgb) return base;
+
+  const scaled = (factor: number): string =>
+    rgbToHex(
+      Math.round(rgb.r * factor),
+      Math.round(rgb.g * factor),
+      Math.round(rgb.b * factor)
+    );
+  const cardFits = (candidate: string): boolean => {
+    const card = hexToRgb(darkenColor(candidate, 0.6))!;
+    return getLuminance(card.r, card.g, card.b) <= DARK_CARD_MAX_LUMINANCE;
+  };
+
+  if (cardFits(base)) return base;
+
+  // The card's luminance never falls as the factor grows, so bisect for the
+  // boundary: `low` always fits, `high` never does.
+  let low = 0;
+  let high = 1;
+  for (let i = 0; i < 24; i++) {
+    const mid = (low + high) / 2;
+    if (cardFits(scaled(mid))) low = mid;
+    else high = mid;
+  }
+  return scaled(low);
+}
+
+/**
+ * Adjust a semantic (success/warning/error) colour, one HSL lightness point
+ * at a time with hue and saturation kept, until it meets WCAG AA (4.5:1) as
+ * text on each surface and on its own tints over each surface. Light mode
+ * darkens it (falling back to black); dark mode lightens it (falling back to
+ * white). A colour that already passes is returned unchanged.
  */
 export function ensureSemanticTextContrast(
   color: string,
-  surfaces: string[]
+  surfaces: string[],
+  mode: 'light' | 'dark' = 'light'
 ): string {
   const minContrastRatio = 4.5; // WCAG AA standard
   const opaqueSurfaces = surfaces.filter((s) => hexToRgb(s) !== null);
@@ -759,7 +809,7 @@ export function ensureSemanticTextContrast(
     return opaqueSurfaces.every(
       (surface) =>
         contrastRatio(candidate, surface) >= minContrastRatio &&
-        SEMANTIC_TINT_ALPHAS.every(
+        SEMANTIC_TINT_ALPHAS[mode].every(
           (alpha) =>
             contrastRatio(
               candidate,
@@ -772,6 +822,13 @@ export function ensureSemanticTextContrast(
   if (passes(color)) return color;
 
   const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
+  if (mode === 'dark') {
+    for (let l = Math.ceil(hsl.l) + 1; l <= 100; l++) {
+      const candidate = hslToHex(hsl.h, hsl.s, l);
+      if (passes(candidate)) return candidate;
+    }
+    return '#FFFFFF';
+  }
   for (let l = Math.ceil(hsl.l) - 1; l >= 0; l--) {
     const candidate = hslToHex(hsl.h, hsl.s, l);
     if (passes(candidate)) return candidate;
