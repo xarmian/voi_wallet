@@ -1,4 +1,8 @@
-import { readVerifyContext, verifyVerdict } from '../verifyContext';
+import {
+  readVerifyContext,
+  requestVerifyOf,
+  verifyVerdict,
+} from '../verifyContext';
 
 const context = (verified: unknown) => ({ verified });
 
@@ -149,5 +153,97 @@ describe('verifyVerdict', () => {
       kind: 'mismatch',
       origin: 'not a url',
     });
+  });
+});
+
+describe('requestVerifyOf', () => {
+  const request = (verify: unknown) => ({
+    id: 7,
+    topic: 'topic',
+    params: { request: { method: 'algo_signTxn', params: [] }, chainId: 'c' },
+    verify,
+  });
+
+  it('reads nothing for a WalletConnect v1 request, which has no Verify', () => {
+    expect(
+      requestVerifyOf(
+        request({
+          validation: 'INVALID',
+          origin: 'https://evil.example',
+          isScam: true,
+        }),
+        1
+      )
+    ).toBeUndefined();
+  });
+
+  it.each([undefined, 2])('keeps a VALID result for version %s', (version) => {
+    expect(
+      requestVerifyOf(
+        request({
+          validation: 'VALID',
+          origin: 'https://good.example',
+          isScam: false,
+        }),
+        version
+      )
+    ).toEqual({
+      validation: 'VALID',
+      origin: 'https://good.example',
+      isScam: false,
+    });
+  });
+
+  it('keeps UNKNOWN and drops an unknown validation', () => {
+    expect(
+      requestVerifyOf(
+        request({ validation: 'UNKNOWN', origin: 'https://x.example' }),
+        2
+      )
+    ).toEqual({
+      validation: 'UNKNOWN',
+      origin: 'https://x.example',
+      isScam: false,
+    });
+    expect(
+      requestVerifyOf(
+        request({ validation: 'MAYBE', origin: 'https://x.example' }),
+        2
+      )
+    ).toBeUndefined();
+  });
+
+  it('strips bidi overrides and zero-width characters from the origin', () => {
+    expect(
+      requestVerifyOf(
+        request({
+          validation: 'INVALID',
+          origin: 'https://ev\u200bil.example\u202e',
+          isScam: false,
+        }),
+        2
+      )?.origin
+    ).toBe('https://evil.example');
+  });
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a string', 'VALID'],
+    ['a request with no verify', request(undefined)],
+    ['a request with a string verify', request('VALID')],
+    ['a request with a null verify', request(null)],
+  ])('reads %s as undefined', (_name, raw) => {
+    expect(requestVerifyOf(raw, 2)).toBeUndefined();
+  });
+
+  it('never throws on a request whose verify throws when read', () => {
+    const hostile = {
+      get verify() {
+        throw new Error('boom');
+      },
+    };
+    expect(() => requestVerifyOf(hostile, 2)).not.toThrow();
+    expect(requestVerifyOf(hostile, 2)).toBeUndefined();
   });
 });

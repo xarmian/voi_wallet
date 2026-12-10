@@ -312,3 +312,51 @@ test('logs nothing containing the verified origin', async () => {
   await flush();
   expect(consoleText()).not.toContain('verified-origin');
 });
+
+test('a request reads its own Verify result, never the proposal', async () => {
+  const { service, handler: propose } = await sdkHandler('session_proposal');
+  const request = mockOn.mock.calls.find(
+    ([name]) => name === 'session_request'
+  )![1] as (payload: unknown) => void;
+  service.on('session_proposal', () => {});
+  const emitted = jest.fn();
+  service.on('session_request', emitted);
+  propose(
+    proposalEvent({
+      verifyContext: {
+        verified: { origin: ORIGIN, validation: 'VALID', isScam: false },
+      },
+    })
+  );
+  request(
+    requestEvent({
+      verifyContext: {
+        verified: {
+          origin: 'https://other.example',
+          validation: 'INVALID',
+          isScam: false,
+        },
+      },
+    })
+  );
+  expect(emitted).toHaveBeenCalledTimes(1);
+  expect(emitted.mock.calls[0][0].verify).toEqual({
+    validation: 'INVALID',
+    origin: 'https://other.example',
+    isScam: false,
+  });
+});
+
+test('a request without a Verify context has no verify key', async () => {
+  const { service, handler: propose } = await sdkHandler('session_proposal');
+  const request = mockOn.mock.calls.find(
+    ([name]) => name === 'session_request'
+  )![1] as (payload: unknown) => void;
+  service.on('session_proposal', () => {});
+  const emitted = jest.fn();
+  service.on('session_request', emitted);
+  propose(proposalEvent({ verifyContext }));
+  request(requestEvent({}));
+  expect(emitted).toHaveBeenCalledTimes(1);
+  expect('verify' in emitted.mock.calls[0][0]).toBe(false);
+});

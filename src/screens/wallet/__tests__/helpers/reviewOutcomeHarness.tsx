@@ -412,6 +412,13 @@ export async function openOutcome(
     realSigner?: boolean;
     entries?: number;
     danger?: boolean;
+    /** A close-remainder-to danger instead of (or with) the rekey. */
+    closeRemainder?: boolean;
+    /** Tick the danger box before Sign (default true when there is a danger). */
+    acknowledgeDanger?: boolean;
+    /** The request's own WalletConnect Verify result. */
+    verify?: { validation: string; origin: string; isScam: boolean };
+    dapp?: { name?: string; url?: string; icon?: string };
     beforeSign?: () => void;
     waitingKeys?: string[];
   } = {}
@@ -453,6 +460,9 @@ export async function openOutcome(
     receiver: address,
     amount: 1,
     ...(options.danger ? { rekeyTo: makeAccount('rekey-target').addr } : {}),
+    ...(options.closeRemainder
+      ? { closeRemainderTo: makeAccount('close-target').addr }
+      : {}),
     suggestedParams: {
       fee: 1000,
       firstValid: 1,
@@ -517,7 +527,7 @@ export async function openOutcome(
       return () => {};
     },
   };
-  const view = await render(
+  const element = (walletConnectOverrides: Record<string, unknown> = {}) => (
     <UniversalTransactionSigningScreen
       navigation={navigation as never}
       route={
@@ -543,15 +553,23 @@ export async function openOutcome(
                     networkId: VOI,
                     approvedAccounts: [chainIdFor(config) + ':' + address],
                   },
+                  ...(options.verify ? { verify: options.verify } : {}),
+                  ...(options.dapp ? { dapp: options.dapp } : {}),
+                  ...walletConnectOverrides,
                 },
           },
         } as never
       }
     />
   );
+  const view = await render(element());
   const signButton = () => view.getByText(/^Sign(?: with .+)?$/);
   await waitFor(() => expect(signButton()).toBeTruthy());
-  if (options.danger) await fireEvent.press(view.getByRole('checkbox'));
+  if (
+    (options.danger || options.closeRemainder) &&
+    options.acknowledgeDanger !== false
+  )
+    await fireEvent.press(view.getByRole('checkbox'));
   options.beforeSign?.();
   if (sign) {
     await fireEvent.press(signButton());
@@ -582,6 +600,11 @@ export async function openOutcome(
     deviceSign: mockDeviceSign,
     signerRuns: mockSignerRuns,
     signButton,
+    /** Render again with the walletConnect params changed. */
+    rerenderWith: async (walletConnectOverrides: Record<string, unknown>) =>
+      act(async () => {
+        await view.rerender(element(walletConnectOverrides));
+      }),
     systemBack: async () => {
       const visit = (node: any): any => {
         if (node.props?.onRequestClose) return node;

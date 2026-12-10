@@ -1,4 +1,8 @@
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
+import DappVerifyNotice from '@/components/walletconnect/DappVerifyNotice';
+import { verifyVerdict } from '@/services/walletconnect/verifyContext';
+import type { DappVerify } from '@/services/walletconnect/types';
+import { stripDappText } from '@/utils/dappText';
 import {
   RequestCoordinator,
   type ExitReason,
@@ -13,6 +17,7 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useCallback,
   useSyncExternalStore,
@@ -132,7 +137,7 @@ type UniversalTransactionSigningScreenRouteProp = RouteProp<
 type SigningRouteParams = RootStackParamList['UniversalTransactionSigning'];
 type WalletConnectRouteParams = NonNullable<
   SigningRouteParams['walletConnect']
-> & { ref?: RequestRef };
+> & { ref?: RequestRef; verify?: DappVerify };
 
 interface Props {
   navigation: UniversalTransactionSigningScreenNavigationProp;
@@ -404,6 +409,15 @@ function parseBatch(transactionBytes: string[]): {
   return { parsed, decoded };
 }
 
+/** The host of Verify's origin, or '' when it does not parse. */
+function verifiedHost(origin: string): string {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return '';
+  }
+}
+
 type ReviewParams = SigningRouteParams & {
   walletConnect?: WalletConnectRouteParams;
   /**
@@ -503,6 +517,15 @@ export function TransactionReview({
 
   const { authState } = useAuth();
   const requestKey = walletConnect?.requestKey ?? '';
+  // WalletConnect Verify's verdict on this request's own website (v2 only;
+  // an in-app group has none). The verified host comes from Verify's origin,
+  // never from the dApp's metadata.
+  const claimedUrl = stripDappText(walletConnect?.dapp?.url);
+  const verdict = verifyVerdict(walletConnect?.verify, claimedUrl);
+  const verifiedDomain =
+    verdict.kind === 'verified' && walletConnect?.verify
+      ? verifiedHost(walletConnect.verify.origin)
+      : '';
   const requiresReviewUnlock =
     !!walletConnect && (authState.isLocked || !authState.isAuthenticated);
   const grantValid = useSyncExternalStore(reviewGrant.subscribe, () =>
@@ -545,10 +568,19 @@ export function TransactionReview({
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
   const [dangerAcknowledged, setDangerAcknowledged] = useState(false);
+  // The scam acknowledgement belongs to one request: held as its requestKey,
+  // so another request starts unticked. Cleared wherever the danger tick is.
+  const [scamAcknowledgedKey, setScamAcknowledgedKey] = useState<string | null>(
+    null
+  );
+  const scamAcknowledged =
+    scamAcknowledgedKey !== null && scamAcknowledgedKey === requestKey;
+  const scamBlocked = verdict.kind === 'scam' && !scamAcknowledged;
   const endSittingState = useCallback(() => {
     reviewFlowActive.current = false;
     reviewLapseHandled.current = false;
     setDangerAcknowledged(false);
+    setScamAcknowledgedKey(null);
     setShowAuthModal(false);
     setCurrentRequest(null);
   }, []);
@@ -634,7 +666,10 @@ export function TransactionReview({
           reviewLapseHandled.current = false;
           return;
         }
-        if (!AppLockSignal.isUnlocked()) setDangerAcknowledged(false);
+        if (!AppLockSignal.isUnlocked()) {
+          setDangerAcknowledged(false);
+          setScamAcknowledgedKey(null);
+        }
         if (!reviewFlowActive.current) {
           reviewLapseHandled.current = false;
           return;
@@ -1385,8 +1420,16 @@ export function TransactionReview({
     !signerError &&
     feesSettled &&
     reviewedSigners.length > 0 &&
-    (!hasDanger || dangerAcknowledged);
+    (!hasDanger || dangerAcknowledged) &&
+    !scamBlocked;
   const signDisabled = !canSign;
+  // Whether the latest render has an acknowledgement unticked, for Approve
+  // to re-read after its await. A layout effect updates it at commit, so
+  // the read never sees an earlier render's value.
+  const signBlockedRef = useRef(false);
+  useLayoutEffect(() => {
+    signBlockedRef.current = scamBlocked || (hasDanger && !dangerAcknowledged);
+  });
 
   // The post-quantum warning's Continue runs the latest handleApprove, so
   // every check reruns on the current state.
@@ -1475,6 +1518,8 @@ export function TransactionReview({
         );
         return;
       }
+      // A box unticked during the read: open nothing.
+      if (signBlockedRef.current) return;
     }
 
     // The account handed to the auth controller must be one of the accounts the
@@ -1974,6 +2019,29 @@ export function TransactionReview({
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
+            {!!verifiedDomain && (
+              <View style={styles.verifiedRow}>
+                <Ionicons
+                  name="checkmark-circle"
+                  size={14}
+                  color={theme.colors.success}
+                />
+                <Text style={styles.verifiedText}>
+                  {`Domain verified: ${verifiedDomain}`}
+                </Text>
+              </View>
+            )}
+            {walletConnect && (
+              <DappVerifyNotice
+                action="sign"
+                verdict={verdict}
+                claimedUrl={claimedUrl}
+                acknowledged={scamAcknowledged}
+                onToggleAcknowledged={() =>
+                  setScamAcknowledgedKey(scamAcknowledged ? null : requestKey)
+                }
+              />
+            )}
             {walletConnect?.ref && (
               <RequestAgeLabel requestRef={walletConnect.ref} />
             )}
@@ -2102,6 +2170,16 @@ const createStyles = (theme: Theme) =>
     },
     scrollContent: {
       paddingBottom: theme.spacing.xl + 96,
+    },
+    verifiedRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    verifiedText: {
+      fontSize: 12,
+      color: theme.colors.textMuted,
+      marginLeft: 4,
     },
     networkContainer: {
       backgroundColor: theme.colors.surface,
