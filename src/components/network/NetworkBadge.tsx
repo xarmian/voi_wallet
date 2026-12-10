@@ -5,6 +5,7 @@ import {
   getNetworkConfig,
 } from '@/services/network/config';
 import type { Theme } from '@/constants/themes';
+import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useCurrentNetwork } from '@/store/networkStore';
 import type { NetworkId } from '@/types/network';
@@ -70,6 +71,7 @@ export default function NetworkBadge({
 }: NetworkBadgeProps) {
   const themeColors = useThemeColors();
   const themed = useThemedStyles(createThemedStyles);
+  const enlarged = useEnlargedText();
   const activeNetworkId = useCurrentNetwork();
   const config = getNetworkConfig(networkId ?? activeNetworkId);
   const mark = networkMark(config.kind);
@@ -85,6 +87,7 @@ export default function NetworkBadge({
       style={[
         styles.badge,
         small ? styles.badgeSmall : styles.badgeMedium,
+        enlarged && styles.badgeEnlarged,
         // Network colours are 6-digit hex: a light wash of the same colour.
         { borderColor: color, backgroundColor: `${color}1F` },
         isCustom && themed.customMarkBorder,
@@ -140,6 +143,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     gap: 4,
   },
+  // Wider than its line, the badge truncates the name; the mark stays whole.
+  badgeEnlarged: { maxWidth: '100%' },
   badgeSmall: {
     paddingHorizontal: 6,
     paddingVertical: 2,
