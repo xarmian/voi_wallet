@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -63,47 +63,54 @@ export const StakeGroupCard = memo(function StakeGroupCard({
   const title = name ?? `Validator #${group.validatorId}`;
   const staked = `${formatBaseUnits(group.staked, 6, 6, locale)} ${nativeToken}`;
   const rewards = rewardsText(group.rewards, nativeToken, locale);
+  const hasRewardToken = group.validator.config.rewardTokenId !== 0n;
+  // The pending reward token as its row shows it; null without a reward token.
+  const pending = !hasRewardToken
+    ? null
+    : rewardToken
+      ? `${formatBaseUnits(group.rewardTokenBalance, rewardToken.decimals, rewardToken.decimals, locale)} ${rewardToken.unit}`
+      : `${group.rewardTokenBalance.toString()} base units`;
+  const label =
+    `${title}, staked ${staked}, rewards ${rewards.value}` +
+    (rewards.note ? `, ${rewards.note}` : '') +
+    (pending !== null ? `, pending reward token ${pending}` : '');
+  // Only the header is the card's button: the pool lines sit beside it, so a
+  // screen reader reaches each pool's Claim and Withdraw on their own.
   return (
-    <GlassCard
-      variant="light"
-      padding="md"
-      style={styles.card}
-      onPress={() => onPress(group.validatorId)}
-      accessibilityRole="button"
-      accessibilityLabel={`${title}, staked ${staked}, rewards ${rewards.value}${rewards.note ? `, ${rewards.note}` : ''}`}
-      testID={`stake-group-${group.validatorId}`}
-    >
-      <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
-        {title}
-      </Text>
-      <View style={styles.row}>
-        <Text style={styles.label}>Staked</Text>
-        <Text style={styles.value} numberOfLines={1}>
-          {staked}
-          {group.partial ? ' +' : ''}
+    <GlassCard variant="light" padding="md" style={styles.card}>
+      <Pressable
+        onPress={() => onPress(group.validatorId)}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={`stake-group-${group.validatorId}`}
+        style={({ pressed }) => (pressed ? styles.headerPressed : undefined)}
+      >
+        <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
+          {title}
         </Text>
-      </View>
-      <View style={styles.row}>
-        <Text style={styles.label}>Rewards</Text>
-        <View style={styles.valueColumn}>
-          <Text style={styles.value} numberOfLines={1}>
-            {rewards.value}
-          </Text>
-          {rewards.note ? (
-            <Text style={styles.note}>{rewards.note}</Text>
-          ) : null}
-        </View>
-      </View>
-      {group.validator.config.rewardTokenId !== 0n && (
         <View style={styles.row}>
-          <Text style={styles.label}>Pending reward token</Text>
-          <Text style={styles.value} numberOfLines={1}>
-            {rewardToken
-              ? `${formatBaseUnits(group.rewardTokenBalance, rewardToken.decimals, rewardToken.decimals, locale)} ${rewardToken.unit}`
-              : `${group.rewardTokenBalance.toString()} base units`}
+          <Text style={styles.label}>Staked</Text>
+          <Text style={styles.value}>
+            {staked}
+            {group.partial ? ' +' : ''}
           </Text>
         </View>
-      )}
+        <View style={styles.row}>
+          <Text style={styles.label}>Rewards</Text>
+          <View style={styles.valueColumn}>
+            <Text style={styles.value}>{rewards.value}</Text>
+            {rewards.note ? (
+              <Text style={styles.note}>{rewards.note}</Text>
+            ) : null}
+          </View>
+        </View>
+        {pending !== null && (
+          <View style={styles.row}>
+            <Text style={styles.label}>Pending reward token</Text>
+            <Text style={styles.value}>{pending}</Text>
+          </View>
+        )}
+      </Pressable>
       {group.pools.map((pool) => (
         <PoolLine
           key={pool.key.poolAppId.toString()}
@@ -111,9 +118,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
           nativeToken={nativeToken}
           locale={locale}
           onWithdraw={onWithdraw}
-          onClaim={
-            group.validator.config.rewardTokenId !== 0n ? onClaim : undefined
-          }
+          onClaim={hasRewardToken ? onClaim : undefined}
         />
       ))}
     </GlassCard>
@@ -138,14 +143,14 @@ function PoolLine({
   return (
     <View style={styles.pool}>
       <View style={styles.poolHeader}>
-        <Text style={styles.poolTitle} numberOfLines={1}>
+        <Text style={styles.poolTitle}>
           Pool {pool.key.poolId.toString()} · app{' '}
           {pool.key.poolAppId.toString()}
         </Text>
         <StakingBadge label="Verified" tone="success" />
       </View>
       <View style={styles.poolFooter}>
-        <Text style={styles.poolValue} numberOfLines={1}>
+        <Text style={styles.poolValue}>
           {pool.info
             ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
             : "Couldn't read this pool"}
@@ -180,22 +185,27 @@ function PoolLine({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: { marginBottom: theme.spacing.sm },
+    headerPressed: { opacity: 0.7 },
     title: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 6,
     },
+    // At large text sizes a value that doesn't fit beside its label wraps to
+    // its own line under it, still right-aligned, instead of shrinking away.
     row: {
       flexDirection: 'row',
+      flexWrap: 'wrap',
       justifyContent: 'space-between',
       alignItems: 'flex-start',
       marginTop: 4,
       gap: 12,
     },
-    label: { fontSize: 13, color: theme.colors.textSecondary },
-    valueColumn: { alignItems: 'flex-end', flexShrink: 1 },
+    label: { flexShrink: 1, fontSize: 13, color: theme.colors.textSecondary },
+    valueColumn: { alignItems: 'flex-end', flexGrow: 1, flexShrink: 1 },
     value: {
+      flexGrow: 1,
       flexShrink: 1,
       fontSize: 14,
       fontWeight: '600',
