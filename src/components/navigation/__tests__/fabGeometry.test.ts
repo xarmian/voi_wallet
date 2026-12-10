@@ -11,6 +11,7 @@ import {
   FAB_SIZE,
   TAB_BAR_CONTENT_HEIGHT,
   fabBottomOffset,
+  fabMenuLayout,
 } from '../fabGeometry';
 
 /** Distance from the screen bottom to the button's top edge. */
@@ -50,5 +51,75 @@ describe('fabBottomOffset', () => {
 describe('FAB_SIZE', () => {
   it('fits inside the tab bar content row', () => {
     expect(FAB_SIZE).toBeLessThanOrEqual(TAB_BAR_CONTENT_HEIGHT);
+  });
+});
+
+describe('fabMenuLayout', () => {
+  const phone = {
+    width: 402,
+    height: 874,
+    topInset: 62,
+    bottomInset: 34,
+    itemCount: 7,
+  };
+  const DEFAULT = { cardWidth: 160, firstOffset: 80, step: 64 };
+  /** Tallest a card gets: padding and border, around the icon or the label. */
+  const cardHeight = (scale: number) => 18 + Math.max(32, 13 * scale * 1.35);
+
+  it.each([0.85, 1])(
+    'is the fixed card and step at font scale %s',
+    (fontScale) => {
+      expect(fabMenuLayout({ ...phone, fontScale })).toStrictEqual(DEFAULT);
+    }
+  );
+
+  it('widens the card with the text, up to a margin each side', () => {
+    expect(
+      fabMenuLayout({ ...phone, width: 411, fontScale: 2 }).cardWidth
+    ).toBe(320);
+    expect(fabMenuLayout({ ...phone, fontScale: 3.1 }).cardWidth).toBe(370);
+  });
+
+  it.each([
+    ['a tall phone', phone],
+    [
+      'a short phone',
+      { ...phone, width: 375, height: 667, topInset: 20, bottomInset: 0 },
+    ],
+  ])(
+    'never overlaps cards and keeps every one on screen: %s',
+    (_name, window) => {
+      for (const fontScale of [1.118, 2, 3.1, 3.571]) {
+        const layout = fabMenuLayout({ ...window, fontScale });
+        const scale = Math.min(
+          fontScale,
+          layout.maxFontSizeMultiplier ?? Infinity
+        );
+        const height = cardHeight(scale);
+
+        expect(layout.step).toBeGreaterThanOrEqual(height);
+        // The lowest card clears the button below it.
+        expect(layout.firstOffset - height / 2).toBeGreaterThan(FAB_SIZE / 2);
+        const top =
+          fabCentre(window.bottomInset) +
+          layout.firstOffset +
+          (window.itemCount - 1) * layout.step +
+          height / 2;
+        expect(top).toBeLessThanOrEqual(window.height - window.topInset);
+      }
+    }
+  );
+
+  it('limits the text only when the stack would not fit', () => {
+    expect(
+      fabMenuLayout({ ...phone, fontScale: 3.1 }).maxFontSizeMultiplier
+    ).toBeUndefined();
+    const short = { ...phone, height: 600, topInset: 20, bottomInset: 0 };
+    const { maxFontSizeMultiplier } = fabMenuLayout({
+      ...short,
+      fontScale: 3.1,
+    });
+    expect(maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(maxFontSizeMultiplier).toBeLessThan(3.1);
   });
 });
