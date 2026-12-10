@@ -17,6 +17,7 @@ import React, {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useCallback,
   useSyncExternalStore,
@@ -1423,9 +1424,10 @@ export function TransactionReview({
     !scamBlocked;
   const signDisabled = !canSign;
   // Whether the latest render has an acknowledgement unticked, for Approve
-  // to re-read after its await.
+  // to re-read after its await. A layout effect updates it at commit, so
+  // the read never sees an earlier render's value.
   const signBlockedRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     signBlockedRef.current = scamBlocked || (hasDanger && !dangerAcknowledged);
   });
 
