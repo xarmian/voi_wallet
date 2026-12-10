@@ -1,19 +1,20 @@
 /**
  * GlassButton layout under large text.
  *
- * Each size used to be a fixed `height` on an `overflow: hidden` container,
- * so at the largest accessibility text sizes a scaled label was clipped
- * ("I understand" drew as "I understan"; a wrapped label kept only its top
- * half). The size is now a minimum: the button is exactly as tall as before
- * at the default text size and grows with a label that needs more room.
- * Above the default text size the label may also shrink and wrap beside its
- * icon; at the default size it lays out exactly as before.
+ * Each size is a fixed `height` on an `overflow: hidden` container, so at the
+ * largest accessibility text sizes a scaled label was clipped ("I understand"
+ * drew as "I understan"; a wrapped label kept only its top half). Above the
+ * default text size the height is therefore a minimum, with vertical padding
+ * around a label that may shrink and wrap beside its icon. At the default
+ * text size and below, the container, content and label styles are exactly
+ * the fixed-height ones, so the button can't render any differently.
  */
 
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, type ViewStyle } from 'react-native';
 import { render } from '@testing-library/react-native';
 
+import { lightTheme } from '@/constants/themes';
 import { GlassButton } from '../GlassButton';
 
 jest.mock('@/contexts/ThemeContext', () => ({
@@ -61,102 +62,158 @@ afterEach(() => {
 });
 
 const SIZES = [
-  { size: 'sm', minHeight: 36, fontSize: 14, iconSize: 16 },
-  { size: 'md', minHeight: 48, fontSize: 16, iconSize: 20 },
-  { size: 'lg', minHeight: 56, fontSize: 17, iconSize: 22 },
+  {
+    size: 'sm',
+    height: 36,
+    paddingHorizontal: lightTheme.spacing.md,
+    paddingVertical: 6,
+    borderRadius: lightTheme.borderRadius.md,
+    fontSize: 14,
+    iconSize: 16,
+  },
+  {
+    size: 'md',
+    height: 48,
+    paddingHorizontal: lightTheme.spacing.lg,
+    paddingVertical: 8,
+    borderRadius: lightTheme.borderRadius.lg,
+    fontSize: 16,
+    iconSize: 20,
+  },
+  {
+    size: 'lg',
+    height: 56,
+    paddingHorizontal: lightTheme.spacing.xl,
+    paddingVertical: 10,
+    borderRadius: lightTheme.borderRadius.xl,
+    fontSize: 17,
+    iconSize: 22,
+  },
 ] as const;
 
-// A generous single-line height for a label at the default text size: the
-// system fonts' natural line height is about 1.2x the font size.
-const defaultLineHeight = (fontSize: number) => Math.ceil(fontSize * 1.3);
+type Size = (typeof SIZES)[number]['size'];
+
+const renderStyles = async (size: Size, style?: ViewStyle) => {
+  const { getByTestId, getByText } = await render(
+    <GlassButton
+      label="I understand"
+      size={size}
+      icon="checkmark"
+      style={style}
+      onPress={() => {}}
+      testID="btn"
+    />
+  );
+  const label = getByText('I understand');
+  return {
+    container: StyleSheet.flatten(getByTestId('btn').props.style),
+    // The label's host parent is the content row that carries the padding.
+    content: StyleSheet.flatten(label.parent?.props.style),
+    label: StyleSheet.flatten(label.props.style),
+  };
+};
 
 describe('GlassButton layout', () => {
-  it.each(SIZES)(
-    '$size: the size is a minimum height, not a fixed one',
-    async ({ size, minHeight }) => {
-      const { getByTestId } = await render(
-        <GlassButton label="Send" size={size} onPress={() => {}} testID="btn" />
-      );
+  // toStrictEqual: an extra key fails, even one set to undefined.
+  describe.each([1, 0.85])('at font scale %s', (fontScale) => {
+    beforeEach(() => {
+      mockFontScale = fontScale;
+    });
 
-      const container = StyleSheet.flatten(getByTestId('btn').props.style);
-      expect(container.minHeight).toBe(minHeight);
-      expect(container.height).toBeUndefined();
-    }
-  );
+    it.each(SIZES)(
+      '$size: the container is the fixed-height one',
+      async ({ size, height, borderRadius }) => {
+        const { container } = await renderStyles(size);
 
-  const renderLabel = async (size: (typeof SIZES)[number]['size']) => {
-    const { getByText } = await render(
-      <GlassButton
-        label="I understand"
-        size={size}
-        icon="checkmark"
-        onPress={() => {}}
-      />
-    );
-    return StyleSheet.flatten(getByText('I understand').props.style);
-  };
-
-  it.each(SIZES)(
-    '$size: at the default text size the label style is exactly as before',
-    async ({ size, fontSize }) => {
-      const label = await renderLabel(size);
-
-      // No flexShrink: a width-constrained button (an icon and a label in a
-      // narrow slot) keeps its label on one line, as it always has.
-      expect(label).toEqual({
-        textAlign: 'center',
-        fontSize,
-        color: expect.any(String),
-        fontWeight: '600',
-        letterSpacing: 0.3,
-      });
-      expect(label.flexShrink).toBeUndefined();
-    }
-  );
-
-  it.each(SIZES)(
-    '$size: above the default text size the label may shrink and wrap instead of overflowing',
-    async ({ size }) => {
-      mockFontScale = 3.1;
-      const label = await renderLabel(size);
-
-      expect(label.flexShrink).toBe(1);
-      expect(label.textAlign).toBe('center');
-    }
-  );
-
-  it.each(SIZES)(
-    '$size: content at the default text size fits inside the minimum height',
-    async ({ size, minHeight, fontSize, iconSize }) => {
-      const { getByText } = await render(
-        <GlassButton label="Send" size={size} onPress={() => {}} />
-      );
-
-      // The label's host parent is the content row that carries the padding.
-      const content = StyleSheet.flatten(getByText('Send').parent?.props.style);
-      const paddingVertical = (content.paddingVertical as number) ?? 0;
-      expect(paddingVertical).toBeGreaterThan(0);
-      const tallest = Math.max(defaultLineHeight(fontSize), iconSize);
-      expect(tallest + 2 * paddingVertical).toBeLessThanOrEqual(minHeight);
-    }
-  );
-
-  it('lets a caller-supplied height win, as before', async () => {
-    const { getByTestId } = await render(
-      <GlassButton
-        label="Send"
-        size="md"
-        style={{ height: 40 }}
-        onPress={() => {}}
-        testID="btn"
-      />
+        expect(container).toStrictEqual({
+          overflow: 'hidden',
+          position: 'relative',
+          justifyContent: 'center',
+          alignItems: 'center',
+          height,
+          borderRadius,
+          borderColor: 'transparent',
+          borderWidth: 0,
+          opacity: 1,
+          transform: [{ scale: 1 }],
+        });
+      }
     );
 
-    const container = StyleSheet.flatten(getByTestId('btn').props.style);
-    expect(container.height).toBe(40);
-    // A leftover minHeight of 48 would override the caller's 40 in layout.
-    expect(container.minHeight).toBeUndefined();
+    it.each(SIZES)(
+      '$size: the content row has no vertical padding',
+      async ({ size, paddingHorizontal }) => {
+        const { content } = await renderStyles(size);
+
+        expect(content).toStrictEqual({
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1,
+          paddingHorizontal,
+        });
+      }
+    );
+
+    it.each(SIZES)(
+      '$size: the label does not shrink',
+      async ({ size, fontSize }) => {
+        const { label } = await renderStyles(size);
+
+        expect(label).toStrictEqual({
+          textAlign: 'center',
+          fontSize,
+          color: lightTheme.colors.buttonText,
+          fontWeight: '600',
+          letterSpacing: 0.3,
+        });
+      }
+    );
   });
+
+  describe('above the default text size', () => {
+    it.each(SIZES)(
+      '$size: the button grows with a padded label that may wrap',
+      async ({ size, height, paddingHorizontal, paddingVertical }) => {
+        mockFontScale = 3.1;
+        const { container, content, label } = await renderStyles(size);
+
+        expect(container.minHeight).toBe(height);
+        expect(container).not.toHaveProperty('height');
+        expect(content.paddingHorizontal).toBe(paddingHorizontal);
+        expect(content.paddingVertical).toBe(paddingVertical);
+        expect(label.flexShrink).toBe(1);
+        expect(label.textAlign).toBe('center');
+      }
+    );
+
+    it.each(SIZES)(
+      '$size: a one-line label just above the default size does not grow the button',
+      async ({ size, height, fontSize, iconSize }) => {
+        mockFontScale = 1.1;
+        const { content } = await renderStyles(size);
+
+        // Generous: the system fonts' line height is about 1.2x the font size.
+        const lineHeight = Math.ceil(fontSize * mockFontScale * 1.3);
+        const tallest = Math.max(lineHeight, iconSize);
+        expect(
+          tallest + 2 * (content.paddingVertical as number)
+        ).toBeLessThanOrEqual(height);
+      }
+    );
+  });
+
+  it.each([1, 3.1])(
+    'lets a caller-supplied height win at font scale %s',
+    async (fontScale) => {
+      mockFontScale = fontScale;
+      const { container } = await renderStyles('md', { height: 40 });
+
+      expect(container.height).toBe(40);
+      // A leftover minHeight of 48 would override the caller's 40 in layout.
+      expect(container).not.toHaveProperty('minHeight');
+    }
+  );
 
   it('keeps the spinner in the loading state', async () => {
     const { getByTestId, queryByText, toJSON } = await render(
@@ -165,8 +222,6 @@ describe('GlassButton layout', () => {
 
     expect(JSON.stringify(toJSON())).toContain('"type":"ActivityIndicator"');
     expect(queryByText('Send')).toBeNull();
-    expect(StyleSheet.flatten(getByTestId('btn').props.style).minHeight).toBe(
-      48
-    );
+    expect(StyleSheet.flatten(getByTestId('btn').props.style).height).toBe(48);
   });
 });
