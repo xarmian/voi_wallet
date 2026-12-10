@@ -5,9 +5,10 @@
  * largest accessibility text sizes a scaled label was clipped ("I understand"
  * drew as "I understan"; a wrapped label kept only its top half). Above the
  * default text size the height is therefore a minimum, with vertical padding
- * around a label that may shrink and wrap beside its icon. At the default
- * text size and below, the container, content and label styles are exactly
- * the fixed-height ones, so the button can't render any differently.
+ * around a label that may shrink and wrap beside its icon, on at most one line
+ * per word. At the default text size and below, the container, content and
+ * label styles are exactly the fixed-height ones and the label gets no line
+ * limit, so the button can't render any differently.
  */
 
 import React from 'react';
@@ -199,6 +200,50 @@ describe('GlassButton layout', () => {
         expect(
           tallest + 2 * (content.paddingVertical as number)
         ).toBeLessThanOrEqual(height);
+      }
+    );
+  });
+
+  describe('label fit', () => {
+    const renderLabelProps = async (label: string) => {
+      const { getByTestId } = await render(
+        <GlassButton label={label} onPress={() => {}} testID="btn" />
+      );
+      // Found by host type, not text: text queries normalize whitespace.
+      const texts = getByTestId('btn').queryAll((node) => node.type === 'Text');
+      expect(texts).toHaveLength(1);
+      return texts[0].props;
+    };
+
+    // 3.571 is React Native's multiplier for the largest iOS text size.
+    describe.each([3.1, 3.571])('at font scale %s', (fontScale) => {
+      it.each([
+        ['one word', 'Explorer', 1],
+        ['two words', 'I understand', 2],
+        ['extra whitespace between words', 'I  \n understand', 2],
+        ['leading and trailing whitespace', '  I understand ', 2],
+        ['an empty label', '', 1],
+        ['a whitespace-only label', '   ', 1],
+      ])(
+        '%s: fits the label to one line per word',
+        async (_case, label, lines) => {
+          mockFontScale = fontScale;
+          const props = await renderLabelProps(label);
+
+          expect(props.numberOfLines).toBe(lines);
+          expect(props.adjustsFontSizeToFit).toBe(true);
+        }
+      );
+    });
+
+    it.each([1, 0.85])(
+      'sets no line limit or font fitting at font scale %s',
+      async (fontScale) => {
+        mockFontScale = fontScale;
+        const props = await renderLabelProps('I understand');
+
+        expect(props.numberOfLines).toBeUndefined();
+        expect(props.adjustsFontSizeToFit).toBeUndefined();
       }
     );
   });

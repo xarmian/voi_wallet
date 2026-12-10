@@ -342,6 +342,17 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     [sizeConfig.fontSize, variantConfig.textColor, labelStyle, grown]
   );
 
+  // When grown, the label fits to at most one line per word, so a word wider
+  // than the line normally shrinks the label instead of splitting. Only the
+  // line count is checked: a multi-word label can still split a word when part
+  // of it shares a line with another word.
+  const labelFitProps = grown
+    ? {
+        numberOfLines: label.trim().split(/\s+/).length,
+        adjustsFontSizeToFit: true,
+      }
+    : undefined;
+
   // Render icon
   const renderIcon = () => {
     if (!icon || loading) return null;
@@ -443,7 +454,9 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         ) : (
           <>
             {icon && iconPosition === 'left' && renderIcon()}
-            <AnimatedText style={textStyles}>{label}</AnimatedText>
+            <AnimatedText style={textStyles} {...labelFitProps}>
+              {label}
+            </AnimatedText>
             {icon && iconPosition === 'right' && renderIcon()}
           </>
         )}
