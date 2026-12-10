@@ -17,6 +17,7 @@ import { useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { Theme } from '@/constants/themes';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { useActiveAccount, useAccountEnvoiName } from '@/store/walletStore';
@@ -36,6 +37,7 @@ const ENVOI_WEBSITE = 'https://envoi.sh/';
 
 export default function MyProfileScreen() {
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
   const { theme } = useTheme();
   const navigation = useNavigation();
   const activeAccount = useActiveAccount();
@@ -204,14 +206,14 @@ export default function MyProfileScreen() {
             borderRadius={theme.borderRadius.lg}
           >
             <Text style={styles.cardTitle}>Quick Actions</Text>
-            <View style={styles.actionRow}>
+            <View style={[styles.actionRow, buttonRow.row]}>
               <GlassButton
                 variant="secondary"
                 size="sm"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
-                style={styles.actionButton}
+                style={buttonRow.button}
               />
               <GlassButton
                 variant="secondary"
@@ -219,7 +221,7 @@ export default function MyProfileScreen() {
                 label="Copy"
                 icon="copy"
                 onPress={handleCopyAddress}
-                style={styles.actionButton}
+                style={buttonRow.button}
               />
               <GlassButton
                 variant="secondary"
@@ -227,7 +229,7 @@ export default function MyProfileScreen() {
                 label="Share"
                 icon="share-social"
                 onPress={handleShareProfile}
-                style={styles.actionButton}
+                style={buttonRow.button}
               />
             </View>
           </BlurredContainer>
@@ -308,9 +310,6 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       gap: theme.spacing.sm,
-    },
-    actionButton: {
-      flex: 1,
     },
     identityLabel: {
       fontSize: 14,
