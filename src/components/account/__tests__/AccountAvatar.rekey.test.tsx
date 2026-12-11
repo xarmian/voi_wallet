@@ -5,21 +5,27 @@ import AccountAvatar from '../AccountAvatar';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { useRekeyState } from '@/store/walletStore';
 import { NetworkId } from '@/types/network';
+import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 jest.mock('@/store/walletStore', () => ({ useRekeyState: jest.fn() }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () =>
     require('@/types/network').NetworkId.ALGORAND_MAINNET,
 }));
 jest.mock('@/services/envoi', () => ({}));
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 jest.mock('@expo/vector-icons', () => ({
-  Ionicons: ({ name }: { name: string }) => {
+  Ionicons: ({ name, color }: { name: string; color: string }) => {
     const { Text } = require('react-native');
-    return <Text>{name}</Text>;
+    return <Text style={{ color }}>{name}</Text>;
   },
 }));
+beforeEach(() => {
+  mockTheme = lightTheme;
+});
 it.each(['loading', 'error', 'loaded'])(
   'uses derived canSign and neutral pending/error (%s)',
   async (status) => {
@@ -73,6 +79,34 @@ it('keeps the lock neutral while the signer key is not confirmed', async () => {
   });
   expect(view.queryByText('key')).toBeNull();
 });
+
+it.each([
+  ['lock-closed', false, 'warning', 'onWarning'],
+  ['key', true, 'success', 'onSuccess'],
+] as const)(
+  'draws the %s badge in the ink for its fill',
+  async (icon, canSign, fill, ink) => {
+    mockTheme = FILL_INK_THEME;
+    jest.mocked(useRekeyState).mockReturnValue({
+      status: 'loaded',
+      isRekeyed: true,
+      authAddress: 'AUTH',
+      canSign,
+    } as ReturnType<typeof useRekeyState>);
+    const view = await render(
+      <AccountAvatar
+        address="SOURCE"
+        account={{ type: AccountType.STANDARD } as AccountMetadata}
+        useEnvoiAvatar={false}
+      />
+    );
+    const glyph = view.getByText(icon);
+    expect(glyph.parent).toHaveStyle({
+      backgroundColor: FILL_INK_THEME.colors[fill],
+    });
+    expect(glyph).toHaveStyle({ color: FILL_INK_THEME.colors[ink] });
+  }
+);
 
 // TASK-458: while chain state loads, a refresh that saw `self` clears the
 // neutral badge; a delegated or unknown refresh keeps it neutral (never a key).

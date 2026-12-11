@@ -176,13 +176,17 @@ describe('TransferToAirgapFlow key export gate', () => {
 });
 
 describe('TransferToAirgapFlow ink on solid fills', () => {
-  const { onError, onWarning } = FILL_INK_THEME.colors;
+  const { error, onError, warning, onWarning } = FILL_INK_THEME.colors;
 
   it('draws the continue label and the remove button in the ink for their fill', async () => {
     mockTheme = FILL_INK_THEME;
     const view = await renderFlow();
     const textColor = (text: string) =>
       StyleSheet.flatten(view.getByText(text).props.style).color;
+    const fill = (text: string) =>
+      StyleSheet.flatten(view.getByText(text).parent!.props.style)
+        .backgroundColor;
+    expect(fill('I Understand, Continue')).toBe(warning);
     expect(textColor('I Understand, Continue')).toBe(onWarning);
 
     await fireEvent.press(view.getByText('I Understand, Continue'));
@@ -190,6 +194,7 @@ describe('TransferToAirgapFlow ink on solid fills', () => {
     await fireEvent.press(view.getByText('scanner'));
     await view.findByText('Remove Key and Complete Transfer');
 
+    expect(fill('Remove Key and Complete Transfer')).toBe(error);
     expect(textColor('Remove Key and Complete Transfer')).toBe(onError);
     const [trash] = view.container.queryAll(
       (node) => node.type === 'Ionicons' && node.props.name === 'trash-outline'
