@@ -8,7 +8,6 @@
  * Ledger errors.
  *
  * DR-3 / CLAUDE.md (key & signing surface) — non-negotiable:
- *   - This is TEST-ONLY. The Ledger source is never modified.
  *   - Every key and every signature is REAL crypto. Test accounts come from the
  *     shared algosdk-derived fixtures (src/__tests__/fixtures/algorand.ts); no key
  *     is fabricated and no key/mnemonic is ever logged.
@@ -548,6 +547,24 @@ describe('signTransaction', () => {
     ).rejects.toMatchObject({ code: 'LEDGER_EMPTY_SIGNATURE' });
   });
 
+  it('maps a locked device (0x5515) to LEDGER_DEVICE_LOCKED on the sign path', async () => {
+    const account = makeAccount('ledger-sign');
+    connectAlgorandApp();
+    mockSign.mockRejectedValue(
+      new TransportStatusError(StatusCodes.LOCKED_DEVICE)
+    );
+
+    await expect(
+      ledgerAlgorandService.signTransaction({
+        transaction: paymentTxnFor(account.addr),
+        derivationIndex: 0,
+      })
+    ).rejects.toMatchObject({
+      code: 'LEDGER_DEVICE_LOCKED',
+      message: 'Ledger device is locked',
+    });
+  });
+
   it('clears the in-progress signing flag even when signing fails', async () => {
     const account = makeAccount('ledger-sign');
     connectAlgorandApp();
@@ -626,10 +643,8 @@ describe('normalizeLedgerError mapping', () => {
   });
 
   it('maps SECURITY_STATUS_NOT_SATISFIED (0x6982) to LEDGER_STATUS_<code>', async () => {
-    // Documents CURRENT behavior: unlike the app-info APDU path (which maps this
-    // to LEDGER_DEVICE_LOCKED), normalizeLedgerError has no dedicated branch for
-    // 0x6982, so a locked-device status surfaced via getAddress/sign degrades to
-    // the generic LEDGER_STATUS_<code>. Asymmetry is intentional to pin, not fix.
+    // The app-info path maps 0x6982 to LEDGER_DEVICE_LOCKED; the address and sign
+    // paths do not, because there it does not reliably mean a locked device.
     const status = StatusCodes.SECURITY_STATUS_NOT_SATISFIED; // 0x6982
     await expect(
       deriveWith(new TransportStatusError(status))
@@ -638,17 +653,12 @@ describe('normalizeLedgerError mapping', () => {
     });
   });
 
-  it('degrades a locked device (0x5515) to LEDGER_STATUS_21781 on the derive/sign path', async () => {
-    // Documents CURRENT behavior + the ASYMMETRY Codex flagged: LockedDeviceError
-    // is a TransportStatusError carrying statusCode 0x5515 (=21781). The app-info
-    // APDU path (getAppAndVersion) special-cases this to LEDGER_DEVICE_LOCKED, but
-    // normalizeLedgerError (used by getAddress/sign) has no 0x5515 branch, so it
-    // falls through to the generic LEDGER_STATUS_<code>. Pinned, not "fixed"
-    // (test-only task — see report).
+  it('maps a locked device (0x5515) to LEDGER_DEVICE_LOCKED on the address path', async () => {
     await expect(
-      deriveWith(new LockedDeviceError('Ledger device is locked'))
+      deriveWith(new TransportStatusError(StatusCodes.LOCKED_DEVICE))
     ).rejects.toMatchObject({
-      code: 'LEDGER_STATUS_21781', // 0x5515
+      code: 'LEDGER_DEVICE_LOCKED',
+      message: 'Ledger device is locked',
     });
   });
 
