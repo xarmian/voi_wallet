@@ -2,7 +2,10 @@ import React from 'react';
 import { processColor, StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 
+import { lightTheme } from '@/constants/themes';
 import { FABRadialMenu } from '../FABRadialMenu';
+
+let mockTheme = lightTheme;
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
@@ -13,7 +16,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 
 jest.mock('@/store/experimentalStore', () => ({
@@ -38,7 +41,29 @@ jest.mock('@/store/messagesStore', () => ({
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 
+beforeEach(() => {
+  mockTheme = lightTheme;
+});
+
 describe('FABRadialMenu icons', () => {
+  it("draws the button's icons in the theme's button label colour", async () => {
+    mockTheme = {
+      ...lightTheme,
+      colors: { ...lightTheme.colors, buttonText: '#0A0A0F' },
+    };
+    const { getByTestId } = await render(<FABRadialMenu />);
+    const icons = getByTestId('fab-button').queryAll(
+      (node) => node.type === 'Ionicons'
+    );
+
+    // The visible compass, the close icon and the invisible sizing compass.
+    expect(icons.map((icon) => [icon.props.name, icon.props.color])).toEqual([
+      ['compass', '#0A0A0F'],
+      ['close', '#0A0A0F'],
+      ['compass', '#0A0A0F'],
+    ]);
+  });
+
   it('never gives an icon a fully transparent colour', async () => {
     const { container } = await render(<FABRadialMenu />);
     const icons = container.queryAll((node) => node.type === 'Ionicons');

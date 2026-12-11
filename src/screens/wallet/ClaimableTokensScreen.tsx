@@ -317,9 +317,14 @@ function ClaimableTokens() {
           <Ionicons
             name={isHidden ? 'eye-outline' : 'eye-off-outline'}
             size={24}
-            color="white"
+            color={isHidden ? theme.colors.buttonText : 'white'}
           />
-          <Text style={styles.swipeActionText}>
+          <Text
+            style={[
+              styles.swipeActionText,
+              isHidden && { color: theme.colors.buttonText },
+            ]}
+          >
             {isHidden ? 'Unhide' : 'Hide'}
           </Text>
         </TouchableOpacity>
@@ -331,6 +336,7 @@ function ClaimableTokens() {
       unhideApproval,
       styles,
       theme.colors.primary,
+      theme.colors.buttonText,
       theme.colors.error,
     ]
   );

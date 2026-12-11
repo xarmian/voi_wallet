@@ -23,6 +23,8 @@ import {
 setupOutcomeHarness();
 import { RemoteSignerService } from '@/services/remoteSigner';
 import { NetworkService } from '@/services/network';
+import type { UnifiedTransactionRequest } from '@/services/transactions/unifiedSigner';
+import { AccountType } from '@/types/wallet';
 
 // DEFECT harness: real coordinator and durable store; only the wire transport is fake.
 import type React from 'react';
@@ -324,6 +326,17 @@ it('lockedRemoteSignerShowsUnlockMessage', async () => {
   expect(qr).not.toHaveBeenCalled();
   expect(SessionKeyVault.isUnlocked()).toBe(false);
   expect(h.onSuccess).not.toHaveBeenCalled();
+});
+// A standard account's type says nothing about hardware: only the resolved
+// route tells the signer that a device signs, one transaction at a time.
+it('signs a batch sequentially when a standard account is rekeyed to a Ledger', async () => {
+  const h = await openOutcome({ ledger: true, rekeyed: true, entries: 2 });
+  await h.ready();
+  await waitFor(() => expect(h.signer).toHaveBeenCalledTimes(1));
+  const request: UnifiedTransactionRequest = h.signer.mock.calls[0][0];
+  expect(request.account.type).toBe(AccountType.STANDARD);
+  expect(request.walletConnectParams!.transactions).toHaveLength(2);
+  expect(request.walletConnectParams!.sequentialSigning).toBe(true);
 });
 const insidePrototype = () => inside(TransactionAuthController.prototype);
 // DEFECT

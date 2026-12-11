@@ -23,6 +23,11 @@ const INPUTS: Record<string, [string, string]> = {
   purple: ['#7B3FBF', '#F1EAF9'],
   nearBlack: ['#0B0B0F', '#0B0B0F'],
   nearWhite: ['#F4F4F2', '#F4F4F2'],
+  yellow: ['#FFD60A', '#3A2F00'],
+  cyan: ['#4DD0E1', '#102A2E'],
+  pink: ['#FF8AC4', '#2A1020'],
+  orange: ['#F57C00', '#2B1600'],
+  grey: ['#808080', '#808080'],
   // Unparseable primary: the generator falls back to a black/white primary.
   invalidHex: ['not-a-hex', '#808080'],
 };
@@ -56,18 +61,17 @@ function hueDistance(a: number, b: number): number {
   return d > 180 ? 360 - d : d;
 }
 
-// Light-mode warning/error/success the generator produced before the
-// contrast fix, used only to check the fix keeps their hue.
-const LIGHT_BEFORE: Record<
-  string,
-  { warning: string; error: string; success: string }
-> = {
-  blue: { warning: '#85F524', error: '#F524BC', success: '#24F586' },
-  green: { warning: '#C1D840', error: '#D8A940', success: '#40D84E' },
-  red: { warning: '#E68633', error: '#E63333', success: '#9EE633' },
-  purple: { warning: '#D24847', error: '#D24787', success: '#47D2AE' },
-  nearBlack: { warning: '#A1777D', error: '#A17790', success: '#77A190' },
-};
+function isGreyscale(color: string): boolean {
+  const { r, g, b } = parseColor(color)!;
+  return r === g && g === b;
+}
+
+type Mode = 'light' | 'dark';
+
+// Every input in both modes.
+const INPUT_MODES = Object.keys(INPUTS).flatMap((name) =>
+  (['light', 'dark'] as const).map((mode): [string, Mode] => [name, mode])
+);
 
 describe('generateThemeFromColors light mode: semantic text contrast', () => {
   it.each(Object.keys(INPUTS))(
@@ -104,25 +108,6 @@ describe('generateThemeFromColors light mode: semantic text contrast', () => {
     }
   );
 
-  it.each(Object.keys(LIGHT_BEFORE))(
-    '%s: darkening keeps the hue of warning, error and success',
-    (name) => {
-      const c = generateThemeFromColors(
-        extracted(INPUTS[name]),
-        'light'
-      ).colors;
-      expect(
-        hueDistance(hue(c.warning), hue(LIGHT_BEFORE[name].warning))
-      ).toBeLessThanOrEqual(3);
-      expect(
-        hueDistance(hue(c.error), hue(LIGHT_BEFORE[name].error))
-      ).toBeLessThanOrEqual(3);
-      expect(
-        hueDistance(hue(c.success), hue(LIGHT_BEFORE[name].success))
-      ).toBeLessThanOrEqual(3);
-    }
-  );
-
   it.each([
     ['warning fallback', '#FF9500'],
     ['error fallback', '#FF3B30'],
@@ -148,23 +133,6 @@ describe('generateThemeFromColors light mode: semantic text contrast', () => {
 });
 
 describe('generateThemeFromColors dark mode: semantic text contrast', () => {
-  type Token = 'warning' | 'error' | 'success';
-  const TOKENS: Token[] = ['warning', 'error', 'success'];
-
-  // Dark-mode warning/error/success the generator produced before the
-  // contrast fix (generateSemanticColor's output), used only to check the
-  // fix keeps their hue. Every one of them failed AA, so all of them change.
-  const DARK_BEFORE: Record<string, Record<Token, string>> = {
-    blue: { warning: '#78ED12', error: '#ED12B3', success: '#12ED78' },
-    green: { warning: '#A6B847', error: '#B89547', success: '#47B852' },
-    red: { warning: '#E3791C', error: '#E31C1C', success: '#93E31C' },
-    purple: { warning: '#CB3634', error: '#CB3478', success: '#34CBA5' },
-    nearBlack: { warning: '#817E7E', error: '#817E80', success: '#7E8180' },
-    nearWhite: { warning: '#8C8673', error: '#8C7A73', success: '#7A8C73' },
-    // Greyscale: the fallback primary is white, so the hue is undefined.
-    invalidHex: { warning: '#808080', error: '#808080', success: '#808080' },
-  };
-
   // Dark background/surface/card for inputs whose card was already under
   // DARK_CARD_MAX_LUMINANCE: the cap leaves them byte-identical.
   const SURFACES_UNDER_CAP: Record<
@@ -172,11 +140,6 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
     { background: string; surface: string; card: string }
   > = {
     nearBlack: { background: '#020203', surface: '#030305', card: '#040406' },
-  };
-
-  const isGreyscale = (color: string): boolean => {
-    const { r, g, b } = parseColor(color)!;
-    return r === g && g === b;
   };
 
   it.each(Object.keys(INPUTS))(
@@ -209,20 +172,6 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
       ]).toEqual([]);
     }
   );
-
-  it.each(
-    Object.keys(INPUTS).flatMap((name) =>
-      TOKENS.map((token) => [name, token] as const)
-    )
-  )('%s %s: lightening keeps the hue', (name, token) => {
-    const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
-    const before = DARK_BEFORE[name][token];
-    if (isGreyscale(before)) {
-      expect(isGreyscale(c[token])).toBe(true);
-    } else {
-      expect(hueDistance(hue(c[token]), hue(before))).toBeLessThanOrEqual(3);
-    }
-  });
 
   it('DARK_CARD_MAX_LUMINANCE is the static dark theme card luminance', () => {
     expect(DARK_CARD_MAX_LUMINANCE).toBeCloseTo(
@@ -323,4 +272,74 @@ describe('generateThemeFromColors: onSuccess ink on a solid success fill', () =>
     expect(typeof c.onSuccess).toBe('string');
     expect(contrastRatio(c.onSuccess, c.success)).toBeGreaterThanOrEqual(AA);
   });
+});
+
+describe('generateThemeFromColors: semantic colours keep their own hue', () => {
+  // Green, orange and red, whatever the hue or saturation of the artwork.
+  const TARGET_HUES = { success: 120, warning: 40, error: 0 } as const;
+
+  it.each(INPUT_MODES)(
+    '%s (%s): success is green, warning is orange and error is red',
+    (name, mode) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), mode).colors;
+      for (const token of ['success', 'warning', 'error'] as const) {
+        const color = c[token];
+        expect({ token, color, greyscale: isGreyscale(color) }).toEqual({
+          token,
+          color,
+          greyscale: false,
+        });
+        expect(hueDistance(hue(color), TARGET_HUES[token])).toBeLessThanOrEqual(
+          3
+        );
+      }
+    }
+  );
+});
+
+describe('generateThemeFromColors: buttonText on a solid primary fill', () => {
+  const WHITE = '#FFFFFF';
+  const INK = '#0A0A0F';
+  const MIN_BUTTON_CONTRAST = 3;
+
+  it.each(INPUT_MODES)(
+    '%s (%s): the label is white or near-black, at least 3:1 on the fill and its gradient end',
+    (name, mode) => {
+      const theme = generateThemeFromColors(extracted(INPUTS[name]), mode);
+      const { buttonText, primary } = theme.colors;
+      expect([WHITE, INK]).toContain(buttonText);
+      expect(contrastRatio(buttonText, primary)).toBeGreaterThanOrEqual(
+        MIN_BUTTON_CONTRAST
+      );
+      expect(
+        contrastRatio(buttonText, theme.gradients.primary[1])
+      ).toBeGreaterThanOrEqual(MIN_BUTTON_CONTRAST);
+    }
+  );
+
+  it.each(INPUT_MODES)(
+    '%s (%s): the label is white exactly when white measures 3:1 on the primary',
+    (name, mode) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), mode).colors;
+      expect(c.buttonText).toBe(
+        contrastRatio(WHITE, c.primary) >= MIN_BUTTON_CONTRAST ? WHITE : INK
+      );
+    }
+  );
+
+  it('keeps white on a blue primary that measures between 3:1 and 4.5:1 (dark)', () => {
+    const c = generateThemeFromColors(extracted(INPUTS.blue), 'dark').colors;
+    const ratio = contrastRatio(WHITE, c.primary);
+    expect(ratio).toBeGreaterThanOrEqual(MIN_BUTTON_CONTRAST);
+    expect(ratio).toBeLessThan(AA);
+    expect(c.buttonText).toBe(WHITE);
+  });
+
+  it.each(['yellow', 'cyan', 'nearWhite'])(
+    '%s (dark): a bright primary gets the near-black label',
+    (name) => {
+      const c = generateThemeFromColors(extracted(INPUTS[name]), 'dark').colors;
+      expect(c.buttonText).toBe(INK);
+    }
+  );
 });

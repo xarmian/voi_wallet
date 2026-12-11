@@ -363,12 +363,16 @@ export default function MessageInput({
           }}
         >
           {isSending ? (
-            <ActivityIndicator size="small" color="white" />
+            <ActivityIndicator size="small" color={theme.colors.textMuted} />
           ) : (
             <Ionicons
               name="send"
               size={20}
-              color={canSend && !isOverLimit ? 'white' : theme.colors.textMuted}
+              color={
+                canSend && !isOverLimit
+                  ? theme.colors.buttonText
+                  : theme.colors.textMuted
+              }
             />
           )}
         </TouchableOpacity>

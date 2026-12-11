@@ -110,7 +110,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: 18,
       backgroundColor: theme.colors.primary,
     },
-    buttonText: { color: '#FFFFFF', fontWeight: '600' },
+    buttonText: { color: theme.colors.buttonText, fontWeight: '600' },
     laterButton: { paddingVertical: 8, paddingHorizontal: 14, marginLeft: 8 },
     laterButtonAlone: { paddingVertical: 8, paddingHorizontal: 14 },
     laterText: { color: theme.colors.textSecondary, fontWeight: '600' },

@@ -240,7 +240,15 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                 onPress={handleSave}
                 disabled={selectedSlippage <= 0 || selectedSlippage > 50}
               >
-                <Text style={styles.saveButtonText}>Save Settings</Text>
+                <Text
+                  style={[
+                    styles.saveButtonText,
+                    (selectedSlippage <= 0 || selectedSlippage > 50) &&
+                      styles.saveButtonTextDisabled,
+                  ]}
+                >
+                  Save Settings
+                </Text>
               </TouchableOpacity>
             </Animated.View>
           </TouchableWithoutFeedback>
@@ -395,6 +403,9 @@ const createStyles = (theme: Theme) =>
     saveButtonText: {
       fontSize: 16,
       fontWeight: '600',
+      color: theme.colors.buttonText,
+    },
+    saveButtonTextDisabled: {
       color: 'white',
     },
   });

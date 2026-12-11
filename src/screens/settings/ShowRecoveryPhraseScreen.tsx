@@ -366,7 +366,11 @@ export default function ShowRecoveryPhraseScreen() {
                   <Ionicons
                     name={hasCopied ? 'checkmark' : 'copy'}
                     size={20}
-                    color={hasCopied ? theme.colors.onSuccess : 'white'}
+                    color={
+                      hasCopied
+                        ? theme.colors.onSuccess
+                        : theme.colors.buttonText
+                    }
                   />
                   <Text
                     style={[

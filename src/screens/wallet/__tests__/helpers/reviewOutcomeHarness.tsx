@@ -405,6 +405,8 @@ export async function openOutcome(
   options: {
     locked?: boolean;
     ledger?: boolean;
+    /** With `ledger`: a standard account whose signing authority is the Ledger. */
+    rekeyed?: boolean;
     remote?: boolean;
     sign?: boolean;
     signerThrows?: boolean;
@@ -446,14 +448,23 @@ export async function openOutcome(
     label: 'Alpha',
     type: remote
       ? AccountType.REMOTE_SIGNER
-      : ledger
+      : ledger && !options.rekeyed
         ? AccountType.LEDGER
         : AccountType.STANDARD,
   };
   mockAccounts = [account];
-  mockRoutes[address] = ledger
-    ? { kind: 'ledger', signingAddress: address }
-    : { kind: 'software', signingAddress: address };
+  const device = makeAccount('rekey-authority').addr;
+  mockRoutes[address] = !ledger
+    ? { kind: 'software', signingAddress: address }
+    : options.rekeyed
+      ? {
+          kind: 'ledger',
+          ledgerAccount: { derivationIndex: 0 },
+          signerAddress: device,
+          viaRekey: true,
+          rekeyedTo: device,
+        }
+      : { kind: 'ledger', signingAddress: address };
   const config = NETWORK_CONFIGURATIONS[VOI];
   const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
     sender: address,

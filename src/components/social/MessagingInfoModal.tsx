@@ -201,6 +201,6 @@ const createStyles = (theme: Theme) =>
     doneButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: 'white',
+      color: theme.colors.buttonText,
     },
   });

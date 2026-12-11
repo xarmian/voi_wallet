@@ -574,7 +574,7 @@ const createStyles = (theme: Theme) =>
     stepNumberText: {
       fontSize: 12,
       fontWeight: '700',
-      color: 'white',
+      color: theme.colors.buttonText,
     },
     dexName: {
       fontSize: 13,

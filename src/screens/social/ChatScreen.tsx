@@ -516,7 +516,7 @@ function Chat() {
             disabled={isRegistering}
           >
             {isRegistering ? (
-              <ActivityIndicator size="small" color="white" />
+              <ActivityIndicator size="small" color={theme.colors.buttonText} />
             ) : (
               <Text style={styles.registrationButtonText}>Enable</Text>
             )}
@@ -720,7 +720,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     registrationButtonText: {
-      color: 'white',
+      color: theme.colors.buttonText,
       fontSize: 13,
       fontWeight: '600',
     },
