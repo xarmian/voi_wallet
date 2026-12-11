@@ -90,9 +90,10 @@ jest.mock('@/services/walletconnect/v1', () => ({
     }),
   },
 }));
+let mockAllowUnsupported = false;
 jest.mock('@/store/experimentalStore', () => ({
   useExperimentalStore: {
-    getState: () => ({ allowUnsupportedNetworks: false }),
+    getState: () => ({ allowUnsupportedNetworks: mockAllowUnsupported }),
   },
 }));
 jest.mock('@/components/common/UniversalHeader', () => {
@@ -1119,6 +1120,133 @@ describe('a proposal for networks the wallet does not offer', () => {
     } finally {
       mockLocked = false;
     }
+  });
+
+  it('lists the offered networks for a proposal that names no chain', async () => {
+    const { screen } = await mount({
+      proposal: {
+        ...proposal,
+        requiredNamespaces: {},
+        optionalNamespaces: {},
+      },
+    });
+    await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+    expect(
+      screen.getByText('Networks: Voi Network, Algorand Mainnet')
+    ).toBeTruthy();
+  });
+
+  describe('with unsupported networks allowed', () => {
+    const OTHER_UNIDENTIFIED = 'algorand:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const withOptionalChains = (chains: string[]) => ({
+      ...proposal,
+      requiredNamespaces: {},
+      optionalNamespaces: { algorand: { chains, methods: [], events: [] } },
+    });
+    beforeEach(() => {
+      mockAllowUnsupported = true;
+    });
+    afterEach(() => {
+      mockAllowUnsupported = false;
+      mockLocked = false;
+      mockGrantValid = false;
+    });
+
+    it('lists a hidden test network and an unidentified chain the connection will include', async () => {
+      const { screen } = await mount({
+        proposal: withOptionalChains([
+          VOI_CHAIN_DATA.chainId,
+          'algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe',
+          BETANET,
+        ]),
+      });
+      await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+      expect(
+        screen.getByText(`Networks: Voi Network, Algorand Testnet, ${BETANET}`)
+      ).toBeTruthy();
+    });
+
+    it('names an unidentified chain-keyed namespace by its id on the gate and in the permissions', async () => {
+      const keyedProposal = {
+        ...proposal,
+        requiredNamespaces: {},
+        optionalNamespaces: {
+          [BETANET]: { methods: ['algo_signTxn'], events: [] },
+        },
+      };
+      const props = {
+        navigation: navigationStub() as unknown as ScreenProps['navigation'],
+        route: {
+          key: 'proposal-route',
+          params: { proposal: keyedProposal },
+        } as unknown as ScreenProps['route'],
+      };
+      mockLocked = true;
+      const screen = await render(<SessionProposalScreen {...props} />);
+      expect(screen.getByText('Unlock to review')).toBeTruthy();
+      expect(screen.getByText(BETANET)).toBeTruthy();
+
+      mockGrantValid = true;
+      await screen.rerender(<SessionProposalScreen {...props} />);
+      await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+      expect(screen.getByText(`Networks: ${BETANET}`)).toBeTruthy();
+    });
+
+    it('drops direction overrides and zero-width characters from an unidentified chain id', async () => {
+      const { screen } = await mount({
+        proposal: withOptionalChains([
+          VOI_CHAIN_DATA.chainId,
+          'algorand:mFga\u202ezF-2u\u200bRS1t',
+        ]),
+      });
+      await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+      expect(
+        screen.getByText('Networks: Voi Network, algorand:mFga zF-2uRS1t')
+      ).toBeTruthy();
+      expect(screen.queryByText(/[\u202e\u200b]/)).toBeNull();
+    });
+
+    it('leaves out a chain of another namespace', async () => {
+      const { screen } = await mount({
+        proposal: {
+          ...withOptionalChains([VOI_CHAIN_DATA.chainId]),
+          optionalNamespaces: {
+            algorand: {
+              chains: [VOI_CHAIN_DATA.chainId],
+              methods: [],
+              events: [],
+            },
+            eip155: { chains: ['eip155:1'], methods: [], events: [] },
+          },
+        },
+      });
+      await waitFor(() => expect(screen.getByText('Standard')).toBeTruthy());
+      expect(screen.getByText('Networks: Voi Network')).toBeTruthy();
+    });
+
+    it('says which chains an account connects on when it is not eligible on all of them', async () => {
+      jest
+        .mocked(MultiAccountWalletService.getAllAccounts)
+        .mockResolvedValue([rekeyed, standard]);
+      // The rekeyed account signs on Voi; the standard one only where its
+      // signing authority can't be checked.
+      jest.mocked(Keys.getSigningInfo).mockImplementation(async (address) => ({
+        ...signingInfo(address === 'RK'),
+        signingAddress: address,
+      }));
+      const { screen } = await mount({
+        proposal: withOptionalChains([
+          VOI_CHAIN_DATA.chainId,
+          BETANET,
+          OTHER_UNIDENTIFIED,
+        ]),
+      });
+      await waitFor(() => expect(screen.getByText('Rekeyed')).toBeTruthy());
+      expect(screen.getByText('Only on Voi Network')).toBeTruthy();
+      expect(
+        screen.getByText(`Only on ${BETANET}, ${OTHER_UNIDENTIFIED}`)
+      ).toBeTruthy();
+    });
   });
 });
 
