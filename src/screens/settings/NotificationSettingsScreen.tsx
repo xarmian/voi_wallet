@@ -330,6 +330,8 @@ export default function NotificationSettingsScreen() {
   // Loads can resolve out of order after a quick account change; only the
   // newest applies its results.
   const loadSeq = useRef(0);
+  // The address selected now, for a write that finishes after a change.
+  const selectedAddress = useRef<string | undefined>(undefined);
   // Preference writes in flight, and whether a Disable is writing the off row.
   const preferenceWrites = useRef(new Set<Promise<boolean>>());
   const disabling = useRef(false);
@@ -376,6 +378,7 @@ export default function NotificationSettingsScreen() {
   // at call time, so listing either would only add identity-churn re-runs. This
   // display is read-only and the writes read the address fresh.
   useEffect(() => {
+    selectedAddress.current = selectedAccount?.address;
     if (selectedAccount) {
       loadPreferences();
     }
@@ -429,6 +432,21 @@ export default function NotificationSettingsScreen() {
     }
   };
 
+  // Show a finished write only on the account it was for. If that account was
+  // left and reselected, its reload may have read the row before the write,
+  // so read it again; if another account is selected, leave the screen alone.
+  const showWriteResult = (
+    address: string,
+    load: number,
+    apply: () => void
+  ) => {
+    if (load === loadSeq.current) {
+      apply();
+    } else if (selectedAddress.current === address) {
+      loadPreferences();
+    }
+  };
+
   // Re-read the permission when the app returns to the foreground, so a
   // change made in the device settings updates the notice and the switch.
   useEffect(() => {
@@ -458,6 +476,7 @@ export default function NotificationSettingsScreen() {
 
   const handleEnableNotifications = async () => {
     if (!selectedAccount) return;
+    const load = loadSeq.current;
 
     setIsSaving(true);
     try {
@@ -495,12 +514,16 @@ export default function NotificationSettingsScreen() {
           return;
         }
         setPermissionGranted(true);
-        setSubscription('present');
-        setPreferences(next);
-        Alert.alert(
-          'Success',
-          'Push notifications have been enabled for this account'
-        );
+        showWriteResult(selectedAccount.address, load, () => {
+          setSubscription('present');
+          setPreferences(next);
+        });
+        if (selectedAddress.current === selectedAccount.address) {
+          Alert.alert(
+            'Success',
+            'Push notifications have been enabled for this account'
+          );
+        }
       } else {
         Alert.alert(
           'Permission Required',
@@ -527,6 +550,7 @@ export default function NotificationSettingsScreen() {
           text: 'Disable',
           style: 'destructive',
           onPress: async () => {
+            const load = loadSeq.current;
             setIsSaving(true);
             // Block new preference writes, and let any in flight land first,
             // so none reaches the server after the off row and turns a type
@@ -544,17 +568,19 @@ export default function NotificationSettingsScreen() {
                 Alert.alert('Error', 'Failed to disable notifications.');
                 return;
               }
-              setPreferences({
-                ...preferences,
-                messages: false,
-                voiPayments: false,
-                blockRewards: false,
-                arc200Transfers: false,
-                arc72Transfers: false,
-                outgoingConfirmations: false,
-                priceAlerts: false,
+              showWriteResult(selectedAccount.address, load, () => {
+                setPreferences({
+                  ...preferences,
+                  messages: false,
+                  voiPayments: false,
+                  blockRewards: false,
+                  arc200Transfers: false,
+                  arc72Transfers: false,
+                  outgoingConfirmations: false,
+                  priceAlerts: false,
+                });
+                setSubscription('present');
               });
-              setSubscription('present');
             } catch (error) {
               console.error('Failed to disable notifications:', error);
               Alert.alert('Error', 'Failed to disable notifications.');
@@ -574,6 +600,7 @@ export default function NotificationSettingsScreen() {
         return;
       }
 
+      const load = loadSeq.current;
       const newPreferences = { ...preferences, [key]: value };
       setPreferences(newPreferences);
 
@@ -589,7 +616,8 @@ export default function NotificationSettingsScreen() {
       } catch (error) {
         console.error('Failed to update preference:', error);
         // Revert on error
-        setPreferences(preferences);
+        // (preferences loaded since are not this write's to revert).
+        if (load === loadSeq.current) setPreferences(preferences);
         Alert.alert(
           'Error',
           "Couldn't save notification setting. Please try again."

@@ -37,6 +37,7 @@ const mockDisableAccount = jest.fn();
 const mockUnsubscribeAccount = jest.fn();
 const mockSubscribeAccount = jest.fn();
 const mockUpdatePreferences = jest.fn();
+const mockRegisterPushToken = jest.fn();
 jest.mock('@/services/notifications', () => {
   const types = jest.requireActual('@/services/notifications/types');
   return {
@@ -53,7 +54,7 @@ jest.mock('@/services/notifications', () => {
       updatePreferences: (address: string, prefs: unknown) =>
         mockUpdatePreferences(address, prefs),
       initialize: jest.fn(async () => {}),
-      registerPushToken: jest.fn(async () => 'push-token'),
+      registerPushToken: () => mockRegisterPushToken(),
     },
   };
 });
@@ -105,6 +106,7 @@ beforeEach(() => {
   mockUnsubscribeAccount.mockResolvedValue(true);
   mockSubscribeAccount.mockResolvedValue(true);
   mockUpdatePreferences.mockResolvedValue(true);
+  mockRegisterPushToken.mockResolvedValue('push-token');
   mockProbeSecret.mockResolvedValue(false);
   appStateListeners = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((
@@ -770,4 +772,164 @@ it('a stored message choice can be turned off, then not on again, by an account 
     messages: false,
   });
   expect(messagesSwitch(view).props.disabled).toBe(true);
+});
+
+// --- The account changes while a write is in flight -----------------------
+
+// Differs from ON_PREFS, OFF_PREFS and the defaults in flags and minimum.
+const B_PREFS = {
+  ...ON_PREFS,
+  blockRewards: true,
+  arc200Transfers: false,
+  minVoiAmount: 7_000_000,
+};
+
+/** Grant the permission and give ADDR1 and ADDR2 their own stored rows. */
+const givenRows = (rows: { ADDR1: unknown; ADDR2: unknown }) => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockImplementation(async (address: string) => ({
+    state: 'present',
+    preferences: rows[address as keyof typeof rows],
+  }));
+};
+
+const selectAccount = (accountId: string) =>
+  act(async () => {
+    mockModal.onAccountSelect!(accountId);
+  });
+
+/** The master switch, each type's switch, and the minimum VOI amount. */
+const shownSettings = (view: Awaited<ReturnType<typeof mount>>) => ({
+  switches: view.getAllByRole('switch').map((s) => s.props.value),
+  minVoi: view.getByDisplayValue(/^\d+$/).props.value,
+});
+
+// Switch order: master, messages, VOI, block rewards, ARC-200, NFT, outgoing.
+const B_SHOWN = {
+  switches: [true, true, true, true, false, true, false],
+  minVoi: '7',
+};
+
+/** Enable on ADDR1, select ADDR2, then let the Enable finish. */
+const enableThenSelectB = async () => {
+  givenRows({ ADDR1: OFF_PREFS, ADDR2: B_PREFS });
+  const token = deferred<string>();
+  mockRegisterPushToken.mockReturnValue(token.promise);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  expect(mockRegisterPushToken).toHaveBeenCalledTimes(1);
+  await selectAccount('a2');
+  expect(shownSettings(view)).toEqual(B_SHOWN);
+  await act(async () => {
+    token.resolve('push-token');
+  });
+  return { view, alert };
+};
+
+it('an Enable that finishes after another account is selected leaves that account on screen as stored', async () => {
+  const { view, alert } = await enableThenSelectB();
+
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  expect(mockSubscribeAccount).toHaveBeenCalledWith(
+    'ADDR1',
+    expect.objectContaining({ minVoiAmount: OFF_PREFS.minVoiAmount })
+  );
+  expect(shownSettings(view)).toEqual(B_SHOWN);
+  expect(alert).not.toHaveBeenCalled();
+});
+
+it('a Disable that finishes after another account is selected leaves that account on screen as stored', async () => {
+  givenRows({ ADDR1: ON_PREFS, ADDR2: B_PREFS });
+  const disable = deferred<boolean>();
+  mockDisableAccount.mockReturnValue(disable.promise);
+  confirmDestructiveAlerts();
+  const view = await mount();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockDisableAccount).toHaveBeenCalledWith('ADDR1', ON_PREFS);
+  await selectAccount('a2');
+  await act(async () => {
+    disable.resolve(true);
+  });
+
+  expect(masterSwitch(view)).toBeChecked();
+  expect(shownSettings(view)).toEqual(B_SHOWN);
+});
+
+it("a Disable after another account's Enable finished stores the selected account's own preferences", async () => {
+  const { view } = await enableThenSelectB();
+  confirmDestructiveAlerts();
+
+  await fireEvent(masterSwitch(view), 'valueChange', false);
+  await act(async () => {});
+
+  expect(mockDisableAccount).toHaveBeenCalledTimes(1);
+  expect(mockDisableAccount).toHaveBeenCalledWith('ADDR2', B_PREFS);
+});
+
+it('an Enable that finishes after its account was left and reselected ends on', async () => {
+  givenRows({ ADDR1: OFF_PREFS, ADDR2: B_PREFS });
+  const token = deferred<string>();
+  mockRegisterPushToken.mockReturnValue(token.promise);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await selectAccount('a2');
+  await selectAccount('a1');
+  expect(masterSwitch(view)).not.toBeChecked();
+
+  givenRows({
+    ADDR1: { ...ON_PREFS, minVoiAmount: OFF_PREFS.minVoiAmount },
+    ADDR2: B_PREFS,
+  });
+  await act(async () => {
+    token.resolve('push-token');
+  });
+
+  expect(masterSwitch(view)).toBeChecked();
+  expect(alert).toHaveBeenCalledWith(
+    'Success',
+    'Push notifications have been enabled for this account'
+  );
+});
+
+it('a preference write that fails after another account is selected reports it and leaves that account on screen as stored', async () => {
+  givenRows({ ADDR1: ON_PREFS, ADDR2: B_PREFS });
+  const write = deferred<boolean>();
+  mockUpdatePreferences.mockReturnValue(write.promise);
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+
+  // As above: the host switch's onChange leaves the write in flight.
+  await act(async () => {
+    nftSwitch(view).props.onChange({ nativeEvent: { value: false } });
+  });
+  expect(mockUpdatePreferences).toHaveBeenCalledTimes(1);
+  await selectAccount('a2');
+  await act(async () => {
+    write.resolve(false);
+  });
+
+  expect(shownSettings(view)).toEqual(B_SHOWN);
+  expect(alert).toHaveBeenCalledWith(
+    'Error',
+    "Couldn't save notification setting. Please try again."
+  );
+});
+
+it('an Enable that fails after another account is selected reports it and leaves that account on screen as stored', async () => {
+  mockSubscribeAccount.mockResolvedValue(false);
+  const { view, alert } = await enableThenSelectB();
+
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  expect(alert).toHaveBeenCalledWith(
+    'Error',
+    'Failed to enable notifications. Please try again.'
+  );
+  expect(shownSettings(view)).toEqual(B_SHOWN);
 });

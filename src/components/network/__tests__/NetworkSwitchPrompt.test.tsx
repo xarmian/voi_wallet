@@ -168,6 +168,13 @@ it('draws the way out in the body text colour, not the muted one that reads as d
   );
 });
 
+it('lets a long network name wrap beside its icon', async () => {
+  const view = await render(screen(ALGO));
+  expect(
+    StyleSheet.flatten(view.getByText('Algorand').props.style).flexShrink
+  ).toBe(1);
+});
+
 describe('the button bar', () => {
   const renderBar = async (fontScale: number) => {
     mockFontScale = fontScale;
