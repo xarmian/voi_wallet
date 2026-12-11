@@ -38,7 +38,8 @@ export function aggregateNetworkRekey(values: NetworkRekeyStatus[]): boolean {
 export function currentEntries(entries: Entries, shown: Entries = []): Entries {
   return entries.map((entry, index) => {
     if (!entry) return shown[index];
-    return shown[index] || entry.expires > Date.now() ? entry : undefined;
+    const usable = shown[index] !== undefined || entry.expires > Date.now();
+    return usable ? entry : undefined;
   });
 }
 

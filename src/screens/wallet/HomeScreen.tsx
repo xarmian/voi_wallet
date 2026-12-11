@@ -492,12 +492,18 @@ export default function HomeScreen() {
 
   const activeBalanceError = balanceError;
   const hasBalanceData = !!accountBalance;
-  // What the inline notices show, for a screen reader.
+  // What each notice shows, for a screen reader.
   const networkNoticeMessage = networkNotice
     ? mapError(networkNotice.error, {
         fallbackMessage: networkNotice.fallbackMessage,
       }).message
     : null;
+  const loadFailedMessage =
+    activeBalanceError && !hasBalanceData
+      ? getUserFacingMessage(activeBalanceError, {
+          fallbackMessage: BALANCE_LOAD_FAILED,
+        })
+      : null;
   const staleBalanceMessage =
     activeBalanceError && hasBalanceData
       ? mapError(activeBalanceError, {
@@ -1189,14 +1195,11 @@ export default function HomeScreen() {
                       )}
                     </View>
                   </View>
-                  {activeBalanceError && !hasBalanceData ? (
-                    // A failed balance load used to render as a plain "$0.00",
-                    // which in a wallet reads as lost funds (TASK-40 / U-03).
-                    <StatusRegion
-                      message={getUserFacingMessage(activeBalanceError, {
-                        fallbackMessage: BALANCE_LOAD_FAILED,
-                      })}
-                    >
+                  <StatusRegion message={loadFailedMessage}>
+                    {!!loadFailedMessage && (
+                      // A failed balance load used to render as a plain
+                      // "$0.00", which in a wallet reads as lost funds
+                      // (TASK-40 / U-03).
                       <ErrorStateView
                         error={activeBalanceError}
                         fallbackMessage={BALANCE_LOAD_FAILED}
@@ -1204,8 +1207,10 @@ export default function HomeScreen() {
                         style={styles.balanceErrorState}
                         testID="home-balance-error"
                       />
-                    </StatusRegion>
-                  ) : isBalanceLoading && !accountBalance ? (
+                    )}
+                  </StatusRegion>
+                  {loadFailedMessage ? null : isBalanceLoading &&
+                    !accountBalance ? (
                     appMode === 'signer' ? (
                       // In signer mode, show offline fallback instead of spinner
                       <View style={styles.loadingBalance}>

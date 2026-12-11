@@ -516,13 +516,17 @@ describe('what a screen reader is told', () => {
   });
 
   it('says a balance that failed to load, with its next step', async () => {
-    setBalance({ balance: undefined, balanceError: 'xyzzy' });
     const view = await render(<HomeScreen />);
     await flush();
+    const before = regions(view);
+    await act(async () =>
+      setBalance({ balance: undefined, balanceError: 'xyzzy' })
+    );
     expect(spoken()).toEqual([
       "Couldn't load your balance. Please try again. If it keeps happening, check the details below.",
     ]);
-    expect(regionOf(view, 'home-balance-error')).toHaveLength(1);
+    const [region] = regionOf(view, 'home-balance-error');
+    expect(before).toContain(region);
   });
 
   it('says a balance refresh that failed', async () => {
