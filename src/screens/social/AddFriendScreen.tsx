@@ -1,5 +1,5 @@
 import { networkWithCapability } from '@/services/network/config';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -31,6 +31,7 @@ import { BlurredContainer } from '@/components/common/BlurredContainer';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
+import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 
 interface SearchResultWithStatus extends EnvoiSearchResult {
   isAlreadyFriend: boolean;
@@ -52,6 +53,9 @@ export default function AddFriendScreen() {
   );
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  // Counts searches and text changes, so only the newest search sets state.
+  const searchRun = useRef(0);
 
   const addFriend = useFriendsStore((state) => state.addFriend);
   const getFriend = useFriendsStore((state) => state.getFriend);
@@ -60,9 +64,12 @@ export default function AddFriendScreen() {
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
+    setIsLoading(false);
+    setSearchFailed(false);
+    setHasSearched(false);
+
     if (trimmedQuery.length === 0) {
       setSearchResults([]);
-      setHasSearched(false);
       return;
     }
 
@@ -85,13 +92,17 @@ export default function AddFriendScreen() {
 
     return () => {
       clearTimeout(timeoutId);
+      searchRun.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- debounced search keyed on searchQuery. handleSearch is declared BELOW this effect, so it cannot be listed here without a temporal-dead-zone error; the trailing setTimeout captures it from the scheduling render. It is a stable useCallback over the getFriend store action (a Zustand action, stable identity), so the captured reference never goes stale, and getFriend only annotates isAlreadyFriend on results — it never changes which query is searched.
   }, [searchQuery]);
 
   const handleSearch = useCallback(
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization -- reported because the effect above uses this callback before its declaration and the failed-search notice uses it in render. The compiler already skips this component (the effect's exhaustive-deps disable), so this useCallback is what runs.
     async (query: string) => {
+      const run = (searchRun.current += 1);
       setIsLoading(true);
+      setSearchFailed(false);
       setHasSearched(true);
 
       try {
@@ -100,6 +111,7 @@ export default function AddFriendScreen() {
         );
 
         const results = (await envoiService?.searchNames(query)) ?? [];
+        if (run !== searchRun.current) return;
 
         if (results && results.length > 0) {
           // Deduplicate by name
@@ -121,10 +133,14 @@ export default function AddFriendScreen() {
           setSearchResults([]);
         }
       } catch (error) {
+        if (run !== searchRun.current) return;
         console.error('Search error:', error);
         setSearchResults([]);
+        setSearchFailed(true);
       } finally {
-        setIsLoading(false);
+        if (run === searchRun.current) {
+          setIsLoading(false);
+        }
       }
     },
     [getFriend]
@@ -231,6 +247,12 @@ export default function AddFriendScreen() {
   const renderEmptyState = () => {
     if (isLoading) {
       return null;
+    }
+
+    if (searchFailed) {
+      return (
+        <NameSearchFailed onRetry={() => handleSearch(searchQuery.trim())} />
+      );
     }
 
     if (!hasSearched) {

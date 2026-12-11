@@ -460,53 +460,45 @@ export class EnvoiService {
   }
 
   /**
-   * Search for VOI names using a pattern
+   * Search for VOI names using a pattern. Resolves to an empty list when
+   * nothing matches or the pattern is under 2 characters, and rejects when the
+   * search fails.
    */
   async searchNames(pattern: string): Promise<EnvoiSearchResult[]> {
-    try {
-      if (!pattern || pattern.trim().length < 2) {
-        return [];
-      }
-
-      const searchTerm = encodeURIComponent(pattern.trim());
-      const url = `${this.config.baseUrl}/api/search?pattern=${searchTerm}`;
-
-      const response = await this.fetchWithRetry(url);
-
-      if (!response.ok) {
-        throw new EnvoiApiError(
-          `Failed to search names: ${response.statusText}`,
-          response.status
-        );
-      }
-
-      const data = await response.json();
-
-      const results = Array.isArray(data?.results)
-        ? data.results
-        : Array.isArray(data)
-          ? data
-          : [];
-
-      return results
-        .map((item: any) => ({
-          name: item.name || '',
-          address: item.address || '',
-          avatar: item.metadata?.avatar || item.avatar,
-        }))
-        .filter(
-          (item: EnvoiSearchResult) =>
-            item.name && algosdk.isValidAddress(item.address)
-        );
-    } catch (error) {
-      if (error instanceof EnvoiApiError) {
-        console.warn('Envoi API error:', error.message);
-        return [];
-      }
-
-      console.error('Failed to search Envoi names:', error);
+    if (!pattern || pattern.trim().length < 2) {
       return [];
     }
+
+    const searchTerm = encodeURIComponent(pattern.trim());
+    const url = `${this.config.baseUrl}/api/search?pattern=${searchTerm}`;
+
+    const response = await this.fetchWithRetry(url);
+
+    if (!response.ok) {
+      throw new EnvoiApiError(
+        `Failed to search names: ${response.statusText}`,
+        response.status
+      );
+    }
+
+    const data = await response.json();
+
+    const results = Array.isArray(data?.results)
+      ? data.results
+      : Array.isArray(data)
+        ? data
+        : [];
+
+    return results
+      .map((item: any) => ({
+        name: item.name || '',
+        address: item.address || '',
+        avatar: item.metadata?.avatar || item.avatar,
+      }))
+      .filter(
+        (item: EnvoiSearchResult) =>
+          item.name && algosdk.isValidAddress(item.address)
+      );
   }
 
   /**
