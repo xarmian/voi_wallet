@@ -47,6 +47,7 @@ import { AccountMetadata, AccountType } from '@/types/wallet';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { deviceId } from '../../platform';
 import { redactAddress, redactError } from '@/utils/logRedaction';
+import { withTimeout } from '@/utils/withTimeout';
 
 const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
 
@@ -55,6 +56,9 @@ const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
  * unbounded list could pass the PostgREST or proxy URL limit.
  */
 const ADDRESS_CHUNK_SIZE = 50;
+
+/** How long a row write waits for a pending clear before it gives up. */
+export const CLEAR_WAIT_MS = 15000;
 
 const LOGGABLE_NOTIFICATION_TYPES: readonly string[] = [
   'message',
@@ -132,6 +136,8 @@ class NotificationService {
   private pendingNotificationTapId: string | undefined = undefined;
   /** The delete of this device's rows that is running, if any. */
   private deviceRowsClear: Promise<boolean> | null = null;
+  /** Requests that can add a row, from sent to settled. */
+  private rowInserts = new Set<Promise<unknown>>();
 
   private constructor() {
     // Private constructor for singleton
@@ -484,15 +490,17 @@ class NotificationService {
 
     const prefs = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...preferences };
 
-    const { error } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(
-        this.buildSubscriptionRow(this.deviceId, validatedAddress, prefs),
-        {
-          onConflict: 'device_id,account_address',
-        }
-      );
+    const { error } = await this.trackRowInsert(
+      supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .upsert(
+          this.buildSubscriptionRow(this.deviceId, validatedAddress, prefs),
+          {
+            onConflict: 'device_id,account_address',
+          }
+        )
+    );
 
     if (error) {
       console.error('Failed to subscribe account:', error);
@@ -681,13 +689,12 @@ class NotificationService {
     // --- ONE write for N accounts ---
     // ignoreDuplicates => ON CONFLICT DO NOTHING: insert-if-absent, so a row
     // created or edited on another device between the read and here survives.
-    const { error: writeError } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(rows, {
+    const { error: writeError } = await this.trackRowInsert(
+      supabase.schema('voiwallet').from('account_subscriptions').upsert(rows, {
         onConflict: 'device_id,account_address',
         ignoreDuplicates: true,
-      });
+      })
+    );
 
     if (writeError) {
       console.error('Failed to subscribe accounts:', writeError);
@@ -743,8 +750,9 @@ class NotificationService {
    * rejects; whatever is left is retried at the next launch.
    *
    * The rows are read BEFORE the wallet: an account added while this runs is
-   * either in the wallet read or has no row in the list, so its new row is
-   * never deleted.
+   * either in the wallet read or has no row in the list, so its new row stays.
+   * The exception is an address that had a stale row and is added back between
+   * the wallet read and the delete: the next launch gives it the defaults.
    * @param readWalletAddresses - Every address in the wallet. Null, an empty
    *   list or a rejection means "unknown" and deletes nothing.
    * @param subscribeToken - See `subscribeAllAccounts`; also re-checked before
@@ -850,12 +858,17 @@ class NotificationService {
       priceAlertThreshold: keep.priceAlertThreshold,
     };
 
-    const { error } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(this.buildSubscriptionRow(this.deviceId, validatedAddress, off), {
-        onConflict: 'device_id,account_address',
-      });
+    const { error } = await this.trackRowInsert(
+      supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .upsert(
+          this.buildSubscriptionRow(this.deviceId, validatedAddress, off),
+          {
+            onConflict: 'device_id,account_address',
+          }
+        )
+    );
 
     if (error) {
       console.error('Failed to disable account notifications:', error);
@@ -1065,10 +1078,11 @@ class NotificationService {
    * True when no clear of this device's rows is pending, finishing a pending
    * one first. A caller that writes rows must not write on false: the clear is
    * retried later and would delete them. The marker is read on every call,
-   * since a wipe can set it at any time. Never rejects.
+   * since a wipe can set it at any time. False after CLEAR_WAIT_MS, while the
+   * clear itself goes on. Never rejects.
    */
   private async ensureDeviceRowsCleared(): Promise<boolean> {
-    if (this.deviceRowsClear) return this.deviceRowsClear;
+    if (this.deviceRowsClear) return this.waitForClear(this.deviceRowsClear);
     try {
       if (!(await isUnsubscribePending())) return true;
     } catch (error) {
@@ -1078,7 +1092,28 @@ class NotificationService {
       );
       return false;
     }
-    return this.clearDeviceRows();
+    return this.waitForClear(this.clearDeviceRows());
+  }
+
+  private waitForClear(clear: Promise<boolean>): Promise<boolean> {
+    return withTimeout(
+      clear,
+      CLEAR_WAIT_MS,
+      () => new Error('Waiting for the subscription clear timed out')
+    ).catch(() => false);
+  }
+
+  /**
+   * Send a request that can add a row and remember it until it settles, so a
+   * clear can wait for it. Call it right after the wipe check, with no await
+   * in between.
+   */
+  private trackRowInsert<T>(request: PromiseLike<T>): Promise<T> {
+    const sent = Promise.resolve(request);
+    this.rowInserts.add(sent);
+    const settled = () => this.rowInserts.delete(sent);
+    sent.then(settled, settled);
+    return sent;
   }
 
   /**
@@ -1097,6 +1132,11 @@ class NotificationService {
     try {
       const supabase = getSupabaseClient();
       if (!supabase || !this.deviceId) return false;
+
+      // A row request sent before the wipe could land after the delete and
+      // stay, so let each one settle first. If the app stops meanwhile, the
+      // marker has the next launch do this.
+      await Promise.allSettled([...this.rowInserts]);
 
       const { error } = await supabase
         .schema('voiwallet')

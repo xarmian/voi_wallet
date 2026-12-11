@@ -35,6 +35,8 @@ const mockDb = {
   throws: {} as Partial<Record<Op, Error>>,
   /** When set, deletes wait for it. */
   holdDelete: null as Promise<void> | null,
+  /** When set, upserts wait for it before they reach the rows. */
+  holdUpsert: null as Promise<void> | null,
   /** Runs when a request is sent, before it is applied. */
   onRequest: null as ((op: Op) => void) | null,
 };
@@ -47,6 +49,7 @@ const mockRequest = (op: Op, apply: (matched: Row[]) => void) => {
     mockDb.events.push(op);
     mockDb.onRequest?.(op);
     if (op === 'delete' && mockDb.holdDelete) await mockDb.holdDelete;
+    if (op === 'upsert' && mockDb.holdUpsert) await mockDb.holdUpsert;
     if (mockDb.throws[op]) throw mockDb.throws[op];
     if (mockDb.errors[op]) return { data: null, error: mockDb.errors[op]! };
     const matched = mockDb.rows.filter(
@@ -163,7 +166,7 @@ jest.mock('@/services/wallet/ownKeyCustody', () => ({
 }));
 
 import { Platform } from 'react-native';
-import { notificationService } from '../index';
+import { CLEAR_WAIT_MS, notificationService } from '../index';
 import { DEFAULT_NOTIFICATION_PREFERENCES } from '../types';
 import {
   invalidateAccountSubscribePasses,
@@ -260,6 +263,7 @@ beforeEach(() => {
   mockDb.errors = {};
   mockDb.throws = {};
   mockDb.holdDelete = null;
+  mockDb.holdUpsert = null;
   mockDb.onRequest = null;
   mockStorage.clear();
   mockStorageFailures.clear();
@@ -511,6 +515,70 @@ it('a subscribe called while a clear is in flight joins it and writes after it',
     'upsert',
   ]);
   expect(storedAddresses()).toEqual([A, C]);
+});
+
+it.each(WRITERS.filter(([name]) => name !== 'updatePreferences'))(
+  'a wipe deletes the rows only after a %s request already sent has landed',
+  async (_name, write) => {
+    const held = gate();
+    mockDb.holdUpsert = held.done;
+    const writing = write();
+    await flush();
+    expect(sent('upsert')).toHaveLength(1);
+
+    // The wipe itself does not wait for that request.
+    await wipe().work;
+    await flush();
+    expect(sent('delete')).toEqual([]);
+    expect(mockStorage.get(MARKER)).toBe('1');
+
+    held.open();
+    await writing;
+    await flush();
+    expect(sent('delete')).toHaveLength(1);
+    expect(storedAddresses()).toEqual([]);
+    expect(mockStorage.has(MARKER)).toBe(false);
+  }
+);
+
+it('a row request that fails does not stop the clear', async () => {
+  const held = gate();
+  mockDb.holdUpsert = held.done;
+  mockDb.throws.upsert = new TypeError('Network request failed');
+  const writing = notificationService.subscribeAccount(A);
+  await flush();
+  await wipe().work;
+  held.open();
+  await expect(writing).rejects.toThrow('Network request failed');
+  await flush();
+  expect(sent('delete')).toHaveLength(1);
+  expect(mockStorage.has(MARKER)).toBe(false);
+});
+
+it('a writer stops waiting for a stalled clear, which still finishes', async () => {
+  mockStorage.set(MARKER, '1');
+  const held = gate();
+  mockDb.holdDelete = held.done;
+  jest.useFakeTimers();
+  try {
+    const first = notificationService.subscribeAccount(A);
+    // The second one joins the clear already running.
+    await jest.advanceTimersByTimeAsync(1);
+    const second = notificationService.subscribeAccount(C);
+    await jest.advanceTimersByTimeAsync(CLEAR_WAIT_MS);
+    await expect(Promise.all([first, second])).resolves.toEqual([false, false]);
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(mockDb.events).toEqual(['delete']);
+  expect(mockStorage.get(MARKER)).toBe('1');
+
+  held.open();
+  await flush();
+  expect(mockStorage.has(MARKER)).toBe(false);
+  expect(writes()).toEqual([]);
+  await expect(notificationService.subscribeAccount(A)).resolves.toBe(true);
+  expect(sent('delete')).toHaveLength(1);
 });
 
 it('two writers that find the marker together send one delete, before either write', async () => {
