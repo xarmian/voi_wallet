@@ -1,7 +1,10 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { AccountType, AccountMetadata, Wallet } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
-import { networkRekeyStatus } from '@/services/wallet/networkRekeyStatus';
+import {
+  networkRekeyStatus,
+  REKEY_STATUS_TTL,
+} from '@/services/wallet/networkRekeyStatus';
 import { useWalletStore } from '../walletStore';
 import { useHomeBackupReminder } from '../useHomeBackupReminder';
 
@@ -275,4 +278,29 @@ it('ignores a probe that completes after unmount', async () => {
   await act(() => finish(false));
   expect(spy).not.toHaveBeenCalled();
   spy.mockRestore();
+});
+
+it('does not remind an account rekeyed on every network while its status is read again', async () => {
+  select(account('A', AccountType.STANDARD));
+  mockLookup.mockResolvedValue({ isRekeyed: true, authAddress: 'OTHER' });
+  const { result, unmount } = await renderHook(useHomeBackupReminder);
+  await paint();
+  expect(result.current).toBe(false);
+  const finish: ((info: { isRekeyed: boolean }) => void)[] = [];
+  mockLookup.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish.push(resolve);
+      })
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(REKEY_STATUS_TTL);
+  });
+  expect(result.current).toBe(false);
+  await paint();
+  expect(finish).toHaveLength(2);
+  expect(result.current).toBe(false);
+  await act(async () => finish.forEach((done) => done({ isRekeyed: false })));
+  expect(result.current).toBe(true);
+  await unmount();
 });

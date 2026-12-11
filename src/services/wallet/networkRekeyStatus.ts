@@ -18,6 +18,9 @@ export type { NetworkRekeyStatus };
 // Refreshes bypass the network cache so the two TTLs cannot stack.
 export const REKEY_STATUS_TTL = 10_000;
 type Entry = { value: NetworkRekeyStatus; expires: number };
+type Entries = readonly (Entry | undefined)[];
+// Only an invalidation replaces `networks`, and each one does, so its identity
+// tells a reader an invalidation from an expiry.
 type Snapshot = { networks: NetworkId[]; entries: Record<string, Entry> };
 const keyFor = (address: string, network: NetworkId) => `${address}:${network}`;
 
@@ -25,6 +28,31 @@ export function aggregateNetworkRekey(values: NetworkRekeyStatus[]): boolean {
   return (
     values.length > 0 && values.every((value) => value.status === 'delegated')
   );
+}
+
+/**
+ * `entries` (one per network) without the expired ones, except where `shown`
+ * already has an answer for that network: there the last answer stays until the
+ * next one lands.
+ */
+export function currentEntries(entries: Entries, shown: Entries = []): Entries {
+  return entries.map((entry, index) => {
+    if (!entry) return shown[index];
+    return shown[index] || entry.expires > Date.now() ? entry : undefined;
+  });
+}
+
+export function summarizeEntries(networks: NetworkId[], entries: Entries) {
+  const perNetwork = Object.fromEntries(
+    networks.map((network, index) => [
+      network,
+      entries[index]?.value ?? UNKNOWN,
+    ])
+  ) as Record<NetworkId, NetworkRekeyStatus>;
+  return {
+    perNetwork,
+    delegatedEverywhere: aggregateNetworkRekey(Object.values(perNetwork)),
+  };
 }
 
 export class NetworkRekeyStatusService {
@@ -64,26 +92,12 @@ export class NetworkRekeyStatusService {
     this.timers.clear();
     this.store.setState({ networks: [...networks], entries: {} });
   }
-  get(
-    address: string,
-    networks = this.store.getState().networks,
-    entries = networks.map(
-      (network) => this.store.getState().entries[keyFor(address, network)]
-    )
-  ) {
-    const perNetwork = Object.fromEntries(
-      networks.map((network, index) => {
-        const entry = entries[index];
-        return [
-          network,
-          entry && entry.expires > Date.now() ? entry.value : UNKNOWN,
-        ];
-      })
-    ) as Record<NetworkId, NetworkRekeyStatus>;
-    return {
-      perNetwork,
-      delegatedEverywhere: aggregateNetworkRekey(Object.values(perNetwork)),
-    };
+  get(address: string) {
+    const { networks, entries } = this.store.getState();
+    return summarizeEntries(
+      networks,
+      currentEntries(networks.map((n) => entries[keyFor(address, n)]))
+    );
   }
   /**
    * Fetch the status on `networks` (by default every watched network). Each

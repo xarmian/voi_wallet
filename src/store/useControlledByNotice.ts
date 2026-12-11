@@ -76,7 +76,7 @@ export function useControlledByNotice() {
     return accounts;
   }, [fields]);
   // Probe results live for the active account, keyed by each controller's
-  // identity and custody type, so a status-cache expiry that briefly drops a
+  // identity and custody type, so a status invalidation that briefly drops a
   // controller doesn't cancel or repeat its secure read (U4f review Low).
   // Switching the active account discards them.
   const [probed, setProbed] = useState<{
