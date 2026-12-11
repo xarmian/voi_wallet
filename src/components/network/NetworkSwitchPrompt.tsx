@@ -278,6 +278,7 @@ const createStyles = (theme: Theme) =>
       fontWeight: '700',
       color: theme.colors.warning,
       marginLeft: 8,
+      flexShrink: 1,
     },
     warningText: {
       fontSize: 14,
