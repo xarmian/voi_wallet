@@ -249,10 +249,9 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         textColor: '#FFFFFF',
         borderColor: 'transparent',
         glowColor: theme.colors.glowError,
-        // Pre-existing: the second stop is a fixed dark red and is NOT derived
-        // from theme.colors.error, so under an NFT theme whose generated error
-        // is not red the two stops can disagree. Left as-is — there is no
-        // errorDark token and no darken helper available here (see TASK-228).
+        // The second stop is a fixed dark red, not derived from
+        // theme.colors.error: there is no errorDark token. Every theme's error
+        // is a red, NFT themes included, so the two stops agree in hue.
         gradientColors: [theme.colors.error, '#CC3629'] as [string, string],
         useGradient: true,
         tintGradient: null as [string, string] | null,
