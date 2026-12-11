@@ -313,5 +313,9 @@ it.each([
       expect(figure.props.numberOfLines).toBe(numberOfLines);
       expect(styleOf(figure.parent!).flexWrap).toBe(flexWrap);
     }
+    // A long minimum is capped where its digits would split.
+    expect(view.getByText(/^Min /).props.maxFontSizeMultiplier).toEqual(
+      fontScale === 1 ? undefined : expect.any(Number)
+    );
   }
 );

@@ -156,7 +156,7 @@ it.each([24, 40, 80])(
 
 // The initials are sized from the circle, which doesn't grow with the text.
 it.each([true, false])(
-  'never scales the initials with the text size (generated %s)',
+  'never enlarges the initials with the text (generated %s)',
   async (fallbackToGenerated) => {
     jest.mocked(useRekeyState).mockReturnValue({
       status: 'loaded',
@@ -169,6 +169,6 @@ it.each([true, false])(
         fallbackToGenerated={fallbackToGenerated}
       />
     );
-    expect(view.getByText('SO').props.allowFontScaling).toBe(false);
+    expect(view.getByText('SO').props.maxFontSizeMultiplier).toBe(1);
   }
 );

@@ -7,6 +7,7 @@ import { Theme } from '@/constants/themes';
 import type { Constraints, Validator } from '@/services/reti/decode';
 import { saturationBps, validatorBadges } from '@/services/reti/rules';
 import { StakingBadge } from './StakingBadge';
+import { useCardWordFit } from './useCardWordFit';
 import { SaturationBar } from './SaturationBar';
 import { formatBaseUnits, formatBps, formatCommission } from './format';
 
@@ -32,6 +33,7 @@ export const ValidatorRow = memo(function ValidatorRow({
 }: ValidatorRowProps) {
   const styles = useThemedStyles(createStyles);
   const enlarged = useEnlargedText();
+  const wordFit = useCardWordFit();
   const figureLines = enlarged ? undefined : 1;
   const title = name ?? `Validator #${validator.id}`;
   const badges = constraints
@@ -65,7 +67,11 @@ export const ValidatorRow = memo(function ValidatorRow({
         <Text style={styles.figure} numberOfLines={figureLines}>
           Commission <Text style={styles.value}>{commission}</Text>
         </Text>
-        <Text style={styles.figure} numberOfLines={figureLines}>
+        <Text
+          style={styles.figure}
+          numberOfLines={figureLines}
+          maxFontSizeMultiplier={wordFit(minimum, 13)}
+        >
           Min <Text style={styles.value}>{minimum}</Text>
         </Text>
       </View>

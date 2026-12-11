@@ -370,7 +370,7 @@ export default function AccountAvatar({
             >
               <Text
                 // Sized from the circle, which doesn't grow with the text.
-                allowFontScaling={false}
+                maxFontSizeMultiplier={1}
                 style={[
                   styles.initials,
                   { fontSize: size * 0.4, color: initialsColor },
@@ -394,7 +394,7 @@ export default function AccountAvatar({
           >
             <Text
               // Sized from the circle, which doesn't grow with the text.
-              allowFontScaling={false}
+              maxFontSizeMultiplier={1}
               style={[
                 styles.initials,
                 { fontSize: size * 0.4, color: initialsColor },
