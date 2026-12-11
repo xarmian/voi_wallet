@@ -313,6 +313,9 @@ export default function AccountAvatar({
       return { iconName: 'lock-closed', color: themeColors.textMuted };
     }
     if (!rekeyState.isRekeyed) return null;
+    // Neutral, as while loading: neither a key nor a missing one is confirmed.
+    if (rekeyState.custodyUnconfirmed)
+      return { iconName: 'lock-closed', color: themeColors.textMuted };
     return {
       iconName: rekeyState.canSign ? 'key' : 'lock-closed',
       color: rekeyState.canSign ? themeColors.success : themeColors.warning,

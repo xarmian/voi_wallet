@@ -52,6 +52,28 @@ it.each(['loading', 'error', 'loaded'])(
   }
 );
 
+it('keeps the lock neutral while the signer key is not confirmed', async () => {
+  jest.mocked(useRekeyState).mockReturnValue({
+    status: 'loaded',
+    isRekeyed: true,
+    authAddress: 'AUTH',
+    canSign: false,
+    custodyUnconfirmed: true,
+  } as ReturnType<typeof useRekeyState>);
+  const view = await render(
+    <AccountAvatar
+      address="SOURCE"
+      account={{ type: AccountType.STANDARD } as AccountMetadata}
+      useEnvoiAvatar={false}
+    />
+  );
+  const colors = require('@/constants/themes').lightTheme.colors;
+  expect(view.getByText('lock-closed').parent).toHaveStyle({
+    backgroundColor: colors.textMuted,
+  });
+  expect(view.queryByText('key')).toBeNull();
+});
+
 // TASK-458: while chain state loads, a refresh that saw `self` clears the
 // neutral badge; a delegated or unknown refresh keeps it neutral (never a key).
 it.each([

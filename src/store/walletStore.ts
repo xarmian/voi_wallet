@@ -1,5 +1,5 @@
 import { networkWithCapability } from '@/services/network/config';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { subscribeWithSelector } from 'zustand/middleware';
@@ -3413,6 +3413,70 @@ export async function getRekeyStateStrict(
   return state;
 }
 
+const isRekeyedRecordAt = (
+  account: AccountMetadata,
+  address: string
+): boolean =>
+  account.type === AccountType.REKEYED && account.address === address;
+
+/**
+ * Whether a REKEYED record at `signingAddress` still has its own key on this
+ * device: undefined when there is no such record (nothing is probed), and
+ * 'unresolved' until every record is probed or when a probe failed. An answer
+ * is kept while only the accounts array changes, and dropped as soon as the
+ * address or the matching records do.
+ */
+function useRekeyedSignerCustody(
+  signingAddress: string | undefined
+): Awaited<ReturnType<typeof probeOwnKey>> | undefined {
+  // Undefined without a matching record, so an unrelated change to the accounts
+  // doesn't render.
+  const accounts = useWalletStore((state) =>
+    signingAddress !== undefined &&
+    state.wallet?.accounts.some((a) => isRekeyedRecordAt(a, signingAddress))
+      ? state.wallet.accounts
+      : undefined
+  );
+  const records = useMemo(
+    () =>
+      signingAddress === undefined
+        ? undefined
+        : accounts?.filter((a) => isRekeyedRecordAt(a, signingAddress)),
+    [accounts, signingAddress]
+  );
+  const target =
+    records && [signingAddress, ...records.map((a) => a.id)].join('|');
+  const [answer, setAnswer] = useState<{
+    target: string;
+    custody: Awaited<ReturnType<typeof probeOwnKey>>;
+  } | null>(null);
+  // Dropped during render, so coming back to a target never shows its old
+  // answer.
+  if (answer && answer.target !== target) setAnswer(null);
+
+  useEffect(() => {
+    if (!records || target === undefined) return;
+    let cancelled = false;
+    void Promise.all(records.map(probeOwnKey)).then((results) => {
+      if (cancelled) return;
+      setAnswer({
+        target,
+        custody: results.includes('present')
+          ? 'present'
+          : results.includes('unresolved')
+            ? 'unresolved'
+            : 'absent',
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [records, target]);
+
+  if (target === undefined) return undefined;
+  return answer?.target === target ? answer.custody : 'unresolved';
+}
+
 // Shallow equality keeps the discriminated result stable across store updates,
 // matching the selector idiom without render-time ref mutation (TASK-318).
 export const useRekeyState = (address: string, networkId: NetworkId) => {
@@ -3420,9 +3484,24 @@ export const useRekeyState = (address: string, networkId: NetworkId) => {
     const result = getRekeyState(address, networkId);
     return result.status === 'loaded' && result.canSign;
   });
-  return useWalletStore(
+  const derived = useWalletStore(
     useShallow((state) => selectRekeyState(state, address, networkId))
   );
+  // The selector can't probe a key, so a REKEYED signer is settled here.
+  const custody = useRekeyedSignerCustody(
+    derived.status === 'loaded' && !derived.canSign
+      ? derived.isRekeyed
+        ? derived.authAddress
+        : address
+      : undefined
+  );
+  return useMemo((): RekeyState => {
+    if (derived.status !== 'loaded') return derived;
+    if (custody === 'present') return { ...derived, canSign: true };
+    if (custody === 'unresolved')
+      return { ...derived, custodyUnconfirmed: true };
+    return derived;
+  }, [derived, custody]);
 };
 
 // TASK-492: forget the previous wallet without persisting. Every in-flight

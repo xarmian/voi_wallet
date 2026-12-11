@@ -10,6 +10,10 @@ export type RekeyState =
       isRekeyed: boolean;
       authAddress?: string;
       canSign: boolean;
+      // Set only by useRekeyState, when the signing address has a REKEYED
+      // record whose own key has not been confirmed present or absent;
+      // canSign is false meanwhile.
+      custodyUnconfirmed?: true;
     };
 
 /**
@@ -17,8 +21,9 @@ export type RekeyState =
  * STANDARD or FALCON membership suffices; LEDGER requires a connected/available device;
  * REMOTE_SIGNER signs via QR. No persisted authAddress/canSign is consulted.
  * `ownKeyIds` names the REKEYED records whose own secret was probed present;
- * the sync display path can't probe and passes none, so it reads a retained
- * REKEYED signer as not signing (TASK-425 U3).
+ * the sync store read can't probe and passes none, so it reads a retained
+ * REKEYED signer as not signing (TASK-425 U3), and useRekeyState, which the
+ * display uses, then probes that signer itself.
  */
 export function deriveRekeyState(
   address: string,

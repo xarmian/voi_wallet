@@ -150,7 +150,11 @@ export default function AccountListItem({
       if (rekeyState.isRekeyed) {
         return (
           signerLabel(rekeyState.authAddress) ??
-          (rekeyState.canSign ? 'Rekeyed' : 'Rekeyed (No Key)')
+          (rekeyState.custodyUnconfirmed
+            ? REKEYED_CHECKING
+            : rekeyState.canSign
+              ? 'Rekeyed'
+              : 'Rekeyed (No Key)')
         );
       }
     } else if (displayRekey?.status === 'delegated') {
