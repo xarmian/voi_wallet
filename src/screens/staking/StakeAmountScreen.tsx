@@ -57,7 +57,9 @@ import {
 } from '@/components/staking/StakingFlowParts';
 import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
 import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
+import { useCardWordFit } from '@/components/staking/useCardWordFit';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
@@ -157,6 +159,8 @@ interface Review {
 
 function StakeAmount() {
   const styles = useThemedStyles(createStyles);
+  const wordFit = useCardWordFit();
+  const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { networkId } = route.params;
@@ -602,8 +606,14 @@ function StakeAmount() {
               testID="stake-amount"
             />
             {maxAmount !== null && (
-              <View style={styles.maxRow}>
-                <Text style={styles.note}>
+              <View style={[styles.maxRow, enlarged && styles.maxRowWrapped]}>
+                <Text
+                  style={[
+                    styles.note,
+                    enlarged ? WRAPPED_ROW_ITEM : styles.maxText,
+                  ]}
+                  maxFontSizeMultiplier={wordFit(format(maxAmount), 13)}
+                >
                   Available to stake: {format(maxAmount)}
                 </Text>
                 <GlassButton
@@ -734,6 +744,10 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       marginTop: 8,
     },
+    // Above the default text size Max moves below a text it doesn't fit
+    // beside, right-aligned.
+    maxRowWrapped: { flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
+    maxText: { flexShrink: 1 },
     nfd: { gap: 8, marginTop: 8 },
     fundsError: { gap: 8, marginTop: 8, alignItems: 'flex-start' },
     note: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 4 },

@@ -47,6 +47,7 @@ import {
   needsAllNames,
   type ValidatorFilters,
 } from '@/components/staking/validatorFilters';
+import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
@@ -97,6 +98,7 @@ function Staking() {
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
+  const enlarged = useEnlargedText();
   const [tab, setTab] = useState<Tab>(route.params?.tab ?? 'validators');
   const loadValidators = useStakingStore((s) => s.loadValidators);
 
@@ -117,7 +119,14 @@ function Staking() {
         accessibilityState={{ selected }}
         testID={`staking-tab-${value}`}
       >
-        <Text style={[styles.tabText, selected && styles.tabTextActive]}>
+        <Text
+          style={[
+            styles.tabText,
+            selected && styles.tabTextActive,
+            enlarged && styles.tabTextEnlarged,
+          ]}
+          {...(enlarged && FIT_ONE_LINE)}
+        >
           {label}
         </Text>
       </TouchableOpacity>
@@ -666,6 +675,12 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     tabTextActive: { color: theme.colors.primary, fontWeight: '600' },
+    // The label is fitted to its box: the whole tab.
+    tabTextEnlarged: {
+      alignSelf: 'stretch',
+      textAlign: 'center',
+      marginHorizontal: 6,
+    },
     list: { flex: 1 },
     listContent: {
       paddingHorizontal: theme.spacing.md,

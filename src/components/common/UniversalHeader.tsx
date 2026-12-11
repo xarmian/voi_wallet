@@ -11,6 +11,7 @@ import AccountSelector, {
   ACCOUNT_SELECTOR_WIDTH,
 } from '../account/AccountSelector';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { SafeBlurView } from './SafeBlurView';
@@ -66,6 +67,9 @@ export default function UniversalHeader({
   const { theme } = useTheme();
   const hasNFTBackground = !!theme.backgroundImageUrl;
   const isDark = theme.mode === 'dark';
+  // Above the default text size the row wraps: the back button and the title
+  // keep the first line, and whatever doesn't fit beside them moves below.
+  const enlarged = useEnlargedText();
 
   // Back button animation
   const backButtonScale = useSharedValue(1);
@@ -99,60 +103,72 @@ export default function UniversalHeader({
 
   const headerContent = (
     <>
-      {/* Back button with glass pill */}
-      {showBackButton && (
-        <AnimatedPressable
-          style={[styles.backButton, animatedBackButtonStyle]}
-          onPress={onBackPress}
-          onPressIn={handleBackPressIn}
-          onPressOut={handleBackPressOut}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          // Icon-only control: without an explicit name this is an unlabeled
-          // leaf on every one of the ~40 screens that mount this header.
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel={backAccessibilityLabel}
-          accessibilityHint={backAccessibilityHint}
-          testID={backButtonTestID}
-        >
-          <View
-            style={[
-              styles.backButtonInner,
-              {
-                backgroundColor: theme.colors.glassBackground,
-                borderColor: theme.colors.glassBorder,
-              },
-            ]}
+      {/* The back button and the title, always on the same line */}
+      <View style={[styles.titleGroup, enlarged && styles.titleGroupWrapped]}>
+        {/* Back button with glass pill */}
+        {showBackButton && (
+          <AnimatedPressable
+            style={[styles.backButton, animatedBackButtonStyle]}
+            onPress={onBackPress}
+            onPressIn={handleBackPressIn}
+            onPressOut={handleBackPressOut}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            // Icon-only control: without an explicit name this is an unlabeled
+            // leaf on every one of the ~40 screens that mount this header.
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={backAccessibilityLabel}
+            accessibilityHint={backAccessibilityHint}
+            testID={backButtonTestID}
           >
-            <Ionicons name="chevron-back" size={22} color={themeColors.text} />
-          </View>
-        </AnimatedPressable>
-      )}
-
-      {/* Title section */}
-      <View style={styles.titleContainer}>
-        <Text
-          style={[
-            largeTitle ? styles.largeTitle : styles.title,
-            { color: themeColors.text },
-          ]}
-          numberOfLines={1}
-          // A long title that doesn't fit beside the back button, the account
-          // selector and a right action shrinks a little before truncating.
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
-          accessibilityRole="header"
-        >
-          {title}
-        </Text>
-        {subtitle && (
-          <Text
-            style={[styles.subtitle, { color: themeColors.textMuted }]}
-            numberOfLines={2}
-          >
-            {subtitle}
-          </Text>
+            <View
+              style={[
+                styles.backButtonInner,
+                {
+                  backgroundColor: theme.colors.glassBackground,
+                  borderColor: theme.colors.glassBorder,
+                },
+              ]}
+            >
+              <Ionicons
+                name="chevron-back"
+                size={22}
+                color={themeColors.text}
+              />
+            </View>
+          </AnimatedPressable>
         )}
+
+        {/* Title section */}
+        <View
+          style={[
+            styles.titleContainer,
+            enlarged && styles.titleContainerWrapped,
+          ]}
+        >
+          <Text
+            style={[
+              largeTitle ? styles.largeTitle : styles.title,
+              { color: themeColors.text },
+            ]}
+            numberOfLines={1}
+            // A long title that doesn't fit beside the back button, the account
+            // selector and a right action shrinks a little before truncating.
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            accessibilityRole="header"
+          >
+            {title}
+          </Text>
+          {subtitle && (
+            <Text
+              style={[styles.subtitle, { color: themeColors.textMuted }]}
+              numberOfLines={2}
+            >
+              {subtitle}
+            </Text>
+          )}
+        </View>
       </View>
 
       {/* Right side: account selector and/or right action. The selector's
@@ -172,6 +188,7 @@ export default function UniversalHeader({
         <View
           style={[
             styles.rightActionContainer,
+            enlarged && styles.rightActionWrapped,
             showAccountSelector && styles.rightActionAfterSelector,
           ]}
         >
@@ -219,7 +236,9 @@ export default function UniversalHeader({
         />
 
         {/* Header content */}
-        <View style={styles.headerContent}>{headerContent}</View>
+        <View style={[styles.headerContent, enlarged && styles.rowWrapped]}>
+          {headerContent}
+        </View>
       </SafeBlurView>
     );
   }
@@ -229,6 +248,7 @@ export default function UniversalHeader({
     <View
       style={[
         styles.header,
+        enlarged && styles.rowWrapped,
         {
           backgroundColor: theme.colors.background,
           borderBottomColor: showBorder ? theme.colors.border : 'transparent',
@@ -278,6 +298,21 @@ const createStyles = (theme: Theme) =>
       position: 'relative',
       zIndex: 1,
     },
+    // What wraps is right-aligned; the title's group fills the first line.
+    rowWrapped: {
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      rowGap: theme.spacing.sm,
+    },
+    titleGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 'auto',
+      minWidth: 0,
+    },
+    titleGroupWrapped: WRAPPED_ROW_ITEM,
     backButton: {
       marginRight: theme.spacing.sm,
     },
@@ -299,6 +334,9 @@ const createStyles = (theme: Theme) =>
       minWidth: 0,
       paddingRight: theme.spacing.sm,
     },
+    // The group is then as wide as the title needs, not the whole line, so
+    // the account selector stays beside a title that leaves it room.
+    titleContainerWrapped: { flexGrow: 0 },
     title: {
       fontSize: theme.typography.heading2.fontSize,
       fontWeight: theme.typography.heading2.fontWeight,
@@ -325,6 +363,11 @@ const createStyles = (theme: Theme) =>
     rightActionContainer: {
       flexDirection: 'row',
       alignItems: 'center',
+    },
+    // Never wider than the line: a network chip truncates its name instead.
+    rightActionWrapped: {
+      flexShrink: 1,
+      maxWidth: '100%',
     },
     rightActionAfterSelector: {
       marginLeft: theme.spacing.sm,

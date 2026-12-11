@@ -23,6 +23,7 @@ import * as Clipboard from 'expo-clipboard';
 
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { useFriendsStore } from '@/store/friendsStore';
@@ -50,6 +51,12 @@ export type FriendProfileRouteProp = RouteProp<
 export default function FriendProfileScreen() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
+  const detailRow = [styles.detailRow, enlarged && styles.detailRowWrapped];
+  const detailValue = [
+    styles.detailValue,
+    enlarged && styles.detailValueWrapped,
+  ];
   const { theme } = useTheme();
   const navigation = useNavigation();
   const route = useRoute<FriendProfileRouteProp>();
@@ -359,9 +366,9 @@ export default function FriendProfileScreen() {
             borderRadius={theme.borderRadius.lg}
           >
             <Text style={styles.cardTitle}>Account Details</Text>
-            <View style={styles.detailRow}>
+            <View style={detailRow}>
               <Text style={styles.detailLabel}>Envoi Name</Text>
-              <Text style={styles.detailValue}>{friend.envoiName}</Text>
+              <Text style={detailValue}>{friend.envoiName}</Text>
             </View>
             <TouchableOpacity
               style={styles.addressContainer}
@@ -381,11 +388,9 @@ export default function FriendProfileScreen() {
             borderRadius={theme.borderRadius.lg}
           >
             <Text style={styles.cardTitle}>Activity</Text>
-            <View style={styles.detailRow}>
+            <View style={detailRow}>
               <Text style={styles.detailLabel}>Added</Text>
-              <Text style={styles.detailValue}>
-                {formatDate(friend.addedAt)}
-              </Text>
+              <Text style={detailValue}>{formatDate(friend.addedAt)}</Text>
             </View>
           </BlurredContainer>
 
@@ -454,6 +459,17 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: theme.spacing.sm,
+    },
+    // Above the default text size a value that doesn't fit beside its label
+    // drops under it, right-aligned.
+    detailRowWrapped: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.md,
+      rowGap: theme.spacing.xs,
+    },
+    detailValueWrapped: {
+      ...WRAPPED_ROW_ITEM,
+      textAlign: 'right',
     },
     detailLabel: {
       fontSize: 14,

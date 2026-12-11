@@ -8,7 +8,7 @@
  * node notice names the active network. The value card shows the active
  * account's address with a copy button, whatever the balance's state. Above
  * the default text size the Send / Receive / History row wraps, so no label is
- * shrunk into a column.
+ * shrunk into a column, and the value is fitted to one line.
  *
  * The wallet, network and claimable stores are real; the services and the
  * child components are stubs.
@@ -668,7 +668,8 @@ describe('the Send / Receive / History row', () => {
     const { row, buttons } = await renderRow();
 
     expect(row).toEqual(ROW);
-    for (const button of buttons) expect(button).toEqual({ flex: 1 });
+    for (const button of buttons)
+      expect(button).toEqual({ flexGrow: 1, width: 0 });
   });
 
   it.each([1.786, 3.571])(
@@ -688,3 +689,18 @@ describe('the Send / Receive / History row', () => {
     }
   );
 });
+
+it.each([
+  [1, undefined, undefined],
+  [2, 1, true],
+])(
+  'at font scale %s the account value has numberOfLines %s and adjustsFontSizeToFit %s',
+  async (fontScale, numberOfLines, adjustsFontSizeToFit) => {
+    mockFontScale = fontScale;
+    const view = await render(<HomeScreen />);
+    await flush();
+    const value = view.getByText(/^<?\$/);
+    expect(value.props.numberOfLines).toBe(numberOfLines);
+    expect(value.props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+  }
+);

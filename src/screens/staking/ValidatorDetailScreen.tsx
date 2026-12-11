@@ -28,7 +28,10 @@ import { ListEmptyState } from '@/components/common/ListEmptyState';
 import { CapabilityGate } from '@/components/network/CapabilityGate';
 import { SaturationBar } from '@/components/staking/SaturationBar';
 import { stakeBlockText } from '@/components/staking/stakeFlow';
-import { useSignerCheck } from '@/components/staking/StakingFlowParts';
+import {
+  SummaryRow,
+  useSignerCheck,
+} from '@/components/staking/StakingFlowParts';
 import { StakingBadge } from '@/components/staking/StakingBadge';
 import {
   formatBaseUnits,
@@ -42,6 +45,11 @@ import {
   useGatingEligibility,
   type Eligibility,
 } from '@/components/staking/hooks';
+import {
+  ROW_ITEM,
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
@@ -175,40 +183,11 @@ function ValidatorDetail() {
   );
 }
 
-function Row({
-  label,
-  value,
-  note,
-  tone,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  tone?: 'warning' | 'error';
-}) {
-  const styles = useThemedStyles(createStyles);
-  return (
-    <View
-      style={styles.row}
-      accessible
-      accessibilityLabel={`${label}: ${value}${note ? `, ${note}` : ''}`}
-    >
-      <Text style={styles.label}>{label}</Text>
-      <View style={styles.valueColumn}>
-        <Text
-          style={[
-            styles.value,
-            tone === 'warning' && styles.warning,
-            tone === 'error' && styles.error,
-          ]}
-          numberOfLines={2}
-        >
-          {value}
-        </Text>
-        {note ? <Text style={styles.note}>{note}</Text> : null}
-      </View>
-    </View>
-  );
+/** A summary row whose value has at most two lines at the default text size. */
+function Row(
+  props: Omit<React.ComponentProps<typeof SummaryRow>, 'valueLines'>
+) {
+  return <SummaryRow {...props} valueLines={2} />;
 }
 
 function Section({
@@ -258,6 +237,7 @@ const ELIGIBILITY: Record<Eligibility, string> = {
 
 function Details({ validator }: { validator: Validator }) {
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
   const config = useCurrentNetworkConfig();
   const locale = useMemo(() => resolveLocale(), []);
@@ -453,8 +433,19 @@ function Details({ validator }: { validator: Validator }) {
           ).ok;
           return (
             <View key={pool.poolAppId.toString()} style={styles.pool}>
-              <View style={styles.poolHeader}>
-                <Text style={styles.poolTitle} numberOfLines={1}>
+              <View
+                style={[
+                  styles.poolHeader,
+                  enlarged && styles.poolHeaderWrapped,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.poolTitle,
+                    enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
+                  ]}
+                  numberOfLines={enlarged ? undefined : 1}
+                >
                   Pool {pool.poolId.toString()} · app{' '}
                   {pool.poolAppId.toString()}
                 </Text>
@@ -565,23 +556,6 @@ const createStyles = (theme: Theme) =>
       textTransform: 'uppercase',
       marginBottom: 4,
     },
-    row: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
-      paddingVertical: 6,
-      gap: 12,
-    },
-    label: { fontSize: 14, color: theme.colors.textSecondary },
-    valueColumn: { flexShrink: 1, alignItems: 'flex-end' },
-    value: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.text,
-      textAlign: 'right',
-    },
-    warning: { color: theme.colors.warning },
-    error: { color: theme.colors.error },
     note: {
       fontSize: 12,
       color: theme.colors.textMuted,
@@ -595,8 +569,10 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
     },
     poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    // Above the default text size the badge moves below a title it doesn't
+    // fit beside, so the app id stays whole.
+    poolHeaderWrapped: { flexWrap: 'wrap' },
     poolTitle: {
-      flex: 1,
       fontSize: 14,
       fontWeight: '600',
       color: theme.colors.text,

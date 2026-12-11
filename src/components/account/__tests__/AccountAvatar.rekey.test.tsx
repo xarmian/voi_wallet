@@ -153,3 +153,22 @@ it.each([24, 40, 80])(
     );
   }
 );
+
+// The initials are sized from the circle, which doesn't grow with the text.
+it.each([true, false])(
+  'never enlarges the initials with the text (generated %s)',
+  async (fallbackToGenerated) => {
+    jest.mocked(useRekeyState).mockReturnValue({
+      status: 'loaded',
+      isRekeyed: false,
+    } as ReturnType<typeof useRekeyState>);
+    const view = await render(
+      <AccountAvatar
+        address="SOURCE"
+        useEnvoiAvatar={false}
+        fallbackToGenerated={fallbackToGenerated}
+      />
+    );
+    expect(view.getByText('SO').props.maxFontSizeMultiplier).toBe(1);
+  }
+);

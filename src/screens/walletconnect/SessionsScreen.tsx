@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Alert,
   RefreshControl,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,6 +26,7 @@ import {
   truncateAddress,
 } from '@/services/walletconnect/utils';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { safeDappText, stripDappText } from '@/utils/signingSummary';
@@ -50,6 +52,8 @@ export default function SessionsScreen({ navigation }: Props) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { width: windowWidth } = useWindowDimensions();
+  const enlarged = useEnlargedText();
 
   useEffect(() => {
     loadSessions();
@@ -222,7 +226,19 @@ export default function SessionsScreen({ navigation }: Props) {
       >
         {sessions.length > 0 ? (
           <>
-            <Text style={styles.sectionTitle}>
+            <Text
+              style={styles.sectionTitle}
+              maxFontSizeMultiplier={
+                enlarged
+                  ? wordFitMultiplier(
+                      'Active Connections',
+                      20,
+                      // Less the list's padding, 16 on each side.
+                      windowWidth - 32
+                    )
+                  : undefined
+              }
+            >
               Active Connections ({sessions.length})
             </Text>
             {sessions.map(renderSessionItem)}

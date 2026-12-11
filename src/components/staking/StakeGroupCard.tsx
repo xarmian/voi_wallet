@@ -2,6 +2,12 @@ import React, { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
 import { GlassButton } from '@/components/common/GlassButton';
+import {
+  ROW_ITEM,
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
+import { useCardWordFit } from './useCardWordFit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { RewardsFigure } from '@/services/reti/history';
@@ -60,6 +66,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
   onClaim,
 }: StakeGroupCardProps) {
   const styles = useThemedStyles(createStyles);
+  const wordFit = useCardWordFit();
   const title = name ?? `Validator #${group.validatorId}`;
   const staked = `${formatBaseUnits(group.staked, 6, 6, locale)} ${nativeToken}`;
   const rewards = rewardsText(group.rewards, nativeToken, locale);
@@ -90,7 +97,10 @@ export const StakeGroupCard = memo(function StakeGroupCard({
         </Text>
         <View style={styles.row}>
           <Text style={styles.label}>Staked</Text>
-          <Text style={styles.value}>
+          <Text
+            style={styles.value}
+            maxFontSizeMultiplier={wordFit(staked, 14)}
+          >
             {staked}
             {group.partial ? ' +' : ''}
           </Text>
@@ -98,7 +108,12 @@ export const StakeGroupCard = memo(function StakeGroupCard({
         <View style={styles.row}>
           <Text style={styles.label}>Rewards</Text>
           <View style={styles.valueColumn}>
-            <Text style={styles.value}>{rewards.value}</Text>
+            <Text
+              style={styles.value}
+              maxFontSizeMultiplier={wordFit(rewards.value, 14)}
+            >
+              {rewards.value}
+            </Text>
             {rewards.note ? (
               <Text style={styles.note}>{rewards.note}</Text>
             ) : null}
@@ -107,7 +122,12 @@ export const StakeGroupCard = memo(function StakeGroupCard({
         {pending !== null && (
           <View style={styles.row}>
             <Text style={styles.label}>Pending reward token</Text>
-            <Text style={styles.value}>{pending}</Text>
+            <Text
+              style={styles.value}
+              maxFontSizeMultiplier={wordFit(pending, 14)}
+            >
+              {pending}
+            </Text>
           </View>
         )}
       </Pressable>
@@ -140,20 +160,28 @@ function PoolLine({
   onClaim?: (pool: StakePool) => void;
 }) {
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
+  const wordFit = useCardWordFit();
+  const balance = pool.info
+    ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
+    : "Couldn't read this pool";
   return (
     <View style={styles.pool}>
-      <View style={styles.poolHeader}>
-        <Text style={styles.poolTitle}>
+      <View style={[styles.poolHeader, enlarged && styles.poolHeaderWrapped]}>
+        <Text
+          style={[styles.poolTitle, enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM]}
+        >
           Pool {pool.key.poolId.toString()} · app{' '}
           {pool.key.poolAppId.toString()}
         </Text>
         <StakingBadge label="Verified" tone="success" />
       </View>
       <View style={styles.poolFooter}>
-        <Text style={styles.poolValue}>
-          {pool.info
-            ? `${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${nativeToken}`
-            : "Couldn't read this pool"}
+        <Text
+          style={styles.poolValue}
+          maxFontSizeMultiplier={wordFit(balance, 14)}
+        >
+          {balance}
         </Text>
         <View style={styles.poolActions}>
           {onClaim && pool.info && pool.info.rewardTokenBalance > 0n && (
@@ -220,7 +248,10 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
     },
     poolHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    poolTitle: { flex: 1, fontSize: 13, color: theme.colors.textSecondary },
+    // Above the default text size the badge moves below a title it doesn't
+    // fit beside, so the app id stays whole.
+    poolHeaderWrapped: { flexWrap: 'wrap' },
+    poolTitle: { fontSize: 13, color: theme.colors.textSecondary },
     poolValue: {
       flexShrink: 1,
       fontSize: 14,

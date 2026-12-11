@@ -5,6 +5,7 @@
  * figures wrap rather than truncate.
  */
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { ALGO, validatorWith } from '@/services/reti/__tests__/ruleFixtures';
 import { StakeGroupCard } from '../StakeGroupCard';
@@ -19,6 +20,17 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
 jest.mock('@/utils/haptics', () => ({ hapticImpact: jest.fn() }));
 jest.mock('@/hooks/useReducedMotion', () => ({
   useReducedMotion: () => false,
+}));
+
+let mockFontScale = 2;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
 }));
 
 const TOKEN = 99n;
@@ -150,4 +162,45 @@ describe('StakeGroupCard large text', () => {
       }))
     );
   });
+
+  it.each([1, 3.1])(
+    'caps the amounts where their digits would split (font scale %s)',
+    async (fontScale) => {
+      mockFontScale = fontScale;
+      const view = await card(groupWith(TOKEN, 250n), {
+        rewardToken: { unit: 'TKN', decimals: 2 },
+      });
+      const amounts = [...view.getAllByText(STAKED), view.getByText('2.5 TKN')];
+
+      expect(amounts).toHaveLength(3);
+      for (const { props } of amounts)
+        expect(props.maxFontSizeMultiplier).toEqual(
+          fontScale === 1 ? undefined : expect.any(Number)
+        );
+    }
+  );
 });
+
+it.each([
+  [1, undefined, { flexGrow: 1, width: 0 }],
+  [
+    2,
+    'wrap',
+    { flexGrow: 1, flexShrink: 0, flexBasis: 'auto', maxWidth: '100%' },
+  ],
+])(
+  'at font scale %s the pool header has flexWrap %s, so its app id stays whole',
+  async (fontScale, flexWrap, flex) => {
+    mockFontScale = fontScale;
+    const view = await card(groupWith(0n, 0n));
+    const title = view.getByText('Pool 1 · app 1000');
+
+    expect(StyleSheet.flatten(title.parent!.props.style).flexWrap).toBe(
+      flexWrap
+    );
+    const { fontSize, color, ...rest } = StyleSheet.flatten(title.props.style);
+    expect(fontSize).toBe(13);
+    expect(color).toBeTruthy();
+    expect(rest).toStrictEqual(flex);
+  }
+);

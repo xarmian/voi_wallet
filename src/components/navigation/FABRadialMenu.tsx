@@ -17,6 +17,7 @@ import {
   TouchableWithoutFeedback,
   TouchableOpacity,
   Text,
+  useWindowDimensions,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -30,6 +31,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
+import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { springConfigs } from '@/utils/animations';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useActiveAccount } from '@/store/walletStore';
@@ -37,7 +39,13 @@ import { useTotalUnreadCount } from '@/store/messagesStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { visibleFabItems, type FabItemId } from '@/navigation/tabVisibility';
 import { buildStackScreenParams } from './fabMenuParams';
-import { FAB_SIZE, fabBottomOffset } from './fabGeometry';
+import {
+  FAB_MENU_LABEL_SIZE,
+  FAB_SIZE,
+  fabBottomOffset,
+  fabMenuLayout,
+  type FabMenuLayout,
+} from './fabGeometry';
 
 // Menu item configuration
 interface MenuItem {
@@ -99,10 +107,6 @@ const MENU_ITEMS: MenuItem[] = [
   },
 ];
 
-// Vertical stack positioning constants
-const ITEM_HEIGHT = 52; // Height of each menu item including gap
-const ITEM_GAP = 12; // Gap between items
-const FIRST_ITEM_OFFSET = 80; // Distance from FAB center to first item
 const FAB_ICON_SIZE = 24; // Compass/close icon, proportional to FAB_SIZE
 
 // Individual menu item component
@@ -111,6 +115,7 @@ interface FABMenuItemProps {
   index: number;
   totalItems: number;
   menuProgress: SharedValue<number>;
+  layout: FabMenuLayout;
   onPress: () => void;
 }
 
@@ -119,17 +124,16 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
   index,
   totalItems,
   menuProgress,
+  layout,
   onPress,
 }) => {
   const { theme } = useTheme();
+  const enlarged = useEnlargedText();
 
   // Calculate vertical position - items stack upward from the FAB
   // Reverse index so first item in array appears at bottom of stack (closest to FAB)
   const reverseIndex = totalItems - 1 - index;
-  const targetY = -(
-    FIRST_ITEM_OFFSET +
-    reverseIndex * (ITEM_HEIGHT + ITEM_GAP)
-  );
+  const targetY = -(layout.firstOffset + reverseIndex * layout.step);
 
   const animatedStyle = useAnimatedStyle(() => {
     const progress = menuProgress.value;
@@ -158,7 +162,7 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
         onPress={onPress}
         accessibilityLabel={item.label}
         borderRadius={16}
-        style={styles.menuItemCard}
+        style={{ width: layout.cardWidth }}
         borderColor={theme.colors.border}
       >
         <View style={styles.menuItemContent}>
@@ -171,8 +175,14 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
             <Ionicons name={item.icon} size={20} color={theme.colors.primary} />
           </View>
           <Text
-            style={[styles.menuItemLabel, { color: theme.colors.text }]}
+            style={[
+              styles.menuItemLabel,
+              { color: theme.colors.text },
+              enlarged && styles.menuItemLabelEnlarged,
+            ]}
             numberOfLines={1}
+            {...(enlarged && FIT_ONE_LINE)}
+            maxFontSizeMultiplier={layout.maxFontSizeMultiplier}
           >
             {item.label}
           </Text>
@@ -221,6 +231,16 @@ export const FABRadialMenu: React.FC = () => {
     });
     return MENU_ITEMS.filter((item) => shown.includes(item.id));
   }, [networkConfig, swapEnabled, messagingEnabled, stakingEnabled]);
+
+  const { fontScale, width, height } = useWindowDimensions();
+  const layout = fabMenuLayout({
+    fontScale,
+    width,
+    height,
+    topInset: insets.top,
+    bottomInset: insets.bottom,
+    itemCount: visibleMenuItems.length,
+  });
 
   // Animation shared values
   const menuProgress = useSharedValue(0);
@@ -356,6 +376,7 @@ export const FABRadialMenu: React.FC = () => {
             index={index}
             totalItems={visibleMenuItems.length}
             menuProgress={menuProgress}
+            layout={layout}
             onPress={() => handleItemPress(item)}
           />
         ))}
@@ -451,9 +472,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  menuItemCard: {
-    width: 160,
-  },
   menuItemContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -467,8 +485,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   menuItemLabel: {
-    fontSize: 13,
+    fontSize: FAB_MENU_LABEL_SIZE,
     fontWeight: '600',
+  },
+  // The label takes what the icon leaves and fits it.
+  menuItemLabelEnlarged: {
+    flexShrink: 1,
   },
   unreadBadge: {
     position: 'absolute',

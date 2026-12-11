@@ -1,6 +1,12 @@
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  useWindowDimensions,
+} from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { TransactionInfo, AssetBalance, AssetParams } from '@/types/wallet';
@@ -8,6 +14,13 @@ import { Arc200TokenMetadata } from '@/services/mimir';
 import { formatNativeBalance, formatAssetBalance } from '@/utils/bigint';
 import TransactionAddressDisplay from './TransactionAddressDisplay';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
+import {
+  FIT_ONE_LINE,
+  ROW_ITEM,
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+  wordFitMultiplier,
+} from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -37,6 +50,13 @@ const TransactionListItem = React.memo(
     const styles = useThemedStyles(createStyles);
     const themeColors = useThemeColors();
     const { theme } = useTheme();
+    const enlarged = useEnlargedText();
+    const { width: windowWidth } = useWindowDimensions();
+    // The type's line: the window less the list's padding (spacing.md) and the
+    // row's (spacing.lg) on each side, the row's border (3), the asset icon and
+    // its margin (48 + spacing.md), the type's icon (20) and the chevron (20).
+    const typeWidth =
+      windowWidth - 3 * theme.spacing.md - 2 * theme.spacing.lg - 91;
 
     const isOutgoing = transaction.from === activeAccountAddress;
 
@@ -250,6 +270,7 @@ const TransactionListItem = React.memo(
 
     const amountStyle = [
       styles.transactionAmount,
+      enlarged && styles.transactionAmountEnlarged,
       isOutgoing ? styles.outgoingAmount : styles.incomingAmount,
       status === 'pending' && styles.pendingAmount,
     ];
@@ -278,9 +299,12 @@ const TransactionListItem = React.memo(
           </View>
 
           <View style={styles.details}>
-            <View style={styles.header}>
+            <View style={[styles.header, enlarged && styles.headerWrapped]}>
               <View
-                style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}
+                style={[
+                  styles.typeGroup,
+                  enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
+                ]}
               >
                 <Ionicons
                   name={getTransactionTypeIcon(transaction.type) as any}
@@ -288,7 +312,21 @@ const TransactionListItem = React.memo(
                   color={getTransactionTypeColor(transaction.type)}
                   style={{ marginRight: 4 }}
                 />
-                <Text style={styles.transactionType}>
+                <Text
+                  style={[
+                    styles.transactionType,
+                    enlarged ? styles.shrink : ROW_ITEM,
+                  ]}
+                  maxFontSizeMultiplier={
+                    enlarged
+                      ? wordFitMultiplier(
+                          formatTransactionType(transaction.type),
+                          16,
+                          typeWidth
+                        )
+                      : undefined
+                  }
+                >
                   {formatTransactionType(transaction.type)}
                 </Text>
                 {status !== 'confirmed' && (
@@ -312,7 +350,18 @@ const TransactionListItem = React.memo(
             </View>
 
             {transaction.type === 'application-call' ? (
-              <Text style={styles.applicationCall}>
+              <Text
+                style={styles.applicationCall}
+                maxFontSizeMultiplier={
+                  enlarged
+                    ? wordFitMultiplier(
+                        String(transaction.applicationId ?? ''),
+                        14,
+                        typeWidth
+                      )
+                    : undefined
+                }
+              >
                 {transaction.applicationId
                   ? `App ${transaction.applicationId}`
                   : 'App Call'}
@@ -327,7 +376,9 @@ const TransactionListItem = React.memo(
               />
             )}
 
-            <Text style={amountStyle}>{getTransactionAmount()}</Text>
+            <Text style={amountStyle} {...(enlarged && FIT_ONE_LINE)}>
+              {getTransactionAmount()}
+            </Text>
           </View>
 
           <Ionicons
@@ -401,17 +452,33 @@ const createStyles = (theme: Theme) =>
       alignItems: 'flex-start',
       marginBottom: theme.spacing.xs,
     },
+    // Above the default text size the date moves to a line of its own when it
+    // doesn't fit beside the type.
+    headerWrapped: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+    },
+    typeGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
     transactionType: {
       fontSize: 16,
       fontWeight: '700',
       color: theme.colors.text,
-      flex: 1,
+    },
+    shrink: {
+      flexShrink: 1,
     },
     transactionAmount: {
       fontSize: 18,
       fontWeight: '700',
       marginTop: theme.spacing.xs,
       alignSelf: 'flex-start',
+    },
+    // The amount is fitted to its box, which is all the width beside the icon.
+    transactionAmountEnlarged: {
+      alignSelf: 'stretch',
     },
     outgoingAmount: {
       color: theme.colors.error,

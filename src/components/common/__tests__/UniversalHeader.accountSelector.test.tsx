@@ -34,6 +34,11 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => ({ nativeToken: 'VOI' }),
 }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
+// The default text size (jest's own is 2); large text has its own layout test.
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+}));
 
 const layout = (width: number) => ({
   nativeEvent: { layout: { x: 0, y: 0, width, height: 40 } },

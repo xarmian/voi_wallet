@@ -38,6 +38,17 @@ jest.mock('react-native-safe-area-context', () => ({
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('expo-image', () => ({ Image: 'Image' }));
 
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
+
 type ScreenProps = React.ComponentProps<typeof SessionsScreen>;
 
 const INVISIBLE = /[\u200b\u2028\u2029\ufeff\u202e]/;
@@ -91,6 +102,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  mockFontScale = 1;
 });
 
 describe("the sessions list shows each dApp's name, URL and description as safe text", () => {
@@ -186,3 +198,26 @@ describe("the sessions list shows each dApp's name, URL and description as safe 
     expect(screen.getByText(longUrl)).toBeTruthy();
   });
 });
+
+// 'Connections' is 11 characters of at most 0.62 x 20 each, on a line of the
+// window's 390 less the 16 either side: it fits up to 2.62 times its size.
+it.each([
+  [1, undefined],
+  [3.1, 358 / (11 * 20 * 0.62)],
+])(
+  'at font scale %s the section title is enlarged at most %s times',
+  async (fontScale, multiplier) => {
+    mockFontScale = fontScale;
+    const screen = await renderScreen([
+      sessionWith('one', { name: 'Dapp', url: '', description: '', icons: [] }),
+    ]);
+    const { maxFontSizeMultiplier } = screen.getByText(
+      'Active Connections (1)'
+    ).props;
+    if (multiplier === undefined) {
+      expect(maxFontSizeMultiplier).toBeUndefined();
+    } else {
+      expect(maxFontSizeMultiplier).toBeCloseTo(multiplier, 5);
+    }
+  }
+);

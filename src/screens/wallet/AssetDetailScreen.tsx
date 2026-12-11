@@ -16,6 +16,12 @@ import { useRoute, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import {
+  FIT_ONE_LINE,
+  ROW_ITEM,
+  WRAPPED_ROW_ITEM,
+  useEnlargedText,
+} from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { TransactionInfo, AssetBalance } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
@@ -98,6 +104,7 @@ export default function AssetDetailScreen() {
 function AssetDetailContent() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
   const themeColors = useThemeColors();
   const { theme } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
@@ -604,16 +611,34 @@ function AssetDetailContent() {
           <View style={styles.transactionContent}>
             <View style={styles.transactionHeader}>
               <View style={styles.transactionInfo}>
-                <View style={styles.transactionTypeRow}>
-                  <Ionicons
-                    name={getTransactionTypeIcon(tx.type) as any}
-                    size={16}
-                    color={getTransactionTypeColor(tx.type, isOutgoing)}
-                    style={{ marginRight: 4 }}
-                  />
-                  <Text style={styles.transactionType}>
-                    {formatTransactionType(tx.type)}
-                  </Text>
+                <View
+                  style={[
+                    styles.transactionTypeRow,
+                    enlarged && styles.rowWrapped,
+                  ]}
+                >
+                  {/* The type keeps its icon beside it on its line */}
+                  <View
+                    style={[
+                      styles.transactionTypeGroup,
+                      enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM,
+                    ]}
+                  >
+                    <Ionicons
+                      name={getTransactionTypeIcon(tx.type) as any}
+                      size={16}
+                      color={getTransactionTypeColor(tx.type, isOutgoing)}
+                      style={{ marginRight: 4 }}
+                    />
+                    <Text
+                      style={[
+                        styles.transactionType,
+                        enlarged ? styles.shrink : ROW_ITEM,
+                      ]}
+                    >
+                      {formatTransactionType(tx.type)}
+                    </Text>
+                  </View>
                   {tx.type !== 'application-call' && (
                     <View
                       style={[
@@ -647,8 +672,13 @@ function AssetDetailContent() {
                 />
               </View>
             </View>
-            <View style={styles.transactionAmountContainer}>
-              <View style={styles.amountRow}>
+            <View
+              style={[
+                styles.transactionAmountContainer,
+                enlarged && styles.rowWrapped,
+              ]}
+            >
+              <View style={enlarged ? WRAPPED_ROW_ITEM : ROW_ITEM}>
                 <Text
                   style={[
                     styles.transactionAmountText,
@@ -658,8 +688,9 @@ function AssetDetailContent() {
                         : themeColors.success,
                     },
                   ]}
-                  numberOfLines={1}
-                  ellipsizeMode="tail"
+                  {...(enlarged
+                    ? FIT_ONE_LINE
+                    : ({ numberOfLines: 1, ellipsizeMode: 'tail' } as const))}
                 >
                   {isOutgoing ? '-' : '+'}
                   {(() => {
@@ -746,7 +777,7 @@ function AssetDetailContent() {
               </View>
 
               <Text style={styles.balanceLabel}>Balance</Text>
-              <Text style={styles.balance}>
+              <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
                 {getAssetBalance()} {asset?.symbol || assetName}
               </Text>
               <Text style={styles.balanceUsd}>
@@ -1176,6 +1207,19 @@ const createStyles = (theme: Theme) =>
       minWidth: 0,
       paddingRight: theme.spacing.sm,
     },
+    // Above the default text size the badge and the date move to a line of
+    // their own when they don't fit beside the type and the amount.
+    rowWrapped: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+    },
+    shrink: {
+      flexShrink: 1,
+    },
+    transactionTypeGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
     transactionTypeRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1185,7 +1229,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '700',
       color: theme.colors.text,
-      flex: 1,
     },
     statusBadge: {
       paddingHorizontal: theme.spacing.xs,
@@ -1225,9 +1268,6 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'flex-end',
-    },
-    amountRow: {
-      flex: 1,
     },
     transactionAmountText: {
       fontSize: 18,

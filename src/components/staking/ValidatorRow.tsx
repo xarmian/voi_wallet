@@ -1,11 +1,13 @@
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
+import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import type { Constraints, Validator } from '@/services/reti/decode';
 import { saturationBps, validatorBadges } from '@/services/reti/rules';
 import { StakingBadge } from './StakingBadge';
+import { useCardWordFit } from './useCardWordFit';
 import { SaturationBar } from './SaturationBar';
 import { formatBaseUnits, formatBps, formatCommission } from './format';
 
@@ -30,6 +32,9 @@ export const ValidatorRow = memo(function ValidatorRow({
   onPress,
 }: ValidatorRowProps) {
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
+  const wordFit = useCardWordFit();
+  const figureLines = enlarged ? undefined : 1;
   const title = name ?? `Validator #${validator.id}`;
   const badges = constraints
     ? validatorBadges(validator, constraints, nowSeconds)
@@ -58,11 +63,15 @@ export const ValidatorRow = memo(function ValidatorRow({
           <Text style={styles.id}>#{validator.id.toString()}</Text>
         ) : null}
       </View>
-      <View style={styles.figures}>
-        <Text style={styles.figure} numberOfLines={1}>
+      <View style={[styles.figures, enlarged && styles.figuresWrapped]}>
+        <Text style={styles.figure} numberOfLines={figureLines}>
           Commission <Text style={styles.value}>{commission}</Text>
         </Text>
-        <Text style={styles.figure} numberOfLines={1}>
+        <Text
+          style={styles.figure}
+          numberOfLines={figureLines}
+          maxFontSizeMultiplier={wordFit(minimum, 13)}
+        >
           Min <Text style={styles.value}>{minimum}</Text>
         </Text>
       </View>
@@ -108,6 +117,9 @@ const createStyles = (theme: Theme) =>
       marginTop: 6,
       gap: 12,
     },
+    // Above the default text size the minimum moves below a commission it
+    // doesn't fit beside, instead of both truncating.
+    figuresWrapped: { flexWrap: 'wrap', rowGap: 2 },
     figure: { flexShrink: 1, fontSize: 13, color: theme.colors.textSecondary },
     value: { color: theme.colors.text, fontWeight: '600' },
     saturation: { marginTop: 8, gap: 4 },

@@ -1,4 +1,5 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 
 import { FABRadialMenu } from '../FABRadialMenu';
@@ -38,6 +39,17 @@ jest.mock('@/store/messagesStore', () => ({
 }));
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
+
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 390,
+    height: 844,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
 
 describe('FABRadialMenu accessibility', () => {
   beforeEach(() => {
@@ -132,4 +144,30 @@ describe('FABRadialMenu accessibility', () => {
       'Open actions menu'
     );
   });
+});
+
+describe('FABRadialMenu items', () => {
+  afterEach(() => {
+    mockFontScale = 1;
+  });
+
+  it.each([
+    [1, 160, undefined, undefined],
+    [2, 320, 1, true],
+    [3.1, 358, 1, true],
+  ])(
+    'at font scale %s the card is %s wide and its label fits it',
+    async (fontScale, width, flexShrink, adjustsFontSizeToFit) => {
+      mockFontScale = fontScale;
+      const { getByLabelText, getByText } = await render(<FABRadialMenu />);
+      const label = getByText('Receive Tokens');
+
+      expect(
+        StyleSheet.flatten(getByLabelText('Receive Tokens').props.style).width
+      ).toBe(width);
+      expect(label.props.numberOfLines).toBe(1);
+      expect(label.props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+      expect(StyleSheet.flatten(label.props.style).flexShrink).toBe(flexShrink);
+    }
+  );
 });
