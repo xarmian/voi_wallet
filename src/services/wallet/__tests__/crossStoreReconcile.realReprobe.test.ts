@@ -6,6 +6,8 @@ let mockOrder: string[] = [];
 // When set, the removal-record write waits on it (simulates a slow storage
 // write that outlives the locked action's bound).
 let mockRecordWriteGate: Promise<void> | null = null;
+// When set, plain-storage reads of this one key reject.
+let mockFailedReadKey: string | null = null;
 const mockBlobRead = jest.fn();
 const mockPrune = jest.fn();
 
@@ -33,7 +35,10 @@ jest.mock('@/platform', () => {
       }),
     },
     storage: {
-      getItem: jest.fn(async (key: string) => mockKv.get(key) ?? null),
+      getItem: jest.fn(async (key: string) => {
+        if (key === mockFailedReadKey) throw new Error('storage read failed');
+        return mockKv.get(key) ?? null;
+      }),
       setItem: jest.fn(async (key: string, value: string) => {
         if (key === 'voi_reconcile_unexplained_removals' && mockRecordWriteGate)
           await mockRecordWriteGate;
@@ -81,6 +86,7 @@ beforeEach(() => {
   mockPresence = () => null;
   mockOrder = [];
   mockRecordWriteGate = null;
+  mockFailedReadKey = null;
   mockPrune.mockReset();
   mockBlobRead.mockReset();
   jest.restoreAllMocks();
@@ -276,5 +282,33 @@ it('keeps removal records after successful prune, with record before prune', asy
   expect(mockOrder).toEqual(['storage', 'prune']);
   await expect(AccountSecureStorage.readUnexplainedRemovals()).resolves.toEqual(
     [{ id: 'a', address: 'address-a', label: 'A' }]
+  );
+});
+
+it('skips the prune and keeps earlier records when reading them fails, then prunes on the next pass', async () => {
+  const recordsKey = 'voi_reconcile_unexplained_removals';
+  const stored = JSON.stringify({
+    old: { address: 'address-old', label: 'Earlier' },
+  });
+  mockKv.set(recordsKey, stored);
+
+  mockFailedReadKey = recordsKey;
+  try {
+    const failed = await reconcileCrossStoreHalfState();
+    expect(mockPrune).not.toHaveBeenCalled();
+    expect(failed.phantomAccountsPruned).toEqual([]);
+    expect(mockKv.get(recordsKey)).toBe(stored);
+  } finally {
+    mockFailedReadKey = null;
+  }
+
+  const retried = await reconcileCrossStoreHalfState();
+  expect(mockPrune).toHaveBeenCalledTimes(1);
+  expect(retried.phantomAccountsPruned).toEqual(['a']);
+  await expect(AccountSecureStorage.readUnexplainedRemovals()).resolves.toEqual(
+    [
+      { id: 'old', address: 'address-old', label: 'Earlier' },
+      { id: 'a', address: 'address-a', label: 'A' },
+    ]
   );
 });

@@ -5,6 +5,8 @@ let mockHeldWrite: { key: string; value: string; land: () => void } | undefined;
 let mockHoldNext = false;
 let mockHoldJournalNext = false;
 let mockLandJournal: (() => void) | undefined;
+// When set, plain-storage reads of this one key reject.
+let mockFailedReadKey: string | undefined;
 jest.mock('@/platform', () => ({
   crypto: {
     getRandomBytes: async (n: number) =>
@@ -36,7 +38,10 @@ jest.mock('@/platform', () => ({
     }),
   },
   storage: {
-    getItem: jest.fn(async (key: string) => mockPlainValues.get(key) ?? null),
+    getItem: jest.fn(async (key: string) => {
+      if (key === mockFailedReadKey) throw new Error('storage read failed');
+      return mockPlainValues.get(key) ?? null;
+    }),
     setItem: jest.fn(async (key: string, value: string) => {
       if (key === 'voi_unknown_secure_writes' && mockHoldJournalNext) {
         mockHoldJournalNext = false;
@@ -60,6 +65,7 @@ jest.mock('@/platform', () => ({
   biometrics: {},
   deviceId: {},
 }));
+import { storage } from '@/platform';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { WipeIncompleteError } from '../../../types/wallet';
 import {
@@ -106,6 +112,7 @@ beforeEach(() => {
   mockHeldWrite = undefined;
   mockHoldJournalNext = false;
   mockLandJournal = undefined;
+  mockFailedReadKey = undefined;
   // Tests seed the journal in storage directly; drop the in-memory desired state.
   (
     AccountSecureStorage as unknown as Record<string, unknown>
@@ -437,14 +444,43 @@ test('deleteAccount succeeds even when the cleanup records are corrupt', async (
   expect(mockSecureValues.has('voi_account_secret_one')).toBe(false);
 });
 
-test('recordUnexplainedRemovals replaces a corrupt map instead of blocking the prune', async () => {
-  mockPlainValues.set('voi_reconcile_unexplained_removals', '{not json');
-  await AccountSecureStorage.recordUnexplainedRemovals([
-    { id: 'a', address: 'ADDR', label: 'Main' },
-  ]);
-  expect(
-    JSON.parse(mockPlainValues.get('voi_reconcile_unexplained_removals')!)
-  ).toEqual({ a: { address: 'ADDR', label: 'Main' } });
+test.each(['{not json', 'null', '[]', '"text"'])(
+  'recordUnexplainedRemovals replaces a corrupt map instead of blocking the prune: %s',
+  async (corrupt) => {
+    mockPlainValues.set('voi_reconcile_unexplained_removals', corrupt);
+    await AccountSecureStorage.recordUnexplainedRemovals([
+      { id: 'a', address: 'ADDR', label: 'Main' },
+    ]);
+    expect(
+      JSON.parse(mockPlainValues.get('voi_reconcile_unexplained_removals')!)
+    ).toEqual({ a: { address: 'ADDR', label: 'Main' } });
+  }
+);
+
+test('recordUnexplainedRemovals keeps earlier records when reading them fails', async () => {
+  const recordsKey = 'voi_reconcile_unexplained_removals';
+  const stored = JSON.stringify({ old: { address: 'OLD', label: 'Earlier' } });
+  const added = [{ id: 'a', address: 'ADDR', label: 'Main' }];
+  mockPlainValues.set(recordsKey, stored);
+  const setItem = jest.mocked(storage.setItem);
+  setItem.mockClear();
+
+  mockFailedReadKey = recordsKey;
+  try {
+    await expect(
+      AccountSecureStorage.recordUnexplainedRemovals(added)
+    ).rejects.toThrow('storage read failed');
+  } finally {
+    mockFailedReadKey = undefined;
+  }
+  expect(setItem.mock.calls.map(([key]) => key)).not.toContain(recordsKey);
+  expect(mockPlainValues.get(recordsKey)).toBe(stored);
+
+  await AccountSecureStorage.recordUnexplainedRemovals(added);
+  expect(JSON.parse(mockPlainValues.get(recordsKey)!)).toEqual({
+    old: { address: 'OLD', label: 'Earlier' },
+    a: { address: 'ADDR', label: 'Main' },
+  });
 });
 
 test('clearAll still completes and drops the registry when it is corrupt', async () => {
