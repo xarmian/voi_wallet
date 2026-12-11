@@ -37,11 +37,16 @@ import {
   takeAccountSubscribeToken,
   isAccountSubscribeTokenCurrent,
 } from './subscribePass';
+import {
+  clearUnsubscribePending,
+  isUnsubscribePending,
+  markUnsubscribePending,
+} from './unsubscribeMarker';
 import Toast from 'react-native-toast-message';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { deviceId } from '../../platform';
-import { redactAddress } from '@/utils/logRedaction';
+import { redactAddress, redactError } from '@/utils/logRedaction';
 
 const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
 
@@ -119,6 +124,8 @@ class NotificationService {
     | null = null;
   private pendingNotificationTap: NotificationData | null = null;
   private pendingNotificationTapId: string | undefined = undefined;
+  /** The delete of this device's rows that is running, if any. */
+  private deviceRowsClear: Promise<boolean> | null = null;
 
   private constructor() {
     // Private constructor for singleton
@@ -143,11 +150,19 @@ class NotificationService {
       // async calls are returned, so the wipe waits for them (bounded) and
       // reports this reset if either rejects or does not finish. The web
       // build has none of these (its module throws UnavailabilityError).
+      // The push server still holds this device's subscriptions: a marker,
+      // started before the native clear can throw and waited for like the two
+      // calls, has them deleted now or by a later launch. The server request
+      // itself is never waited for, since a wipe works offline.
       registerWipeReset('notifications', () => {
         instance.clearPendingNotificationTap();
         if (Platform.OS === 'web') return;
+        const marked = instance.requestDeviceRowsClear();
+        // Still reported through Promise.all; this only covers a throw below.
+        marked.catch(() => {});
         Notifications.clearLastNotificationResponse();
         return Promise.all([
+          marked,
           Notifications.dismissAllNotificationsAsync(),
           Notifications.setBadgeCountAsync(0),
         ]);
@@ -178,6 +193,10 @@ class NotificationService {
     // Get unique device ID and configure Supabase client with it
     this.deviceId = await deviceId.getDeviceId();
     setDeviceId(this.deviceId);
+
+    // Finish a clear an earlier wipe could not. Not awaited: startup does not
+    // wait for the server.
+    void this.ensureDeviceRowsCleared();
 
     // Set up notification listeners
     this.setupListeners();
@@ -436,6 +455,7 @@ class NotificationService {
     address: string,
     preferences: Partial<NotificationPreferences> = {}
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     // Validate address parameter to prevent data corruption
     const validatedAddress = this.validateAddress(address, 'subscribeAccount');
     if (!validatedAddress) {
@@ -448,6 +468,11 @@ class NotificationService {
     const supabase = getSupabaseClient();
     if (!supabase || !this.deviceId) {
       console.warn('Cannot subscribe: Supabase or device ID not available');
+      return false;
+    }
+
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn('Cannot subscribe: subscriptions are being cleared');
       return false;
     }
 
@@ -514,6 +539,7 @@ class NotificationService {
     accounts: AccountMetadata[],
     subscribeToken: number = takeAccountSubscribeToken()
   ): Promise<void> {
+    const epoch = wipeEpoch();
     if (accounts.length === 0) return;
 
     const supabase = getSupabaseClient();
@@ -521,6 +547,13 @@ class NotificationService {
     if (!supabase || !deviceId) {
       console.warn(
         'Cannot subscribe accounts: Supabase or device ID not available'
+      );
+      return;
+    }
+
+    if (!(await this.ensureDeviceRowsCleared())) {
+      console.warn(
+        'Cannot subscribe accounts: subscriptions are being cleared'
       );
       return;
     }
@@ -631,10 +664,11 @@ class NotificationService {
 
     // Re-check the abort token as late as possible: the accounts array is a
     // snapshot taken before the read above, and an unmount or a deleteAccount
-    // since then means this write would resurrect a subscription.
-    if (!isAccountSubscribeTokenCurrent(subscribeToken)) {
+    // since then means this write would resurrect a subscription. So does a
+    // wipe.
+    if (!isAccountSubscribeTokenCurrent(subscribeToken) || wipedSince(epoch)) {
       console.log(
-        '[NotificationService] Subscribe pass superseded (teardown or account deletion); skipping write'
+        '[NotificationService] Subscribe pass superseded (teardown, account deletion or wipe); skipping write'
       );
       return;
     }
@@ -713,6 +747,7 @@ class NotificationService {
     address: string,
     keep: NotificationPreferences
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     const validatedAddress = this.validateAddress(address, 'disableAccount');
     if (!validatedAddress) {
       console.error(
@@ -724,6 +759,11 @@ class NotificationService {
     const supabase = getSupabaseClient();
     if (!supabase || !this.deviceId) {
       console.warn('Cannot disable: Supabase or device ID not available');
+      return false;
+    }
+
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn('Cannot disable: subscriptions are being cleared');
       return false;
     }
 
@@ -768,6 +808,7 @@ class NotificationService {
     address: string,
     preferences: Partial<NotificationPreferences>
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     // Validate address parameter
     const validatedAddress = this.validateAddress(address, 'updatePreferences');
     if (!validatedAddress) {
@@ -779,6 +820,13 @@ class NotificationService {
 
     const supabase = getSupabaseClient();
     if (!supabase || !this.deviceId) return false;
+
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn(
+        'Cannot update preferences: subscriptions are being cleared'
+      );
+      return false;
+    }
 
     const updates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -931,6 +979,71 @@ class NotificationService {
   }
 
   // Private methods
+
+  /**
+   * Record that this device's rows must go, then start deleting them. Resolves
+   * once the marker is stored, without waiting for the server; rejects when it
+   * could not be stored. Without a device id the marker alone has the next
+   * launch do it.
+   */
+  private async requestDeviceRowsClear(): Promise<void> {
+    await markUnsubscribePending();
+    if (this.deviceId) void this.clearDeviceRows();
+  }
+
+  /**
+   * True when no clear of this device's rows is pending, finishing a pending
+   * one first. A caller that writes rows must not write on false: the clear is
+   * retried later and would delete them. The marker is read on every call,
+   * since a wipe can set it at any time. Never rejects.
+   */
+  private async ensureDeviceRowsCleared(): Promise<boolean> {
+    if (this.deviceRowsClear) return this.deviceRowsClear;
+    try {
+      if (!(await isUnsubscribePending())) return true;
+    } catch (error) {
+      console.warn(
+        '[NotificationService] Reading the unsubscribe marker failed:',
+        redactError(error)
+      );
+      return false;
+    }
+    return this.clearDeviceRows();
+  }
+
+  /**
+   * Delete this device's rows, then the marker. One at a time; never rejects.
+   * The request has no deadline: one given up on could still reach the server
+   * after a retry succeeded, and delete rows written since.
+   */
+  private clearDeviceRows(): Promise<boolean> {
+    this.deviceRowsClear ??= this.runDeviceRowsClear().finally(() => {
+      this.deviceRowsClear = null;
+    });
+    return this.deviceRowsClear;
+  }
+
+  private async runDeviceRowsClear(): Promise<boolean> {
+    try {
+      const supabase = getSupabaseClient();
+      if (!supabase || !this.deviceId) return false;
+
+      const { error } = await supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .delete()
+        .eq('device_id', this.deviceId);
+      if (error) throw error;
+      await clearUnsubscribePending();
+      return true;
+    } catch (error) {
+      console.warn(
+        "[NotificationService] Clearing this device's subscriptions failed:",
+        redactError(error)
+      );
+      return false;
+    }
+  }
 
   /** Map a stored `account_subscriptions` row to preferences. */
   private rowToPreferences(

@@ -705,6 +705,14 @@ describe('the notifications reset', () => {
     expect(mockPlain.has('voi_wipe_intent')).toBe(false);
   });
 
+  test('the push unsubscribe marker survives the sweep, and the wipe is complete', async () => {
+    seed(WIPED);
+    const { wipe } = loadWipeWithNotifications();
+    await expect(wipe.wipeAllLocalData()).resolves.toBeUndefined();
+    expect(mockPlain.get('voi_push_unsubscribe_pending')).toBe('1');
+    expect(mockPlain.has('voi_wipe_intent')).toBe(false);
+  });
+
   test.each([
     ['dismissing the delivered notifications', () => mockDismissAll],
     ['clearing the badge', () => mockSetBadgeCount],
