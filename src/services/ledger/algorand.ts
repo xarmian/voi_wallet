@@ -623,6 +623,15 @@ class LedgerAlgorandService {
       ) {
         return new LedgerUserRejectedError('Action rejected on Ledger device');
       }
+      if (
+        error instanceof LockedDeviceError ||
+        error.statusCode === StatusCodes.LOCKED_DEVICE
+      ) {
+        return new LedgerAccountError(
+          'Ledger device is locked',
+          'LEDGER_DEVICE_LOCKED'
+        );
+      }
       return new LedgerAccountError(
         `Ledger transport error: ${error.message}`,
         `LEDGER_STATUS_${error.statusCode}`
