@@ -1,7 +1,10 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { AccountType, AccountMetadata, Wallet } from '@/types/wallet';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
-import { networkRekeyStatus } from '@/services/wallet/networkRekeyStatus';
+import {
+  networkRekeyStatus,
+  REKEY_STATUS_TTL,
+} from '@/services/wallet/networkRekeyStatus';
 import { useWalletStore } from '../walletStore';
 import { useControlledByNotice } from '../useControlledByNotice';
 
@@ -44,6 +47,34 @@ const paint = () =>
   act(async () => {
     await jest.advanceTimersByTimeAsync(40);
   });
+type Answer = { isRekeyed: boolean; authAddress?: string };
+const reads: {
+  resolve: (answer: Answer) => void;
+  reject: (error: Error) => void;
+}[] = [];
+const settle = (answer: Answer | Error) =>
+  act(async () => {
+    for (const read of reads.splice(0)) {
+      if (answer instanceof Error) read.reject(answer);
+      else read.resolve(answer);
+    }
+  });
+/** Holds every later status read until `settle`. */
+function holdReads() {
+  mockLookup.mockImplementation(
+    () =>
+      new Promise<Answer>((resolve, reject) => {
+        reads.push({ resolve, reject });
+      })
+  );
+}
+/** Lets the statuses expire and their re-read start. */
+const expire = async () => {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(REKEY_STATUS_TTL);
+  });
+  await paint();
+};
 beforeEach(() => {
   jest.useFakeTimers();
   networkRekeyStatus.invalidate();
@@ -52,8 +83,10 @@ beforeEach(() => {
     .mockResolvedValue({ isRekeyed: true, authAddress: 'AUTH' });
   probe.mockReset().mockResolvedValue(true);
 });
-afterEach(() => {
+afterEach(async () => {
   networkRekeyStatus.invalidate();
+  // A read left held would keep its place in the service's queue.
+  await settle({ isRekeyed: false });
   jest.useRealTimers();
 });
 
@@ -223,14 +256,14 @@ it('retains auth projections on unrelated wallet edits and cancels before paint'
   expect(probe).not.toHaveBeenCalled();
 });
 
-it('keeps a probe result when a status refresh briefly drops the controller', async () => {
+it('keeps a probe result when an invalidation briefly drops the controller', async () => {
   select('ACTIVE', account('AUTH', AccountType.REKEYED));
   const { result, unmount } = await renderHook(useControlledByNotice);
   await paint();
   await paint();
   expect(result.current.map((n) => n.address)).toEqual(['AUTH']);
   expect(probe).toHaveBeenCalledTimes(1);
-  // A cache expiry: statuses read UNKNOWN until the refetch lands.
+  // An invalidation: statuses read UNKNOWN until the refetch lands.
   await act(async () => networkRekeyStatus.invalidate());
   expect(result.current).toEqual([]);
   await paint();
@@ -303,5 +336,66 @@ it('a late rejection from an earlier A never unblocks a duplicate probe of the c
   await paint();
   // The new A probe is still in flight, so no duplicate read starts.
   expect(probe).toHaveBeenCalledTimes(calls);
+  await unmount();
+});
+
+it.each([
+  ['the same', { isRekeyed: true, authAddress: 'AUTH' }, ['AUTH']],
+  ['not rekeyed', { isRekeyed: false }, []],
+  ['a failure', new Error('offline'), []],
+])(
+  'stays while an expired status is read again, then follows the answer: %s',
+  async (_name, answer, expected) => {
+    select();
+    const { result, unmount } = await renderHook(useControlledByNotice);
+    await paint();
+    const shown = () => result.current.map((n) => n.address);
+    expect(shown()).toEqual(['AUTH']);
+    holdReads();
+    await expire();
+    expect(reads).toHaveLength(2);
+    expect(shown()).toEqual(['AUTH']);
+    await settle(answer);
+    expect(shown()).toEqual(expected);
+    await unmount();
+  }
+);
+
+it('never shows one account the answer held for another', async () => {
+  select();
+  const { result, unmount } = await renderHook(useControlledByNotice);
+  await paint();
+  holdReads();
+  await expire();
+  expect(result.current.map((n) => n.address)).toEqual(['AUTH']);
+  await act(async () => select('OTHER'));
+  expect(result.current).toEqual([]);
+  await paint();
+  await settle({ isRekeyed: false });
+  expect(result.current).toEqual([]);
+  // Back on the first account: its expired answer is not brought back.
+  holdReads();
+  await expire();
+  await act(async () => select('ACTIVE'));
+  expect(result.current).toEqual([]);
+  await unmount();
+});
+
+it('starts empty on a new mount after the status expired', async () => {
+  select();
+  const first = await renderHook(useControlledByNotice);
+  await paint();
+  expect(first.result.current.map((n) => n.address)).toEqual(['AUTH']);
+  await first.unmount();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(REKEY_STATUS_TTL);
+  });
+  holdReads();
+  const { result, unmount } = await renderHook(useControlledByNotice);
+  await paint();
+  expect(reads).toHaveLength(2);
+  expect(result.current).toEqual([]);
+  await settle({ isRekeyed: true, authAddress: 'AUTH' });
+  expect(result.current.map((n) => n.address)).toEqual(['AUTH']);
   await unmount();
 });

@@ -1,4 +1,5 @@
 import React from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { render, fireEvent } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
 import ControlledByNotice from '../ControlledByNotice';
@@ -8,6 +9,7 @@ import { copyToClipboard } from '@/utils/clipboard';
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate }),
+  NavigationContext: require('react').createContext(undefined),
 }));
 jest.mock('@/store/useControlledByNotice', () => ({
   useControlledByNotice: jest.fn(),
@@ -63,4 +65,32 @@ it('has no notice without positive evidence', async () => {
   notices.mockReturnValue([]);
   const screen = await render(<ControlledByNotice />);
   expect(screen.queryByText(/controlled by/)).toBeNull();
+});
+it('says every notice to a screen reader, from a region that is there before them', async () => {
+  const speak = jest.mocked(
+    AccessibilityInfo.announceForAccessibilityWithOptions
+  );
+  notices.mockReturnValue([]);
+  const screen = await render(<ControlledByNotice />);
+  const regions = () =>
+    screen.container.queryAll(
+      (node) => node.props.accessibilityLiveRegion === 'polite'
+    );
+  const [region] = regions();
+  expect(region.children).toEqual([]);
+  expect(speak).not.toHaveBeenCalled();
+  notices.mockReturnValue([
+    { address, networks: [NetworkId.VOI_MAINNET], showNetworks: true },
+    {
+      address: 'OTHERADDRESS',
+      networks: [NetworkId.ALGORAND_MAINNET],
+      showNetworks: true,
+    },
+  ]);
+  await screen.rerender(<ControlledByNotice />);
+  expect(speak.mock.calls.map(([text]) => text)).toEqual([
+    "This account is controlled by AUTHAD...RESS, and that key hasn't been backed up yet. (Voi Network) This account is controlled by OTHERA...RESS, and that key hasn't been backed up yet. (Algorand)",
+  ]);
+  expect(regions()).toEqual([region]);
+  expect(region.children).toHaveLength(2);
 });

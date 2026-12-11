@@ -21,6 +21,10 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
+import { StatusRegion } from '@/components/common/StatusRegion';
+
+const MESSAGE =
+  "We couldn't refresh your accounts. Some accounts may not be showing.";
 
 interface Props {
   /** The last wallet load could not tell whether (or which) accounts exist. */
@@ -40,39 +44,43 @@ export default function WalletLoadFailedBanner({
   // The failure count the user dismissed; a newer failure shows the notice again.
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 
-  if (!walletLoadFailed || dismissedAt === failureCount) return null;
+  const shown = walletLoadFailed && dismissedAt !== failureCount;
 
   return (
-    <GlassCard
-      variant="light"
-      style={styles.card}
-      testID="home-wallet-load-failed-banner"
-    >
-      <View style={styles.row}>
-        <Ionicons name="warning" size={20} style={styles.icon} />
-        <View style={styles.textContainer}>
-          <Text style={styles.message}>
-            We couldn&apos;t refresh your accounts. Some accounts may not be
-            showing.
-          </Text>
-          <TouchableOpacity
-            onPress={onTryAgain}
-            accessibilityRole="button"
-            accessibilityLabel="Try again"
-          >
-            <Text style={styles.action}>Try again</Text>
-          </TouchableOpacity>
-        </View>
-        <TouchableOpacity
-          onPress={() => setDismissedAt(failureCount)}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss"
-          hitSlop={12}
+    <StatusRegion message={shown ? MESSAGE : null} occurrence={failureCount}>
+      {shown && (
+        <GlassCard
+          variant="light"
+          style={styles.card}
+          testID="home-wallet-load-failed-banner"
         >
-          <Ionicons name="close" size={18} style={styles.dismiss} />
-        </TouchableOpacity>
-      </View>
-    </GlassCard>
+          <View style={styles.row}>
+            <Ionicons name="warning" size={20} style={styles.icon} />
+            <View style={styles.textContainer}>
+              {/* New content for each failure: Android speaks a change only. */}
+              <Text key={failureCount} style={styles.message}>
+                {MESSAGE}
+              </Text>
+              <TouchableOpacity
+                onPress={onTryAgain}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+              >
+                <Text style={styles.action}>Try again</Text>
+              </TouchableOpacity>
+            </View>
+            <TouchableOpacity
+              onPress={() => setDismissedAt(failureCount)}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss"
+              hitSlop={12}
+            >
+              <Ionicons name="close" size={18} style={styles.dismiss} />
+            </TouchableOpacity>
+          </View>
+        </GlassCard>
+      )}
+    </StatusRegion>
   );
 }
 

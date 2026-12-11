@@ -1,6 +1,9 @@
 import { act, renderHook } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
-import { networkRekeyStatus } from '@/services/wallet/networkRekeyStatus';
+import {
+  networkRekeyStatus,
+  REKEY_STATUS_TTL,
+} from '@/services/wallet/networkRekeyStatus';
 import { invalidateRekeyStatus } from '@/services/wallet/rekeyStatusInvalidation';
 import { useNetworkRekeyStatus } from '../useNetworkRekeyStatus';
 import { useNetworkStore } from '../networkStore';
@@ -21,6 +24,9 @@ jest.mock('../networkStore', () => ({
 
 beforeEach(() => {
   jest.useFakeTimers();
+  useNetworkStore.setState({
+    availableNetworks: [NetworkId.VOI_MAINNET, NetworkId.ALGORAND_MAINNET],
+  });
   networkRekeyStatus.invalidate();
   mockLookup
     .mockReset()
@@ -84,4 +90,62 @@ it('cancels scheduled loading on unmount', async () => {
   await unmount();
   await jest.advanceTimersByTimeAsync(20);
   expect(mockLookup).not.toHaveBeenCalled();
+});
+
+it('keeps an expired entry whose timer has not fired, but never starts from one', async () => {
+  const shown = await renderHook(() => useNetworkRekeyStatus('SOURCE'));
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(20);
+  });
+  expect(shown.result.current.delegatedEverywhere).toBe(true);
+  // Past the expiry without running timers; only one entry is dropped.
+  jest.setSystemTime(Date.now() + REKEY_STATUS_TTL);
+  await act(async () => {
+    networkRekeyStatus.store.setState((state) => {
+      const entries = { ...state.entries };
+      delete entries['SOURCE:voi-mainnet'];
+      return { entries };
+    });
+  });
+  expect(shown.result.current.delegatedEverywhere).toBe(true);
+  const fresh = await renderHook(() => useNetworkRekeyStatus('SOURCE'));
+  expect(
+    Object.values(fresh.result.current.perNetwork).every(
+      (value) => value.status === 'unknown'
+    )
+  ).toBe(true);
+  await fresh.unmount();
+  await shown.unmount();
+});
+it('uses the answer of a re-read that outlasted its own expiry', async () => {
+  const { result, unmount } = await renderHook(() =>
+    useNetworkRekeyStatus('SOURCE')
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(20);
+  });
+  const finish: ((info: { isRekeyed: boolean }) => void)[] = [];
+  mockLookup.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish.push(resolve);
+      })
+  );
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(REKEY_STATUS_TTL);
+  });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(20);
+  });
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(REKEY_STATUS_TTL + 1000);
+  });
+  expect(finish).toHaveLength(2);
+  expect(result.current.delegatedEverywhere).toBe(true);
+  await act(async () => finish.forEach((done) => done({ isRekeyed: false })));
+  expect(
+    Object.values(result.current.perNetwork).map((value) => value.status)
+  ).toEqual(['self', 'self']);
+  expect(result.current.delegatedEverywhere).toBe(false);
+  await unmount();
 });

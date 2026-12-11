@@ -36,8 +36,11 @@ import { Ionicons } from '@/components/common/Ionicons';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { initialWindowMetrics } from 'react-native-safe-area-context';
 import { useConnectivity } from '@/hooks/useConnectivity';
+import { useStatusAnnouncement } from '@/hooks/useStatusAnnouncement';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
+
+const MESSAGE = "You're offline — balances may be out of date";
 
 /** Static bottom inset. `initialWindowMetrics` is null on web. */
 const BOTTOM_INSET = initialWindowMetrics?.insets.bottom ?? 0;
@@ -70,6 +73,8 @@ export default function OfflineBanner() {
   const { isOffline } = useConnectivity();
   const isKeyboardOpen = useKeyboardOpen();
   const styles = useThemedStyles(createStyles);
+  // Not tied to the keyboard, so closing it does not repeat the message.
+  useStatusAnnouncement(isOffline ? MESSAGE : null);
 
   if (!isOffline || isKeyboardOpen) {
     return null;
@@ -91,9 +96,7 @@ export default function OfflineBanner() {
           size={16}
           color={styles.icon.color}
         />
-        <Text style={styles.text}>
-          You&apos;re offline — balances may be out of date
-        </Text>
+        <Text style={styles.text}>{MESSAGE}</Text>
       </View>
     </Animated.View>
   );

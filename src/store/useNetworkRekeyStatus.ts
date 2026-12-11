@@ -1,7 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { networkRekeyStatus } from '@/services/wallet/networkRekeyStatus';
+import {
+  currentEntries,
+  networkRekeyStatus,
+  summarizeEntries,
+} from '@/services/wallet/networkRekeyStatus';
 import { useNetworkStore } from './networkStore';
 
 // This watches the configured list, independent of the selected network.
@@ -10,7 +14,11 @@ useNetworkStore.subscribe((state) => {
   networkRekeyStatus.setNetworks(state.availableNetworks);
 });
 
-/** Only the requested address is fetched, after its initial frame. */
+/**
+ * Only the requested address is fetched, after its initial frame. An answer
+ * that expires stays until its re-read settles, so what it shows does not go
+ * away and come back. An invalidation or another address drops it at once.
+ */
 export function useNetworkRekeyStatus(address: string) {
   const networks = useStore(
     networkRekeyStatus.store,
@@ -22,10 +30,18 @@ export function useNetworkRekeyStatus(address: string) {
       networks.map((network) => state.entries[`${address}:${network}`])
     )
   );
-  const result = useMemo(
-    () => networkRekeyStatus.get(address, networks, entries),
-    [address, networks, entries]
-  );
+  const compute = (shown?: ReturnType<typeof currentEntries>) => {
+    const next = currentEntries(entries, shown);
+    const result = summarizeEntries(networks, next);
+    return { address, networks, entries, shown: next, result };
+  };
+  const [state, setState] = useState(() => compute());
+  let current = state;
+  const reset = state.address !== address || state.networks !== networks;
+  if (reset || state.entries !== entries) {
+    current = compute(reset ? undefined : state.shown);
+    setState(current);
+  }
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const frame = requestAnimationFrame(() => {
@@ -38,5 +54,5 @@ export function useNetworkRekeyStatus(address: string) {
       clearTimeout(timer);
     };
   }, [address, networks, entries]);
-  return result;
+  return current.result;
 }
