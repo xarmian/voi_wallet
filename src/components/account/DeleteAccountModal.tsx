@@ -127,6 +127,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
     },
     destructive: { backgroundColor: theme.colors.error },
-    deleteText: { color: theme.colors.buttonText, fontWeight: '600' },
+    deleteText: { color: theme.colors.onError, fontWeight: '600' },
     disabled: { opacity: 0.5 },
   });

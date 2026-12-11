@@ -3,13 +3,20 @@
  * "not registered". Uses the real messages store over a stubbed service.
  */
 import React from 'react';
-import { Alert, Text as MockText, View as MockView } from 'react-native';
+import {
+  Alert,
+  StyleSheet,
+  Text as MockText,
+  View as MockView,
+} from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ChatScreen from '../ChatScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
 import NewMessageScreen from '../NewMessageScreen';
 import { useMessagesStore } from '@/store/messagesStore';
+import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -109,8 +116,9 @@ jest.mock('@react-navigation/native', () => ({
     );
   },
 }));
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
@@ -118,8 +126,20 @@ jest.mock('@/utils/address', () => ({
 jest.mock(
   'react-native-gesture-handler/ReanimatedSwipeable',
   () =>
-    ({ children }: { children: React.ReactNode }) =>
-      children
+    function MockSwipeable({
+      children,
+      renderRightActions,
+    }: {
+      children: React.ReactNode;
+      renderRightActions: () => React.ReactNode;
+    }) {
+      return (
+        <MockView>
+          {children}
+          {renderRightActions()}
+        </MockView>
+      );
+    }
 );
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
@@ -153,7 +173,7 @@ jest.mock('@/components/common/GlassButton', () => ({
     <MockText onPress={onPress}>{label}</MockText>
   ),
 }));
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 
 const UNAVAILABLE = "Couldn't Check Messaging";
 const RED_BANNER = /enabled encrypted messaging yet/;
@@ -204,6 +224,7 @@ async function focus(value: boolean) {
 }
 
 beforeEach(async () => {
+  mockTheme = lightTheme;
   mockFocused = true;
   mockFriendAddress = 'FRIEND';
   mockCanUseMessaging = true;
@@ -441,4 +462,51 @@ describe('New Message', () => {
     expect(mockNavigation.goBack).toHaveBeenCalledTimes(1);
     await view.unmount();
   });
+});
+
+describe('ink on a solid fill', () => {
+  const { error, onError, primary, buttonText } = FILL_INK_THEME.colors;
+  beforeEach(() => {
+    mockTheme = FILL_INK_THEME;
+  });
+
+  it('draws the Chat banner icon and text in the ink for the error fill', async () => {
+    answers.FRIEND = false;
+    const view = await render(<ChatScreen />);
+    const text = view.getByText(RED_BANNER);
+    const banner = text.parent!;
+    const [icon] = banner.queryAll((node) => node.type === 'Ionicons');
+
+    expect(StyleSheet.flatten(banner.props.style).backgroundColor).toBe(error);
+    expect(icon.props.color).toBe(onError);
+    expect(StyleSheet.flatten(text.props.style).color).toBe(onError);
+    await view.unmount();
+  });
+
+  it.each([
+    ['Hide', false, error, onError],
+    ['Unhide', true, primary, buttonText],
+  ])(
+    'draws the Inbox %s icon and label in the ink for its fill',
+    async (action, hidden, fill, ink) => {
+      await holdCachedThread();
+      useMessagesStore.setState({
+        hiddenThreads: new Set(hidden ? ['FRIEND'] : []),
+        showHiddenThreads: hidden,
+      });
+      const view = await render(<MessagesInboxScreen />);
+      const label = view.getByText(action);
+      const button = label.parent!;
+      const [icon] = button.queryAll((node) => node.type === 'Ionicons');
+
+      expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(fill);
+      expect(icon.props.color).toBe(ink);
+      expect(StyleSheet.flatten(label.props.style).color).toBe(ink);
+      await view.unmount();
+      useMessagesStore.setState({
+        hiddenThreads: new Set(),
+        showHiddenThreads: false,
+      });
+    }
+  );
 });

@@ -34,7 +34,7 @@ import { springConfigs, timingConfigs } from '@/utils/animations';
 import { hapticImpact } from '@/utils/haptics';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 interface GlassButtonProps {
@@ -242,20 +242,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         useGradient: false,
         tintGradient: null as [string, string] | null,
       },
-      danger: {
-        backgroundColor: theme.colors.error,
-        // Fixed white ink: this sits on the error fill, and buttonText is
-        // contrast-checked against primary, so it is the wrong reference here.
-        textColor: '#FFFFFF',
-        borderColor: 'transparent',
-        glowColor: theme.colors.glowError,
-        // The second stop is a fixed dark red, not derived from
-        // theme.colors.error: there is no errorDark token. Every theme's error
-        // is a red, NFT themes included, so the two stops agree in hue.
-        gradientColors: [theme.colors.error, '#CC3629'] as [string, string],
-        useGradient: true,
-        tintGradient: null as [string, string] | null,
-      },
     };
     return configs[variant];
   }, [variant, theme.colors, theme.gradients, theme.mode, tint]);
@@ -274,7 +260,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
 
   const handlePress = useCallback(() => {
     if (disabled || loading) return;
-    // Light tactile confirmation on every primary/secondary/ghost/danger press;
+    // Light tactile confirmation on every primary/secondary/ghost press;
     // wiring it here propagates haptics to buttons app-wide. Fire-and-forget.
     hapticImpact('light');
     onPress();

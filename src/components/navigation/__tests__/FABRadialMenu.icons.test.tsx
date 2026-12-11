@@ -3,9 +3,11 @@ import { processColor, StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 
 import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 import { FABRadialMenu } from '../FABRadialMenu';
 
 let mockTheme = lightTheme;
+let mockUnreadCount = 0;
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
@@ -36,13 +38,14 @@ jest.mock('@/store/networkStore', () => ({
 }));
 
 jest.mock('@/store/messagesStore', () => ({
-  useTotalUnreadCount: () => 0,
+  useTotalUnreadCount: () => mockUnreadCount,
 }));
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 
 beforeEach(() => {
   mockTheme = lightTheme;
+  mockUnreadCount = 0;
 });
 
 describe('FABRadialMenu icons', () => {
@@ -93,4 +96,18 @@ describe('FABRadialMenu icons', () => {
       'no-hide-descendants'
     );
   });
+});
+
+it('draws the unread count in the ink for the error fill', async () => {
+  mockTheme = FILL_INK_THEME;
+  mockUnreadCount = 3;
+  const { getByText } = await render(<FABRadialMenu />);
+  const count = getByText('3', { includeHiddenElements: true });
+
+  expect(StyleSheet.flatten(count.parent!.props.style).backgroundColor).toBe(
+    FILL_INK_THEME.colors.error
+  );
+  expect(StyleSheet.flatten(count.props.style).color).toBe(
+    FILL_INK_THEME.colors.onError
+  );
 });

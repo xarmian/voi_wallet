@@ -1336,22 +1336,6 @@ const createStyles = (theme: Theme) =>
       borderWidth: 2,
       borderColor: theme.colors.primary,
     },
-    reviewButton: {
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      alignItems: 'center',
-      marginTop: theme.spacing.md,
-    },
-    reviewButtonDisabled: {
-      backgroundColor: theme.colors.textMuted,
-      opacity: 0.5,
-    },
-    reviewButtonText: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: 'white',
-    },
     poweredByContainer: {
       flexDirection: 'row',
       alignItems: 'center',

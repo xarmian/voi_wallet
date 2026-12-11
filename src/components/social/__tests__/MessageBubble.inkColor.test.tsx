@@ -1,13 +1,14 @@
 /**
  * An own message sits on the theme's primary colour, so its text, timestamp
  * and status icon use the colour chosen to be readable on it. A failed own
- * message sits on the error colour and keeps white.
+ * message sits on the error colour and uses the ink chosen for that fill.
  */
 import React from 'react';
 import { processColor, StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
 
 import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 import type { Message } from '@/services/messaging/types';
 import MessageBubble from '../MessageBubble';
 
@@ -80,15 +81,21 @@ it('uses the button label colour on the spinner of a pending message', async () 
   );
 });
 
-it('keeps white on a failed message, which sits on the error colour', async () => {
-  mockTheme = withButtonText('#0A0A0F');
-  const { textColor } = await renderOwn('failed');
+it('uses the error ink on a failed message, which sits on the error colour', async () => {
+  mockTheme = FILL_INK_THEME;
+  const { onError, error } = FILL_INK_THEME.colors;
+  const { textColor, drawn } = await renderOwn('failed');
 
-  expect(textColor('hello')).toBe('white');
-  expect(textColor(TIME)).toBe('rgba(255,255,255,0.7)');
-  expect(textColor('Failed to send. Tap to retry.')).toBe(
-    'rgba(255,255,255,0.8)'
-  );
+  expect(textColor('hello')).toBe(onError);
+  expect(textColor(TIME)).toBe(onError);
+  expect(textColor('Failed to send. Tap to retry.')).toBe(onError);
+  // The retry icon is beside the bubble, so it keeps the error colour.
+  expect(
+    drawn('Ionicons').map((icon) => [icon.props.name, icon.props.color])
+  ).toEqual([
+    ['refresh', error],
+    ['alert-circle', onError],
+  ]);
 });
 
 it('draws an own message in white when the label colour is white', async () => {

@@ -369,6 +369,7 @@ function MessagesInbox() {
   const renderRightActions = useCallback(
     (friendAddress: string) => {
       const isHidden = hiddenThreads.has(friendAddress);
+      const ink = isHidden ? theme.colors.buttonText : theme.colors.onError;
       return (
         <TouchableOpacity
           style={[
@@ -394,14 +395,9 @@ function MessagesInbox() {
           <Ionicons
             name={isHidden ? 'eye-outline' : 'eye-off-outline'}
             size={24}
-            color={isHidden ? theme.colors.buttonText : 'white'}
+            color={ink}
           />
-          <Text
-            style={[
-              styles.swipeActionText,
-              isHidden && { color: theme.colors.buttonText },
-            ]}
-          >
+          <Text style={[styles.swipeActionText, { color: ink }]}>
             {isHidden ? 'Unhide' : 'Hide'}
           </Text>
         </TouchableOpacity>
@@ -415,6 +411,7 @@ function MessagesInbox() {
       theme.colors.primary,
       theme.colors.buttonText,
       theme.colors.error,
+      theme.colors.onError,
     ]
   );
 
@@ -994,7 +991,6 @@ const createStyles = (theme: Theme) =>
       borderBottomRightRadius: theme.borderRadius.lg,
     },
     swipeActionText: {
-      color: 'white',
       fontSize: 12,
       fontWeight: '600',
       marginTop: 4,

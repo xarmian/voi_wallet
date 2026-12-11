@@ -70,7 +70,7 @@ export default function MessageBubble({
           <Ionicons
             name="alert-circle"
             size={12}
-            color={errorColor}
+            color={theme.colors.onError}
             style={styles.statusIcon}
           />
         );
@@ -386,9 +386,10 @@ const createStyles = (theme: Theme) =>
     messageTextOwn: {
       color: theme.colors.buttonText,
     },
-    // A failed own message sits on the error colour, not on primary.
+    // A failed own message sits on the error colour, not on primary. Its small
+    // text uses the ink at full opacity: a faded ink falls under 4.5:1 there.
     messageTextFailed: {
-      color: 'white',
+      color: theme.colors.onError,
     },
     messageTextOther: {
       color: theme.colors.text,
@@ -408,7 +409,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText + 'B3',
     },
     timestampFailed: {
-      color: 'rgba(255,255,255,0.7)',
+      color: theme.colors.onError,
     },
     timestampOther: {
       color: theme.colors.textMuted,
@@ -418,7 +419,7 @@ const createStyles = (theme: Theme) =>
     },
     failedText: {
       fontSize: 10,
-      color: 'rgba(255,255,255,0.8)',
+      color: theme.colors.onError,
       marginTop: 4,
       fontStyle: 'italic',
     },

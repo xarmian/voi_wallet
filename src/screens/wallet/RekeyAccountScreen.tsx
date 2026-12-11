@@ -1942,7 +1942,11 @@ export default function RekeyAccountScreen() {
           <Text
             style={[
               styles.proceedButtonText,
-              { color: theme.colors.background },
+              {
+                color: isProceedDisabled
+                  ? theme.colors.background
+                  : theme.colors.onError,
+              },
             ]}
           >
             {proceedLabel}

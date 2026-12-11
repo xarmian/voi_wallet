@@ -6,8 +6,8 @@ import {
   relativeLuminance,
 } from '@/utils/colorContrast';
 
-// Near-black ink for solid primary and success fills (the dark theme's
-// background).
+// Near-black ink for solid primary, success, error and warning fills (the dark
+// theme's background).
 const NEAR_BLACK_INK = '#0A0A0F';
 
 // Alpha of the success/warning/error `<token>Light` tints, by mode. The
@@ -128,12 +128,9 @@ export function generateThemeFromColors(
   // the label is near-black, never `text`, which is near-white in dark mode.
   const buttonText =
     contrastRatio('#FFFFFF', primary) >= 3 ? '#FFFFFF' : NEAR_BLACK_INK;
-  // Ink on a solid success fill: whichever of white and near-black reads
-  // better on the final success colour.
-  const onSuccess =
-    contrastRatio('#FFFFFF', success) >= contrastRatio(NEAR_BLACK_INK, success)
-      ? '#FFFFFF'
-      : NEAR_BLACK_INK;
+  const onSuccess = inkOn(success);
+  const onError = inkOn(error);
+  const onWarning = inkOn(warning);
   const modalBackground = isDark ? surface : card;
   const overlay = isDark ? 'rgba(0, 0, 0, 0.6)' : 'rgba(0, 0, 0, 0.4)';
 
@@ -372,6 +369,8 @@ export function generateThemeFromColors(
       buttonBackground,
       buttonText,
       onSuccess,
+      onError,
+      onWarning,
       modalBackground,
       overlay,
       shadow: '#000000',
@@ -510,6 +509,16 @@ function rgbToHex(r: number, g: number, b: number): string {
       .join('')
       .toUpperCase()
   );
+}
+
+/**
+ * Ink for text and icons on a solid `fill`: whichever of white and near-black
+ * reads better on it.
+ */
+function inkOn(fill: string): string {
+  return contrastRatio('#FFFFFF', fill) >= contrastRatio(NEAR_BLACK_INK, fill)
+    ? '#FFFFFF'
+    : NEAR_BLACK_INK;
 }
 
 /**

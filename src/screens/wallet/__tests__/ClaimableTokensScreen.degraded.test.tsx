@@ -13,10 +13,12 @@
  */
 
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 
 import ClaimableTokensScreen from '../ClaimableTokensScreen';
 import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 import type { ClaimableItem } from '@/types/claimable';
 import { NetworkId } from '@/types/network';
 import { useNetworkStore } from '@/store/networkStore';
@@ -32,6 +34,7 @@ let mockItemsAccountAddress: string | null = null;
 let mockHasPartialFailure = false;
 let mockActiveAddress: string | null = ACCOUNT_A;
 let mockRouteParams: Record<string, unknown> = {};
+let mockHiddenApprovals = new Set<string>();
 
 const makeItem = (id: string): ClaimableItem => ({
   id,
@@ -66,7 +69,7 @@ jest.mock('@/store/claimableStore', () => ({
       hideApproval: jest.fn(),
       unhideApproval: jest.fn(),
       toggleShowHidden: jest.fn(),
-      hiddenApprovals: new Set<string>(),
+      hiddenApprovals: mockHiddenApprovals,
     }),
     { getState: () => ({ claimableItems: [] }) }
   ),
@@ -76,7 +79,7 @@ jest.mock('@/store/claimableStore', () => ({
     address && mockItemsAccountAddress === address ? mockItems : [],
   useClaimablePartialFailure: (address: string | null | undefined) =>
     mockHasPartialFailure && !!address && mockItemsAccountAddress === address,
-  useShowHiddenApprovals: () => false,
+  useShowHiddenApprovals: () => mockHiddenApprovals.size > 0,
   useClaimableLoading: () => false,
 }));
 
@@ -85,8 +88,9 @@ jest.mock('@/store/walletStore', () => ({
     mockActiveAddress ? { id: 'acct', address: mockActiveAddress } : null,
 }));
 
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 
 jest.mock('@react-navigation/native', () => ({
@@ -128,8 +132,17 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
   const { View } = require('react-native');
   return {
     __esModule: true,
-    default: ({ children }: { children: React.ReactNode }) => (
-      <View>{children}</View>
+    default: ({
+      children,
+      renderRightActions,
+    }: {
+      children: React.ReactNode;
+      renderRightActions: () => React.ReactNode;
+    }) => (
+      <View>
+        {children}
+        {renderRightActions()}
+      </View>
     ),
   };
 });
@@ -137,7 +150,7 @@ jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => {
 jest.mock(
   '@expo/vector-icons',
   () => ({
-    Ionicons: () => null,
+    Ionicons: 'Ionicons',
   }),
   { virtual: true }
 );
@@ -198,9 +211,8 @@ beforeEach(() => {
   mockHasPartialFailure = false;
   mockActiveAddress = ACCOUNT_A;
   mockRouteParams = {};
-  // Keep the theme import referenced so the mock factory's require resolves
-  // the same module instance the screen renders against.
-  expect(lightTheme).toBeDefined();
+  mockHiddenApprovals = new Set();
+  mockTheme = lightTheme;
 });
 
 const settle = () => act(async () => {});
@@ -366,4 +378,28 @@ describe('ClaimableTokensScreen on a network without claims', () => {
     expect(view.queryByText('row-1_OWNER')).toBeNull();
     expect(mockFetchApprovals).not.toHaveBeenCalled();
   });
+});
+
+describe('ClaimableTokensScreen swipe action ink', () => {
+  const { error, onError, primary, buttonText } = FILL_INK_THEME.colors;
+
+  it.each([
+    ['Hide', [], error, onError],
+    ['Unhide', ['1_OWNER'], primary, buttonText],
+  ])(
+    'draws the %s icon and label in the ink for its fill',
+    async (action, hidden, fill, ink) => {
+      mockTheme = FILL_INK_THEME;
+      mockHiddenApprovals = new Set(hidden);
+      const { getByText } = await render(<ClaimableTokensScreen />);
+      await settle();
+      const label = getByText(action);
+      const button = label.parent!;
+      const [icon] = button.queryAll((node) => node.type === 'Ionicons');
+
+      expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(fill);
+      expect(icon.props.color).toBe(ink);
+      expect(StyleSheet.flatten(label.props.style).color).toBe(ink);
+    }
+  );
 });
