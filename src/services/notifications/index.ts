@@ -150,37 +150,47 @@ class NotificationService {
     if (!NotificationService.instance) {
       const instance = new NotificationService();
       NotificationService.instance = instance;
-      // TASK-469: a queued tap carries the previous wallet's addresses,
-      // transaction id and amount; a wipe drops it. The native layer also
-      // holds the launch tap for the life of the process, and the wipe
-      // removes the last-handled id, so a later initialize() in this process
-      // would deliver it again: clear it too. Notifications already
-      // delivered show the previous wallet's addresses and amounts in the
-      // notification centre, and the badge counts them: dismiss them and
-      // clear the badge. The synchronous clears run first; a throw from the
-      // native clear fails only this reset (the wipe reports it). The two
-      // async calls are returned, so the wipe waits for them (bounded) and
-      // reports this reset if either rejects or does not finish. The web
-      // build has none of these (its module throws UnavailabilityError).
-      // The push server still holds this device's subscriptions: a marker,
-      // started before the native clear can throw and waited for like the two
-      // calls, has them deleted now or by a later launch. The server request
-      // itself is never waited for, since a wipe works offline.
-      registerWipeReset('notifications', () => {
-        instance.clearPendingNotificationTap();
-        if (Platform.OS === 'web') return;
-        const marked = instance.requestDeviceRowsClear();
-        // Still reported through Promise.all; this only covers a throw below.
-        marked.catch(() => {});
-        Notifications.clearLastNotificationResponse();
-        return Promise.all([
-          marked,
-          Notifications.dismissAllNotificationsAsync(),
-          Notifications.setBadgeCountAsync(0),
-        ]);
-      });
+      instance.registerForWipe();
     }
     return NotificationService.instance;
+  }
+
+  /**
+   * Register what a wipe does here. Run when the service is created, and again
+   * by the wipe itself: a release build creates the service on first use, and
+   * signer mode never uses it, while the delivered notifications and the
+   * server's rows are there either way.
+   *
+   * TASK-469: a queued tap carries the previous wallet's addresses,
+   * transaction id and amount; a wipe drops it. The native layer also holds
+   * the launch tap for the life of the process, and the wipe removes the
+   * last-handled id, so a later initialize() in this process would deliver it
+   * again: clear it too. Notifications already delivered show the previous
+   * wallet's addresses and amounts in the notification centre, and the badge
+   * counts them: dismiss them and clear the badge. The synchronous clears run
+   * first; a throw from the native clear fails only this reset (the wipe
+   * reports it). The two async calls are returned, so the wipe waits for them
+   * (bounded) and reports this reset if either rejects or does not finish. The
+   * web build has none of these (its module throws UnavailabilityError). The
+   * push server still holds this device's subscriptions: a marker, started
+   * before the native clear can throw and waited for like the two calls, has
+   * them deleted now or by a later launch. The server request itself is never
+   * waited for, since a wipe works offline.
+   */
+  registerForWipe(): void {
+    registerWipeReset('notifications', () => {
+      this.clearPendingNotificationTap();
+      if (Platform.OS === 'web') return;
+      const marked = this.requestDeviceRowsClear();
+      // Still reported through Promise.all; this only covers a throw below.
+      marked.catch(() => {});
+      Notifications.clearLastNotificationResponse();
+      return Promise.all([
+        marked,
+        Notifications.dismissAllNotificationsAsync(),
+        Notifications.setBadgeCountAsync(0),
+      ]);
+    });
   }
 
   /**

@@ -13,6 +13,7 @@ import {
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
 import { DEFAULT_NETWORK_ID } from '@/services/network/config';
+import { notificationService } from '@/services/notifications';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { WipeCachesIncompleteError, WipeIncompleteError } from '@/types/wallet';
 import { withTimeout } from '@/utils/withTimeout';
@@ -405,6 +406,16 @@ async function runWipe(): Promise<void> {
   // writes that captured the epoch earlier skip. From here until the wipe
   // settles, a load or write that starts counts as wiped too.
   openWipeWindow();
+  // A module registers its reset when first used, which is enough for state in
+  // memory. This one also covers delivered notifications and the push server.
+  // The service may load here for the first time: a throw is reported, and
+  // never stops the erase below.
+  let notificationsReset = true;
+  try {
+    notificationService.registerForWipe();
+  } catch {
+    notificationsReset = false;
+  }
   const purges = settleResets(runWipeResets());
   await AccountSecureStorage.clearAll();
   try {
@@ -440,6 +451,7 @@ async function runWipe(): Promise<void> {
   // The local purges write their own (emptied) records; let them land before
   // general storage is listed and swept.
   const unresolved = new Set<string>([...(await purges), ...backupFiles]);
+  if (!notificationsReset) unresolved.add('memory:notifications');
   if (!(await resetCustomSelectedNetwork()))
     unresolved.add(SELECTED_NETWORK_KEY);
   let keys: string[] = [];

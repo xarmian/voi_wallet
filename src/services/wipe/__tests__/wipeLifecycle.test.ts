@@ -94,6 +94,11 @@ jest.mock('@/services/wallet', () => ({
     }),
   },
 }));
+// The native notifications module is absent here; its reset is tested in
+// wipeAllLocalData.test.ts.
+jest.mock('@/services/notifications', () => ({
+  notificationService: { registerForWipe: () => {} },
+}));
 // The library caches the wipe clears last report cleared (jest has no
 // expo-image native module); their failures are tested in
 // wipeAllLocalData.test.ts.
