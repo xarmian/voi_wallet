@@ -6,17 +6,31 @@
 // TASK-603: the master switch reflects the stored subscription as well as the
 // permission. Disable writes an "off" row rather than deleting it, so the next
 // launch's insert-if-absent pass cannot re-subscribe the account.
+//
+// An account can read messages only when its own key is on this device, so the
+// message default, note and switch follow that, not the account's type.
 
 import React from 'react';
 import { Alert, AppState, AppStateStatus, Linking } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import NotificationSettingsScreen from '../NotificationSettingsScreen';
+import { AccountType } from '@/types/wallet';
 
 const NOTICE = 'Notifications are off for Voi Wallet in your device settings.';
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
+  useIsFocused: () => true,
 }));
+// The real custody check runs, over a fake secret store: only a REKEYED
+// record reads it.
+const mockProbeSecret = jest.fn<Promise<boolean>, [string]>();
+jest.mock('@/services/secure/AccountSecureStorage', () => ({
+  AccountSecureStorage: {
+    probeSecretPresenceStrict: (id: string) => mockProbeSecret(id),
+  },
+}));
+jest.mock('@/services/network', () => ({ NetworkService: {} }));
 const mockGetPermissionState = jest.fn();
 const mockGetSubscription = jest.fn();
 const mockDisableAccount = jest.fn();
@@ -91,6 +105,7 @@ beforeEach(() => {
   mockUnsubscribeAccount.mockResolvedValue(true);
   mockSubscribeAccount.mockResolvedValue(true);
   mockUpdatePreferences.mockResolvedValue(true);
+  mockProbeSecret.mockResolvedValue(false);
   appStateListeners = [];
   jest.spyOn(AppState, 'addEventListener').mockImplementation(((
     _type: string,
@@ -553,4 +568,171 @@ it('disables the switch, not the previous account state, when a later load throw
 
   expect(masterSwitch(view)).not.toBeChecked();
   expect(masterSwitch(view).props.disabled).toBe(true);
+});
+
+// --- Message notifications follow the account's own key -------------------
+
+const messagesSwitch = (view: Awaited<ReturnType<typeof mount>>) =>
+  view.getAllByRole('switch')[1];
+
+const WATCH_NOTE = 'Watch-only accounts cannot decrypt messages';
+const NO_MESSAGING_NOTE = "Messaging isn't available for this account";
+
+const givenAccountOfType = (type: AccountType) => {
+  mockActiveAccount = { id: 'x1', address: 'ADDRX', type };
+};
+
+/** Press Enable from no stored row; returns the preferences it stored. */
+const enableFromAbsent = async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  return mockSubscribeAccount.mock.calls[0][1] as { messages: boolean };
+};
+
+it.each([
+  [AccountType.STANDARD, true],
+  [AccountType.WATCH, false],
+  [AccountType.LEDGER, false],
+  [AccountType.REMOTE_SIGNER, false],
+  [AccountType.FALCON, false],
+])('Enable on a %s account stores messages %s', async (type, messages) => {
+  givenAccountOfType(type);
+
+  expect((await enableFromAbsent()).messages).toBe(messages);
+});
+
+it.each([
+  ['is on this device', async () => true, true],
+  ['is not on this device', async () => false, false],
+  [
+    'cannot be checked',
+    async () => {
+      throw new Error('store');
+    },
+    false,
+  ],
+])(
+  'Enable on a rekeyed account whose own key %s',
+  async (_case, probe, messages) => {
+    givenAccountOfType(AccountType.REKEYED);
+    mockProbeSecret.mockImplementation(probe);
+
+    expect((await enableFromAbsent()).messages).toBe(messages);
+  }
+);
+
+it('Enable reads the key when pressed, not when the screen opened', async () => {
+  givenAccountOfType(AccountType.REKEYED);
+  mockProbeSecret.mockResolvedValue(true);
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+
+  mockProbeSecret.mockResolvedValue(false);
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledWith(
+    'ADDRX',
+    expect.objectContaining({ messages: false })
+  );
+});
+
+it('Enable does not check the key when it keeps the stored choices', async () => {
+  givenAccountOfType(AccountType.REKEYED);
+  mockGetPermissionState.mockResolvedValue({
+    status: 'denied',
+    canAskAgain: true,
+  });
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const view = await mount();
+  mockProbeSecret.mockClear();
+
+  await fireEvent(masterSwitch(view), 'valueChange', true);
+  await act(async () => {});
+
+  expect(mockSubscribeAccount).toHaveBeenCalledWith('ADDRX', ON_PREFS);
+  expect(mockProbeSecret).not.toHaveBeenCalled();
+});
+
+it.each([
+  [AccountType.WATCH, WATCH_NOTE],
+  [AccountType.LEDGER, NO_MESSAGING_NOTE],
+  [AccountType.REMOTE_SIGNER, NO_MESSAGING_NOTE],
+  [AccountType.FALCON, NO_MESSAGING_NOTE],
+  [AccountType.REKEYED, NO_MESSAGING_NOTE],
+  [AccountType.STANDARD, null],
+])('the Messages note for a %s account is %s', async (type, note) => {
+  givenAccountOfType(type);
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  const view = await mount();
+
+  for (const text of [WATCH_NOTE, NO_MESSAGING_NOTE]) {
+    if (text === note) expect(view.getByText(text)).toBeTruthy();
+    else expect(view.queryByText(text)).toBeNull();
+  }
+});
+
+it('shows no Messages note until the key check answers', async () => {
+  givenAccountOfType(AccountType.REKEYED);
+  const probe = deferred<boolean>();
+  mockProbeSecret.mockReturnValue(probe.promise);
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  const view = await mount();
+  expect(view.getByText('New Messages')).toBeTruthy();
+  expect(view.queryByText(NO_MESSAGING_NOTE)).toBeNull();
+
+  await act(async () => {
+    probe.resolve(false);
+  });
+
+  expect(view.getByText(NO_MESSAGING_NOTE)).toBeTruthy();
+});
+
+it.each([
+  [AccountType.REMOTE_SIGNER, false, true],
+  [AccountType.REMOTE_SIGNER, true, false],
+  [AccountType.WATCH, false, true],
+  [AccountType.WATCH, true, false],
+  [AccountType.STANDARD, false, false],
+  [AccountType.STANDARD, true, false],
+])(
+  'the New Messages switch of a %s account stored as %s has disabled %s',
+  async (type, messages, disabled) => {
+    givenAccountOfType(type);
+    mockGetPermissionState.mockResolvedValue(GRANTED);
+    mockGetSubscription.mockResolvedValue({
+      state: 'present',
+      preferences: { ...ON_PREFS, messages },
+    });
+    const view = await mount();
+
+    expect(messagesSwitch(view).props.disabled).toBe(disabled);
+  }
+);
+
+it('a stored message choice can be turned off, then not on again, by an account that cannot read messages', async () => {
+  givenAccountOfType(AccountType.REMOTE_SIGNER);
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  const view = await mount();
+
+  await fireEvent(messagesSwitch(view), 'valueChange', false);
+  await act(async () => {});
+
+  expect(mockUpdatePreferences).toHaveBeenCalledWith('ADDRX', {
+    messages: false,
+  });
+  expect(messagesSwitch(view).props.disabled).toBe(true);
 });

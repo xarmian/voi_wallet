@@ -43,7 +43,7 @@ import {
   markUnsubscribePending,
 } from './unsubscribeMarker';
 import Toast from 'react-native-toast-message';
-import { AccountMetadata, AccountType } from '@/types/wallet';
+import { AccountMetadata } from '@/types/wallet';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { deviceId } from '../../platform';
 import { redactAddress, redactError } from '@/utils/logRedaction';
@@ -537,9 +537,9 @@ class NotificationService {
    *    entirely. A blanket upsert of defaults would silently reset every user's
    *    notification settings on the next app start. A row with every flag off
    *    is the user's opt-out (see `disableAccount`) and must stay untouched.
-   * 2. Defaults are per account, not per batch: watch accounts cannot decrypt,
-   *    so they get `messages: false`, as does a REKEYED account that has not
-   *    kept its own key; every other type gets `true`.
+   * 2. Defaults are per account, not per batch: only an account whose own key
+   *    is on this device can decrypt, so it gets `messages: true`; every other
+   *    account gets `false`.
    * 3. FAIL CLOSED on the read. A single batch `.select()` succeeds or fails
    *    wholesale — it cannot say which account failed — so per-account error
    *    tolerance is incoherent here. If the read fails we abort the whole pass
@@ -589,34 +589,24 @@ class NotificationService {
     // entries sharing an address are one subscription. If any of them can
     // decrypt, the device can decrypt, so `messages` ORs across duplicates.
     const pending = new Map<string, { messages: boolean }>();
-    // TASK-425 U2: a REKEYED record may or may not have kept its own key, so
-    // probe it rather than trusting the type. An unresolved probe skips that
-    // account this pass: defaults are insert-if-absent, so writing `false` on
-    // a transient error would stick.
-    const rekeyedKey = new Map(
-      await Promise.all(
-        accounts
-          .filter((account) => account.type === AccountType.REKEYED)
-          .map(
-            async (account) => [account.id, await probeOwnKey(account)] as const
-          )
-      )
-    );
-    for (const account of accounts) {
-      if (rekeyedKey.get(account.id) === 'unresolved') continue;
+    // Ask the custody check rather than trusting the type: it reads storage
+    // only for a REKEYED record, which may or may not have kept its own key. An
+    // unresolved probe skips that account this pass: defaults are
+    // insert-if-absent, so writing `false` on a transient error would stick.
+    const ownKeys = await Promise.all(accounts.map(probeOwnKey));
+    for (const [index, account] of accounts.entries()) {
+      const ownKey = ownKeys[index];
+      if (ownKey === 'unresolved') continue;
       const address = this.validateAddress(
         account.address,
         'subscribeAllAccounts'
       );
       if (!address) continue;
 
-      // A post-quantum account has no messaging key (none derives from its
-      // Falcon entropy), so it never subscribes to message notifications.
-      const canDecryptMessages =
-        account.type === AccountType.REKEYED
-          ? rekeyedKey.get(account.id) === 'present'
-          : account.type !== AccountType.WATCH &&
-            account.type !== AccountType.FALCON;
+      // Messages are read with a key derived from the account's own key. A
+      // post-quantum account is never 'present' here: none derives from its
+      // Falcon entropy.
+      const canDecryptMessages = ownKey === 'present';
       const existing = pending.get(address);
       if (existing) {
         existing.messages = existing.messages || canDecryptMessages;
@@ -673,7 +663,7 @@ class NotificationService {
       .map((address) =>
         this.buildSubscriptionRow(deviceId, address, {
           ...DEFAULT_NOTIFICATION_PREFERENCES,
-          // Watch accounts can't decrypt messages, so disable by default.
+          // Off by default for an account that can't decrypt messages here.
           messages: pending.get(address)!.messages,
         })
       );

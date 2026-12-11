@@ -1,13 +1,15 @@
 /**
  * The wallet store's part of a post-quantum account: the import action adds
  * it and subscribes it without message notifications (it has no messaging
- * key), and a passed quiz shows as verified.
+ * key), and a passed quiz shows as verified. A detected rekeyed account, whose
+ * own key is not stored either, is subscribed the same way.
  *
  * The heavy service graph is mocked as the sibling walletStore specs do.
  */
 
 const mockMarkBackupVerified = jest.fn();
 const mockImportFalconAccount = jest.fn();
+const mockDetectRekeyedAccount = jest.fn();
 const mockGetCurrentWallet = jest.fn(async (): Promise<unknown> => null);
 const mockSubscribeAccount = jest.fn(async () => true);
 
@@ -24,6 +26,8 @@ jest.mock('@/services/wallet', () => ({
     markBackupVerified: (...args: unknown[]) => mockMarkBackupVerified(...args),
     importFalconAccountFromMnemonic: (...args: unknown[]) =>
       mockImportFalconAccount(...args),
+    detectRekeyedAccount: (...args: unknown[]) =>
+      mockDetectRekeyedAccount(...args),
     getCurrentWallet: () => mockGetCurrentWallet(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
@@ -171,6 +175,26 @@ describe('walletStore and a post-quantum account', () => {
     // Its subscription was already set up: an upsert with the defaults would
     // overwrite the preferences the user chose for it.
     expect(mockSubscribeAccount).not.toHaveBeenCalled();
+  });
+});
+
+it('detectRekeyedAccount subscribes the account without message notifications', async () => {
+  mockSubscribeAccount.mockClear();
+  const account = { id: 'rk-1', address: ADDRESS, type: AccountType.REKEYED };
+  mockDetectRekeyedAccount.mockResolvedValue(account);
+  mockGetCurrentWallet.mockResolvedValue({ accounts: [account] });
+
+  await useWalletStore.getState().detectRekeyedAccount({
+    type: AccountType.REKEYED,
+    originalAddress: ADDRESS,
+    authAddress: 'B'.repeat(58),
+    rekeyedFrom: ADDRESS,
+  });
+
+  expect(mockSubscribeAccount).toHaveBeenCalledTimes(1);
+  expect(mockSubscribeAccount).toHaveBeenCalledWith(ADDRESS, {
+    messages: false,
+    voiPayments: true,
   });
 });
 

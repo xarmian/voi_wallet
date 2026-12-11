@@ -1056,13 +1056,13 @@ export const useWalletStore = create<WalletState>()(
           accountStates: { ...accountStates },
         });
 
-        // Auto-subscribe rekeyed account to notifications if service is initialized
+        // Auto-subscribe rekeyed account to notifications (with messages disabled)
         if (notificationService.getDeviceId()) {
           notificationService
-            .subscribeAccount(
-              rekeyedAccount.address,
-              DEFAULT_NOTIFICATION_PREFERENCES
-            )
+            .subscribeAccount(rekeyedAccount.address, {
+              ...DEFAULT_NOTIFICATION_PREFERENCES,
+              messages: false, // A detected account's own key is never stored here
+            })
             .catch((err) =>
               console.warn(
                 'Failed to subscribe rekeyed account to notifications:',

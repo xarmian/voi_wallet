@@ -23,6 +23,7 @@ import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -39,6 +40,7 @@ import {
   microVoiToVoi,
 } from '@/services/notifications';
 import { isSupabaseConfigured } from '@/services/supabase';
+import { holdsOwnKey } from '@/services/wallet/ownKeyCustody';
 
 interface SettingToggleProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -345,8 +347,13 @@ export default function NotificationSettingsScreen() {
   // Check if Supabase is configured
   const isConfigured = isSupabaseConfigured();
 
-  // Check if selected account is watch-only
-  const isWatchAccount = selectedAccount?.type === AccountType.WATCH;
+  // Messages are read with the account's own key, so an account whose key is
+  // not on this device can't read them. False until the first check answers.
+  const ownKeyAccounts = useOwnKeyAccounts(accounts);
+  const cannotReadMessages =
+    selectedAccount !== null &&
+    ownKeyAccounts !== null &&
+    !ownKeyAccounts.some((account) => account.id === selectedAccount.id);
 
   // Initialize the selected account to the active account, at render time — the
   // React-canonical replacement for the old init-in-effect. The guard is
@@ -458,14 +465,15 @@ export default function NotificationSettingsScreen() {
       if (token) {
         // An off or absent row (the opt-out) re-subscribes with the defaults,
         // keeping the current thresholds. A row that is still on (the switch
-        // was off only for the permission) keeps the stored choices.
+        // was off only for the permission) keeps the stored choices. The key
+        // is checked now: it can come or go after the screen opened.
         const rowIsOn =
           subscription === 'present' && hasAnyNotificationOn(preferences);
         const next: NotificationPreferences = rowIsOn
           ? preferences
           : {
               ...DEFAULT_NOTIFICATION_PREFERENCES,
-              messages: !isWatchAccount,
+              messages: await holdsOwnKey(selectedAccount),
               minVoiAmount: preferences.minVoiAmount,
               minArc200Amount: preferences.minArc200Amount,
               priceAlertThreshold: preferences.priceAlertThreshold,
@@ -715,8 +723,7 @@ export default function NotificationSettingsScreen() {
           {/* Message Notifications */}
           <GlassCard variant="medium" style={styles.section} padding="none">
             <SectionHeader title="Messages" icon="chatbubble-outline" />
-            {/* Show warning for watch-only accounts */}
-            {isWatchAccount && (
+            {cannotReadMessages && (
               <View style={styles.watchWarning}>
                 <Ionicons
                   name="information-circle"
@@ -725,7 +732,9 @@ export default function NotificationSettingsScreen() {
                   style={{ marginRight: theme.spacing.xs }}
                 />
                 <Text style={styles.watchWarningText}>
-                  Watch-only accounts cannot decrypt messages
+                  {selectedAccount?.type === AccountType.WATCH
+                    ? 'Watch-only accounts cannot decrypt messages'
+                    : "Messaging isn't available for this account"}
                 </Text>
               </View>
             )}
@@ -735,7 +744,12 @@ export default function NotificationSettingsScreen() {
               description="Get notified when you receive encrypted messages"
               value={preferences.messages}
               onValueChange={(value) => updatePreference('messages', value)}
-              disabled={!notificationsEnabled || isWatchAccount}
+              // An older version could store this on for an account that can't
+              // read messages; leave it usable so it can be turned off.
+              disabled={
+                !notificationsEnabled ||
+                (cannotReadMessages && !preferences.messages)
+              }
             />
           </GlassCard>
 

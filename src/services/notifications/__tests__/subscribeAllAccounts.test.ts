@@ -8,8 +8,8 @@
  *   - Accounts that already have preferences never enter the payload. A blanket
  *     upsert of defaults would silently reset every user's notification
  *     settings on the next app start.
- *   - `messages` is decided PER ACCOUNT (watch accounts cannot decrypt), not
- *     once for the batch.
+ *   - `messages` is decided PER ACCOUNT (only an account whose own key is on
+ *     this device can read messages), not once for the batch.
  *   - The batch read fails CLOSED. One `.select()` cannot report which account
  *     failed, so a partial result is not a thing: a read error aborts the pass
  *     and writes nothing rather than overwriting real settings with defaults.
@@ -191,14 +191,18 @@ jest.mock('../../../platform', () => ({
   deviceId: { getDeviceId: jest.fn(async () => DEVICE_ID) },
 }));
 
-// TASK-425 U2: whether a REKEYED record kept its own key is a secret-store
-// probe; each test sets the answer.
-const mockProbeOwnKey = jest.fn(
-  async (_account: unknown): Promise<'present' | 'absent' | 'unresolved'> =>
-    'present'
-);
+// Answers as the real probe does: by type, except that whether a REKEYED
+// record kept its own key is a secret-store read. Here it did, unless a test
+// overrides the answer.
+const probeByType = async (
+  account: AccountMetadata
+): Promise<'present' | 'absent' | 'unresolved'> =>
+  account.type === AccountType.STANDARD || account.type === AccountType.REKEYED
+    ? 'present'
+    : 'absent';
+const mockProbeOwnKey = jest.fn(probeByType);
 jest.mock('@/services/wallet/ownKeyCustody', () => ({
-  probeOwnKey: (account: unknown) => mockProbeOwnKey(account),
+  probeOwnKey: (account: AccountMetadata) => mockProbeOwnKey(account),
 }));
 
 import { notificationService } from '../index';
@@ -219,6 +223,7 @@ const STANDARD_B = address(2);
 const WATCH_A = address(3);
 const EXISTING_A = address(4);
 const LEDGER_A = address(5);
+const REMOTE_A = address(6);
 
 const account = (
   addr: string,
@@ -268,7 +273,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockProbeOwnKey.mockReset();
-  mockProbeOwnKey.mockImplementation(async () => 'present');
+  mockProbeOwnKey.mockImplementation(probeByType);
   mockDb.rows.clear();
   mockDb.selectCalls = [];
   mockDb.upsertCalls = [];
@@ -333,7 +338,7 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
       account(WATCH_A, AccountType.WATCH),
       account(LEDGER_A, AccountType.LEDGER),
       account(STANDARD_B, AccountType.REKEYED),
-      account(address(6), AccountType.REMOTE_SIGNER),
+      account(REMOTE_A, AccountType.REMOTE_SIGNER),
     ];
 
     await notificationService.subscribeAllAccounts(accounts);
@@ -345,16 +350,18 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
     }
   });
 
-  it('disables messages for watch accounts and enables them for every other type', async () => {
+  it('enables messages only for an account whose own key is on this device, not for watch, Ledger or remote signer accounts', async () => {
     await notificationService.subscribeAllAccounts([
       account(STANDARD_A, AccountType.STANDARD),
       account(WATCH_A, AccountType.WATCH),
       account(LEDGER_A, AccountType.LEDGER),
+      account(REMOTE_A, AccountType.REMOTE_SIGNER),
     ]);
 
     expect(writtenRow(STANDARD_A)?.notify_messages).toBe(true);
     expect(writtenRow(WATCH_A)?.notify_messages).toBe(false);
-    expect(writtenRow(LEDGER_A)?.notify_messages).toBe(true);
+    expect(writtenRow(LEDGER_A)?.notify_messages).toBe(false);
+    expect(writtenRow(REMOTE_A)?.notify_messages).toBe(false);
   });
 
   it('a post-quantum account never subscribes to message notifications', async () => {
@@ -370,7 +377,6 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
       notify_voi_payments: DEFAULT_NOTIFICATION_PREFERENCES.voiPayments,
     });
     expect(writtenRow(STANDARD_A)?.notify_messages).toBe(true);
-    expect(mockProbeOwnKey).not.toHaveBeenCalled();
   });
 
   it('produces exactly the right payload for a mixed batch (existing + new + watch + non-watch)', async () => {
@@ -409,27 +415,21 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
 
   it('disables messages for a REKEYED account that has not kept its own key (TASK-425)', async () => {
     mockProbeOwnKey.mockImplementation(async (acc) =>
-      (acc as { address: string }).address === STANDARD_A ? 'present' : 'absent'
+      acc.address === STANDARD_B ? 'absent' : probeByType(acc)
     );
 
     await notificationService.subscribeAllAccounts([
       account(STANDARD_A, AccountType.REKEYED),
       account(STANDARD_B, AccountType.REKEYED),
-      account(LEDGER_A, AccountType.LEDGER),
     ]);
 
     expect(writtenRow(STANDARD_A)?.notify_messages).toBe(true);
     expect(writtenRow(STANDARD_B)?.notify_messages).toBe(false);
-    // Only REKEYED is probed: a LEDGER default is unchanged.
-    expect(writtenRow(LEDGER_A)?.notify_messages).toBe(true);
-    expect(mockProbeOwnKey).toHaveBeenCalledTimes(2);
   });
 
   it('skips a REKEYED account whose probe is unresolved, rather than storing false (TASK-425)', async () => {
     mockProbeOwnKey.mockImplementation(async (acc) =>
-      (acc as { address: string }).address === STANDARD_B
-        ? 'unresolved'
-        : 'present'
+      acc.address === STANDARD_B ? 'unresolved' : probeByType(acc)
     );
 
     await notificationService.subscribeAllAccounts([
