@@ -363,7 +363,7 @@ export default function MessageInput({
           }}
         >
           {isSending ? (
-            <ActivityIndicator size="small" color="white" />
+            <ActivityIndicator size="small" color={theme.colors.textMuted} />
           ) : (
             <Ionicons
               name="send"
