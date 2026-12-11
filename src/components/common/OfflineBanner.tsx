@@ -99,9 +99,6 @@ export default function OfflineBanner() {
   );
 }
 
-const offlineBannerInk = (theme: Theme) =>
-  theme.mode === 'light' ? '#FFFFFF' : '#1C1C1E';
-
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
@@ -116,17 +113,15 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       gap: theme.spacing.xs,
     },
-    // Fixed ink chosen by mode: this banner is filled with theme.colors.warning.
-    // Light themes (static and generated) darken warning to meet 4.5:1 against
-    // white, so white ink reads on it; dark themes keep a mid-lightness warning
-    // that needs dark ink. A theme text colour would lose contrast either way.
+    // The banner is filled with theme.colors.warning, so its icon and text use
+    // the ink chosen for that fill. A theme text colour could lose contrast.
     icon: {
-      color: offlineBannerInk(theme),
+      color: theme.colors.onWarning,
     },
     text: {
       fontSize: 13,
       fontWeight: '600',
-      color: offlineBannerInk(theme),
+      color: theme.colors.onWarning,
       textAlign: 'center',
     },
   });

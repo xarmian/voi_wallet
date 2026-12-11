@@ -293,7 +293,7 @@ const TransactionListItem = React.memo(
             {renderAssetIcon()}
             {status === 'pending' && (
               <View style={styles.pendingBadge}>
-                <Ionicons name="time" size={10} color="white" />
+                <Ionicons name="time" size={10} color={themeColors.onWarning} />
               </View>
             )}
           </View>

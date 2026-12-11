@@ -1,5 +1,8 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
+import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 let mockModalVisible: boolean;
 jest.mock('react-native', () => {
@@ -20,8 +23,9 @@ let mockCovered = false;
 jest.mock('@/hooks/useCoverPaused', () => ({
   useCoverPaused: () => mockCovered,
 }));
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 jest.mock('@expo/vector-icons', () => ({
   Ionicons: ({ name }: { name: string }) =>
@@ -43,6 +47,7 @@ const element = () => (
 );
 beforeEach(() => {
   mockCovered = false;
+  mockTheme = lightTheme;
 });
 it('DEFECT: hides the Modal while covered and shows it on uncover', async () => {
   const view = await render(element());
@@ -97,4 +102,17 @@ it('DEFECT: typed deletion confirmation is cleared across cover', async () => {
   );
   await fireEvent.press(view.getByRole('button', { name: 'Delete account' }));
   expect(confirm).toHaveBeenCalledTimes(1);
+});
+it('draws the delete label in the ink for the error fill', async () => {
+  mockTheme = FILL_INK_THEME;
+  const view = await render(element());
+  const button = view.getByRole('button', { name: 'Delete account' });
+  const [label] = button.queryAll((node) => node.type === 'Text');
+
+  expect(StyleSheet.flatten(button.props.style).backgroundColor).toBe(
+    FILL_INK_THEME.colors.error
+  );
+  expect(StyleSheet.flatten(label.props.style).color).toBe(
+    FILL_INK_THEME.colors.onError
+  );
 });

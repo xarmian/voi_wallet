@@ -492,7 +492,7 @@ export function TransferToAirgapFlow({
                 <Text
                   style={[
                     styles.primaryButtonText,
-                    { color: theme.colors.buttonText },
+                    { color: theme.colors.onWarning },
                   ]}
                 >
                   I Understand, Continue
@@ -682,12 +682,12 @@ export function TransferToAirgapFlow({
               <Ionicons
                 name="trash-outline"
                 size={20}
-                color={theme.colors.buttonText}
+                color={theme.colors.onError}
               />
               <Text
                 style={[
                   styles.primaryButtonText,
-                  { color: theme.colors.buttonText },
+                  { color: theme.colors.onError },
                 ]}
               >
                 Remove Key and Complete Transfer

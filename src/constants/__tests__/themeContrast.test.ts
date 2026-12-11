@@ -41,14 +41,19 @@ describe('darkTheme semantic colours are unchanged', () => {
   });
 });
 
-describe('onSuccess ink on a solid success fill (WCAG AA)', () => {
+describe('ink on a solid success, error or warning fill (WCAG AA)', () => {
   it.each([
-    ['lightTheme', lightTheme],
-    ['darkTheme', darkTheme],
-  ])('%s: onSuccess meets 4.5:1 on success', (_name, theme) => {
-    const { onSuccess, success } = theme.colors;
-    expect(typeof onSuccess).toBe('string');
-    expect(contrastRatio(onSuccess, success)).toBeGreaterThanOrEqual(AA);
+    ['lightTheme', 'onSuccess', 'success', lightTheme],
+    ['lightTheme', 'onError', 'error', lightTheme],
+    ['lightTheme', 'onWarning', 'warning', lightTheme],
+    ['darkTheme', 'onSuccess', 'success', darkTheme],
+    ['darkTheme', 'onError', 'error', darkTheme],
+    ['darkTheme', 'onWarning', 'warning', darkTheme],
+  ] as const)('%s: %s meets 4.5:1 on %s', (_name, ink, fill, theme) => {
+    expect(typeof theme.colors[ink]).toBe('string');
+    expect(
+      contrastRatio(theme.colors[ink], theme.colors[fill])
+    ).toBeGreaterThanOrEqual(AA);
   });
 });
 

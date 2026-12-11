@@ -440,7 +440,12 @@ export const FABRadialMenu: React.FC = () => {
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
             >
-              <Text style={styles.unreadBadgeText}>
+              <Text
+                style={[
+                  styles.unreadBadgeText,
+                  { color: theme.colors.onError },
+                ]}
+              >
                 {unreadCount > 99 ? '99+' : unreadCount}
               </Text>
             </View>
@@ -512,7 +517,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   unreadBadgeText: {
-    color: 'white',
     fontSize: 11,
     fontWeight: '700',
   },

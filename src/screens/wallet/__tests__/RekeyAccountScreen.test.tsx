@@ -25,6 +25,8 @@ import React from 'react';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { AccountType } from '@/types/wallet';
+import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 // ---------------------------------------------------------------------------
 // Fixtures (mock-prefixed so jest.mock factories may close over them).
@@ -176,8 +178,9 @@ jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
 }));
 
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 
 const mockNavigation = {
@@ -300,7 +303,7 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => {
   };
 });
 
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import RekeyAccountScreen from '../RekeyAccountScreen';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -351,6 +354,7 @@ async function startRekeyToInFlight(
 
 beforeEach(() => {
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  mockTheme = lightTheme;
   mockWalletState.wallet = { accounts: [mockSourceAccount, mockTargetAccount] };
   mockRekeyInfo = { isRekeyed: false, authAddress: undefined };
   mockProbe.mockReset();
@@ -1606,5 +1610,30 @@ describe('RekeyAccountScreen — signer-mode post-quantum hint', () => {
     const screen = await render(<RekeyAccountScreen />);
     await settle();
     expect(screen.queryByTestId('signer-mode-pq-hint')).toBeNull();
+  });
+});
+
+describe('RekeyAccountScreen: proceed label ink', () => {
+  it('uses the ink for the error fill once enabled, not while disabled', async () => {
+    mockTheme = FILL_INK_THEME;
+    const { background, disabled, error, onError } = FILL_INK_THEME.colors;
+    const screen = await render(<RekeyAccountScreen />);
+    await settle();
+    const drawn = () => {
+      const label = screen.getByText('Rekey Account');
+      return {
+        fill: StyleSheet.flatten(label.parent!.props.style).backgroundColor,
+        ink: StyleSheet.flatten(label.props.style).color,
+      };
+    };
+
+    expect(screen.getByText('Rekey Account')).toBeDisabled();
+    expect(drawn()).toEqual({ fill: disabled, ink: background });
+
+    await fireEvent.press(screen.getByText('Target Account'));
+    await settle();
+
+    expect(screen.getByText('Rekey Account')).toBeEnabled();
+    expect(drawn()).toEqual({ fill: error, ink: onError });
   });
 });

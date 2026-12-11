@@ -57,6 +57,10 @@ export interface Theme {
     buttonText: string;
     /** Ink for text and icons drawn on a solid `success` fill. */
     onSuccess: string;
+    /** Ink for text and icons drawn on a solid `error` fill. */
+    onError: string;
+    /** Ink for text and icons drawn on a solid `warning` fill. */
+    onWarning: string;
     modalBackground: string;
     overlay: string;
     shadow: string;
@@ -183,6 +187,8 @@ export const lightTheme: Theme = {
     buttonBackground: '#007AFF',
     buttonText: '#FFFFFF',
     onSuccess: '#FFFFFF',
+    onError: '#FFFFFF',
+    onWarning: '#FFFFFF',
     modalBackground: '#FFFFFF',
     overlay: 'rgba(0, 0, 0, 0.4)',
     shadow: '#000000',
@@ -404,6 +410,8 @@ export const darkTheme: Theme = {
     buttonBackground: '#0A84FF',
     buttonText: '#FFFFFF',
     onSuccess: '#0A0A0F',
+    onError: '#0A0A0F',
+    onWarning: '#0A0A0F',
     modalBackground: '#1C1C24',
     overlay: 'rgba(0, 0, 0, 0.65)',
     shadow: '#000000',

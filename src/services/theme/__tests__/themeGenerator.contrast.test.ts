@@ -262,15 +262,21 @@ describe('generateThemeFromColors dark mode: semantic text contrast', () => {
   });
 });
 
-describe('generateThemeFromColors: onSuccess ink on a solid success fill', () => {
+describe('generateThemeFromColors: ink on a solid semantic fill', () => {
+  const FILL_INKS = [
+    ['onSuccess', 'success'],
+    ['onError', 'error'],
+    ['onWarning', 'warning'],
+  ] as const;
+
   it.each(
-    Object.keys(INPUTS).flatMap((name) =>
-      (['light', 'dark'] as const).map((mode) => [name, mode] as const)
+    INPUT_MODES.flatMap(([name, mode]) =>
+      FILL_INKS.map(([ink, fill]) => [name, mode, ink, fill] as const)
     )
-  )('%s (%s): onSuccess meets 4.5:1 on success', (name, mode) => {
+  )('%s (%s): %s meets 4.5:1 on %s', (name, mode, ink, fill) => {
     const c = generateThemeFromColors(extracted(INPUTS[name]), mode).colors;
-    expect(typeof c.onSuccess).toBe('string');
-    expect(contrastRatio(c.onSuccess, c.success)).toBeGreaterThanOrEqual(AA);
+    expect(typeof c[ink]).toBe('string');
+    expect(contrastRatio(c[ink], c[fill])).toBeGreaterThanOrEqual(AA);
   });
 });
 

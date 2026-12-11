@@ -296,6 +296,7 @@ function ClaimableTokens() {
   const renderRightActions = useCallback(
     (item: ClaimableItem) => {
       const isHidden = hiddenApprovals.has(item.id);
+      const ink = isHidden ? theme.colors.buttonText : theme.colors.onError;
       return (
         <TouchableOpacity
           style={[
@@ -317,14 +318,9 @@ function ClaimableTokens() {
           <Ionicons
             name={isHidden ? 'eye-outline' : 'eye-off-outline'}
             size={24}
-            color={isHidden ? theme.colors.buttonText : 'white'}
+            color={ink}
           />
-          <Text
-            style={[
-              styles.swipeActionText,
-              isHidden && { color: theme.colors.buttonText },
-            ]}
-          >
+          <Text style={[styles.swipeActionText, { color: ink }]}>
             {isHidden ? 'Unhide' : 'Hide'}
           </Text>
         </TouchableOpacity>
@@ -338,6 +334,7 @@ function ClaimableTokens() {
       theme.colors.primary,
       theme.colors.buttonText,
       theme.colors.error,
+      theme.colors.onError,
     ]
   );
 
@@ -665,7 +662,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
     },
     swipeActionText: {
-      color: 'white',
       fontSize: 12,
       fontWeight: '500',
       marginTop: 4,

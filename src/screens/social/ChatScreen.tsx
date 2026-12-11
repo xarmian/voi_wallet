@@ -500,7 +500,7 @@ function Chat() {
       {/* Warning banner when recipient hasn't enabled messaging */}
       {recipientStatus === 'absent' && (
         <View style={styles.warningBanner}>
-          <Ionicons name="warning" size={16} color="white" />
+          <Ionicons name="warning" size={16} color={theme.colors.onError} />
           <Text style={styles.warningText}>
             {displayName} hasn&apos;t enabled encrypted messaging yet
           </Text>
@@ -694,7 +694,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     warningText: {
-      color: 'white',
+      color: theme.colors.onError,
       fontSize: 13,
       fontWeight: '500',
     },

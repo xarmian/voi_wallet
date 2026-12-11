@@ -2151,20 +2151,6 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
-    sendButton: {
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.lg,
-      borderRadius: theme.borderRadius.md,
-      marginTop: theme.spacing.sm,
-      ...theme.shadows.sm,
-    },
-    sendButtonText: {
-      color: 'white',
-      fontSize: 18,
-      fontWeight: '600',
-      textAlign: 'center',
-    },
     maxButton: {
       fontSize: 12,
       color: theme.colors.primary,

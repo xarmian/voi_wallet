@@ -12,7 +12,8 @@ import { act, render } from '@testing-library/react-native';
 
 import OfflineBanner from '../OfflineBanner';
 import type { ConnectivityState } from '@/platform';
-import { lightTheme } from '@/constants/themes';
+import { darkTheme, lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 import { contrastRatio } from '@/utils/colorContrast';
 
 const ONLINE: ConnectivityState = {
@@ -46,21 +47,15 @@ jest.mock('@/platform', () => ({
       : !state.isConnected,
 }));
 
-let mockThemeMode: 'light' | 'dark' = 'light';
-
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({
-    theme:
-      mockThemeMode === 'dark'
-        ? require('@/constants/themes').darkTheme
-        : require('@/constants/themes').lightTheme,
-  }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
 
 jest.mock(
   '@expo/vector-icons',
   () => ({
-    Ionicons: () => null,
+    Ionicons: 'Ionicons',
   }),
   { virtual: true }
 );
@@ -84,7 +79,7 @@ const emitKeyboard = (event: string) =>
 beforeEach(() => {
   mockCurrent = ONLINE;
   mockEmit = null;
-  mockThemeMode = 'light';
+  mockTheme = lightTheme;
   keyboardListeners = [];
   jest.spyOn(Keyboard, 'addListener').mockImplementation(((
     event: string,
@@ -140,10 +135,13 @@ describe('OfflineBanner', () => {
 
   // The banner is filled with theme.colors.warning; its ink must meet WCAG AA
   // on that fill in both modes (light-mode warning is a dark orange).
-  it.each(['light', 'dark'] as const)(
+  it.each([
+    ['light', lightTheme],
+    ['dark', darkTheme],
+  ])(
     'draws its text at 4.5:1 or better on the warning fill (%s)',
-    async (mode) => {
-      mockThemeMode = mode;
+    async (_mode, theme) => {
+      mockTheme = theme;
       mockCurrent = OFFLINE;
       const { getByTestId, getByText } = await render(<OfflineBanner />);
       await settle();
@@ -154,6 +152,20 @@ describe('OfflineBanner', () => {
       expect(contrastRatio(ink, fill)).toBeGreaterThanOrEqual(4.5);
     }
   );
+
+  it('draws its icon and text in the ink for the warning fill', async () => {
+    mockTheme = FILL_INK_THEME;
+    mockCurrent = OFFLINE;
+    const { getByTestId, getByText } = await render(<OfflineBanner />);
+    await settle();
+    const [icon] = getByTestId('offline-banner').queryAll(
+      (node) => node.type === 'Ionicons'
+    );
+    expect(icon.props.color).toBe(FILL_INK_THEME.colors.onWarning);
+    expect(StyleSheet.flatten(getByText(/offline/).props.style).color).toBe(
+      FILL_INK_THEME.colors.onWarning
+    );
+  });
 
   it('unsubscribes on unmount', async () => {
     const { unmount } = await render(<OfflineBanner />);

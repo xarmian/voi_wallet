@@ -7,7 +7,9 @@
  */
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, StyleSheet } from 'react-native';
+import { lightTheme } from '@/constants/themes';
+import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 const mockReveal = jest.fn(async () => new Uint8Array(64).fill(7));
 const mockAuthSignals: (AbortSignal | undefined)[] = [];
@@ -52,12 +54,21 @@ jest.mock('@/components/remoteSigner/AnimatedQRCode', () => {
   };
 });
 jest.mock('@/components/remoteSigner/AnimatedQRScanner', () => ({
-  AnimatedQRScanner: () => null,
+  AnimatedQRScanner: ({ onScan }: { onScan: (data: string) => void }) => {
+    const { Text } = require('react-native');
+    return <Text onPress={() => onScan('signed')}>scanner</Text>;
+  },
 }));
-jest.mock('@/services/remoteSigner', () => ({ RemoteSignerService: {} }));
+jest.mock('@/services/remoteSigner', () => ({
+  RemoteSignerService: {
+    decodePayload: () => ({ ok: true }),
+    isResponse: () => true,
+    extractSignedTransactions: () => [new Uint8Array(1)],
+  },
+}));
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 jest.mock('@/utils/signatureVerification', () => ({
-  verifyAirgapTransferConfirmation: jest.fn(),
+  verifyAirgapTransferConfirmation: () => ({ valid: true }),
 }));
 jest.mock('@/services/network/config', () => ({
   getNetworkConfig: () => ({ name: 'Test', nativeToken: 'VOI' }),
@@ -66,10 +77,11 @@ jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
 }));
 jest.mock('@/hooks/useSecureScreen', () => ({ useSecureScreen: () => {} }));
+let mockTheme = lightTheme;
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+  useTheme: () => ({ theme: mockTheme }),
 }));
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -85,6 +97,7 @@ const account = {
 const listeners: ((state: AppStateStatus) => void)[] = [];
 
 beforeEach(() => {
+  mockTheme = lightTheme;
   mockAuthFailure = null;
   mockAuthSignals.length = 0;
   mockReveal.mockClear();
@@ -159,5 +172,33 @@ describe('TransferToAirgapFlow key export gate', () => {
     expect(mockAuthSignals[0]?.aborted).toBe(false);
     await view.unmount();
     expect(mockAuthSignals[0]?.aborted).toBe(true);
+  });
+});
+
+describe('TransferToAirgapFlow ink on solid fills', () => {
+  const { error, onError, warning, onWarning } = FILL_INK_THEME.colors;
+
+  it('draws the continue label and the remove button in the ink for their fill', async () => {
+    mockTheme = FILL_INK_THEME;
+    const view = await renderFlow();
+    const textColor = (text: string) =>
+      StyleSheet.flatten(view.getByText(text).props.style).color;
+    const fill = (text: string) =>
+      StyleSheet.flatten(view.getByText(text).parent!.props.style)
+        .backgroundColor;
+    expect(fill('I Understand, Continue')).toBe(warning);
+    expect(textColor('I Understand, Continue')).toBe(onWarning);
+
+    await fireEvent.press(view.getByText('I Understand, Continue'));
+    await fireEvent.press(await view.findByText('Scan Confirmation QR'));
+    await fireEvent.press(view.getByText('scanner'));
+    await view.findByText('Remove Key and Complete Transfer');
+
+    expect(fill('Remove Key and Complete Transfer')).toBe(error);
+    expect(textColor('Remove Key and Complete Transfer')).toBe(onError);
+    const [trash] = view.container.queryAll(
+      (node) => node.type === 'Ionicons' && node.props.name === 'trash-outline'
+    );
+    expect(trash.props.color).toBe(onError);
   });
 });
