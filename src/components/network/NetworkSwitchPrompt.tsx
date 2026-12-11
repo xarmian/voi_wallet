@@ -10,6 +10,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLeaveRoute } from '@/navigation/leaveRoute';
 import { Ionicons } from '@/components/common/Ionicons';
 import UniversalHeader from '@/components/common/UniversalHeader';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useCurrentNetwork } from '@/store/networkStore';
@@ -66,6 +68,8 @@ export function NetworkSwitchPrompt({
 }: NetworkSwitchPromptProps) {
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
+  const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
   return (
     <>
       <ScrollView
@@ -91,16 +95,32 @@ export function NetworkSwitchPrompt({
           )}
         </View>
       </ScrollView>
-      <View style={[styles.buttonContainer, padBottom && styles.paddedBottom]}>
+      <View
+        style={[
+          styles.buttonContainer,
+          buttonRow.row,
+          padBottom && styles.paddedBottom,
+        ]}
+      >
         <TouchableOpacity
-          style={[styles.button, styles.cancelButton]}
+          style={[
+            styles.button,
+            buttonRow.button,
+            enlarged && styles.buttonEnlarged,
+            styles.cancelButton,
+          ]}
           onPress={onCancel}
         >
           <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
         </TouchableOpacity>
         {gate.canSwitch && (
           <TouchableOpacity
-            style={[styles.button, styles.switchButton]}
+            style={[
+              styles.button,
+              buttonRow.button,
+              enlarged && styles.buttonEnlarged,
+              styles.switchButton,
+            ]}
             onPress={onSwitch}
             disabled={switching}
           >
@@ -269,6 +289,7 @@ const createStyles = (theme: Theme) =>
     },
     buttonContainer: {
       flexDirection: 'row',
+      rowGap: 8,
       padding: 16,
       paddingTop: 8,
       backgroundColor: theme.colors.surface,
@@ -281,12 +302,15 @@ const createStyles = (theme: Theme) =>
       paddingBottom: 32,
     },
     button: {
-      flex: 1,
-      height: 48,
+      minHeight: 48,
       borderRadius: 12,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
+    },
+    buttonEnlarged: {
+      paddingVertical: 8,
+      paddingHorizontal: 8,
     },
     cancelButton: {
       backgroundColor: theme.colors.card,
@@ -297,6 +321,7 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
     },
     switchButton: {
       backgroundColor: theme.colors.primary,
@@ -305,5 +330,6 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
     },
   });

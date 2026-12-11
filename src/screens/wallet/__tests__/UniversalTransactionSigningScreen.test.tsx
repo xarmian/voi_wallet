@@ -32,7 +32,13 @@ import {
   TouchableOpacity,
   type AppStateStatus,
 } from 'react-native';
-import { render, waitFor, fireEvent, act } from '@testing-library/react-native';
+import {
+  render,
+  waitFor,
+  fireEvent,
+  act,
+  cleanup,
+} from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
@@ -198,6 +204,20 @@ jest.mock('react-native-safe-area-context', () => ({
 
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
   virtual: true,
+});
+
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 750,
+    height: 1334,
+    scale: 2,
+    fontScale: mockFontScale,
+  }),
+}));
+afterEach(() => {
+  mockFontScale = 1;
 });
 
 import { useNetworkStore } from '@/store/networkStore';
@@ -708,6 +728,81 @@ describe('UniversalTransactionSigningScreen — reject button', () => {
     expect(
       StyleSheet.flatten(screen.getByText('Reject').props.style).color
     ).toBe(lightTheme.colors.text);
+  });
+});
+
+describe('UniversalTransactionSigningScreen — the button bar', () => {
+  const renderBar = async (fontScale: number) => {
+    mockFontScale = fontScale;
+    const a = makeAccount('button-bar').addr;
+    mockAccounts = [walletAccount('Alpha', a)];
+    mockRoutes[a] = { kind: 'software', signingAddress: a };
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, a, 1)) }],
+      approved: [a],
+      reviewedAccount: { address: a, label: 'Alpha' },
+    });
+    await waitFor(() => expect(screen.getByText('Sign with PIN')).toBeTruthy());
+    const labels = [
+      screen.getByText('Reject'),
+      screen.getByText('Sign with PIN'),
+    ];
+    const buttons = labels.map((label) => label.parent!);
+    const row = buttons[0].parent!;
+    expect(row.children).toEqual(buttons);
+    return {
+      labels,
+      row: StyleSheet.flatten(row.props.style),
+      buttons: buttons.map((button) => StyleSheet.flatten(button.props.style)),
+    };
+  };
+
+  it('is one line of equal columns at the default text size', async () => {
+    const { row, buttons } = await renderBar(1);
+
+    expect(row).not.toHaveProperty('flexWrap');
+    for (const button of buttons) {
+      expect(button).toMatchObject({ flexGrow: 1, width: 0, minHeight: 48 });
+      expect(button).not.toHaveProperty('flex');
+      expect(button).not.toHaveProperty('height');
+      expect(button).not.toHaveProperty('paddingVertical');
+      expect(button).not.toHaveProperty('paddingHorizontal');
+    }
+  });
+
+  it('wraps, and each button grows to fit its label, at large text', async () => {
+    const { labels, row, buttons } = await renderBar(3.571);
+
+    expect(row).toMatchObject({ flexWrap: 'wrap', rowGap: 8 });
+    for (const button of buttons) {
+      expect(button).toMatchObject({
+        flexGrow: 1,
+        flexBasis: 'auto',
+        minHeight: 48,
+        paddingVertical: 8,
+        paddingHorizontal: 8,
+      });
+      expect(button).not.toHaveProperty('flex');
+      expect(button).not.toHaveProperty('height');
+      expect(button).not.toHaveProperty('width');
+    }
+    for (const label of labels) {
+      expect(StyleSheet.flatten(label.props.style).textAlign).toBe('center');
+    }
+  });
+
+  it('limits the Sign label to the size its longest word fits at, only at large text', async () => {
+    const atDefault = await renderBar(1);
+    expect(atDefault.labels[1].props.maxFontSizeMultiplier).toBeUndefined();
+    await cleanup();
+
+    const enlarged = await renderBar(3.571);
+    // 4 characters on the 750 window's line, less 16 + 8 + 8 on each side.
+    expect(enlarged.labels[1].props.maxFontSizeMultiplier).toBeCloseTo(
+      686 / (4 * 16 * 0.62),
+      5
+    );
   });
 });
 
