@@ -56,6 +56,8 @@ import { useExperimentalStore } from '@/store/experimentalStore';
 import AccountSelectionItem from '@/components/walletconnect/AccountSelectionItem';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { useEnlargedText, WRAPPED_ROW_ITEM } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -130,6 +132,8 @@ export function ConnectReview({
 }) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
   const scoped = binding.nav;
 
   // Check for v1 or v2 proposal
@@ -713,11 +717,21 @@ export function ConnectReview({
 
   const renderAccounts = () => (
     <View style={styles.accountsContainer}>
-      <View style={styles.accountsHeader}>
-        <Text style={styles.sectionTitle}>Accounts to Connect</Text>
+      <View
+        style={[
+          styles.accountsHeader,
+          enlarged && styles.accountsHeaderEnlarged,
+        ]}
+      >
+        <Text style={[styles.sectionTitle, enlarged && WRAPPED_ROW_ITEM]}>
+          Accounts to Connect
+        </Text>
         <TouchableOpacity
           onPress={handleSelectAll}
-          style={styles.selectAllButton}
+          style={[
+            styles.selectAllButton,
+            enlarged && styles.selectAllButtonEnlarged,
+          ]}
         >
           <Text style={styles.selectAllText}>
             {selectedAccountIds.size === accounts.length
@@ -823,9 +837,9 @@ export function ConnectReview({
     return proposalNetworks() || 'Unknown';
   })();
 
+  const connectBusy = probing || isLoading;
   const connectDisabled =
-    probing ||
-    isLoading ||
+    connectBusy ||
     accounts.length === 0 ||
     selectedAccountIds.size === 0 ||
     scamBlocked;
@@ -888,9 +902,14 @@ export function ConnectReview({
             </View>
           </ScrollView>
 
-          <View style={styles.buttonContainer}>
+          <View style={[styles.buttonContainer, buttonRow.row]}>
             <TouchableOpacity
-              style={[styles.button, styles.rejectButton]}
+              style={[
+                styles.button,
+                buttonRow.button,
+                enlarged && styles.buttonEnlarged,
+                styles.rejectButton,
+              ]}
               onPress={handleReject}
               disabled={isLoading}
             >
@@ -903,16 +922,30 @@ export function ConnectReview({
               accessibilityState={{ disabled: connectDisabled }}
               style={[
                 styles.button,
+                buttonRow.button,
+                enlarged && styles.buttonEnlarged,
                 styles.approveButton,
                 connectDisabled && styles.approveButtonDisabled,
               ]}
               onPress={handleApprove}
               disabled={connectDisabled}
             >
-              {isLoading || probing ? (
-                <ActivityIndicator color={theme.colors.buttonText} />
-              ) : (
-                <Text style={styles.approveButtonText}>Connect</Text>
+              {/* The label keeps its place while hidden, so the button keeps
+                  its width: otherwise a wrapped bar could reflow and put
+                  Connect where Reject was just as the check finishes. */}
+              <Text
+                style={[
+                  styles.approveButtonText,
+                  connectBusy && styles.hiddenLabel,
+                ]}
+              >
+                Connect
+              </Text>
+              {connectBusy && (
+                <ActivityIndicator
+                  style={StyleSheet.absoluteFill}
+                  color={theme.colors.buttonText}
+                />
               )}
             </TouchableOpacity>
           </View>
@@ -1022,9 +1055,16 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       paddingBottom: 8,
     },
+    accountsHeaderEnlarged: {
+      flexWrap: 'wrap',
+    },
     selectAllButton: {
       paddingVertical: 4,
       paddingHorizontal: 8,
+    },
+    // On the right when it wraps onto its own line too.
+    selectAllButtonEnlarged: {
+      marginLeft: 'auto',
     },
     selectAllText: {
       fontSize: 14,
@@ -1063,6 +1103,7 @@ const createStyles = (theme: Theme) =>
     },
     buttonContainer: {
       flexDirection: 'row',
+      rowGap: 8,
       padding: 16,
       paddingTop: 8,
       backgroundColor: theme.colors.surface,
@@ -1070,12 +1111,15 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
     },
     button: {
-      flex: 1,
-      height: 48,
+      minHeight: 48,
       borderRadius: 12,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
+    },
+    buttonEnlarged: {
+      paddingVertical: 8,
+      paddingHorizontal: 8,
     },
     rejectButton: {
       backgroundColor: theme.colors.surfaceVariant,
@@ -1086,6 +1130,7 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
@@ -1097,5 +1142,9 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
+    },
+    hiddenLabel: {
+      opacity: 0,
     },
   });

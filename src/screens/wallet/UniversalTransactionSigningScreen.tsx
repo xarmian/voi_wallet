@@ -31,6 +31,7 @@ import {
   Alert,
   AppState,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -109,6 +110,8 @@ import {
 import { formatBaseUnitsToAmount } from '@/utils/bigint';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import {
   useAppSwitcherProtection,
   useSecureScreen,
@@ -597,6 +600,9 @@ export function TransactionReview({
 
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const buttonRow = useButtonRowStyles();
+  const enlarged = useEnlargedText();
+  const { width: windowWidth } = useWindowDimensions();
   const authController = useTransactionAuthController();
 
   // `shown` is how the request ended, in words: the caller shows it as the
@@ -1964,6 +1970,24 @@ export function TransactionReview({
     : authState.biometricEnabled
       ? biometricLabel
       : 'PIN';
+  const signWithLabel =
+    authState.hasPin === false && !usesLedger
+      ? 'Sign'
+      : `Sign with ${signingMethod}`;
+  const signLabel =
+    requiresReviewUnlock || (grantValid && grantUnspent)
+      ? 'Sign'
+      : signWithLabel;
+  // Both labels stop growing at the same size, from the longer one.
+  const signLabelMultiplier = enlarged
+    ? wordFitMultiplier(
+        signWithLabel,
+        16,
+        // Less the bar's padding (16) and the button's margin (8) and
+        // padding (8), on each side.
+        windowWidth - 64
+      )
+    : undefined;
 
   const summary = signingSummary(
     parsedTransactions,
@@ -2104,9 +2128,14 @@ export function TransactionReview({
             </View>
           </ScrollView>
 
-          <View style={styles.buttonContainer}>
+          <View style={[styles.buttonContainer, buttonRow.row]}>
             <TouchableOpacity
-              style={[styles.button, styles.rejectButton]}
+              style={[
+                styles.button,
+                buttonRow.button,
+                enlarged && styles.buttonEnlarged,
+                styles.rejectButton,
+              ]}
               onPress={handleReject}
               disabled={false}
             >
@@ -2115,22 +2144,47 @@ export function TransactionReview({
 
             <TouchableOpacity
               accessibilityRole="button"
+              accessibilityLabel={signLabel}
               accessibilityState={{ disabled: signDisabled }}
               style={[
                 styles.button,
+                buttonRow.button,
+                enlarged && styles.buttonEnlarged,
                 styles.approveButton,
                 signDisabled && styles.approveButtonDisabled,
               ]}
               onPress={handleApprove}
               disabled={signDisabled}
             >
-              <Text style={styles.approveButtonText}>
-                {requiresReviewUnlock || (grantValid && grantUnspent)
-                  ? 'Sign'
-                  : authState.hasPin === false && !usesLedger
-                    ? 'Sign'
-                    : `Sign with ${signingMethod}`}
-              </Text>
+              {enlarged && signLabel !== signWithLabel ? (
+                // The longer label keeps its place while the short one shows:
+                // otherwise, when an unlocked review lapses, the bar could
+                // reflow and put Sign where Reject was.
+                <>
+                  <Text
+                    aria-hidden
+                    style={[styles.approveButtonText, styles.hiddenLabel]}
+                    maxFontSizeMultiplier={signLabelMultiplier}
+                  >
+                    {signWithLabel}
+                  </Text>
+                  <View style={styles.labelOverlay}>
+                    <Text
+                      style={styles.approveButtonText}
+                      maxFontSizeMultiplier={signLabelMultiplier}
+                    >
+                      {signLabel}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <Text
+                  style={styles.approveButtonText}
+                  maxFontSizeMultiplier={signLabelMultiplier}
+                >
+                  {signLabel}
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
         </>
@@ -2417,6 +2471,7 @@ const createStyles = (theme: Theme) =>
     },
     buttonContainer: {
       flexDirection: 'row',
+      rowGap: 8,
       padding: 16,
       paddingTop: 8,
       backgroundColor: theme.colors.surface,
@@ -2424,12 +2479,15 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.border,
     },
     button: {
-      flex: 1,
-      height: 48,
+      minHeight: 48,
       borderRadius: 12,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
+    },
+    buttonEnlarged: {
+      paddingVertical: 8,
+      paddingHorizontal: 8,
     },
     rejectButton: {
       backgroundColor: theme.colors.card,
@@ -2440,6 +2498,7 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
     },
     approveButton: {
       backgroundColor: theme.colors.primary,
@@ -2451,5 +2510,14 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
+    },
+    hiddenLabel: {
+      opacity: 0,
+    },
+    labelOverlay: {
+      ...StyleSheet.absoluteFill,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
   });

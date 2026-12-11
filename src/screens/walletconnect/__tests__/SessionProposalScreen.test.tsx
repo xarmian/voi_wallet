@@ -29,6 +29,7 @@ import {
   fireEvent,
   render,
   waitFor,
+  within,
 } from '@testing-library/react-native';
 import { SecureKeyManager as Keys } from '@/services/secure/keyManager';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -124,6 +125,20 @@ jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: 750,
+    height: 1334,
+    scale: 2,
+    fontScale: mockFontScale,
+  }),
+}));
+afterEach(() => {
+  mockFontScale = 1;
+});
 let mockLocked = false;
 let mockGrantValid = false;
 jest.mock('@/contexts/AuthContext', () => ({
@@ -1490,6 +1505,133 @@ it('draws Reject in the body text colour, not the muted one that reads as disabl
   expect(StyleSheet.flatten(screen.getByText('Reject').props.style).color).toBe(
     lightTheme.colors.text
   );
+});
+
+describe('the button bar', () => {
+  const renderBar = async (fontScale: number) => {
+    mockFontScale = fontScale;
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    jest
+      .mocked(Keys.getSigningInfo)
+      .mockReset()
+      .mockResolvedValue(signingInfo(true));
+    const screen = await render(view({ proposal }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled()
+    );
+    const labels = [screen.getByText('Reject'), screen.getByText('Connect')];
+    const buttons = labels.map((label) => label.parent!);
+    const row = buttons[0].parent!;
+    expect(row.children).toEqual(buttons);
+    return {
+      labels,
+      row: StyleSheet.flatten(row.props.style),
+      buttons: buttons.map((button) => StyleSheet.flatten(button.props.style)),
+    };
+  };
+
+  it('is one line of equal columns at the default text size', async () => {
+    const { row, buttons } = await renderBar(1);
+
+    expect(row).not.toHaveProperty('flexWrap');
+    for (const button of buttons) {
+      expect(button).toMatchObject({ flexGrow: 1, width: 0, minHeight: 48 });
+      expect(button).not.toHaveProperty('flex');
+      expect(button).not.toHaveProperty('height');
+      expect(button).not.toHaveProperty('paddingVertical');
+      expect(button).not.toHaveProperty('paddingHorizontal');
+    }
+  });
+
+  it('wraps, and each button grows to fit its label, at large text', async () => {
+    const { labels, row, buttons } = await renderBar(3.571);
+
+    expect(row).toMatchObject({ flexWrap: 'wrap', rowGap: 8 });
+    for (const button of buttons) {
+      expect(button).toMatchObject({
+        flexGrow: 1,
+        flexBasis: 'auto',
+        minHeight: 48,
+        paddingVertical: 8,
+        paddingHorizontal: 8,
+      });
+      expect(button).not.toHaveProperty('flex');
+      expect(button).not.toHaveProperty('height');
+      expect(button).not.toHaveProperty('width');
+    }
+    for (const label of labels) {
+      expect(StyleSheet.flatten(label.props.style).textAlign).toBe('center');
+    }
+  });
+
+  it.each([
+    [1, undefined, undefined],
+    [3.571, 'wrap', 'auto'],
+  ])(
+    'at font scale %s the accounts header has flexWrap %s',
+    async (fontScale, flexWrap, marginLeft) => {
+      mockFontScale = fontScale;
+      jest
+        .mocked(MultiAccountWalletService.getAllAccounts)
+        .mockResolvedValue([standard]);
+      jest
+        .mocked(Keys.getSigningInfo)
+        .mockReset()
+        .mockResolvedValue(signingInfo(true));
+      const screen = await render(view({ proposal }));
+      const button = (await screen.findByText(/^(Des|S)elect All$/)).parent!;
+      const title = screen.getByText('Accounts to Connect');
+
+      expect(button.parent).toBe(title.parent);
+      const header = StyleSheet.flatten(title.parent!.props.style);
+      expect(header.flexWrap).toBe(flexWrap);
+      expect(StyleSheet.flatten(button.props.style).marginLeft).toBe(
+        marginLeft
+      );
+      expect(StyleSheet.flatten(title.props.style).flexBasis).toBe(
+        flexWrap && 'auto'
+      );
+    }
+  );
+
+  it('keeps the Connect label laid out under the indicator while probing', async () => {
+    jest
+      .mocked(MultiAccountWalletService.getAllAccounts)
+      .mockResolvedValue([standard]);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    jest
+      .mocked(Keys.getSigningInfo)
+      .mockReset()
+      .mockImplementation(async () => {
+        await released;
+        return signingInfo(true);
+      });
+    const screen = await render(view({ proposal }));
+    const connect = () => screen.getByRole('button', { name: 'Connect' });
+    const indicators = () =>
+      connect().queryAll((node) => node.type === 'ActivityIndicator');
+    const labelOpacity = () =>
+      StyleSheet.flatten(within(connect()).getByText('Connect').props.style)
+        .opacity;
+
+    expect(connect()).toBeDisabled();
+    expect(labelOpacity()).toBe(0);
+    expect(indicators()).toHaveLength(1);
+    // Over the label, not beside it: it takes no space of its own.
+    expect(StyleSheet.flatten(indicators()[0].props.style)).toMatchObject(
+      StyleSheet.absoluteFill
+    );
+
+    await act(async () => release());
+    await waitFor(() => expect(connect()).toBeEnabled());
+    expect(labelOpacity()).toBeUndefined();
+    expect(indicators()).toHaveLength(0);
+  });
 });
 
 describe("the connect review shows the dApp's description as safe text", () => {

@@ -11,8 +11,8 @@ const LABEL_WIDTH: ViewStyle = {
 };
 
 /**
- * Styles for a row of GlassButtons side by side: add `row` to the row's own
- * style and give each button `button`.
+ * Styles for a row of buttons side by side: add `row` to the row's own style
+ * and give each button `button`.
  *
  * At the default text size and below, the buttons are equal columns. Above it
  * the row wraps and each button is as wide as its label needs, filling its
