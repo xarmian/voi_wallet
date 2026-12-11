@@ -227,6 +227,10 @@ function authClassOf(
  * additional rows. Truncated so a long note cannot push the rest off screen.
  */
 const NOTE_DISPLAY_LIMIT = 200;
+
+/** The Sign button while the caller of an in-app request sends its group. */
+const SUBMITTING_LABEL = 'Submitting…';
+
 function decodeNoteForDisplay(note: Uint8Array): string | undefined {
   if (!note || note.length === 0) {
     return undefined;
@@ -567,6 +571,8 @@ export function TransactionReview({
   const reviewFlowActive = useRef(false);
   const rejecting = useRef(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  // The caller of an in-app request is sending its signed group.
+  const [submitting, setSubmitting] = useState(false);
   const [switchingNetwork, setSwitchingNetwork] = useState(false);
   const [currentRequest, setCurrentRequest] =
     useState<UnifiedTransactionRequest | null>(null);
@@ -1428,7 +1434,7 @@ export function TransactionReview({
     reviewedSigners.length > 0 &&
     (!hasDanger || dangerAcknowledged) &&
     !scamBlocked;
-  const signDisabled = !canSign;
+  const signDisabled = !canSign || submitting;
   // Whether the latest render has an acknowledgement unticked, for Approve
   // to re-read after its await. A layout effect updates it at commit, so
   // the read never sees an earlier render's value.
@@ -1444,8 +1450,13 @@ export function TransactionReview({
   // returns at once; released when Approve returns (the warning shown, a
   // check failed, or the auth modal opened).
   const approving = useRef(false);
+  // An in-app request's signed group is already with its caller, so neither
+  // button has anything left to decide. Read from the ref: a tap can arrive
+  // before the disabled buttons render. A WalletConnect answer has its own
+  // ordering with Reject.
+  const inAppOutcomeInFlight = () => !walletConnect && handlingOutcome.current;
   const handleApprove = async () => {
-    if (approving.current) return;
+    if (approving.current || inAppOutcomeInFlight()) return;
     approving.current = true;
     try {
       await approve();
@@ -1588,6 +1599,8 @@ export function TransactionReview({
     if (!walletConnect) {
       setShowAuthModal(false);
       setCurrentRequest(null);
+      // With the modal's close, so the review never shows live buttons.
+      setSubmitting(success && !!onSuccess);
     }
     try {
       if (success && onSuccess) {
@@ -1655,6 +1668,7 @@ export function TransactionReview({
       reviewGrant.leave(requestKey);
       endSittingState();
       authController.clearUserCancellation();
+      setSubmitting(false);
       handlingOutcome.current = false;
     }
   };
@@ -1670,6 +1684,7 @@ export function TransactionReview({
   };
 
   const handleReject = async () => {
+    if (inAppOutcomeInFlight()) return;
     rejecting.current = true;
     endSittingState();
     if (requiresReviewUnlock && !grantValid) reviewGrant.leave(requestKey);
@@ -1974,14 +1989,21 @@ export function TransactionReview({
     authState.hasPin === false && !usesLedger
       ? 'Sign'
       : `Sign with ${signingMethod}`;
-  const signLabel =
-    requiresReviewUnlock || (grantValid && grantUnspent)
+  const signLabel = submitting
+    ? SUBMITTING_LABEL
+    : requiresReviewUnlock || (grantValid && grantUnspent)
       ? 'Sign'
       : signWithLabel;
-  // Both labels stop growing at the same size, from the longer one.
+  // The longest label this review can show. Only an in-app one submits.
+  const longestSignLabel =
+    !walletConnect && SUBMITTING_LABEL.length > signWithLabel.length
+      ? SUBMITTING_LABEL
+      : signWithLabel;
+  // Every label stops growing at the same size, from the longest word of any
+  // label this review can show, so the text keeps its size when it changes.
   const signLabelMultiplier = enlarged
     ? wordFitMultiplier(
-        signWithLabel,
+        walletConnect ? signWithLabel : `${signWithLabel} ${SUBMITTING_LABEL}`,
         16,
         // Less the bar's padding (16) and the button's margin (8) and
         // padding (8), on each side.
@@ -2130,14 +2152,17 @@ export function TransactionReview({
 
           <View style={[styles.buttonContainer, buttonRow.row]}>
             <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ disabled: submitting }}
               style={[
                 styles.button,
                 buttonRow.button,
                 enlarged && styles.buttonEnlarged,
                 styles.rejectButton,
+                submitting && styles.buttonDisabled,
               ]}
               onPress={handleReject}
-              disabled={false}
+              disabled={submitting}
             >
               <Text style={styles.rejectButtonText}>Reject</Text>
             </TouchableOpacity>
@@ -2145,28 +2170,29 @@ export function TransactionReview({
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel={signLabel}
-              accessibilityState={{ disabled: signDisabled }}
+              accessibilityState={{ disabled: signDisabled, busy: submitting }}
               style={[
                 styles.button,
                 buttonRow.button,
                 enlarged && styles.buttonEnlarged,
                 styles.approveButton,
-                signDisabled && styles.approveButtonDisabled,
+                signDisabled && styles.buttonDisabled,
               ]}
               onPress={handleApprove}
               disabled={signDisabled}
             >
-              {enlarged && signLabel !== signWithLabel ? (
-                // The longer label keeps its place while the short one shows:
-                // otherwise, when an unlocked review lapses, the bar could
-                // reflow and put Sign where Reject was.
+              {enlarged && signLabel !== longestSignLabel ? (
+                // The longest label keeps its place while another one shows:
+                // otherwise, when an unlocked review lapses or a signed group
+                // is being sent, the bar could reflow and put Sign where
+                // Reject was.
                 <>
                   <Text
                     aria-hidden
                     style={[styles.approveButtonText, styles.hiddenLabel]}
                     maxFontSizeMultiplier={signLabelMultiplier}
                   >
-                    {signWithLabel}
+                    {longestSignLabel}
                   </Text>
                   <View style={styles.labelOverlay}>
                     <Text
@@ -2503,7 +2529,7 @@ const createStyles = (theme: Theme) =>
     approveButton: {
       backgroundColor: theme.colors.primary,
     },
-    approveButtonDisabled: {
+    buttonDisabled: {
       opacity: 0.5,
     },
     approveButtonText: {
