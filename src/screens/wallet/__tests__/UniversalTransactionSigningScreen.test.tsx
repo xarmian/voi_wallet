@@ -63,13 +63,14 @@ let mockLocked = false;
 let mockModalProps: any;
 let mockRealController: any;
 let mockBiometricEnabled = false;
+let mockHasPin = true;
 jest.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({
     authState: {
       isLocked: mockLocked,
       isAuthenticated: !mockLocked,
       biometricEnabled: mockBiometricEnabled,
-      hasPin: true,
+      hasPin: mockHasPin,
     },
   }),
 }));
@@ -103,7 +104,11 @@ const mockResolveSigningRoute = jest.fn();
 /** Registry callbacks by id (TASK-257: onDismiss on unmount). */
 let mockRegistry: Record<
   string,
-  { onDismiss?: () => void; onReject?: () => Promise<void> }
+  {
+    onDismiss?: () => void;
+    onReject?: () => Promise<void>;
+    onSuccess?: () => Promise<void>;
+  }
 > = {};
 
 // `@/utils/bigint` re-exports through `@/utils/formatting`, which pulls in the
@@ -364,6 +369,7 @@ beforeEach(() => {
   mockLocked = false;
   mockRealController = undefined;
   mockBiometricEnabled = false;
+  mockHasPin = true;
   mockRegistry = {};
   mockBeforeRemove = [];
   mockAssetParams = {};
@@ -648,27 +654,28 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
   });
 });
 
+// The opacity of the style the screen gives a button's TouchableOpacity.
+// TouchableOpacity animates its host view toward that opacity with the
+// native driver, which never runs under jest, so the host view keeps its
+// mount-time opacity; read the style the screen passes instead.
+type FiberLike = {
+  elementType: unknown;
+  memoizedProps: { style?: unknown } | null;
+  return: FiberLike | null;
+};
+const opacityOf = (button: object) => {
+  let fiber = (button as { unstable_fiber: FiberLike | null }).unstable_fiber;
+  while (fiber && fiber.elementType !== TouchableOpacity) {
+    fiber = fiber.return;
+  }
+  if (!fiber) throw new Error('not inside a TouchableOpacity');
+  return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
+};
+
 describe('UniversalTransactionSigningScreen — approve button', () => {
   const approveButton = (
     screen: Pick<Awaited<ReturnType<typeof render>>, 'getByRole'>
   ) => screen.getByRole('button', { name: /^Sign(?: with .+)?$/ });
-  // The opacity of the style the screen gives the Sign TouchableOpacity.
-  // TouchableOpacity animates its host view toward that opacity with the
-  // native driver, which never runs under jest, so the host view keeps its
-  // mount-time opacity; read the style the screen passes instead.
-  type FiberLike = {
-    elementType: unknown;
-    memoizedProps: { style?: unknown } | null;
-    return: FiberLike | null;
-  };
-  const opacityOf = (button: object) => {
-    let fiber = (button as { unstable_fiber: FiberLike | null }).unstable_fiber;
-    while (fiber && fiber.elementType !== TouchableOpacity) {
-      fiber = fiber.return;
-    }
-    if (!fiber) throw new Error('Sign is not a TouchableOpacity');
-    return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
-  };
 
   it('is disabled and dimmed while nothing in the request can be signed', async () => {
     const theirs = makeAccount('approve-dimmed').addr;
@@ -865,6 +872,107 @@ describe('UniversalTransactionSigningScreen — the button bar', () => {
       expect(screen.getByText('Sign').parent).toBe(
         screen.getByRole('button', { name: 'Sign' })
       );
+    });
+  });
+
+  describe('while a signed in-app group is being sent', () => {
+    // 11 characters on the 750 window's line, less 16 + 8 + 8 on each side.
+    const SUBMITTING_FIT = 686 / (11 * 16 * 0.62);
+
+    /** An in-app review, and a way to hand it a signature that stays sending. */
+    const renderInApp = async (fontScale: number, label: string) => {
+      mockFontScale = fontScale;
+      const a = makeAccount('button-bar').addr;
+      mockAccounts = [walletAccount('Alpha', a)];
+      mockRoutes[a] = { kind: 'software', signingAddress: a };
+      let finish!: () => void;
+      mockRegistry = {
+        sending: {
+          onSuccess: () =>
+            new Promise<void>((resolve) => {
+              finish = resolve;
+            }),
+        },
+      };
+      const screen = await renderScreen({
+        networkId: VOI,
+        entries: [{ txn: b64(pay(VOI, a, 1)) }],
+        approved: [a],
+        reviewedAccount: { address: a, label: 'Alpha' },
+        walletConnect: false,
+        callbackId: 'sending',
+      });
+      await waitFor(() => expect(screen.getByText(label)).toBeEnabled());
+      return {
+        screen,
+        send: () =>
+          act(async () => {
+            void mockModalProps.onComplete(true, { success: true });
+          }),
+        finish: () => act(async () => finish()),
+      };
+    };
+    const held = (
+      screen: Awaited<ReturnType<typeof renderInApp>>['screen'],
+      label: string
+    ) => screen.getByText(label, { includeHiddenElements: true });
+
+    it('dims both buttons, and only then', async () => {
+      const { screen, send, finish } = await renderInApp(1, 'Sign with PIN');
+      const dimmed = () =>
+        ['Reject', /^(Sign with PIN|Submitting…)$/].map((label) =>
+          opacityOf(screen.getByText(label))
+        );
+      expect(dimmed()).toEqual([undefined, undefined]);
+      await send();
+      expect(dimmed()).toEqual([0.5, 0.5]);
+      await finish();
+      expect(dimmed()).toEqual([undefined, undefined]);
+    });
+
+    it('renders only the new label at the default text size', async () => {
+      const { screen, send } = await renderInApp(1, 'Sign with PIN');
+      await send();
+      const shown = screen.getByText('Submitting…');
+      expect(shown.parent).toBe(
+        screen.getByRole('button', { name: 'Submitting…' })
+      );
+      expect(shown.props.maxFontSizeMultiplier).toBeUndefined();
+      expect(
+        screen.queryByText('Sign with PIN', { includeHiddenElements: true })
+      ).toBeNull();
+    });
+
+    it('keeps the space and size of the longer label at large text', async () => {
+      const { screen, send } = await renderInApp(3.571, 'Sign with PIN');
+      const { maxFontSizeMultiplier } = screen.getByText('Sign with PIN').props;
+      expect(maxFontSizeMultiplier).toBeCloseTo(SUBMITTING_FIT, 5);
+      await send();
+      const button = screen.getByRole('button', { name: 'Submitting…' });
+      const shown = screen.getByText('Submitting…');
+      expect(screen.queryByText('Sign with PIN')).toBeNull();
+      expect(held(screen, 'Sign with PIN').parent).toBe(button);
+      expect(shown.parent!.parent).toBe(button);
+      for (const text of [shown, held(screen, 'Sign with PIN')])
+        expect(text.props.maxFontSizeMultiplier).toBe(maxFontSizeMultiplier);
+    });
+
+    it('holds the space of "Submitting…" from the start when "Sign" is shorter', async () => {
+      mockHasPin = false;
+      const { screen, send } = await renderInApp(3.571, 'Sign');
+      const button = screen.getByRole('button', { name: 'Sign' });
+      expect(screen.queryByText('Submitting…')).toBeNull();
+      expect(held(screen, 'Submitting…').parent).toBe(button);
+      expect(screen.getByText('Sign').props.maxFontSizeMultiplier).toBeCloseTo(
+        SUBMITTING_FIT,
+        5
+      );
+      await send();
+      const shown = screen.getByText('Submitting…');
+      expect(shown.parent).toBe(
+        screen.getByRole('button', { name: 'Submitting…' })
+      );
+      expect(shown.props.maxFontSizeMultiplier).toBeCloseTo(SUBMITTING_FIT, 5);
     });
   });
 });
