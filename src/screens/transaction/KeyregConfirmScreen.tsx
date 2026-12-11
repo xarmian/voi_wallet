@@ -197,10 +197,11 @@ function KeyregConfirmContent() {
     [params.isOnline, leave]
   );
 
+  // The modal has already cancelled and reset the controller. cleanup() is for
+  // unmount only: it drops the listeners the still-mounted modal needs to reopen.
   const handleAuthCancel = useCallback(() => {
     setShowAuthModal(false);
-    authController.cleanup();
-  }, [authController]);
+  }, []);
 
   const renderKeyInfo = (label: string, value: string | undefined) => {
     if (!value) return null;

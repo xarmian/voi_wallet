@@ -231,10 +231,11 @@ function AppCallConfirmContent() {
     [leave]
   );
 
+  // The modal has already cancelled and reset the controller. cleanup() is for
+  // unmount only: it drops the listeners the still-mounted modal needs to reopen.
   const handleAuthCancel = useCallback(() => {
     setShowAuthModal(false);
-    authController.cleanup();
-  }, [authController]);
+  }, []);
 
   const parsedMethod = params.method
     ? parseMethodSignature(params.method)
