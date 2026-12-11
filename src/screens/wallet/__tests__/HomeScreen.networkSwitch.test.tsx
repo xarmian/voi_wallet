@@ -15,7 +15,7 @@
  */
 
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 const VOI = 'voi-mainnet';
@@ -150,6 +150,7 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn(), dispatch: jest.fn() }),
   CommonActions: { navigate: jest.fn() },
+  NavigationContext: require('react').createContext(undefined),
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
@@ -473,6 +474,66 @@ it('names the active network when its node cannot be reached', async () => {
   const notice = view.getByTestId('home-network-notice');
   expect(notice).toHaveTextContent("Can't reach Algorand right now.");
   expect(view.queryByText(/the Voi network/)).toBeNull();
+});
+
+describe('what a screen reader is told', () => {
+  const spoken = () =>
+    jest
+      .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+      .mock.calls.map(([text]) => text);
+  type View = Awaited<ReturnType<typeof render>>;
+  const regions = (view: View) =>
+    view.container.queryAll(
+      (node) => node.props.accessibilityLiveRegion === 'polite'
+    );
+  const regionOf = (view: View, testID: string) =>
+    regions(view).filter(
+      (region) => within(region).queryByTestId(testID) !== null
+    );
+  const setBalance = (patch: Record<string, unknown>) =>
+    useWalletStore.setState(
+      (state) =>
+        ({
+          accountStates: {
+            [account.id]: { ...state.accountStates[account.id], ...patch },
+          },
+        }) as never
+    );
+
+  it('says the network notice when the node stops answering', async () => {
+    const healthy = await render(<HomeScreen />);
+    await flush();
+    expect(spoken()).toEqual([]);
+    const before = regions(healthy);
+    mockHealth = { ...mockHealth, isConnected: false };
+    await act(async () => {
+      useNetworkStore.setState({ currentNetwork: ALGO as NetworkId });
+    });
+    await flush();
+    expect(spoken()).toEqual(["Can't reach Algorand right now."]);
+    const [region] = regionOf(healthy, 'home-network-notice');
+    expect(before).toContain(region);
+  });
+
+  it('says a balance that failed to load, with its next step', async () => {
+    setBalance({ balance: undefined, balanceError: 'xyzzy' });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expect(spoken()).toEqual([
+      "Couldn't load your balance. Please try again. If it keeps happening, check the details below.",
+    ]);
+    expect(regionOf(view, 'home-balance-error')).toHaveLength(1);
+  });
+
+  it('says a balance refresh that failed', async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    const before = regions(view);
+    await act(async () => setBalance({ balanceError: 'xyzzy' }));
+    expect(spoken()).toEqual(["Couldn't refresh your balance."]);
+    const [region] = regionOf(view, 'home-balance-stale');
+    expect(before).toContain(region);
+  });
 });
 
 it('the header pill names the active network and opens the switcher over the available networks', async () => {

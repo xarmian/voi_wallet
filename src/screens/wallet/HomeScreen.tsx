@@ -88,13 +88,21 @@ import { useNotificationsOffer } from '@/hooks/useNotificationsOffer';
 import ControlledByNotice from '@/components/wallet/ControlledByNotice';
 import { useAppMode, useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
-import { toErrorAlert } from '@/utils/errorMapping';
+import { StatusRegion } from '@/components/common/StatusRegion';
+import {
+  getUserFacingMessage,
+  mapError,
+  toErrorAlert,
+} from '@/utils/errorMapping';
 import { useConnectivity } from '@/hooks/useConnectivity';
 import {
   refreshCrossNetworkTotal,
   useCrossNetworkTotal,
 } from '@/hooks/useCrossNetworkTotal';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
+
+const BALANCE_LOAD_FAILED = "Couldn't load your balance.";
+const BALANCE_REFRESH_FAILED = "Couldn't refresh your balance.";
 
 /**
  * TASK-318: extracted from the account-change effect inside HomeScreen. The
@@ -484,6 +492,18 @@ export default function HomeScreen() {
 
   const activeBalanceError = balanceError;
   const hasBalanceData = !!accountBalance;
+  // What the inline notices show, for a screen reader.
+  const networkNoticeMessage = networkNotice
+    ? mapError(networkNotice.error, {
+        fallbackMessage: networkNotice.fallbackMessage,
+      }).message
+    : null;
+  const staleBalanceMessage =
+    activeBalanceError && hasBalanceData
+      ? mapError(activeBalanceError, {
+          fallbackMessage: BALANCE_REFRESH_FAILED,
+        }).message
+      : null;
   // TASK-318: depend on a plain local rather than `activeAccount?.id` so the
   // React Compiler's inferred deps match the manual list — the mismatch made it
   // skip compiling (auto-memoizing) this entire component.
@@ -1124,16 +1144,18 @@ export default function HomeScreen() {
               {/* Network health notice — the device is online but the node or
                   indexer is not answering. Suppressed while offline, where the
                   app-wide OfflineBanner already says it better. */}
-              {!!networkNotice && (
-                <ErrorStateView
-                  variant="inline"
-                  error={networkNotice.error}
-                  fallbackMessage={networkNotice.fallbackMessage}
-                  onRetry={onRefresh}
-                  style={styles.networkNotice}
-                  testID="home-network-notice"
-                />
-              )}
+              <StatusRegion message={networkNoticeMessage}>
+                {!!networkNotice && (
+                  <ErrorStateView
+                    variant="inline"
+                    error={networkNotice.error}
+                    fallbackMessage={networkNotice.fallbackMessage}
+                    onRetry={onRefresh}
+                    style={styles.networkNotice}
+                    testID="home-network-notice"
+                  />
+                )}
+              </StatusRegion>
 
               <Animated.View
                 style={[styles.balanceContainerWrapper, balanceAnimatedStyle]}
@@ -1170,13 +1192,19 @@ export default function HomeScreen() {
                   {activeBalanceError && !hasBalanceData ? (
                     // A failed balance load used to render as a plain "$0.00",
                     // which in a wallet reads as lost funds (TASK-40 / U-03).
-                    <ErrorStateView
-                      error={activeBalanceError}
-                      fallbackMessage="Couldn't load your balance."
-                      onRetry={retryBalance}
-                      style={styles.balanceErrorState}
-                      testID="home-balance-error"
-                    />
+                    <StatusRegion
+                      message={getUserFacingMessage(activeBalanceError, {
+                        fallbackMessage: BALANCE_LOAD_FAILED,
+                      })}
+                    >
+                      <ErrorStateView
+                        error={activeBalanceError}
+                        fallbackMessage={BALANCE_LOAD_FAILED}
+                        onRetry={retryBalance}
+                        style={styles.balanceErrorState}
+                        testID="home-balance-error"
+                      />
+                    </StatusRegion>
                   ) : isBalanceLoading && !accountBalance ? (
                     appMode === 'signer' ? (
                       // In signer mode, show offline fallback instead of spinner
@@ -1224,18 +1252,20 @@ export default function HomeScreen() {
                       mounted as the balance loads, so a post-quantum
                       account's check is not run again. */}
                   <AccountAddressLine account={activeAccount} />
-                  {!!activeBalanceError && hasBalanceData && (
-                    // Data on screen is cached and a refresh failed — say
-                    // so rather than presenting stale numbers as current.
-                    <ErrorStateView
-                      variant="inline"
-                      error={activeBalanceError}
-                      fallbackMessage="Couldn't refresh your balance."
-                      onRetry={retryBalance}
-                      style={styles.balanceStaleNotice}
-                      testID="home-balance-stale"
-                    />
-                  )}
+                  <StatusRegion message={staleBalanceMessage}>
+                    {!!activeBalanceError && hasBalanceData && (
+                      // Data on screen is cached and a refresh failed — say
+                      // so rather than presenting stale numbers as current.
+                      <ErrorStateView
+                        variant="inline"
+                        error={activeBalanceError}
+                        fallbackMessage={BALANCE_REFRESH_FAILED}
+                        onRetry={retryBalance}
+                        style={styles.balanceStaleNotice}
+                        testID="home-balance-stale"
+                      />
+                    )}
+                  </StatusRegion>
                 </GlassCard>
                 <GlassCard
                   variant="light"

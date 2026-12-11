@@ -7,7 +7,12 @@
  */
 
 import React from 'react';
-import { Keyboard, Platform, StyleSheet } from 'react-native';
+import {
+  AccessibilityInfo,
+  Keyboard,
+  Platform,
+  StyleSheet,
+} from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
 import OfflineBanner from '../OfflineBanner';
@@ -226,5 +231,37 @@ describe('OfflineBanner', () => {
 
     await unmount();
     expect(keyboardListeners).toEqual([]);
+  });
+
+  it('is said once each time the device goes offline, not when the keyboard closes', async () => {
+    const speak = jest.mocked(
+      AccessibilityInfo.announceForAccessibilityWithOptions
+    );
+    const { getByTestId, getByText } = await render(<OfflineBanner />);
+    await settle();
+    expect(speak).not.toHaveBeenCalled();
+
+    await act(() => {
+      mockEmit?.(OFFLINE);
+    });
+    const sentence = "You're offline — balances may be out of date";
+    expect(getByText(sentence)).toBeTruthy();
+    expect(speak.mock.calls).toEqual([[sentence, { queue: true }]]);
+    expect(getByTestId('offline-banner').props.accessibilityLiveRegion).toBe(
+      'polite'
+    );
+
+    await emitKeyboard('keyboardWillShow');
+    await emitKeyboard('keyboardDidHide');
+    expect(getByTestId('offline-banner')).toBeTruthy();
+    expect(speak).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      mockEmit?.(ONLINE);
+    });
+    await act(() => {
+      mockEmit?.(OFFLINE);
+    });
+    expect(speak).toHaveBeenCalledTimes(2);
   });
 });

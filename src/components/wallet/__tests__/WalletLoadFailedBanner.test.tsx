@@ -5,6 +5,7 @@
 // it; if Try again fails it stays. It replaces nothing and never offers Get Started.
 
 import React from 'react';
+import { AccessibilityInfo } from 'react-native';
 import { render, fireEvent } from '@testing-library/react-native';
 import WalletLoadFailedBanner from '../WalletLoadFailedBanner';
 
@@ -81,4 +82,41 @@ it('a dismissed notice whose Try again was unreachable returns on a new failure 
   await fireEvent.press(view.getByLabelText('Dismiss'));
   await view.rerender(banner(true, 2));
   expect(view.getByText(TEXT)).toBeTruthy();
+});
+
+describe('for a screen reader', () => {
+  const speak = jest.mocked(
+    AccessibilityInfo.announceForAccessibilityWithOptions
+  );
+  const spoken = () => speak.mock.calls.map(([text]) => text);
+
+  it('says the notice when it appears, and again for a new failure while it shows', async () => {
+    const view = await render(banner(false, 0));
+    expect(speak).not.toHaveBeenCalled();
+    await view.rerender(banner(true, 1));
+    expect(spoken()).toEqual([TEXT]);
+    await view.rerender(banner(true, 1));
+    expect(spoken()).toEqual([TEXT]);
+    await view.rerender(banner(true, 2));
+    expect(spoken()).toEqual([TEXT, TEXT]);
+  });
+
+  it('keeps one polite region, with new content for each failure', async () => {
+    const view = await render(banner(false, 0));
+    const regions = () =>
+      view.container.queryAll(
+        (node) => node.props.accessibilityLiveRegion === 'polite'
+      );
+    const [region] = regions();
+    expect(region.children).toEqual([]);
+    await view.rerender(banner(true, 1));
+    expect(regions()).toEqual([region]);
+    const text = view.getByText(TEXT);
+    expect(region.queryAll((node) => node === text)).toHaveLength(1);
+    await view.rerender(banner(true, 1));
+    expect(view.getByText(TEXT)).toBe(text);
+    // The text is the same, so only new content makes Android speak it.
+    await view.rerender(banner(true, 2));
+    expect(view.getByText(TEXT)).not.toBe(text);
+  });
 });
