@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import {
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
+import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import algosdk from 'algosdk';
@@ -40,6 +41,9 @@ export default function AccountSearchScreen() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  // Counts searches and text changes, so only the newest search sets state.
+  const searchRun = useRef(0);
 
   const handleSearch = useCallback(async (query: string) => {
     const trimmedQuery = query.trim();
@@ -56,8 +60,10 @@ export default function AccountSearchScreen() {
       return;
     }
 
+    const run = (searchRun.current += 1);
     setIsLoading(true);
     setHasSearched(true);
+    setSearchFailed(false);
 
     try {
       const envoiService = getEnvoi();
@@ -66,6 +72,7 @@ export default function AccountSearchScreen() {
       if (algosdk.isValidAddress(trimmedQuery)) {
         // Search by exact address
         const nameInfo = (await envoiService?.getName(trimmedQuery)) ?? null;
+        if (run !== searchRun.current) return;
 
         if (nameInfo) {
           setSearchResults([
@@ -88,6 +95,7 @@ export default function AccountSearchScreen() {
         // Use search pattern endpoint for partial name matches
         const searchResults =
           (await envoiService?.searchNames(trimmedQuery)) ?? [];
+        if (run !== searchRun.current) return;
 
         if (searchResults && searchResults.length > 0) {
           // Deduplicate by name
@@ -109,16 +117,21 @@ export default function AccountSearchScreen() {
               };
             })
           );
+          if (run !== searchRun.current) return;
           setSearchResults(resultsWithBio);
         } else {
           setSearchResults([]);
         }
       }
     } catch (error) {
+      if (run !== searchRun.current) return;
       console.error('Search error:', error);
       setSearchResults([]);
+      setSearchFailed(true);
     } finally {
-      setIsLoading(false);
+      if (run === searchRun.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
@@ -126,9 +139,12 @@ export default function AccountSearchScreen() {
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
+    setIsLoading(false);
+    setSearchFailed(false);
+    setHasSearched(false);
+
     if (trimmedQuery.length === 0) {
       setSearchResults([]);
-      setHasSearched(false);
       return;
     }
 
@@ -144,6 +160,7 @@ export default function AccountSearchScreen() {
 
     return () => {
       clearTimeout(timeoutId);
+      searchRun.current += 1;
     };
   }, [searchQuery, handleSearch]);
 
@@ -308,6 +325,10 @@ export default function AccountSearchScreen() {
       return null;
     }
 
+    if (searchFailed) {
+      return <NameSearchFailed onRetry={handleSearchSubmit} />;
+    }
+
     if (!hasSearched) {
       return (
         <View style={styles.emptyState}>
@@ -425,6 +446,7 @@ export default function AccountSearchScreen() {
             renderItem={renderSearchResult}
             keyExtractor={(item) => item.name || item.address}
             contentContainerStyle={styles.resultsList}
+            keyboardShouldPersistTaps="handled"
             ListEmptyComponent={renderEmptyState}
           />
         )}

@@ -1,5 +1,5 @@
 import { networkWithCapability } from '@/services/network/config';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -31,6 +31,7 @@ import AccountAvatar from '@/components/account/AccountAvatar';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Friend } from '@/types/social';
@@ -43,6 +44,21 @@ interface RecipientOption {
   isFriend: boolean;
 }
 
+const friendsMatching = (friends: Friend[], query: string): Friend[] =>
+  friends.filter(
+    (f) =>
+      f.envoiName.toLowerCase().includes(query.toLowerCase()) ||
+      f.address.toLowerCase().includes(query.toLowerCase())
+  );
+
+const toFriendOptions = (friends: Friend[]): RecipientOption[] =>
+  friends.slice(0, 5).map((f) => ({
+    address: f.address,
+    name: f.envoiName,
+    avatar: f.avatar,
+    isFriend: true,
+  }));
+
 export default function NewMessageScreen() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -53,6 +69,10 @@ export default function NewMessageScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<RecipientOption[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [searchPending, setSearchPending] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  // Counts searches and text changes, so only the newest search sets state.
+  const searchRun = useRef(0);
 
   // Experimental feature guard - redirect if messaging is not enabled
   const isMessagingEnabled = useIsMessagingEnabled();
@@ -136,6 +156,10 @@ export default function NewMessageScreen() {
   useEffect(() => {
     const trimmedQuery = searchQuery.trim();
 
+    setIsLoading(false);
+    setSearchFailed(false);
+    setSearchPending(false);
+
     if (trimmedQuery.length === 0) {
       // Show all friends as suggestions when no query
       setSearchResults(
@@ -165,37 +189,34 @@ export default function NewMessageScreen() {
     }
 
     // Filter friends first
-    const filteredFriends = friends.filter(
-      (f) =>
-        f.envoiName.toLowerCase().includes(trimmedQuery.toLowerCase()) ||
-        f.address.toLowerCase().includes(trimmedQuery.toLowerCase())
-    );
+    const filteredFriends = friendsMatching(friends, trimmedQuery);
 
-    if (filteredFriends.length > 0) {
-      setSearchResults(
-        filteredFriends.slice(0, 5).map((f) => ({
-          address: f.address,
-          name: f.envoiName,
-          avatar: f.avatar,
-          isFriend: true,
-        }))
-      );
+    // One character is never searched, so nothing would replace older results.
+    if (filteredFriends.length > 0 || trimmedQuery.length < 2) {
+      setSearchResults(toFriendOptions(filteredFriends));
     }
 
     // Debounce Envoi search
     if (trimmedQuery.length >= 2) {
+      setSearchPending(true);
       const timeoutId = setTimeout(() => {
         handleEnvoiSearch(trimmedQuery, filteredFriends);
       }, 400);
 
-      return () => clearTimeout(timeoutId);
+      return () => {
+        clearTimeout(timeoutId);
+        searchRun.current += 1;
+      };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- debounced search keyed on searchQuery + friends. handleEnvoiSearch is declared BELOW this effect, so it cannot be listed here without a temporal-dead-zone error; the trailing setTimeout captures it from the scheduling render. handleEnvoiSearch tracks searchQuery + friends, which are exactly the deps this effect re-runs on, so the captured closure is always current for the query being searched.
   }, [searchQuery, friends]);
 
   const handleEnvoiSearch = useCallback(
+    // eslint-disable-next-line react-hooks/preserve-manual-memoization -- reported because the effect above uses this callback before its declaration and the failed-search notice uses it in render. The compiler already skips this component (the effect's exhaustive-deps disable), so this useCallback is what runs.
     async (query: string, existingFriends: Friend[]) => {
+      const run = (searchRun.current += 1);
       setIsLoading(true);
+      setSearchFailed(false);
 
       try {
         const envoiService = EnvoiService.forNetwork(
@@ -203,6 +224,7 @@ export default function NewMessageScreen() {
         );
 
         const results = (await envoiService?.searchNames(query)) ?? [];
+        if (run !== searchRun.current) return;
 
         if (results && results.length > 0) {
           // Map to recipient options
@@ -239,15 +261,28 @@ export default function NewMessageScreen() {
           }
 
           setSearchResults(allResults.slice(0, 10));
+        } else {
+          setSearchResults(toFriendOptions(existingFriends));
         }
       } catch (error) {
+        if (run !== searchRun.current) return;
         console.error('Envoi search failed:', error);
+        setSearchResults(toFriendOptions(existingFriends));
+        setSearchFailed(true);
       } finally {
-        setIsLoading(false);
+        if (run === searchRun.current) {
+          setIsLoading(false);
+          setSearchPending(false);
+        }
       }
     },
     [friends]
   );
+
+  const retrySearch = () => {
+    const query = searchQuery.trim();
+    handleEnvoiSearch(query, friendsMatching(friends, query));
+  };
 
   // Handle selecting a recipient
   const handleSelectRecipient = useCallback(
@@ -426,9 +461,13 @@ export default function NewMessageScreen() {
             )}
             {searchResults.map(renderRecipientOption)}
 
-            {searchQuery.trim().length > 0 &&
+            {searchFailed && <NameSearchFailed onRetry={retrySearch} />}
+
+            {searchQuery.trim().length > 1 &&
               searchResults.length === 0 &&
               !isLoading &&
+              !searchPending &&
+              !searchFailed &&
               !isValidAddress && (
                 <View style={styles.emptyState}>
                   <Ionicons

@@ -443,6 +443,42 @@ describe('the form on the active network', () => {
     expect(searched.length).toBeGreaterThan(0);
     expect(mockResolveAddressOrName).toHaveBeenCalledWith('alice', VOI);
   });
+
+  it('a failed name search looks the same as one with no match', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const search = async (outcome: () => Promise<unknown[]>) => {
+      const screen = await render(<SendScreen />);
+      await settle();
+      const input = screen.getByPlaceholderText('Enter address');
+      mockSearchNames.mockResolvedValueOnce([
+        { name: 'alice.voi', address: PAYEE },
+      ]);
+      await fireEvent.changeText(input, 'alice');
+      await waitFor(() => expect(screen.getByText('alice.voi')).toBeTruthy(), {
+        timeout: 2000,
+      });
+
+      mockSearchNames.mockClear();
+      mockResolveAddressOrName.mockClear();
+      mockSearchNames.mockImplementationOnce(outcome);
+      await fireEvent.changeText(input, 'alicia');
+      await waitFor(() => expect(mockSearchNames).toHaveBeenCalled(), {
+        timeout: 2000,
+      });
+      await waitFor(() => expect(mockResolveAddressOrName).toHaveBeenCalled(), {
+        timeout: 2000,
+      });
+      await settle();
+      expect(screen.queryByText('alice.voi')).toBeNull();
+      const shown = JSON.stringify(screen.toJSON());
+      await screen.unmount();
+      return shown;
+    };
+
+    const failed = await search(() => Promise.reject(new Error('offline')));
+    const empty = await search(() => Promise.resolve([]));
+    expect(failed).toBe(empty);
+  });
 });
 
 // Ported from the combined view's Send tests: the same requests, now against
