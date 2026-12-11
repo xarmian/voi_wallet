@@ -51,6 +51,12 @@ const mockNotificationService = {
   subscribeAllAccounts: jest.fn(
     async (_accounts: unknown[], _subscribeToken?: number) => {}
   ),
+  removeStaleSubscriptions: jest.fn(
+    async (
+      _readWalletAddresses: () => Promise<string[] | null>,
+      _subscribeToken: number
+    ) => {}
+  ),
   cleanup: jest.fn(),
 };
 // Mutable app mode driven per test ('user' vs 'signer').
@@ -100,9 +106,14 @@ const mockGetCurrentWallet = jest.fn(
   async (): Promise<{ accounts: unknown[] } | null> => null
 );
 
+const mockGetCurrentWalletConfirmed = jest.fn(
+  async (): Promise<{ accounts: { address: string }[] } | null> => null
+);
+
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     getCurrentWallet: () => mockGetCurrentWallet(),
+    getCurrentWalletConfirmed: () => mockGetCurrentWalletConfirmed(),
   },
 }));
 
@@ -368,6 +379,100 @@ describe('serviceBootstrap.initializeServices — deferred subscribe abort token
     const [, subscribeToken] =
       mockNotificationService.subscribeAllAccounts.mock.calls[0];
     expect(isAccountSubscribeTokenCurrent(subscribeToken!)).toBe(false);
+  });
+});
+
+describe('serviceBootstrap.initializeServices — stale subscription cleanup', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const boot = async () => {
+    const cleanupRef = makeCleanupRef();
+    await initializeServices({
+      navigationRef: { current: null },
+      initializeNetwork: jest.fn(async () => {}),
+      cleanupRef,
+    });
+    await flush();
+    return cleanupRef;
+  };
+
+  beforeEach(() => {
+    mockAppMode = 'user';
+    mockGetCurrentWallet.mockResolvedValue({ accounts: [{ id: 'acct-1' }] });
+    mockNotificationService.registerPushToken.mockResolvedValue('expo-token');
+  });
+
+  it('runs after the subscribe pass, with the same token', async () => {
+    let finishPass!: () => void;
+    mockNotificationService.subscribeAllAccounts.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishPass = resolve;
+        })
+    );
+
+    // Boot completes while the pass is still running.
+    const cleanupRef = await boot();
+    expect(mockNotificationService.subscribeAllAccounts).toHaveBeenCalledTimes(
+      1
+    );
+    expect(
+      mockNotificationService.removeStaleSubscriptions
+    ).not.toHaveBeenCalled();
+
+    finishPass();
+    await flush();
+    expect(
+      mockNotificationService.removeStaleSubscriptions
+    ).toHaveBeenCalledTimes(1);
+    const [, token] =
+      mockNotificationService.removeStaleSubscriptions.mock.calls[0];
+    expect(token).toBe(
+      mockNotificationService.subscribeAllAccounts.mock.calls[0][1]
+    );
+    cleanupRef.current!();
+  });
+
+  it('reads the wallet with the confirmed read: addresses, null without a wallet, a throw when unreadable', async () => {
+    const cleanupRef = await boot();
+    const [readWalletAddresses] =
+      mockNotificationService.removeStaleSubscriptions.mock.calls[0];
+
+    mockGetCurrentWalletConfirmed.mockResolvedValueOnce({
+      accounts: [{ address: 'ADDR1' }, { address: 'ADDR2' }],
+    });
+    await expect(readWalletAddresses()).resolves.toEqual(['ADDR1', 'ADDR2']);
+    mockGetCurrentWalletConfirmed.mockResolvedValueOnce(null);
+    await expect(readWalletAddresses()).resolves.toBeNull();
+    mockGetCurrentWalletConfirmed.mockRejectedValueOnce(new Error('locked'));
+    await expect(readWalletAddresses()).rejects.toThrow('locked');
+    cleanupRef.current!();
+  });
+
+  it('still runs when the subscribe pass rejects', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockNotificationService.subscribeAllAccounts.mockRejectedValueOnce(
+      new Error('offline')
+    );
+
+    const cleanupRef = await boot();
+
+    expect(
+      mockNotificationService.removeStaleSubscriptions
+    ).toHaveBeenCalledTimes(1);
+    cleanupRef.current!();
+    warn.mockRestore();
+  });
+
+  it('does not run when accounts are not subscribed at launch', async () => {
+    mockNotificationService.registerPushToken.mockResolvedValue(null);
+
+    const cleanupRef = await boot();
+
+    expect(mockNotificationService.registerPushToken).toHaveBeenCalledTimes(1);
+    expect(
+      mockNotificationService.removeStaleSubscriptions
+    ).not.toHaveBeenCalled();
+    cleanupRef.current!();
   });
 });
 

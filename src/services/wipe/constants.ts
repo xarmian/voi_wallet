@@ -28,3 +28,6 @@ export const WEB_DATA_CACHE_NAME = 'cache:web-data';
 
 /** A cold launch must sweep SDK records before constructing WalletConnect Core. */
 export const WC_WIPE_SWEEP_MARKER_KEY = 'voi_wc_wipe_sweep_pending';
+
+/** The push server has not yet confirmed it dropped this device's subscriptions. */
+export const PUSH_UNSUBSCRIBE_MARKER_KEY = 'voi_push_unsubscribe_pending';

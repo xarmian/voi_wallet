@@ -66,6 +66,11 @@ jest.mock('../client', () => ({
 jest.mock('../messagesRetention', () => ({
   sweepWalletConnectMessageStore: jest.fn(async () => {}),
 }));
+// The native notifications module is absent here; its reset is tested in
+// wipeAllLocalData.test.ts.
+jest.mock('@/services/notifications', () => ({
+  notificationService: { registerForWipe: () => {} },
+}));
 jest.mock('@/platform/detection', () => ({
   detectPlatform: () => 'mobile',
   isMobile: () => true,

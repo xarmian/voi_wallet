@@ -450,6 +450,21 @@ export const initializeServices = async ({
         } catch (error) {
           console.warn('Failed to subscribe accounts to notifications:', error);
         }
+        try {
+          // Then drop the rows of accounts no longer in the wallet. The
+          // confirmed read throws when the wallet cannot be read, so a failed
+          // read is never taken for an empty wallet.
+          await notificationService.removeStaleSubscriptions(async () => {
+            const wallet =
+              await MultiAccountWalletService.getCurrentWalletConfirmed();
+            return wallet?.accounts.map((account) => account.address) ?? null;
+          }, subscribeToken);
+        } catch (error) {
+          console.warn(
+            'Failed to remove stale notification subscriptions:',
+            redactError(error)
+          );
+        }
       })();
     }
 

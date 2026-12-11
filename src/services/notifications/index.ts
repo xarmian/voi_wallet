@@ -37,13 +37,28 @@ import {
   takeAccountSubscribeToken,
   isAccountSubscribeTokenCurrent,
 } from './subscribePass';
+import {
+  clearUnsubscribePending,
+  isUnsubscribePending,
+  markUnsubscribePending,
+} from './unsubscribeMarker';
 import Toast from 'react-native-toast-message';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
 import { deviceId } from '../../platform';
-import { redactAddress } from '@/utils/logRedaction';
+import { redactAddress, redactError } from '@/utils/logRedaction';
+import { withTimeout } from '@/utils/withTimeout';
 
 const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
+
+/**
+ * Addresses per `.in()` filter. It is serialised into the request URL, so an
+ * unbounded list could pass the PostgREST or proxy URL limit.
+ */
+const ADDRESS_CHUNK_SIZE = 50;
+
+/** How long a row write waits for a pending clear before it gives up. */
+export const CLEAR_WAIT_MS = 15000;
 
 const LOGGABLE_NOTIFICATION_TYPES: readonly string[] = [
   'message',
@@ -119,6 +134,10 @@ class NotificationService {
     | null = null;
   private pendingNotificationTap: NotificationData | null = null;
   private pendingNotificationTapId: string | undefined = undefined;
+  /** The delete of this device's rows that is running, if any. */
+  private deviceRowsClear: Promise<boolean> | null = null;
+  /** Requests that can add a row, from sent to settled. */
+  private rowInserts = new Set<Promise<unknown>>();
 
   private constructor() {
     // Private constructor for singleton
@@ -131,29 +150,47 @@ class NotificationService {
     if (!NotificationService.instance) {
       const instance = new NotificationService();
       NotificationService.instance = instance;
-      // TASK-469: a queued tap carries the previous wallet's addresses,
-      // transaction id and amount; a wipe drops it. The native layer also
-      // holds the launch tap for the life of the process, and the wipe
-      // removes the last-handled id, so a later initialize() in this process
-      // would deliver it again: clear it too. Notifications already
-      // delivered show the previous wallet's addresses and amounts in the
-      // notification centre, and the badge counts them: dismiss them and
-      // clear the badge. The synchronous clears run first; a throw from the
-      // native clear fails only this reset (the wipe reports it). The two
-      // async calls are returned, so the wipe waits for them (bounded) and
-      // reports this reset if either rejects or does not finish. The web
-      // build has none of these (its module throws UnavailabilityError).
-      registerWipeReset('notifications', () => {
-        instance.clearPendingNotificationTap();
-        if (Platform.OS === 'web') return;
-        Notifications.clearLastNotificationResponse();
-        return Promise.all([
-          Notifications.dismissAllNotificationsAsync(),
-          Notifications.setBadgeCountAsync(0),
-        ]);
-      });
+      instance.registerForWipe();
     }
     return NotificationService.instance;
+  }
+
+  /**
+   * Register what a wipe does here. Run when the service is created, and again
+   * by the wipe itself: a release build creates the service on first use, and
+   * signer mode never uses it, while the delivered notifications and the
+   * server's rows are there either way.
+   *
+   * TASK-469: a queued tap carries the previous wallet's addresses,
+   * transaction id and amount; a wipe drops it. The native layer also holds
+   * the launch tap for the life of the process, and the wipe removes the
+   * last-handled id, so a later initialize() in this process would deliver it
+   * again: clear it too. Notifications already delivered show the previous
+   * wallet's addresses and amounts in the notification centre, and the badge
+   * counts them: dismiss them and clear the badge. The synchronous clears run
+   * first; a throw from the native clear fails only this reset (the wipe
+   * reports it). The two async calls are returned, so the wipe waits for them
+   * (bounded) and reports this reset if either rejects or does not finish. The
+   * web build has none of these (its module throws UnavailabilityError). The
+   * push server still holds this device's subscriptions: a marker, started
+   * before the native clear can throw and waited for like the two calls, has
+   * them deleted now or by a later launch. The server request itself is never
+   * waited for, since a wipe works offline.
+   */
+  registerForWipe(): void {
+    registerWipeReset('notifications', () => {
+      this.clearPendingNotificationTap();
+      if (Platform.OS === 'web') return;
+      const marked = this.requestDeviceRowsClear();
+      // Still reported through Promise.all; this only covers a throw below.
+      marked.catch(() => {});
+      Notifications.clearLastNotificationResponse();
+      return Promise.all([
+        marked,
+        Notifications.dismissAllNotificationsAsync(),
+        Notifications.setBadgeCountAsync(0),
+      ]);
+    });
   }
 
   /**
@@ -178,6 +215,10 @@ class NotificationService {
     // Get unique device ID and configure Supabase client with it
     this.deviceId = await deviceId.getDeviceId();
     setDeviceId(this.deviceId);
+
+    // Finish a clear an earlier wipe could not. Not awaited: startup does not
+    // wait for the server.
+    void this.ensureDeviceRowsCleared();
 
     // Set up notification listeners
     this.setupListeners();
@@ -436,6 +477,7 @@ class NotificationService {
     address: string,
     preferences: Partial<NotificationPreferences> = {}
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     // Validate address parameter to prevent data corruption
     const validatedAddress = this.validateAddress(address, 'subscribeAccount');
     if (!validatedAddress) {
@@ -451,17 +493,24 @@ class NotificationService {
       return false;
     }
 
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn('Cannot subscribe: subscriptions are being cleared');
+      return false;
+    }
+
     const prefs = { ...DEFAULT_NOTIFICATION_PREFERENCES, ...preferences };
 
-    const { error } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(
-        this.buildSubscriptionRow(this.deviceId, validatedAddress, prefs),
-        {
-          onConflict: 'device_id,account_address',
-        }
-      );
+    const { error } = await this.trackRowInsert(
+      supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .upsert(
+          this.buildSubscriptionRow(this.deviceId, validatedAddress, prefs),
+          {
+            onConflict: 'device_id,account_address',
+          }
+        )
+    );
 
     if (error) {
       console.error('Failed to subscribe account:', error);
@@ -514,6 +563,7 @@ class NotificationService {
     accounts: AccountMetadata[],
     subscribeToken: number = takeAccountSubscribeToken()
   ): Promise<void> {
+    const epoch = wipeEpoch();
     if (accounts.length === 0) return;
 
     const supabase = getSupabaseClient();
@@ -521,6 +571,13 @@ class NotificationService {
     if (!supabase || !deviceId) {
       console.warn(
         'Cannot subscribe accounts: Supabase or device ID not available'
+      );
+      return;
+    }
+
+    if (!(await this.ensureDeviceRowsCleared())) {
+      console.warn(
+        'Cannot subscribe accounts: subscriptions are being cleared'
       );
       return;
     }
@@ -580,11 +637,10 @@ class NotificationService {
     // The old per-account loop had no aggregate limit; chunking keeps the
     // round-trip saving (N accounts -> ceil(N/50) reads, not N) without
     // reintroducing one.
-    const READ_CHUNK_SIZE = 50;
     const existingRows: { account_address: string }[] = [];
 
-    for (let i = 0; i < addresses.length; i += READ_CHUNK_SIZE) {
-      const chunk = addresses.slice(i, i + READ_CHUNK_SIZE);
+    for (let i = 0; i < addresses.length; i += ADDRESS_CHUNK_SIZE) {
+      const chunk = addresses.slice(i, i + ADDRESS_CHUNK_SIZE);
       const { data, error } = await supabase
         .schema('voiwallet')
         .from('account_subscriptions')
@@ -631,10 +687,11 @@ class NotificationService {
 
     // Re-check the abort token as late as possible: the accounts array is a
     // snapshot taken before the read above, and an unmount or a deleteAccount
-    // since then means this write would resurrect a subscription.
-    if (!isAccountSubscribeTokenCurrent(subscribeToken)) {
+    // since then means this write would resurrect a subscription. So does a
+    // wipe.
+    if (!isAccountSubscribeTokenCurrent(subscribeToken) || wipedSince(epoch)) {
       console.log(
-        '[NotificationService] Subscribe pass superseded (teardown or account deletion); skipping write'
+        '[NotificationService] Subscribe pass superseded (teardown, account deletion or wipe); skipping write'
       );
       return;
     }
@@ -642,13 +699,12 @@ class NotificationService {
     // --- ONE write for N accounts ---
     // ignoreDuplicates => ON CONFLICT DO NOTHING: insert-if-absent, so a row
     // created or edited on another device between the read and here survives.
-    const { error: writeError } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(rows, {
+    const { error: writeError } = await this.trackRowInsert(
+      supabase.schema('voiwallet').from('account_subscriptions').upsert(rows, {
         onConflict: 'device_id,account_address',
         ignoreDuplicates: true,
-      });
+      })
+    );
 
     if (writeError) {
       console.error('Failed to subscribe accounts:', writeError);
@@ -700,6 +756,72 @@ class NotificationService {
   }
 
   /**
+   * Delete this device's rows for accounts the wallet no longer holds. Never
+   * rejects; whatever is left is retried at the next launch.
+   *
+   * The rows are read BEFORE the wallet: an account added while this runs is
+   * either in the wallet read or has no row in the list, so its new row stays.
+   * The exception is an address that had a stale row and is added back between
+   * the wallet read and the delete: the next launch gives it the defaults.
+   * @param readWalletAddresses - Every address in the wallet. Null, an empty
+   *   list or a rejection means "unknown" and deletes nothing.
+   * @param subscribeToken - See `subscribeAllAccounts`; also re-checked before
+   *   each delete.
+   */
+  async removeStaleSubscriptions(
+    readWalletAddresses: () => Promise<string[] | null>,
+    subscribeToken: number
+  ): Promise<void> {
+    const epoch = wipeEpoch();
+    try {
+      const supabase = getSupabaseClient();
+      const deviceId = this.deviceId;
+      if (!supabase || !deviceId) return;
+      if (!(await this.ensureDeviceRowsCleared())) return;
+
+      const { data, error } = await supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .select('account_address')
+        .eq('device_id', deviceId);
+      if (error) throw error;
+      if (!data?.length) return;
+
+      const held = await readWalletAddresses();
+      if (!held?.length) return;
+
+      const inWallet = new Set(held);
+      const stale = (data as { account_address: string }[])
+        .map((row) => row.account_address)
+        .filter((address) => !inWallet.has(address));
+
+      for (let i = 0; i < stale.length; i += ADDRESS_CHUNK_SIZE) {
+        if (
+          !isAccountSubscribeTokenCurrent(subscribeToken) ||
+          wipedSince(epoch)
+        )
+          return;
+        const { error: deleteError } = await supabase
+          .schema('voiwallet')
+          .from('account_subscriptions')
+          .delete()
+          .eq('device_id', deviceId)
+          .in('account_address', stale.slice(i, i + ADDRESS_CHUNK_SIZE));
+        if (deleteError) throw deleteError;
+      }
+      if (stale.length > 0)
+        console.log(
+          `[NotificationService] Removed ${stale.length} stale subscription(s)`
+        );
+    } catch (error) {
+      console.warn(
+        '[NotificationService] Removing stale subscriptions failed:',
+        redactError(error)
+      );
+    }
+  }
+
+  /**
    * Turn every notification off for an account while keeping its row
    * (TASK-603). Deleting the row is not an opt-out: the next launch's
    * `subscribeAllAccounts` inserts defaults for any account without one. A row
@@ -713,6 +835,7 @@ class NotificationService {
     address: string,
     keep: NotificationPreferences
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     const validatedAddress = this.validateAddress(address, 'disableAccount');
     if (!validatedAddress) {
       console.error(
@@ -724,6 +847,11 @@ class NotificationService {
     const supabase = getSupabaseClient();
     if (!supabase || !this.deviceId) {
       console.warn('Cannot disable: Supabase or device ID not available');
+      return false;
+    }
+
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn('Cannot disable: subscriptions are being cleared');
       return false;
     }
 
@@ -740,12 +868,17 @@ class NotificationService {
       priceAlertThreshold: keep.priceAlertThreshold,
     };
 
-    const { error } = await supabase
-      .schema('voiwallet')
-      .from('account_subscriptions')
-      .upsert(this.buildSubscriptionRow(this.deviceId, validatedAddress, off), {
-        onConflict: 'device_id,account_address',
-      });
+    const { error } = await this.trackRowInsert(
+      supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .upsert(
+          this.buildSubscriptionRow(this.deviceId, validatedAddress, off),
+          {
+            onConflict: 'device_id,account_address',
+          }
+        )
+    );
 
     if (error) {
       console.error('Failed to disable account notifications:', error);
@@ -768,6 +901,7 @@ class NotificationService {
     address: string,
     preferences: Partial<NotificationPreferences>
   ): Promise<boolean> {
+    const epoch = wipeEpoch();
     // Validate address parameter
     const validatedAddress = this.validateAddress(address, 'updatePreferences');
     if (!validatedAddress) {
@@ -779,6 +913,13 @@ class NotificationService {
 
     const supabase = getSupabaseClient();
     if (!supabase || !this.deviceId) return false;
+
+    if (!(await this.ensureDeviceRowsCleared()) || wipedSince(epoch)) {
+      console.warn(
+        'Cannot update preferences: subscriptions are being cleared'
+      );
+      return false;
+    }
 
     const updates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -931,6 +1072,98 @@ class NotificationService {
   }
 
   // Private methods
+
+  /**
+   * Record that this device's rows must go, then start deleting them. Resolves
+   * once the marker is stored, without waiting for the server; rejects when it
+   * could not be stored. Without a device id the marker alone has the next
+   * launch do it.
+   */
+  private async requestDeviceRowsClear(): Promise<void> {
+    await markUnsubscribePending();
+    if (this.deviceId) void this.clearDeviceRows();
+  }
+
+  /**
+   * True when no clear of this device's rows is pending, finishing a pending
+   * one first. A caller that writes rows must not write on false: the clear is
+   * retried later and would delete them. The marker is read on every call,
+   * since a wipe can set it at any time. False after CLEAR_WAIT_MS, while the
+   * clear itself goes on. Never rejects.
+   */
+  private async ensureDeviceRowsCleared(): Promise<boolean> {
+    if (this.deviceRowsClear) return this.waitForClear(this.deviceRowsClear);
+    try {
+      if (!(await isUnsubscribePending())) return true;
+    } catch (error) {
+      console.warn(
+        '[NotificationService] Reading the unsubscribe marker failed:',
+        redactError(error)
+      );
+      return false;
+    }
+    return this.waitForClear(this.clearDeviceRows());
+  }
+
+  private waitForClear(clear: Promise<boolean>): Promise<boolean> {
+    return withTimeout(
+      clear,
+      CLEAR_WAIT_MS,
+      () => new Error('Waiting for the subscription clear timed out')
+    ).catch(() => false);
+  }
+
+  /**
+   * Send a request that can add a row and remember it until it settles, so a
+   * clear can wait for it. Call it right after the wipe check, with no await
+   * in between.
+   */
+  private trackRowInsert<T>(request: PromiseLike<T>): Promise<T> {
+    const sent = Promise.resolve(request);
+    this.rowInserts.add(sent);
+    const settled = () => this.rowInserts.delete(sent);
+    sent.then(settled, settled);
+    return sent;
+  }
+
+  /**
+   * Delete this device's rows, then the marker. One at a time; never rejects.
+   * The request has no deadline: one given up on could still reach the server
+   * after a retry succeeded, and delete rows written since.
+   */
+  private clearDeviceRows(): Promise<boolean> {
+    this.deviceRowsClear ??= this.runDeviceRowsClear().finally(() => {
+      this.deviceRowsClear = null;
+    });
+    return this.deviceRowsClear;
+  }
+
+  private async runDeviceRowsClear(): Promise<boolean> {
+    try {
+      const supabase = getSupabaseClient();
+      if (!supabase || !this.deviceId) return false;
+
+      // A row request sent before the wipe could land after the delete and
+      // stay, so let each one settle first. If the app stops meanwhile, the
+      // marker has the next launch do this.
+      await Promise.allSettled([...this.rowInserts]);
+
+      const { error } = await supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .delete()
+        .eq('device_id', this.deviceId);
+      if (error) throw error;
+      await clearUnsubscribePending();
+      return true;
+    } catch (error) {
+      console.warn(
+        "[NotificationService] Clearing this device's subscriptions failed:",
+        redactError(error)
+      );
+      return false;
+    }
+  }
 
   /** Map a stored `account_subscriptions` row to preferences. */
   private rowToPreferences(

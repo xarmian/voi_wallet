@@ -380,7 +380,11 @@ describe('wipe by default', () => {
     seed(WIPED);
     await wipeAllLocalData();
     expect(remainingKeys()).toEqual(
-      [...Object.keys(KEPT), 'voi_secure_wiped'].sort()
+      [
+        ...Object.keys(KEPT),
+        'voi_push_unsubscribe_pending',
+        'voi_secure_wiped',
+      ].sort()
     );
     expect(mockPlain.get('@voi_wallet_theme_mode')).toBe('dark');
   });
@@ -679,11 +683,17 @@ describe('the notifications reset', () => {
   // its reset is registered on the gate this wipe runs.
   const loadWipeWithNotifications = () => {
     let loaded:
-      | { wipe: typeof import('../index'); gate: typeof import('../gate') }
+      | {
+          wipe: typeof import('../index');
+          gate: typeof import('../gate');
+          service: typeof import('@/services/notifications').notificationService;
+        }
       | undefined;
     jest.isolateModules(() => {
-      require('@/services/notifications');
-      loaded = { wipe: require('../index'), gate: require('../gate') };
+      const {
+        notificationService: service,
+      } = require('@/services/notifications');
+      loaded = { service, wipe: require('../index'), gate: require('../gate') };
     });
     return loaded!;
   };
@@ -703,6 +713,40 @@ describe('the notifications reset', () => {
     expect(mockSetBadgeCount).toHaveBeenCalledWith(0);
     expect(remainingKeys().filter((key) => key in WIPED)).toEqual([]);
     expect(mockPlain.has('voi_wipe_intent')).toBe(false);
+  });
+
+  test('the push unsubscribe marker survives the sweep, and the wipe is complete', async () => {
+    seed(WIPED);
+    const { wipe } = loadWipeWithNotifications();
+    await expect(wipe.wipeAllLocalData()).resolves.toBeUndefined();
+    expect(mockPlain.get('voi_push_unsubscribe_pending')).toBe('1');
+    expect(mockPlain.has('voi_wipe_intent')).toBe(false);
+  });
+
+  test('a wipe runs it even when nothing had loaded the notifications service', async () => {
+    seed(WIPED);
+    const { wipe, gate } = loadWipeWithNotifications();
+    // Release builds load a module on first use; signer mode never uses this
+    // one. Here its import already registered the reset, so take that away.
+    gate.registerWipeReset('notifications', () => {})();
+    await expect(wipe.wipeAllLocalData()).resolves.toBeUndefined();
+    expect(mockPlain.get('voi_push_unsubscribe_pending')).toBe('1');
+    expect(mockDismissAll).toHaveBeenCalledTimes(1);
+    expect(mockSetBadgeCount).toHaveBeenCalledWith(0);
+  });
+
+  test('a notifications service that cannot load is reported, and everything is still erased', async () => {
+    seed(WIPED);
+    const { wipe, service } = loadWipeWithNotifications();
+    jest.spyOn(service, 'registerForWipe').mockImplementation(() => {
+      throw new Error('module failed');
+    });
+    await expect(wipe.wipeAllLocalData()).rejects.toMatchObject({
+      name: 'WipeIncompleteError',
+      keys: ['memory:notifications'],
+    });
+    expect(service.registerForWipe).toHaveBeenCalledTimes(1);
+    expect(remainingKeys().filter((key) => key in WIPED)).toEqual([]);
   });
 
   test.each([
