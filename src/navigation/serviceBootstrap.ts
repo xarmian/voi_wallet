@@ -441,7 +441,8 @@ export const initializeServices = async ({
           const wallet = await MultiAccountWalletService.getCurrentWallet();
           if (wallet && wallet.accounts.length > 0) {
             // Subscribe ALL accounts to notifications (not just active one)
-            // Watch accounts will have message notifications disabled by default
+            // Message notifications default to on only for an account whose
+            // own key is on this device
             await notificationService.subscribeAllAccounts(
               wallet.accounts,
               subscribeToken
