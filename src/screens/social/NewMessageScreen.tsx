@@ -191,7 +191,8 @@ export default function NewMessageScreen() {
     // Filter friends first
     const filteredFriends = friendsMatching(friends, trimmedQuery);
 
-    if (filteredFriends.length > 0) {
+    // One character is never searched, so nothing would replace older results.
+    if (filteredFriends.length > 0 || trimmedQuery.length < 2) {
       setSearchResults(toFriendOptions(filteredFriends));
     }
 
@@ -462,7 +463,7 @@ export default function NewMessageScreen() {
 
             {searchFailed && <NameSearchFailed onRetry={retrySearch} />}
 
-            {searchQuery.trim().length > 0 &&
+            {searchQuery.trim().length > 1 &&
               searchResults.length === 0 &&
               !isLoading &&
               !searchPending &&

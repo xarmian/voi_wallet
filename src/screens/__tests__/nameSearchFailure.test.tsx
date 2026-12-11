@@ -363,4 +363,19 @@ describe('New Message', () => {
       expect(view.queryByText('zoe.voi')).toBeNull();
     }
   );
+
+  it("drops the previous text's results for one character, which is not searched", async () => {
+    mockSearchNames.mockResolvedValueOnce([match('bob.voi')]);
+    const view = await render(<NewMessageScreen />);
+    await search(view, placeholder, 'bob');
+    expect(view.getByText('bob.voi')).toBeTruthy();
+
+    await search(view, placeholder, 'b');
+    expect(view.queryByText('bob.voi')).toBeNull();
+    expect(view.queryByText(/No results found/)).toBeNull();
+
+    await search(view, placeholder, 'z');
+    expect(view.getByText('zoe.voi')).toBeTruthy();
+    expect(mockSearchNames.mock.calls).toEqual([['bob']]);
+  });
 });
