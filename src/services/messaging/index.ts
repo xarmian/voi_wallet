@@ -110,6 +110,7 @@ export class MessagingService {
    * @param pin - Optional PIN for key decryption
    * @returns Transaction ID and created message object
    * @throws Error if recipient hasn't registered their messaging key
+   * @throws MessagingKeyUnavailableError if either key lookup got no answer
    */
   async sendMessage(
     request: SendMessageRequest,
@@ -857,6 +858,7 @@ export class MessagingService {
    *
    * @param address - Address to check
    * @returns true if registered
+   * @throws MessagingKeyUnavailableError if the lookup got no answer
    */
   async isKeyRegistered(address: string): Promise<boolean> {
     return isMessagingKeyRegistered(address);
@@ -902,6 +904,7 @@ export class MessagingService {
    *
    * @param address - Address to look up
    * @returns Messaging key registration or null
+   * @throws MessagingKeyUnavailableError if the lookup got no answer
    */
   async lookupKey(address: string) {
     return lookupMessagingKey(address);
@@ -943,6 +946,7 @@ export {
   clearMessagingKeyCache,
 } from './keyDerivation';
 export {
+  MessagingKeyUnavailableError,
   lookupMessagingKey,
   registerMessagingKey,
   isMessagingKeyRegistered,

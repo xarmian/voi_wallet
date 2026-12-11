@@ -90,7 +90,13 @@ export default function NewMessageScreen() {
             return;
           }
 
-          const registered = await checkKeyRegistration(activeAccount.address);
+          let registered: boolean;
+          try {
+            registered = await checkKeyRegistration(activeAccount.address);
+          } catch {
+            // Not known. Chat reports it for the chosen recipient, with Retry.
+            return;
+          }
           if (!registered) {
             Alert.alert(
               'Messaging Not Enabled',

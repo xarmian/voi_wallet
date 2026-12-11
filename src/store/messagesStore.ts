@@ -26,6 +26,7 @@ import { shouldSkipForOffline } from '@/services/network/offline';
 import { useFriendsStore } from './friendsStore';
 import { useWalletStore } from './walletStore';
 import { registerWipeReset } from '@/services/wipe/gate';
+import { redactError } from '@/utils/logRedaction';
 
 // TASK-462: account adoption follows the wallet's active account.
 function activeWalletAddress(): string | null {
@@ -123,6 +124,19 @@ const keyCheckMayWrite = (check: KeyCheck, current: string | null) =>
   check.seq === keyCheckSeq &&
   (check.switches === accountSwitches || current === check.userAddress);
 
+/**
+ * What a check that got no answer writes: an answer already held for the same
+ * address stays, any other is dropped.
+ */
+const keyCheckFailed = (
+  check: KeyCheck,
+  state: MessagesState
+): Partial<MessagesState> =>
+  !keyCheckMayWrite(check, state.currentUserAddress) ||
+  state.keyCheckedAddress === check.userAddress
+    ? {}
+    : { isKeyRegistered: null, keyCheckedAddress: null };
+
 // The newest action to set isLoading owns it (TASK-460). An action that
 // abandons a superseded result clears the flag only while it is still the
 // owner, so it can neither leave the spinner stuck nor end a newer action's.
@@ -172,7 +186,8 @@ interface MessagesState {
   currentUserAddress: string | null; // Track which account these threads belong to
   isLoading: boolean;
   isInitialized: boolean;
-  isKeyRegistered: boolean; // Whether current user has registered messaging key
+  isKeyRegistered: boolean | null; // Whether keyCheckedAddress has registered its messaging key; null: not known
+  keyCheckedAddress: string | null; // The account isKeyRegistered is for, which may not be currentUserAddress
   lastError: string | null;
   pollingInterval: NodeJS.Timeout | null;
   // MIMIR ingestion id through which we have provably fetched everything.
@@ -212,7 +227,7 @@ interface MessagesState {
   toggleShowHiddenThreads: () => void;
 
   // Key registration
-  checkKeyRegistration: (userAddress: string) => Promise<boolean>;
+  checkKeyRegistration: (userAddress: string) => Promise<boolean>; // Rejects when the lookup got no answer
   registerMessagingKey: (userAddress: string, pin?: string) => Promise<string>;
 
   // Fetch operations
@@ -246,7 +261,8 @@ export const useMessagesStore = create<MessagesState>()(
     currentUserAddress: null,
     isLoading: false,
     isInitialized: false,
-    isKeyRegistered: false,
+    isKeyRegistered: null,
+    keyCheckedAddress: null,
     lastError: null,
     pollingInterval: null,
     committedId: null,
@@ -586,7 +602,8 @@ export const useMessagesStore = create<MessagesState>()(
     },
 
     /**
-     * Check if the user has registered their messaging key on-chain
+     * Check if the user has registered their messaging key on-chain.
+     * Rejects when the lookup got no answer.
      */
     checkKeyRegistration: async (userAddress: string) => {
       const check = startKeyCheck(userAddress);
@@ -594,12 +611,16 @@ export const useMessagesStore = create<MessagesState>()(
         const isRegistered =
           await MessagingService.isKeyRegistered(userAddress);
         if (keyCheckMayWrite(check, get().currentUserAddress)) {
-          set({ isKeyRegistered: isRegistered });
+          set({
+            isKeyRegistered: isRegistered,
+            keyCheckedAddress: userAddress,
+          });
         }
         return isRegistered;
       } catch (error) {
-        console.error('Failed to check key registration:', error);
-        return false;
+        console.error('Failed to check key registration:', redactError(error));
+        set(keyCheckFailed(check, get()));
+        throw error;
       }
     },
 
@@ -613,7 +634,7 @@ export const useMessagesStore = create<MessagesState>()(
         set({ isLoading: true, lastError: null });
         const txId = await MessagingService.registerKey(userAddress, pin);
         if (keyCheckMayWrite(check, get().currentUserAddress)) {
-          set({ isKeyRegistered: true });
+          set({ isKeyRegistered: true, keyCheckedAddress: userAddress });
         }
         set(doneLoading(loading));
         return txId;
@@ -824,11 +845,19 @@ export const useMessagesStore = create<MessagesState>()(
 
         // Check key registration status
         const check = startKeyCheck(userAddress);
-        const isRegistered =
-          await MessagingService.isKeyRegistered(userAddress);
+        let isRegistered: boolean;
+        try {
+          isRegistered = await MessagingService.isKeyRegistered(userAddress);
+        } catch (error) {
+          set(keyCheckFailed(check, get()));
+          throw error;
+        }
         if (get().currentUserAddress !== userAddress) return abandon();
         if (keyCheckMayWrite(check, userAddress)) {
-          set({ isKeyRegistered: isRegistered });
+          set({
+            isKeyRegistered: isRegistered,
+            keyCheckedAddress: userAddress,
+          });
         }
 
         // If not registered, can't fetch messages (need to register first)
@@ -1029,7 +1058,8 @@ export const useMessagesStore = create<MessagesState>()(
         threads: {},
         currentUserAddress: null,
         isInitialized: false,
-        isKeyRegistered: false,
+        isKeyRegistered: null,
+        keyCheckedAddress: null,
         committedId: null,
         hiddenThreads: new Set<string>(),
         showHiddenThreads: false,
@@ -1061,7 +1091,8 @@ registerWipeReset('messages', () => {
     currentUserAddress: null,
     isLoading: false,
     isInitialized: false,
-    isKeyRegistered: false,
+    isKeyRegistered: null,
+    keyCheckedAddress: null,
     lastError: null,
     pollingInterval: null,
     committedId: null,
@@ -1226,7 +1257,10 @@ async function adoptAccount(
     threads: storedThreads,
     currentUserAddress: userAddress,
     committedId,
-    isKeyRegistered: false, // Unknown for this account until checked
+    // Unknown for this account until checked; the inbox checks before this runs
+    ...(get().keyCheckedAddress === userAddress
+      ? {}
+      : { isKeyRegistered: null, keyCheckedAddress: null }),
     hiddenThreads: storedHidden,
     showHiddenThreads: false, // Reset to default when switching accounts
   });

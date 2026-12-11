@@ -48,8 +48,25 @@ const keyLookupCache = new Map<string, MessagingKeyRegistration>();
 /** Cache TTL for looked-up keys (5 minutes) */
 const LOOKUP_CACHE_TTL_MS = 5 * 60 * 1000;
 
+/** Newest payments the indexer fallback searches for a registration. */
+const INDEXER_LOOKUP_LIMIT = 50;
+
 /** Track when each cache entry was added */
 const cacheTimestamps = new Map<string, number>();
+
+/**
+ * No source could say whether an address has a messaging key. This is not the
+ * same as the address having none.
+ */
+export class MessagingKeyUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super(
+      "Couldn't check messaging status. Check your connection and try again.",
+      { cause }
+    );
+    this.name = 'MessagingKeyUnavailableError';
+  }
+}
 
 /**
  * Check if a cached entry is still valid.
@@ -115,7 +132,9 @@ export function createKeyRegistrationNote(publicKey: Uint8Array): string {
  *
  * @param address - Algorand/Voi address to look up
  * @param forceRefresh - Bypass cache and fetch fresh data
- * @returns MessagingKeyRegistration or null if not registered
+ * @returns MessagingKeyRegistration, or null when a source answered that there
+ *   is none
+ * @throws MessagingKeyUnavailableError if neither source could answer
  */
 export async function lookupMessagingKey(
   address: string,
@@ -148,7 +167,7 @@ export async function lookupMessagingKey(
       `Failed to lookup messaging key for ${redactAddress(address)}:`,
       redactError(error)
     );
-    return null;
+    throw new MessagingKeyUnavailableError(error);
   }
 }
 
@@ -215,7 +234,8 @@ async function lookupMessagingKeyViaMimir(
 }
 
 /**
- * Look up messaging key via indexer (fallback method)
+ * Look up messaging key via indexer (fallback method).
+ * Throws if the query fails, or if a full page holds no registration.
  */
 async function lookupMessagingKeyViaIndexer(
   address: string
@@ -230,7 +250,7 @@ async function lookupMessagingKeyViaIndexer(
       indexer
         .lookupAccountTransactions(address)
         .txType('pay')
-        .limit(50) // Check recent transactions
+        .limit(INDEXER_LOOKUP_LIMIT) // Check recent transactions
         .do(),
       'key registry (indexer)'
     );
@@ -239,7 +259,8 @@ async function lookupMessagingKeyViaIndexer(
     let latestRegistration: MessagingKeyRegistration | null = null;
     let latestRound = 0;
 
-    for (const txn of response.transactions || []) {
+    const transactions = response.transactions || [];
+    for (const txn of transactions) {
       // Skip if not a self-transfer (sender must equal receiver)
       if (txn.sender !== address) continue;
 
@@ -281,6 +302,11 @@ async function lookupMessagingKeyViaIndexer(
       }
     }
 
+    // A full page may hide an older registration, so this is not an answer.
+    if (!latestRegistration && transactions.length >= INDEXER_LOOKUP_LIMIT) {
+      throw new Error('No registration in a full page of recent payments');
+    }
+
     // Update cache
     if (latestRegistration) {
       keyLookupCache.set(address, latestRegistration);
@@ -297,7 +323,7 @@ async function lookupMessagingKeyViaIndexer(
       `Indexer lookup failed for ${redactAddress(address)}:`,
       redactError(error)
     );
-    return null;
+    throw new MessagingKeyUnavailableError(error);
   }
 }
 
@@ -305,7 +331,8 @@ async function lookupMessagingKeyViaIndexer(
  * Check if a user has registered their messaging key.
  *
  * @param address - Address to check
- * @returns true if registered
+ * @returns true if registered, false if a source answered that it is not
+ * @throws MessagingKeyUnavailableError if neither source could answer
  */
 export async function isMessagingKeyRegistered(
   address: string
@@ -373,7 +400,8 @@ export async function registerMessagingKey(
  * Convenience wrapper around lookupMessagingKey.
  *
  * @param address - Address to look up
- * @returns Public key bytes or null if not registered
+ * @returns Public key bytes, or null when a source answered that there is none
+ * @throws MessagingKeyUnavailableError if neither source could answer
  */
 export async function getMessagingPublicKey(
   address: string

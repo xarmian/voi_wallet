@@ -75,7 +75,10 @@ jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 jest.mock('@/services/wallet/rekeyManager', () => ({}));
 
 import MessagingService from '@/services/messaging';
-import { lookupMessagingKey } from '@/services/messaging/keyRegistry';
+import {
+  lookupMessagingKey,
+  MessagingKeyUnavailableError,
+} from '@/services/messaging/keyRegistry';
 import { MESSAGING_REQUEST_TIMEOUT_MS } from '@/services/messaging/requestDeadline';
 
 const ADDRESS = 'A'.repeat(58);
@@ -105,12 +108,15 @@ describe('messaging request deadlines (TASK-490)', () => {
     expect(mockSupabaseAwaited).toBeGreaterThan(0);
   });
 
-  it('key lookup: Mimir and indexer both stalled resolves to null (unavailable)', async () => {
-    const lookup = lookupMessagingKey(ADDRESS);
+  it('key lookup: Mimir and indexer both stalled throws at the deadline', async () => {
+    const settled = lookupMessagingKey(ADDRESS).then(
+      () => 'resolved',
+      (e: unknown) => e
+    );
     // Mimir deadline, then the indexer deadline.
     await jest.advanceTimersByTimeAsync(MESSAGING_REQUEST_TIMEOUT_MS + 1);
     await jest.advanceTimersByTimeAsync(MESSAGING_REQUEST_TIMEOUT_MS + 1);
-    await expect(lookup).resolves.toBeNull();
+    await expect(settled).resolves.toBeInstanceOf(MessagingKeyUnavailableError);
   });
 
   it('fetchAllConversations: a stalled Mimir bootstrap falls back to the indexer', async () => {

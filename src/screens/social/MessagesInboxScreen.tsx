@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -123,51 +123,67 @@ function MessagesInbox() {
     }
   }, [friendsIsInitialized, friendsInitialize]);
 
-  // Check registration and fetch messages when account is available
+  // Check registration and fetch messages when account is available. Runs on
+  // focus and from Retry; each run ends the one before it.
+  const endRunRef = useRef<() => void>(() => {});
+  const startRun = useCallback(() => {
+    endRunRef.current();
+    let cancelled = false;
+    endRunRef.current = () => {
+      cancelled = true;
+      // Stop polling when screen loses focus
+      stopPolling();
+    };
+    const initializeMessaging = async () => {
+      if (activeAccount?.address && isInitialized) {
+        // Skip everything for Ledger-backed accounts - messaging not supported
+        if (!canUseMessaging) {
+          setIsCheckingRegistration(false);
+          return;
+        }
+
+        setIsCheckingRegistration(true);
+
+        // First check registration status (this is the slow part)
+        let registered: boolean;
+        try {
+          registered = await checkKeyRegistration(activeAccount.address);
+        } catch {
+          // No answer. An account already known to be registered carries on,
+          // so its list recovers through polling.
+          const known = useMessagesStore.getState();
+          registered =
+            known.isKeyRegistered === true &&
+            known.keyCheckedAddress === activeAccount.address;
+        }
+        // A blurred or superseded focus must not start account work (TASK-462).
+        if (cancelled) return;
+        setIsCheckingRegistration(false);
+
+        // Only fetch threads and start polling if registered
+        if (registered) {
+          fetchAllThreads(activeAccount.address);
+          // Use polling for updates (push notifications trigger refresh when app is open)
+          startPolling(activeAccount.address);
+        }
+      }
+    };
+
+    initializeMessaging();
+  }, [
+    activeAccount?.address,
+    isInitialized,
+    canUseMessaging,
+    checkKeyRegistration,
+    fetchAllThreads,
+    startPolling,
+    stopPolling,
+  ]);
   useFocusEffect(
     useCallback(() => {
-      let cancelled = false;
-      const initializeMessaging = async () => {
-        if (activeAccount?.address && isInitialized) {
-          // Skip everything for Ledger-backed accounts - messaging not supported
-          if (!canUseMessaging) {
-            setIsCheckingRegistration(false);
-            return;
-          }
-
-          setIsCheckingRegistration(true);
-
-          // First check registration status (this is the slow part)
-          const registered = await checkKeyRegistration(activeAccount.address);
-          // A blurred or superseded focus must not start account work (TASK-462).
-          if (cancelled) return;
-          setIsCheckingRegistration(false);
-
-          // Only fetch threads and start polling if registered
-          if (registered) {
-            fetchAllThreads(activeAccount.address);
-            // Use polling for updates (push notifications trigger refresh when app is open)
-            startPolling(activeAccount.address);
-          }
-        }
-      };
-
-      initializeMessaging();
-
-      return () => {
-        cancelled = true;
-        // Stop polling when screen loses focus
-        stopPolling();
-      };
-    }, [
-      activeAccount?.address,
-      isInitialized,
-      canUseMessaging,
-      checkKeyRegistration,
-      fetchAllThreads,
-      startPolling,
-      stopPolling,
-    ])
+      startRun();
+      return () => endRunRef.current();
+    }, [startRun])
   );
 
   // Handle back button for modals
@@ -589,8 +605,29 @@ function MessagesInbox() {
     }
 
     // Show registration prompt if key not registered
-    if (!isKeyRegistered) {
+    if (isKeyRegistered === false) {
       return renderKeyRegistrationPrompt();
+    }
+
+    // The check got no answer, so neither the prompt nor the list applies
+    if (isKeyRegistered === null) {
+      return (
+        <ListEmptyState
+          icon="cloud-offline-outline"
+          title="Couldn't Check Messaging"
+          subtitle="Check your connection and try again."
+          style={styles.emptyState}
+          action={
+            <GlassButton
+              variant="primary"
+              size="md"
+              label="Retry"
+              onPress={startRun}
+              style={{ marginTop: theme.spacing.lg }}
+            />
+          }
+        />
+      );
     }
 
     if (searchQuery.trim()) {
@@ -633,6 +670,7 @@ function MessagesInbox() {
     styles,
     theme,
     handleNewMessage,
+    startRun,
     renderLedgerUnsupported,
     renderKeyRegistrationPrompt,
   ]);
