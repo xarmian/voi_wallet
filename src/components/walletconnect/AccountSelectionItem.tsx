@@ -92,14 +92,25 @@ export default function AccountSelectionItem({
         <View style={styles.accountDetails}>
           <Text style={styles.accountLabel}>{account.label}</Text>
           <Text style={styles.accountAddress}>{shortAddress}</Text>
+          {/* Several labels go under the address: in a column of their own
+              they would take the width the name needs. */}
+          {networks.length > 1 &&
+            typeLabels.map((label, index) =>
+              label ? (
+                <Text
+                  key={networks[index]}
+                  style={[styles.accountType, styles.accountTypeBelow]}
+                >
+                  {label}
+                </Text>
+              ) : null
+            )}
         </View>
-        <View>
-          {typeLabels.map((label, index) => (
-            <Text key={networks[index]} style={styles.accountType}>
-              {label}
-            </Text>
-          ))}
-        </View>
+        {networks.length === 1 && (
+          <View>
+            <Text style={styles.accountType}>{typeLabels[0]}</Text>
+          </View>
+        )}
       </View>
 
       {/* Hidden: the row above speaks and toggles for it. A sighted tap on
@@ -164,5 +175,9 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primary,
       textTransform: 'uppercase',
       marginRight: 12,
+    },
+    accountTypeBelow: {
+      marginTop: 2,
+      marginRight: 0,
     },
   });

@@ -2,7 +2,8 @@
 // state differs per network: the row shows one label per requested chain,
 // each read on that chain's network, never the active network's for all.
 import React from 'react';
-import { act, render } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { act, render, type RenderResult } from '@testing-library/react-native';
 import AccountSelectionItem from '../AccountSelectionItem';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
@@ -27,13 +28,13 @@ jest.mock('@/services/walletconnect/utils', () => ({
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
-const item = (networkIds?: NetworkId[]) => (
+const item = (networkIds?: NetworkId[], type = AccountType.STANDARD) => (
   <AccountSelectionItem
     account={
       {
         id: 'a',
         address: 'ADDR',
-        type: AccountType.STANDARD,
+        type,
         label: 'A',
       } as AccountMetadata
     }
@@ -50,6 +51,11 @@ const observe = (networkId: NetworkId, info: object) =>
       stampRekeyInfo({ ...info } as never, issueRekeyObservation())
     )
   );
+// Every Text inside the node, in order, an empty one as ''.
+const textsIn = (node: RenderResult['container']) =>
+  node
+    .queryAll((child) => child.type === 'Text')
+    .map((text) => text.children.join(''));
 
 beforeEach(() => clearRekeyDisplayStatus());
 
@@ -76,4 +82,33 @@ it('with no chains given the active network labels the row as before', async () 
   const view = await render(item());
   await observe(ALGO, { isRekeyed: true, authAddress: 'X' });
   expect(view.getByText('standard')).toBeTruthy();
+});
+
+it('two requested chains put their labels under the address, in the column that takes the free width', async () => {
+  const view = await render(item([VOI, ALGO]));
+  const details = view.getByText('A').parent!;
+  expect(StyleSheet.flatten(details.props.style).flex).toBe(1);
+  expect(textsIn(details)).toEqual([
+    'A',
+    'ADDR',
+    'Voi Network: standard',
+    'Algorand: standard',
+  ]);
+});
+
+it('a requested chain with no type to show leaves no empty line', async () => {
+  const view = await render(item([VOI, ALGO], AccountType.REKEYED));
+  await observe(VOI, { isRekeyed: false });
+  expect(textsIn(view.container)).toEqual([
+    'A',
+    'ADDR',
+    'Algorand: rekeyed (checking)',
+  ]);
+});
+
+it('one requested chain keeps its label beside the name column, not in it', async () => {
+  const view = await render(item([VOI]));
+  const details = view.getByText('A').parent!;
+  expect(textsIn(details)).toEqual(['A', 'ADDR']);
+  expect(textsIn(details.parent!)).toEqual(['A', 'ADDR', 'standard']);
 });
