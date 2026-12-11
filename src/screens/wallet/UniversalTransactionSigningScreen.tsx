@@ -1970,12 +1970,24 @@ export function TransactionReview({
     : authState.biometricEnabled
       ? biometricLabel
       : 'PIN';
+  const signWithLabel =
+    authState.hasPin === false && !usesLedger
+      ? 'Sign'
+      : `Sign with ${signingMethod}`;
   const signLabel =
     requiresReviewUnlock || (grantValid && grantUnspent)
       ? 'Sign'
-      : authState.hasPin === false && !usesLedger
-        ? 'Sign'
-        : `Sign with ${signingMethod}`;
+      : signWithLabel;
+  // Both labels stop growing at the same size, from the longer one.
+  const signLabelMultiplier = enlarged
+    ? wordFitMultiplier(
+        signWithLabel,
+        16,
+        // Less the bar's padding (16) and the button's margin (8) and
+        // padding (8), on each side.
+        windowWidth - 64
+      )
+    : undefined;
 
   const summary = signingSummary(
     parsedTransactions,
@@ -2132,6 +2144,7 @@ export function TransactionReview({
 
             <TouchableOpacity
               accessibilityRole="button"
+              accessibilityLabel={signLabel}
               accessibilityState={{ disabled: signDisabled }}
               style={[
                 styles.button,
@@ -2143,22 +2156,35 @@ export function TransactionReview({
               onPress={handleApprove}
               disabled={signDisabled}
             >
-              <Text
-                style={styles.approveButtonText}
-                maxFontSizeMultiplier={
-                  enlarged
-                    ? wordFitMultiplier(
-                        signLabel,
-                        16,
-                        // Less the bar's padding (16) and the button's margin
-                        // (8) and padding (8), on each side.
-                        windowWidth - 64
-                      )
-                    : undefined
-                }
-              >
-                {signLabel}
-              </Text>
+              {enlarged && signLabel !== signWithLabel ? (
+                // The longer label keeps its place while the short one shows:
+                // otherwise, when an unlocked review lapses, the bar could
+                // reflow and put Sign where Reject was.
+                <>
+                  <Text
+                    aria-hidden
+                    style={[styles.approveButtonText, styles.hiddenLabel]}
+                    maxFontSizeMultiplier={signLabelMultiplier}
+                  >
+                    {signWithLabel}
+                  </Text>
+                  <View style={styles.labelOverlay}>
+                    <Text
+                      style={styles.approveButtonText}
+                      maxFontSizeMultiplier={signLabelMultiplier}
+                    >
+                      {signLabel}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <Text
+                  style={styles.approveButtonText}
+                  maxFontSizeMultiplier={signLabelMultiplier}
+                >
+                  {signLabel}
+                </Text>
+              )}
             </TouchableOpacity>
           </View>
         </>
@@ -2485,5 +2511,13 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.buttonText,
       textAlign: 'center',
+    },
+    hiddenLabel: {
+      opacity: 0,
+    },
+    labelOverlay: {
+      ...StyleSheet.absoluteFill,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
   });

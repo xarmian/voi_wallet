@@ -1566,6 +1566,36 @@ describe('the button bar', () => {
     }
   });
 
+  it.each([
+    [1, undefined, undefined],
+    [3.571, 'wrap', 'auto'],
+  ])(
+    'at font scale %s the accounts header has flexWrap %s',
+    async (fontScale, flexWrap, marginLeft) => {
+      mockFontScale = fontScale;
+      jest
+        .mocked(MultiAccountWalletService.getAllAccounts)
+        .mockResolvedValue([standard]);
+      jest
+        .mocked(Keys.getSigningInfo)
+        .mockReset()
+        .mockResolvedValue(signingInfo(true));
+      const screen = await render(view({ proposal }));
+      const button = (await screen.findByText(/^(Des|S)elect All$/)).parent!;
+      const title = screen.getByText('Accounts to Connect');
+
+      expect(button.parent).toBe(title.parent);
+      const header = StyleSheet.flatten(title.parent!.props.style);
+      expect(header.flexWrap).toBe(flexWrap);
+      expect(StyleSheet.flatten(button.props.style).marginLeft).toBe(
+        marginLeft
+      );
+      expect(StyleSheet.flatten(title.props.style).flexBasis).toBe(
+        flexWrap && 'auto'
+      );
+    }
+  );
+
   it('keeps the Connect label laid out under the indicator while probing', async () => {
     jest
       .mocked(MultiAccountWalletService.getAllAccounts)

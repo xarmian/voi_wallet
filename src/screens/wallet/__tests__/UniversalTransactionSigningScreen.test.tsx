@@ -804,6 +804,69 @@ describe('UniversalTransactionSigningScreen — the button bar', () => {
       5
     );
   });
+
+  describe('while an unlocked review shortens the label to "Sign"', () => {
+    let restore: () => void;
+    beforeEach(() => {
+      const spies = [
+        jest.spyOn(reviewGrant, 'isValid').mockReturnValue(true),
+        jest.spyOn(reviewGrant, 'isUnspent').mockReturnValue(true),
+        jest.spyOn(reviewGrant, 'bind').mockReturnValue(true),
+      ];
+      restore = () => spies.forEach((spy) => spy.mockRestore());
+    });
+    afterEach(() => restore());
+
+    const renderShort = async (fontScale: number) => {
+      mockFontScale = fontScale;
+      const a = makeAccount('button-bar').addr;
+      mockAccounts = [walletAccount('Alpha', a)];
+      mockRoutes[a] = { kind: 'software', signingAddress: a };
+      const screen = await renderScreen({
+        networkId: VOI,
+        entries: [{ txn: b64(pay(VOI, a, 1)) }],
+        approved: [a],
+        reviewedAccount: { address: a, label: 'Alpha' },
+      });
+      await waitFor(() => expect(screen.getByText('Sign')).toBeTruthy());
+      return screen;
+    };
+
+    it('holds the space of the longer label at large text', async () => {
+      const screen = await renderShort(3.571);
+      const button = screen.getByRole('button', { name: 'Sign' });
+      expect(screen.queryByText('Sign with PIN')).toBeNull();
+      const held = screen.getByText('Sign with PIN', {
+        includeHiddenElements: true,
+      });
+      const shown = screen.getByText('Sign');
+
+      expect(held.parent).toBe(button);
+      expect(StyleSheet.flatten(held.props.style).opacity).toBe(0);
+      expect(StyleSheet.flatten(held.props.style)).not.toHaveProperty(
+        'position'
+      );
+      // Over the held label, not beside it: it takes no space of its own.
+      expect(shown.parent!.parent).toBe(button);
+      expect(StyleSheet.flatten(shown.parent!.props.style)).toMatchObject(
+        StyleSheet.absoluteFill
+      );
+      // The same cap, so the text doesn't change size with the label.
+      expect(shown.props.maxFontSizeMultiplier).toBe(
+        held.props.maxFontSizeMultiplier
+      );
+    });
+
+    it('renders only the short label at the default text size', async () => {
+      const screen = await renderShort(1);
+      expect(
+        screen.queryByText('Sign with PIN', { includeHiddenElements: true })
+      ).toBeNull();
+      expect(screen.getByText('Sign').parent).toBe(
+        screen.getByRole('button', { name: 'Sign' })
+      );
+    });
+  });
 });
 
 describe('UniversalTransactionSigningScreen — unknown chain', () => {

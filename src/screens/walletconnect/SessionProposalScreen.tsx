@@ -57,7 +57,7 @@ import AccountSelectionItem from '@/components/walletconnect/AccountSelectionIte
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
-import { useEnlargedText } from '@/hooks/useEnlargedText';
+import { useEnlargedText, WRAPPED_ROW_ITEM } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -717,11 +717,21 @@ export function ConnectReview({
 
   const renderAccounts = () => (
     <View style={styles.accountsContainer}>
-      <View style={styles.accountsHeader}>
-        <Text style={styles.sectionTitle}>Accounts to Connect</Text>
+      <View
+        style={[
+          styles.accountsHeader,
+          enlarged && styles.accountsHeaderEnlarged,
+        ]}
+      >
+        <Text style={[styles.sectionTitle, enlarged && WRAPPED_ROW_ITEM]}>
+          Accounts to Connect
+        </Text>
         <TouchableOpacity
           onPress={handleSelectAll}
-          style={styles.selectAllButton}
+          style={[
+            styles.selectAllButton,
+            enlarged && styles.selectAllButtonEnlarged,
+          ]}
         >
           <Text style={styles.selectAllText}>
             {selectedAccountIds.size === accounts.length
@@ -1045,9 +1055,16 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       paddingBottom: 8,
     },
+    accountsHeaderEnlarged: {
+      flexWrap: 'wrap',
+    },
     selectAllButton: {
       paddingVertical: 4,
       paddingHorizontal: 8,
+    },
+    // On the right when it wraps onto its own line too.
+    selectAllButtonEnlarged: {
+      marginLeft: 'auto',
     },
     selectAllText: {
       fontSize: 14,
