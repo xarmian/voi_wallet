@@ -402,11 +402,19 @@ export const FABRadialMenu: React.FC = () => {
             >
               {/* Compass icon (visible when closed) */}
               <Animated.View style={compassOpacityStyle}>
-                <Ionicons name="compass" size={FAB_ICON_SIZE} color="white" />
+                <Ionicons
+                  name="compass"
+                  size={FAB_ICON_SIZE}
+                  color={theme.colors.buttonText}
+                />
               </Animated.View>
               {/* Close icon (visible when open) */}
               <Animated.View style={closeIconOpacityStyle}>
-                <Ionicons name="close" size={FAB_ICON_SIZE} color="white" />
+                <Ionicons
+                  name="close"
+                  size={FAB_ICON_SIZE}
+                  color={theme.colors.buttonText}
+                />
               </Animated.View>
               {/* Hide the sizing placeholder with opacity: Android treats a
                   transparent text colour as unset and draws default black. */}
@@ -414,7 +422,7 @@ export const FABRadialMenu: React.FC = () => {
                 testID="fab-compass-placeholder"
                 name="compass"
                 size={FAB_ICON_SIZE}
-                color="white"
+                color={theme.colors.buttonText}
                 style={{ opacity: 0 }}
                 accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"

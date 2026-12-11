@@ -699,9 +699,9 @@ export default function QRScanner({
           disabled={isProcessing || isCapturing}
         >
           {isCapturing ? (
-            <ActivityIndicator color="#FFFFFF" size="small" />
+            <ActivityIndicator color={theme.colors.buttonText} size="small" />
           ) : (
-            <Ionicons name="scan" size={24} color="#FFFFFF" />
+            <Ionicons name="scan" size={24} color={theme.colors.buttonText} />
           )}
           <Text style={styles.webButtonText}>
             {isCapturing ? 'Capturing...' : 'Scan Screen for QR Code'}
@@ -1083,7 +1083,7 @@ const createStyles = (theme: Theme) =>
     webButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: '#FFFFFF',
+      color: theme.colors.buttonText,
     },
     webButtonSecondaryText: {
       fontSize: 16,

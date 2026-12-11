@@ -52,7 +52,7 @@ export default function MessageBubble({
         return (
           <ActivityIndicator
             size={10}
-            color="rgba(255,255,255,0.7)"
+            color={theme.colors.buttonText + 'B3'}
             style={styles.statusIcon}
           />
         );
@@ -61,7 +61,7 @@ export default function MessageBubble({
           <Ionicons
             name="checkmark"
             size={12}
-            color="rgba(255,255,255,0.7)"
+            color={theme.colors.buttonText + 'B3'}
             style={styles.statusIcon}
           />
         );
@@ -192,6 +192,7 @@ export default function MessageBubble({
             style={[
               styles.messageText,
               isOwn ? styles.messageTextOwn : styles.messageTextOther,
+              isOwn && isFailed && styles.messageTextFailed,
             ]}
           >
             {message.content}
@@ -201,6 +202,7 @@ export default function MessageBubble({
               style={[
                 styles.timestamp,
                 isOwn ? styles.timestampOwn : styles.timestampOther,
+                isOwn && isFailed && styles.timestampFailed,
               ]}
             >
               {formatTime(message.timestamp)}
@@ -382,6 +384,10 @@ const createStyles = (theme: Theme) =>
       lineHeight: 20,
     },
     messageTextOwn: {
+      color: theme.colors.buttonText,
+    },
+    // A failed own message sits on the error colour, not on primary.
+    messageTextFailed: {
       color: 'white',
     },
     messageTextOther: {
@@ -398,6 +404,10 @@ const createStyles = (theme: Theme) =>
       fontSize: 10,
     },
     timestampOwn: {
+      // B3: 70% opacity
+      color: theme.colors.buttonText + 'B3',
+    },
+    timestampFailed: {
       color: 'rgba(255,255,255,0.7)',
     },
     timestampOther: {

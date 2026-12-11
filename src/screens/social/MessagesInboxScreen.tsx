@@ -378,9 +378,14 @@ function MessagesInbox() {
           <Ionicons
             name={isHidden ? 'eye-outline' : 'eye-off-outline'}
             size={24}
-            color="white"
+            color={isHidden ? theme.colors.buttonText : 'white'}
           />
-          <Text style={styles.swipeActionText}>
+          <Text
+            style={[
+              styles.swipeActionText,
+              isHidden && { color: theme.colors.buttonText },
+            ]}
+          >
             {isHidden ? 'Unhide' : 'Hide'}
           </Text>
         </TouchableOpacity>
@@ -392,6 +397,7 @@ function MessagesInbox() {
       unhideThread,
       styles,
       theme.colors.primary,
+      theme.colors.buttonText,
       theme.colors.error,
     ]
   );
@@ -910,7 +916,7 @@ const createStyles = (theme: Theme) =>
       marginLeft: theme.spacing.sm,
     },
     unreadBadgeText: {
-      color: 'white',
+      color: theme.colors.buttonText,
       fontSize: 11,
       fontWeight: '700',
     },

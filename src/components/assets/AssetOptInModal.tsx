@@ -498,7 +498,10 @@ export default function AssetOptInModal({
                 style={styles.optInButton}
               >
                 {isProcessing ? (
-                  <ActivityIndicator size="small" color="white" />
+                  <ActivityIndicator
+                    size="small"
+                    color={themeColors.buttonText}
+                  />
                 ) : (
                   <Text style={styles.optInButtonText}>Opt In</Text>
                 )}
@@ -731,7 +734,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     optInButtonText: {
-      color: 'white',
+      color: theme.colors.buttonText,
       fontSize: 16,
       fontWeight: '600',
     },

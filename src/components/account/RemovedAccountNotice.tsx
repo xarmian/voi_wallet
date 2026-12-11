@@ -89,5 +89,5 @@ const createStyles = (theme: Theme) =>
       borderRadius: 18,
       backgroundColor: theme.colors.primary,
     },
-    buttonText: { color: '#FFFFFF', fontWeight: '600' },
+    buttonText: { color: theme.colors.buttonText, fontWeight: '600' },
   });

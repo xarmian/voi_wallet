@@ -368,7 +368,11 @@ export default function MessageInput({
             <Ionicons
               name="send"
               size={20}
-              color={canSend && !isOverLimit ? 'white' : theme.colors.textMuted}
+              color={
+                canSend && !isOverLimit
+                  ? theme.colors.buttonText
+                  : theme.colors.textMuted
+              }
             />
           )}
         </TouchableOpacity>

@@ -415,7 +415,7 @@ export default function ChangePinScreen() {
           disabled={!canProceed}
         >
           {isSubmitting ? (
-            <ActivityIndicator size="small" color="white" />
+            <ActivityIndicator size="small" color={theme.colors.buttonText} />
           ) : (
             <Text style={styles.nextButtonText}>
               {currentStep === 'confirm'

@@ -447,7 +447,11 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
         {/* Selection Indicator */}
         {isSelected && (
           <View style={styles.selectedIndicator}>
-            <Ionicons name="checkmark" size={20} color="white" />
+            <Ionicons
+              name="checkmark"
+              size={20}
+              color={theme.colors.buttonText}
+            />
           </View>
         )}
       </TouchableOpacity>

@@ -576,7 +576,7 @@ const createStyles = (theme: Theme) =>
     friendAvatarText: {
       fontSize: 18,
       fontWeight: '600',
-      color: 'white',
+      color: theme.colors.buttonText,
     },
     friendNameRow: {
       flexDirection: 'row',
