@@ -48,9 +48,25 @@ import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
+import { redactError } from '@/utils/logRedaction';
 
 // How often an open chat re-checks an unsettled placeholder (TASK-454).
 const UNSETTLED_REFRESH_MS = 30000;
+
+/** Whether a party has a messaging key; 'unavailable' when no one could say. */
+type KeyStatus = 'checking' | 'registered' | 'absent' | 'unavailable';
+
+async function keyStatusOf(
+  party: 'sender' | 'recipient',
+  lookup: Promise<boolean>
+): Promise<KeyStatus> {
+  try {
+    return (await lookup) ? 'registered' : 'absent';
+  } catch (error) {
+    console.error(`Failed to check ${party} registration:`, redactError(error));
+    return 'unavailable';
+  }
+}
 
 /**
  * A chat sends and registers the messaging key on the messaging network, so
@@ -80,10 +96,8 @@ function Chat() {
 
   const [isSending, setIsSending] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
-  const [isCheckingRecipient, setIsCheckingRecipient] = useState(true);
-  const [recipientCanReceive, setRecipientCanReceive] = useState(false);
-  const [isCheckingSender, setIsCheckingSender] = useState(true);
-  const [isSenderRegistered, setIsSenderRegistered] = useState(false);
+  const [recipientStatus, setRecipientStatus] = useState<KeyStatus>('checking');
+  const [senderStatus, setSenderStatus] = useState<KeyStatus>('checking');
   const [isRegistering, setIsRegistering] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMoreMessages, setHasMoreMessages] = useState(true);
@@ -125,57 +139,59 @@ function Chat() {
   // Messages sorted newest first for inverted FlatList
   const messages = thread?.messages.slice().reverse() || [];
 
-  // Check if sender and recipient can use messaging on mount
+  // Check if sender and recipient can use messaging. Runs on focus and from
+  // Retry; each run ends the one before it.
+  const endRunRef = useRef<() => void>(() => {});
+  const startRun = useCallback(() => {
+    endRunRef.current();
+    let cancelled = false;
+    endRunRef.current = () => {
+      cancelled = true;
+    };
+    const initializeChat = async () => {
+      if (activeAccount?.address) {
+        setSenderStatus('checking');
+        setRecipientStatus('checking');
+
+        // Check if sender (current user) has registered their messaging key
+        const sender = await keyStatusOf(
+          'sender',
+          checkKeyRegistration(activeAccount.address)
+        );
+        if (cancelled) return;
+        setSenderStatus(sender);
+
+        // Always check if recipient has registered their messaging key
+        const recipient = await keyStatusOf(
+          'recipient',
+          isMessagingKeyRegistered(friendAddress)
+        );
+        if (cancelled) return;
+        setRecipientStatus(recipient);
+
+        // Only fetch messages and mark as read if account can use messaging and store is initialized
+        if (canUseMessaging && isInitialized) {
+          fetchThreadMessages(activeAccount.address, friendAddress);
+          markThreadAsRead(friendAddress, activeAccount.address);
+        }
+      }
+    };
+
+    initializeChat();
+  }, [
+    activeAccount?.address,
+    canUseMessaging,
+    friendAddress,
+    isInitialized,
+    fetchThreadMessages,
+    markThreadAsRead,
+    checkKeyRegistration,
+  ]);
   useFocusEffect(
     useCallback(() => {
-      const initializeChat = async () => {
-        if (activeAccount?.address) {
-          // Check if sender (current user) has registered their messaging key
-          setIsCheckingSender(true);
-          try {
-            const senderRegistered = await checkKeyRegistration(
-              activeAccount.address
-            );
-            setIsSenderRegistered(senderRegistered);
-          } catch (error) {
-            console.error('Failed to check sender registration:', error);
-            setIsSenderRegistered(false);
-          } finally {
-            setIsCheckingSender(false);
-          }
-
-          // Always check if recipient has registered their messaging key
-          setIsCheckingRecipient(true);
-          try {
-            const canReceive = await isMessagingKeyRegistered(friendAddress);
-            setRecipientCanReceive(canReceive);
-          } catch (error) {
-            console.error('Failed to check recipient registration:', error);
-            setRecipientCanReceive(false);
-          } finally {
-            setIsCheckingRecipient(false);
-          }
-
-          // Only fetch messages and mark as read if account can use messaging and store is initialized
-          if (canUseMessaging && isInitialized) {
-            fetchThreadMessages(activeAccount.address, friendAddress);
-            if (activeAccount?.address) {
-              markThreadAsRead(friendAddress, activeAccount.address);
-            }
-          }
-        }
-      };
-
-      initializeChat();
-    }, [
-      activeAccount?.address,
-      canUseMessaging,
-      friendAddress,
-      isInitialized,
-      fetchThreadMessages,
-      markThreadAsRead,
-      checkKeyRegistration,
-    ])
+      startRun();
+      return () => endRunRef.current();
+    }, [startRun])
   );
 
   // While this chat is open with an unsettled placeholder, age it out locally:
@@ -380,7 +396,7 @@ function Chat() {
     setIsRegistering(true);
     try {
       await registerMessagingKey(activeAccount.address);
-      setIsSenderRegistered(true);
+      setSenderStatus('registered');
     } catch (error) {
       console.error('Failed to register messaging key:', error);
       // Submitted but not confirmed is not a failure (TASK-447).
@@ -482,7 +498,7 @@ function Chat() {
       <MessagingSignerNotice signer={signer} />
 
       {/* Warning banner when recipient hasn't enabled messaging */}
-      {!isCheckingRecipient && !recipientCanReceive && (
+      {recipientStatus === 'absent' && (
         <View style={styles.warningBanner}>
           <Ionicons name="warning" size={16} color="white" />
           <Text style={styles.warningText}>
@@ -491,8 +507,38 @@ function Chat() {
         </View>
       )}
 
+      {/* One banner when either key couldn't be checked */}
+      {(recipientStatus === 'unavailable' ||
+        (senderStatus === 'unavailable' && canUseMessaging)) && (
+        <View style={styles.registrationBanner}>
+          <View style={styles.registrationContent}>
+            <Ionicons
+              name="cloud-offline-outline"
+              size={20}
+              color={theme.colors.textMuted}
+            />
+            <View style={styles.registrationTextContainer}>
+              <Text style={styles.registrationTitle}>
+                Couldn&apos;t Check Messaging
+              </Text>
+              <Text style={styles.registrationText}>
+                Check your connection and try again.
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Retry"
+            style={styles.registrationButton}
+            onPress={startRun}
+          >
+            <Text style={styles.registrationButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Registration prompt when sender hasn't enabled messaging */}
-      {!isCheckingSender && !isSenderRegistered && canUseMessaging && (
+      {senderStatus === 'absent' && canUseMessaging && (
         <View style={styles.registrationBanner}>
           <View style={styles.registrationContent}>
             <Ionicons
@@ -562,17 +608,15 @@ function Chat() {
           }
         />
 
-        {/* Message Input - disabled if account can't use messaging, sender not registered, or recipient hasn't enabled messaging */}
+        {/* Message Input - disabled unless the account can use messaging and both sides are registered */}
         <MessageInput
           onSend={handleSend}
           isSending={isSending}
           disabled={
             !activeAccount?.address ||
             !canUseMessaging ||
-            isCheckingRecipient ||
-            !recipientCanReceive ||
-            isCheckingSender ||
-            !isSenderRegistered
+            recipientStatus !== 'registered' ||
+            senderStatus !== 'registered'
           }
           onInfoPress={() => setShowInfoModal(true)}
         />

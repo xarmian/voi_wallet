@@ -545,7 +545,7 @@ describe('messagesStore account switches (TASK-460)', () => {
     aCheck.resolve(true);
     await expect(check).resolves.toBe(true);
 
-    expect(store().isKeyRegistered).toBe(false);
+    expect(store().isKeyRegistered).toBeNull();
   });
 
   it("doesn't let A's registration mark B registered after a switch", async () => {
@@ -558,7 +558,7 @@ describe('messagesStore account switches (TASK-460)', () => {
     registration.resolve('TXID');
     await register;
 
-    expect(store().isKeyRegistered).toBe(false);
+    expect(store().isKeyRegistered).toBeNull();
   });
 
   // The inbox checks an unregistered account while the store still holds the

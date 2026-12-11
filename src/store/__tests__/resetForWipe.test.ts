@@ -62,6 +62,7 @@ describe('messages', () => {
       currentUserAddress: ADDRESS,
       isInitialized: true,
       isKeyRegistered: true,
+      keyCheckedAddress: ADDRESS,
       committedId: 42,
       hiddenThreads: new Set(['F']),
       showHiddenThreads: true,
@@ -74,7 +75,8 @@ describe('messages', () => {
     expect(state.currentUserAddress).toBeNull();
     expect(state.committedId).toBeNull();
     expect(state.hiddenThreads.size).toBe(0);
-    expect(state.isKeyRegistered).toBe(false);
+    expect(state.isKeyRegistered).toBeNull();
+    expect(state.keyCheckedAddress).toBeNull();
     expect(state.isInitialized).toBe(false);
     expect(state.pollingInterval).toBeNull();
     expect(MessagingService.clearKeyCache).toHaveBeenCalled();
