@@ -35,8 +35,6 @@ import { Ionicons } from '@/components/common/Ionicons';
 import {
   WalletConnectService,
   SessionProposal,
-  getNetworkNameByChainId,
-  supportedChainIds,
   WalletConnectRestartRequiredError,
   WalletConnectUnsupportedChainError,
 } from '@/services/walletconnect';
@@ -48,10 +46,10 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { AccountMetadata } from '@/types/wallet';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import {
+  getChainDataByChainId,
   getNetworkByChainId,
   getProposalChains,
   isProposalUnofferable,
-  namespaceChains,
   resolveProposalEligibility,
 } from '@/services/walletconnect/utils';
 import { useExperimentalStore } from '@/store/experimentalStore';
@@ -82,6 +80,18 @@ import {
 } from '@/services/walletconnect/postQuantumDappWarning';
 
 const COULD_NOT_CONNECT = "Couldn't connect";
+
+/**
+ * The wallet's name for a chain it identifies, otherwise the chain id itself,
+ * which the dApp wrote, so it is shown as safe text.
+ */
+function chainLabel(chainId: string): string {
+  return (
+    getChainDataByChainId(chainId)?.name ||
+    safeDappText(chainId) ||
+    'Unknown Network'
+  );
+}
 
 /**
  * How a connection that failed before it went through reads as the result.
@@ -593,6 +603,15 @@ export function ConnectReview({
     );
   };
 
+  // The networks a v2 connection can include, by name; empty when none.
+  const proposalNetworks = () =>
+    getProposalChains(
+      proposal!,
+      useExperimentalStore.getState().allowUnsupportedNetworks
+    )
+      .map(chainLabel)
+      .join(', ');
+
   const renderPermissions = () => {
     if (isV1) {
       // v1 has simpler permissions - just show algo_signTxn
@@ -617,22 +636,9 @@ export function ConnectReview({
       );
     }
 
-    // v2 permissions - collect all chains and methods across namespaces
-    const allChains = new Set<string>();
+    // v2 permissions - the networks, and all methods across namespaces
+    const networks = proposalNetworks();
     const allMethods = new Set<string>();
-    // The chains offered now: a hidden test network is never listed.
-    const offeredChains = supportedChainIds();
-
-    // Collect chains (a `chains` array or a chain key) from required, then
-    // optional, namespaces; only supported chains are shown.
-    [
-      ...namespaceChains(proposal!.requiredNamespaces),
-      ...namespaceChains(proposal!.optionalNamespaces),
-    ].forEach((chain) => {
-      if (offeredChains.includes(chain)) {
-        allChains.add(chain);
-      }
-    });
 
     // Collect methods from required namespaces
     if (proposal!.requiredNamespaces) {
@@ -652,10 +658,6 @@ export function ConnectReview({
       });
     }
 
-    // Convert chain IDs to readable names (all chains in the set are already supported)
-    const chainNames = Array.from(allChains).map((chainId) =>
-      getNetworkNameByChainId(chainId)
-    );
     const methods = Array.from(allMethods);
 
     return (
@@ -664,12 +666,10 @@ export function ConnectReview({
           Requested Permissions and Networks
         </Text>
 
-        {chainNames.length > 0 && (
+        {networks !== '' && (
           <View style={styles.permissionItem}>
             <Ionicons name="link" size={16} color={theme.colors.textMuted} />
-            <Text style={styles.permissionText}>
-              Networks: {chainNames.join(', ')}
-            </Text>
+            <Text style={styles.permissionText}>Networks: {networks}</Text>
           </View>
         )}
 
@@ -772,14 +772,12 @@ export function ConnectReview({
             />
             {chains.length < approvedChains.length && (
               <Text style={styles.permissionText}>
-                Only on {chains.map(getNetworkNameByChainId).join(', ')}
+                Only on {chains.map(chainLabel).join(', ')}
               </Text>
             )}
             {postQuantumChains.length > 0 && (
               <Text style={styles.permissionText}>
-                {postQuantumProposalNote(
-                  postQuantumChains.map(getNetworkNameByChainId)
-                )}
+                {postQuantumProposalNote(postQuantumChains.map(chainLabel))}
               </Text>
             )}
           </View>
@@ -820,16 +818,9 @@ export function ConnectReview({
   const gateNetworks = (() => {
     if (isV1) {
       const v1Chain = resolveV1Chain(v1SessionRequest?.chainId);
-      return v1Chain ? getNetworkNameByChainId(v1Chain.chainId) : 'Unknown';
+      return v1Chain ? chainLabel(v1Chain.chainId) : 'Unknown';
     }
-    return (
-      getProposalChains(
-        proposal!,
-        useExperimentalStore.getState().allowUnsupportedNetworks
-      )
-        .map(getNetworkNameByChainId)
-        .join(', ') || 'Unknown'
-    );
+    return proposalNetworks() || 'Unknown';
   })();
 
   const connectDisabled =
