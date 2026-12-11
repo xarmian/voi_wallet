@@ -6,8 +6,9 @@ import {
   relativeLuminance,
 } from '@/utils/colorContrast';
 
-// Near-black ink for solid success fills (the dark theme's background).
-const ON_SUCCESS_DARK = '#0A0A0F';
+// Near-black ink for solid primary and success fills (the dark theme's
+// background).
+const NEAR_BLACK_INK = '#0A0A0F';
 
 // Alpha of the success/warning/error `<token>Light` tints, by mode. The
 // semantic contrast check reads the same values, so the two cannot drift.
@@ -94,7 +95,7 @@ export function generateThemeFromColors(
     ? lightenColor(colors.background || colors.dominant, 0.1)
     : darkenColor(colors.background || colors.dominant, 0.05);
 
-  // Semantic colors - derive from primary or use defaults
+  // Semantic colors - fixed hues, with the saturation taken from primary
   // In both modes success/warning/error are drawn as text on these surfaces
   // and on their own tints, so adjust them until they meet WCAG AA there:
   // darken them on light surfaces, lighten them on dark ones.
@@ -122,13 +123,17 @@ export function generateThemeFromColors(
     : 'rgba(255, 255, 255, 0.5)';
   const inputBorder = border;
   const buttonBackground = primary;
-  const buttonText = ensureContrast(primary, '#FFFFFF') ? '#FFFFFF' : text;
+  // White label on the primary down to 3:1, not 4.5:1: the static themes put
+  // white on their own primary at 4.02:1 (light) and 3.65:1 (dark). Below that
+  // the label is near-black, never `text`, which is near-white in dark mode.
+  const buttonText =
+    contrastRatio('#FFFFFF', primary) >= 3 ? '#FFFFFF' : NEAR_BLACK_INK;
   // Ink on a solid success fill: whichever of white and near-black reads
   // better on the final success colour.
   const onSuccess =
-    contrastRatio('#FFFFFF', success) >= contrastRatio(ON_SUCCESS_DARK, success)
+    contrastRatio('#FFFFFF', success) >= contrastRatio(NEAR_BLACK_INK, success)
       ? '#FFFFFF'
-      : ON_SUCCESS_DARK;
+      : NEAR_BLACK_INK;
   const modalBackground = isDark ? surface : card;
   const overlay = isDark ? 'rgba(0, 0, 0, 0.6)' : 'rgba(0, 0, 0, 0.4)';
 
@@ -508,7 +513,8 @@ function rgbToHex(r: number, g: number, b: number): string {
 }
 
 /**
- * Generate semantic colors (success, warning, error) based on primary color
+ * Generate semantic colors (success, warning, error): the hue is fixed, so
+ * each keeps its meaning whatever the artwork; the saturation follows primary.
  */
 function generateSemanticColor(
   primary: string,
@@ -531,7 +537,6 @@ function generateSemanticColor(
           : '#FF3B30';
   }
 
-  // Generate semantic colors by adjusting hue
   let targetHue: number;
   if (type === 'success') {
     targetHue = 120; // Green
@@ -541,17 +546,13 @@ function generateSemanticColor(
     targetHue = 0; // Red
   }
 
-  // Convert RGB to HSL for hue manipulation
-  const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
+  // Follow primary's saturation, raised slightly, but keep enough of it that a
+  // grey or muted primary still gives a recognisable colour.
+  const { s } = rgbToHsl(rgb.r, rgb.g, rgb.b);
+  const saturation = Math.min(100, Math.max(60, s * 1.2));
+  const lightness = isDark ? 50 : 55;
 
-  // Adjust hue toward target, keep saturation and lightness
-  const adjustedHsl = {
-    h: lerpHue(hsl.h, targetHue, 0.7),
-    s: Math.min(100, hsl.s * 1.2), // Increase saturation slightly
-    l: isDark ? 50 : 55, // Adjust lightness for visibility
-  };
-
-  return hslToHex(adjustedHsl.h, adjustedHsl.s, adjustedHsl.l);
+  return hslToHex(targetHue, saturation, lightness);
 }
 
 /**
@@ -642,42 +643,6 @@ function hslToHex(h: number, s: number, l: number): string {
   b = Math.round((b + m) * 255);
 
   return rgbToHex(r, g, b);
-}
-
-/**
- * Interpolate between two hue values (considering circular nature of hue)
- */
-function lerpHue(h1: number, h2: number, t: number): number {
-  // Normalize hues to 0-360
-  h1 = h1 % 360;
-  h2 = h2 % 360;
-
-  // Find shortest path
-  let diff = h2 - h1;
-  if (Math.abs(diff) > 180) {
-    diff = diff > 0 ? diff - 360 : diff + 360;
-  }
-
-  return (h1 + diff * t + 360) % 360;
-}
-
-/**
- * Check if two colors have sufficient contrast
- */
-function ensureContrast(color1: string, color2: string): boolean {
-  const rgb1 = hexToRgb(color1);
-  const rgb2 = hexToRgb(color2);
-
-  if (!rgb1 || !rgb2) return true;
-
-  const lum1 = getLuminance(rgb1.r, rgb1.g, rgb1.b);
-  const lum2 = getLuminance(rgb2.r, rgb2.g, rgb2.b);
-
-  const ratio =
-    lum1 > lum2 ? (lum1 + 0.05) / (lum2 + 0.05) : (lum2 + 0.05) / (lum1 + 0.05);
-
-  // WCAG AA requires at least 4.5:1 for normal text
-  return ratio >= 4.5;
 }
 
 /**
