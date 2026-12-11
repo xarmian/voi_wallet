@@ -370,9 +370,10 @@ describe('Chat', () => {
     await view.unmount();
   });
 
-  it('shows no sender banner for an account that can not use messaging', async () => {
+  it('shows no unavailable banner while the signer notice applies', async () => {
     mockCanUseMessaging = false;
     answers.ME = unavailable;
+    answers.FRIEND = unavailable;
     const view = await render(<ChatScreen />);
     expect(view.queryByText(UNAVAILABLE)).toBeNull();
     expect(view.getByText('send-disabled')).toBeTruthy();

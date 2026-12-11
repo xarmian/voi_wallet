@@ -507,35 +507,37 @@ function Chat() {
         </View>
       )}
 
-      {/* One banner when either key couldn't be checked */}
-      {(recipientStatus === 'unavailable' ||
-        (senderStatus === 'unavailable' && canUseMessaging)) && (
-        <View style={styles.registrationBanner}>
-          <View style={styles.registrationContent}>
-            <Ionicons
-              name="cloud-offline-outline"
-              size={20}
-              color={theme.colors.textMuted}
-            />
-            <View style={styles.registrationTextContainer}>
-              <Text style={styles.registrationTitle}>
-                Couldn&apos;t Check Messaging
-              </Text>
-              <Text style={styles.registrationText}>
-                Check your connection and try again.
-              </Text>
+      {/* One banner when either key couldn't be checked. Until the account can
+          use messaging, MessagingSignerNotice says why and offers Retry. */}
+      {canUseMessaging &&
+        (senderStatus === 'unavailable' ||
+          recipientStatus === 'unavailable') && (
+          <View style={styles.registrationBanner}>
+            <View style={styles.registrationContent}>
+              <Ionicons
+                name="cloud-offline-outline"
+                size={20}
+                color={theme.colors.textMuted}
+              />
+              <View style={styles.registrationTextContainer}>
+                <Text style={styles.registrationTitle}>
+                  Couldn&apos;t Check Messaging
+                </Text>
+                <Text style={styles.registrationText}>
+                  Check your connection and try again.
+                </Text>
+              </View>
             </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Retry"
+              style={styles.registrationButton}
+              onPress={startRun}
+            >
+              <Text style={styles.registrationButtonText}>Retry</Text>
+            </TouchableOpacity>
           </View>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Retry"
-            style={styles.registrationButton}
-            onPress={startRun}
-          >
-            <Text style={styles.registrationButtonText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+        )}
 
       {/* Registration prompt when sender hasn't enabled messaging */}
       {senderStatus === 'absent' && canUseMessaging && (
