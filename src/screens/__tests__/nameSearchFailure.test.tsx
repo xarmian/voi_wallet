@@ -59,11 +59,12 @@ jest.mock('../social/useMessagingSigner', () => ({
 jest.mock('../social/MessagingSignerNotice', () => ({
   MessagingSignerNotice: () => null,
 }));
+let mockRouteParams: { initialQuery?: string } | undefined;
 jest.mock('@react-navigation/native', () => {
   const navigation = { navigate: () => {}, goBack: () => {} };
   return {
     useNavigation: () => navigation,
-    useRoute: () => ({ params: undefined }),
+    useRoute: () => ({ params: mockRouteParams }),
     useFocusEffect: () => {},
   };
 });
@@ -121,6 +122,7 @@ const isLoading = (view: View) =>
 
 beforeEach(() => {
   jest.useFakeTimers();
+  mockRouteParams = undefined;
   mockSearchNames.mockReset();
   mockGetName.mockReset().mockResolvedValue(null);
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -286,6 +288,24 @@ describe.each([
     await type(view, placeholder, 'bobby');
     expect(view.queryByText(noResults)).toBeNull();
     expect(isLoading(view)).toBe(false);
+  });
+});
+
+describe('Add Friend', () => {
+  it('opens with the text it was given, which can then be edited', async () => {
+    mockRouteParams = { initialQuery: 'bob' };
+    mockSearchNames.mockResolvedValue([]);
+    const view = await render(<AddFriendScreen />);
+    await wait(DEBOUNCE_MS);
+    expect(mockSearchNames.mock.calls).toEqual([['bob']]);
+
+    const field = () => view.getByPlaceholderText('Enter Envoi name');
+    await search(view, 'Enter Envoi name', 'bobby');
+    expect(field().props.value).toBe('bobby');
+    expect(mockSearchNames).toHaveBeenLastCalledWith('bobby');
+
+    await type(view, 'Enter Envoi name', '');
+    expect(field().props.value).toBe('');
   });
 });
 

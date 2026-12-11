@@ -185,10 +185,10 @@ export default function AddFriendScreen() {
   // Update search term if navigation provides an initial query
   useEffect(() => {
     const nextQuery = route.params?.initialQuery;
-    if (nextQuery && nextQuery !== searchQuery) {
+    if (nextQuery) {
       setSearchQuery(nextQuery);
     }
-  }, [route.params?.initialQuery, searchQuery]);
+  }, [route.params?.initialQuery]);
 
   const renderSearchResult = (item: SearchResultWithStatus) => (
     <BlurredContainer
