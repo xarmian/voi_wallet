@@ -7,11 +7,12 @@
  */
 
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { Keyboard, Platform, StyleSheet } from 'react-native';
 import { act, render } from '@testing-library/react-native';
 
 import OfflineBanner from '../OfflineBanner';
 import type { ConnectivityState } from '@/platform';
+import { lightTheme } from '@/constants/themes';
 import { contrastRatio } from '@/utils/colorContrast';
 
 const ONLINE: ConnectivityState = {
@@ -71,10 +72,36 @@ jest.mock('react-native-safe-area-context', () => ({
   },
 }));
 
+let keyboardListeners: { event: string; listener: () => void }[] = [];
+
+const emitKeyboard = (event: string) =>
+  act(() => {
+    keyboardListeners
+      .filter((entry) => entry.event === event)
+      .forEach((entry) => entry.listener());
+  });
+
 beforeEach(() => {
   mockCurrent = ONLINE;
   mockEmit = null;
   mockThemeMode = 'light';
+  keyboardListeners = [];
+  jest.spyOn(Keyboard, 'addListener').mockImplementation(((
+    event: string,
+    listener: () => void
+  ) => {
+    const entry = { event, listener };
+    keyboardListeners.push(entry);
+    return {
+      remove: () => {
+        keyboardListeners = keyboardListeners.filter((e) => e !== entry);
+      },
+    };
+  }) as unknown as typeof Keyboard.addListener);
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
 });
 
 // The hook also primes itself with an async `getState()`; settle it so the
@@ -135,5 +162,57 @@ describe('OfflineBanner', () => {
 
     await unmount();
     expect(mockEmit).toBeNull();
+  });
+
+  it('is laid out in flow and fills the bottom inset', async () => {
+    mockCurrent = OFFLINE;
+    const { getByTestId } = await render(<OfflineBanner />);
+    await settle();
+    const style = StyleSheet.flatten(getByTestId('offline-banner').props.style);
+    expect(style.position).not.toBe('absolute');
+    expect(style.top).toBeUndefined();
+    expect(style.paddingTop).toBe(lightTheme.spacing.sm);
+    expect(style.paddingBottom).toBe(34 + lightTheme.spacing.sm);
+  });
+
+  it.each([
+    ['ios', 'keyboardWillShow'],
+    ['android', 'keyboardDidShow'],
+  ] as const)(
+    'is hidden while the keyboard is open (%s)',
+    async (os, showEvent) => {
+      jest.replaceProperty(Platform, 'OS', os);
+      mockCurrent = OFFLINE;
+      const { queryByTestId } = await render(<OfflineBanner />);
+      await settle();
+      expect(queryByTestId('offline-banner')).toBeTruthy();
+
+      await emitKeyboard(showEvent);
+      expect(queryByTestId('offline-banner')).toBeNull();
+
+      await emitKeyboard('keyboardDidHide');
+      expect(queryByTestId('offline-banner')).toBeTruthy();
+    }
+  );
+
+  it('stays hidden when the keyboard closes while online', async () => {
+    const { queryByTestId } = await render(<OfflineBanner />);
+    await settle();
+
+    await emitKeyboard('keyboardWillShow');
+    await emitKeyboard('keyboardDidHide');
+    expect(queryByTestId('offline-banner')).toBeNull();
+  });
+
+  it('removes both keyboard listeners on unmount', async () => {
+    const { unmount } = await render(<OfflineBanner />);
+    await settle();
+    expect(keyboardListeners.map((entry) => entry.event).sort()).toEqual([
+      'keyboardDidHide',
+      'keyboardWillShow',
+    ]);
+
+    await unmount();
+    expect(keyboardListeners).toEqual([]);
   });
 });

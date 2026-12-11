@@ -65,11 +65,15 @@ function AppContent() {
           edge-to-edge is mandatory, so the status bar is always transparent
           and the root View's background shows through it. */}
       <StatusBar barStyle={statusBarStyle} animated />
-      <AppNavigator />
-      {/* Above the navigator so it survives every navigation (including the
-          pre-auth screens) and below the Toast so transient toasts still win
-          the top of the stack. Consumes connectivity only — no auth state,
-          which is why it can live outside AuthProvider. */}
+      <View style={{ flex: 1 }}>
+        <AppNavigator />
+      </View>
+      {/* Takes its own space under the navigator, so it covers nothing. The
+          navigators' safe-area provider measures its overlap with the window,
+          so above the bar its bottom inset becomes 0 and nothing is padded
+          twice. Outside the navigator so it survives every navigation
+          (including the pre-auth screens); it reads no auth state, so it can
+          live outside AuthProvider. Before the Toast so toasts draw on top. */}
       <OfflineBanner />
       <Toast config={toastConfig} />
     </View>
