@@ -338,6 +338,197 @@ describe('retained REKEYED auth key (TASK-425 U3)', () => {
   });
 });
 
+describe('useRekeyState probes a REKEYED signer for its own key', () => {
+  const rekeyed = (id: string, address: string, label?: string) => ({
+    id,
+    address,
+    type: AccountType.REKEYED,
+    label,
+  });
+  const setAccounts = (...signers: object[]) =>
+    useWalletStore.setState({
+      wallet: {
+        ...wallet,
+        accounts: [wallet.accounts[0], ...signers],
+      } as unknown as Wallet,
+    });
+  const rekeyTo = (authAddress: string) =>
+    seed({
+      balance: { ...balance, rekeyInfo: { isRekeyed: true, authAddress } },
+    });
+  // seed() also resets the wallet, so it runs before the accounts are set.
+  const start = (authAddress: string, ...signers: object[]) => {
+    rekeyTo(authAddress);
+    setAccounts(...signers);
+  };
+  const switchTo = (authAddress: string) =>
+    useWalletStore.setState({
+      accountStates: {
+        source: {
+          balance: { ...balance, rekeyInfo: { isRekeyed: true, authAddress } },
+          balanceNetworkId: network,
+          balanceError: null,
+        } as never,
+      },
+    });
+  const held = () => {
+    let resolve!: (present: boolean) => void;
+    const promise = new Promise<boolean>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  // Every rendered value is kept, so a passing flicker is caught too.
+  const renderRecorded = async () => {
+    const seen: ReturnType<typeof useRekeyState>[] = [];
+    const view = await renderHook(() => {
+      const value = useRekeyState('SOURCE', network);
+      seen.push(value);
+      return value;
+    });
+    return { ...view, seen };
+  };
+  const settled = (canSign: boolean) => ({
+    status: 'loaded',
+    isRekeyed: true,
+    authAddress: 'AUTH',
+    canSign,
+  });
+
+  let probe: jest.SpyInstance;
+  beforeEach(() => {
+    probe = jest.spyOn(AccountSecureStorage, 'probeSecretPresenceStrict');
+  });
+  afterEach(() => probe.mockRestore());
+
+  it('settles on signing when the key is present', async () => {
+    probe.mockResolvedValue(true);
+    start('AUTH', rekeyed('signer', 'AUTH'));
+    const { result } = await renderRecorded();
+    await act(async () => {});
+    expect(result.current).toEqual(settled(true));
+    expect(result.current).not.toHaveProperty('custodyUnconfirmed');
+    expect(probe).toHaveBeenCalledWith('signer');
+  });
+
+  it('settles on not signing when the key is absent', async () => {
+    probe.mockResolvedValue(false);
+    start('AUTH', rekeyed('signer', 'AUTH'));
+    const { result } = await renderRecorded();
+    await act(async () => {});
+    expect(result.current).toEqual(settled(false));
+    expect(result.current).not.toHaveProperty('custodyUnconfirmed');
+  });
+
+  it('is unconfirmed while the probe is pending, then signs', async () => {
+    const pending = held();
+    probe.mockReturnValue(pending.promise);
+    start('AUTH', rekeyed('signer', 'AUTH'));
+    const { result, rerender } = await renderRecorded();
+    expect(result.current).toEqual({
+      ...settled(false),
+      custodyUnconfirmed: true,
+    });
+    const first = result.current;
+    await rerender({});
+    expect(result.current).toBe(first);
+    await act(async () => pending.resolve(true));
+    expect(result.current).toEqual(settled(true));
+  });
+
+  it('stays unconfirmed when the probe fails', async () => {
+    probe.mockRejectedValue(new Error('keychain busy'));
+    start('AUTH', rekeyed('signer', 'AUTH'));
+    const { result } = await renderRecorded();
+    await act(async () => {});
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(result.current).toEqual({
+      ...settled(false),
+      custodyUnconfirmed: true,
+    });
+  });
+
+  it.each([
+    ['a STANDARD record', [{ ...wallet.accounts[1] }], true],
+    ['no record', [], false],
+  ])('never probes with %s at the signer', async (_name, signers, canSign) => {
+    start('AUTH', ...signers);
+    const { result } = await renderRecorded();
+    await act(async () => {});
+    expect(result.current).toEqual(settled(canSign));
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it('drops the previous signer answer when the auth address changes', async () => {
+    const late = held();
+    const next = held();
+    probe.mockResolvedValueOnce(true);
+    const signers = [rekeyed('one', 'AUTH1'), rekeyed('two', 'AUTH2')];
+    start('AUTH1', ...signers);
+    const { result, seen } = await renderRecorded();
+    await act(async () => {});
+    expect(result.current).toMatchObject({ canSign: true });
+
+    // A second probe of the first signer is still out when the signer changes.
+    probe.mockImplementation((id: string) =>
+      id === 'one' ? late.promise : next.promise
+    );
+    await act(async () => setAccounts(...signers));
+    expect(probe).toHaveBeenCalledTimes(2);
+    const before = seen.length;
+    await act(async () => switchTo('AUTH2'));
+    const unconfirmed = {
+      authAddress: 'AUTH2',
+      canSign: false,
+      custodyUnconfirmed: true,
+    };
+    expect(result.current).toMatchObject(unconfirmed);
+    await act(async () => late.resolve(true));
+    expect(result.current).toMatchObject(unconfirmed);
+    for (const value of seen.slice(before))
+      expect(value).toMatchObject({ canSign: false });
+
+    // Going back starts over instead of reusing the dropped answer.
+    probe.mockReturnValue(held().promise);
+    await act(async () => switchTo('AUTH1'));
+    expect(result.current).toMatchObject({
+      authAddress: 'AUTH1',
+      canSign: false,
+      custodyUnconfirmed: true,
+    });
+  });
+
+  it('keeps the answer while the same records are probed again', async () => {
+    probe.mockResolvedValueOnce(true);
+    start('AUTH', rekeyed('signer', 'AUTH', 'Old'));
+    const { result, seen } = await renderRecorded();
+    await act(async () => {});
+    expect(result.current).toEqual(settled(true));
+
+    const before = seen.length;
+    const again = held();
+    probe.mockReturnValue(again.promise);
+    await act(async () => setAccounts(rekeyed('signer', 'AUTH', 'New')));
+    expect(probe).toHaveBeenCalledTimes(2);
+    await act(async () => again.resolve(true));
+    expect(result.current).toEqual(settled(true));
+    expect(seen.length).toBeGreaterThan(before);
+    for (const value of seen.slice(before))
+      expect(value).toEqual(settled(true));
+  });
+
+  it('ignores an older probe of the same record that lands last', async () => {
+    const older = held();
+    const newer = held();
+    probe.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    start('AUTH', rekeyed('signer', 'AUTH', 'Old'));
+    const { result } = await renderRecorded();
+    await act(async () => setAccounts(rekeyed('signer', 'AUTH', 'New')));
+    await act(async () => newer.resolve(false));
+    expect(result.current).toEqual(settled(false));
+    await act(async () => older.resolve(true));
+    expect(result.current).toEqual(settled(false));
+  });
+});
+
 describe('balance stamp commit paths', () => {
   it.each([true, false])(
     'single fetch with rekeyInfo=%s commits atomically',

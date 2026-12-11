@@ -176,6 +176,21 @@ it('an agreeing loaded snapshot keeps its confirmed custody label', async () => 
   expect(view.getByText('Rekeyed (No Key)')).toBeTruthy();
 });
 
+it('a signer whose key is not confirmed yet reads as checking', async () => {
+  mockChain['voi-mainnet'] = { isRekeyed: true, authAddress: 'OUTSIDE' };
+  mockRekeyState = {
+    status: 'loaded',
+    isRekeyed: true,
+    authAddress: 'OUTSIDE',
+    canSign: false,
+    custodyUnconfirmed: true,
+  };
+  const view = await render(row());
+  await refresh();
+  expect(view.getByText(CHECKING)).toBeTruthy();
+  expect(view.queryByText('Rekeyed (No Key)')).toBeNull();
+});
+
 // Codex pass C #3/#4 (ported from its harness, with reads stamped at issue).
 it('an older refresh landing late never overwrites a newer rekey', async () => {
   let release!: () => void;
