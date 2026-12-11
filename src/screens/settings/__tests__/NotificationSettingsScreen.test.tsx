@@ -719,6 +719,41 @@ it.each([
   }
 );
 
+it('New Messages cannot be turned on until the key check answers', async () => {
+  givenAccountOfType(AccountType.REKEYED);
+  const probe = deferred<boolean>();
+  mockProbeSecret.mockReturnValue(probe.promise);
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: { ...ON_PREFS, messages: false },
+  });
+  const view = await mount();
+  expect(messagesSwitch(view).props.disabled).toBe(true);
+
+  await act(async () => {
+    probe.resolve(true);
+  });
+
+  expect(messagesSwitch(view).props.disabled).toBe(false);
+});
+
+it.each([
+  [AccountType.FALCON, false],
+  [AccountType.WATCH, false],
+  [AccountType.STANDARD, true],
+])(
+  'with no stored row, New Messages of a %s account shows %s',
+  async (type, on) => {
+    givenAccountOfType(type);
+    mockGetPermissionState.mockResolvedValue(GRANTED);
+    const view = await mount();
+
+    expect(messagesSwitch(view).props.value).toBe(on);
+    expect(messagesSwitch(view).props.disabled).toBe(true);
+  }
+);
+
 it('a stored message choice can be turned off, then not on again, by an account that cannot read messages', async () => {
   givenAccountOfType(AccountType.REMOTE_SIGNER);
   mockGetPermissionState.mockResolvedValue(GRANTED);

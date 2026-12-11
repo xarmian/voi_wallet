@@ -348,12 +348,17 @@ export default function NotificationSettingsScreen() {
   const isConfigured = isSupabaseConfigured();
 
   // Messages are read with the account's own key, so an account whose key is
-  // not on this device can't read them. False until the first check answers.
+  // not on this device can't read them. Undefined until the first check
+  // answers: no note yet, and New Messages can't be turned on.
   const ownKeyAccounts = useOwnKeyAccounts(accounts);
-  const cannotReadMessages =
-    selectedAccount !== null &&
-    ownKeyAccounts !== null &&
-    !ownKeyAccounts.some((account) => account.id === selectedAccount.id);
+  const canReadMessages = ownKeyAccounts?.some(
+    (account) => account.id === selectedAccount?.id
+  );
+  // With no stored row the preferences are the general defaults, which have
+  // messages on; an account that can't read them would not get that default.
+  const messagesOn =
+    preferences.messages &&
+    (subscription === 'present' || canReadMessages !== false);
 
   // Initialize the selected account to the active account, at render time — the
   // React-canonical replacement for the old init-in-effect. The guard is
@@ -723,7 +728,7 @@ export default function NotificationSettingsScreen() {
           {/* Message Notifications */}
           <GlassCard variant="medium" style={styles.section} padding="none">
             <SectionHeader title="Messages" icon="chatbubble-outline" />
-            {cannotReadMessages && (
+            {canReadMessages === false && (
               <View style={styles.watchWarning}>
                 <Ionicons
                   name="information-circle"
@@ -742,13 +747,12 @@ export default function NotificationSettingsScreen() {
               icon="mail-outline"
               label="New Messages"
               description="Get notified when you receive encrypted messages"
-              value={preferences.messages}
+              value={messagesOn}
               onValueChange={(value) => updatePreference('messages', value)}
               // An older version could store this on for an account that can't
               // read messages; leave it usable so it can be turned off.
               disabled={
-                !notificationsEnabled ||
-                (cannotReadMessages && !preferences.messages)
+                !notificationsEnabled || (!canReadMessages && !messagesOn)
               }
             />
           </GlassCard>
