@@ -50,6 +50,12 @@ import { redactAddress, redactError } from '@/utils/logRedaction';
 
 const LAST_HANDLED_NOTIFICATION_KEY = '@voi_wallet/last_handled_notification';
 
+/**
+ * Addresses per `.in()` filter. It is serialised into the request URL, so an
+ * unbounded list could pass the PostgREST or proxy URL limit.
+ */
+const ADDRESS_CHUNK_SIZE = 50;
+
 const LOGGABLE_NOTIFICATION_TYPES: readonly string[] = [
   'message',
   'payment',
@@ -613,11 +619,10 @@ class NotificationService {
     // The old per-account loop had no aggregate limit; chunking keeps the
     // round-trip saving (N accounts -> ceil(N/50) reads, not N) without
     // reintroducing one.
-    const READ_CHUNK_SIZE = 50;
     const existingRows: { account_address: string }[] = [];
 
-    for (let i = 0; i < addresses.length; i += READ_CHUNK_SIZE) {
-      const chunk = addresses.slice(i, i + READ_CHUNK_SIZE);
+    for (let i = 0; i < addresses.length; i += ADDRESS_CHUNK_SIZE) {
+      const chunk = addresses.slice(i, i + ADDRESS_CHUNK_SIZE);
       const { data, error } = await supabase
         .schema('voiwallet')
         .from('account_subscriptions')
@@ -731,6 +736,71 @@ class NotificationService {
       redactAddress(validatedAddress)
     );
     return true;
+  }
+
+  /**
+   * Delete this device's rows for accounts the wallet no longer holds. Never
+   * rejects; whatever is left is retried at the next launch.
+   *
+   * The rows are read BEFORE the wallet: an account added while this runs is
+   * either in the wallet read or has no row in the list, so its new row is
+   * never deleted.
+   * @param readWalletAddresses - Every address in the wallet. Null, an empty
+   *   list or a rejection means "unknown" and deletes nothing.
+   * @param subscribeToken - See `subscribeAllAccounts`; also re-checked before
+   *   each delete.
+   */
+  async removeStaleSubscriptions(
+    readWalletAddresses: () => Promise<string[] | null>,
+    subscribeToken: number
+  ): Promise<void> {
+    const epoch = wipeEpoch();
+    try {
+      const supabase = getSupabaseClient();
+      const deviceId = this.deviceId;
+      if (!supabase || !deviceId) return;
+      if (!(await this.ensureDeviceRowsCleared())) return;
+
+      const { data, error } = await supabase
+        .schema('voiwallet')
+        .from('account_subscriptions')
+        .select('account_address')
+        .eq('device_id', deviceId);
+      if (error) throw error;
+      if (!data?.length) return;
+
+      const held = await readWalletAddresses();
+      if (!held?.length) return;
+
+      const inWallet = new Set(held);
+      const stale = (data as { account_address: string }[])
+        .map((row) => row.account_address)
+        .filter((address) => !inWallet.has(address));
+
+      for (let i = 0; i < stale.length; i += ADDRESS_CHUNK_SIZE) {
+        if (
+          !isAccountSubscribeTokenCurrent(subscribeToken) ||
+          wipedSince(epoch)
+        )
+          return;
+        const { error: deleteError } = await supabase
+          .schema('voiwallet')
+          .from('account_subscriptions')
+          .delete()
+          .eq('device_id', deviceId)
+          .in('account_address', stale.slice(i, i + ADDRESS_CHUNK_SIZE));
+        if (deleteError) throw deleteError;
+      }
+      if (stale.length > 0)
+        console.log(
+          `[NotificationService] Removed ${stale.length} stale subscription(s)`
+        );
+    } catch (error) {
+      console.warn(
+        '[NotificationService] Removing stale subscriptions failed:',
+        redactError(error)
+      );
+    }
   }
 
   /**

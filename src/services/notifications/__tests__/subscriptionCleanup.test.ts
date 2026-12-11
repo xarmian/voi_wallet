@@ -1,8 +1,9 @@
 /**
  * The push server notifies a device for every `account_subscriptions` row it
  * holds, so rows must go when the accounts do: a wipe clears this device's
- * rows (now, or at a later launch when offline), and nothing writes a row
- * while that clear is pending.
+ * rows (now, or at a later launch when offline), nothing writes a row while
+ * that clear is pending, and each launch deletes the rows of accounts the
+ * wallet no longer holds.
  *
  * Supabase is faked with a row store and an ordered log of its requests, and
  * AsyncStorage with a map, so the specs assert on what is left and in which
@@ -164,6 +165,10 @@ jest.mock('@/services/wallet/ownKeyCustody', () => ({
 import { Platform } from 'react-native';
 import { notificationService } from '../index';
 import { DEFAULT_NOTIFICATION_PREFERENCES } from '../types';
+import {
+  invalidateAccountSubscribePasses,
+  takeAccountSubscribeToken,
+} from '../subscribePass';
 import {
   closeWipeWindow,
   openWipeWindow,
@@ -530,4 +535,135 @@ it('a wipe during the subscribe pass read drops its write', async () => {
   await WRITERS[1][1]();
   expect(sent('select')).toHaveLength(1);
   expect(writes()).toEqual([]);
+});
+
+describe('removeStaleSubscriptions', () => {
+  const walletOf = (addresses: string[] | null) =>
+    jest.fn(async () => {
+      mockDb.events.push('wallet read');
+      return addresses;
+    });
+  const remove = (
+    read: () => Promise<string[] | null>,
+    token = takeAccountSubscribeToken()
+  ) => notificationService.removeStaleSubscriptions(read, token);
+
+  it('deletes only the rows of accounts missing from the wallet, reading the rows first', async () => {
+    seedRows([A, B, C]);
+    seedRows([B], 'other-device');
+
+    await remove(walletOf([A, C]));
+
+    expect(storedAddresses()).toEqual([A, C]);
+    expect(storedAddresses('other-device')).toEqual([B]);
+    expect(mockDb.events).toEqual([
+      'select',
+      'wallet read',
+      'delete',
+      'delete landed',
+    ]);
+    expect(sent('delete')[0]).toMatchObject({
+      eq: { device_id: DEVICE_ID },
+      in: { account_address: [B] },
+    });
+  });
+
+  it('sends no delete when every row is in the wallet', async () => {
+    seedRows([A]);
+    await remove(walletOf([A, B]));
+    expect(sent('delete')).toEqual([]);
+  });
+
+  it('does not read the wallet when there are no rows', async () => {
+    const read = walletOf([A]);
+    await remove(read);
+    expect(sent('select')).toHaveLength(1);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['null', walletOf(null)],
+    ['empty', walletOf([])],
+    [
+      'unreadable',
+      async () => {
+        throw new Error('Wallet could not be read; try again');
+      },
+    ],
+  ])('deletes nothing when the wallet is %s', async (_name, read) => {
+    seedRows([A, B]);
+    await expect(remove(read)).resolves.toBeUndefined();
+    expect(sent('select')).toHaveLength(1);
+    expect(sent('delete')).toEqual([]);
+  });
+
+  it('deletes nothing when the rows cannot be read', async () => {
+    seedRows([A, B]);
+    mockDb.errors.select = { message: 'denied' };
+    const read = walletOf([A]);
+    await expect(remove(read)).resolves.toBeUndefined();
+    expect(sent('select')).toHaveLength(1);
+    expect(read).not.toHaveBeenCalled();
+    expect(sent('delete')).toEqual([]);
+  });
+
+  it('does nothing while a clear is pending or without a device id', async () => {
+    seedRows([A, B]);
+    mockStorage.set(MARKER, '1');
+    mockDb.errors.delete = { message: 'offline' };
+    await remove(walletOf([A]));
+    expect(mockDb.events).toEqual(['delete']);
+
+    mockDb.events = [];
+    service.deviceId = null;
+    await remove(walletOf([A]));
+    expect(mockDb.events).toEqual([]);
+  });
+
+  it('deletes 120 stale rows in 3 chunks', async () => {
+    const stale = Array.from({ length: 120 }, (_, i) => address(i + 10));
+    seedRows([A, ...stale]);
+    await remove(walletOf([A]));
+    expect(
+      sent('delete').map((request) => request.in.account_address.length)
+    ).toEqual([50, 50, 20]);
+    expect(storedAddresses()).toEqual([A]);
+  });
+
+  it.each([
+    ['the token is stale', () => invalidateAccountSubscribePasses()],
+    ['a wipe started', () => void runWipeResets()],
+  ])('deletes nothing more once %s', async (_name, supersede) => {
+    const stale = Array.from({ length: 60 }, (_, i) => address(i + 10));
+    seedRows([A, ...stale]);
+    // The device id is gone so the wipe itself sends no request here.
+    await remove(async () => {
+      service.deviceId = null;
+      supersede();
+      return [A];
+    });
+    expect(sent('select')).toHaveLength(1);
+    expect(sent('delete')).toEqual([]);
+
+    // Again, between the first delete and the second.
+    await flush();
+    service.deviceId = DEVICE_ID;
+    mockStorage.clear();
+    mockDb.requests = [];
+    mockDb.onRequest = (op) => {
+      if (op !== 'delete') return;
+      service.deviceId = null;
+      supersede();
+    };
+    await remove(walletOf([A]));
+    expect(sent('delete')).toHaveLength(1);
+    expect(storedAddresses()).toHaveLength(11);
+  });
+
+  it('resolves and stops when a delete fails', async () => {
+    seedRows([A, ...Array.from({ length: 60 }, (_, i) => address(i + 10))]);
+    mockDb.throws.delete = new TypeError('Network request failed');
+    await expect(remove(walletOf([A]))).resolves.toBeUndefined();
+    expect(sent('delete')).toHaveLength(1);
+  });
 });
