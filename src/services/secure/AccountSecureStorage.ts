@@ -4821,9 +4821,13 @@ export class AccountSecureStorage {
   static async recordUnexplainedRemovalsLocked(
     records: { id: string; address: string; label: string }[]
   ): Promise<void> {
+    // A failed read says nothing about the stored records, so it propagates and
+    // nothing is written: they hold the only public details of accounts removed
+    // earlier. A corrupt value has nothing left to keep, so it is replaced.
+    const raw = await storage.getItem(this.UNEXPLAINED_REMOVALS_KEY);
     let current: Record<string, { address: string; label: string }> = {};
     try {
-      current = await this.readUnexplainedRemovalsMap();
+      current = this.parseUnexplainedRemovals(raw);
     } catch {
       console.warn('[reconcile] removal records unreadable; starting fresh');
     }
@@ -4915,7 +4919,15 @@ export class AccountSecureStorage {
   private static async readUnexplainedRemovalsMap(): Promise<
     Record<string, { address: string; label: string }>
   > {
-    const raw = await storage.getItem(this.UNEXPLAINED_REMOVALS_KEY);
+    return this.parseUnexplainedRemovals(
+      await storage.getItem(this.UNEXPLAINED_REMOVALS_KEY)
+    );
+  }
+
+  /** No stored value is an empty map; a corrupt one throws. */
+  private static parseUnexplainedRemovals(
+    raw: string | null
+  ): Record<string, { address: string; label: string }> {
     if (raw == null) return {};
     const parsed: unknown = JSON.parse(raw);
     if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed))
