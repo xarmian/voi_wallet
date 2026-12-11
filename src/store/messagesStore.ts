@@ -1257,8 +1257,10 @@ async function adoptAccount(
     threads: storedThreads,
     currentUserAddress: userAddress,
     committedId,
-    isKeyRegistered: null, // Unknown for this account until checked
-    keyCheckedAddress: null,
+    // Unknown for this account until checked; the inbox checks before this runs
+    ...(get().keyCheckedAddress === userAddress
+      ? {}
+      : { isKeyRegistered: null, keyCheckedAddress: null }),
     hiddenThreads: storedHidden,
     showHiddenThreads: false, // Reset to default when switching accounts
   });

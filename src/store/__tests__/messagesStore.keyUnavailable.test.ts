@@ -95,6 +95,17 @@ it('the answer is unknown after an adopt, a clear and at the start', async () =>
   expect(answer()).toEqual(UNKNOWN);
 });
 
+it("adopting an account keeps that account's own answer", async () => {
+  await check(B, true); // the inbox checks before the store switches
+  const seen: unknown[] = [];
+  const stop = useMessagesStore.subscribe((s) => seen.push(s.isKeyRegistered));
+  await switchTo(B);
+  stop();
+  expect(store().currentUserAddress).toBe(B);
+  expect(answer()).toEqual({ isKeyRegistered: true, keyCheckedAddress: B });
+  expect(seen).not.toContain(null);
+});
+
 it('registering records the account it is for', async () => {
   mockRegisterKey.mockResolvedValueOnce('TX');
   await store().registerMessagingKey(A);
