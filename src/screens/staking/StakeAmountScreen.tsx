@@ -52,12 +52,12 @@ import {
   SummaryRow,
   buildErrorText,
   useAccountFunds,
-  useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
 import { FirstStakeAcknowledgement } from '@/components/staking/FirstStakeAcknowledgement';
 import { StakingHelpButton } from '@/components/staking/StakingHelpButton';
 import { useCardWordFit } from '@/components/staking/useCardWordFit';
+import { useSignBuiltGroup } from '@/components/signing/useSignBuiltGroup';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';

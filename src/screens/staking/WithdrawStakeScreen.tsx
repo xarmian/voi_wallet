@@ -33,9 +33,9 @@ import { withdrawBlockText } from '@/components/staking/stakeFlow';
 import {
   SummaryRow,
   buildErrorText,
-  useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
+import { useSignBuiltGroup } from '@/components/signing/useSignBuiltGroup';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';

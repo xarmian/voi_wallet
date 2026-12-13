@@ -54,7 +54,7 @@ it('every signing request producer names its network', () => {
   );
   // Five request literals and four navigations to the signing screen.
   expect(found.map(({ at }) => at.replace(/:\d+$/, '')).sort()).toEqual([
-    'components/staking/StakingFlowParts.tsx',
+    'components/signing/useSignBuiltGroup.ts',
     'screens/transaction/AppCallConfirmScreen.tsx',
     'screens/transaction/KeyregConfirmScreen.tsx',
     'screens/wallet/ClaimAllConfirmationScreen.tsx',
