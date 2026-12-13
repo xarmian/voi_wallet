@@ -9,6 +9,9 @@ module.exports = {
   resolver: 'react-native-reanimated/jest/resolver',
   setupFiles: ['<rootDir>/jest.setup.js'],
   moduleNameMapper: {
+    // The app's Buffer, not Node's: it refuses some arguments Node's accepts,
+    // such as a plain Uint8Array in equals().
+    '^buffer$': '<rootDir>/node_modules/buffer/index.js',
     // Mirror the tsconfig `@/*` path alias.
     '^@/(.*)$': '<rootDir>/src/$1',
     // Native Nitro module — can't load under jest; force the mock (→ @noble

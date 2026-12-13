@@ -41,6 +41,7 @@ import {
   MAX_VALIDITY_ROUNDS,
   isOneGroup,
   regroup,
+  sameBytes,
   settleGroup,
   windowed,
 } from '@/services/transactions/groupAssembly';
@@ -574,9 +575,6 @@ export interface InvariantContext {
   rewardTokenId: bigint;
   quote: FeeQuote;
 }
-
-const sameBytes = (a: Uint8Array | undefined, b: Uint8Array) =>
-  !!a && a.length === b.length && a.every((byte, i) => byte === b[i]);
 
 const selectorOf = (txn: algosdk.Transaction) => {
   const first = txn.applicationCall?.appArgs[0];

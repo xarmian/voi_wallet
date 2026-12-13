@@ -56,12 +56,19 @@ export function settleGroup(
   }
 }
 
+/**
+ * Whether two byte arrays hold the same bytes. Not `Buffer.equals`: the app's
+ * Buffer throws when it is given a plain Uint8Array, which Node's accepts.
+ */
+export const sameBytes = (a: Uint8Array | undefined, b: Uint8Array): boolean =>
+  !!a && a.length === b.length && a.every((byte, i) => byte === b[i]);
+
 /** Whether every transaction carries the group id of exactly `txns`. */
 export function isOneGroup(txns: readonly algosdk.Transaction[]): boolean {
   const copies = txns.map((txn) =>
     algosdk.decodeUnsignedTransaction(algosdk.encodeUnsignedTransaction(txn))
   );
   for (const copy of copies) copy.group = undefined;
-  const groupId = Buffer.from(algosdk.computeGroupID(copies));
-  return txns.every(({ group }) => !!group && groupId.equals(group));
+  const groupId = algosdk.computeGroupID(copies);
+  return txns.every(({ group }) => sameBytes(group, groupId));
 }

@@ -11,6 +11,7 @@ import { getNetworkConfig } from '@/services/network/config';
 import {
   GROUP_REVIEW_TTL_MS,
   isOneGroup,
+  sameBytes,
   settleGroup,
   windowed,
 } from '@/services/transactions/groupAssembly';
@@ -109,9 +110,8 @@ function assertRegistrationGroup(
         txn.payment.closeRemainderTo === undefined &&
         txn.rekeyTo === undefined &&
         txn.lease === undefined &&
-        Buffer.from(notes[i]).equals(txn.note) &&
-        !!txn.genesisHash &&
-        genesisHash.equals(txn.genesisHash)
+        sameBytes(txn.note, Buffer.from(notes[i])) &&
+        sameBytes(txn.genesisHash, genesisHash)
     ) &&
     isOneGroup(txns);
   if (!isAsked)

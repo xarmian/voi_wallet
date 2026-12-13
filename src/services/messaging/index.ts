@@ -15,6 +15,7 @@ import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
 import { TransactionService, TransactionParams } from '@/services/transactions';
 import { senderFeeParams } from '@/services/transactions/pqFees';
+import { sameBytes } from '@/services/transactions/groupAssembly';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
@@ -304,8 +305,6 @@ function assertMessagePayment(
 ): algosdk.Transaction {
   const [txn] = txns;
   const { genesisHash } = getNetworkConfig(params.networkId);
-  const holds = (field: Uint8Array | undefined, expected: Buffer) =>
-    !!field && expected.equals(field);
   const isMessage =
     txns.length === 1 &&
     txn.type === algosdk.TransactionType.pay &&
@@ -316,8 +315,8 @@ function assertMessagePayment(
     txn.payment.closeRemainderTo === undefined &&
     txn.rekeyTo === undefined &&
     txn.lease === undefined &&
-    holds(txn.note, Buffer.from(params.note)) &&
-    holds(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
+    sameBytes(txn.note, Buffer.from(params.note)) &&
+    sameBytes(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
   if (!isMessage)
     throw new Error(
       "The transaction doesn't match this message. Nothing was sent."
