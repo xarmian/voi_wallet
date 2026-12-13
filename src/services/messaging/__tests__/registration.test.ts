@@ -69,20 +69,27 @@ import * as groupAssembly from '@/services/transactions/groupAssembly';
 import { falconMinimumFee } from '@/services/transactions/pqFees';
 import * as walletBuiltGroups from '@/services/transactions/walletBuiltGroups';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { runWipeResets } from '@/services/wipe/gate';
 import { readChatKeyRecords, readChatKeyState } from '../chatKeyRecords';
 import { deriveChatKey, recoverPrevious, type RingKey } from '../chatKeys';
 import messagingService from '../index';
 import { clearMessagingKeyCache, deriveSignatureKey } from '../keyDerivation';
 import {
+  clearAllKeyLookupCache,
   createKeyRegistrationNote,
+  lookupMessagingKey,
   MessagingKeyUnavailableError,
 } from '../keyRegistry';
 import { messagingNetworkId } from '../messagingNetwork';
 import {
   assertSignedRegistration,
   buildRegistrationGroup,
+  checkPendingRegistration,
+  dropPendingRegistration,
+  holdPendingRegistration,
   type BuiltRegistration,
 } from '../registration';
+import { RegistrationPendingError } from '../types';
 
 const ME = makeAccount('registration:me');
 const SIGNER = makeAccount('registration:signer');
@@ -708,5 +715,166 @@ describe('preparing a registration', () => {
     });
     await errorOf(prepare());
     expect(register).not.toHaveBeenCalled();
+  });
+
+  describe('once it was sent', () => {
+    const check = () => checkPendingRegistration(ME.addr);
+    /** Build one for ME and hold it as sent. */
+    const send = async () => {
+      const prepared = await built();
+      return { ...prepared, pending: holdPendingRegistration(prepared.built) };
+    };
+    /** Let the indexer reach `lastValid + past`. */
+    const reach = (lastValid: bigint, past: number) =>
+      (indexerRound = Number(lastValid) + past);
+    beforeEach(() => {
+      runWipeResets();
+      clearAllKeyLookupCache();
+    });
+
+    it('waits, with no other one built, until it lands and is recorded', async () => {
+      await expect(check()).resolves.toBe('none');
+      const { built: sent } = await send();
+      register.mockClear();
+      await expect(check()).resolves.toBe('waiting');
+      expect(await errorOf(prepare())).toBeInstanceOf(RegistrationPendingError);
+      expect(register).not.toHaveBeenCalled();
+
+      land(await sign(sent));
+      await expect(check()).resolves.toBe('registered');
+      // The sources of a lookup are not there, so this is what was recorded.
+      await expect(lookupMessagingKey(ME.addr)).resolves.toMatchObject({
+        address: ME.addr,
+        messagingPublicKey: sent.pk,
+        registrationTxId: decode(sent.transactions[0]).txID(),
+      });
+      await expect(check()).resolves.toBe('none');
+      await expect(prepare()).resolves.toEqual({ kind: 'registered' });
+    });
+
+    it('is held for its own account only', async () => {
+      await send();
+      await expect(checkPendingRegistration(OTHER.addr)).resolves.toBe('none');
+      await expect(check()).resolves.toBe('waiting');
+    });
+
+    it('counts as never landed only past its last valid round', async () => {
+      const { built: sent } = await send();
+      reach(sent.lastValid, 0);
+      await expect(check()).resolves.toBe('waiting');
+      reach(sent.lastValid, 1);
+      await expect(check()).resolves.toBe('none');
+      expect((await built()).built.pk).toBe(sent.pk);
+    });
+
+    it('keeps waiting past its last valid round when the records fail', async () => {
+      const { built: sent } = await send();
+      reach(sent.lastValid, 1);
+      mockServe.mockRejectedValue(new Error('down'));
+      await expect(check()).resolves.toBe('waiting');
+      expect(await errorOf(prepare())).toBeInstanceOf(RegistrationPendingError);
+    });
+
+    it('keeps waiting when only one page is past its last valid round', async () => {
+      const { built: sent } = await send();
+      const pages = [1, 0].map((past, index) => ({
+        'current-round': Number(sent.lastValid) + past,
+        transactions: [],
+        'next-token': index === 0 ? 'next' : undefined,
+      }));
+      mockServe.mockImplementation(
+        async ({ next }: Record<string, string>) => pages[next ? 1 : 0]
+      );
+      await expect(check()).resolves.toBe('waiting');
+    });
+
+    it('has not landed while only an earlier record has its key', async () => {
+      await registerNow();
+      authOf[ME.addr] = SIGNER.addr;
+      await registerNow();
+      delete authOf[ME.addr];
+      const { built: sent } = await send();
+      expect(sent.pk).toBe(myKey.pk);
+      await expect(check()).resolves.toBe('waiting');
+      land(await sign(sent));
+      await expect(check()).resolves.toBe('registered');
+    });
+
+    it('is dropped on its own, and by a wipe', async () => {
+      const first = await send();
+      dropPendingRegistration(first.pending);
+      await expect(check()).resolves.toBe('none');
+
+      const second = await send();
+      dropPendingRegistration(first.pending);
+      await expect(check()).resolves.toBe('waiting');
+      expect(() => holdPendingRegistration(second.built)).toThrow(
+        RegistrationPendingError
+      );
+      runWipeResets();
+      await expect(check()).resolves.toBe('none');
+    });
+
+    it('gives the state after the read when it was settled meanwhile', async () => {
+      const { pending } = await send();
+      mockServe.mockImplementationOnce(async (query) => {
+        dropPendingRegistration(pending);
+        return serveLedger(query);
+      });
+      await expect(check()).resolves.toBe('none');
+    });
+  });
+
+  describe('after it is confirmed', () => {
+    let sent: BuiltRegistration;
+    const wait = () => messagingService.waitForRegistration(sent);
+    const registeredKeys = async () => [
+      ...(await messagingService.getKeyRing(ME.addr)).registered,
+    ];
+    beforeEach(async () => {
+      sent = (await built()).built;
+      expect(await registeredKeys()).toEqual([]);
+      mockServe.mockClear();
+      jest.useFakeTimers();
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('the records are read every 2 s, and then into the key ring', async () => {
+      const signed = await sign(sent);
+      const waiting = wait();
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(mockServe).toHaveBeenCalledTimes(2);
+      land(signed);
+      await jest.advanceTimersByTimeAsync(1_000);
+      await waiting;
+      expect(mockServe).toHaveBeenCalledTimes(4);
+      expect(await registeredKeys()).toEqual([sent.pk]);
+      expect(mockServe).toHaveBeenCalledTimes(4);
+    });
+
+    it.each<[string, () => unknown]>([
+      ['do not show it', () => {}],
+      ['fail', () => mockServe.mockRejectedValue(new Error('down'))],
+      ['never come', () => mockServe.mockReturnValue(new Promise(() => {}))],
+    ])('the wait ends after 10 s when the records %s', async (_name, fail) => {
+      fail();
+      const ended = jest.fn();
+      void wait().then(ended);
+      await jest.advanceTimersByTimeAsync(7_900);
+      expect(ended).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(2_200);
+      expect(ended).toHaveBeenCalledTimes(1);
+    });
+
+    it('the wait ends when the app locks', async () => {
+      const waiting = wait();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(mockServe).toHaveBeenCalledTimes(1);
+      AppLockSignal.setUnlocked(false);
+      clearMessagingKeyCache();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await waiting;
+      expect(mockServe).toHaveBeenCalledTimes(1);
+    });
   });
 });

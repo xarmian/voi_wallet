@@ -20,16 +20,25 @@ import {
   type SenderFeeParams,
 } from '@/services/transactions/pqFees';
 import { registerWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
+import { registerWipeReset } from '@/services/wipe/gate';
 import type { NetworkId } from '@/types/network';
-import { KEY_REGISTRATION_PREFIX_V3 } from './chatKeyRecords';
+import {
+  isRegisteredKey,
+  KEY_REGISTRATION_PREFIX_V3,
+  readChatKeyRecordsAt,
+} from './chatKeyRecords';
 import {
   assertUsableSecret,
   sealPrevious,
   type ChatKeyScheme,
   type RingKey,
 } from './chatKeys';
-import { createKeyRegistrationNote } from './keyRegistry';
+import {
+  createKeyRegistrationNote,
+  recordConfirmedRegistration,
+} from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
+import { RegistrationPendingError } from './types';
 
 /** What an ed25519 signature adds to a transaction. */
 const SIGNATURE_BYTES = 75;
@@ -207,4 +216,74 @@ export function assertSignedRegistration(
     throw new Error(
       'The signed chat key transactions are not the ones that were reviewed. Nothing was sent.'
     );
+}
+
+/** A registration that was sent, or is about to be, and may still land. */
+export type PendingRegistration = Pick<
+  BuiltRegistration,
+  'account' | 'pk' | 'auth' | 'lastValid'
+>;
+
+/**
+ * At most one per account. In memory only: after a restart, the records say
+ * whether it landed.
+ */
+const pendingRegistrations = new Map<string, PendingRegistration>();
+
+registerWipeReset('pending-chat-key-registrations', () =>
+  pendingRegistrations.clear()
+);
+
+/**
+ * Hold `built` as sent. Call it right before the group is submitted, and
+ * `dropPendingRegistration` once it is confirmed or certain not to land.
+ *
+ * @throws RegistrationPendingError if one is held for the account already
+ */
+export function holdPendingRegistration({
+  account,
+  pk,
+  auth,
+  lastValid,
+}: BuiltRegistration): PendingRegistration {
+  if (pendingRegistrations.has(account)) throw new RegistrationPendingError();
+  const pending = { account, pk, auth, lastValid };
+  pendingRegistrations.set(account, pending);
+  return pending;
+}
+
+/** Drop `pending`, unless another one is held by now. */
+export function dropPendingRegistration(pending: PendingRegistration): void {
+  if (pendingRegistrations.get(pending.account) === pending)
+    pendingRegistrations.delete(pending.account);
+}
+
+/**
+ * What became of the registration last sent for `address`, if its end isn't
+ * known. One that landed is recorded as confirmed.
+ *
+ * It is taken as never landed only when the records were read in full, and
+ * are complete to a round past its last valid one. Never rejects: a failed
+ * read leaves it waiting.
+ */
+export async function checkPendingRegistration(
+  address: string
+): Promise<'none' | 'waiting' | 'registered'> {
+  const pending = pendingRegistrations.get(address);
+  if (!pending) return 'none';
+  const read = await readChatKeyRecordsAt(address).catch(() => undefined);
+  // It was settled, or replaced, during the read.
+  if (pendingRegistrations.get(address) !== pending)
+    return checkPendingRegistration(address);
+  if (!read) return 'waiting';
+
+  const { records, round } = read;
+  if (isRegisteredKey(records, pending.pk, pending.auth)) {
+    dropPendingRegistration(pending);
+    recordConfirmedRegistration(address, pending.pk, records.v1[0].txId);
+    return 'registered';
+  }
+  if (round <= pending.lastValid) return 'waiting';
+  dropPendingRegistration(pending);
+  return 'none';
 }

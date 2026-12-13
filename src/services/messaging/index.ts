@@ -49,6 +49,7 @@ import {
   EncryptedMessagePayloadV2,
   Message,
   MessageFeeChangedError,
+  RegistrationPendingError,
   SendMessageRequest,
   SendMessageResult,
   MESSAGE_FEE_MICRO,
@@ -91,12 +92,15 @@ import {
 } from './keyDerivation';
 import {
   lookupMessagingKey,
+  recordConfirmedRegistration,
   registerMessagingKey,
   isMessagingKeyRegistered,
   MessagingKeyUnavailableError,
 } from './keyRegistry';
 import {
   buildRegistrationGroup,
+  checkPendingRegistration,
+  type BuiltRegistration,
   type PreparedRegistration,
 } from './registration';
 import { drainByCursor, type DrainStop } from './pagination';
@@ -134,6 +138,10 @@ const RECORDS_WAIT_MS = 3_000;
 
 /** The least time between a failed read and the next one. */
 const READ_RETRY_MS = 60_000;
+
+/** How long a confirmed registration is looked for, and how often. */
+const REGISTRATION_WAIT_MS = 10_000;
+const REGISTRATION_POLL_MS = 2_000;
 
 /** A received message that no key in the ring opened. */
 export interface UnreadableMessage {
@@ -1104,6 +1112,7 @@ export class MessagingService {
    * published. The group carries the newest key registered before it that this
    * device has, so that the new key leads to it.
    *
+   * @throws RegistrationPendingError while one that was sent may still land
    * @throws MessagingKeyUnavailableError if anything that decides it could not
    *   be read. A key that may be missing is never taken as one that is lost.
    */
@@ -1111,6 +1120,8 @@ export class MessagingService {
     address: string,
     pin?: string
   ): Promise<PreparedRegistration> {
+    if ((await checkPendingRegistration(address)) === 'waiting')
+      throw new RegistrationPendingError();
     const auth = await readAuthAddress(address, { fresh: true });
     const held =
       getHeldRing(address, auth) ?? (await this.deriveRing(address, auth, pin));
@@ -1118,8 +1129,10 @@ export class MessagingService {
     if (!records || held.revoked) throw new MessagingKeyUnavailableError();
 
     const { current, scheme } = held;
-    if (isRegisteredKey(records, current.pk, auth))
+    if (isRegisteredKey(records, current.pk, auth)) {
+      recordConfirmedRegistration(address, current.pk, records.v1[0].txId);
       return { kind: 'registered' };
+    }
 
     const earlier = records.v1.filter(({ pk }) => pk !== current.pk);
     const [prev] = earlier.flatMap(({ pk }) =>
@@ -1134,6 +1147,35 @@ export class MessagingService {
     });
     const losesPrevious = earlier.length > 0 && prev?.pk !== earlier[0].pk;
     return { kind: 'built', built, losesPrevious };
+  }
+
+  /**
+   * After a registration is confirmed, wait until the records show it, so that
+   * a send finds it, and then have the key ring read them again. Running out
+   * of time is not an error, and a lock ends the wait.
+   */
+  async waitForRegistration({
+    account,
+    pk,
+    auth,
+  }: Pick<BuiltRegistration, 'account' | 'pk' | 'auth'>): Promise<void> {
+    const deadline = Date.now() + REGISTRATION_WAIT_MS;
+    const isShown = () =>
+      withTimeout(
+        readChatKeyRecords(account),
+        deadline - Date.now(),
+        new Error('Chat key records are late')
+      ).then(
+        (records) => isRegisteredKey(records, pk, auth),
+        () => false
+      );
+    while (AppLockSignal.isUnlocked() && !(await isShown())) {
+      if (Date.now() + REGISTRATION_POLL_MS > deadline) return;
+      await new Promise((resolve) => setTimeout(resolve, REGISTRATION_POLL_MS));
+    }
+    // Whichever one is held now: a rekey may have replaced it.
+    const held = getHeldRing(account);
+    if (held && AppLockSignal.isUnlocked()) await this.refreshRecords(held);
   }
 
   /**
@@ -1244,6 +1286,7 @@ export {
   clearAllCachedKeys,
   clearMessagingKeyCache,
 } from './keyDerivation';
+export { checkPendingRegistration } from './registration';
 export {
   MessagingKeyUnavailableError,
   lookupMessagingKey,

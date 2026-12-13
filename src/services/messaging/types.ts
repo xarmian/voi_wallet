@@ -119,6 +119,19 @@ export class ChatKeyOutOfDateError extends Error {
 }
 
 /**
+ * A chat key registration was sent for this account and may still land, so
+ * another one is not built.
+ */
+export class RegistrationPendingError extends Error {
+  constructor() {
+    super(
+      'Your chat key was sent and is waiting for confirmation. Check again in a moment.'
+    );
+    this.name = 'RegistrationPendingError';
+  }
+}
+
+/**
  * Result of sending a message
  */
 export interface SendMessageResult {

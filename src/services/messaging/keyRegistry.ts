@@ -342,6 +342,27 @@ export async function isMessagingKeyRegistered(
 }
 
 /**
+ * Cache a registration that is confirmed on chain, so that lookups show it
+ * before their sources do.
+ *
+ * @param pk - The chat key it published, base64
+ */
+export function recordConfirmedRegistration(
+  address: string,
+  pk: string,
+  txId = ''
+): void {
+  keyLookupCache.set(address, {
+    address,
+    messagingPublicKey: pk,
+    registrationTxId: txId,
+    registrationRound: 0, // Not known here
+    registeredAt: Date.now(),
+  });
+  cacheTimestamps.set(address, Date.now());
+}
+
+/**
  * Register a messaging public key on-chain.
  *
  * Creates a self-transfer transaction with the public key in the note field.

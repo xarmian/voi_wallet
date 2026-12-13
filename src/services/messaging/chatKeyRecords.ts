@@ -153,11 +153,22 @@ function addRecord(
 export async function readChatKeyRecords(
   address: string
 ): Promise<ChatKeyRecords> {
+  return (await readChatKeyRecordsAt(address)).records;
+}
+
+/**
+ * `readChatKeyRecords`, with the round they are complete to: the lowest that
+ * the indexer gave with a page.
+ */
+export async function readChatKeyRecordsAt(
+  address: string
+): Promise<{ records: ChatKeyRecords; round: bigint }> {
   try {
     const indexer =
       NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
     const records: ChatKeyRecords = { v1: [], v3: [] };
     const seen = new Set<string>();
+    let round: bigint | undefined;
     let next: string | undefined;
     for (let pages = 0; ; pages++) {
       if (pages >= MAX_PAGES) throw new Error('Too many pages');
@@ -173,6 +184,8 @@ export async function readChatKeyRecords(
         'chat key records (indexer)'
       );
       for (const txn of page.transactions) addRecord(records, txn, address);
+      if (round === undefined || page.currentRound < round)
+        round = page.currentRound;
       next = page.nextToken;
       if (!next) break;
       if (seen.has(next)) throw new Error('The search did not advance');
@@ -183,7 +196,7 @@ export async function readChatKeyRecords(
       isEarlier(a, b) ? 1 : -1;
     records.v1.sort(newestFirst);
     records.v3.sort(newestFirst);
-    return records;
+    return { records, round };
   } catch (error) {
     throw new MessagingKeyUnavailableError(error);
   }

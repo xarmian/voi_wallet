@@ -15,7 +15,11 @@ interface RawTxn {
   note: string;
 }
 type Query = Record<string, string | undefined>;
-type Page = { transactions: RawTxn[]; 'next-token'?: string };
+type Page = {
+  transactions: RawTxn[];
+  'next-token'?: string;
+  'current-round'?: number;
+};
 
 const mockServe = jest.fn<Promise<Page>, [Query]>();
 const mockRekeyInfo = jest.fn();
@@ -53,6 +57,7 @@ import { encodeBase64 } from 'tweetnacl-util';
 import {
   readAuthAddress,
   readChatKeyRecords,
+  readChatKeyRecordsAt,
   readChatKeyState,
 } from '../chatKeyRecords';
 import {
@@ -269,6 +274,22 @@ describe('a search of more than one page', () => {
     expect(v3).toHaveLength(1);
     await expect(state()).resolves.toMatchObject({ kind: 'current' });
   });
+
+  it.each([
+    ['rises', [90, 95], 90n],
+    ['falls', [95, 90], 90n],
+  ])(
+    'is complete to the lowest round when the round %s between pages',
+    async (_name, rounds, lowest) => {
+      mockServe.mockImplementation(async (query) => ({
+        ...(await serveLedger(query)),
+        'current-round': rounds[query.next ? 1 : 0],
+      }));
+      const { records, round } = await readChatKeyRecordsAt(ACCOUNT);
+      expect(round).toBe(lowest);
+      expect(records).toEqual(await readChatKeyRecords(ACCOUNT));
+    }
+  );
 
   it('throws when the second page fails to load', async () => {
     for (const read of [readChatKeyRecords, state]) {
