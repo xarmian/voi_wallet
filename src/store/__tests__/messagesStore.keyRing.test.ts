@@ -11,6 +11,8 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 let mockMe = '';
 let mockFriend = '';
+/** FRIEND's key is here too, so that the account can be rekeyed to it. */
+let mockHasFriendKey = true;
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: {
     getState: () => ({
@@ -24,10 +26,13 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     getCurrentWallet: async () => ({
-      // FRIEND's key is here too, so that the account can be rekeyed to it.
       accounts: [
         { id: 'me', address: mockMe, type: 'standard' },
-        { id: 'friend', address: mockFriend, type: 'standard' },
+        {
+          id: 'friend',
+          address: mockFriend,
+          type: mockHasFriendKey ? 'standard' : 'watch',
+        },
       ],
     }),
   },
@@ -264,6 +269,7 @@ beforeEach(async () => {
   mockMe = ME.addr;
   mockFriend = FRIEND.addr;
   mockAuth = undefined;
+  mockHasFriendKey = true;
   mockFetches = [];
   mockRecordReads = 0;
   mockDuringRecords = () => {};
@@ -625,6 +631,7 @@ describe('an account rekeyed away and back', () => {
   it('goes back only when a key returns that a message was passed without', async () => {
     const rekeyTo = async (auth?: typeof ME) => {
       mockAuth = auth?.addr;
+      mockHasFriendKey = !!auth;
       mockFetches = [];
       await sync();
       return mockFetches[0];
@@ -651,6 +658,42 @@ describe('an account rekeyed away and back', () => {
     expect(texts()).toHaveLength(4);
     expect(await rekeyTo()).toBe(4);
     expect(await rekeyTo(FRIEND)).toBe(4);
+  });
+
+  it('keeps reading what is sent to its earlier key, without going back', async () => {
+    mockRecords = [
+      recordOf(1, `voi-msg-key:v1:${oldKey.pk}`),
+      ...registrationOf(newKey, ME, 2),
+    ];
+    mockRows = [await received(1, newKey)];
+    await sync();
+    mockAuth = FRIEND.addr;
+    mockRows.push(await received(2, newKey), await received(3, oldKey));
+    mockFetches = [];
+    await sync();
+    expect(texts()).toEqual(['message 1', 'message 2', 'message 3']);
+    expect(mockFetches).toEqual([1]);
+    expect(await savedCursor()).toBe('3');
+  });
+
+  it('keeps the cursor back while its earlier key is here but unread', async () => {
+    mockRecords.push(...registrationOf(carriedKey, FRIEND, 2));
+    await startFrom(1);
+    mockRows = [await received(2, carriedKey), await received(3, oldKey)];
+    const read = mockGetPrivateKey.getMockImplementation()!;
+    mockGetPrivateKey.mockImplementation(async (id) => {
+      if (id === 'friend') throw new Error('unreadable');
+      return read(id);
+    });
+    await sync();
+    expect(texts()).toEqual(['message 3']);
+    expect(await savedCursor()).toBe('1');
+
+    mockGetPrivateKey.mockImplementation(read);
+    now += 60_000;
+    await sync();
+    expect(texts()).toEqual(['message 2', 'message 3']);
+    expect(await savedCursor()).toBe('3');
   });
 });
 

@@ -69,7 +69,7 @@ export interface HeldRing {
   readonly current: RingKey;
   /** From the account's own ed25519 key, when this device has it. */
   readonly signatureKey?: RingKey;
-  /** From the previous secrets the account's records carry. */
+  /** From the account's records: carried in one, or from its auth key. */
   readonly recovered: RingKey[];
   registered: ReadonlySet<string>;
   complete: boolean;
@@ -90,11 +90,16 @@ const heldRings = new Map<string, HeldRing>();
 let clears = 0;
 export const keyCacheClears = () => clears;
 
+/** Every key in a ring. */
+export function keysOf(held: HeldRing): RingKey[] {
+  const { current, recovered, signatureKey } = held;
+  return [current, ...recovered, ...(signatureKey ? [signatureKey] : [])];
+}
+
 /** Zero a ring's secrets in place, also for a fetch still using them. */
 function revokeRing(held: HeldRing): void {
   held.revoked = true;
-  for (const key of [held.current, held.signatureKey, ...held.recovered])
-    key?.secretKey.fill(0);
+  for (const { secretKey } of keysOf(held)) secretKey.fill(0);
 }
 
 function dropRing(accountAddress: string): void {
@@ -145,16 +150,14 @@ export function holdRing(held: HeldRing, since: number): HeldRing {
  * stays true to the keys a message was tried with.
  */
 export function ringOf(held: HeldRing, complete = held.complete): KeyRing {
-  const { accountAddress, authAddress, scheme, current, registered } = held;
+  const { accountAddress, authAddress, scheme, registered } = held;
+  const [current, ...previous] = keysOf(held);
   return {
     accountAddress,
     authAddress,
     scheme,
     current,
-    previous: [
-      ...held.recovered,
-      ...(held.signatureKey ? [held.signatureKey] : []),
-    ],
+    previous,
     signaturePk: held.signatureKey?.pk,
     complete,
     registered,

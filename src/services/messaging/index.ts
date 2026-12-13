@@ -23,15 +23,21 @@ import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
 import { withTimeout } from '@/utils/withTimeout';
-import { storedKeyVerdict } from '@/utils/keyIdentity';
+import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import {
   findFalconSigner,
   findOwnKeySigner,
   probeOwnKey,
+  type OwnKeyAccount,
 } from '@/services/wallet/ownKeyCustody';
 import { whenFalconReady } from '@/services/secure/falcon/falconReady';
 import { AppLockSignal } from '@/services/secure/appLockState';
-import { WalletAccount } from '@/types/wallet';
+import {
+  AccountType,
+  type AccountMetadata,
+  type FalconAccountMetadata,
+  type WalletAccount,
+} from '@/types/wallet';
 import {
   isPostQuantumRecord,
   POST_QUANTUM_MESSAGING_COPY,
@@ -59,6 +65,7 @@ import {
   decryptWithRing,
   deriveChatKey,
   recoverPrevious,
+  type ChatKeyScheme,
   type KeyRing,
   type RingKey,
 } from './chatKeys';
@@ -66,6 +73,7 @@ import {
   readAuthAddress,
   readChatKeyRecords,
   readChatKeyState,
+  type ChatKeyRecords,
 } from './chatKeyRecords';
 import {
   deriveMessagingKeyPairFromSecret,
@@ -74,6 +82,7 @@ import {
   getHeldRing,
   holdRing,
   keyCacheClears,
+  keysOf,
   ringOf,
   clearCachedKey,
   clearAllCachedKeys,
@@ -301,6 +310,66 @@ function assertMessagePayment(
     );
   if (txn.fee <= maxFee) return txn;
   throw new MessageFeeChangedError(txn.fee);
+}
+
+/** The record whose key signs as `address`, if it is on this device. */
+async function findSigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): Promise<FalconAccountMetadata | OwnKeyAccount | undefined> {
+  return (
+    findFalconSigner(address, accounts) ??
+    (await findOwnKeySigner(address, accounts))
+  );
+}
+
+/**
+ * Whether a record at `address` may hold its own key after all, when
+ * `findSigner` found none: to it, a look that failed means no key.
+ */
+async function mayHoldOwnKey(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): Promise<boolean> {
+  const probes = accounts
+    .filter((account) => account.address === address)
+    .map(probeOwnKey);
+  return (await Promise.all(probes)).some((found) => found !== 'absent');
+}
+
+const schemeOf = (signer: AccountMetadata): ChatKeyScheme =>
+  signer.type === AccountType.FALCON ? 'falcon1024' : 'ed25519';
+
+/** The chat key that `signer`'s stored key gives an account. */
+function chatKeyFrom(
+  signer: AccountMetadata,
+  storedKey: Uint8Array,
+  accountAddress: string
+): RingKey {
+  // An ed25519 key is stored as its 32-byte seed and its public key.
+  const secret = storedKey.subarray(0, 32);
+  return deriveChatKey(secret, schemeOf(signer), accountAddress);
+}
+
+/**
+ * Run `derive` on the stored key of `account`, which is zeroed after it. A stored
+ * key that is not the one for the account's address is not used.
+ */
+async function withStoredKey(
+  { id, type, address }: AccountMetadata,
+  pin: string | undefined,
+  derive: (storedKey: Uint8Array) => void
+): Promise<void> {
+  // The lock may have come since the caller checked. A read now could also
+  // prompt for biometrics.
+  if (!AppLockSignal.isUnlocked()) throw new Error('The app is locked');
+  const storedKey = await AccountSecureStorage.getPrivateKey(id, pin);
+  try {
+    if (storedKeyVerdict(keyKindOf(type), storedKey, address) === 'match')
+      derive(storedKey);
+  } finally {
+    storedKey.fill(0);
+  }
 }
 
 /**
@@ -862,7 +931,7 @@ export class MessagingService {
       (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
     ) {
       await withTimeout(
-        this.readRecords(held),
+        this.readRecords(held, pin),
         RECORDS_WAIT_MS,
         new Error('Chat key records are late')
       ).catch(() => {
@@ -885,58 +954,39 @@ export class MessagingService {
     const account = accounts.find((acc) => acc.address === accountAddress);
     if (!account) throw new Error('Account not found');
 
-    const falconSigner = findFalconSigner(authAddress, accounts);
-    const signer =
-      falconSigner ?? (await findOwnKeySigner(authAddress, accounts));
+    const signer = await findSigner(authAddress, accounts);
     if (!signer)
       throw new Error("The key that signs for this account isn't here");
-    if (falconSigner && !(await whenFalconReady()))
+    const scheme = schemeOf(signer);
+    if (scheme === 'falcon1024' && !(await whenFalconReady()))
       throw new PostQuantumUnsupportedError(POST_QUANTUM_UNAVAILABLE_COPY);
 
-    const scheme = falconSigner ? 'falcon1024' : 'ed25519';
-    const ownKeySigns = !falconSigner && authAddress === accountAddress;
-    const readKey = async (id: string) => {
-      // The lock may have come since the caller checked. A read now could
-      // also prompt for biometrics.
-      if (!AppLockSignal.isUnlocked()) throw new Error('The app is locked');
-      return AccountSecureStorage.getPrivateKey(id, pin);
-    };
-    let current: RingKey | undefined;
-    let signatureKey: RingKey | undefined;
+    const ownKeySigns = scheme === 'ed25519' && authAddress === accountAddress;
+    const keys: { current?: RingKey; signatureKey?: RingKey } = {};
     let isOwnKeyUnread = false;
     try {
-      const authKey = await readKey(signer.id);
-      try {
-        const kind = falconSigner ? 'falcon' : 'ed25519';
-        if (storedKeyVerdict(kind, authKey, authAddress) !== 'match')
-          throw new Error("The stored key doesn't match its account");
-        // An ed25519 key is stored as its 32-byte seed and its public key.
-        const secret = authKey.subarray(0, 32);
-        current = deriveChatKey(secret, scheme, accountAddress);
+      await withStoredKey(signer, pin, (storedKey) => {
+        keys.current = chatKeyFrom(signer, storedKey, accountAddress);
         if (ownKeySigns)
-          signatureKey = deriveSignatureKey(authKey, accountAddress);
-      } finally {
-        authKey.fill(0);
-      }
+          keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
+      });
+      if (!keys.current)
+        throw new Error("The stored key doesn't match its account");
 
       const ownKey = ownKeySigns ? 'absent' : await probeOwnKey(account);
+      isOwnKeyUnread = ownKey === 'unresolved';
       if (ownKey === 'present') {
-        let key: Uint8Array | undefined;
         try {
-          key = await readKey(account.id);
-          if (storedKeyVerdict('ed25519', key, accountAddress) === 'match')
-            signatureKey = deriveSignatureKey(key, accountAddress);
+          await withStoredKey(account, pin, (storedKey) => {
+            keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
+          });
         } catch {
           isOwnKeyUnread = true;
-        } finally {
-          key?.fill(0);
         }
-      } else {
-        isOwnKeyUnread = ownKey === 'unresolved';
       }
     } catch (error) {
-      current?.secretKey.fill(0);
-      signatureKey?.secretKey.fill(0);
+      keys.current?.secretKey.fill(0);
+      keys.signatureKey?.secretKey.fill(0);
       throw error;
     }
 
@@ -944,8 +994,8 @@ export class MessagingService {
       accountAddress,
       authAddress,
       scheme,
-      current,
-      signatureKey,
+      current: keys.current,
+      signatureKey: keys.signatureKey,
       recovered: [],
       registered: new Set(),
       complete: false,
@@ -961,17 +1011,17 @@ export class MessagingService {
   }
 
   /** Read the account's records into a held ring. Never rejects. */
-  private readRecords(held: HeldRing): Promise<void> {
+  private readRecords(held: HeldRing, pin?: string): Promise<void> {
     held.recordsRead ??= (async () => {
       try {
         const records = await readChatKeyRecords(held.accountAddress);
         if (held.revoked) return;
-        const known = [held.current, ...held.recovered];
-        if (held.signatureKey) known.push(held.signatureKey);
-        held.recovered.push(...recoverPrevious(known, records));
+        held.recovered.push(...recoverPrevious(keysOf(held), records));
+        const isAllRead = await this.addEarlierKeys(held, records, pin);
+        if (held.revoked) return;
         held.registered = new Set(records.v1.map(({ pk }) => pk));
-        held.complete = !held.isOwnKeyUnread;
-        held.readRecordsAt = Infinity;
+        held.complete = isAllRead && !held.isOwnKeyUnread;
+        held.readRecordsAt = isAllRead ? Infinity : Date.now() + READ_RETRY_MS;
       } catch {
         held.complete = false;
         held.readRecordsAt = Date.now() + READ_RETRY_MS;
@@ -980,6 +1030,54 @@ export class MessagingService {
       }
     })();
     return held.recordsRead;
+  }
+
+  /**
+   * Add the registered chat keys that no other key leads to, but whose auth
+   * key is on this device, and the keys they lead to in turn.
+   *
+   * @returns false if one of those auth keys may be here but couldn't be read
+   */
+  private async addEarlierKeys(
+    held: HeldRing,
+    records: ChatKeyRecords,
+    pin?: string
+  ): Promise<boolean> {
+    const { accountAddress } = held;
+    const isHeld = (pk: string) => keysOf(held).some((key) => key.pk === pk);
+    // The current auth key has given its chat key already.
+    const tried = new Set([held.authAddress]);
+    let isAllRead = true;
+    for (const { pk, auth } of records.v3) {
+      if (tried.has(auth) || isHeld(pk)) continue;
+      tried.add(auth);
+      try {
+        const wallet = await MultiAccountWalletService.getCurrentWallet();
+        if (!wallet) throw new Error('No wallet found');
+        const signer = await findSigner(auth, wallet.accounts);
+        if (!signer) {
+          if (await mayHoldOwnKey(auth, wallet.accounts)) isAllRead = false;
+          continue;
+        }
+        if (schemeOf(signer) === 'falcon1024' && !(await whenFalconReady()))
+          continue;
+        if (held.revoked) return false;
+        await withStoredKey(signer, pin, (storedKey) => {
+          const key = chatKeyFrom(signer, storedKey, accountAddress);
+          const isRegistered = records.v3.some(
+            (record) => record.auth === auth && record.pk === key.pk
+          );
+          // A revoked ring is zeroed already, so it would keep this secret.
+          if (isRegistered && !isHeld(key.pk) && !held.revoked)
+            held.recovered.push(key);
+          else key.secretKey.fill(0);
+        });
+        held.recovered.push(...recoverPrevious(keysOf(held), records));
+      } catch {
+        isAllRead = false;
+      }
+    }
+    return isAllRead;
   }
 
   /**

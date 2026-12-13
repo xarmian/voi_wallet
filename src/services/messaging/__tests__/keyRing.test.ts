@@ -40,10 +40,12 @@ import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import { AccountType } from '@/types/wallet';
 import type { ChatKeyRecords } from '../chatKeyRecords';
+import * as chatKeys from '../chatKeys';
 import {
   decryptWithRing,
   deriveChatKey,
   sealPrevious,
+  type KeyRing,
   type RingKey,
 } from '../chatKeys';
 import { encryptMessageV2 } from '../crypto';
@@ -87,14 +89,19 @@ const lock = () => {
   AppLockSignal.setUnlocked(false);
   clearMessagingKeyCache();
 };
-/** Register `key`, carrying `prev`, in round `round`. */
-async function register(key: RingKey, round: number, prev?: RingKey) {
+/** Register `key`, carrying `prev`, in round `round`. `auth` signs. */
+async function register(
+  key: RingKey,
+  round: number,
+  prev?: RingKey,
+  auth = ME.addr
+) {
   const at = { round, intra: 0, txId: `TX${round}`, pk: key.pk };
   records.v1.unshift(at);
   records.v3.unshift({
     ...at,
     m: 'ed25519',
-    auth: ME.addr,
+    auth,
     prev: prev && (await sealPrevious(prev.secretKey, key.secretKey)),
   });
 }
@@ -322,6 +329,206 @@ describe('a ring that may lack keys', () => {
     expect(ring.current).toBe(current);
     expect((await getKeyRing()).complete).toBe(true);
   });
+});
+
+describe('a chat key from an earlier auth key', () => {
+  const falconKey = deriveChatKey(ENTROPY, 'falcon1024', ME.addr);
+  const lostKey = deriveChatKey(seedOf(OTHER.sk), 'ed25519', ME.addr);
+  const keyReads = () => mockGetPrivateKey.mock.calls.map(([id]) => id);
+  let derive: jest.SpyInstance<RingKey>;
+  /** The account is signed for by `auth`. All three keys are here. */
+  const rekeyedTo = (auth: string, signerType = STANDARD) => {
+    rekeyTo(auth);
+    holds(
+      account('me', ME.addr, auth === ME.addr ? STANDARD : REKEYED),
+      account('signer', SIGNER.addr, signerType),
+      account('falcon', falconAddress, FALCON)
+    );
+  };
+  /** Every chat key derived is in the ring, or zeroed. */
+  const expectNoneLeft = (ring: KeyRing) => {
+    const inRing = [ring.current, ...ring.previous];
+    for (const { value: key } of derive.mock.results)
+      expect(inRing.includes(key) || isZeroed(key.secretKey)).toBe(true);
+  };
+  beforeEach(() => {
+    derive = jest.spyOn(chatKeys, 'deriveChatKey');
+  });
+
+  it.each([
+    ['a post-quantum key', () => falconAddress, falconKey, 'falcon'],
+    ['another ed25519 key', () => SIGNER.addr, signerKey, 'signer'],
+  ])(
+    'is held after a rekey to %s, before and after registering again',
+    async (_name, auth, nextKey, id) => {
+      await register(myKey, 1);
+      rekeyedTo(auth());
+      const ring = await getKeyRing();
+      expect(ring.current.pk).toBe(nextKey.pk);
+      expect(pks(ring.previous)).toEqual([myKey.pk, myOldKey.pk]);
+      expect(ring.complete).toBe(true);
+      expect(keyReads()).toEqual([id, 'me', 'me']);
+      const sent = await encryptMessageV2('hello', OTHER.pk, myKey.publicKey);
+      expect(decryptWithRing(sent, ring)).toBe('hello');
+
+      // The new record carries it, so no key is read for it.
+      await register(nextKey, 2, myKey, auth());
+      mockGetPrivateKey.mockClear();
+      clearMessagingKeyCache();
+      const after = await getKeyRing();
+      expect(pks(after.previous)).toEqual([myKey.pk, myOldKey.pk]);
+      expect(keyReads()).toEqual([id, 'me']);
+      expectNoneLeft(after);
+    }
+  );
+
+  it('is held when it was a post-quantum key, with the keys it leads to', async () => {
+    await register(lostKey, 1, undefined, OTHER.addr);
+    await register(signerKey, 2, lostKey, SIGNER.addr);
+    await register(falconKey, 3, undefined, falconAddress);
+    rekeyedTo(ME.addr);
+    const ring = await getKeyRing();
+    expect(pks(ring.previous)).toEqual([
+      falconKey.pk,
+      signerKey.pk,
+      lostKey.pk,
+      myOldKey.pk,
+    ]);
+    expect(ring.complete).toBe(true);
+  });
+
+  it('is left out when its auth key is not on this device', async () => {
+    await register(signerKey, 1, undefined, SIGNER.addr);
+    rekeyedTo(ME.addr, WATCH);
+    const ring = await getKeyRing();
+    expect(ring.complete).toBe(true);
+    expect(pks(ring.previous)).toEqual([myOldKey.pk]);
+  });
+
+  it('is left out when post-quantum keys cannot be used here', async () => {
+    await register(falconKey, 1, undefined, falconAddress);
+    rekeyedTo(ME.addr);
+    mockFalconReady.mockResolvedValue(false);
+    const ring = await getKeyRing();
+    expect(ring.complete).toBe(true);
+    expect(pks(ring.previous)).toEqual([myOldKey.pk]);
+    expect(keyReads()).toEqual(['me']);
+  });
+
+  it.each<[string, () => unknown]>([
+    ['cannot be read', () => delete secrets.signer],
+    [
+      'may be here',
+      () =>
+        mockProbe
+          .mockRejectedValueOnce(new Error('failed'))
+          .mockRejectedValueOnce(new Error('failed')),
+    ],
+    [
+      'cannot be looked for',
+      () =>
+        mockGetCurrentWallet
+          .mockImplementationOnce(mockGetCurrentWallet.getMockImplementation()!)
+          .mockRejectedValueOnce(new Error('failed')),
+    ],
+  ])('keeps the ring incomplete while its auth key %s', async (_name, fail) => {
+    await register(signerKey, 1, undefined, SIGNER.addr);
+    await register(falconKey, 2, undefined, falconAddress);
+    rekeyedTo(ME.addr, REKEYED);
+    fail();
+    const ring = await getKeyRing();
+    // One of the two, and the old one.
+    expect(ring.previous).toHaveLength(2);
+    expect(ring.complete).toBe(false);
+
+    secrets.signer = SIGNER.sk;
+    now += 59_000;
+    expect((await getKeyRing()).complete).toBe(false);
+    now += 1_000;
+    const after = await getKeyRing();
+    expect(pks(after.previous)).toEqual(
+      expect.arrayContaining([signerKey.pk, falconKey.pk])
+    );
+    expect(after.complete).toBe(true);
+    expectNoneLeft(after);
+  });
+
+  it('is left out when the stored key is of another address', async () => {
+    await register(signerKey, 1, undefined, SIGNER.addr);
+    rekeyedTo(ME.addr);
+    secrets.signer = OTHER.sk;
+    const ring = await getKeyRing();
+    expect(ring.complete).toBe(true);
+    expect(pks(ring.previous)).toEqual([myOldKey.pk]);
+    expect(derive).toHaveBeenCalledTimes(1);
+  });
+
+  it('is left out when it is not the registered one, and its auth key is read once', async () => {
+    // Neither came from the key that signed it.
+    await register(lostKey, 1, undefined, SIGNER.addr);
+    await register(falconKey, 2, undefined, SIGNER.addr);
+    await register(lostKey, 3);
+    rekeyedTo(ME.addr);
+    const ring = await getKeyRing();
+    expect(ring.complete).toBe(true);
+    expect(pks(ring.previous)).toEqual([myOldKey.pk]);
+    expect(keyReads()).toEqual(['me', 'signer']);
+    expectNoneLeft(ring);
+  });
+
+  it('is held once, also when another record names its auth key', async () => {
+    await register(signerKey, 1, undefined, SIGNER.addr);
+    await register(myKey, 2, signerKey);
+    await register(lostKey, 3, undefined, SIGNER.addr);
+    rekeyedTo(ME.addr);
+    const ring = await getKeyRing();
+    expect(pks(ring.previous)).toEqual([signerKey.pk, myOldKey.pk]);
+    expectNoneLeft(ring);
+  });
+
+  /** Run `happens` when `read` is called for the `nth` time. */
+  const during = (read: jest.Mock, nth: number, happens: () => void) => {
+    const answer = read.getMockImplementation()!;
+    let calls = 0;
+    read.mockImplementation(async (...args) => {
+      const result = await answer(...args);
+      if (++calls === nth) happens();
+      return result;
+    });
+  };
+  it.each(
+    (
+      [
+        ['the wallet is read', mockGetCurrentWallet, 2, ['me']],
+        ['its auth key is looked for', mockProbe, 1, ['me']],
+        ['its auth key is read', mockGetPrivateKey, 2, ['me', 'signer']],
+        [
+          'the last auth key is read',
+          mockGetPrivateKey,
+          3,
+          ['me', 'signer', 'falcon'],
+        ],
+        ['post-quantum keys are awaited', mockFalconReady, 1, ['me', 'signer']],
+      ] as const
+    ).flatMap((read) => [
+      ['a lock', read[0], lock, read] as const,
+      ['a clear', read[0], clearMessagingKeyCache, read] as const,
+    ])
+  )(
+    'is not kept after %s while %s',
+    async (_event, _name, happens, [, read, nth, reads]) => {
+      await register(falconKey, 1, undefined, falconAddress);
+      await register(signerKey, 2, undefined, SIGNER.addr);
+      rekeyedTo(ME.addr, REKEYED);
+      during(read, nth, happens);
+      const ring = await getKeyRing();
+      expect(ring).toMatchObject({ revoked: true, complete: false });
+      expect(keyReads()).toEqual(reads);
+      expect(derive.mock.results).toHaveLength(reads.length);
+      for (const { value } of derive.mock.results)
+        expect(isZeroed(value.secretKey)).toBe(true);
+    }
+  );
 });
 
 describe('a held ring', () => {
