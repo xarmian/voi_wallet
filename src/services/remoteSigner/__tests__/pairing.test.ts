@@ -99,6 +99,52 @@ function makeV2Payload(
 }
 
 // ---------------------------------------------------------------------------
+// Small-order public keys: anyone can make a signature tweetnacl accepts for
+// one of these, with no secret key.
+// ---------------------------------------------------------------------------
+
+const SMALL_ORDER_KEYS = [
+  '0000000000000000000000000000000000000000000000000000000000000000',
+  '0100000000000000000000000000000000000000000000000000000000000000',
+  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+].flatMap((hex) =>
+  [0, 0x80].map((sign) => {
+    const key = new Uint8Array(Buffer.from(hex, 'hex'));
+    key[31] |= sign;
+    return key;
+  })
+);
+
+/** A point of order 8. */
+const SMALL_ORDER_KEY = SMALL_ORDER_KEYS[4];
+const SMALL_ORDER_ADDR = algosdk.encodeAddress(SMALL_ORDER_KEY);
+
+/**
+ * Vary the message through `messageFor(n)` until tweetnacl accepts a signature
+ * made of a small-order R and S = 0 for SMALL_ORDER_KEY.
+ */
+function forgeSignature(messageFor: (n: number) => Uint8Array): {
+  n: number;
+  signature: Uint8Array;
+} {
+  for (let n = 0; n < 100; n++) {
+    const message = messageFor(n);
+    for (const r of SMALL_ORDER_KEYS) {
+      const signature = new Uint8Array(64);
+      signature.set(r);
+      if (nacl.sign.detached.verify(message, signature, SMALL_ORDER_KEY)) {
+        return { n, signature };
+      }
+    }
+  }
+  throw new Error('test setup: no forgery found within the search bound');
+}
+
+// ---------------------------------------------------------------------------
 // 1. Frozen test vector — the on-wire encoding must never silently drift.
 // ---------------------------------------------------------------------------
 
@@ -385,6 +431,38 @@ describe('verifyPairing — all-or-nothing & mixed-version', () => {
     ).toString('base64');
 
     expect(verifyPairing(payload).status).toBe('rejected');
+  });
+
+  it('REJECTS a forged signature for a small-order address', () => {
+    const messageFor = (n: number) =>
+      buildPairingMessage({
+        dev: DEFAULT_DEV,
+        ts: DEFAULT_TS + n,
+        accts: [{ addr: SMALL_ORDER_ADDR }],
+        addr: SMALL_ORDER_ADDR,
+      });
+    const { n, signature } = forgeSignature(messageFor);
+    expect(
+      nacl.sign.detached.verify(messageFor(n), signature, SMALL_ORDER_KEY)
+    ).toBe(true);
+
+    const result = verifyPairing({
+      v: PAIRING_VERSION,
+      t: 'pair',
+      dev: DEFAULT_DEV,
+      ts: DEFAULT_TS + n,
+      accts: [
+        {
+          addr: SMALL_ORDER_ADDR,
+          pk: pkHex(SMALL_ORDER_ADDR),
+          sig: Buffer.from(signature).toString('base64'),
+        },
+      ],
+    });
+    expect(result).toEqual({
+      status: 'rejected',
+      reason: 'Account signature failed verification',
+    });
   });
 
   it('REJECTS a mixed payload: v2 with one account missing a sig', () => {
