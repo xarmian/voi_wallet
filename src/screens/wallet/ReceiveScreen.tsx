@@ -25,7 +25,7 @@ import type {
 } from '@/navigation/AppNavigator';
 import QRCode from 'react-native-qrcode-svg';
 import { Ionicons } from '@/components/common/Ionicons';
-import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
@@ -63,7 +63,6 @@ export default function ReceiveScreen() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
-  const themeColors = useThemeColors();
   const navigation = useNavigation<ReceiveScreenNavigationProp>();
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
   const [isAddAccountModalVisible, setIsAddAccountModalVisible] =
@@ -127,17 +126,6 @@ export default function ReceiveScreen() {
 
   const { theme } = useTheme();
 
-  if (isLoading) {
-    return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={themeColors.primary} />
-          <Text style={styles.loadingText}>Loading wallet...</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
   const handleAccountSelectorPress = () => {
     setIsAccountModalVisible(true);
   };
@@ -172,6 +160,15 @@ export default function ReceiveScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
+          {isLoading && (
+            <GlassCard variant="light" style={styles.balanceContainer}>
+              <View style={styles.loadingBalance}>
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <Text style={styles.loadingText}>Loading balance...</Text>
+              </View>
+            </GlassCard>
+          )}
+
           {accountBalance && (
             <GlassCard variant="light" style={styles.balanceContainer}>
               <Text
@@ -356,15 +353,15 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       minHeight: '100%',
     },
-    loadingContainer: {
-      flex: 1,
-      justifyContent: 'center',
+    loadingBalance: {
+      flexDirection: 'row',
       alignItems: 'center',
+      gap: theme.spacing.sm,
     },
     loadingText: {
+      flexShrink: 1,
       fontSize: 16,
       color: theme.colors.textSecondary,
-      marginTop: theme.spacing.sm,
     },
     balanceContainer: {
       marginBottom: theme.spacing.lg,

@@ -8,6 +8,7 @@ import {
   FlatList,
   TouchableOpacity,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,7 +24,7 @@ import {
   useEnlargedText,
 } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
-import { TransactionInfo, AssetBalance } from '@/types/wallet';
+import { AccountBalance, TransactionInfo, AssetBalance } from '@/types/wallet';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   assetTransactionsScope,
@@ -53,6 +54,7 @@ import {
 import { MultiAccountWalletService } from '@/services/wallet';
 import { NetworkService } from '@/services/network';
 import UnifiedAuthModal from '@/components/UnifiedAuthModal';
+import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import { GlassCard } from '@/components/common/GlassCard';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
@@ -357,12 +359,9 @@ function AssetDetailContent() {
     );
   };
 
-  const getAssetBalance = () => {
-    if (assetId === 0) {
-      return effectiveBalance
-        ? formatBalance(effectiveBalance.amount)
-        : '0.000000';
-    }
+  // Drawn only with a loaded balance, like the USD values below.
+  const getAssetBalance = (loaded: AccountBalance) => {
+    if (assetId === 0) return formatBalance(loaded.amount);
 
     const asset = getAsset();
     if (asset) {
@@ -776,15 +775,34 @@ function AssetDetailContent() {
                 </View>
               </View>
 
-              <Text style={styles.balanceLabel}>Balance</Text>
-              <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
-                {getAssetBalance()} {asset?.symbol || assetName}
-              </Text>
-              <Text style={styles.balanceUsd}>
-                {assetId === 0
-                  ? `${calculateNativeUsdValue()} USD`
-                  : `${calculateAssetUsdValue()} USD`}
-              </Text>
+              <View style={styles.balanceLabelRow}>
+                <Text style={styles.balanceLabel}>Balance</Text>
+                {accountBalance.isRefreshingStale && (
+                  <BalanceRefreshIndicator />
+                )}
+              </View>
+              {effectiveBalance ? (
+                <>
+                  <Text style={styles.balance} {...(enlarged && FIT_ONE_LINE)}>
+                    {getAssetBalance(effectiveBalance)}{' '}
+                    {asset?.symbol || assetName}
+                  </Text>
+                  <Text style={styles.balanceUsd}>
+                    {assetId === 0
+                      ? `${calculateNativeUsdValue()} USD`
+                      : `${calculateAssetUsdValue()} USD`}
+                  </Text>
+                </>
+              ) : accountBalance.isLoading ? (
+                <View style={styles.loadingBalance}>
+                  <ActivityIndicator size="small" color={themeColors.primary} />
+                  <Text style={styles.loadingBalanceText}>
+                    Loading balance...
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.balance}>—</Text>
+              )}
 
               {asset?.contractId !== undefined &&
                 asset.assetType === 'arc200' && (
@@ -1083,6 +1101,21 @@ const createStyles = (theme: Theme) =>
       fontSize: 12,
       fontWeight: '600',
       color: theme.colors.primary,
+    },
+    balanceLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
+    loadingBalance: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+    },
+    loadingBalanceText: {
+      flexShrink: 1,
+      fontSize: 16,
+      color: theme.colors.textSecondary,
     },
     balanceLabel: {
       fontSize: 16,

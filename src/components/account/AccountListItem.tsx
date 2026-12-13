@@ -22,6 +22,7 @@ import {
   useRekeyState,
 } from '@/store/walletStore';
 import AccountAvatar from './AccountAvatar';
+import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import { formatNativeBalance } from '@/utils/bigint';
 import {
   useCurrentNetworkConfig,
@@ -258,10 +259,15 @@ export default function AccountListItem({
   };
 
   const typeLabel = getAccountTypeLabel(account);
+  const amountText = formatBalance(displayBalance);
   const balanceText =
-    isBalanceLoading || formatBalance(displayBalance) === null
-      ? 'Loading...'
-      : `${formatBalance(displayBalance)} ${currentNetworkConfig.nativeToken}`;
+    amountText !== null
+      ? `${amountText} ${currentNetworkConfig.nativeToken}`
+      : isBalanceLoading
+        ? 'Loading...'
+        : 'Unavailable';
+  const isBalanceUpdating =
+    !hideBalance && accountBalanceData.isRefreshingStale;
 
   // The row is one accessible element, so on iOS a screen reader cannot reach
   // the nested copy / edit / delete buttons and would otherwise read their
@@ -272,6 +278,7 @@ export default function AccountListItem({
     typeLabel,
     formatAddress(account.address),
     hideBalance ? '' : balanceText,
+    isBalanceUpdating ? 'updating' : '',
     isActive ? 'Active' : '',
   ]
     .filter(Boolean)
@@ -342,9 +349,12 @@ export default function AccountListItem({
 
         <View style={styles.balanceContainer}>
           {!hideBalance && (
-            <Text style={[styles.balance, isActive && styles.activeText]}>
-              {balanceText}
-            </Text>
+            <View style={styles.balanceRow}>
+              {isBalanceUpdating && <BalanceRefreshIndicator />}
+              <Text style={[styles.balance, isActive && styles.activeText]}>
+                {balanceText}
+              </Text>
+            </View>
           )}
 
           <View style={styles.actions}>
@@ -460,7 +470,13 @@ const createStyles = (theme: Theme) =>
     balanceContainer: {
       alignItems: 'flex-end',
     },
+    balanceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
     balance: {
+      flexShrink: 1,
       fontSize: 14,
       fontWeight: '500',
       color: theme.colors.success,

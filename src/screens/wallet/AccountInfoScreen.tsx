@@ -54,6 +54,7 @@ import { redactError } from '@/utils/logRedaction';
 import type { AssetBalance } from '@/types/wallet';
 import { EnvoiService } from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -217,8 +218,11 @@ export default function AccountInfoScreen() {
   const isOwnAccount =
     !routeParams?.address || routeParams.address === activeAccount?.address;
   // The active account's balance on the active network.
-  const { balance: accountBalance, isLoading: isBalanceLoading } =
-    useActiveAccountBalance();
+  const {
+    balance: accountBalance,
+    isLoading: isBalanceLoading,
+    isRefreshingStale,
+  } = useActiveAccountBalance();
   const currentNetworkConfig = useCurrentNetworkConfig();
   const currentNetwork = useCurrentNetwork();
   const availableNetworks = useAvailableNetworks();
@@ -553,10 +557,15 @@ export default function AccountInfoScreen() {
   const assetDistribution = generateAssetDistribution();
   const totalValue = getTotalUsdValue();
   const networkStats = getNetworkBreakdown();
-  // The native token plus every held asset.
-  const assetCount = accountBalance
-    ? 1 + (accountBalance.assets?.length ?? 0)
-    : 0;
+  // A figure read from the balance. Without one it is never drawn as 0.
+  const renderBalanceStat = (value: string | number) =>
+    accountBalance ? (
+      <Text style={styles.statValue}>{value}</Text>
+    ) : isBalanceLoading ? (
+      <ActivityIndicator size="small" color={theme.colors.primary} />
+    ) : (
+      <Text style={styles.statValue}>—</Text>
+    );
 
   if (!displayAddress) {
     return (
@@ -648,12 +657,13 @@ export default function AccountInfoScreen() {
               style={styles.statCard}
               borderRadius={theme.borderRadius.lg}
             >
-              <Text style={styles.statLabel}>Total Portfolio</Text>
-              {isBalanceLoading && !accountBalance ? (
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-              ) : (
-                <Text style={styles.statValue}>{totalValue}</Text>
-              )}
+              <View style={styles.statLabelRow}>
+                <Text style={[styles.statLabel, styles.statLabelInRow]}>
+                  Total Portfolio
+                </Text>
+                {isRefreshingStale && <BalanceRefreshIndicator />}
+              </View>
+              {renderBalanceStat(totalValue)}
             </BlurredContainer>
 
             <BlurredContainer
@@ -661,7 +671,8 @@ export default function AccountInfoScreen() {
               borderRadius={theme.borderRadius.lg}
             >
               <Text style={styles.statLabel}>Total Assets</Text>
-              <Text style={styles.statValue}>{assetCount}</Text>
+              {/* The native token plus every held asset. */}
+              {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
             </BlurredContainer>
 
             <BlurredContainer
@@ -886,6 +897,14 @@ const createStyles = (theme: Theme) =>
       width: '48%',
       marginBottom: theme.spacing.sm,
       alignItems: 'center',
+    },
+    statLabelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+    },
+    statLabelInRow: {
+      flexShrink: 1,
     },
     statLabel: {
       fontSize: 12,

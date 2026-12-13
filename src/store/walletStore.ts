@@ -180,6 +180,41 @@ export const invalidateBalanceRequests = (): void => {
   balanceEpoch += 1;
 };
 
+/**
+ * Lower the loading flags of a request whose result was dropped. While it is
+ * still the account's newest request (only the network moved on) nothing else
+ * will; a newer request lowers its own.
+ */
+const settleStaleBalanceRequest = (
+  accountId: string,
+  token: BalanceRequestToken
+): void => {
+  if (!isLatestBalanceRequest(accountId, token)) return;
+  useWalletStore.setState((state) => {
+    const current = state.accountStates[accountId];
+    if (
+      !current ||
+      (!current.isBalanceLoading && !current.isBackgroundRefreshing)
+    ) {
+      return state;
+    }
+    return {
+      accountStates: {
+        ...state.accountStates,
+        [accountId]: {
+          ...current,
+          isBalanceLoading: false,
+          isBackgroundRefreshing: false,
+        },
+      },
+    };
+  });
+};
+
+/** Never empty: a balance error with no text would read as no error. */
+const balanceErrorMessage = (error: unknown): string =>
+  (error instanceof Error && error.message) || 'Failed to load balance';
+
 const toTransactionsError = (
   error: unknown,
   scope: string,
@@ -224,9 +259,13 @@ interface AccountUIState {
    * the array only when the tag matches what they are showing.
    */
   recentTransactionsScope: string | null;
+  /** A load is running and there is no balance to show meanwhile. */
   isBalanceLoading: boolean;
+  /** A load is running over the balance in `balance`. */
   isBackgroundRefreshing: boolean;
   balanceLastUpdated: number;
+  /** When the load that last raised one of the two flags above began. */
+  balanceRefreshStartedAt: number;
   isTransactionsLoading: boolean;
   /**
    * Which resource the in-flight transaction load is fetching. The skip guard
@@ -422,6 +461,7 @@ const createInitialAccountState = (): AccountUIState => ({
   isBalanceLoading: false,
   isBackgroundRefreshing: false,
   balanceLastUpdated: 0,
+  balanceRefreshStartedAt: 0,
   isTransactionsLoading: false,
   transactionsLoadScope: null,
   envoiName: null,
@@ -777,11 +817,35 @@ export const useWalletStore = create<WalletState>()(
           });
 
           if (wipedSince(epoch)) return;
-          set({
-            wallet,
-            accountStates,
-            isInitialized: true,
-            walletLoadFailed: false,
+          set((state) => {
+            // A balance already in memory stays when it is at least as new as
+            // the persisted one. A restore can put another address under the
+            // same id, so the address must match too.
+            for (const { id, address } of hydrate ? wallet.accounts : []) {
+              const known = state.accountStates[id];
+              if (
+                known?.balance &&
+                known.balanceNetworkId === currentNetwork &&
+                known.balanceLastUpdated >=
+                  accountStates[id].balanceLastUpdated &&
+                state.wallet?.accounts.some(
+                  (account) => account.id === id && account.address === address
+                )
+              ) {
+                accountStates[id] = {
+                  ...accountStates[id],
+                  balance: known.balance,
+                  balanceNetworkId: known.balanceNetworkId,
+                  balanceLastUpdated: known.balanceLastUpdated,
+                };
+              }
+            }
+            return {
+              wallet,
+              accountStates,
+              isInitialized: true,
+              walletLoadFailed: false,
+            };
           });
         } else {
           // getCurrentWallet() swallows storage read errors and resolves null, so
@@ -1421,32 +1485,6 @@ export const useWalletStore = create<WalletState>()(
       const requestToken = beginBalanceRequest(accountId, keyNetworkId);
       const currentNetworkId = requestToken.networkId;
 
-      // A stale result is dropped. If this was still the account's newest
-      // request (only the network moved on), nothing else will clear the
-      // loading flags it raised, so clear them here.
-      const settleStaleRequest = () => {
-        if (!isLatestBalanceRequest(accountId, requestToken)) return;
-        set((state) => {
-          const current = state.accountStates[accountId];
-          if (
-            !current ||
-            (!current.isBalanceLoading && !current.isBackgroundRefreshing)
-          ) {
-            return state;
-          }
-          return {
-            accountStates: {
-              ...state.accountStates,
-              [accountId]: {
-                ...current,
-                isBalanceLoading: false,
-                isBackgroundRefreshing: false,
-              },
-            },
-          };
-        });
-      };
-
       // Functional per-account write: merges into the LATEST state, so an
       // interleaved update (another account's load, a network-switch cache
       // clear) is never overwritten by a snapshot taken before an await.
@@ -1468,18 +1506,17 @@ export const useWalletStore = create<WalletState>()(
           const account = await MultiAccountWalletService.getAccount(accountId);
 
           if (!isCurrentBalanceRequest(accountId, requestToken)) {
-            settleStaleRequest();
+            settleStaleBalanceRequest(accountId, requestToken);
             return;
           }
 
-          // Determine loading state based on cache availability
-          const shouldShowLoading = !hasExistingBalance || forceRefresh;
-          const shouldShowBackgroundRefresh =
-            hasExistingBalance && !forceRefresh;
-
+          // Read now, not before the await: a cached balance may have been
+          // hydrated, or cleared, in between.
+          const hasBalance = !!get().accountStates[accountId]?.balance;
           patchAccountState({
-            isBalanceLoading: shouldShowLoading,
-            isBackgroundRefreshing: shouldShowBackgroundRefresh,
+            isBalanceLoading: !hasBalance,
+            isBackgroundRefreshing: hasBalance,
+            balanceRefreshStartedAt: now,
             lastError: null,
             balanceError: null,
           });
@@ -1493,7 +1530,7 @@ export const useWalletStore = create<WalletState>()(
           // newer fetch for this account) must not land: drop it before the
           // state write and the cache persist.
           if (!isCurrentBalanceRequest(accountId, requestToken)) {
-            settleStaleRequest();
+            settleStaleBalanceRequest(accountId, requestToken);
             return;
           }
 
@@ -1505,6 +1542,7 @@ export const useWalletStore = create<WalletState>()(
             isBalanceLoading: false,
             isBackgroundRefreshing: false,
             balanceLastUpdated: now,
+            balanceError: null,
           });
           // TASK-458: display-only, so an external rekey shows after a refresh.
           if (getRekeyStatusEpoch() === rekeyEpoch)
@@ -1539,11 +1577,10 @@ export const useWalletStore = create<WalletState>()(
           // A stale request's failure is as irrelevant as its success: don't
           // paint an error banner over the network/request that replaced it.
           if (!isCurrentBalanceRequest(accountId, requestToken)) {
-            settleStaleRequest();
+            settleStaleBalanceRequest(accountId, requestToken);
             return;
           }
-          const message =
-            error instanceof Error ? error.message : 'Failed to load balance';
+          const message = balanceErrorMessage(error);
           patchAccountState({
             lastError: message,
             balanceError: message,
@@ -2160,6 +2197,21 @@ export const useWalletStore = create<WalletState>()(
         ])
       );
 
+      set((state) => {
+        const nextAccountStates = { ...state.accountStates };
+        for (const { id } of wallet.accounts) {
+          const current = nextAccountStates[id] ?? createInitialAccountState();
+          nextAccountStates[id] = {
+            ...current,
+            isBalanceLoading: !current.balance,
+            isBackgroundRefreshing: !!current.balance,
+            balanceRefreshStartedAt: now,
+            balanceError: null,
+          };
+        }
+        return { accountStates: nextAccountStates };
+      });
+
       // Fetch all balances in parallel without individual state updates
       const balancePromises = wallet.accounts.map(async (account) => {
         try {
@@ -2182,8 +2234,7 @@ export const useWalletStore = create<WalletState>()(
             accountId: account.id,
             account,
             balance: null,
-            error:
-              error instanceof Error ? error.message : 'Failed to load balance',
+            error: balanceErrorMessage(error),
           };
         }
       });
@@ -2191,14 +2242,19 @@ export const useWalletStore = create<WalletState>()(
       const results = await Promise.allSettled(balancePromises);
 
       // Keep only results whose request is still current; a stale one (network
-      // switched, or a newer fetch for that account was issued) is dropped.
+      // switched, or a newer fetch for that account was issued) is dropped, and
+      // lowers the flags it raised unless the newer fetch owns them.
       const patches = new Map<string, Partial<AccountUIState>>();
 
       for (const result of results) {
         if (result.status !== 'fulfilled') continue;
         const { accountId, account, balance, error } = result.value;
         const token = tokens.get(accountId);
-        if (!token || !isCurrentBalanceRequest(accountId, token)) continue;
+        if (!token) continue;
+        if (!isCurrentBalanceRequest(accountId, token)) {
+          settleStaleBalanceRequest(accountId, token);
+          continue;
+        }
 
         if (error) {
           patches.set(accountId, {
@@ -2261,13 +2317,15 @@ export const useWalletStore = create<WalletState>()(
       const epoch = wipeEpoch();
       if (wipedSince(epoch)) return;
       try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
         if (wipedSince(epoch)) return;
+
+        // Read after the await: balance loads run beside this one, and an
+        // older copy written back would undo what they have set meanwhile.
+        const { accountStates } = get();
+        const accountState =
+          accountStates[accountId] || createInitialAccountState();
 
         // Skip if already loading or already has data
         if (accountState.isEnvoiLoading) {
@@ -2426,7 +2484,6 @@ export const useWalletStore = create<WalletState>()(
           count: results.size,
         });
 
-        const finalStates = { ...get().accountStates };
         const metadataUpdates: {
           accountId: string;
           nextAvatarUrl: string | undefined;
@@ -2436,13 +2493,6 @@ export const useWalletStore = create<WalletState>()(
 
         for (const { id, address } of accountsToLoad) {
           const envoiName = results.get(address) || null;
-          const currentState = finalStates[id] || createInitialAccountState();
-          finalStates[id] = {
-            ...currentState,
-            envoiName,
-            isEnvoiLoading: false,
-          };
-
           try {
             const accountMetadata =
               await MultiAccountWalletService.getAccount(id);
@@ -2472,7 +2522,14 @@ export const useWalletStore = create<WalletState>()(
 
         if (wipedSince(epoch)) return;
         set((state) => {
-          const nextAccountStates = { ...state.accountStates, ...finalStates };
+          const nextAccountStates = { ...state.accountStates };
+          for (const { id, address } of accountsToLoad) {
+            nextAccountStates[id] = {
+              ...(nextAccountStates[id] ?? createInitialAccountState()),
+              envoiName: results.get(address) || null,
+              isEnvoiLoading: false,
+            };
+          }
 
           if (!state.wallet || metadataUpdates.length === 0) {
             return { accountStates: nextAccountStates };
@@ -2896,7 +2953,9 @@ export const useWalletStore = create<WalletState>()(
               balance: undefined,
               balanceNetworkId: undefined,
               balanceLastUpdated: 0,
+              balanceError: null,
               isBalanceLoading: false,
+              isBackgroundRefreshing: false,
               recentTransactions: [],
               recentTransactionsScope: null,
               transactionsPagination: { hasMore: true, isLoadingMore: false },
@@ -2984,6 +3043,7 @@ const EMPTY_ACCOUNT_UI_STATE: Readonly<AccountUIState> = Object.freeze({
   isBalanceLoading: false,
   isBackgroundRefreshing: false,
   balanceLastUpdated: 0,
+  balanceRefreshStartedAt: 0,
   isTransactionsLoading: false,
   transactionsLoadScope: null,
   envoiName: null,
@@ -3099,18 +3159,54 @@ if (typeof document !== 'undefined') {
   });
 }
 
+/** A balance older than this is marked while a refresh runs over it. */
+export const STALE_BALANCE_MS = 5 * 60 * 1000;
+
+/**
+ * What a surface shows for an account's balance, from its state alone:
+ * - `isLoading`: there is no balance yet and no failure to show instead,
+ *   whether or not a load has started;
+ * - `isMissing`: the same, with no load running to bring one. A load that has
+ *   only just begun reads as missing too; asking again joins it;
+ * - `isRefreshingStale`: the balance shown was already older than
+ *   STALE_BALANCE_MS when the refresh now running began.
+ */
+export const deriveBalanceStatus = (
+  state: Pick<
+    AccountUIState,
+    | 'balance'
+    | 'balanceError'
+    | 'isBalanceLoading'
+    | 'isBackgroundRefreshing'
+    | 'balanceLastUpdated'
+    | 'balanceRefreshStartedAt'
+  >
+): { isLoading: boolean; isMissing: boolean; isRefreshingStale: boolean } => ({
+  isLoading: !state.balance && (!state.balanceError || state.isBalanceLoading),
+  isMissing: !state.balance && !state.balanceError && !state.isBalanceLoading,
+  isRefreshingStale:
+    !!state.balance &&
+    state.isBackgroundRefreshing &&
+    state.balanceRefreshStartedAt - state.balanceLastUpdated > STALE_BALANCE_MS,
+});
+
+interface AccountBalanceView {
+  balance: AccountBalance | undefined;
+  isLoading: boolean;
+  isMissing: boolean;
+  isBackgroundRefreshing: boolean;
+  isRefreshingStale: boolean;
+  error: string | null;
+  reload: () => Promise<void>;
+}
+
 // Cache for account balance results to keep references stable
 const accountBalanceCache = new Map<
   string,
   {
-    accountState: AccountUIState;
-    result: {
-      balance: AccountBalance | undefined;
-      isLoading: boolean;
-      isBackgroundRefreshing: boolean;
-      error: string | null;
-      reload: () => Promise<void>;
-    };
+    accountState: AccountUIState | undefined;
+    inWallet: boolean;
+    result: AccountBalanceView;
   }
 >();
 
@@ -3119,13 +3215,22 @@ const balanceReloadFunctions = new Map<string, () => Promise<void>>();
 
 // Balance-specific hooks
 export const useAccountBalance = (accountId: string) =>
-  useWalletStore((state) => {
-    const accountState =
-      state.accountStates[accountId] ?? EMPTY_ACCOUNT_UI_STATE;
+  useWalletStore((state): AccountBalanceView => {
+    const knownState = state.accountStates[accountId];
+    const accountState = knownState ?? EMPTY_ACCOUNT_UI_STATE;
+    // An account with no state yet is waiting for its balance; an id the
+    // wallet doesn't have never gets one.
+    const inWallet =
+      !!knownState ||
+      !!state.wallet?.accounts.some((account) => account.id === accountId);
 
     // Check if we have a cached result for this account and state
     const cached = accountBalanceCache.get(accountId);
-    if (cached && cached.accountState === accountState) {
+    if (
+      cached &&
+      cached.accountState === knownState &&
+      cached.inWallet === inWallet
+    ) {
       return cached.result;
     }
 
@@ -3137,25 +3242,34 @@ export const useAccountBalance = (accountId: string) =>
     }
 
     // Create new result and cache it
+    const status = deriveBalanceStatus(accountState);
     const result = Object.freeze({
       balance: accountState.balance,
-      isLoading: accountState.isBalanceLoading,
+      isLoading: inWallet && status.isLoading,
+      isMissing: inWallet && status.isMissing,
       isBackgroundRefreshing: accountState.isBackgroundRefreshing,
+      isRefreshingStale: status.isRefreshingStale,
       // Balance-scoped (TASK-40): `lastError` is clobbered by every other
       // loader, so it cannot drive a balance error state.
       error: accountState.balanceError,
       reload: reloadFunction,
     });
 
-    accountBalanceCache.set(accountId, { accountState, result });
+    accountBalanceCache.set(accountId, {
+      accountState: knownState,
+      inWallet,
+      result,
+    });
     return result;
   });
 
 // Cached empty balance object to prevent re-renders
-const EMPTY_BALANCE_STATE = Object.freeze({
+const EMPTY_BALANCE_STATE: AccountBalanceView = Object.freeze({
   balance: undefined,
   isLoading: false,
+  isMissing: false,
   isBackgroundRefreshing: false,
+  isRefreshingStale: false,
   error: null,
   reload: () => Promise.resolve(),
 });
@@ -3163,13 +3277,7 @@ const EMPTY_BALANCE_STATE = Object.freeze({
 // Cache for active account balance result to keep references stable
 let lastActiveAccountId: string | undefined = undefined;
 let lastAccountState: AccountUIState | undefined = undefined;
-let cachedActiveAccountBalance: {
-  balance: AccountBalance | undefined;
-  isLoading: boolean;
-  isBackgroundRefreshing: boolean;
-  error: string | null;
-  reload: () => Promise<void>;
-} = EMPTY_BALANCE_STATE;
+let cachedActiveAccountBalance: AccountBalanceView = EMPTY_BALANCE_STATE;
 
 // Stable reload function for active account, and the account it is bound to.
 // The binding is tracked separately from `lastActiveAccountId` (which is
@@ -3218,7 +3326,7 @@ export const useActiveAccountBalance = () =>
 
       cachedActiveAccountBalance = Object.freeze({
         balance: accountState.balance,
-        isLoading: accountState.isBalanceLoading,
+        ...deriveBalanceStatus(accountState),
         isBackgroundRefreshing: accountState.isBackgroundRefreshing,
         error: accountState.balanceError,
         reload: activeAccountReloadFunction,

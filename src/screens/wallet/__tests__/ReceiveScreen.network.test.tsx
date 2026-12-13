@@ -1,21 +1,24 @@
 // A bare Receive (no asset named) is titled with the active network's native
-// token, and the balance on it is in that token: never a fixed "VOI".
+// token, and the balance on it is in that token: never a fixed "VOI". The
+// address never waits for the balance.
 import React from 'react';
 import { render } from '@testing-library/react-native';
 import ReceiveScreen from '../ReceiveScreen';
 
 let mockNetwork = 'algorand-mainnet';
 let mockRouteParams: { assetName?: string } | undefined;
+const mockLoadedView = {
+  balance: { address: 'ADDR', amount: 2_500_000n, minBalance: 0, assets: [] },
+  isLoading: false,
+};
+let mockBalanceView: Record<string, unknown>;
 
 jest.mock('@/services/wallet/falconRecordCheck', () => ({
   verifyFalconRecord: jest.fn(),
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => ({ id: 'a', address: 'ADDR', type: 'standard' }),
-  useActiveAccountBalance: () => ({
-    balance: { address: 'ADDR', amount: 2_500_000n, minBalance: 0, assets: [] },
-    isLoading: false,
-  }),
+  useActiveAccountBalance: () => mockBalanceView,
 }));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockNetwork,
@@ -49,6 +52,7 @@ jest.mock('@/components/common/NFTBackground', () => ({
 beforeEach(() => {
   mockNetwork = 'algorand-mainnet';
   mockRouteParams = undefined;
+  mockBalanceView = mockLoadedView;
 });
 
 it('on Algorand, a bare Receive is titled and counted in ALGO', async () => {
@@ -70,4 +74,29 @@ it('a named asset keeps its own title', async () => {
   mockRouteParams = { assetName: 'USDC' };
   const view = await render(<ReceiveScreen />);
   expect(view.getByText('Receive USDC')).toBeTruthy();
+});
+
+it('shows the address while the balance loads, with the balance card waiting', async () => {
+  mockBalanceView = { balance: undefined, isLoading: true, error: null };
+  const view = await render(<ReceiveScreen />);
+  expect(view.getByText('ADDR')).toBeTruthy();
+  expect(view.getByText('Copy Address')).toBeTruthy();
+  expect(view.getByText('Loading balance...')).toBeTruthy();
+  expect(view.queryByText('Loading wallet...')).toBeNull();
+  expect(view.queryByText('Current Balance')).toBeNull();
+});
+
+it('shows the address and no balance when the balance failed to load', async () => {
+  mockBalanceView = { balance: undefined, isLoading: false, error: 'offline' };
+  const view = await render(<ReceiveScreen />);
+  expect(view.getByText('ADDR')).toBeTruthy();
+  expect(view.queryByText('Loading balance...')).toBeNull();
+  expect(view.queryByText('Current Balance')).toBeNull();
+});
+
+it('keeps the known balance while it is refreshed', async () => {
+  mockBalanceView = { ...mockLoadedView, isBackgroundRefreshing: true };
+  const view = await render(<ReceiveScreen />);
+  expect(view.getByText('2.500000 ALGO')).toBeTruthy();
+  expect(view.queryByText('Loading balance...')).toBeNull();
 });
