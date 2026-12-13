@@ -417,7 +417,8 @@ describe('an account with only the old registration', () => {
         timestamp: 1_000_000 + id * 1_000,
         status: 'confirmed',
         confirmedRound: 10 + id,
-        fee: 1_000,
+        // MIMIR gives none.
+        fee: mimirUp ? undefined : 1_000,
       });
       expect(Object.keys(store().threads)).toEqual([FRIEND.addr]);
       expect(
