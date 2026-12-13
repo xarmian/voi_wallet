@@ -3,6 +3,9 @@
  * after a failed load reads the list again first, and writes nothing while it
  * still cannot be read; only then is the saved list safe from being replaced by
  * one that holds just the new friend.
+ *
+ * Changes that overlap, or that land during a network lookup, must all survive:
+ * each one applies to the list as it is when its own save starts.
  */
 const mockStored = new Map<string, string>();
 // How many more reads of a key reject.
@@ -44,7 +47,7 @@ jest.mock('@/services/envoi', () => ({
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { runWipeResets } from '@/services/wipe/gate';
-import type { Friend } from '@/types/social';
+import { FriendAlreadyExistsError, type Friend } from '@/types/social';
 import { useFriendsStore } from '../friendsStore';
 
 const KEY = '@friends/list';
@@ -286,5 +289,256 @@ describe('a wipe while the list is read again', () => {
     await expect(adding).rejects.toThrow('Friends were deleted');
     expect(setItem).not.toHaveBeenCalled();
     expect(store().friends).toEqual([]);
+  });
+});
+
+describe('changes that overlap', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const named = (name: string) =>
+    store().friends.find((f) => f.envoiName === name);
+
+  /**
+   * Start `action` and hold it at its name lookup, which finds a changed
+   * profile. Later lookups are not held. The release resolves with the action.
+   */
+  async function holdAtLookup<T>(action: () => Promise<T>) {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const lookup = mockGetAddress.getMockImplementation();
+    mockGetAddress.mockImplementation(async (name: string) => {
+      await held;
+      return {
+        name,
+        address: `NEW-${name}`,
+        avatar: `avatar-${name}`,
+        bio: `bio-${name}`,
+        socialLinks: { site: name },
+      };
+    });
+    const done = action();
+    await flush();
+    expect(mockGetAddress).toHaveBeenCalled();
+    mockGetAddress.mockImplementation(lookup);
+    return () => {
+      release();
+      return done;
+    };
+  }
+
+  /** Hold the next save, which never reaches storage; returns the release. */
+  function holdNextSave(): () => void {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    setItem.mockImplementationOnce(() => held);
+    return release;
+  }
+
+  const refreshes: [string, () => Promise<void>][] = [
+    ['refreshFriendProfile', () => store().refreshFriendProfile('alice')],
+    ['refreshAllProfiles', () => store().refreshAllProfiles()],
+  ];
+
+  beforeEach(async () => {
+    mockGetAddress.mockClear();
+    mockStored.set(KEY, SAVED);
+    await store().initialize();
+    setItem.mockClear();
+  });
+
+  afterEach(() => {
+    expect(store().isLoading).toBe(false);
+  });
+
+  test.each(refreshes)(
+    'a friend added during %s is kept, with the refreshed profile',
+    async (_, refresh) => {
+      const finish = await holdAtLookup(refresh);
+      await store().addFriend('carol');
+      await finish();
+      expect(names(store().friends)).toEqual(['alice', 'bob', 'carol']);
+      expect(named('alice')).toMatchObject({
+        address: 'NEW-alice',
+        avatar: 'avatar-alice',
+        bio: 'bio-alice',
+        socialLinks: { site: 'alice' },
+      });
+      expect(named('alice')?.profileLastUpdated).toBeGreaterThan(1);
+      expect(named('carol')?.address).toBe('ADDRESS-carol');
+      expect(storedFriends()).toEqual(
+        JSON.parse(JSON.stringify(store().friends))
+      );
+    }
+  );
+
+  test.each(refreshes)(
+    'a friend removed during %s stays removed',
+    async (_, refresh) => {
+      const finish = await holdAtLookup(refresh);
+      await store().removeFriend('alice');
+      await finish();
+      expect(names(store().friends)).toEqual(['bob']);
+      expect(names(storedFriends())).toEqual(['bob']);
+    }
+  );
+
+  test.each(refreshes)(
+    'a note, favorite and interaction changed during %s are kept',
+    async (_, refresh) => {
+      const finish = await holdAtLookup(refresh);
+      await store().updateFriendNotes('alice', 'hi');
+      await store().toggleFavorite('alice');
+      await store().updateLastInteraction('alice', 9);
+      await finish();
+      const expected = {
+        address: 'NEW-alice',
+        notes: 'hi',
+        isFavorite: true,
+        lastInteraction: 9,
+      };
+      expect(named('alice')).toMatchObject(expected);
+      expect(storedFriends()[0]).toMatchObject(expected);
+    }
+  );
+
+  test.each(refreshes)(
+    '%s saves nothing when no profile came back',
+    async (_, refresh) => {
+      mockGetAddress.mockResolvedValue(null);
+      await refresh();
+      expect(setItem).not.toHaveBeenCalled();
+      expect(store().friends).toEqual(JSON.parse(SAVED));
+    }
+  );
+
+  test('a friend removed during an add stays removed', async () => {
+    const finish = await holdAtLookup(() => store().addFriend('carol'));
+    await store().removeFriend('alice');
+    await finish();
+    expect(names(storedFriends())).toEqual(['bob', 'carol']);
+  });
+
+  test('two adds at once are both stored', async () => {
+    await Promise.all([store().addFriend('carol'), store().addFriend('dave')]);
+    expect(names(storedFriends())).toEqual(['alice', 'bob', 'carol', 'dave']);
+    expect(names(store().friends)).toEqual(names(storedFriends()));
+  });
+
+  test.each([
+    ['the same name', 'carol'],
+    ['another spelling of the name', ' Carol'],
+  ])('%s added twice at once is stored once', async (_, second) => {
+    mockGetAddress.mockImplementation(async (name: string) => ({
+      name: name.trim().toLowerCase(),
+      address: 'ADDRESS-carol',
+    }));
+    const results = await Promise.allSettled([
+      store().addFriend('carol'),
+      store().addFriend(second),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(
+      FriendAlreadyExistsError
+    );
+    expect(names(storedFriends())).toEqual(['alice', 'bob', 'carol']);
+  });
+
+  test('two adds at once do not pass the limit', async () => {
+    useFriendsStore.setState({
+      friends: Array.from({ length: 499 }, (_, i) => friend(`friend-${i}`)),
+    });
+    const results = await Promise.allSettled([
+      store().addFriend('carol'),
+      store().addFriend('dave'),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect((results[1] as PromiseRejectedResult).reason.message).toBe(
+      'Maximum number of friends (500) reached'
+    );
+    expect(storedFriends()).toHaveLength(500);
+  });
+
+  test('changes to different friends at once are all stored', async () => {
+    await Promise.all([
+      store().updateFriendNotes('alice', 'hi'),
+      store().toggleFavorite('bob'),
+      store().updateLastInteraction('bob', 9),
+    ]);
+    expect(storedFriends()).toMatchObject([
+      { envoiName: 'alice', notes: 'hi', isFavorite: false },
+      { envoiName: 'bob', isFavorite: true, lastInteraction: 9 },
+    ]);
+  });
+
+  test('a friend removed first is not brought back by a later change', async () => {
+    await Promise.all([
+      store().removeFriend('alice'),
+      store().updateFriendNotes('alice', 'hi'),
+    ]);
+    expect(names(storedFriends())).toEqual(['bob']);
+    expect(names(store().friends)).toEqual(['bob']);
+  });
+
+  test('a failed save does not block the next change', async () => {
+    setItem.mockImplementationOnce(async () => {
+      throw new Error('disk full');
+    });
+    const removing = store().removeFriend('alice');
+    const noting = store().updateFriendNotes('bob', 'hi');
+    await expect(removing).rejects.toThrow('disk full');
+    await expect(noting).resolves.toBeUndefined();
+    expect(storedFriends()).toMatchObject([
+      { envoiName: 'alice' },
+      { envoiName: 'bob', notes: 'hi' },
+    ]);
+  });
+
+  test('a refresh whose save fails resolves and keeps the list', async () => {
+    setItem.mockImplementationOnce(async () => {
+      throw new Error('disk full');
+    });
+    await expect(store().refreshAllProfiles()).resolves.toBeUndefined();
+    expect(store().friends).toEqual(JSON.parse(SAVED));
+  });
+
+  test('a wipe while a change is queued writes nothing', async () => {
+    const release = holdNextSave();
+    const saving = store().addFriend('carol');
+    await flush();
+    const queued = store().toggleFavorite('alice');
+    await flush();
+    runWipeResets();
+    release();
+    await expect(saving).rejects.toThrow('Friends were deleted');
+    await expect(queued).resolves.toBeUndefined();
+    // Only the save that was under way when the wipe started.
+    expect(setItem).toHaveBeenCalledTimes(1);
+    expect(store()).toMatchObject({ friends: [], lastError: null });
+  });
+
+  test('a save that fails after a wipe leaves the store reset', async () => {
+    let fail: () => void = () => {};
+    setItem.mockImplementationOnce(
+      () =>
+        new Promise(
+          (_, reject) => (fail = () => reject(new Error('disk full')))
+        )
+    );
+    const removing = store().removeFriend('alice');
+    await flush();
+    runWipeResets();
+    fail();
+    await expect(removing).resolves.toBeUndefined();
+    expect(store()).toMatchObject({ friends: [], lastError: null });
+  });
+
+  test('a save that never settles does not block friends after a wipe', async () => {
+    holdNextSave();
+    void store().toggleFavorite('alice');
+    await flush();
+    runWipeResets();
+    mockStored.clear();
+    void store().addFriend('carol');
+    await flush();
+    expect(names(storedFriends())).toEqual(['carol']);
   });
 });
