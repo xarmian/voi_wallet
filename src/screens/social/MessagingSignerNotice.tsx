@@ -2,6 +2,7 @@ import React from 'react';
 import { Text, View } from 'react-native';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useTheme } from '@/contexts/ThemeContext';
+import { POST_QUANTUM_UNAVAILABLE_COPY } from '@/services/secure/falcon/postQuantum';
 import { useMessagingSigner } from './useMessagingSigner';
 
 export function MessagingSignerNotice({
@@ -18,7 +19,9 @@ export function MessagingSignerNotice({
           ? 'Unable to verify messaging signer. Please try again.'
           : signer.isLedgerBacked
             ? 'Encrypted messaging is not available for Ledger accounts. Please switch to a standard account.'
-            : 'Encrypted messaging requires this account’s secret key and a held software signing key on Voi.'}
+            : signer.isPostQuantumUnavailable
+              ? POST_QUANTUM_UNAVAILABLE_COPY
+              : "Encrypted messaging needs the key that signs for this account on Voi, and that key isn't in this wallet."}
       </Text>
       {signer.status === 'error' && (
         <GlassButton label="Retry" onPress={signer.retry} />

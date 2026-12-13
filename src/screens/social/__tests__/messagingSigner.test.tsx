@@ -18,6 +18,7 @@ const {
   LEDGER: L,
   WATCH: W,
   REMOTE_SIGNER: Q,
+  FALCON: F,
 } = AccountType;
 const source = () => ({
   id: 'source',
@@ -63,6 +64,29 @@ const mockFriends = {
 };
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: { probeSecretPresenceStrict: jest.fn() },
+}));
+// The signing route is the real one, over the same chain and accounts.
+let mockAuthAddress: string | undefined;
+const mockRouteRekeyInfo = jest.fn();
+jest.mock('@/services/network', () => ({
+  NetworkService: {
+    getInstance: () => ({
+      getAccountRekeyInfo: () => mockRouteRekeyInfo(),
+    }),
+  },
+}));
+jest.mock('@/services/wallet', () => ({
+  MultiAccountWalletService: {
+    getCurrentWallet: async () => ({ accounts: mockAccounts }),
+  },
+}));
+let mockFalconReady = true;
+jest.mock('@/services/secure/falcon/falconReady', () => ({
+  whenFalconReady: async () => mockFalconReady,
+}));
+jest.mock('@/services/ledger/algorand', () => ({ ledgerAlgorandService: {} }));
+jest.mock('@/services/ledger/transport', () => ({
+  ledgerTransportService: {},
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
@@ -166,7 +190,10 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 const probe = jest.mocked(getRekeyStateStrict);
 const secret = jest.mocked(AccountSecureStorage.probeSecretPresenceStrict);
 const explanation =
-  'Encrypted messaging requires this account’s secret key and a held software signing key on Voi.';
+  "Encrypted messaging needs the key that signs for this account on Voi, and that key isn't in this wallet.";
+const falconUnavailable = "This device can't use post-quantum accounts.";
+const ledgerText =
+  'Encrypted messaging is not available for Ledger accounts. Please switch to a standard account.';
 const errorText = 'Unable to verify messaging signer. Please try again.';
 beforeEach(() => {
   jest.clearAllMocks();
@@ -176,15 +203,31 @@ beforeEach(() => {
   mockAccount = source();
   mockAccounts = [mockAccount, auth()];
   mockMessages.isKeyRegistered = true;
-  secret.mockResolvedValue(true);
-  probe.mockResolvedValue({
+  secret.mockReset().mockResolvedValue(true);
+  mockFalconReady = true;
+  mockAuthAddress = undefined;
+  probe.mockReset().mockImplementation(async () => ({
     status: 'loaded',
-    isRekeyed: false,
+    isRekeyed: !!mockAuthAddress,
+    authAddress: mockAuthAddress,
     canSign: false,
-  });
+  }));
+  mockRouteRekeyInfo.mockReset().mockImplementation(async () => ({
+    isRekeyed: !!mockAuthAddress,
+    authAddress: mockAuthAddress,
+  }));
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 afterEach(() => jest.restoreAllMocks());
+
+/** Make the account `type`, rekeyed to a record of `authType`. */
+function hold(type: AccountType, authType?: AccountType | 'missing') {
+  mockAccount.type = type;
+  mockAccounts = [mockAccount];
+  if (!authType) return;
+  mockAuthAddress = 'CHAIN';
+  if (authType !== 'missing') mockAccounts.push({ ...auth(), type: authType });
+}
 
 function assertCapability(
   view: Awaited<ReturnType<typeof render>>,
@@ -219,73 +262,114 @@ describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
         });
     });
 
-    it.each([
-      ['direct STANDARD', S, false, undefined, true, false],
-      ['direct LEDGER', L, false, undefined, false, true],
-      ['direct REMOTE_SIGNER', Q, false, undefined, false, false],
-      ['direct WATCH', W, false, undefined, false, false],
-      ['rekeyed to held STANDARD', R, true, S, true, false],
-      // TASK-425 U3: a retained REKEYED auth key signs too.
-      ['rekeyed to a retained REKEYED key', R, true, R, true, false],
-      ['rekeyed to LEDGER', R, true, L, false, true],
-      ['retained key, unrekeyed on Voi', R, false, undefined, true, false],
-      ['rekeyed to missing key', R, true, undefined, false, false],
-      ['LEDGER source rekeyed to held STANDARD', L, true, S, false, false],
-    ])('%s', async (_name, type, isRekeyed, authType, allowed, ledger) => {
-      mockAccount.type = type;
-      mockAccounts = [mockAccount];
-      if (authType) mockAccounts.push({ ...auth(), type: authType });
-      probe.mockResolvedValue({
-        status: 'loaded',
-        isRekeyed,
-        authAddress: isRekeyed ? 'CHAIN' : undefined,
-        canSign: false,
-      });
+    // The type of the account, and of the record at the address it is rekeyed
+    // to, if it is: 'missing' when no record is there.
+    it.each<[string, AccountType, AccountType | 'missing' | undefined, string]>(
+      [
+        ['STANDARD', S, undefined, 'source'],
+        ['post-quantum', F, undefined, 'source'],
+        ['rekeyed to held STANDARD', R, S, 'auth'],
+        // TASK-425 U3: a retained REKEYED auth key signs too.
+        ['rekeyed to a retained REKEYED key', R, R, 'auth'],
+        ['upgraded to post-quantum', S, F, 'auth'],
+        ['retained key, unrekeyed on Voi', R, undefined, 'source'],
+        ['WATCH rekeyed to held STANDARD', W, S, 'auth'],
+        ['REMOTE_SIGNER rekeyed to held STANDARD', Q, S, 'auth'],
+        ['LEDGER rekeyed to held STANDARD', L, S, 'auth'],
+        ['LEDGER rekeyed to post-quantum', L, F, 'auth'],
+      ]
+    )('allows %s', async (_name, type, authType, signerId) => {
+      hold(type, authType);
+      // Only the key that signs now has to be here.
+      secret.mockImplementation(async (id) => id === signerId);
       const view = await render(<Screen />);
       expect(probe).toHaveBeenCalledWith('SOURCE', NetworkId.VOI_MAINNET);
-      assertCapability(view, Screen, allowed);
-      if (!allowed && !ledger) expect(view.getByText(explanation)).toBeTruthy();
-      if (ledger && Screen === MessagesInboxScreen)
-        expect(view.getByText('Ledger Not Supported')).toBeTruthy();
-      if (ledger && Screen === NewMessageScreen)
-        expect(Alert.alert).toHaveBeenCalledWith(
-          'Ledger Not Supported',
-          expect.any(String),
-          expect.any(Array)
-        );
-      if (allowed) expect(secret).toHaveBeenCalledWith('source');
+      assertCapability(view, Screen, true);
+      expect(secret).toHaveBeenCalledWith(signerId);
+      expect(view.queryByText(explanation)).toBeNull();
     });
 
-    it('requires the retained REKEYED auth key to be present', async () => {
-      mockAccount.type = R;
-      mockAccounts = [mockAccount, { ...auth(), type: R }];
-      secret.mockImplementation(async (id) => id !== 'auth');
-      probe.mockResolvedValue({
-        status: 'loaded',
-        isRekeyed: true,
-        authAddress: 'CHAIN',
-        canSign: true,
-      });
+    it.each<[string, AccountType, AccountType | 'missing' | undefined]>([
+      ['REMOTE_SIGNER', Q, undefined],
+      ['WATCH', W, undefined],
+      ['rekeyed to a missing key', R, 'missing'],
+      ['rekeyed to a WATCH account', S, W],
+      ['rekeyed to a REMOTE_SIGNER', S, Q],
+      // A post-quantum record signs only as itself.
+      ['post-quantum, rekeyed to held STANDARD', F, S],
+      ['post-quantum, rekeyed to post-quantum', F, F],
+    ])('refuses %s', async (_name, type, authType) => {
+      hold(type, authType);
       const view = await render(<Screen />);
       assertCapability(view, Screen, false);
       expect(view.getByText(explanation)).toBeTruthy();
     });
 
-    it.each(['source', 'auth'])(
-      'requires the %s secret even with STANDARD authority',
-      async (missing) => {
-        secret.mockImplementation(async (id) => id !== missing);
-        probe.mockResolvedValue({
-          status: 'loaded',
-          isRekeyed: true,
-          authAddress: 'CHAIN',
-          canSign: true,
-        });
+    // Nothing after the screen stops a Ledger from being asked to sign.
+    it.each<[string, AccountType, AccountType | undefined]>([
+      ['the account', L, undefined],
+      ['the signer of a STANDARD account', S, L],
+      ['the signer of a WATCH account', W, L],
+      ['the signer of another LEDGER', L, L],
+    ])('refuses a Ledger as %s', async (_name, type, authType) => {
+      hold(type, authType);
+      const view = await render(<Screen />);
+      assertCapability(view, Screen, false);
+      expect(view.queryByText(explanation)).toBeNull();
+      if (Screen === MessagesInboxScreen)
+        expect(view.getByText('Ledger Not Supported')).toBeTruthy();
+      else expect(view.getByText(ledgerText)).toBeTruthy();
+      if (Screen === NewMessageScreen)
+        expect(Alert.alert).toHaveBeenCalledWith(
+          'Ledger Not Supported',
+          expect.any(String),
+          expect.any(Array)
+        );
+    });
+
+    it.each<[string, AccountType, AccountType | undefined]>([
+      ['the account', S, undefined],
+      ['the signer', S, R],
+      ['a post-quantum signer', S, F],
+      ['a post-quantum account', F, undefined],
+    ])(
+      'refuses when the stored key of %s is gone',
+      async (_name, type, authType) => {
+        hold(type, authType);
+        const signerId = authType ? 'auth' : 'source';
+        secret.mockImplementation(async (id) => id !== signerId);
         const view = await render(<Screen />);
         assertCapability(view, Screen, false);
         expect(view.getByText(explanation)).toBeTruthy();
       }
     );
+
+    it.each<[string, AccountType, AccountType | undefined]>([
+      ['a post-quantum account', F, undefined],
+      ['an account upgraded to post-quantum', S, F],
+    ])(
+      "says when %s can't be used on this device",
+      async (_name, type, authType) => {
+        hold(type, authType);
+        mockFalconReady = false;
+        const view = await render(<Screen />);
+        assertCapability(view, Screen, false);
+        expect(view.getByText(falconUnavailable)).toBeTruthy();
+        expect(view.queryByText(explanation)).toBeNull();
+      }
+    );
+
+    it('offers Retry when the route was resolved without the rekey', async () => {
+      hold(S, L);
+      // The route takes a read that failed as "not rekeyed".
+      mockRouteRekeyInfo.mockResolvedValueOnce({
+        isRekeyed: false,
+        unavailable: true,
+      });
+      const view = await render(<Screen />);
+      assertCapability(view, Screen, false);
+      expect(view.getByText(errorText)).toBeTruthy();
+    });
 
     it('disables pending; refocus probes again; balance replacements do not probe', async () => {
       let resolve!: (
