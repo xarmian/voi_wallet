@@ -10,9 +10,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
+import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@/components/common/Ionicons';
-import { SettingsStackParamList } from '@/navigation/AppNavigator';
+import type {
+  MainTabParamList,
+  SettingsStackParamList,
+} from '@/navigation/AppNavigator';
 import { useWalletStore } from '@/store/walletStore';
 import {
   AccountMetadata,
@@ -67,6 +71,7 @@ import {
   isPostQuantumRecord,
   POST_QUANTUM_REKEY_COPY,
 } from '@/services/secure/falcon/postQuantum';
+import { useChatKeyOffer } from './useChatKeyOffer';
 
 type RekeyAccountScreenRouteProp = RouteProp<
   SettingsStackParamList,
@@ -256,6 +261,8 @@ export default function RekeyAccountScreen() {
     sourceKeyUsable &&
     rekeyStatusKnown &&
     !isSourceRekeyed;
+  // Read from the start, for when the rekey is done.
+  const chatKeyOffer = useChatKeyOffer(sourceAccount, networkId);
 
   // Repair: rekeyed here to an address that may be the post-quantum key this
   // account's own phrase derives, and that no record holds, or that one
@@ -908,6 +915,44 @@ export default function RekeyAccountScreen() {
     setShowAuthModal(true);
   };
 
+  /**
+   * What the rekey that just completed means for the account's chat key, if it
+   * can be updated now. That takes the key that signs from here on, so a rekey
+   * to a Ledger or an airgap signer offers nothing.
+   */
+  const chatKeyLine = (): string | undefined => {
+    if (!currentRequest?.networkId || !sourceAccount) return undefined;
+    const rekeyedOn = currentRequest.networkId;
+    switch (rekeyFlow) {
+      case 'standard':
+        // Only an account whose own key is usable here can be selected.
+        return selectedStandardAccount
+          ? chatKeyOffer(rekeyedOn, selectedStandardAccount.address)
+          : undefined;
+      case 'reverse':
+        return sourceKeyUsable
+          ? chatKeyOffer(rekeyedOn, sourceAccount.address)
+          : undefined;
+      case 'postquantum':
+        // The upgrade made the key, and its address, in this wallet.
+        return chatKeyOffer(rekeyedOn, undefined);
+      default:
+        return undefined;
+    }
+  };
+
+  const openChatKeyUpdate = () => {
+    // The inbox is in the stack of another tab.
+    const tabs =
+      navigation.getParent<BottomTabNavigationProp<MainTabParamList>>();
+    navigation.goBack();
+    tabs?.navigate('Friends', {
+      screen: 'MessagesInbox',
+      initial: false,
+      pop: true,
+    });
+  };
+
   const handleAuthComplete = async (success: boolean, result?: any) => {
     // Wrap the whole completion path so isProcessing is cleared on EVERY exit
     // (success, each metadata-update catch, the failure Alert, or any throw
@@ -1018,6 +1063,16 @@ export default function RekeyAccountScreen() {
                 : rekeyFlow === 'airgap'
                   ? `Account has been rekeyed to your airgap signer successfully!\n\nFuture transactions will require signing via QR code.\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`
                   : `Account has been rekeyed successfully!\n\nTransaction ID: ${result.transactionId.slice(0, 8)}...`;
+
+        // The inbox says what an update means before anything is signed.
+        const chatKey = result.confirmed === true ? chatKeyLine() : undefined;
+        if (chatKey) {
+          Alert.alert(title, `${message}\n\n${chatKey}`, [
+            { text: 'Later', onPress: () => navigation.goBack() },
+            { text: 'Update chat key', onPress: openChatKeyUpdate },
+          ]);
+          return;
+        }
 
         Alert.alert(title, message, [
           {
