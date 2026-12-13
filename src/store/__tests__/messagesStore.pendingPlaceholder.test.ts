@@ -22,6 +22,7 @@ jest.mock('@/services/messaging', () => ({
     isKeyRegistered: jest.fn(async () => true),
     fetchMessages: async (...args: unknown[]) => ({
       messages: await mockFetchMessages(...args),
+      confirmedIds: [],
     }),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),

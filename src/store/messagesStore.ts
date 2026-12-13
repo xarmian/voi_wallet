@@ -699,7 +699,7 @@ export const useMessagesStore = create<MessagesState>()(
         if (!(await adoptAccount(userAddress, set, get))) return abandon();
 
         const ring = await MessagingService.getKeyRing(userAddress, { pin });
-        const { messages } = await MessagingService.fetchMessages(
+        const { messages, confirmedIds } = await MessagingService.fetchMessages(
           userAddress,
           friendAddress,
           ring
@@ -712,7 +712,10 @@ export const useMessagesStore = create<MessagesState>()(
         if (get().currentUserAddress !== userAddress) return abandon();
 
         const { threads } = get();
-        const existingThread = threads[friendAddress];
+        const existingThread = withConfirmedSends(
+          threads[friendAddress],
+          confirmedIds
+        );
 
         // Get friend's Envoi name if available
         const friend = useFriendsStore
@@ -817,9 +820,14 @@ export const useMessagesStore = create<MessagesState>()(
           before = Math.min(read.oldestRound + 1, (before ?? Infinity) - 1);
 
           const { threads } = get();
-          const existingThread = threads[friendAddress];
-          const held = new Set(existingThread?.messages.map((m) => m.id));
-          if (read.messages.every((m) => held.has(m.id))) continue;
+          const heldThread = threads[friendAddress];
+          const existingThread = withConfirmedSends(
+            heldThread,
+            read.confirmedIds
+          );
+          const held = new Set(heldThread?.messages.map((m) => m.id));
+          const showsNew = read.messages.some((m) => !held.has(m.id));
+          if (!showsNew && existingThread === heldThread) continue;
 
           // Get friend's Envoi name if available
           const friend = useFriendsStore
@@ -852,7 +860,7 @@ export const useMessagesStore = create<MessagesState>()(
           });
 
           await persistThreads(userAddress, get().threads);
-          break;
+          if (showsNew) break;
         }
         return outcome(true);
       } catch (error) {
@@ -977,8 +985,13 @@ export const useMessagesStore = create<MessagesState>()(
 
         // From here to the set() below nothing awaits, so nothing can change
         // mid-writeback.
-        const { conversations } = fetched;
-        const { threads: existingThreads } = get();
+        const { conversations, confirmedIds } = fetched;
+        const existingThreads = Object.fromEntries(
+          Object.entries(get().threads).map(([addr, thread]) => [
+            addr,
+            withConfirmedSends(thread, confirmedIds),
+          ])
+        );
         const newThreads: Record<string, MessageThread> = {};
 
         for (const [friendAddress, messages] of conversations) {
@@ -1169,9 +1182,8 @@ registerWipeReset('messages', () => {
  * When an incoming message matches an existing one, the chain record is the
  * source of truth for confirmation state: a locally pending (or failed)
  * message is upgraded to the confirmed chain record (carrying confirmedRound).
- * This is what resolves an optimistic "pending" sent message to "confirmed"
- * on the next load — without it, the dedup would keep skipping the confirmed
- * record and the message would stay pending forever.
+ * A message sent to someone else has no readable record: see
+ * withConfirmedSends.
  */
 function mergeMessagesById(
   existing: Message[],
@@ -1204,7 +1216,13 @@ function withReconciledPlaceholders(
   now: number
 ): MessageThread {
   const messages = reconcilePlaceholders(thread.messages, now);
-  if (messages === thread.messages) return thread;
+  return messages === thread.messages ? thread : withMessages(thread, messages);
+}
+
+function withMessages(
+  thread: MessageThread,
+  messages: Message[]
+): MessageThread {
   const lastMsg = messages[messages.length - 1];
   return {
     ...thread,
@@ -1212,6 +1230,26 @@ function withReconciledPlaceholders(
     lastMessage: lastMsg,
     lastMessageTimestamp: lastMsg?.timestamp || 0,
   };
+}
+
+/**
+ * Confirm the sent messages still pending whose transactions are in `ids`. The
+ * sender can't read its own messages back from the chain, so no row with the
+ * same ID ever comes to do it.
+ */
+function withConfirmedSends<T extends MessageThread | undefined>(
+  thread: T,
+  ids: readonly string[]
+): T | MessageThread {
+  const confirms = (m: Message) =>
+    m.direction === 'sent' && m.status === 'pending' && ids.includes(m.id);
+  if (!thread?.messages.some(confirms)) return thread;
+  return withMessages(
+    thread,
+    thread.messages.map((m) =>
+      confirms(m) ? { ...m, status: 'confirmed' as const } : m
+    )
+  );
 }
 
 // Only a settled placeholder: one still in flight resolves through its send.

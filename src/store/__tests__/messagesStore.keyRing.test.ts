@@ -141,6 +141,7 @@ import {
   deriveSignatureKey,
 } from '@/services/messaging/keyDerivation';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import type { Message, MessageThread } from '@/services/messaging/types';
 import { redactKeyName } from '@/services/wipe/allowList';
 import { useMessagesStore } from '@/store/messagesStore';
 
@@ -852,6 +853,77 @@ describe('older messages', () => {
       await older(read.beforeRound);
       expect(texts()).toEqual(['message 1']);
       expect(mockFetches).toHaveLength(1);
+    }
+  );
+});
+
+describe('a sent message that was not confirmed in time', () => {
+  const reads: [string, () => Promise<unknown>][] = [
+    ['a sync', sync],
+    ['a chat', () => store().fetchThreadMessages(ME.addr, FRIEND.addr)],
+    ['a page', () => store().fetchOlderMessages(ME.addr, FRIEND.addr)],
+  ];
+  const held = (id: number, message: Partial<Message> = {}) =>
+    store().addMessage({
+      id: `TX${id}`,
+      threadId: FRIEND.addr,
+      direction: 'sent',
+      content: `message ${id}`,
+      timestamp: 1_000_000 + id * 1_000,
+      status: 'pending',
+      fee: 1_000,
+      ...message,
+    });
+  const statuses = (thread: MessageThread) =>
+    thread.messages.map(({ id, status }) => [id, status]);
+  const sentRow = async (id: number) =>
+    rowOf(id, ME, FRIEND, await noteTo(carriedKey, `message ${id}`, ME));
+
+  it.each(
+    reads.flatMap(([name, read]) =>
+      [true, false].map((mimirUp) => [name, mimirUp, read] as const)
+    )
+  )(
+    'is confirmed by %s that shows nothing new (MIMIR up: %s)',
+    async (_name, mimirUp, read) => {
+      mockMimirUp = mimirUp;
+      held(1);
+      // The chain has these two as well, but they aren't waiting for it.
+      held(2, { status: 'failed' });
+      held(3, { direction: 'received' });
+      held(4);
+      held(5);
+      mockRows = await Promise.all([1, 2, 3, 5].map(sentRow));
+      // Confirming is nothing new to show, so a page reads on to the end.
+      const end = { hasMore: false };
+      expect((await read()) ?? end).toMatchObject(end);
+
+      const expected = [
+        ['TX1', 'confirmed'],
+        ['TX2', 'failed'],
+        ['TX3', 'pending'],
+        ['TX4', 'pending'],
+        ['TX5', 'confirmed'],
+      ];
+      const thread = store().threads[FRIEND.addr];
+      expect(statuses(thread)).toEqual(expected);
+      expect(thread.lastMessage).toBe(thread.messages[4]);
+      const saved = JSON.parse((await savedThreads())!)[FRIEND.addr];
+      expect(statuses(saved)).toEqual(expected);
+      expect(saved.lastMessage.status).toBe('confirmed');
+    }
+  );
+
+  it.each(reads)(
+    'is confirmed by %s that shows new messages too',
+    async (_name, read) => {
+      held(1);
+      mockRows = [await sentRow(1), await received(2, oldKey)];
+      await read();
+      expect(shown().map(({ id, status }) => [id, status])).toEqual([
+        ['TX1', 'confirmed'],
+        ['TX2', 'confirmed'],
+      ]);
     }
   );
 });
