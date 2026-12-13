@@ -675,7 +675,8 @@ function SwapForm() {
   };
 
   const getInputBalance = (): string => {
-    if (!inputToken || !accountBalance) return '0';
+    if (!inputToken) return '0';
+    if (!accountBalance) return balanceErrorForSelectedNetwork ? '—' : '...';
 
     try {
       const tokenId = inputToken.id;

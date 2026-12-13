@@ -89,6 +89,7 @@ import ControlledByNotice from '@/components/wallet/ControlledByNotice';
 import { useAppMode, useRemoteSignerStore } from '@/store/remoteSignerStore';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import { StatusRegion } from '@/components/common/StatusRegion';
+import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
 import {
   getUserFacingMessage,
   mapError,
@@ -389,7 +390,7 @@ export default function HomeScreen() {
   const {
     balance: accountBalance,
     isLoading: isBalanceLoading,
-    isBackgroundRefreshing,
+    isRefreshingStale,
     // Exposed by the store since forever but destructured by no consumer, so
     // balance failures rendered as "no balance" (TASK-40 / U-03).
     error: balanceError,
@@ -514,6 +515,21 @@ export default function HomeScreen() {
   // React Compiler's inferred deps match the manual list — the mismatch made it
   // skip compiling (auto-memoizing) this entire component.
   const activeAccountId = activeAccount?.id;
+  // An account can be left with no balance, no error and no load to bring one
+  // (its state was rebuilt while its result was dropped), which would show as
+  // loading for good. Load it; a failure sets an error, which ends this. A load
+  // that has not raised its flag yet is joined, not repeated.
+  const isBalanceLoadRunning = useWalletStore((state) =>
+    activeAccountId
+      ? (state.accountStates[activeAccountId]?.isBalanceLoading ?? false)
+      : false
+  );
+  const isBalanceMissing = isBalanceLoading && !isBalanceLoadRunning;
+  useEffect(() => {
+    if (activeAccountId && isBalanceMissing) {
+      void loadAccountBalance(activeAccountId);
+    }
+  }, [activeAccountId, isBalanceMissing, loadAccountBalance]);
   const retryBalance = React.useCallback(() => {
     if (activeAccountId) {
       void loadAccountBalance(activeAccountId, true);
@@ -1050,7 +1066,7 @@ export default function HomeScreen() {
   };
 
   const calculateTotalUsdValue = React.useMemo(() => {
-    if (!accountBalance) return formatCurrency(0);
+    if (!accountBalance) return null;
 
     let totalUsdValue = 0;
 
@@ -1187,12 +1203,7 @@ export default function HomeScreen() {
                           color={theme.colors.primary}
                         />
                       </Pressable>
-                      {isBackgroundRefreshing && (
-                        <ActivityIndicator
-                          size="small"
-                          color={theme.colors.primary}
-                        />
-                      )}
+                      {isRefreshingStale && <BalanceRefreshIndicator />}
                     </View>
                   </View>
                   <StatusRegion message={loadFailedMessage}>
@@ -1209,8 +1220,7 @@ export default function HomeScreen() {
                       />
                     )}
                   </StatusRegion>
-                  {loadFailedMessage ? null : isBalanceLoading &&
-                    !accountBalance ? (
+                  {loadFailedMessage ? null : isBalanceLoading ? (
                     appMode === 'signer' ? (
                       // In signer mode, show offline fallback instead of spinner
                       <View style={styles.loadingBalance}>
@@ -1232,7 +1242,7 @@ export default function HomeScreen() {
                         </Text>
                       </View>
                     )
-                  ) : (
+                  ) : calculateTotalUsdValue === null ? null : (
                     <>
                       <Text
                         style={styles.balance}
@@ -1468,7 +1478,7 @@ export default function HomeScreen() {
                       onRetry={retryBalance}
                       testID="home-assets-error"
                     />
-                  ) : isBalanceLoading && !accountBalance ? (
+                  ) : isBalanceLoading ? (
                     <View style={styles.loadingAssets}>
                       <ActivityIndicator
                         size="small"

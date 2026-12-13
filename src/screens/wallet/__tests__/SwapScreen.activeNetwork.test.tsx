@@ -1,7 +1,8 @@
 /**
  * Swap works on the active network: no picker of its own, a route network
  * that isn't active gets the switch prompt, and the swap's network is checked
- * again right before its own submit.
+ * again right before its own submit. The input balance reads 0 only when it
+ * loaded as 0.
  */
 import React from 'react';
 import {
@@ -29,6 +30,7 @@ let mockBalance: {
   amount: bigint;
   assets: { assetId: number; amount: bigint }[];
 } | null = null;
+let mockBalanceError: string | null = null;
 
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -83,7 +85,7 @@ jest.mock('@/store/experimentalStore', () => ({
 jest.mock('@/hooks/useSwapNetworkBalance', () => ({
   useSwapNetworkBalance: () => ({
     balance: mockBalance,
-    error: null,
+    error: mockBalanceError,
     retry: jest.fn(),
     refresh: jest.fn(),
   }),
@@ -162,6 +164,7 @@ let alert: jest.SpyInstance;
 beforeEach(() => {
   mockAssetId = 5;
   mockBalance = null;
+  mockBalanceError = null;
   mockRouteNetworkId = undefined;
   mockProviderNetworks.length = 0;
   useNetworkStore.setState({ currentNetwork: VOI });
@@ -250,5 +253,24 @@ it('a switch after signing withholds the submit and says why', async () => {
   expect(alert).toHaveBeenCalledTimes(1);
   expect(alert.mock.calls[0][1]).toBe(CHANGED);
   expect(mockDispatch).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it.each([
+  ['has not loaded', null, null, 'Bal: ...'],
+  ['failed to load', null, 'offline', 'Bal: —'],
+  ['is zero', { amount: 0n, assets: [] }, null, 'Bal: 0'],
+  [
+    'is known though a refresh failed',
+    { amount: 0n, assets: [{ assetId: 5, amount: 2_000_000n }] },
+    'offline',
+    'Bal: 2',
+  ],
+])('a balance that %s', async (_state, balance, error, text) => {
+  mockBalance = balance;
+  mockBalanceError = error;
+  const view = await render(<SwapScreen />);
+  await act(async () => {});
+  expect(view.getByText(/^Bal: /)).toHaveTextContent(text);
   await view.unmount();
 });

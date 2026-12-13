@@ -12,13 +12,17 @@ import type { FalconRecordCheck } from '@/services/wallet/falconRecordCheck';
 import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
 
 let mockActiveAccount: { id: string; address: string; type: string } | null;
+let mockBalanceLoading = false;
 
 jest.mock('@/services/wallet/falconRecordCheck', () => ({
   verifyFalconRecord: jest.fn(),
 }));
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockActiveAccount,
-  useActiveAccountBalance: () => ({ balance: null, isLoading: false }),
+  useActiveAccountBalance: () => ({
+    balance: null,
+    isLoading: mockBalanceLoading,
+  }),
 }));
 // The header's network badge reads the active network.
 jest.mock('@/store/networkStore', () => ({
@@ -103,6 +107,7 @@ function deferred<T>() {
 
 beforeEach(() => {
   mockActiveAccount = PQ;
+  mockBalanceLoading = false;
   check.mockReset();
   jest.spyOn(Share, 'share').mockResolvedValue({
     action: 'sharedAction',
@@ -163,6 +168,19 @@ it('a check that throws blocks Receive as unreadable', async () => {
     await view.findByText(FALCON_RECORD_CHECK_COPY.unreadable)
   ).toBeTruthy();
   expect(view.queryByText('qr:PQ_ADDRESS')).toBeNull();
+});
+
+it('a balance still loading neither unlocks nor holds back the address', async () => {
+  mockBalanceLoading = true;
+  const pending = deferred<FalconRecordCheck>();
+  check.mockReturnValue(pending.promise);
+  const view = await render(<ReceiveScreen />);
+  expect(view.getByText("Checking this account's key…")).toBeTruthy();
+  expect(view.queryByText('PQ_ADDRESS')).toBeNull();
+  expect(view.queryByText('Copy Address')).toBeNull();
+
+  await act(async () => pending.resolve('ok'));
+  expect(view.getByText('PQ_ADDRESS')).toBeTruthy();
 });
 
 it('an ed25519 account shows its address at once and is never checked', async () => {

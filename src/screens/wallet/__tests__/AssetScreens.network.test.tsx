@@ -1,6 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { NetworkId } from '@/types/network';
+import { formatNativeBalance } from '@/utils/bigint';
 import AssetDetailScreen from '../AssetDetailScreen';
 
 const mockIsSwapAvailable = jest.fn((_networkId: NetworkId) => false);
@@ -20,6 +21,7 @@ const mockBalance = {
   minBalance: 0n,
   assets: [],
 };
+let mockBalanceView: Record<string, unknown>;
 const mockState = { recentTransactions: [], isTransactionsLoading: false };
 
 jest.mock('@react-navigation/native', () => ({
@@ -34,7 +36,7 @@ jest.mock('@/store/walletStore', () => ({
       loadMoreAssetTransactions: mockLoad,
     }),
   useAccountState: () => mockState,
-  useAccountBalance: () => ({ balance: mockBalance }),
+  useAccountBalance: () => mockBalanceView,
   useAccounts: () => mockAccounts,
   useActiveAccount: () => mockAccounts[0],
 }));
@@ -134,6 +136,7 @@ beforeEach(() => {
   mockCurrentNetwork = NetworkId.ALGORAND_MAINNET;
   mockSwapEnabled = false;
   mockIsSwapAvailable.mockReturnValue(false);
+  mockBalanceView = { balance: mockBalance };
 });
 
 // A route network is the active one here; one that isn't gets the prompt.
@@ -196,4 +199,63 @@ it('shows the active network badge in the header', async () => {
   const screen = await render(<AssetDetailScreen />);
   await act(async () => {});
   expect(screen.getByLabelText('Network: Algorand')).toBeTruthy();
+});
+
+describe('the balance lines', () => {
+  const show = async (assetId: number, view: Record<string, unknown>) => {
+    mockParams = { assetName: 'Asset', assetId, accountId: 'account' };
+    mockBalanceView = { error: null, isLoading: false, ...view };
+    const screen = await render(<AssetDetailScreen />);
+    await act(async () => {});
+    return screen;
+  };
+  const expectNoZero = (screen: Awaited<ReturnType<typeof show>>) => {
+    expect(screen.queryByText(/^0/)).toBeNull();
+    expect(screen.queryByText(/USD/)).toBeNull();
+  };
+
+  it.each([0, 7])(
+    'asset %s: a balance that has not loaded shows a spinner, not a zero',
+    async (assetId) => {
+      const screen = await show(assetId, { isLoading: true });
+      expect(screen.getByText('Loading balance...')).toBeTruthy();
+      expect(screen.queryByText('—')).toBeNull();
+      expectNoZero(screen);
+    }
+  );
+
+  it.each([0, 7])(
+    'asset %s: a balance that failed to load shows a dash, not a zero',
+    async (assetId) => {
+      const screen = await show(assetId, { error: 'offline' });
+      expect(screen.getByText('—')).toBeTruthy();
+      expect(screen.queryByText('Loading balance...')).toBeNull();
+      expectNoZero(screen);
+    }
+  );
+
+  it('a loaded zero, and an asset missing from a loaded balance, read 0', async () => {
+    const zero = await show(0, { balance: { ...mockBalance, amount: 0n } });
+    expect(zero.getByText(`${formatNativeBalance(0n)} Asset`)).toBeTruthy();
+    const missing = await show(7, { balance: mockBalance });
+    expect(missing.getByText('0 Asset')).toBeTruthy();
+  });
+
+  it.each([true, false])(
+    'keeps the known balance while it is refreshed (marked as old: %s)',
+    async (isRefreshingStale) => {
+      const screen = await show(0, {
+        balance: mockBalance,
+        isBackgroundRefreshing: true,
+        isRefreshingStale,
+      });
+      expect(
+        screen.getByText(`${formatNativeBalance(1_000_000n)} Asset`)
+      ).toBeTruthy();
+      expect(screen.queryByText('Loading balance...')).toBeNull();
+      expect(Boolean(screen.queryByLabelText('Updating balance'))).toBe(
+        isRefreshingStale
+      );
+    }
+  );
 });

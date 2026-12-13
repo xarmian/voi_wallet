@@ -8,7 +8,8 @@
  * node notice names the active network. The value card shows the active
  * account's address with a copy button, whatever the balance's state. Above
  * the default text size the Send / Receive / History row wraps, so no label is
- * shrunk into a column, and the value is fitted to one line.
+ * shrunk into a column, and the value is fitted to one line. An account whose
+ * balance has not loaded shows a loading state, never a zero.
  *
  * The wallet, network and claimable stores are real; the services and the
  * child components are stubs.
@@ -28,9 +29,11 @@ let mockHealth: {
   indexerHealth: boolean;
 };
 
+const mockGetAccountBalance = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
+      getAccountBalance: (address: string) => mockGetAccountBalance(address),
       checkNetworkHealth: async () => mockHealth,
       getCurrentNetworkId: () => 'voi-mainnet',
     }),
@@ -349,12 +352,19 @@ jest.mock('@/hooks/useCrossNetworkTotal', () => ({
 import { NetworkId } from '@/types/network';
 import { useCrossNetworkTotalStore } from '@/store/crossNetworkTotalStore';
 import { formatCurrency } from '@/utils/formatting';
-import { clearWalletUICache, useWalletStore } from '@/store/walletStore';
+import {
+  clearWalletUICache,
+  invalidateBalanceRequests,
+  useWalletStore,
+} from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import { getNetworkConfig } from '@/services/network/config';
 import { resetClaimableSession } from '@/store/claimableStore';
+import { MultiAccountWalletService } from '@/services/wallet';
 import HomeScreen from '../HomeScreen';
 
+// The store's own loader, for the tests that let a load run.
+const loadAccountBalance = useWalletStore.getState().loadAccountBalance;
 const mockLoadAccountBalance = jest.fn(async () => {});
 const mockLoadAccountTransactions = jest.fn(async () => {});
 const account = {
@@ -705,6 +715,126 @@ describe("the value card's address", () => {
     expect(view.getByTestId('home-balance-error')).toBeTruthy();
     expect(view.getByText(account.address)).toBeTruthy();
     expect(view.getByRole('button', { name: 'Copy address' })).toBeTruthy();
+  });
+});
+
+describe('a balance that has not loaded', () => {
+  const other = { ...account, id: 'acc-2', address: 'B'.repeat(58) };
+  const balanceOf = (amount: bigint) => ({
+    address: other.address,
+    amount,
+    minBalance: 0n,
+    nativePrice: 2,
+    assets: [],
+  });
+  const activate = (id: string) =>
+    act(async () =>
+      useWalletStore.setState({
+        wallet: { accounts: [account, other], activeAccountId: id } as never,
+      })
+    );
+  const setState = (id: string, patch: Record<string, unknown>) =>
+    act(async () =>
+      useWalletStore.setState(
+        (state) =>
+          ({
+            accountStates: {
+              ...state.accountStates,
+              [id]: { ...state.accountStates[account.id], ...patch },
+            },
+          }) as never
+      )
+    );
+  type View = Awaited<ReturnType<typeof render>>;
+  const expectLoading = (view: View) => {
+    expect(view.getByText('Loading balance...')).toBeTruthy();
+    expect(view.getByText('Loading assets...')).toBeTruthy();
+    expect(view.queryByText(/^<?\$/)).toBeNull();
+    expect(view.queryByText(/^asset:/)).toBeNull();
+  };
+  const expectLoaded = (view: View) => {
+    expect(view.queryByText('Loading balance...')).toBeNull();
+    expect(view.queryByText('Loading assets...')).toBeNull();
+    expect(view.getByText('asset:VOI')).toBeTruthy();
+  };
+
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetAccountBalance.mockReset();
+    // A load another test left pending is not joined.
+    invalidateBalanceRequests();
+    jest
+      .mocked(MultiAccountWalletService.getAccount)
+      .mockImplementation(
+        async (id) => (id === other.id ? other : account) as never
+      );
+    useWalletStore.setState({ loadAccountBalance });
+  });
+  afterEach(() => {
+    jest.mocked(MultiAccountWalletService.getAccount).mockReset();
+  });
+
+  it('shows loading, not $0.00, from the switch until it lands; a real zero is $0.00', async () => {
+    mockGetAccountBalance.mockResolvedValue(balanceOf(0n));
+    const view = await render(<HomeScreen />);
+    await flush();
+
+    let release!: () => void;
+    jest.mocked(MultiAccountWalletService.getAccount).mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve(other as never);
+      })
+    );
+    await activate(other.id);
+    expectLoading(view);
+
+    await act(async () => release());
+    expectLoaded(view);
+    expect(view.getByText(formatCurrency(0))).toBeTruthy();
+  });
+
+  it('shows a known balance at once on a switch, with no loading text', async () => {
+    const view = await render(<HomeScreen />);
+    await flush();
+    mockGetAccountBalance.mockReturnValue(new Promise(() => {}));
+    await setState(other.id, {
+      balance: balanceOf(3_000_000n),
+      balanceLastUpdated: Date.now() - 60_000,
+    });
+    await activate(other.id);
+    expectLoaded(view);
+    expect(view.getByText(formatCurrency(6))).toBeTruthy();
+    // One minute old: refreshed without saying so.
+    expect(mockGetAccountBalance).toHaveBeenCalledWith(other.address);
+    expect(view.queryByLabelText('Updating balance')).toBeNull();
+  });
+
+  it('marks a balance older than five minutes while it is refreshed', async () => {
+    mockGetAccountBalance.mockReturnValue(new Promise(() => {}));
+    await setState(account.id, {
+      balanceLastUpdated: Date.now() - 6 * 60_000,
+    });
+    const view = await render(<HomeScreen />);
+    await flush();
+    expectLoaded(view);
+    expect(view.getByLabelText('Updating balance')).toBeTruthy();
+  });
+
+  it('loads a balance that went missing once, and stops when that fails', async () => {
+    mockGetAccountBalance.mockResolvedValue(balanceOf(1n));
+    const view = await render(<HomeScreen />);
+    await flush();
+    mockGetAccountBalance.mockReset();
+    mockGetAccountBalance.mockRejectedValue(new Error('indexer down'));
+
+    await setState(account.id, {
+      balance: undefined,
+      balanceNetworkId: undefined,
+      balanceLastUpdated: 0,
+    });
+    expect(view.getByTestId('home-balance-error')).toBeTruthy();
+    await flush();
+    expect(mockGetAccountBalance).toHaveBeenCalledTimes(1);
   });
 });
 
