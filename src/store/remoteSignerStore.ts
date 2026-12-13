@@ -37,7 +37,7 @@ let remoteSignerInitializationPromise: Promise<void> | null = null;
 type HydratedKey = 'SIGNER_CONFIG' | 'PAIRED_SIGNERS' | 'PROCESSED_REQUESTS';
 
 // Keys whose last read was rejected. What memory holds for them may lack what
-// is saved, so a write built on it has to read the key again first.
+// is saved, so a write built on it has to try the read again first.
 const unreadKeys = new Set<HydratedKey>();
 
 const UNREADABLE_MESSAGES: Record<HydratedKey, string> = {
@@ -112,7 +112,8 @@ function hydratedState(
 /**
  * If the last read of `key` failed, read it again and install it. Throws when
  * it still cannot be read, or when a wipe started since `epoch`: either way the
- * saved data is not in memory and the caller must write nothing.
+ * saved data is not in memory. The caller must write nothing then, except that
+ * processed ids are written after a failed read (see enqueueProcessedPersist).
  */
 async function ensureKeyRead(key: HydratedKey, epoch: number): Promise<void> {
   if (!unreadKeys.has(key)) return;
@@ -132,8 +133,9 @@ async function ensureKeyRead(key: HydratedKey, epoch: number): Promise<void> {
   useRemoteSignerStore.setState(hydratedState(key, raw));
 }
 
-// Bounded retry for the replay-guard persistence so a transient native write
-// failure (e.g. momentary disk pressure) does not silently drop a processed id.
+// Bounded retry for the replay-guard persistence so a transient native read or
+// write failure (e.g. momentary disk pressure) does not silently drop a
+// processed id.
 const PROCESSED_PERSIST_MAX_ATTEMPTS = 3;
 
 // Serialized persistence chain for the processed-request-id set. ALL durable
@@ -145,7 +147,11 @@ const PROCESSED_PERSIST_MAX_ATTEMPTS = 3;
 // failure so a single bad write cannot stall every later persist.
 let processedPersistChain: Promise<void> = Promise.resolve();
 
-async function writeProcessedIds(ids: string[], epoch: number): Promise<void> {
+/** Resolves true when the ids were written. */
+async function writeProcessedIds(
+  ids: string[],
+  epoch: number
+): Promise<boolean> {
   let lastError: unknown;
   for (
     let attempt = 1;
@@ -154,13 +160,13 @@ async function writeProcessedIds(ids: string[], epoch: number): Promise<void> {
   ) {
     // A retry runs after a failed write: a wipe may have started since
     // (TASK-492). No await between this check and the write.
-    if (wipedSince(epoch)) return;
+    if (wipedSince(epoch)) return false;
     try {
       await AsyncStorage.setItem(
         STORAGE_KEYS.PROCESSED_REQUESTS,
         JSON.stringify(ids)
       );
-      return;
+      return true;
     } catch (error) {
       lastError = error;
     }
@@ -172,6 +178,27 @@ async function writeProcessedIds(ids: string[], epoch: number): Promise<void> {
     '[RemoteSignerStore] Failed to persist processed requests after retries:',
     lastError
   );
+  return false;
+}
+
+/**
+ * Try to bring the saved ids back into memory after a failed read. Gives up
+ * after the last attempt, or at once when a wipe started since `epoch`.
+ */
+async function rereadProcessedIds(epoch: number): Promise<void> {
+  for (
+    let attempt = 1;
+    attempt <= PROCESSED_PERSIST_MAX_ATTEMPTS;
+    attempt += 1
+  ) {
+    if (wipedSince(epoch)) return;
+    try {
+      await ensureKeyRead('PROCESSED_REQUESTS', epoch);
+      return;
+    } catch {
+      // Already logged.
+    }
+  }
 }
 
 function enqueueProcessedPersist(getIds: () => Set<string>): void {
@@ -182,16 +209,15 @@ function enqueueProcessedPersist(getIds: () => Set<string>): void {
     .catch(() => {})
     .then(async () => {
       if (wipedSince(epoch)) return;
-      if (unreadKeys.has('PROCESSED_REQUESTS')) {
-        try {
-          await ensureKeyRead('PROCESSED_REQUESTS', epoch);
-        } catch {
-          // Already logged. Writing now would drop the saved ids, so this one
-          // stays in memory and the next mark tries again.
-          return;
-        }
-      }
-      await writeProcessedIds(Array.from(getIds()), epoch);
+      if (unreadKeys.has('PROCESSED_REQUESTS')) await rereadProcessedIds(epoch);
+      // Write even if the saved ids still cannot be read and are replaced: a
+      // request is also refused once it is a few minutes old, so the id just
+      // signed is the one that a restart must not forget.
+      const written = await writeProcessedIds(Array.from(getIds()), epoch);
+      // Storage now holds what memory holds, so nothing is left to read. After
+      // a wipe the mark belongs to a newer load.
+      if (written && !wipedSince(epoch))
+        unreadKeys.delete('PROCESSED_REQUESTS');
     });
 }
 

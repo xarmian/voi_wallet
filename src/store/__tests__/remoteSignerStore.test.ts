@@ -1141,18 +1141,99 @@ describe('remoteSignerStore (TASK-159)', () => {
       expect(store().isRequestProcessed('old-id')).toBe(true);
     });
 
-    it('processed ids wait in memory until the saved ones can be read', async () => {
-      await launchWithFailedRead(PROCESSED_REQUESTS, 2);
+    it('a processed id is saved with the earlier ones when a later read attempt works', async () => {
+      // The launch read and the first two attempts fail.
+      await launchWithFailedRead(PROCESSED_REQUESTS, 3);
+      store().markRequestProcessed('new-id');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'new-id'])
+      );
+      expect(store().isRequestProcessed('old-id')).toBe(true);
+    });
+
+    it('a processed id is saved even when the earlier ones cannot be read', async () => {
+      // The launch read and all three attempts fail.
+      await launchWithFailedRead(PROCESSED_REQUESTS, 4);
       store().markRequestProcessed('first');
       await flush();
-      expect(setItemMock).not.toHaveBeenCalled();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['first']);
+
+      // Storage now matches memory, so the next mark has nothing to read.
+      const getItemMock = AsyncStorage.getItem as jest.Mock;
+      getItemMock.mockClear();
+      store().markRequestProcessed('second');
+      await flush();
+      expect(getItemMock).not.toHaveBeenCalled();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['first', 'second']);
+
+      // Restart: only storage survives.
+      useRemoteSignerStore.setState({
+        processedRequestIds: new Set(),
+        isInitialized: false,
+      });
+      await store().initialize();
+      for (const id of ['first', 'second'])
+        expect(store().validateRequest(makeRequest({ id }))).toEqual({
+          valid: false,
+          error: 'Request has already been processed',
+        });
+    });
+
+    it('reads the saved ids again on the next mark when the write failed too', async () => {
+      await launchWithFailedRead(PROCESSED_REQUESTS, 4);
+      for (let i = 0; i < 3; i++)
+        setItemMock.mockImplementationOnce(async () => {
+          throw new Error('disk full');
+        });
+      store().markRequestProcessed('first');
+      await flush();
+      expect(setItemMock).toHaveBeenCalledTimes(3);
       expect(stored(PROCESSED_REQUESTS)).toEqual(['old-id']);
-      expect(store().isRequestProcessed('first')).toBe(true);
 
       store().markRequestProcessed('second');
       await flush();
       expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
         new Set(['old-id', 'first', 'second'])
+      );
+    });
+
+    it('a wipe between read attempts stops them and writes nothing', async () => {
+      await launchWithFailedRead(PROCESSED_REQUESTS, Infinity);
+      const getItemMock = AsyncStorage.getItem as jest.Mock;
+      getItemMock.mockClear();
+      getItemMock.mockImplementationOnce(async () => {
+        throw new Error('read failed');
+      });
+      getItemMock.mockImplementationOnce(async () => {
+        runWipeResets();
+        throw new Error('read failed');
+      });
+      store().markRequestProcessed('new-id');
+      await flush();
+      expect(getItemMock).toHaveBeenCalledTimes(2);
+      expect(setItemMock).not.toHaveBeenCalled();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['old-id']);
+    });
+
+    it('a write from before a wipe does not hide a failed read after it', async () => {
+      await store().initialize();
+      let finishWrite: () => void = () => {};
+      setItemMock.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishWrite = resolve))
+      );
+      store().markRequestProcessed('before');
+      await flush();
+      expect(setItemMock).toHaveBeenCalledTimes(1);
+      runWipeResets();
+      await launchWithFailedRead(PROCESSED_REQUESTS, 1);
+      finishWrite();
+      await flush();
+
+      store().markRequestProcessed('after');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'after'])
       );
     });
 
