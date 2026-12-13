@@ -1,6 +1,5 @@
 import algosdk from 'algosdk';
 import { errorKind } from '@/utils/logRedaction';
-import nacl from 'tweetnacl';
 import { TransactionService, TransactionParams } from '@/services/transactions';
 import type { WalletTransaction } from '@/services/walletconnect/types';
 import {
@@ -35,6 +34,7 @@ import {
   PostQuantumUnsupportedError,
   WalletBuiltGroupExpiredError,
 } from '@/services/secure/falcon/postQuantum';
+import { isSmallOrderPublicKey, verifyEd25519 } from '@/utils/ed25519';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
   evaluateBatchEntryEligibility,
@@ -1321,7 +1321,9 @@ export class UnifiedTransactionSigner {
     const authorizer = stxn.sgnr ?? stxn.txn.sender;
     let authorized: boolean;
     try {
-      if (stxn.lsig) {
+      if (this.hasSmallOrderSigner(stxn, authorizer.publicKey)) {
+        authorized = false;
+      } else if (stxn.lsig) {
         authorized = stxn.lsig.verify(authorizer.publicKey);
       } else if (stxn.msig) {
         authorized = algosdk.verifyMultisig(
@@ -1330,7 +1332,7 @@ export class UnifiedTransactionSigner {
           authorizer.publicKey
         );
       } else {
-        authorized = nacl.sign.detached.verify(
+        authorized = verifyEd25519(
           stxn.txn.bytesToSign(),
           stxn.sig!,
           authorizer.publicKey
@@ -1345,6 +1347,26 @@ export class UnifiedTransactionSigner {
         `Transaction ${index + 1} claims to be pre-signed but its signature does not verify.`
       );
     }
+  }
+
+  /**
+   * Whether a small-order key signed the multisig or logic-sig. algosdk checks
+   * those signatures itself and accepts forged ones for such a key. A multisig
+   * member that did not sign does not count.
+   */
+  private hasSmallOrderSigner(
+    stxn: algosdk.SignedTransaction,
+    authorizerKey: Uint8Array
+  ): boolean {
+    const { msig, lsig } = stxn;
+    if (lsig?.sig && isSmallOrderPublicKey(authorizerKey)) {
+      return true;
+    }
+    return [msig, lsig?.msig, lsig?.lmsig].some((multisig) =>
+      multisig?.subsig.some(
+        ({ pk, s }) => s !== undefined && isSmallOrderPublicKey(pk)
+      )
+    );
   }
 
   /**

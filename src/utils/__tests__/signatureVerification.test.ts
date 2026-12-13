@@ -14,6 +14,11 @@
 
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import {
+  SMALL_ORDER_ADDR,
+  SMALL_ORDER_KEY,
+  forgeSignature,
+} from '@/__tests__/fixtures/smallOrderKeys';
 
 import {
   verifySignedTransaction,
@@ -257,6 +262,32 @@ describe('verifySignedTransaction', () => {
       senderAddr
     );
     expect(result.valid).toBe(false);
+  });
+});
+
+describe('verifySignedTransaction: small-order signer', () => {
+  it('rejects a forged self-payment from a small-order address', () => {
+    const paymentFor = (n: number) =>
+      makePayment(SMALL_ORDER_ADDR, { note: new Uint8Array([n]) });
+    const { n, signature } = forgeSignature((i) => paymentFor(i).bytesToSign());
+    const blob = paymentFor(n).attachSignature(SMALL_ORDER_ADDR, signature);
+
+    // Raw tweetnacl accepts exactly what the blob carries.
+    const decoded = algosdk.decodeSignedTransaction(blob);
+    expect(
+      nacl.sign.detached.verify(
+        decoded.txn.bytesToSign(),
+        decoded.sig!,
+        SMALL_ORDER_KEY
+      )
+    ).toBe(true);
+
+    const result = verifySignedTransaction(
+      Buffer.from(blob).toString('base64'),
+      SMALL_ORDER_ADDR
+    );
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/Signature verification failed/i);
   });
 });
 

@@ -34,6 +34,11 @@ import { setActiveNetworkResolver } from '@/services/network/activeNetwork';
 import algosdk from 'algosdk';
 import { errorKind } from '@/utils/logRedaction';
 import nacl from 'tweetnacl';
+import {
+  SMALL_ORDER_ADDR,
+  SMALL_ORDER_KEY,
+  forgeSignature,
+} from '@/__tests__/fixtures/smallOrderKeys';
 import { Buffer } from 'buffer';
 
 import {
@@ -1564,6 +1569,200 @@ describe('signWalletConnectBatch — session + chain binding', () => {
     expect(result.success).toBe(false);
     expect(result.error?.message).toMatch(/signature does not verify/i);
     expect(mockSignTransaction).not.toHaveBeenCalled();
+  });
+
+  describe('pre-signed by a small-order key', () => {
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+
+    /** Send `preSigned` next to an unsigned transaction of the wallet's own. */
+    async function signBesideOwn(preSigned: string) {
+      const account = accountOf('bind-smallorder-owner', AccountType.STANDARD);
+      return signer.signTransaction({
+        type: 'batch_transaction',
+        account,
+        pin: '1234',
+        walletConnectParams: {
+          transactions: [
+            { txn: preSigned },
+            { txn: unsignedB64(payOn(VOI, account.address, 1)) },
+          ],
+          reviewedSigners: [account.address],
+          sessionBinding: bindingFor(VOI, [account.address]),
+        },
+      });
+    }
+
+    async function expectRefused(preSigned: string) {
+      const result = await signBesideOwn(preSigned);
+      expect(result.success).toBe(false);
+      expect(result.error?.message).toMatch(
+        /claims to be pre-signed but its signature does not verify/i
+      );
+      expect(result.signedTransactions).toBeUndefined();
+      expect(mockSignTransaction).not.toHaveBeenCalled();
+    }
+
+    /** A 1-of-2 multisig of the small-order key and a real one. */
+    const realMember = makeAccount('bind-smallorder-member');
+    const msigAddr = algosdk
+      .multisigAddress({
+        version: 1,
+        threshold: 1,
+        addrs: [SMALL_ORDER_ADDR, realMember.addr],
+      })
+      .toString();
+    const msigSignedBy = (signatures: {
+      smallOrder?: Uint8Array;
+      real?: Uint8Array;
+    }): algosdk.EncodedMultisig => ({
+      v: 1,
+      thr: 1,
+      subsig: [
+        {
+          pk: SMALL_ORDER_KEY,
+          ...(signatures.smallOrder ? { s: signatures.smallOrder } : {}),
+        },
+        {
+          pk: realMember.pk,
+          ...(signatures.real ? { s: signatures.real } : {}),
+        },
+      ],
+    });
+
+    /** A program that pushes `n`, so each `n` is a different signed message. */
+    const programFor = (n: number) =>
+      new Uint8Array([0x01, 0x20, 0x01, n, 0x22]);
+    const ascii = (text: string) => new Uint8Array(Buffer.from(text, 'ascii'));
+    const concat = (...parts: Uint8Array[]) =>
+      new Uint8Array(Buffer.concat(parts));
+
+    it('refuses a forged single signature', async () => {
+      const txnFor = (n: number) => payOn(VOI, SMALL_ORDER_ADDR, n + 1);
+      const { n, signature } = forgeSignature((i) => txnFor(i).bytesToSign());
+      const blob = txnFor(n).attachSignature(SMALL_ORDER_ADDR, signature);
+
+      const decoded = algosdk.decodeSignedTransaction(blob);
+      expect(
+        nacl.sign.detached.verify(
+          decoded.txn.bytesToSign(),
+          decoded.sig!,
+          SMALL_ORDER_KEY
+        )
+      ).toBe(true);
+
+      await expectRefused(b64(blob));
+    });
+
+    it('refuses a multisig whose only signer is a small-order member', async () => {
+      const txnFor = (n: number) => payOn(VOI, msigAddr, n + 1);
+      const { n, signature } = forgeSignature((i) => txnFor(i).bytesToSign());
+      const blob = algosdk.encodeMsgpack(
+        new algosdk.SignedTransaction({
+          txn: txnFor(n),
+          msig: msigSignedBy({ smallOrder: signature }),
+        })
+      );
+
+      const decoded = algosdk.decodeSignedTransaction(blob);
+      const message = decoded.txn.bytesToSign();
+      expect(
+        nacl.sign.detached.verify(
+          message,
+          decoded.msig!.subsig[0].s!,
+          SMALL_ORDER_KEY
+        )
+      ).toBe(true);
+      expect(
+        algosdk.verifyMultisig(
+          message,
+          decoded.msig!,
+          algosdk.decodeAddress(msigAddr).publicKey
+        )
+      ).toBe(true);
+
+      await expectRefused(b64(blob));
+    });
+
+    it('refuses a logic-sig delegated by a small-order account', async () => {
+      const messageFor = (n: number) => concat(ascii('Program'), programFor(n));
+      const { n, signature } = forgeSignature(messageFor);
+      const lsig = new algosdk.LogicSig(programFor(n));
+      lsig.sig = signature;
+      const blob = algosdk.encodeMsgpack(
+        new algosdk.SignedTransaction({
+          txn: payOn(VOI, SMALL_ORDER_ADDR, 1),
+          lsig,
+        })
+      );
+
+      const decoded = algosdk.decodeSignedTransaction(blob);
+      expect(
+        nacl.sign.detached.verify(
+          messageFor(n),
+          decoded.lsig!.sig!,
+          SMALL_ORDER_KEY
+        )
+      ).toBe(true);
+      expect(decoded.lsig!.verify(SMALL_ORDER_KEY)).toBe(true);
+
+      await expectRefused(b64(blob));
+    });
+
+    it.each([
+      ['msig', ascii('Program')],
+      [
+        'lmsig',
+        concat(ascii('MsigProgram'), algosdk.decodeAddress(msigAddr).publicKey),
+      ],
+    ] as ['msig' | 'lmsig', Uint8Array][])(
+      'refuses a logic-sig delegated by a multisig (%s) whose only signer is a small-order member',
+      async (form, prefix) => {
+        const messageFor = (n: number) => concat(prefix, programFor(n));
+        const { n, signature } = forgeSignature(messageFor);
+        const lsig = new algosdk.LogicSig(programFor(n));
+        lsig[form] = msigSignedBy({ smallOrder: signature });
+        const blob = algosdk.encodeMsgpack(
+          new algosdk.SignedTransaction({ txn: payOn(VOI, msigAddr, 1), lsig })
+        );
+
+        const decoded = algosdk.decodeSignedTransaction(blob);
+        expect(
+          nacl.sign.detached.verify(
+            messageFor(n),
+            decoded.lsig![form]!.subsig[0].s!,
+            SMALL_ORDER_KEY
+          )
+        ).toBe(true);
+        expect(
+          decoded.lsig!.verify(algosdk.decodeAddress(msigAddr).publicKey)
+        ).toBe(true);
+
+        await expectRefused(b64(blob));
+      }
+    );
+
+    it('accepts a multisig whose small-order member did not sign', async () => {
+      const txn = payOn(VOI, msigAddr, 1);
+      const preSigned = b64(
+        algosdk.encodeMsgpack(
+          new algosdk.SignedTransaction({
+            txn,
+            msig: msigSignedBy({
+              real: nacl.sign.detached(txn.bytesToSign(), realMember.sk),
+            }),
+          })
+        )
+      );
+
+      const result = await signBesideOwn(preSigned);
+
+      expect(result.success).toBe(true);
+      const signed = result.signedTransactions as (string | null)[];
+      expect(signed).toHaveLength(2);
+      expect(signed[0]).toBe(preSigned);
+      expect(signed[1]).not.toBeNull();
+      expect(mockSignTransaction).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('accepts a genuinely pre-signed group member on the session-bound path', async () => {

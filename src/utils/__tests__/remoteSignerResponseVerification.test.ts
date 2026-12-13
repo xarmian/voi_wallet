@@ -18,6 +18,11 @@
 
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import {
+  SMALL_ORDER_ADDR,
+  SMALL_ORDER_KEY,
+  forgeSignature,
+} from '@/__tests__/fixtures/smallOrderKeys';
 
 import {
   verifyRemoteSignerResponse,
@@ -213,6 +218,32 @@ describe('verifyRemoteSignerResponse — signer identity', () => {
       request,
       response,
       makeDeps([X.addr])
+    );
+    expect(result.valid).toBe(false);
+    expect(result.error).toMatch(/does not verify/i);
+  });
+
+  it('rejects a forged signature for a paired small-order signer', async () => {
+    const paymentFor = (n: number) =>
+      payment(SMALL_ORDER_ADDR, Y.addr, 1000 + n);
+    const { n, signature } = forgeSignature((i) => paymentFor(i).bytesToSign());
+    const txn = paymentFor(n);
+    const blob = txn.attachSignature(SMALL_ORDER_ADDR, signature);
+
+    // Raw tweetnacl accepts exactly what the response carries.
+    const decoded = algosdk.decodeSignedTransaction(blob);
+    expect(
+      nacl.sign.detached.verify(
+        decoded.txn.bytesToSign(),
+        decoded.sig!,
+        SMALL_ORDER_KEY
+      )
+    ).toBe(true);
+
+    const result = await verifyRemoteSignerResponse(
+      buildRequest([txn]),
+      buildResponse([blob]),
+      makeDeps([SMALL_ORDER_ADDR])
     );
     expect(result.valid).toBe(false);
     expect(result.error).toMatch(/does not verify/i);

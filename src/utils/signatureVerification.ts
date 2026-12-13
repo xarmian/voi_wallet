@@ -6,7 +6,7 @@
  */
 
 import algosdk from 'algosdk';
-import nacl from 'tweetnacl';
+import { verifyEd25519 } from '@/utils/ed25519';
 import type {
   RemoteSignerRequest,
   RemoteSignerResponse,
@@ -116,7 +116,7 @@ export function verifySignedTransaction(
     ).publicKey;
 
     // Verify the Ed25519 signature
-    const isValid = nacl.sign.detached.verify(
+    const isValid = verifyEd25519(
       txnBytesToSign,
       signedTxn.sig,
       expectedPublicKey
@@ -195,11 +195,7 @@ export function verifyEd25519Signature(
   signature: Uint8Array,
   publicKey: Uint8Array
 ): boolean {
-  try {
-    return nacl.sign.detached.verify(message, signature, publicKey);
-  } catch {
-    return false;
-  }
+  return verifyEd25519(message, signature, publicKey);
 }
 
 /**

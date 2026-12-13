@@ -14,6 +14,11 @@
 
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import {
+  SMALL_ORDER_ADDR,
+  SMALL_ORDER_KEY,
+  forgeSignature,
+} from '@/__tests__/fixtures/smallOrderKeys';
 
 import {
   buildPairingMessage,
@@ -385,6 +390,38 @@ describe('verifyPairing — all-or-nothing & mixed-version', () => {
     ).toString('base64');
 
     expect(verifyPairing(payload).status).toBe('rejected');
+  });
+
+  it('REJECTS a forged signature for a small-order address', () => {
+    const messageFor = (n: number) =>
+      buildPairingMessage({
+        dev: DEFAULT_DEV,
+        ts: DEFAULT_TS + n,
+        accts: [{ addr: SMALL_ORDER_ADDR }],
+        addr: SMALL_ORDER_ADDR,
+      });
+    const { n, signature } = forgeSignature(messageFor);
+    expect(
+      nacl.sign.detached.verify(messageFor(n), signature, SMALL_ORDER_KEY)
+    ).toBe(true);
+
+    const result = verifyPairing({
+      v: PAIRING_VERSION,
+      t: 'pair',
+      dev: DEFAULT_DEV,
+      ts: DEFAULT_TS + n,
+      accts: [
+        {
+          addr: SMALL_ORDER_ADDR,
+          pk: pkHex(SMALL_ORDER_ADDR),
+          sig: Buffer.from(signature).toString('base64'),
+        },
+      ],
+    });
+    expect(result).toEqual({
+      status: 'rejected',
+      reason: 'Account signature failed verification',
+    });
   });
 
   it('REJECTS a mixed payload: v2 with one account missing a sig', () => {
