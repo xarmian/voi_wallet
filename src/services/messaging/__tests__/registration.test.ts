@@ -73,6 +73,7 @@ import { deriveChatKey } from '../chatKeys';
 import { createKeyRegistrationNote } from '../keyRegistry';
 import { messagingNetworkId } from '../messagingNetwork';
 import {
+  assertSignedRegistration,
   buildRegistrationGroup,
   type BuiltRegistration,
 } from '../registration';
@@ -193,29 +194,26 @@ const SIGNERS = [
   ],
 ] as const;
 
+type Request = Parameters<typeof buildRegistrationGroup>[0];
+const build = (changes: Partial<Request> = {}) =>
+  buildRegistrationGroup({
+    account: ME.addr,
+    auth: ME.addr,
+    next: myKey,
+    scheme: 'ed25519',
+    ...changes,
+  });
+/** Build for `account`, signed for by `auth`, with the key `auth` gives. */
+const buildFor = (account: string, auth: string) => {
+  if (auth !== account) authOf[account] = auth;
+  const isFalcon = auth === falconAddress;
+  const scheme = isFalcon ? 'falcon1024' : 'ed25519';
+  const { sk } = auth === ME.addr ? ME : SIGNER;
+  const next = deriveChatKey(isFalcon ? ENTROPY : seedOf(sk), scheme, account);
+  return build({ account, auth, next, scheme });
+};
+
 describe('a registration group', () => {
-  type Request = Parameters<typeof buildRegistrationGroup>[0];
-  const build = (changes: Partial<Request> = {}) =>
-    buildRegistrationGroup({
-      account: ME.addr,
-      auth: ME.addr,
-      next: myKey,
-      scheme: 'ed25519',
-      ...changes,
-    });
-  /** Build for `account`, signed for by `auth`, with the key `auth` gives. */
-  const buildFor = (account: string, auth: string) => {
-    if (auth !== account) authOf[account] = auth;
-    const isFalcon = auth === falconAddress;
-    const scheme = isFalcon ? 'falcon1024' : 'ed25519';
-    const { sk } = auth === ME.addr ? ME : SIGNER;
-    const next = deriveChatKey(
-      isFalcon ? ENTROPY : seedOf(sk),
-      scheme,
-      account
-    );
-    return build({ account, auth, next, scheme });
-  };
   let register: jest.SpyInstance;
   const expectRefused = async (building: Promise<unknown>, reason: RegExp) => {
     expect((await errorOf(building)).message).toMatch(reason);
@@ -396,5 +394,60 @@ describe('a registration group', () => {
       return params;
     });
     await expectRefused(build({ next }), /^Not a usable/);
+  });
+});
+
+describe('a signed registration', () => {
+  let built: BuiltRegistration;
+  const expectRefused = (signed: Uint8Array[]) =>
+    expect(() => assertSignedRegistration(built, signed)).toThrow(
+      /Nothing was sent/
+    );
+  beforeEach(async () => {
+    built = await buildFor(ME.addr, SIGNER.addr);
+  });
+
+  it.each(SIGNERS)('is accepted from %s', async (_name, account, auth) => {
+    built = await buildFor(account(), auth());
+    const signed = await sign(built);
+    expect(() => assertSignedRegistration(built, signed)).not.toThrow();
+  });
+
+  it('is refused when another key signed either transaction', async () => {
+    const [v1, v3] = await sign(built);
+    // The account's own key leaves the signer unnamed.
+    for (const signer of [OTHER.addr, ME.addr, falconAddress]) {
+      const [otherV1, otherV3] = await sign(built, signer);
+      expectRefused([otherV1, v3]);
+      expectRefused([v1, otherV3]);
+    }
+  });
+
+  it('is refused when either note changed', async () => {
+    const [v1, v3] = await sign(built);
+    const [changedV1, changedV3] = await sign({
+      ...built,
+      transactions: built.transactions.map((unsigned) => {
+        const txn = decode(unsigned);
+        txn.note[40] ^= 1;
+        return encode(txn);
+      }),
+    });
+    expectRefused([changedV1, v3]);
+    expectRefused([v1, changedV3]);
+  });
+
+  it('is refused in another order, or with one missing or added', async () => {
+    const [v1, v3] = await sign(built);
+    expectRefused([v3, v1]);
+    expectRefused([v1]);
+    expectRefused([v1, v3, v3]);
+  });
+
+  it('is refused without a signature', async () => {
+    const [v1, v3] = await sign(built);
+    const { txn, sgnr } = algosdk.decodeSignedTransaction(v3);
+    const unsigned = new algosdk.SignedTransaction({ txn, sgnr });
+    expectRefused([v1, algosdk.encodeMsgpack(unsigned)]);
   });
 });

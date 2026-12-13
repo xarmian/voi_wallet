@@ -170,3 +170,30 @@ export async function buildRegistrationGroup({
     lastValid: txns[0].lastValid,
   };
 }
+
+/**
+ * Throws unless `signed` is the group that was built, signed by the key its
+ * v3 note names. Call it before the group is submitted: after a rekey the
+ * wallet signs with the new key, and the note would still name the old one.
+ */
+export function assertSignedRegistration(
+  built: BuiltRegistration,
+  signed: readonly Uint8Array[]
+): void {
+  const isBuilt =
+    signed.length === built.transactions.length &&
+    signed.every((blob, i) => {
+      const { txn, sig, pqsig, sgnr } = algosdk.decodeSignedTransaction(blob);
+      const unsigned = algosdk.encodeUnsignedTransaction(txn);
+      return (
+        algosdk.bytesToBase64(unsigned) === built.transactions[i] &&
+        // The signer is named only when it isn't the sender.
+        (sgnr ?? txn.sender).toString() === built.auth &&
+        !!(sig ?? pqsig)
+      );
+    });
+  if (!isBuilt)
+    throw new Error(
+      'The signed chat key transactions are not the ones that were reviewed. Nothing was sent.'
+    );
+}
