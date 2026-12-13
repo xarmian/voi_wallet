@@ -25,6 +25,7 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
 }));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
+jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 jest.mock('../chatKeyRecords', () => ({
   readAuthAddress: (address: string) => mockReadAuthAddress(address),

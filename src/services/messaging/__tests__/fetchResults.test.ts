@@ -31,6 +31,7 @@ jest.mock('@/services/network', () => ({
   },
 }));
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
+jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: {},
 }));

@@ -33,7 +33,7 @@ import { useActiveAccount } from '@/store/walletStore';
 import { useMessagingSigner } from './useMessagingSigner';
 import { useOlderMessages } from './useOlderMessages';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
-import { Message, MESSAGE_FEE_MICRO } from '@/services/messaging/types';
+import { Message, MessageFeeChangedError } from '@/services/messaging/types';
 import MessagingService, {
   isMessagingKeyRegistered,
 } from '@/services/messaging';
@@ -44,6 +44,10 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { formatAddress } from '@/utils/address';
 import MessageBubble from '@/components/social/MessageBubble';
 import MessageInput from '@/components/social/MessageInput';
+import {
+  formatMessageFee,
+  type MessageFee,
+} from '@/components/social/messageFee';
 import MessagingInfoModal from '@/components/social/MessagingInfoModal';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
@@ -100,6 +104,10 @@ function Chat() {
   const [recipientStatus, setRecipientStatus] = useState<KeyStatus>('checking');
   const [senderStatus, setSenderStatus] = useState<KeyStatus>('checking');
   const [isRegistering, setIsRegistering] = useState(false);
+  const [accountFee, setAccountFee] = useState<{
+    address: string;
+    fee: MessageFee;
+  } | null>(null);
   const flatListRef = useRef<FlatList>(null);
   // Placeholder ids with a send in flight (TASK-454).
   const inFlightRef = useRef(new Set<string>());
@@ -117,6 +125,10 @@ function Chat() {
   const activeAccount = useActiveAccount();
   const signer = useMessagingSigner(activeAccount);
   const { canUseMessaging } = signer;
+  const messageFee: MessageFee =
+    accountFee && accountFee.address === activeAccount?.address
+      ? accountFee.fee
+      : 'checking';
   const thread = useThread(friendAddress);
   const {
     fetchThreadMessages,
@@ -144,8 +156,8 @@ function Chat() {
   // Messages sorted newest first for inverted FlatList
   const messages = thread?.messages.slice().reverse() || [];
 
-  // Check if sender and recipient can use messaging. Runs on focus and from
-  // Retry; each run ends the one before it.
+  // Check if sender and recipient can use messaging, and what a message
+  // costs. Runs on focus and from Retry; each run ends the one before it.
   const endRunRef = useRef<() => void>(() => {});
   const startRun = useCallback(() => {
     endRunRef.current();
@@ -153,8 +165,20 @@ function Chat() {
     endRunRef.current = () => {
       cancelled = true;
     };
+    const loadFee = async (address: string) => {
+      setAccountFee({ address, fee: 'checking' });
+      let fee: MessageFee;
+      try {
+        fee = await MessagingService.getMessageFee(address);
+      } catch (error) {
+        console.error('Failed to check the message fee:', redactError(error));
+        fee = 'unavailable';
+      }
+      if (!cancelled) setAccountFee({ address, fee });
+    };
     const initializeChat = async () => {
       if (activeAccount?.address) {
+        loadFee(activeAccount.address);
         setSenderStatus('checking');
         setRecipientStatus('checking');
 
@@ -250,7 +274,8 @@ function Chat() {
         return;
       }
 
-      if (!canUseMessaging) return;
+      // The fee on screen at the tap is the most this send may cost.
+      if (!canUseMessaging || typeof messageFee !== 'bigint') return;
 
       // The store may switch accounts while a send is in flight. Its
       // completion then belongs to an account the store no longer holds, so
@@ -317,7 +342,7 @@ function Chat() {
           content,
           timestamp: Date.now(),
           status: 'pending',
-          fee: MESSAGE_FEE_MICRO,
+          fee: Number(messageFee),
         };
         addPendingMessage(pendingMessage);
       } else {
@@ -331,6 +356,7 @@ function Chat() {
             senderAddress: activeAccount.address,
             recipientAddress: friendAddress,
             content,
+            maxFee: messageFee,
           },
           undefined // No PIN needed after wallet unlock
         );
@@ -360,7 +386,16 @@ function Chat() {
         if (holdsSender()) {
           useMessagesStore.getState().failPendingMessage(tempId);
         }
-        if (!isRetry) {
+        if (error instanceof MessageFeeChangedError && holdsSender()) {
+          const { fee } = error;
+          setAccountFee((shown) =>
+            shown?.address === sender ? { address: sender, fee } : shown
+          );
+          Alert.alert(
+            'Message Fee Changed',
+            `Each message now costs ${formatMessageFee(fee)}. Your message was not sent. Tap it to retry at this fee.`
+          );
+        } else if (!isRetry) {
           // Only show alert for first-time sends, not retries
           Alert.alert(
             'Message Failed',
@@ -379,6 +414,7 @@ function Chat() {
     },
     [
       canUseMessaging,
+      messageFee,
       activeAccount?.address,
       friendAddress,
       addPendingMessage,
@@ -586,6 +622,8 @@ function Chat() {
         <MessageInput
           onSend={handleSend}
           isSending={isSending}
+          fee={messageFee}
+          onRetryFee={startRun}
           disabled={
             !activeAccount?.address ||
             !canUseMessaging ||

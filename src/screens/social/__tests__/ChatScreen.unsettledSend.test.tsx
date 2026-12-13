@@ -70,7 +70,7 @@ jest.mock('../MessagingSignerNotice', () => ({
 }));
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
-  default: { sendMessage: jest.fn() },
+  default: { sendMessage: jest.fn(), getMessageFee: async () => 1000n },
   isMessagingKeyRegistered: async () => true,
 }));
 jest.mock('@react-navigation/native', () => ({

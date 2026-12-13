@@ -5,8 +5,8 @@ import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
  * them before any key is read. A WalletConnect batch (bound to a session)
  * opts in and plans a post-quantum signer's entries for signing (declining
  * only a signer that can't sign here); an in-app batch (swaps, claims)
- * refuses whole; the remote-signer signer role, messaging and
- * SimplifiedKeyManager refuse.
+ * refuses whole; the remote-signer signer role, registering a messaging key
+ * and SimplifiedKeyManager refuse. Sending a chat message opts in.
  *
  * Storage is mocked so each test can assert that no key was read.
  */
@@ -197,9 +197,6 @@ beforeEach(() => {
   );
 });
 
-const noFalconKeyRead = () =>
-  expect(mockGetPrivateKey).not.toHaveBeenCalledWith('pq-1', expect.anything());
-
 describe('batch eligibility', () => {
   it("a post-quantum sender that can't sign here is declined as 'post-quantum-unsupported', with copy", () => {
     const eligibility = evaluateBatchEntryEligibility({
@@ -378,25 +375,29 @@ describe('messaging', () => {
     expect(mockSubmit).not.toHaveBeenCalled();
   });
 
-  it('an account rekeyed to a post-quantum record cannot send a message', async () => {
-    const keyRegistry = require('@/services/messaging/keyRegistry');
-    const registered = jest
-      .spyOn(keyRegistry, 'isMessagingKeyRegistered')
-      .mockResolvedValue(true);
-    const lookup = jest
-      .spyOn(keyRegistry, 'getMessagingPublicKey')
-      .mockResolvedValue(new Uint8Array(32).fill(2));
+  it('an account rekeyed to a post-quantum record sends a message with the opt-in', async () => {
+    const readState = jest
+      .spyOn(require('@/services/messaging/chatKeyRecords'), 'readChatKeyState')
+      .mockResolvedValue({
+        kind: 'v1-only',
+        publicKey: new Uint8Array(32).fill(2),
+      });
+    const signTransaction = jest
+      .spyOn(SecureKeyManager, 'signTransaction')
+      .mockResolvedValue(new Uint8Array([9]));
+    mockSubmit.mockResolvedValue({ txId: 'TX', confirmed: true });
     const messaging = require('@/services/messaging').default;
-    await expect(
-      messaging.sendMessage(
-        { senderAddress: S, recipientAddress: E, content: 'hi' },
-        '1234'
-      )
-    ).rejects.toThrow(POST_QUANTUM_UNSUPPORTED_COPY);
-    noFalconKeyRead();
-    expect(mockSubmit).not.toHaveBeenCalled();
-    registered.mockRestore();
-    lookup.mockRestore();
+    await messaging.sendMessage(
+      { senderAddress: S, recipientAddress: E, content: 'hi', maxFee: 3000n },
+      '1234'
+    );
+    expect(signTransaction).toHaveBeenCalledTimes(1);
+    expect(signTransaction.mock.calls[0][5]).toEqual({
+      allowPostQuantum: true,
+    });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+    readState.mockRestore();
+    signTransaction.mockRestore();
   });
 });
 

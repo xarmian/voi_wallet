@@ -11,13 +11,15 @@
  * with fallback to indexer if MIMIR is unavailable.
  */
 
-import type algosdk from 'algosdk';
+import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
 import { TransactionService, TransactionParams } from '@/services/transactions';
+import { senderFeeParams } from '@/services/transactions/pqFees';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
 import { withTimeout } from '@/utils/withTimeout';
@@ -37,8 +39,10 @@ import {
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import {
+  ChatKeyOutOfDateError,
   EncryptedMessagePayloadV2,
   Message,
+  MessageFeeChangedError,
   SendMessageRequest,
   SendMessageResult,
   MESSAGE_FEE_MICRO,
@@ -47,9 +51,9 @@ import {
 import {
   encryptMessageV2,
   createMessageNoteV2,
+  getPublicKeyFromAddress,
   parseMessageNoteAny,
   verifySender,
-  extractPublicKeyFromSecret,
 } from './crypto';
 import {
   decryptWithRing,
@@ -58,7 +62,11 @@ import {
   type KeyRing,
   type RingKey,
 } from './chatKeys';
-import { readAuthAddress, readChatKeyRecords } from './chatKeyRecords';
+import {
+  readAuthAddress,
+  readChatKeyRecords,
+  readChatKeyState,
+} from './chatKeyRecords';
 import {
   deriveMessagingKeyPairFromSecret,
   deriveSignatureKey,
@@ -75,7 +83,6 @@ import {
   lookupMessagingKey,
   registerMessagingKey,
   isMessagingKeyRegistered,
-  getMessagingPublicKey,
 } from './keyRegistry';
 import { drainByCursor, type DrainStop } from './pagination';
 
@@ -261,6 +268,42 @@ const oldestRoundOf = (rounds: (number | bigint | undefined)[]) =>
   }, null);
 
 /**
+ * The payment in `txns` if it is exactly the message in `params`, at no more
+ * than `maxFee`. A message has no review screen, so this is what decides that
+ * the transaction may be signed.
+ *
+ * @throws MessageFeeChangedError if only the fee is wrong
+ */
+function assertMessagePayment(
+  txns: algosdk.Transaction[],
+  params: TransactionParams & { networkId: string; note: string },
+  maxFee: bigint
+): algosdk.Transaction {
+  const [txn] = txns;
+  const { genesisHash } = getNetworkConfig(params.networkId);
+  const holds = (field: Uint8Array | undefined, expected: Buffer) =>
+    !!field && expected.equals(field);
+  const isMessage =
+    txns.length === 1 &&
+    txn.type === algosdk.TransactionType.pay &&
+    txn.group === undefined &&
+    txn.sender.toString() === params.from &&
+    txn.payment?.receiver.toString() === params.to &&
+    txn.payment.amount === 0n &&
+    txn.payment.closeRemainderTo === undefined &&
+    txn.rekeyTo === undefined &&
+    txn.lease === undefined &&
+    holds(txn.note, Buffer.from(params.note)) &&
+    holds(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
+  if (!isMessage)
+    throw new Error(
+      "The transaction doesn't match this message. Nothing was sent."
+    );
+  if (txn.fee <= maxFee) return txn;
+  throw new MessageFeeChangedError(txn.fee);
+}
+
+/**
  * MessagingService handles all messaging operations.
  * Uses singleton pattern for consistent state.
  */
@@ -277,25 +320,43 @@ export class MessagingService {
   }
 
   /**
-   * Get the message fee in microVOI
+   * What a message costs `address` now, in microVOI. When the network charges
+   * by size this is the minimum: the size is known only once a message is
+   * built, and `sendMessage` then gives the exact fee.
+   *
+   * @throws Error if the fee could not be read
    */
-  getMessageFee(): number {
-    return MESSAGE_FEE_MICRO;
+  async getMessageFee(address: string): Promise<bigint> {
+    const networkId = messagingNetworkId();
+    const { params } = await senderFeeParams(
+      NetworkService.getInstance(networkId),
+      address,
+      networkId
+    );
+    // Otherwise `fee` is the rate per byte.
+    return BigInt(params.flatFee ? params.fee : params.minFee);
   }
 
   /**
    * Send an encrypted message to a recipient using v2 encryption.
    *
-   * @param request - Message send request containing recipient, content, and sender
-   * @param pin - Optional PIN for key decryption
+   * Both accounts' chat keys are read from the network first, and the message
+   * is encrypted to the key that this read gave.
+   *
+   * @param request - Who sends what to whom, and the fee shown to the user
+   * @param pin - Optional PIN for transaction signing
    * @returns Transaction ID and created message object
-   * @throws Error if recipient hasn't registered their messaging key
-   * @throws MessagingKeyUnavailableError if either key lookup got no answer
+   * @throws Error if either account hasn't registered a messaging key
+   * @throws ChatKeyOutOfDateError if either account must register again
+   * @throws MessagingKeyUnavailableError if either key could not be read
+   * @throws MessageFeeChangedError if the fee is above `request.maxFee`
    */
   async sendMessage(
     request: SendMessageRequest,
     pin?: string
   ): Promise<SendMessageResult> {
+    const { senderAddress, recipientAddress, content, maxFee } = request;
+
     // Get the current wallet and find the sender account
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     if (!wallet) {
@@ -303,98 +364,89 @@ export class MessagingService {
     }
 
     const account = wallet.accounts.find(
-      (acc) => acc.address === request.senderAddress
+      (acc) => acc.address === senderAddress
     );
     if (!account) {
       throw new Error('Sender account not found');
-    }
-    // No messaging key derives from a post-quantum account's Falcon entropy.
-    if (isPostQuantumRecord(account)) {
-      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
-    }
-
-    // Verify sender has registered their messaging key (defense in depth)
-    const senderRegistered = await isMessagingKeyRegistered(
-      request.senderAddress
-    );
-    if (!senderRegistered) {
-      throw new Error(
-        'You must register for encrypted messaging before sending messages. Please enable messaging first.'
-      );
-    }
-
-    // Look up recipient's messaging public key
-    const recipientMessagingKey = await getMessagingPublicKey(
-      request.recipientAddress
-    );
-    if (!recipientMessagingKey) {
-      throw new Error(
-        'Recipient has not registered for encrypted messaging. They must enable messaging first.'
-      );
     }
 
     // Signs on the messaging network, and only while it is active.
     const networkId = messagingNetworkId();
     assertActiveNetwork(networkId);
 
-    // Get the private key to extract sender's public key
-    const privateKey = await AccountSecureStorage.getPrivateKey(
-      account.id,
-      pin
+    const [sender, recipient] = await Promise.all([
+      readChatKeyState(senderAddress, { fresh: true }),
+      readChatKeyState(recipientAddress, { fresh: true }),
+    ]);
+    if (sender.kind === 'none') {
+      throw new Error(
+        'You must register for encrypted messaging before sending messages. Please enable messaging first.'
+      );
+    }
+    if (sender.kind === 'out-of-date') {
+      throw new ChatKeyOutOfDateError('sender');
+    }
+    if (recipient.kind === 'none') {
+      throw new Error(
+        'Recipient has not registered for encrypted messaging. They must enable messaging first.'
+      );
+    }
+    if (recipient.kind === 'out-of-date') {
+      throw new ChatKeyOutOfDateError('recipient');
+    }
+
+    // The network may have changed during the reads.
+    assertActiveNetwork(networkId);
+
+    // Encrypt the message using v2 scheme
+    const encryptedPayload = await encryptMessageV2(
+      content,
+      getPublicKeyFromAddress(senderAddress),
+      recipient.publicKey
     );
 
-    try {
-      // Extract sender's Ed25519 public key for identification
-      const senderPublicKey = extractPublicKeyFromSecret(privateKey);
+    // Build transaction params with 0 amount (just paying the fee)
+    const params = {
+      from: senderAddress,
+      to: recipientAddress,
+      amount: 0,
+      note: createMessageNoteV2(encryptedPayload),
+      assetType: 'voi' as const,
+      networkId,
+    };
 
-      // Encrypt the message using v2 scheme
-      const encryptedPayload = await encryptMessageV2(
-        request.content,
-        senderPublicKey,
-        recipientMessagingKey
-      );
+    // Send the transaction. `confirmed` reflects whether the note tx actually
+    // confirmed within the wait window; propagate it so a submitted-but-
+    // unconfirmed message shows as pending instead of a premature "confirmed".
+    let fee = 0n;
+    const { txId, confirmed } = await TransactionService.sendTransaction(
+      params,
+      account as unknown as WalletAccount,
+      pin,
+      undefined,
+      {
+        allowPostQuantum: true,
+        beforeSign: (txns) => {
+          fee = assertMessagePayment(txns, params, maxFee).fee;
+        },
+      }
+    );
 
-      // Create ARC-2 compliant note
-      const noteString = createMessageNoteV2(encryptedPayload);
+    // Create the message object
+    const message: Message = {
+      id: txId,
+      threadId: recipientAddress,
+      direction: 'sent',
+      content,
+      timestamp: encryptedPayload.t,
+      // Don't claim confirmation the network hasn't given us; a pending
+      // message resolves to confirmed when the thread is next loaded from
+      // chain (the receive path parses on-chain txns as confirmed).
+      status: confirmed ? 'confirmed' : 'pending',
+      fee: Number(fee),
+    };
 
-      // Build transaction params with 0 amount (just paying the fee)
-      const params: TransactionParams = {
-        from: request.senderAddress,
-        to: request.recipientAddress,
-        amount: 0,
-        note: noteString,
-        assetType: 'voi',
-        networkId,
-      };
-
-      // Send the transaction. `confirmed` reflects whether the note tx actually
-      // confirmed within the wait window; propagate it so a submitted-but-
-      // unconfirmed message shows as pending instead of a premature "confirmed".
-      const { txId, confirmed } = await TransactionService.sendTransaction(
-        params,
-        account as unknown as WalletAccount,
-        pin
-      );
-
-      // Create the message object
-      const message: Message = {
-        id: txId,
-        threadId: request.recipientAddress,
-        direction: 'sent',
-        content: request.content,
-        timestamp: encryptedPayload.t,
-        // Don't claim confirmation the network hasn't given us; a pending
-        // message resolves to confirmed when the thread is next loaded from
-        // chain (the receive path parses on-chain txns as confirmed).
-        status: confirmed ? 'confirmed' : 'pending',
-        fee: MESSAGE_FEE_MICRO,
-      };
-
-      return { txId, message };
-    } finally {
-      // Always zero-fill the private key
-      privateKey.fill(0);
-    }
+    return { txId, message };
   }
 
   /**

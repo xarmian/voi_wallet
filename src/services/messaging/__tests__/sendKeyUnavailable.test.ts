@@ -23,6 +23,7 @@ jest.mock('@/services/transactions', () => ({
     sendTransaction: (...args: unknown[]) => mockSendTransaction(...args),
   },
 }));
+jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
 // The indexer's answer for each address.
@@ -31,11 +32,17 @@ jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
       getIndexerClient: () => ({
-        lookupAccountTransactions: (address: string) => {
+        searchForTransactions: () => {
+          let searched: string;
           const query: Record<string, unknown> = {
-            txType: () => query,
+            address: (address: string) => {
+              searched = address;
+              return query;
+            },
+            addressRole: () => query,
+            notePrefix: () => query,
             limit: () => query,
-            do: () => mockIndexer(address),
+            do: () => mockIndexer(searched),
           };
           return query;
         },
@@ -62,11 +69,11 @@ const registrationOf = (address: string) => ({
       id: 'REG',
       sender: address,
       paymentTransaction: { receiver: address },
-      confirmedRound: 9,
-      roundTime: 1,
-      note: Buffer.from(
+      confirmedRound: 9n,
+      intraRoundOffset: 0,
+      note: new TextEncoder().encode(
         createKeyRegistrationNote(new Uint8Array(32).fill(5))
-      ).toString('base64'),
+      ),
     },
   ],
 });
@@ -76,7 +83,8 @@ const send = () =>
       senderAddress: SENDER.addr,
       recipientAddress: RECIPIENT.addr,
       content: 'hello',
-    } as never)
+      maxFee: 1000n,
+    })
     .catch((e: unknown) => e);
 
 beforeEach(() => {
@@ -105,7 +113,7 @@ describe.each([
 
     const error = await send();
 
-    expect(mockIndexer).toHaveBeenLastCalledWith(unavailable);
+    expect(mockIndexer).toHaveBeenCalledWith(unavailable);
     expect(error).toBeInstanceOf(MessagingKeyUnavailableError);
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
     expect(mockSendTransaction).not.toHaveBeenCalled();

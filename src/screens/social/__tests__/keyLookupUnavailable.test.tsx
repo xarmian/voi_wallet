@@ -29,6 +29,7 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     isKeyRegistered: (address: string) => mockRegistered(address),
+    getMessageFee: async () => 1000n,
     getKeyRing: async () => ({
       current: { pk: 'K' },
       previous: [],

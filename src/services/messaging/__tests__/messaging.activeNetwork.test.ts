@@ -30,20 +30,16 @@ jest.mock('@/services/transactions', () => ({
     sendTransaction: (...args: unknown[]) => mockSendTransaction(...args),
   },
 }));
+jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
-const mockIsRegistered = jest.fn(async () => true);
-const mockGetMessagingPublicKey = jest.fn(async () => new Uint8Array(32));
-jest.mock('../keyRegistry', () => {
-  const actual = jest.requireActual('../keyRegistry');
-  return {
-    ...actual,
-    isMessagingKeyRegistered: (...args: unknown[]) =>
-      mockIsRegistered(...(args as [])),
-    getMessagingPublicKey: (...args: unknown[]) =>
-      mockGetMessagingPublicKey(...(args as [])),
-  };
-});
+const mockReadState = jest.fn(async () => ({
+  kind: 'v1-only',
+  publicKey: new Uint8Array(32),
+}));
+jest.mock('../chatKeyRecords', () => ({
+  readChatKeyState: (...args: unknown[]) => mockReadState(...(args as [])),
+}));
 
 import messagingService from '../index';
 import { registerMessagingKey } from '../keyRegistry';
@@ -64,7 +60,8 @@ const send = () =>
     senderAddress: SENDER.addr,
     recipientAddress: RECIPIENT.addr,
     content: 'hello',
-  } as never);
+    maxFee: 1000n,
+  });
 const register = () =>
   registerMessagingKey(new Uint8Array(32).fill(5), walletAccount as never);
 
@@ -95,6 +92,7 @@ describe.each([
     expect((error as Error).message).toBe(
       'The network changed to Algorand. Nothing was signed or sent.'
     );
+    expect(mockReadState).not.toHaveBeenCalled();
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
     expect(mockSendTransaction).not.toHaveBeenCalled();
   });
@@ -108,10 +106,10 @@ describe.each([
   });
 });
 
-it('a switch during the recipient lookup stops the send before the key is read', async () => {
-  mockGetMessagingPublicKey.mockImplementationOnce(async () => {
+it('a switch during the chat key reads stops the send before the key is read', async () => {
+  mockReadState.mockImplementationOnce(async () => {
     active = ALGO;
-    return new Uint8Array(32);
+    return { kind: 'v1-only', publicKey: new Uint8Array(32) };
   });
   await expect(send()).rejects.toBeInstanceOf(NetworkChangedError);
   expect(mockGetPrivateKey).not.toHaveBeenCalled();

@@ -90,6 +90,32 @@ export interface SendMessageRequest {
   content: string;
   /** Sender's wallet address */
   senderAddress: string;
+  /** The fee shown to the user, in microVOI. A higher one is not signed. */
+  maxFee: bigint;
+}
+
+/** The message costs more than the user was shown. Nothing was sent. */
+export class MessageFeeChangedError extends Error {
+  /** @param fee - What the message costs now, in microVOI */
+  constructor(readonly fee: bigint) {
+    super('The network fee changed. Nothing was sent.');
+    this.name = 'MessageFeeChangedError';
+  }
+}
+
+/**
+ * The account's newest chat key is not from its current auth key, so it must
+ * register again before anyone can encrypt to it. Nothing was sent.
+ */
+export class ChatKeyOutOfDateError extends Error {
+  constructor(readonly party: 'sender' | 'recipient') {
+    super(
+      party === 'sender'
+        ? 'Your chat key is out of date. Nothing was sent.'
+        : "This contact changed keys and hasn't updated chat yet. Nothing was sent."
+    );
+    this.name = 'ChatKeyOutOfDateError';
+  }
 }
 
 /**
