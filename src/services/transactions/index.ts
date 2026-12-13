@@ -865,26 +865,46 @@ export class TransactionService {
   /**
    * @param options - `signal` cancels; the post-quantum opt-in is the
    *   caller's, threaded to the signer: the send paths that support a Falcon
-   *   signer pass it, and every other caller (messaging) leaves it out, so a
-   *   Falcon signer refuses before any key read.
+   *   signer pass it, and for every other caller a Falcon signer refuses
+   *   before any key read. `beforeSign` is called once, after the build and
+   *   before any signing, with the transactions that are then signed. It must
+   *   be synchronous. What it throws ends the send and reaches the caller as
+   *   it is.
    */
   static async sendTransaction(
     params: TransactionParams,
     account: Pick<WalletAccount, 'address' | 'type'>,
     pin?: string,
     callbacks?: SignProgressCallbacks,
-    options?: { signal?: AbortSignal; allowPostQuantum?: true }
+    options?: {
+      signal?: AbortSignal;
+      allowPostQuantum?: true;
+      beforeSign?: (txns: algosdk.Transaction[]) => void;
+    }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
     const wipeEpochAtStart = wipeEpoch();
     // The network the send is built for; it is submitted only while active.
     const sendNetworkId = params.networkId ?? getActiveNetworkId();
     let submitted = false;
+    let refusedBeforeSign = false;
     try {
       const cacheKey = await TransactionService.transactionCacheKeyFor(params);
 
       // Build the transaction
       const unsignedTxn = await TransactionService.buildTransaction(params);
+
+      // Nothing from here to the signature builds or changes a transaction.
+      try {
+        options?.beforeSign?.(
+          'transactions' in unsignedTxn
+            ? unsignedTxn.transactions
+            : [unsignedTxn.txn]
+        );
+      } catch (error) {
+        refusedBeforeSign = true;
+        throw error;
+      }
 
       // Sign the transaction with recovery-aware handling
       const signedTxnBlob =
@@ -940,6 +960,8 @@ export class TransactionService {
 
       return { txId, confirmed };
     } catch (error) {
+      // The caller's own refusal goes back to it.
+      if (refusedBeforeSign) throw error;
       // A failure after Cancel, before the send, is the cancellation's.
       if (!submitted && options?.signal?.aborted) throw error;
       // So is a network switch before the send, which keeps its own text.
