@@ -265,15 +265,19 @@ function Chat() {
     markThreadAsRead,
   ]);
 
-  // Scroll to bottom when new message arrives
+  // Scroll to the bottom when a new message arrives, not when older ones load
+  const newestId = messages[0]?.id;
+  const shownRef = useRef<{ count: number; newestId?: string }>({ count: 0 });
   useEffect(() => {
-    if (messages.length > 0) {
+    const before = shownRef.current;
+    shownRef.current = { count: messages.length, newestId };
+    if (messages.length > before.count && newestId !== before.newestId) {
       // Small delay to ensure FlatList has rendered
       setTimeout(() => {
         flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
       }, 100);
     }
-  }, [messages.length]);
+  }, [messages.length, newestId]);
 
   // Send a message (used for both new messages and retries)
   const sendMessageAsync = useCallback(

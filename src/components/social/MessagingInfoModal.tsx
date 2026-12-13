@@ -87,6 +87,8 @@ export default function MessagingInfoModal({
         <BlurredContainer
           style={styles.modal}
           borderRadius={theme.borderRadius.xl}
+          // Solid, so that the chat behind doesn't show through the text.
+          backgroundColor={theme.colors.modalBackground}
         >
           <View style={{ maxHeight }}>
             {/* Header */}

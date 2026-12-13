@@ -4,7 +4,7 @@
  * the chat. The store is faked.
  */
 import React from 'react';
-import { Text as MockText } from 'react-native';
+import { FlatList, Text as MockText } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import ChatScreen from '../ChatScreen';
 
@@ -181,4 +181,26 @@ it.each([
   await act(async () => answer({ ...cutShort(5), hasMore: false }));
   await reachEnd(view);
   expect(starts()).toEqual([20]);
+});
+
+it('keep the reader in place, unlike a new message', async () => {
+  jest.useFakeTimers();
+  const scroll = jest
+    .spyOn(FlatList.prototype, 'scrollToOffset')
+    .mockImplementation(() => {});
+  const view = await render(<ChatScreen />);
+  const shows = async (messages: object[]) => {
+    mockMessages = messages;
+    await view.rerender(<ChatScreen />);
+    await act(async () => jest.advanceTimersByTime(200));
+    const times = scroll.mock.calls.length;
+    scroll.mockClear();
+    return times;
+  };
+  expect(await shows(mockMessages)).toBe(1);
+  const older = [message('OLDER', 30), ...mockMessages];
+  expect(await shows(older)).toBe(0);
+  expect(await shows([...older, message('NEWEST', 60)])).toBe(1);
+  jest.useRealTimers();
+  scroll.mockRestore();
 });
