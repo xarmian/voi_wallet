@@ -22,12 +22,15 @@ interface MessageBubbleProps {
   message: Message;
   isOwn: boolean;
   onRetry?: (message: Message) => void;
+  /** False while nothing can be sent. */
+  canRetry?: boolean;
 }
 
 export default function MessageBubble({
   message,
   isOwn,
   onRetry,
+  canRetry = true,
 }: MessageBubbleProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -156,7 +159,7 @@ export default function MessageBubble({
       ]}
     >
       {/* Failed message indicator with retry button */}
-      {isFailed && isOwn && (
+      {isFailed && isOwn && canRetry && (
         <TouchableOpacity
           style={styles.retryButton}
           onPress={handleRetry}
@@ -210,7 +213,9 @@ export default function MessageBubble({
             {renderStatusIcon()}
           </View>
           {isFailed && isOwn && (
-            <Text style={styles.failedText}>Failed to send. Tap to retry.</Text>
+            <Text style={styles.failedText}>
+              Failed to send.{canRetry && ' Tap to retry.'}
+            </Text>
           )}
         </Pressable>
 

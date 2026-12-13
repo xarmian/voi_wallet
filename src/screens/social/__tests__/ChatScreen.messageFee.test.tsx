@@ -35,7 +35,6 @@ const mockStore = {
   },
   fetchThreadMessages: jest.fn(),
   markThreadAsRead: jest.fn(),
-  checkKeyRegistration: async () => true,
   addPendingMessage: (message: Message) => mockMessages.push(message),
   updateMessageStatus: mockSetStatus,
   failPendingMessage: (id: string) => mockSetStatus(id, 'failed'),
@@ -79,9 +78,9 @@ jest.mock('@/services/messaging', () => ({
   default: {
     getMessageFee: (address: string) => mockGetMessageFee(address),
     sendMessage: (request: unknown) => mockSendMessage(request),
+    getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
-  checkPendingRegistration: async () => 'none',
-  isMessagingKeyRegistered: async () => true,
+  readChatKeyState: async () => ({ kind: 'current' }),
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),

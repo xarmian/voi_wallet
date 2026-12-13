@@ -18,7 +18,6 @@ const mockStore = {
   fetchThreadMessages: jest.fn(),
   fetchOlderMessages: (...args: unknown[]) => mockFetchOlder(...args),
   markThreadAsRead: jest.fn(),
-  checkKeyRegistration: async () => true,
 };
 let mockMessages: object[] = [];
 jest.mock('@/store/messagesStore', () => ({
@@ -53,8 +52,6 @@ jest.mock('@/components/network/NetworkSwitchPrompt', () => ({
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {},
-  checkPendingRegistration: async () => 'none',
-  isMessagingKeyRegistered: async () => true,
 }));
 let mockFriend = 'FRIEND';
 jest.mock('@react-navigation/native', () => ({

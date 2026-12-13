@@ -147,8 +147,13 @@ jest.mock('@/utils/address', () => ({
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => () => null);
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/services/messaging', () => ({
+  __esModule: true,
+  default: {
+    getMessageFee: async () => 1000n,
+    getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
+  },
   checkPendingRegistration: async () => 'none',
-  isMessagingKeyRegistered: async () => true,
+  readChatKeyState: async () => ({ kind: 'current' }),
 }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
 jest.mock('@/components/account/AccountListModal', () => () => null);

@@ -35,6 +35,13 @@ jest.mock('@/services/messaging', () => ({
   default: {
     prepareRegistration: (address: string) => mockPrepare(address),
     isKeyRegistered: (address: string) => mockRegistered(address),
+    getOwnChatKeyStatus: async (address: string) => {
+      if ((await mockCheckPending(address)) === 'waiting')
+        return { kind: 'waiting' };
+      return (await mockRegistered(address))
+        ? { kind: 'current', isReadable: true }
+        : { kind: 'none' };
+    },
     getMessageFee: async () => 1000n,
     getKeyRing: async () => ({
       current: { pk: 'K' },
@@ -52,7 +59,9 @@ jest.mock('@/services/messaging', () => ({
     clearKeyCache: () => {},
   },
   checkPendingRegistration: (address: string) => mockCheckPending(address),
-  isMessagingKeyRegistered: (address: string) => mockRegistered(address),
+  readChatKeyState: async (address: string) => ({
+    kind: (await mockRegistered(address)) ? 'v1-only' : 'none',
+  }),
 }));
 jest.mock('@/services/secure/appLockState', () => ({
   AppLockSignal: { isUnlocked: () => true, subscribe: () => () => {} },
@@ -407,13 +416,19 @@ describe('Chat', () => {
     await view.unmount();
   });
 
-  it('keeps both banners for a real "not registered"', async () => {
+  it('asks to enable messaging first when neither is registered', async () => {
     answers.ME = false;
     answers.FRIEND = false;
     const view = await render(<ChatScreen />);
-    expect(view.getByText(RED_BANNER)).toBeTruthy();
+    expect(view.queryByText(RED_BANNER)).toBeNull();
     expect(view.getByText('Enable Messaging')).toBeTruthy();
     expect(view.queryByText(UNAVAILABLE)).toBeNull();
+
+    answers.ME = true;
+    await focus(false);
+    await focus(true);
+    expect(view.getByText(RED_BANNER)).toBeTruthy();
+    expect(view.queryByText('Enable Messaging')).toBeNull();
     await view.unmount();
   });
 
@@ -446,13 +461,14 @@ describe('Chat', () => {
     await view.unmount();
   });
 
-  it('a run that ends after blur starts no fetch', async () => {
+  it('a run that ends after blur fetches nothing more', async () => {
     const pending = deferred<boolean>();
     mockRegistered.mockImplementation((address: string) =>
       address === 'FRIEND' ? pending.promise : Promise.resolve(true)
     );
     const view = await render(<ChatScreen />);
     await focus(false);
+    mockFetchMessages.mockClear();
     await act(async () => pending.resolve(true));
     expect(mockFetchMessages).not.toHaveBeenCalled();
     await view.unmount();
@@ -526,11 +542,15 @@ describe.each([
       await view.unmount();
     });
 
-    it('opens as usual when a key is found while one may still land', async () => {
+    it('lists messages, but sends none, when a newer key may still land', async () => {
       answers.ME = true;
       mockCheckPending.mockResolvedValue('waiting');
       const view = await render(<Screen />);
-      expect(view.queryByText(WAITING)).toBeNull();
+      if (name === 'Chat') {
+        expect(view.getByText(WAITING)).toBeTruthy();
+        expect(view.getByText('send-disabled')).toBeTruthy();
+        expect(mockFetchMessages).toHaveBeenCalled();
+      } else expect(view.queryByText(WAITING)).toBeNull();
       expect(view.queryByText(title)).toBeNull();
       await view.unmount();
     });

@@ -34,7 +34,6 @@ const mockStore = {
   failPendingMessage: jest.fn(),
   threads: {} as Record<string, unknown>,
   expireUnsettledPlaceholders: jest.fn(),
-  checkKeyRegistration: jest.fn(async () => true),
   loadCachedThreads: jest.fn(async () => {}),
 };
 
@@ -72,9 +71,12 @@ jest.mock('../MessagingSignerNotice', () => ({
 }));
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
-  default: { sendMessage: jest.fn(), getMessageFee: async () => 1000n },
-  checkPendingRegistration: async () => 'none',
-  isMessagingKeyRegistered: async () => true,
+  default: {
+    sendMessage: jest.fn(),
+    getMessageFee: async () => 1000n,
+    getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
+  },
+  readChatKeyState: async () => ({ kind: 'current' }),
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn(), goBack: jest.fn() }),

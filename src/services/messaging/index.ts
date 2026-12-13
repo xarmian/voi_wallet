@@ -1285,6 +1285,7 @@ export {
   clearAllCachedKeys,
   clearMessagingKeyCache,
 } from './keyDerivation';
+export { readChatKeyState } from './chatKeyRecords';
 export { checkPendingRegistration } from './registration';
 export {
   MessagingKeyUnavailableError,

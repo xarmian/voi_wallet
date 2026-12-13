@@ -220,7 +220,8 @@ interface MessageInputProps {
   isSending: boolean;
   /** Nothing can be sent until it is known. */
   fee: MessageFee;
-  onRetryFee: () => void;
+  /** Not given while another retry on the screen covers the fee. */
+  onRetryFee?: () => void;
   disabled?: boolean;
   onInfoPress?: () => void;
   placeholder?: string;
@@ -288,7 +289,7 @@ export default function MessageInput({
               ? "Couldn't check the message fee."
               : `Each message costs ${formatMessageFee(fee)}`}
         </Text>
-        {fee === 'unavailable' && (
+        {fee === 'unavailable' && onRetryFee && (
           <TouchableOpacity
             onPress={onRetryFee}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
