@@ -1,15 +1,20 @@
 // The portfolio total and asset count on Account Info: a spinner before the
 // balance loads, a dash when it failed, and a zero only when it loaded as one.
+// Another account's profile shows no figure from the active account's balance.
 import React from 'react';
 import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
+import { getNetworkConfig } from '@/services/network/config';
 import { formatCurrency } from '@/utils/formatting';
 
 const mockAccount = { id: 'a', address: 'A'.repeat(58), type: 'standard' };
+const mockOtherAccount = { ...mockAccount, id: 'b', address: 'B'.repeat(58) };
+let mockActiveAccount = mockAccount;
+let mockRouteParams: { address?: string } = {};
 let mockBalanceView: Record<string, unknown>;
 // Stable across renders, as the stores' values are.
 const mockWalletState = {
-  wallet: { accounts: [mockAccount] },
+  wallet: { accounts: [mockAccount, mockOtherAccount] },
   loadAccountBalance: jest.fn(),
 };
 const mockNetworks = ['algorand-mainnet'];
@@ -21,14 +26,14 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('@react-navigation/native', () => ({
-  useRoute: () => ({ params: {} }),
+  useRoute: () => ({ params: mockRouteParams }),
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/store/walletStore', () => ({
-  useActiveAccount: () => mockAccount,
+  useActiveAccount: () => mockActiveAccount,
   useAccountEnvoiName: () => mockEnvoiName,
   useActiveAccountBalance: () => mockBalanceView,
   useWalletStore: (selector: (state: unknown) => unknown) =>
@@ -78,6 +83,11 @@ jest.mock('@/components/common/UniversalHeader', () => ({
   __esModule: true,
   default: () => null,
 }));
+
+beforeEach(() => {
+  mockActiveAccount = mockAccount;
+  mockRouteParams = {};
+});
 
 const show = async (view: Record<string, unknown>) => {
   mockBalanceView = {
@@ -147,3 +157,78 @@ it.each([true, false])(
     );
   }
 );
+
+// 3 ALGO at 2 and 2 GOLD at 5: a total of 16.
+const holdings = {
+  ...balanceOf(3_000_000n),
+  assets: [
+    {
+      assetId: 7,
+      symbol: 'GOLD',
+      amount: 2_000_000n,
+      decimals: 6,
+      usdValue: '5',
+    },
+  ],
+};
+const balanceCards = [
+  'Total Portfolio',
+  'Total Assets',
+  'Network Breakdown',
+  'Asset Distribution',
+];
+const balanceFigures = [formatCurrency(16), '3.00 ALGO', /^ALGO \(/, /GOLD/];
+type Screen = Awaited<ReturnType<typeof show>>['screen'];
+const expectBalanceShown = (screen: Screen) => {
+  for (const text of [...balanceCards, ...balanceFigures])
+    expect(screen.queryAllByText(text)).not.toHaveLength(0);
+};
+const expectNoBalance = (screen: Screen) => {
+  for (const text of [...balanceCards, ...balanceFigures])
+    expect(screen.queryAllByText(text)).toHaveLength(0);
+  expect(screen.getByText('Account Age')).toBeTruthy();
+};
+
+it("shows none of the active account's holdings on another account's profile", async () => {
+  mockRouteParams = { address: mockOtherAccount.address };
+  const { screen } = await show({ balance: holdings });
+  expectNoBalance(screen);
+});
+
+it.each([
+  ['is loading', { isLoading: true }],
+  ['failed to load', { error: 'offline' }],
+])(
+  "shows no spinner or dash on another account's profile when the active balance %s",
+  async (_state, view) => {
+    mockRouteParams = { address: mockOtherAccount.address };
+    const { screen } = await show(view);
+    // The key type card, headed by the network's name, has its own spinner.
+    const { name } = getNetworkConfig('algorand-mainnet');
+    const otherCards = screen
+      .getAllByTestId('card')
+      .filter((node) => within(node).queryByText(name) === null);
+    expect(otherCards.map(spinners)).toEqual(otherCards.map(() => 0));
+    expect(screen.queryAllByText('—')).toHaveLength(0);
+    expectNoBalance(screen);
+  }
+);
+
+it.each([
+  ['no address', {}],
+  ["the active account's address", { address: mockAccount.address }],
+])('shows the active balance when opened with %s', async (_route, params) => {
+  mockRouteParams = params;
+  const { screen } = await show({ balance: holdings });
+  expectBalanceShown(screen);
+});
+
+it('drops the figures when the viewed account stops being the active one', async () => {
+  mockRouteParams = { address: mockAccount.address };
+  const { screen } = await show({ balance: holdings });
+  expectBalanceShown(screen);
+  mockActiveAccount = mockOtherAccount;
+  await screen.rerender(<AccountInfoScreen />);
+  await act(async () => {});
+  expectNoBalance(screen);
+});
