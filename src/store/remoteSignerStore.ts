@@ -34,6 +34,104 @@ let appModePromise: Promise<AppMode> | null = null;
 // state resets.
 let remoteSignerInitializationPromise: Promise<void> | null = null;
 
+type HydratedKey = 'SIGNER_CONFIG' | 'PAIRED_SIGNERS' | 'PROCESSED_REQUESTS';
+
+// Keys whose last read was rejected. What memory holds for them may lack what
+// is saved, so a write built on it has to read the key again first.
+const unreadKeys = new Set<HydratedKey>();
+
+const UNREADABLE_MESSAGES: Record<HydratedKey, string> = {
+  SIGNER_CONFIG:
+    "This device's signer settings couldn't be read, so nothing was changed. Try again.",
+  PAIRED_SIGNERS:
+    "Your paired signers couldn't be read, so nothing was changed. Try again.",
+  PROCESSED_REQUESTS: "The processed requests couldn't be read.",
+};
+
+/**
+ * Build a value from a key's stored JSON. Invalid JSON falls back to `empty`
+ * for that key alone: no later read can repair it, so it counts as read.
+ */
+function parseStored<T>(
+  key: HydratedKey,
+  raw: string | null,
+  empty: () => T,
+  build: (parsed: any) => T
+): T {
+  if (!raw) return empty();
+  try {
+    return build(JSON.parse(raw));
+  } catch (error) {
+    console.error(`[RemoteSignerStore] Invalid stored ${key}:`, error);
+    return empty();
+  }
+}
+
+/** The state a successful read of `key` installs. */
+function hydratedState(
+  key: HydratedKey,
+  raw: string | null
+): Partial<RemoteSignerState> {
+  switch (key) {
+    case 'SIGNER_CONFIG':
+      return {
+        signerConfig: parseStored<SignerDeviceConfig | null>(
+          key,
+          raw,
+          () => null,
+          (parsed) => parsed
+        ),
+      };
+    case 'PAIRED_SIGNERS':
+      return {
+        pairedSigners: parseStored<Map<string, SignerDeviceInfo>>(
+          key,
+          raw,
+          () => new Map(),
+          (parsed) => new Map(parsed)
+        ),
+      };
+    case 'PROCESSED_REQUESTS':
+      // For replay prevention in signer mode. UNION with the ids in memory
+      // rather than replacing them: a markRequestProcessed that landed during
+      // the read must not be dropped (which would let that id replay).
+      return {
+        processedRequestIds: new Set<string>([
+          ...useRemoteSignerStore.getState().processedRequestIds,
+          ...parseStored<Set<string>>(
+            key,
+            raw,
+            () => new Set(),
+            (parsed) => new Set(parsed)
+          ),
+        ]),
+      };
+  }
+}
+
+/**
+ * If the last read of `key` failed, read it again and install it. Throws when
+ * it still cannot be read, or when a wipe started since `epoch`: either way the
+ * saved data is not in memory and the caller must write nothing.
+ */
+async function ensureKeyRead(key: HydratedKey, epoch: number): Promise<void> {
+  if (!unreadKeys.has(key)) return;
+  let raw: string | null = null;
+  let failed = false;
+  try {
+    raw = await AsyncStorage.getItem(STORAGE_KEYS[key]);
+  } catch (error) {
+    console.warn(`[RemoteSignerStore] Failed to read ${key} again:`, error);
+    failed = true;
+  }
+  if (wipedSince(epoch)) throw new Error(UNREADABLE_MESSAGES[key]);
+  // Another call read it meanwhile, and memory may hold newer changes.
+  if (!unreadKeys.has(key)) return;
+  if (failed) throw new Error(UNREADABLE_MESSAGES[key]);
+  unreadKeys.delete(key);
+  useRemoteSignerStore.setState(hydratedState(key, raw));
+}
+
 // Bounded retry for the replay-guard persistence so a transient native write
 // failure (e.g. momentary disk pressure) does not silently drop a processed id.
 const PROCESSED_PERSIST_MAX_ATTEMPTS = 3;
@@ -82,11 +180,19 @@ function enqueueProcessedPersist(getIds: () => Set<string>): void {
   processedPersistChain = processedPersistChain
     // Recover before chaining so a prior failure can never block later writes.
     .catch(() => {})
-    .then(() =>
-      wipedSince(epoch)
-        ? undefined
-        : writeProcessedIds(Array.from(getIds()), epoch)
-    );
+    .then(async () => {
+      if (wipedSince(epoch)) return;
+      if (unreadKeys.has('PROCESSED_REQUESTS')) {
+        try {
+          await ensureKeyRead('PROCESSED_REQUESTS', epoch);
+        } catch {
+          // Already logged. Writing now would drop the saved ids, so this one
+          // stays in memory and the next mark tries again.
+          return;
+        }
+      }
+      await writeProcessedIds(Array.from(getIds()), epoch);
+    });
 }
 
 /**
@@ -202,6 +308,12 @@ interface RemoteSignerState {
   cleanupProcessedRequests: () => void;
 
   // Wallet mode actions
+  /**
+   * Read the saved pairings again if the last read failed; rejects when they
+   * still cannot be read. For a caller that does other work before
+   * addPairedSigner, which would refuse in that case.
+   */
+  ensurePairedSignersLoaded: () => Promise<void>;
   /** Add a paired signer device */
   addPairedSigner: (info: SignerDeviceInfo) => Promise<void>;
   /** Remove a paired signer device */
@@ -258,47 +370,47 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
         // promise getAppModeEarly() already cached at startup — AppNavigator
         // awaits it before this store can mount — instead of re-reading the same
         // key. The remaining three keys are mutually independent, so they load
-        // concurrently rather than in a 4-deep serial await chain.
-        const [appMode, storedConfig, storedSigners, storedProcessed] =
-          await Promise.all([
-            getAppModeEarly(),
-            AsyncStorage.getItem(STORAGE_KEYS.SIGNER_CONFIG),
-            AsyncStorage.getItem(STORAGE_KEYS.PAIRED_SIGNERS),
-            AsyncStorage.getItem(STORAGE_KEYS.PROCESSED_REQUESTS),
-          ]);
+        // concurrently rather than in a 4-deep serial await chain, and a
+        // rejected read of one does not keep the others from loading.
+        const readKey = (key: HydratedKey) =>
+          AsyncStorage.getItem(STORAGE_KEYS[key]).then(
+            (raw) => ({ key, raw, failed: false }),
+            (error: unknown) => {
+              console.error(
+                `[RemoteSignerStore] Failed to read ${key}:`,
+                error
+              );
+              return { key, raw: null, failed: true };
+            }
+          );
+        const [appMode, ...reads] = await Promise.all([
+          getAppModeEarly(),
+          readKey('SIGNER_CONFIG'),
+          readKey('PAIRED_SIGNERS'),
+          readKey('PROCESSED_REQUESTS'),
+        ]);
         // A wipe during the reads reset the store: do not install what they read.
         if (wipedSince(epoch)) return;
 
-        // Parse signer config (if exists)
-        const signerConfig: SignerDeviceConfig | null = storedConfig
-          ? JSON.parse(storedConfig)
-          : null;
-
-        // Parse paired signers
-        const pairedSigners = new Map<string, SignerDeviceInfo>(
-          storedSigners ? JSON.parse(storedSigners) : []
-        );
-
-        // Load processed requests (for replay prevention in signer mode). UNION
-        // with any ids already in memory rather than replacing: a
-        // markRequestProcessed that lands during this async hydration must not
-        // be dropped (which would let that id replay). Reading the in-memory set
-        // AFTER the awaits above (unchanged from the serial version) is what
-        // captures a mark that landed while we were loading. Union keeps both the
-        // persisted history and any just-marked id.
+        // Read AFTER the awaits above, so it holds a mark that landed while we
+        // were loading.
         const inMemoryIds = get().processedRequestIds;
-        const processedRequestIds = new Set<string>([
-          ...inMemoryIds,
-          ...(storedProcessed ? (JSON.parse(storedProcessed) as string[]) : []),
-        ]);
 
-        set({
+        // isInitialized becomes true even when a read failed: the navigator
+        // waits for it. A failed key keeps what memory holds, marked unread.
+        const next: Partial<RemoteSignerState> = {
           appMode,
-          signerConfig,
-          pairedSigners,
-          processedRequestIds,
           isInitialized: true,
-        });
+        };
+        for (const { key, raw, failed } of reads) {
+          if (failed) {
+            unreadKeys.add(key);
+          } else {
+            unreadKeys.delete(key);
+            Object.assign(next, hydratedState(key, raw));
+          }
+        }
+        set(next);
 
         // If any id was already in memory during this async hydration (a
         // markRequestProcessed that landed mid-load), its queued write may have
@@ -347,12 +459,20 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
     // ============ Signer Mode Actions ============
     initializeSignerConfig: async (deviceName: string) => {
       const epoch = wipeEpoch();
+      // The screen offers this setup when it sees no config, which is also how
+      // one that could not be read looks. Phones paired with this signer know
+      // it by its saved id, so keep that config if there is one.
+      const wasUnread = unreadKeys.has('SIGNER_CONFIG');
       try {
-        const config: SignerDeviceConfig = {
-          deviceId: generateDeviceId(),
-          deviceName,
-          requirePinPerTxn: false,
-        };
+        await ensureKeyRead('SIGNER_CONFIG', epoch);
+        const savedConfig = wasUnread ? get().signerConfig : null;
+        const config: SignerDeviceConfig = savedConfig
+          ? { ...savedConfig, deviceName }
+          : {
+              deviceId: generateDeviceId(),
+              deviceName,
+              requirePinPerTxn: false,
+            };
 
         // Not during a wipe (see setAppMode).
         if (wipedSince(epoch)) return;
@@ -371,18 +491,21 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
           '[RemoteSignerStore] Failed to initialize signer config:',
           error
         );
+        // A retry must find the saved id again, not generate a new one.
+        if (wasUnread && !wipedSince(epoch)) unreadKeys.add('SIGNER_CONFIG');
         throw error;
       }
     },
 
     updateSignerDeviceName: async (name: string) => {
+      const epoch = wipeEpoch();
+      await ensureKeyRead('SIGNER_CONFIG', epoch);
       const { signerConfig } = get();
       if (!signerConfig) {
         throw new Error('Signer config not initialized');
       }
 
       const updated = { ...signerConfig, deviceName: name };
-      const epoch = wipeEpoch();
       // Not during a wipe (see setAppMode).
       if (wipedSince(epoch)) return;
       await AsyncStorage.setItem(
@@ -504,12 +627,16 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
     },
 
     // ============ Wallet Mode Actions ============
+    ensurePairedSignersLoaded: () =>
+      ensureKeyRead('PAIRED_SIGNERS', wipeEpoch()),
+
     addPairedSigner: async (info: SignerDeviceInfo) => {
+      const epoch = wipeEpoch();
+      await ensureKeyRead('PAIRED_SIGNERS', epoch);
       const { pairedSigners } = get();
       const updated = new Map(pairedSigners);
       updated.set(info.deviceId, info);
 
-      const epoch = wipeEpoch();
       // Not during a wipe (see setAppMode).
       if (wipedSince(epoch)) return;
       await AsyncStorage.setItem(
@@ -522,11 +649,12 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
     },
 
     removePairedSigner: async (deviceId: string) => {
+      const epoch = wipeEpoch();
+      await ensureKeyRead('PAIRED_SIGNERS', epoch);
       const { pairedSigners } = get();
       const updated = new Map(pairedSigners);
       updated.delete(deviceId);
 
-      const epoch = wipeEpoch();
       // Not during a wipe (see setAppMode).
       if (wipedSince(epoch)) return;
       await AsyncStorage.setItem(
@@ -539,6 +667,8 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
     },
 
     updateSignerActivity: async (deviceId: string) => {
+      const epoch = wipeEpoch();
+      await ensureKeyRead('PAIRED_SIGNERS', epoch);
       const { pairedSigners } = get();
       const signer = pairedSigners.get(deviceId);
       if (!signer) return;
@@ -546,7 +676,6 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
       const updated = new Map(pairedSigners);
       updated.set(deviceId, { ...signer, lastActivity: Date.now() });
 
-      const epoch = wipeEpoch();
       // Not during a wipe (see setAppMode).
       if (wipedSince(epoch)) return;
       await AsyncStorage.setItem(
@@ -569,6 +698,7 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
 registerWipeReset('remote-signer', () => {
   appModePromise = null;
   remoteSignerInitializationPromise = null;
+  unreadKeys.clear();
   useRemoteSignerStore.setState({
     appMode: 'wallet',
     isInitialized: false,

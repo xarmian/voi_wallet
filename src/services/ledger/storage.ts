@@ -33,17 +33,17 @@ export class LedgerDeviceStorage {
   private constructor() {}
 
   /**
-   * Load all persisted device information from storage
+   * Read the stored device list. Rejects when storage cannot be read, so that
+   * a change does not write the list back as if nothing was saved. A list that
+   * is not valid JSON reads as empty: no later read can repair it.
    */
-  async loadDevices(): Promise<PersistedLedgerDevice[]> {
-    try {
-      const stored = await AsyncStorage.getItem(
-        LedgerDeviceStorage.STORAGE_KEY
-      );
-      if (!stored) {
-        return [];
-      }
+  private async readDevices(): Promise<PersistedLedgerDevice[]> {
+    const stored = await AsyncStorage.getItem(LedgerDeviceStorage.STORAGE_KEY);
+    if (!stored) {
+      return [];
+    }
 
+    try {
       const devices: PersistedLedgerDevice[] = JSON.parse(stored);
 
       // Validate and clean up any invalid entries
@@ -85,6 +85,22 @@ export class LedgerDeviceStorage {
   }
 
   /**
+   * Load all persisted device information from storage. Never throws: a failed
+   * read gives an empty list.
+   */
+  async loadDevices(): Promise<PersistedLedgerDevice[]> {
+    try {
+      return await this.readDevices();
+    } catch (error) {
+      console.error(
+        'Failed to load persisted Ledger devices:',
+        redactError(error)
+      );
+      return [];
+    }
+  }
+
+  /**
    * Whether any valid Ledger device is persisted. Used as the boot-time gate
    * (F-24) for eagerly initializing the transport: a user who has never paired a
    * Ledger returns false and skips transport init entirely. A single AsyncStorage
@@ -101,7 +117,7 @@ export class LedgerDeviceStorage {
   async saveDevice(deviceInfo: LedgerDeviceInfo): Promise<void> {
     const epoch = wipeEpoch();
     try {
-      const devices = await this.loadDevices();
+      const devices = await this.readDevices();
       // TASK-492: begun before or during a wipe, it would write the previous
       // wallet's device list back. No await between this check and the write.
       if (wipedSince(epoch)) return;
@@ -144,7 +160,7 @@ export class LedgerDeviceStorage {
   async removeDevice(deviceId: string): Promise<void> {
     const epoch = wipeEpoch();
     try {
-      const devices = await this.loadDevices();
+      const devices = await this.readDevices();
       if (wipedSince(epoch)) return;
       const filtered = devices.filter((d) => d.id !== deviceId);
 
@@ -182,7 +198,7 @@ export class LedgerDeviceStorage {
   async updateLastConnected(deviceId: string): Promise<void> {
     const epoch = wipeEpoch();
     try {
-      const devices = await this.loadDevices();
+      const devices = await this.readDevices();
       if (wipedSince(epoch)) return;
       const deviceIndex = devices.findIndex((d) => d.id === deviceId);
 

@@ -83,6 +83,9 @@ export default function ImportRemoteSignerScreen() {
   const addPairedSigner = useRemoteSignerStore(
     (state) => state.addPairedSigner
   );
+  const ensurePairedSignersLoaded = useRemoteSignerStore(
+    (state) => state.ensurePairedSignersLoaded
+  );
 
   const [screenState, setScreenState] = useState<ScreenState>('scanning');
   // The TRUSTED, sanitized pairing from verifyPairing (pubkeys DERIVED from
@@ -270,6 +273,11 @@ export default function ImportRemoteSignerScreen() {
     setScreenState('importing');
 
     try {
+      // Before any account is added: addPairedSigner refuses while the saved
+      // pairings cannot be read, and a retry would then find the accounts
+      // already there.
+      await ensurePairedSignersLoaded();
+
       // Map the VERIFIED pairing → import requests: each request carries the
       // pubkey DERIVED from addr (never the wire `pk`) and the verified
       // authLevel ('v2-signed' | 'v1-unsigned').

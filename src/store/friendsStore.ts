@@ -32,6 +32,28 @@ async function saveFriends(epoch: number, friends: Friend[]): Promise<boolean> {
   return true;
 }
 
+// The load under way, shared by concurrent initialize() calls. A load that a
+// wipe dropped installs nothing, so a later call must not join it.
+let friendsInitialization: { epoch: number; done: Promise<void> } | null = null;
+
+/**
+ * Make sure the saved list is in memory before a change is built on it. Every
+ * save writes the whole list, so a change made on a list that could not be
+ * read would replace the saved friends. Resolves false when a wipe started
+ * since `epoch`; the caller must then write nothing.
+ */
+async function ensureFriendsLoaded(epoch: number): Promise<boolean> {
+  const { isInitialized, initialize } = useFriendsStore.getState();
+  if (!isInitialized) await initialize();
+  if (wipedSince(epoch)) return false;
+  if (!useFriendsStore.getState().isInitialized) {
+    throw new FriendStorageError(
+      "Your friends list couldn't be read, so nothing was changed. Try again."
+    );
+  }
+  return true;
+}
+
 interface FriendsState {
   // State
   friends: Friend[];
@@ -66,38 +88,64 @@ export const useFriendsStore = create<FriendsState>()(
 
     // Initialize store from AsyncStorage
     initialize: async () => {
+      if (friendsInitialization && !wipedSince(friendsInitialization.epoch)) {
+        return friendsInitialization.done;
+      }
+
       const epoch = wipeEpoch();
-      try {
+      const load = async () => {
         set({ isLoading: true, lastError: null });
 
-        const friendsJson = await AsyncStorage.getItem(
-          STORAGE_KEYS.FRIENDS_LIST
-        );
+        let friendsJson: string | null;
+        try {
+          friendsJson = await AsyncStorage.getItem(STORAGE_KEYS.FRIENDS_LIST);
+        } catch (error) {
+          console.error('Failed to read the friends list:', error);
+          // Not initialized: the saved list may hold friends, so the next
+          // mount or change has to read it again.
+          set(
+            wipedSince(epoch)
+              ? { isLoading: false }
+              : { lastError: 'Failed to load friends', isLoading: false }
+          );
+          return;
+        }
         // Started before or during a wipe: install nothing it read.
         if (wipedSince(epoch)) {
           set({ isLoading: false });
           return;
         }
-        const friends = friendsJson ? JSON.parse(friendsJson) : [];
 
-        set({ friends, isInitialized: true, isLoading: false });
-      } catch (error) {
-        console.error('Failed to initialize friends store:', error);
-        if (wipedSince(epoch)) {
-          set({ isLoading: false });
-          return;
+        try {
+          const friends = friendsJson ? JSON.parse(friendsJson) : [];
+          set({ friends, isInitialized: true, isLoading: false });
+        } catch (error) {
+          // No later read can repair invalid JSON, so this counts as loaded.
+          console.error('Failed to initialize friends store:', error);
+          set({
+            lastError: 'Failed to load friends',
+            isLoading: false,
+            isInitialized: true,
+          });
         }
-        set({
-          lastError: 'Failed to load friends',
-          isLoading: false,
-          isInitialized: true,
-        });
+      };
+
+      const thisLoad = { epoch, done: load() };
+      friendsInitialization = thisLoad;
+      try {
+        await thisLoad.done;
+      } finally {
+        // A wipe dropped this load: a newer one may be shared by now.
+        if (friendsInitialization === thisLoad) friendsInitialization = null;
       }
     },
 
     // Add a new friend by Envoi name
     addFriend: async (envoiName: string) => {
       const epoch = wipeEpoch();
+      if (!(await ensureFriendsLoaded(epoch))) {
+        throw new FriendStorageError('Friends were deleted');
+      }
       const { friends } = get();
 
       // Validate not already a friend
@@ -166,6 +214,7 @@ export const useFriendsStore = create<FriendsState>()(
     // Remove a friend
     removeFriend: async (envoiName: string) => {
       const epoch = wipeEpoch();
+      if (!(await ensureFriendsLoaded(epoch))) return;
       const { friends } = get();
 
       const friendIndex = friends.findIndex(
@@ -207,6 +256,7 @@ export const useFriendsStore = create<FriendsState>()(
     // Toggle favorite status
     toggleFavorite: async (envoiName: string) => {
       const epoch = wipeEpoch();
+      if (!(await ensureFriendsLoaded(epoch))) return;
       const { friends } = get();
 
       const friendIndex = friends.findIndex(
@@ -238,6 +288,7 @@ export const useFriendsStore = create<FriendsState>()(
     // Update friend notes
     updateFriendNotes: async (envoiName: string, notes: string) => {
       const epoch = wipeEpoch();
+      if (!(await ensureFriendsLoaded(epoch))) return;
       const { friends } = get();
 
       const friendIndex = friends.findIndex(
@@ -269,6 +320,12 @@ export const useFriendsStore = create<FriendsState>()(
     // Refresh a specific friend's profile
     refreshFriendProfile: async (envoiName: string) => {
       const epoch = wipeEpoch();
+      try {
+        if (!(await ensureFriendsLoaded(epoch))) return;
+      } catch (error) {
+        console.error(`Failed to refresh profile for ${envoiName}:`, error);
+        return;
+      }
       const { friends } = get();
 
       const friendIndex = friends.findIndex(
@@ -310,6 +367,12 @@ export const useFriendsStore = create<FriendsState>()(
     // Refresh all friend profiles
     refreshAllProfiles: async () => {
       const epoch = wipeEpoch();
+      try {
+        if (!(await ensureFriendsLoaded(epoch))) return;
+      } catch (error) {
+        console.error('Failed to refresh all profiles:', error);
+        return;
+      }
       const { friends } = get();
 
       set({ isLoading: true });
@@ -372,6 +435,12 @@ export const useFriendsStore = create<FriendsState>()(
     // Update last interaction timestamp
     updateLastInteraction: async (envoiName: string, timestamp: number) => {
       const epoch = wipeEpoch();
+      try {
+        if (!(await ensureFriendsLoaded(epoch))) return;
+      } catch (error) {
+        console.error('Failed to update last interaction:', error);
+        return;
+      }
       const { friends } = get();
 
       const friendIndex = friends.findIndex(
@@ -407,6 +476,7 @@ export const useFriendsStore = create<FriendsState>()(
 
 // TASK-492: forget the previous wallet's friends without persisting.
 registerWipeReset('friends', () => {
+  friendsInitialization = null;
   useFriendsStore.setState({
     friends: [],
     isLoading: false,

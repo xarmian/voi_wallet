@@ -53,6 +53,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { runWipeResets } from '@/services/wipe/gate';
 import { useClaimableStore } from '../claimableStore';
 
 const ACCOUNT_A = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -587,5 +589,210 @@ describe('claimableStore.fetchApprovals approval dedupe (TASK-392, GH #20)', () 
     await useClaimableStore.getState().fetchApprovals(ACCOUNT_A);
 
     expect(useClaimableStore.getState().claimableItems).toEqual([]);
+  });
+});
+
+describe('claimableStore hidden approvals whose saved set could not be read', () => {
+  const key = `@claimable/hidden/${ACCOUNT_A}`;
+  const keyB = `@claimable/hidden/${ACCOUNT_B}`;
+  const setItem = AsyncStorage.setItem as jest.Mock;
+  const stored = new Map<string, string>();
+  const store = () => useClaimableStore.getState();
+  const storedIds = (storageKey = key): string[] =>
+    JSON.parse(stored.get(storageKey) ?? '[]').sort();
+  const hiddenIds = () => [...store().hiddenApprovals].sort();
+
+  /** Reads reject until this is called again with false. */
+  const failReads = (fail: boolean) =>
+    mockStorageGetItem.mockImplementation(async (storageKey) => {
+      if (fail) throw new Error('read failed');
+      return stored.get(storageKey) ?? null;
+    });
+
+  /** Hold every read from now on. Returns one release per read, in order. */
+  const holdReads = () => {
+    const releases: (() => void)[] = [];
+    mockStorageGetItem.mockImplementation(
+      (storageKey) =>
+        new Promise((resolve) => {
+          const value = stored.get(storageKey) ?? null;
+          releases.push(() => resolve(value));
+        })
+    );
+    return releases;
+  };
+
+  beforeEach(async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetApprovals.mockReset().mockResolvedValue(approvalsFor(1));
+    mockGetMetadata.mockReset().mockResolvedValue({ tokens: [] });
+    mockGetNames.mockReset().mockResolvedValue(new Map());
+    mockBatchBalances.mockReset().mockResolvedValue(okBalances(1));
+    mockStorageGetItem.mockReset();
+    runWipeResets();
+    stored.clear();
+    stored.set(key, JSON.stringify(['saved']));
+    setItem.mockImplementation(async (storageKey: string, value: string) => {
+      stored.set(storageKey, value);
+    });
+    failReads(false);
+  });
+
+  afterEach(() => {
+    runWipeResets();
+    setItem.mockImplementation(async () => {});
+    jest.restoreAllMocks();
+  });
+
+  /** Fetch with the hidden-set read failing. */
+  const fetchWithFailedRead = async () => {
+    failReads(true);
+    await store().fetchApprovals(ACCOUNT_A);
+  };
+
+  it('a rejected read is not recorded as loaded, and the items still show', async () => {
+    await fetchWithFailedRead();
+    expect(store().hiddenApprovalsAccount).toBeNull();
+    expect(store().claimableItems).toHaveLength(1);
+
+    failReads(false);
+    await store().fetchApprovals(ACCOUNT_A, { force: true });
+    expect(store().hiddenApprovalsAccount).toBe(ACCOUNT_A);
+    expect(hiddenIds()).toEqual(['saved']);
+  });
+
+  it('a set that is not valid JSON counts as loaded and empty', async () => {
+    stored.set(key, '{not json');
+    await store().fetchApprovals(ACCOUNT_A);
+    expect(store().hiddenApprovalsAccount).toBe(ACCOUNT_A);
+    expect(hiddenIds()).toEqual([]);
+    await store().hideApproval('new');
+    expect(storedIds()).toEqual(['new']);
+  });
+
+  it('a hide after a failed read keeps the saved ids', async () => {
+    await fetchWithFailedRead();
+    failReads(false);
+    await store().hideApproval('new');
+    expect(storedIds()).toEqual(['new', 'saved']);
+    expect(hiddenIds()).toEqual(['new', 'saved']);
+    expect(store().hiddenApprovalsAccount).toBe(ACCOUNT_A);
+  });
+
+  it('an unhide after a failed read removes only that id', async () => {
+    stored.set(key, JSON.stringify(['saved', 'other']));
+    await fetchWithFailedRead();
+    failReads(false);
+    await store().unhideApproval('saved');
+    expect(storedIds()).toEqual(['other']);
+    expect(hiddenIds()).toEqual(['other']);
+  });
+
+  it('a hide while the read still fails stays in memory and writes nothing', async () => {
+    await fetchWithFailedRead();
+    await expect(store().hideApproval('new')).resolves.toBeUndefined();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(storedIds()).toEqual(['saved']);
+    expect(hiddenIds()).toEqual(['new']);
+    expect(store().hiddenApprovalsAccount).toBeNull();
+  });
+
+  it.each([
+    ['the next hide', () => store().hideApproval('later'), ['later']],
+    [
+      'the next fetch',
+      () => store().fetchApprovals(ACCOUNT_A, { force: true }),
+      [],
+    ],
+  ] as [string, () => Promise<void>, string[]][])(
+    'changes kept in memory are saved by %s that can read the set',
+    async (_name, next, added) => {
+      stored.set(key, JSON.stringify(['saved', 'unhidden']));
+      await fetchWithFailedRead();
+      await store().hideApproval('new');
+      await store().unhideApproval('unhidden');
+      failReads(false);
+
+      await next();
+      const expected = [...added, 'new', 'saved'];
+      expect(hiddenIds()).toEqual(expected);
+      expect(storedIds()).toEqual(expected);
+    }
+  );
+
+  it('two quick hides during the read both show at once and are both stored', async () => {
+    await fetchWithFailedRead();
+    const releases = holdReads();
+    const hides = [store().hideApproval('a'), store().hideApproval('b')];
+    expect(hiddenIds()).toEqual(['a', 'b']);
+    await flush();
+    releases.forEach((release) => release());
+    await Promise.all(hides);
+    expect(storedIds()).toEqual(['a', 'b', 'saved']);
+    expect(hiddenIds()).toEqual(['a', 'b', 'saved']);
+  });
+
+  it('a hide undone during the read stays undone, whichever read lands first', async () => {
+    await fetchWithFailedRead();
+    const releases = holdReads();
+    const changes = [store().hideApproval('a'), store().unhideApproval('a')];
+    await flush();
+    releases.reverse().forEach((release) => release());
+    await Promise.all(changes);
+    expect(storedIds()).toEqual(['saved']);
+    expect(hiddenIds()).toEqual(['saved']);
+  });
+
+  it('a hide during hydration is not overwritten by it', async () => {
+    const releases = holdReads();
+    const fetching = store().fetchApprovals(ACCOUNT_A);
+    const hiding = store().hideApproval('new');
+    await flush();
+    expect(releases).toHaveLength(2);
+    // The hide's own read lands first; hydration's older one follows.
+    releases[1]();
+    await hiding;
+    releases[0]();
+    await fetching;
+    expect(hiddenIds()).toEqual(['new', 'saved']);
+    expect(storedIds()).toEqual(['new', 'saved']);
+  });
+
+  it("a switch during the read leaves both accounts' saved sets alone", async () => {
+    stored.set(keyB, JSON.stringify(['b-saved']));
+    await fetchWithFailedRead();
+    const releases = holdReads();
+    const hiding = store().hideApproval('new');
+    await flush();
+    failReads(false);
+    await store().fetchApprovals(ACCOUNT_B);
+    releases.forEach((release) => release());
+    await hiding;
+    expect(setItem).not.toHaveBeenCalled();
+    expect(hiddenIds()).toEqual(['b-saved']);
+    expect(storedIds()).toEqual(['saved']);
+    expect(storedIds(keyB)).toEqual(['b-saved']);
+  });
+
+  it('a wipe during the read installs and writes nothing', async () => {
+    await fetchWithFailedRead();
+    const releases = holdReads();
+    const hiding = store().hideApproval('new');
+    await flush();
+    runWipeResets();
+    // A screen still mounted puts the account back.
+    useClaimableStore.setState({ currentAccountAddress: ACCOUNT_A });
+    expect(releases).toHaveLength(1);
+    releases[0]();
+    await hiding;
+    expect(setItem).not.toHaveBeenCalled();
+    expect(hiddenIds()).toEqual([]);
+
+    // Nor does a later load bring the dropped change back.
+    stored.clear();
+    failReads(false);
+    await store().fetchApprovals(ACCOUNT_A);
+    expect(hiddenIds()).toEqual([]);
+    expect(setItem).not.toHaveBeenCalled();
   });
 });
