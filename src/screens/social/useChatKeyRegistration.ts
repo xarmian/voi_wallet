@@ -139,11 +139,14 @@ async function sendRegistration(
 }
 
 /** Resolves true when the user goes on without the previous key. */
-const confirmLoss = () =>
+const confirmLoss = (carriesPrevious: boolean) =>
   new Promise<boolean>((resolve) =>
     Alert.alert(
       'Older messages',
-      "This device doesn't have your previous chat key. After you update, messages sent to the old key can't be read here.",
+      "This device doesn't have your previous chat key. After you update, messages sent to the old key can't be read here." +
+        (carriesPrevious
+          ? "\n\nAnyone with this account's signing key will be able to read the earlier messages that this device can."
+          : ''),
       [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Continue', onPress: () => resolve(true) },
@@ -235,10 +238,10 @@ export function useChatKeyRegistration(
       if (isStillHere()) shown.current?.refresh();
       return;
     }
-    const { built, losesPrevious } = prepared;
+    const { built, losesPrevious, carriesPrevious } = prepared;
     const goesOn =
       isStillHere() &&
-      (!losesPrevious || (await confirmLoss())) &&
+      (!losesPrevious || (await confirmLoss(carriesPrevious))) &&
       isStillHere();
     if (goesOn && sign(built)) return;
     release(built);

@@ -59,6 +59,7 @@ import nacl from 'tweetnacl';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { crypto as platformCrypto } from '@/platform';
 import { getNetworkConfig } from '@/services/network/config';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import { deriveFalcon } from '@/services/secure/falcon/falconKeys';
 import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import { SecureKeyManager } from '@/services/secure/keyManager';
@@ -120,6 +121,7 @@ beforeAll(async () => {
   falcon = deriveFalcon(ENTROPY);
 });
 beforeEach(() => {
+  AppLockSignal.setUnlocked(true);
   jest.spyOn(console, 'error').mockImplementation(() => {});
   jest
     .spyOn(platformCrypto, 'getRandomBytes')
@@ -157,6 +159,16 @@ beforeEach(() => {
   });
 });
 afterEach(() => jest.restoreAllMocks());
+
+it('signs nothing when the app locks while the chat keys are read', async () => {
+  mockReadState.mockImplementation(async () => {
+    AppLockSignal.setUnlocked(false);
+    return { kind: 'v1-only', publicKey: FRIEND_KEY.publicKey };
+  });
+  const error = await send().catch((e: unknown) => e);
+  expectNothingSigned(error);
+  expect((error as Error).message).toMatch(/locked.*Nothing was sent/);
+});
 
 describe('a transaction that is not the message', () => {
   const build = TransactionService.buildVoiTransaction;

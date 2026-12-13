@@ -555,6 +555,31 @@ describe('a held ring', () => {
     expect((await getKeyRing({ refreshRecords: true })).complete).toBe(false);
   });
 
+  it("is replaced when the account's own key has come to this device", async () => {
+    const signer = account('signer', SIGNER.addr, STANDARD);
+    rekeyTo(SIGNER.addr);
+    holds(account('watched', ME.addr, WATCH), signer);
+    const before = await getKeyRing();
+    expect(before.previous).toEqual([]);
+
+    holds(account('me', ME.addr, REKEYED), signer);
+    const after = await getKeyRing();
+    expect(pks(after.previous)).toEqual([myOldKey.pk]);
+    expect(before.revoked).toBe(true);
+    expect((await getKeyRing()).current).toBe(after.current);
+  });
+
+  it("is kept when the account's own key doesn't match", async () => {
+    secrets.me = OTHER.sk;
+    rekeyTo(SIGNER.addr);
+    holds(
+      account('me', ME.addr, REKEYED),
+      account('signer', SIGNER.addr, STANDARD)
+    );
+    const { current } = await getKeyRing();
+    expect((await getKeyRing()).current).toBe(current);
+  });
+
   it('is shared by calls that overlap', async () => {
     const [a, b] = await Promise.all([getKeyRing(), getKeyRing()]);
     expect(a.current).toBe(b.current);

@@ -608,7 +608,10 @@ describe('preparing a registration', () => {
     'carries the newest key that is here when %s',
     async (_name, registered, losesPrevious, carried) => {
       registered.forEach((key) => landV1(key));
-      expect((await registerNow()).losesPrevious).toBe(losesPrevious);
+      expect(await registerNow()).toMatchObject({
+        losesPrevious,
+        carriesPrevious: carried.length > 0,
+      });
       expect(await carriedBy(myKey)).toEqual(carried);
     }
   );
@@ -645,6 +648,18 @@ describe('preparing a registration', () => {
       pk: signerKey.pk,
     });
     expect(before.revoked).toBe(true);
+  });
+
+  it("carries the account's own key when it was imported after the last read", async () => {
+    landV1(myOldKey);
+    authOf[ME.addr] = SIGNER.addr;
+    holds({ me: 'watch' });
+    await expect(
+      messagingService.getOwnChatKeyStatus(ME.addr)
+    ).resolves.toMatchObject({ isReadable: false });
+    holds();
+    expect((await registerNow()).losesPrevious).toBe(false);
+    expect(await carriedBy(signerKey)).toEqual([myOldKey.pk]);
   });
 
   it('builds nothing when a rekey is seen while the records are read', async () => {

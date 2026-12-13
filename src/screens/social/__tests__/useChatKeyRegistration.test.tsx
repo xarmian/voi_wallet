@@ -446,6 +446,27 @@ describe('when the previous chat key is not on this device', () => {
     expect(review).toBeNull();
   });
 
+  it('says so when an older key is carried to the new one', async () => {
+    await choose('Cancel');
+    jest.mocked(Alert.alert).mockClear();
+    mockPrepare.mockImplementation(async () => {
+      built = build(ME);
+      return {
+        kind: 'built',
+        built,
+        losesPrevious: true,
+        carriesPrevious: true,
+      };
+    });
+    await tap();
+    expect(alerts()).toEqual([
+      [
+        'Older messages',
+        "This device doesn't have your previous chat key. After you update, messages sent to the old key can't be read here.\n\nAnyone with this account's signing key will be able to read the earlier messages that this device can.",
+      ],
+    ]);
+  });
+
   it('Cancel releases the group', async () => {
     await choose('Cancel');
     expect(review).toBeNull();

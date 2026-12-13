@@ -551,9 +551,8 @@ function MessagesInbox() {
         />
         <Text style={styles.emptyTitle}>Ledger Not Supported</Text>
         <Text style={styles.emptyText}>
-          Encrypted messaging requires signing a challenge message, which the
-          Ledger Algorand app doesn&apos;t support. Please switch to a standard
-          account to use messaging.
+          Encrypted messaging isn&apos;t available yet for accounts that sign
+          with a Ledger. Switch to another account to use it.
         </Text>
       </View>
     );
@@ -584,8 +583,8 @@ function MessagesInbox() {
         <Ionicons name="key-outline" size={64} color={theme.colors.primary} />
         <Text style={styles.emptyTitle}>Enable Encrypted Messaging</Text>
         <Text style={styles.emptyText}>
-          To receive encrypted messages, you need to publish your messaging key
-          to the blockchain. This is a one-time setup.
+          To receive encrypted messages, you need to publish your chat key to
+          the blockchain.
         </Text>
         <Text style={styles.feeText}>
           You&apos;ll see the network fee before you sign.

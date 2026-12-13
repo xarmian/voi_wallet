@@ -85,6 +85,7 @@ import {
   holdRing,
   keyCacheClears,
   keysOf,
+  releaseRing,
   ringOf,
   clearCachedKey,
   clearAllCachedKeys,
@@ -509,6 +510,10 @@ export class MessagingService {
       {
         allowPostQuantum: true,
         beforeSign: (txns) => {
+          if (!AppLockSignal.isUnlocked())
+            throw new Error(
+              'Your wallet locked before this was signed. Nothing was sent.'
+            );
           fee = assertMessagePayment(txns, params, maxFee).fee;
         },
       }
@@ -936,9 +941,7 @@ export class MessagingService {
       return ringOf(held, false);
     }
 
-    const held =
-      getHeldRing(address, authAddress) ??
-      (await this.deriveRing(address, authAddress, pin));
+    const held = await this.ringFor(address, authAddress, pin);
     if (
       !held.revoked &&
       (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
@@ -952,6 +955,27 @@ export class MessagingService {
       });
     }
     return ringOf(held);
+  }
+
+  /**
+   * The ring held for an account, or a new one. One that was derived before
+   * the account's own key came to this device lacks the key it gives.
+   */
+  private async ringFor(
+    address: string,
+    authAddress: string,
+    pin?: string
+  ): Promise<HeldRing> {
+    const held = getHeldRing(address, authAddress);
+    if (held && !held.hadOwnKey) {
+      const wallet = await MultiAccountWalletService.getCurrentWallet();
+      if (await mayHoldOwnKey(address, wallet?.accounts ?? []))
+        releaseRing(held);
+    }
+    return (
+      getHeldRing(address, authAddress) ??
+      this.deriveRing(address, authAddress, pin)
+    );
   }
 
   /** Derive the keys this device's secrets give, and hold them. */
@@ -976,6 +1000,7 @@ export class MessagingService {
 
     const ownKeySigns = scheme === 'ed25519' && authAddress === accountAddress;
     const keys: { current?: RingKey; signatureKey?: RingKey } = {};
+    let hadOwnKey = ownKeySigns;
     let isOwnKeyUnread = false;
     try {
       await withStoredKey(signer, pin, (storedKey) => {
@@ -987,6 +1012,7 @@ export class MessagingService {
         throw new Error("The stored key doesn't match its account");
 
       const ownKey = ownKeySigns ? 'absent' : await probeOwnKey(account);
+      hadOwnKey ||= ownKey !== 'absent';
       isOwnKeyUnread = ownKey === 'unresolved';
       if (ownKey === 'present') {
         try {
@@ -1012,6 +1038,7 @@ export class MessagingService {
       recovered: [],
       registered: new Set(),
       complete: false,
+      hadOwnKey,
       isOwnKeyUnread,
       readRecordsAt: 0,
       // A key that should be here but couldn't be read is tried again soon.
@@ -1124,9 +1151,7 @@ export class MessagingService {
     let held: HeldRing;
     try {
       auth = await readAuthAddress(address, { fresh: true });
-      held =
-        getHeldRing(address, auth) ??
-        (await this.deriveRing(address, auth, pin));
+      held = await this.ringFor(address, auth, pin);
     } catch (error) {
       throw new MessagingKeyUnavailableError(error);
     }
@@ -1169,8 +1194,7 @@ export class MessagingService {
     if ((await checkPendingRegistration(address)) === 'waiting')
       throw new RegistrationPendingError();
     const auth = await readAuthAddress(address, { fresh: true });
-    const held =
-      getHeldRing(address, auth) ?? (await this.deriveRing(address, auth, pin));
+    const held = await this.ringFor(address, auth, pin);
     const read = await this.refreshRecords(held, pin);
     if (!read?.isComplete || held.revoked)
       throw new MessagingKeyUnavailableError();
@@ -1194,7 +1218,7 @@ export class MessagingService {
       prev,
     });
     const losesPrevious = earlier.length > 0 && prev?.pk !== earlier[0].pk;
-    return { kind: 'built', built, losesPrevious };
+    return { kind: 'built', built, losesPrevious, carriesPrevious: !!prev };
   }
 
   /**

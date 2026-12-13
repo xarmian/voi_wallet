@@ -72,6 +72,8 @@ export type PreparedRegistration =
       built: BuiltRegistration;
       /** The key others encrypt to now is not on this device. */
       losesPrevious: boolean;
+      /** The group carries an earlier key, which the new one then opens. */
+      carriesPrevious: boolean;
     };
 
 /** Raise `txn`'s fee to what its signed size costs, if that is more. */

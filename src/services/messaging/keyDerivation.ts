@@ -80,6 +80,8 @@ export interface HeldRing {
   readonly recovered: RingKey[];
   registered: ReadonlySet<string>;
   complete: boolean;
+  /** The account's own key was here, or may have been, at the derivation. */
+  readonly hadOwnKey: boolean;
   /** The account's own key is here but couldn't be read. */
   readonly isOwnKeyUnread: boolean;
   /** When to read the records again. */
@@ -117,6 +119,12 @@ function dropRing(accountAddress: string): void {
   if (!held) return;
   heldRings.delete(accountAddress);
   revokeRing(held);
+}
+
+/** Revoke `held`, unless another ring has replaced it. */
+export function releaseRing(held: HeldRing): void {
+  if (heldRings.get(held.accountAddress) === held)
+    dropRing(held.accountAddress);
 }
 
 /**

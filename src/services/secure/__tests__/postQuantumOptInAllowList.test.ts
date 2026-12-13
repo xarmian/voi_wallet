@@ -167,7 +167,7 @@ describe('post-quantum opt-in allow-list', () => {
     expect(banned).toEqual([]);
   });
 
-  it('sendMessage opts in once, together with its check of the transaction', () => {
+  it('sendMessage opts in once, together with its checks of the lock and the transaction', () => {
     const text = fs.readFileSync(
       path.join(root, 'services/messaging/index.ts'),
       'utf8'
@@ -175,7 +175,7 @@ describe('post-quantum opt-in allow-list', () => {
     expect(textCounts['services/messaging/index.ts']).toBe(1);
     expect(text).toMatch(
       new RegExp(
-        `${KEY}: true,\\s*beforeSign: \\(txns\\) => \\{\\s*fee = assertMessagePayment\\(txns, params, maxFee\\)\\.fee;`
+        `${KEY}: true,\\s*beforeSign: \\(txns\\) => \\{\\s*if \\(!AppLockSignal\\.isUnlocked\\(\\)\\)\\s*throw new Error\\([^()]*\\);\\s*fee = assertMessagePayment\\(txns, params, maxFee\\)\\.fee;`
       )
     );
   });
