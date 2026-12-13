@@ -459,13 +459,13 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
     // ============ Signer Mode Actions ============
     initializeSignerConfig: async (deviceName: string) => {
       const epoch = wipeEpoch();
-      // The screen offers this setup when it sees no config, which is also how
-      // one that could not be read looks. Phones paired with this signer know
-      // it by its saved id, so keep that config if there is one.
-      const wasUnread = unreadKeys.has('SIGNER_CONFIG');
       try {
+        // The screen offers this setup when it sees no config, which is also
+        // how one that could not be read looks. Phones paired with this signer
+        // know it by its saved id, so a config that exists keeps its id, on a
+        // retry too.
         await ensureKeyRead('SIGNER_CONFIG', epoch);
-        const savedConfig = wasUnread ? get().signerConfig : null;
+        const savedConfig = get().signerConfig;
         const config: SignerDeviceConfig = savedConfig
           ? { ...savedConfig, deviceName }
           : {
@@ -491,8 +491,6 @@ export const useRemoteSignerStore = create<RemoteSignerState>()(
           '[RemoteSignerStore] Failed to initialize signer config:',
           error
         );
-        // A retry must find the saved id again, not generate a new one.
-        if (wasUnread && !wipedSince(epoch)) unreadKeys.add('SIGNER_CONFIG');
         throw error;
       }
     },

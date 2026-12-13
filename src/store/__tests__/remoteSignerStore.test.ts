@@ -1087,6 +1087,17 @@ describe('remoteSignerStore (TASK-159)', () => {
       expect(stored(SIGNER_CONFIG).deviceId).toBe(config.deviceId);
     });
 
+    it('running setup again after the config was recovered keeps its saved id', async () => {
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      await store().initializeSignerConfig('New name');
+      // The mode switch that follows setup can fail, and the person tries again.
+      await store().initializeSignerConfig('Newer name');
+      expect(stored(SIGNER_CONFIG)).toEqual({
+        ...config,
+        deviceName: 'Newer name',
+      });
+    });
+
     it('setting up the signer generates an id when nothing was saved', async () => {
       mockAsyncStore.delete(SIGNER_CONFIG);
       await launchWithFailedRead(SIGNER_CONFIG, 1);
