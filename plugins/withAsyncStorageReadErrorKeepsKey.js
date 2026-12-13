@@ -127,3 +127,5 @@ module.exports = withAsyncStorageReadErrorKeepsKey;
 module.exports.patchSource = patchSource;
 module.exports.patchAsyncStorage = patchAsyncStorage;
 module.exports.EXPECTED_VERSION = EXPECTED_VERSION;
+module.exports.READ_ANCHOR = READ_ANCHOR;
+module.exports.READ_REPLACEMENT = READ_REPLACEMENT;

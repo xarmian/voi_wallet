@@ -31,6 +31,8 @@ const plugin =
     patchSource: (source: string) => string;
     patchAsyncStorage: (packageDir: string) => string;
     EXPECTED_VERSION: string;
+    READ_ANCHOR: string;
+    READ_REPLACEMENT: string;
   };
 const appConfig = require('../../../app.config.js').default as {
   expo: { plugins: unknown[] };
@@ -48,7 +50,14 @@ const realPackageDir = path.dirname(
   require.resolve('@react-native-async-storage/async-storage/package.json')
 );
 
-/** A throwaway copy of the parts of AsyncStorage the plugin touches. */
+// An iOS prebuild leaves the installed file patched. Undo the edit in memory so
+// the suite gives the same answer before and after one; the golden hash below
+// proves the result is upstream's file.
+const original = fs
+  .readFileSync(path.join(realPackageDir, SOURCE_REL), 'utf8')
+  .replace(plugin.READ_REPLACEMENT, () => plugin.READ_ANCHOR);
+
+/** A throwaway, unpatched copy of the parts of AsyncStorage the plugin touches. */
 const tempDirs: string[] = [];
 function copyPackage(mutate?: (dir: string) => void): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'async-storage-'));
@@ -59,7 +68,7 @@ function copyPackage(mutate?: (dir: string) => void): string {
   );
   const target = path.join(dir, SOURCE_REL);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(path.join(realPackageDir, SOURCE_REL), target);
+  fs.writeFileSync(target, original);
   mutate?.(dir);
   return dir;
 }
@@ -74,11 +83,6 @@ function getValueForKeyOf(source: string): string {
 }
 
 describe('withAsyncStorageReadErrorKeepsKey', () => {
-  const original = fs.readFileSync(
-    path.join(realPackageDir, SOURCE_REL),
-    'utf8'
-  );
-
   afterAll(() => {
     for (const dir of tempDirs) {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -126,10 +130,15 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
     const before = original.split('\n');
     const after = plugin.patchSource(original).split('\n');
     // Trim the common head and tail; what is left is the whole change.
+    // Bounded, so two equal files fail the assertions instead of looping forever.
+    const shortest = Math.min(before.length, after.length);
     let head = 0;
-    while (before[head] === after[head]) head++;
+    while (head < shortest && before[head] === after[head]) head++;
     let tail = 0;
-    while (before[before.length - 1 - tail] === after[after.length - 1 - tail])
+    while (
+      tail < shortest - head &&
+      before[before.length - 1 - tail] === after[after.length - 1 - tail]
+    )
       tail++;
     const trimmed = (lines: string[]) =>
       lines.slice(head, lines.length - tail).map((line) => line.trim());
