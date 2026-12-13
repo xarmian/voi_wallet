@@ -103,6 +103,7 @@ import {
   describeDeclineReason,
   evaluateBatchEntryEligibility,
 } from '../batchEligibility';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { SimplifiedKeyManager } from '@/services/secure/simplifiedKeyManager';
 import { RemoteSignerService } from '@/services/remoteSigner';
@@ -419,6 +420,7 @@ describe('messaging', () => {
       .mockResolvedValue(new Uint8Array([9]));
     mockSubmit.mockResolvedValue({ txId: 'TX', confirmed: true });
     const messaging = require('@/services/messaging').default;
+    AppLockSignal.setUnlocked(true);
     await messaging.sendMessage(
       { senderAddress: S, recipientAddress: E, content: 'hi', maxFee: 3000n },
       '1234'

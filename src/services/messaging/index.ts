@@ -1183,7 +1183,8 @@ export class MessagingService {
    * published. The group carries the newest key registered before it that this
    * device has, so that the new key leads to it.
    *
-   * @throws RegistrationPendingError while one that was sent may still land
+   * @throws RegistrationPendingError while one that was sent may still land, or
+   *   the records don't show it yet
    * @throws MessagingKeyUnavailableError if anything that decides it could not
    *   be read. A key that may be missing is never taken as one that is lost.
    */
@@ -1198,6 +1199,10 @@ export class MessagingService {
     const read = await this.refreshRecords(held, pin);
     if (!read?.isComplete || held.revoked)
       throw new MessagingKeyUnavailableError();
+    // One that was confirmed, but that the records don't show yet.
+    const awaited = awaitedRegistration(address);
+    if (awaited && settleRegistration(awaited, read) === 'waiting')
+      throw new RegistrationPendingError();
 
     const { records } = read;
     const { current, scheme } = held;

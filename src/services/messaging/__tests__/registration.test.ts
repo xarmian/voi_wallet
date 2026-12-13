@@ -1048,6 +1048,15 @@ describe('preparing a registration', () => {
         await expect(status()).resolves.toMatchObject({ kind: 'v1-only' });
       });
 
+      it('no other is built until the records show a confirmed one', async () => {
+        confirm();
+        register.mockClear();
+        await expect(prepare()).rejects.toThrow(RegistrationPendingError);
+        expect(register).not.toHaveBeenCalled();
+        land(await sign(sent));
+        await expect(prepare()).resolves.toEqual({ kind: 'registered' });
+      });
+
       it('stops waiting past its last valid round', async () => {
         indexerRound = Number(sent.lastValid) + 1;
         await expect(status()).resolves.toMatchObject({ kind: 'v1-only' });
