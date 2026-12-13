@@ -808,9 +808,23 @@ export const useMessagesStore = create<MessagesState>()(
           // call that made several payments, so a short page can have more
           // after it.
           if (read.oldestRound === null) return outcome(false);
-          // The page may end inside its oldest round, so that one is read
-          // again, but never twice.
-          before = Math.min(read.oldestRound + 1, (before ?? Infinity) - 1);
+          // What failed may open with a key that is missing now. So the newest
+          // of those is where reading goes on later, and nothing below it is
+          // shown: a chat opened again reads on from its oldest message.
+          const gap = ring.complete
+            ? -Infinity
+            : Math.max(
+                ...read.failed.map(({ message }) => message.confirmedRound ?? 0)
+              );
+          const isCutShort = gap !== -Infinity;
+          const readable = read.messages.filter(
+            ({ confirmedRound = 0 }) => confirmedRound >= gap
+          );
+          // Otherwise the page may end inside its oldest round, so that one is
+          // read again, but never twice.
+          before = isCutShort
+            ? gap + 1
+            : Math.min(read.oldestRound + 1, (before ?? Infinity) - 1);
 
           const { threads } = get();
           const heldThread = threads[friendAddress];
@@ -819,8 +833,11 @@ export const useMessagesStore = create<MessagesState>()(
             read.confirmedIds
           );
           const held = new Set(heldThread?.messages.map((m) => m.id));
-          const showsNew = read.messages.some((m) => !held.has(m.id));
-          if (!showsNew && existingThread === heldThread) continue;
+          const showsNew = readable.some((m) => !held.has(m.id));
+          if (!showsNew && existingThread === heldThread) {
+            if (isCutShort) return outcome(true, true);
+            continue;
+          }
 
           // Get friend's Envoi name if available
           const friend = useFriendsStore
@@ -830,7 +847,7 @@ export const useMessagesStore = create<MessagesState>()(
           // Merge with existing messages (dedupe by ID; reconcile pending->confirmed)
           const allMessages = mergeMessagesById(
             existingThread?.messages || [],
-            read.messages
+            readable
           );
           allMessages.sort((a, b) => a.timestamp - b.timestamp);
 
@@ -853,6 +870,7 @@ export const useMessagesStore = create<MessagesState>()(
           });
 
           await persistThreads(userAddress, get().threads);
+          if (isCutShort) return outcome(true, true);
           if (showsNew) break;
         }
         return outcome(true);

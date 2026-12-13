@@ -865,6 +865,27 @@ describe('older messages', () => {
     expect(await older(read.beforeRound)).toMatchObject({ hasMore: false });
   });
 
+  it('are not passed while a key that may open them is missing', async () => {
+    await carryKey();
+    mockRows = [
+      await received(1, oldKey),
+      await received(2, carriedKey),
+      await received(3, oldKey),
+    ];
+    mockIndexerUp = false;
+    const read = await older(50);
+    // Message 2 is in round 12. Message 1 can be read, but it is below.
+    expect(texts()).toEqual(['message 3']);
+    expect(read).toEqual({ hasMore: true, beforeRound: 13, isCutShort: true });
+    expect(await older(read.beforeRound)).toEqual(read);
+
+    // A chat opened again reads on from its oldest message.
+    await recover();
+    clearMessagingKeyCache();
+    await older(shown()[0].confirmedRound! + 1);
+    expect(texts()).toEqual(['message 1', 'message 2', 'message 3']);
+  });
+
   it("are found among the account's other payments when MIMIR is down", async () => {
     mockMimirUp = false;
     const other = makeAccount('store-key-ring:other');
