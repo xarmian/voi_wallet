@@ -107,6 +107,8 @@ const NOT_STORAGE_KEYS = new Set([
   'WC_GLOBAL_CORE_KEY', // a globalThis property
   'KDF_DOMAIN_DECRYPTION_KEY', // a KDF domain string
   'KEY_REGISTRATION_PREFIX', // an on-chain note prefix
+  'KEY_REGISTRATION_PREFIX_V3', // an on-chain note prefix
+  'ANY_REGISTRATION_PREFIX', // an on-chain note prefix
   'MESSAGE_NOTE_PREFIX', // an on-chain note prefix
   'MESSAGE_NOTE_PREFIX_V1', // an on-chain note prefix
   'MESSAGING_CHALLENGE_PREFIX', // a signed challenge prefix

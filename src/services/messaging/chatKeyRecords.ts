@@ -12,7 +12,7 @@
 import type algosdk from 'algosdk';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { NetworkService } from '@/services/network';
-import { isEarlier, type ChatKeyScheme } from './chatKeys';
+import { isEarlier } from './chatKeys';
 import { MessagingKeyUnavailableError } from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
@@ -47,7 +47,8 @@ export interface V1Record extends ChatKeyPosition {
 
 /** A valid v3 record: what a v1 record says, and the key it came from. */
 export interface V3Record extends V1Record {
-  m: ChatKeyScheme;
+  /** A `ChatKeyScheme`, or one a later version added. */
+  m: string;
   /** The address whose key signed the record and derived `pk`. */
   auth: string;
   /** The chat secret before this one, sealed under this one. */
@@ -83,7 +84,11 @@ function base64Of(value: unknown, length: number): string | null {
   }
 }
 
-/** The fields of a well-formed v3 note, or null. */
+/**
+ * The fields of a well-formed v3 note, or null. An unknown scheme, or a
+ * previous secret that can't be one, doesn't make the record invalid: what it
+ * says about the auth key still holds, and dropping it would skip that check.
+ */
 function parseV3Content(
   content: string
 ): Pick<V3Record, 'm' | 'pk' | 'auth' | 'prev'> | null {
@@ -92,12 +97,12 @@ function parseV3Content(
       new TextDecoder().decode(decodeBase64(content))
     );
     const publicKey = base64Of(pk, 32);
-    if (m !== 'ed25519' && m !== 'falcon1024') return null;
-    if (!publicKey || typeof auth !== 'string') return null;
-    if (prev === undefined) return { m, pk: publicKey, auth };
+    if (typeof m !== 'string' || !publicKey || typeof auth !== 'string')
+      return null;
     const n = base64Of(prev?.n, NONCE_BYTES);
     const c = base64Of(prev?.c, SEALED_SECRET_BYTES);
-    return n && c ? { m, pk: publicKey, auth, prev: { n, c } } : null;
+    const record = { m, pk: publicKey, auth };
+    return n && c ? { ...record, prev: { n, c } } : record;
   } catch {
     return null;
   }

@@ -212,15 +212,9 @@ describe('readChatKeyRecords', () => {
       v3Note(good),
       { 'tx-type': 'appl', 'payment-transaction': undefined },
     ],
-    ['the scheme is unknown', v3Note({ ...good, m: 'rsa' })],
     ['the scheme is missing', v3Note({ ...good, m: undefined })],
     ['the public key is short', v3Note({ ...good, pk: 'AAAA' })],
     ['the public key is not text', v3Note({ ...good, pk: 7 })],
-    ['the previous secret is not an object', v3Note({ ...good, prev: 'x' })],
-    [
-      'the previous secret is cut short',
-      v3Note({ ...good, prev: { n: encodeBase64(bytes(1, 24)), c: 'AAAA' } }),
-    ],
     ['the content is null', v3Note(null)],
     ['the content is not JSON', `voi-msg-key:v3:${base64('{')}`],
     ['the content is not base64', 'voi-msg-key:v3:%%%'],
@@ -379,6 +373,24 @@ describe('readChatKeyState', () => {
 
   it('is none without any record', async () => {
     await expect(state()).resolves.toEqual({ kind: 'none' });
+  });
+
+  it.each<[string, object]>([
+    ['a scheme this version does not know', { m: 'later' }],
+    ['a previous secret that is not an object', { prev: 'x' }],
+    [
+      'a previous secret that is cut short',
+      { prev: { n: encodeBase64(bytes(1, 24)), c: 'AAAA' } },
+    ],
+  ])('still checks the auth address with %s', async (_name, changes) => {
+    postV1(KEY_A);
+    post(v3Note({ ...v3Fields(KEY_A), ...changes }));
+    const { v3 } = await readChatKeyRecords(ACCOUNT);
+    expect(v3).toHaveLength(1);
+    expect(v3[0].prev).toBeUndefined();
+    await expect(state()).resolves.toMatchObject({ kind: 'current' });
+    rekey();
+    await expect(state()).resolves.toEqual({ kind: 'out-of-date' });
   });
 
   it('is v1-only without a valid v3 record, also after a rekey', async () => {
