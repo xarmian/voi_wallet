@@ -3,7 +3,7 @@
  * guard, so the next poll and a manual refresh both run (TASK-490).
  *
  * Uses the real MessagingService with a Supabase query and an indexer that
- * never answer; only key derivation and registration are stubbed.
+ * never answer; only the key ring and registration are stubbed.
  */
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -88,9 +88,13 @@ describe('messagesStore: stalled messaging requests release the sync guard', () 
     jest
       .spyOn(MessagingService, 'isKeyRegistered')
       .mockResolvedValue(true as never);
-    jest
-      .spyOn(MessagingService, 'deriveMessagingKeyPair')
-      .mockResolvedValue({} as never);
+    jest.spyOn(MessagingService, 'getKeyRing').mockResolvedValue({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    } as never);
   });
   afterEach(() => {
     jest.useRealTimers();

@@ -2,8 +2,8 @@
  * Post-quantum (Falcon) accounts: the refusal error and the user copy shared
  * by the paths that can't serve them yet. A post-quantum account holds 32
  * bytes of Falcon entropy, not an ed25519 key, so every path that would hand a
- * stored key to ed25519 code (signing, key export, pairing proofs, messaging,
- * rekey metadata) refuses it by type before any key is read.
+ * stored key to ed25519 code (signing, key export, pairing proofs, rekey
+ * metadata) refuses it by type before any key is read.
  */
 import { AccountType } from '@/types/wallet';
 import type { PostQuantumFeeBlockReason } from '@/services/transactions/pqGroupFees';
@@ -25,8 +25,6 @@ export const POST_QUANTUM_REKEYED_ON_CHAIN_COPY =
   "This post-quantum account is rekeyed on chain to another account, and this version can't sign for it";
 export const POST_QUANTUM_KEY_EXPORT_COPY =
   "Post-quantum accounts can't export a private key";
-export const POST_QUANTUM_MESSAGING_COPY =
-  "Messaging isn't available for post-quantum accounts";
 export const POST_QUANTUM_REKEY_COPY =
   "Post-quantum accounts can't be rekeyed yet";
 export const POST_QUANTUM_UNAVAILABLE_COPY =
@@ -203,15 +201,15 @@ export const FALCON_FEE_MULTIPLIER = 3n;
 
 /**
  * Limits shown when choosing a post-quantum account: one line per refusal
- * path above (swap, signer mode, claim, messaging, rekey), dApp support, and
- * the fee floor. The surcharge is added to the network's own fee, so the
- * total is at least, not exactly, the multiple of the minimum.
+ * path above (swap, signer mode, claim, rekey), dApp support, and the fee
+ * floor. The surcharge is added to the network's own fee, so the total is at
+ * least, not exactly, the multiple of the minimum.
  */
 export const POST_QUANTUM_LIMITS_COPY: readonly string[] = [
   "Swaps aren't available.",
   "Many dApps don't support it yet, and the wallet adds the post-quantum fee to a dApp's transactions.",
   "Signer (airgap) mode isn't available.",
-  "Claims and messaging aren't available.",
+  "Claims aren't available.",
   "It can't be rekeyed to another account.",
   `Each transaction costs at least ${FALCON_FEE_MULTIPLIER.toString()}x the network minimum fee.`,
   POST_QUANTUM_PHRASE_RESTORE_COPY,

@@ -118,6 +118,7 @@ export function isKeptKey(key: string): boolean {
 const IDENTIFYING_PREFIXES = [
   '@messages/hidden/',
   '@messages/committedid/',
+  '@messages/sync/',
   '@messages/',
   '@claimable/hidden/',
   '@voiwallet:wc_v1_sessions:',

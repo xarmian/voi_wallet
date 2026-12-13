@@ -2,12 +2,63 @@ import { useCallback, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { getRekeyStateStrict, useAccounts } from '@/store/walletStore';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import { POST_QUANTUM_UNAVAILABLE_COPY } from '@/services/secure/falcon/postQuantum';
+import { SecureKeyManager } from '@/services/secure/keyManager';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 
+type WalletRecord = Pick<AccountMetadata, 'address' | 'type' | 'id'>;
+
+/** What signs for an account on the messaging network now. */
+type MessagingSigner =
+  /** A software or post-quantum key in this wallet. The only one that can chat. */
+  | 'held'
+  | 'ledger'
+  /** A post-quantum key, on a device that can't use one. */
+  | 'post-quantum-unavailable'
+  | 'missing';
+
 /**
- * Messaging needs the source secret and a software transaction key on the
- * messaging network.
+ * The signer, from the route that signing itself takes. Nothing after this
+ * refuses a Ledger, so a Ledger route must never be 'held'.
+ *
+ * @throws Error if the rekey state, or whether the key is here, can't be read
+ */
+async function findMessagingSigner(
+  address: string,
+  accounts: readonly WalletRecord[]
+): Promise<MessagingSigner> {
+  const networkId = messagingNetworkId();
+  const rekey = await getRekeyStateStrict(address, networkId);
+  const route = await SecureKeyManager.resolveSigningRoute(address, networkId);
+  // The route takes a read that failed as "not rekeyed".
+  if (route.rekeyedTo !== rekey.authAddress)
+    throw new Error('The signing route is for another rekey state');
+
+  if (route.kind === 'ledger') return 'ledger';
+  if (route.kind === 'unavailable')
+    return route.reason === POST_QUANTUM_UNAVAILABLE_COPY
+      ? 'post-quantum-unavailable'
+      : 'missing';
+
+  // A route says which key signs, not that this device has it.
+  const signerId =
+    route.kind === 'falcon'
+      ? route.signingAccountId
+      : accounts.find(
+          ({ address: at, type }) =>
+            at === route.signingAddress &&
+            (type === AccountType.STANDARD || type === AccountType.REKEYED)
+        )?.id;
+  const isHeld =
+    !!signerId &&
+    (await AccountSecureStorage.probeSecretPresenceStrict(signerId));
+  return isHeld ? 'held' : 'missing';
+}
+
+/**
+ * Whether an account can chat: the key that signs for it on the messaging
+ * network must be in this wallet. Its own original key isn't needed.
  */
 export function useMessagingSigner(
   account: AccountMetadata | null | undefined
@@ -23,72 +74,40 @@ export function useMessagingSigner(
   const identity = JSON.stringify([id, address, signature, attempt]);
   const [result, setResult] = useState<{
     identity: string;
-    status: 'loaded' | 'error';
-    isLedgerBacked: boolean;
-    canUseMessaging: boolean;
+    /** Undefined when it could not be told. */
+    signer?: MessagingSigner;
   }>();
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
       setResult(undefined);
       if (id && address) {
-        void (async () => {
-          const wallet: Pick<AccountMetadata, 'address' | 'type' | 'id'>[] =
-            JSON.parse(signature);
-          const source = wallet.find((candidate) => candidate.id === id);
-          const state = await getRekeyStateStrict(
-            address,
-            messagingNetworkId()
-          );
-          const signer = state.isRekeyed
-            ? wallet.find(
-                (candidate) => candidate.address === state.authAddress
-              )
-            : source;
-          // The messaging network's signer decides this; unrekeyed, the source.
-          const isLedgerBacked = signer?.type === AccountType.LEDGER;
-          const hasSourceSecret =
-            (source?.type === AccountType.STANDARD ||
-              source?.type === AccountType.REKEYED) &&
-            (await AccountSecureStorage.probeSecretPresenceStrict(id));
-          // A retained REKEYED auth key signs too (TASK-425 U3).
-          const hasTransactionKey =
-            !state.isRekeyed ||
-            ((signer?.type === AccountType.STANDARD ||
-              signer?.type === AccountType.REKEYED) &&
-              (await AccountSecureStorage.probeSecretPresenceStrict(
-                signer.id
-              )));
-          if (!cancelled)
-            setResult({
-              identity,
-              status: 'loaded',
-              isLedgerBacked,
-              canUseMessaging:
-                !!hasSourceSecret && hasTransactionKey && !isLedgerBacked,
-            });
-        })().catch(() => {
-          if (!cancelled)
-            setResult({
-              identity,
-              status: 'error',
-              isLedgerBacked: false,
-              canUseMessaging: false,
-            });
-        });
+        findMessagingSigner(address, JSON.parse(signature)).then(
+          (signer) => {
+            if (!cancelled) setResult({ identity, signer });
+          },
+          () => {
+            if (!cancelled) setResult({ identity });
+          }
+        );
       }
       return () => {
         cancelled = true;
       };
     }, [id, address, signature, identity])
   );
-  const status = result?.identity === identity ? result.status : 'loading';
-  const ready = status === 'loaded';
+  const current = result?.identity === identity ? result : undefined;
+  const signer = current?.signer;
   return {
-    status,
-    ready,
+    status: !current
+      ? ('loading' as const)
+      : signer
+        ? ('loaded' as const)
+        : ('error' as const),
+    ready: !!signer,
     retry,
-    isLedgerBacked: ready && !!result?.isLedgerBacked,
-    canUseMessaging: ready && !!result?.canUseMessaging,
+    isLedgerBacked: signer === 'ledger',
+    isPostQuantumUnavailable: signer === 'post-quantum-unavailable',
+    canUseMessaging: signer === 'held',
   };
 }

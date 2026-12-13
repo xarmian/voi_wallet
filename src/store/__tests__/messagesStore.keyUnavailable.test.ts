@@ -9,15 +9,19 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 
 const mockIsKeyRegistered = jest.fn();
 const mockFetchAllConversations = jest.fn();
-const mockRegisterKey = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    deriveMessagingKeyPair: jest.fn(async () => ({})),
+    getKeyRing: jest.fn(async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    })),
     isKeyRegistered: (...args: unknown[]) => mockIsKeyRegistered(...args),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
-    registerKey: (...args: unknown[]) => mockRegisterKey(...args),
     clearKeyCache: jest.fn(),
   },
 }));
@@ -70,6 +74,8 @@ beforeEach(async () => {
   mockIsKeyRegistered.mockReset();
   mockFetchAllConversations.mockReset().mockResolvedValue({
     conversations: new Map(),
+    failed: [],
+    confirmedIds: [],
     stop: 'complete',
     maxId: null,
   });
@@ -106,9 +112,8 @@ it("adopting an account keeps that account's own answer", async () => {
   expect(seen).not.toContain(null);
 });
 
-it('registering records the account it is for', async () => {
-  mockRegisterKey.mockResolvedValueOnce('TX');
-  await store().registerMessagingKey(A);
+it('a confirmed registration records the account it is for', () => {
+  store().recordKeyRegistration(A);
   expect(answer()).toEqual({ isKeyRegistered: true, keyCheckedAddress: A });
 });
 

@@ -50,8 +50,8 @@ export interface Message {
    * sync cursor. Undefined for indexer-sourced or locally-pending messages.
    */
   sourceId?: number;
-  /** Transaction fee paid in microVOI */
-  fee: number;
+  /** Transaction fee paid in microVOI. Missing when the source has none. */
+  fee?: number;
   /**
    * Set on a local placeholder whose send may have landed but returned no
    * txid (TASK-454). With no txid there is no identity to match on chain, so
@@ -90,7 +90,65 @@ export interface SendMessageRequest {
   content: string;
   /** Sender's wallet address */
   senderAddress: string;
+  /** The fee shown to the user, in microVOI. A higher one is not signed. */
+  maxFee: bigint;
 }
+
+/** The message costs more than the user was shown. Nothing was sent. */
+export class MessageFeeChangedError extends Error {
+  /** @param fee - What the message costs now, in microVOI */
+  constructor(readonly fee: bigint) {
+    super('The network fee changed. Nothing was sent.');
+    this.name = 'MessageFeeChangedError';
+  }
+}
+
+/**
+ * The account's newest chat key is not from its current auth key, so it must
+ * register again before anyone can encrypt to it. Nothing was sent.
+ */
+export class ChatKeyOutOfDateError extends Error {
+  constructor(readonly party: 'sender' | 'recipient') {
+    super(
+      party === 'sender'
+        ? 'Your chat key is out of date. Nothing was sent.'
+        : "This contact changed keys and hasn't updated chat yet. Nothing was sent."
+    );
+    this.name = 'ChatKeyOutOfDateError';
+  }
+}
+
+/**
+ * A chat key registration was sent for this account and may still land, so
+ * another one is not built.
+ */
+export class RegistrationPendingError extends Error {
+  constructor() {
+    super(
+      'Your chat key was sent and is waiting for confirmation. Check again in a moment.'
+    );
+    this.name = 'RegistrationPendingError';
+  }
+}
+
+/** What the app knows about an account's own chat key. */
+export type OwnChatKeyStatus =
+  | { kind: 'none' }
+  /**
+   * A registration was sent from here, and may still land or is confirmed, but
+   * the records don't show it yet.
+   */
+  | { kind: 'waiting' }
+  | {
+      /** As in `ChatKeyState`. */
+      kind: 'current' | 'v1-only' | 'out-of-date';
+      /** The newest registered key is on this device. */
+      isReadable: boolean;
+      /** Another key than the account's own signs for it. */
+      isRekeyed: boolean;
+      /** The key that signs now is not the one the newest chat key came from. */
+      authChanged: boolean;
+    };
 
 /**
  * Result of sending a message
@@ -133,12 +191,6 @@ export const KEY_REGISTRATION_PREFIX = 'voi-msg-key:v1:';
 
 /** Maximum message length (accounting for encryption overhead) */
 export const MAX_MESSAGE_LENGTH = 850;
-
-/** Transaction fee for sending a message (0.001 VOI in microVOI) */
-export const MESSAGE_FEE_MICRO = 1000;
-
-/** Message fee display string */
-export const MESSAGE_FEE_DISPLAY = '0.001 VOI';
 
 // ============================================================================
 // V2 Signature-Derived Encryption Constants

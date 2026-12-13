@@ -4,15 +4,17 @@ import {
   Text,
   StyleSheet,
   Modal,
+  ScrollView,
   TouchableOpacity,
   TouchableWithoutFeedback,
+  useWindowDimensions,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
-import { MESSAGE_FEE_DISPLAY } from '@/services/messaging/types';
 
 interface MessagingInfoModalProps {
   visible: boolean;
@@ -59,6 +61,12 @@ export default function MessagingInfoModal({
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
 
+  // The container doesn't shrink what is in it, so the space that is left
+  // between the overlay's padding and the modal's own is worked out here.
+  const { height } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  const maxHeight = height - top - bottom - 4 * theme.spacing.lg;
+
   return (
     <Modal
       visible={visible}
@@ -66,71 +74,100 @@ export default function MessagingInfoModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <TouchableWithoutFeedback onPress={onClose} accessible={false}>
-        <View style={styles.overlay}>
-          <TouchableWithoutFeedback accessible={false}>
-            <BlurredContainer
-              style={styles.modal}
-              borderRadius={theme.borderRadius.xl}
-            >
-              {/* Header */}
-              <View style={styles.header}>
-                <Text style={styles.title}>How Messaging Works</Text>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={styles.closeButton}
-                  accessibilityRole="button"
-                  accessibilityLabel="Close"
-                >
-                  <Ionicons name="close" size={24} color={theme.colors.text} />
-                </TouchableOpacity>
-              </View>
-
-              {/* Info Items */}
-              <View style={styles.content}>
-                <InfoItem
-                  icon="lock-closed"
-                  title="End-to-End Encrypted"
-                  description="Messages are encrypted before being sent. Only you and the recipient can read them."
-                  iconColor={theme.colors.success}
-                />
-
-                <InfoItem
-                  icon="cube-outline"
-                  title="Blockchain Powered"
-                  description="Each message is a transaction on the Voi blockchain. Messages are permanent and cannot be deleted."
-                />
-
-                <InfoItem
-                  icon="wallet-outline"
-                  title={`Transaction Fee: ${MESSAGE_FEE_DISPLAY}`}
-                  description="A small network fee is charged for each message you send. This fee goes to network validators."
-                  iconColor={theme.colors.warning}
-                />
-
-                <InfoItem
-                  icon="eye-off-outline"
-                  title="Metadata is Visible"
-                  description="While message content is encrypted, sender/receiver addresses and timestamps are visible on-chain."
-                  iconColor={theme.colors.textMuted}
-                />
-              </View>
-
-              {/* Footer */}
+      <View style={styles.overlay}>
+        {/* Behind the sheet, not around it, so that a touch or a scroll on the
+            sheet doesn't close it. */}
+        <TouchableWithoutFeedback
+          onPress={onClose}
+          accessible={false}
+          testID="messaging-info-backdrop"
+        >
+          <View style={StyleSheet.absoluteFill} />
+        </TouchableWithoutFeedback>
+        <BlurredContainer
+          style={styles.modal}
+          borderRadius={theme.borderRadius.xl}
+          // Solid, so that the chat behind doesn't show through the text.
+          backgroundColor={theme.colors.modalBackground}
+        >
+          <View style={{ maxHeight }}>
+            {/* Header */}
+            <View style={styles.header}>
+              <Text style={styles.title}>How Messaging Works</Text>
               <TouchableOpacity
-                style={[
-                  styles.doneButton,
-                  { backgroundColor: theme.colors.primary },
-                ]}
                 onPress={onClose}
-                activeOpacity={0.8}
+                style={styles.closeButton}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
               >
-                <Text style={styles.doneButtonText}>Got it</Text>
+                <Ionicons name="close" size={24} color={theme.colors.text} />
               </TouchableOpacity>
-            </BlurredContainer>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+            </View>
+
+            {/* Info Items */}
+            <ScrollView contentContainerStyle={styles.content}>
+              <InfoItem
+                icon="lock-closed"
+                title="End-to-End Encrypted"
+                description="Messages are encrypted before being sent. Only you and the recipient can read them."
+                iconColor={theme.colors.success}
+              />
+
+              <InfoItem
+                icon="cube-outline"
+                title="Blockchain Powered"
+                description="Each message is a transaction on the Voi blockchain. Messages are permanent and cannot be deleted."
+              />
+
+              <InfoItem
+                icon="wallet-outline"
+                title="Network Fee"
+                description="Each message costs a small network fee, shown above the message box. Post-quantum accounts pay three times as much."
+                iconColor={theme.colors.warning}
+              />
+
+              <InfoItem
+                icon="eye-off-outline"
+                title="Metadata is Visible"
+                description="While message content is encrypted, sender/receiver addresses and timestamps are visible on-chain."
+                iconColor={theme.colors.textMuted}
+              />
+
+              <InfoItem
+                icon="phone-portrait-outline"
+                title="Keep Every Device Updated"
+                description="All of your devices need the updated app to read new messages."
+              />
+
+              <InfoItem
+                icon="warning-outline"
+                title="If Your Recovery Phrase Leaked"
+                description="Upgrading to post-quantum doesn't protect chat if your recovery phrase leaked."
+                iconColor={theme.colors.warning}
+              />
+
+              <InfoItem
+                icon="shield-outline"
+                title="Not Yet Post-Quantum"
+                description="Chat encryption itself is not post-quantum yet."
+                iconColor={theme.colors.textMuted}
+              />
+            </ScrollView>
+
+            {/* Footer */}
+            <TouchableOpacity
+              style={[
+                styles.doneButton,
+                { backgroundColor: theme.colors.primary },
+              ]}
+              onPress={onClose}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.doneButtonText}>Got it</Text>
+            </TouchableOpacity>
+          </View>
+        </BlurredContainer>
+      </View>
     </Modal>
   );
 }
@@ -156,6 +193,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     title: {
+      flex: 1,
       fontSize: 20,
       fontWeight: '700',
       color: theme.colors.text,

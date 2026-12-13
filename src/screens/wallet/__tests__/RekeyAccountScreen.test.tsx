@@ -106,6 +106,11 @@ jest.mock('@/services/secure/falcon/falconReady', () => ({
   startFalconSelfTest: () => mockStartSelfTest(),
 }));
 
+// The chat key offer has its own tests.
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => false,
+}));
+
 jest.mock('@/store/remoteSignerStore', () => ({
   useIsSignerMode: () => mockSignerMode,
 }));

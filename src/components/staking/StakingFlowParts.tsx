@@ -1,38 +1,20 @@
 /**
  * Pieces the Stake and Withdraw screens share: whether the account can sign
- * here, a summary row, the text of a build error, and handing a built group
- * to the signing screen.
+ * here, a summary row, and the text of a build error.
  */
-import React, {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import algosdk from 'algosdk';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useFocusEffect } from '@react-navigation/native';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import type { WalletStackParamList } from '@/navigation/AppNavigator';
-import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { NetworkService } from '@/services/network';
-import type { BuiltStakingGroup } from '@/services/reti/groups';
 import { loadAccountFunds, type HeldAsset } from '@/services/reti/reads';
 import { retiSourceFor } from '@/services/reti/source';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import {
-  isWalletBuiltGroup,
-  releaseWalletBuiltGroup,
-} from '@/services/transactions/walletBuiltGroups';
 import type { NetworkId } from '@/types/network';
-import type { AccountMetadata, WalletAccount } from '@/types/wallet';
+import type { AccountMetadata } from '@/types/wallet';
 import { signerBlockReason } from './stakeFlow';
 import { useCardWordFit } from './useCardWordFit';
-
-type Nav = NativeStackNavigationProp<WalletStackParamList>;
 
 export interface SignerCheck {
   checked: boolean;
@@ -168,127 +150,6 @@ export function buildErrorText(error: unknown): string {
   return /nothing was signed/i.test(message)
     ? message
     : `${message} Nothing was signed.`;
-}
-
-/**
- * Whether a signed staking group is being sent anywhere in the app. One at a
- * time: every Stake and Withdraw screen, including one opened again while
- * an earlier screen's send is still running, waits for it to end.
- */
-let stakingSendInFlight = false;
-const sendListeners = new Set<() => void>();
-function setStakingSendInFlight(value: boolean): void {
-  stakingSendInFlight = value;
-  sendListeners.forEach((listener) => listener());
-}
-function subscribeStakingSend(listener: () => void): () => void {
-  sendListeners.add(listener);
-  return () => {
-    sendListeners.delete(listener);
-  };
-}
-export const isStakingSendInFlight = (): boolean => stakingSendInFlight;
-
-/**
- * Whether every transaction in `transactions` (unsigned, base64) is sent by
- * `address`. Bytes that don't decode count as not sent by it.
- */
-function sentBy(transactions: string[], address: string): boolean {
-  if (transactions.length === 0) return false;
-  try {
-    return transactions.every(
-      (txn) =>
-        algosdk
-          .decodeUnsignedTransaction(algosdk.base64ToBytes(txn))
-          .sender.toString() === address
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Hand `built` to the signing screen as a wallet-built group. Returns false,
- * without navigating, when its registration has lapsed, or when any of its
- * transactions is sent by an account other than `account` (the active
- * account changed after the build): the summary must be built again. When
- * this screen is back in focus without a submitted result (Reject, back, or
- * a failure there), the group handed over is dropped: its registration is
- * released and `onReturn` clears the summary, so the next Continue builds
- * and registers a fresh group. While a signed group is being sent, from
- * this screen or any other, `submitting` is true: the screen keeps Continue
- * and Sign off, and a return to the screen that sent it waits for the send.
- * A send that ends without success while this screen is in focus drops the
- * group then.
- */
-export function useSignBuiltGroup(options: {
-  account: AccountMetadata | null | undefined;
-  title: string;
-  onSigned: (result: unknown) => Promise<unknown>;
-  onReturn: () => void;
-}) {
-  const navigation = useNavigation<Nav>();
-  const { account, title, onSigned, onReturn } = options;
-  const handedOver = useRef<BuiltStakingGroup | null>(null);
-  const sending = useRef(false);
-  const submitting = useSyncExternalStore(
-    subscribeStakingSend,
-    isStakingSendInFlight
-  );
-  const drop = useCallback(() => {
-    const built = handedOver.current;
-    if (!built) return;
-    handedOver.current = null;
-    releaseWalletBuiltGroup(built.transactions, built.networkId);
-    onReturn();
-  }, [onReturn]);
-  useFocusEffect(
-    useCallback(() => {
-      // A send in flight decides what happens to the group when it ends.
-      if (sending.current) return;
-      drop();
-    }, [drop])
-  );
-  const sign = useCallback(
-    (built: BuiltStakingGroup): boolean => {
-      if (sending.current || isStakingSendInFlight()) return false;
-      if (!account || !isWalletBuiltGroup(built.transactions, built.networkId))
-        return false;
-      if (!sentBy(built.transactions, account.address)) return false;
-      const callbackId = registerNavigationCallbacks({
-        onSuccess: async (result) => {
-          releaseWalletBuiltGroup(built.transactions, built.networkId);
-          sending.current = true;
-          setStakingSendInFlight(true);
-          let sent = false;
-          try {
-            sent = (await onSigned(result)) === true;
-          } finally {
-            sending.current = false;
-            setStakingSendInFlight(false);
-            // Not sent, and the user is already back here: drop it now.
-            if (!sent && navigation.isFocused()) drop();
-          }
-        },
-        onReject: async () => {
-          navigation.goBack();
-        },
-      });
-      handedOver.current = built;
-      navigation.navigate('UniversalTransactionSigning', {
-        transactions: built.transactions,
-        // AccountMetadata to the route's legacy type, as the swap does.
-        account: account as unknown as WalletAccount,
-        title,
-        networkId: built.networkId,
-        callbackId,
-        walletBuiltFees: true,
-      });
-      return true;
-    },
-    [account, title, onSigned, navigation, drop]
-  );
-  return { sign, submitting };
 }
 
 export function SummaryRow({

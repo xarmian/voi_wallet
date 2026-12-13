@@ -1,6 +1,9 @@
 /**
- * A messaging key lookup that got no answer offers Retry. It never reads as
- * "not registered". Uses the real messages store over a stubbed service.
+ * What the messaging screens show for each answer about the account's key. A
+ * lookup that got no answer offers Retry: it never reads as "not registered".
+ * An account that is not registered can enable messaging, and waits while a
+ * registration it sent may still land. Uses the real messages store over a
+ * stubbed service.
  */
 import React from 'react';
 import {
@@ -25,20 +28,48 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockRegistered = jest.fn();
 const mockFetchMessages = jest.fn();
 const mockFetchAllConversations = jest.fn();
+const mockPrepare = jest.fn();
+const mockCheckPending = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
+    prepareRegistration: (address: string) => mockPrepare(address),
     isKeyRegistered: (address: string) => mockRegistered(address),
-    deriveMessagingKeyPair: async () => ({}),
-    fetchMessages: (...args: unknown[]) => mockFetchMessages(...args),
+    getOwnChatKeyStatus: async (address: string) => {
+      if ((await mockCheckPending(address)) === 'waiting')
+        return { kind: 'waiting' };
+      return (await mockRegistered(address))
+        ? { kind: 'current', isReadable: true }
+        : { kind: 'none' };
+    },
+    getMessageFee: async () => 1000n,
+    getKeyRing: async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    }),
+    fetchMessages: async (...args: unknown[]) => ({
+      messages: await mockFetchMessages(...args),
+      confirmedIds: [],
+    }),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
     clearKeyCache: () => {},
   },
-  isMessagingKeyRegistered: (address: string) => mockRegistered(address),
+  checkPendingRegistration: (address: string) => mockCheckPending(address),
+  readChatKeyState: async (address: string) => ({
+    kind: (await mockRegistered(address)) ? 'v1-only' : 'none',
+  }),
 }));
 jest.mock('@/services/secure/appLockState', () => ({
-  AppLockSignal: { isUnlocked: () => true },
+  AppLockSignal: { isUnlocked: () => true, subscribe: () => () => {} },
+}));
+const mockSign = jest.fn((_built: unknown) => true);
+jest.mock('@/components/signing/useSignBuiltGroup', () => ({
+  isGroupSendInFlight: () => false,
+  useSignBuiltGroup: () => ({ sign: mockSign, submitting: false }),
 }));
 jest.mock('@/store/walletStore', () => {
   const state = {
@@ -94,6 +125,7 @@ const mockNavigation = {
   navigate: jest.fn(),
   goBack: jest.fn(),
   replace: jest.fn(),
+  isFocused: () => true,
 };
 let mockFriendAddress = 'FRIEND';
 let mockFocused = true;
@@ -234,9 +266,12 @@ beforeEach(async () => {
     if (answer instanceof Error) throw answer;
     return answer;
   });
+  mockCheckPending.mockReset().mockResolvedValue('none');
   mockFetchMessages.mockReset().mockResolvedValue([]);
   mockFetchAllConversations.mockReset().mockResolvedValue({
     conversations: new Map(),
+    failed: [],
+    confirmedIds: [],
     stop: 'complete',
     maxId: null,
   });
@@ -381,13 +416,19 @@ describe('Chat', () => {
     await view.unmount();
   });
 
-  it('keeps both banners for a real "not registered"', async () => {
+  it('asks to enable messaging first when neither is registered', async () => {
     answers.ME = false;
     answers.FRIEND = false;
     const view = await render(<ChatScreen />);
-    expect(view.getByText(RED_BANNER)).toBeTruthy();
+    expect(view.queryByText(RED_BANNER)).toBeNull();
     expect(view.getByText('Enable Messaging')).toBeTruthy();
     expect(view.queryByText(UNAVAILABLE)).toBeNull();
+
+    answers.ME = true;
+    await focus(false);
+    await focus(true);
+    expect(view.getByText(RED_BANNER)).toBeTruthy();
+    expect(view.queryByText('Enable Messaging')).toBeNull();
     await view.unmount();
   });
 
@@ -420,17 +461,110 @@ describe('Chat', () => {
     await view.unmount();
   });
 
-  it('a run that ends after blur starts no fetch', async () => {
+  it('a run that ends after blur fetches nothing more', async () => {
     const pending = deferred<boolean>();
     mockRegistered.mockImplementation((address: string) =>
       address === 'FRIEND' ? pending.promise : Promise.resolve(true)
     );
     const view = await render(<ChatScreen />);
     await focus(false);
+    mockFetchMessages.mockClear();
     await act(async () => pending.resolve(true));
     expect(mockFetchMessages).not.toHaveBeenCalled();
     await view.unmount();
   });
+});
+
+describe.each([
+  ['Inbox', MessagesInboxScreen, 'Enable Encrypted Messaging'],
+  ['Chat', ChatScreen, 'Enable Messaging'],
+] as const)(
+  '%s of an account that is not registered',
+  (name, Screen, title) => {
+    type View = Awaited<ReturnType<typeof render>>;
+    const enable = (view: View) =>
+      name === 'Inbox'
+        ? view.getByText('Enable Messaging')
+        : view.getByRole('button', { name: 'Enable' });
+    const WAITING = 'Waiting for confirmation';
+    beforeEach(() => {
+      answers.ME = false;
+    });
+
+    it('Enable hands the prepared group over for review', async () => {
+      const built = { account: 'ME' };
+      mockPrepare.mockResolvedValue({
+        kind: 'built',
+        built,
+        losesPrevious: false,
+      });
+      const view = await render(<Screen />);
+      expect(view.queryByText(WAITING)).toBeNull();
+      await fireEvent.press(enable(view));
+      expect(mockPrepare.mock.calls).toEqual([['ME']]);
+      expect(mockSign.mock.calls).toEqual([[built]]);
+      expect(Alert.alert).not.toHaveBeenCalled();
+      await view.unmount();
+    });
+
+    it('waits in place of Enable, and Check again goes on once it landed', async () => {
+      mockCheckPending.mockResolvedValue('waiting');
+      const view = await render(<Screen />);
+      expect(view.getByText(WAITING)).toBeTruthy();
+      expect(view.queryByText(title)).toBeNull();
+      if (name === 'Chat') expect(view.getByText('send-disabled')).toBeTruthy();
+      expect(mockFetchAllConversations).not.toHaveBeenCalled();
+
+      await fireEvent.press(view.getByText('Check again'));
+      expect(view.getByText(WAITING)).toBeTruthy();
+
+      // It landed, so the check records it and the lookup after it finds it.
+      mockCheckPending.mockImplementation(async (address: string) => {
+        expect(address).toBe('ME');
+        answers.ME = true;
+        return 'registered';
+      });
+      await fireEvent.press(view.getByText('Check again'));
+      expect(view.queryByText(WAITING)).toBeNull();
+      expect(view.queryByText(title)).toBeNull();
+      expect(
+        view.getByText(name === 'Chat' ? 'send-enabled' : 'No messages yet')
+      ).toBeTruthy();
+      await view.unmount();
+    });
+
+    it('offers Enable again once it can no longer land', async () => {
+      mockCheckPending.mockResolvedValueOnce('waiting');
+      const view = await render(<Screen />);
+      await fireEvent.press(view.getByText('Check again'));
+      expect(view.queryByText(WAITING)).toBeNull();
+      expect(enable(view)).toBeTruthy();
+      await view.unmount();
+    });
+
+    it('lists messages, but sends none, when a newer key may still land', async () => {
+      answers.ME = true;
+      mockCheckPending.mockResolvedValue('waiting');
+      const view = await render(<Screen />);
+      expect(view.getByText(WAITING)).toBeTruthy();
+      if (name === 'Chat') {
+        expect(view.getByText('send-disabled')).toBeTruthy();
+        expect(mockFetchMessages).toHaveBeenCalled();
+      } else expect(mockFetchAllConversations).toHaveBeenCalled();
+      expect(view.queryByText(title)).toBeNull();
+      await view.unmount();
+    });
+  }
+);
+
+it('the Inbox prompt points to the review for the fee', async () => {
+  answers.ME = false;
+  const view = await render(<MessagesInboxScreen />);
+  expect(
+    view.getByText("You'll see the network fee before you sign.")
+  ).toBeTruthy();
+  expect(view.queryByText(/0\.001/)).toBeNull();
+  await view.unmount();
 });
 
 describe('New Message', () => {

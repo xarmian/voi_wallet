@@ -83,7 +83,7 @@ import { MESSAGING_REQUEST_TIMEOUT_MS } from '@/services/messaging/requestDeadli
 
 const ADDRESS = 'A'.repeat(58);
 const FRIEND = 'B'.repeat(58);
-const KEYPAIR = {} as never;
+const RING = {} as never;
 
 describe('messaging request deadlines (TASK-490)', () => {
   beforeEach(() => {
@@ -123,7 +123,7 @@ describe('messaging request deadlines (TASK-490)', () => {
     mockIndexerHangs = false;
     const fetched = MessagingService.fetchAllConversations(
       ADDRESS,
-      KEYPAIR,
+      RING,
       100,
       undefined
     );
@@ -137,7 +137,7 @@ describe('messaging request deadlines (TASK-490)', () => {
     mockIndexerHangs = false;
     const fetched = MessagingService.fetchAllConversations(
       ADDRESS,
-      KEYPAIR,
+      RING,
       100,
       42
     );
@@ -149,7 +149,7 @@ describe('messaging request deadlines (TASK-490)', () => {
   it('fetchAllConversations: with the indexer also stalled it rejects at the deadline', async () => {
     const fetched = MessagingService.fetchAllConversations(
       ADDRESS,
-      KEYPAIR,
+      RING,
       100,
       undefined
     );
@@ -164,13 +164,19 @@ describe('messaging request deadlines (TASK-490)', () => {
 
   it('fetchMessages: a stalled Mimir query falls back to the indexer', async () => {
     mockIndexerHangs = false;
-    const fetched = MessagingService.fetchMessages(ADDRESS, FRIEND, KEYPAIR);
+    const fetched = MessagingService.fetchMessages(ADDRESS, FRIEND, RING);
     await jest.advanceTimersByTimeAsync(MESSAGING_REQUEST_TIMEOUT_MS + 1);
-    await expect(fetched).resolves.toEqual([]);
+    await expect(fetched).resolves.toEqual({
+      messages: [],
+      failed: [],
+      confirmedIds: [],
+      fetched: 0,
+      oldestRound: null,
+    });
   });
 
   it('fetchMessages: with the indexer also stalled it rejects at the deadline', async () => {
-    const fetched = MessagingService.fetchMessages(ADDRESS, FRIEND, KEYPAIR);
+    const fetched = MessagingService.fetchMessages(ADDRESS, FRIEND, RING);
     const settled = fetched.then(
       () => 'resolved',
       (e: Error) => e.message
@@ -184,7 +190,7 @@ describe('messaging request deadlines (TASK-490)', () => {
     mockSupabaseEnabled = false;
     const fetched = MessagingService.fetchAllConversations(
       ADDRESS,
-      KEYPAIR,
+      RING,
       100,
       undefined
     );

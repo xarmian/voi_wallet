@@ -7,8 +7,10 @@
 // permission. Disable writes an "off" row rather than deleting it, so the next
 // launch's insert-if-absent pass cannot re-subscribe the account.
 //
-// An account can read messages only when its own key is on this device, so the
-// message default, note and switch follow that, not the account's type.
+// An account can read messages when its own key is on this device, or when the
+// key that signs for it on the messaging network is. The note and the switch
+// follow both. The default follows only the first: for an account that reads
+// them through another key, messages are the user's to turn on.
 
 import React from 'react';
 import { Alert, AppState, AppStateStatus, Linking } from 'react-native';
@@ -31,6 +33,23 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
   },
 }));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
+// What signs for the account it is asked about; its own tests cover how that
+// is found.
+const MOCK_MISSING = {
+  status: 'loaded',
+  isLedgerBacked: false,
+  isPostQuantumUnavailable: false,
+  canUseMessaging: false,
+};
+const MOCK_HELD = { ...MOCK_MISSING, canUseMessaging: true };
+let mockSigner: typeof MOCK_MISSING;
+const mockAskedSigner = jest.fn();
+jest.mock('@/screens/social/useMessagingSigner', () => ({
+  useMessagingSigner: (account: { address: string } | null) => {
+    mockAskedSigner(account?.address);
+    return account ? mockSigner : { ...mockSigner, status: 'loading' };
+  },
+}));
 const mockGetPermissionState = jest.fn();
 const mockGetSubscription = jest.fn();
 const mockDisableAccount = jest.fn();
@@ -100,6 +119,7 @@ let appStateListeners: ((state: AppStateStatus) => void)[];
 beforeEach(() => {
   jest.clearAllMocks();
   mockActiveAccount = mockAccount;
+  mockSigner = MOCK_MISSING;
   mockModal.onAccountSelect = undefined;
   mockGetSubscription.mockResolvedValue({ state: 'absent' });
   mockDisableAccount.mockResolvedValue(true);
@@ -572,12 +592,13 @@ it('disables the switch, not the previous account state, when a later load throw
   expect(masterSwitch(view).props.disabled).toBe(true);
 });
 
-// --- Message notifications follow the account's own key -------------------
+// --- Message notifications follow the keys that can read messages ---------
 
 const messagesSwitch = (view: Awaited<ReturnType<typeof mount>>) =>
   view.getAllByRole('switch')[1];
 
-const WATCH_NOTE = 'Watch-only accounts cannot decrypt messages';
+const NO_KEY_NOTE =
+  "The key that signs for this account isn't in this wallet, so its messages can't be read here.";
 const NO_MESSAGING_NOTE = "Messaging isn't available for this account";
 
 const givenAccountOfType = (type: AccountType) => {
@@ -600,7 +621,7 @@ it.each([
   [AccountType.WATCH, false],
   [AccountType.LEDGER, false],
   [AccountType.REMOTE_SIGNER, false],
-  [AccountType.FALCON, false],
+  [AccountType.FALCON, true],
 ])('Enable on a %s account stores messages %s', async (type, messages) => {
   givenAccountOfType(type);
 
@@ -665,22 +686,62 @@ it('Enable does not check the key when it keeps the stored choices', async () =>
   expect(mockProbeSecret).not.toHaveBeenCalled();
 });
 
-it.each([
-  [AccountType.WATCH, WATCH_NOTE],
-  [AccountType.LEDGER, NO_MESSAGING_NOTE],
-  [AccountType.REMOTE_SIGNER, NO_MESSAGING_NOTE],
-  [AccountType.FALCON, NO_MESSAGING_NOTE],
-  [AccountType.REKEYED, NO_MESSAGING_NOTE],
-  [AccountType.STANDARD, null],
-])('the Messages note for a %s account is %s', async (type, note) => {
-  givenAccountOfType(type);
-  mockGetPermissionState.mockResolvedValue(GRANTED);
-  const view = await mount();
+const LEDGER_SIGNS = { ...MOCK_MISSING, isLedgerBacked: true };
+const NO_POST_QUANTUM = { ...MOCK_MISSING, isPostQuantumUnavailable: true };
+const UNANSWERED = { ...MOCK_MISSING, status: 'loading' };
+const UNREADABLE = { ...MOCK_MISSING, status: 'error' };
 
-  for (const text of [WATCH_NOTE, NO_MESSAGING_NOTE]) {
-    if (text === note) expect(view.getByText(text)).toBeTruthy();
-    else expect(view.queryByText(text)).toBeNull();
+it.each([
+  [AccountType.WATCH, 'no key here', MOCK_MISSING, NO_KEY_NOTE],
+  [AccountType.WATCH, 'a key here', MOCK_HELD, null],
+  [AccountType.WATCH, 'a Ledger', LEDGER_SIGNS, NO_MESSAGING_NOTE],
+  [AccountType.WATCH, 'a signer not known yet', UNANSWERED, null],
+  [AccountType.WATCH, 'a signer that cannot be read', UNREADABLE, null],
+  [AccountType.LEDGER, 'itself', LEDGER_SIGNS, NO_MESSAGING_NOTE],
+  [AccountType.LEDGER, 'a key here', MOCK_HELD, null],
+  [AccountType.REMOTE_SIGNER, 'no key here', MOCK_MISSING, NO_KEY_NOTE],
+  [AccountType.FALCON, 'its key', MOCK_HELD, null],
+  [
+    AccountType.FALCON,
+    'a key this device cannot use',
+    NO_POST_QUANTUM,
+    NO_MESSAGING_NOTE,
+  ],
+  [AccountType.REKEYED, 'no key here', MOCK_MISSING, NO_KEY_NOTE],
+  [AccountType.REKEYED, 'a key here', MOCK_HELD, null],
+  [AccountType.STANDARD, 'its key', MOCK_HELD, null],
+])(
+  'the Messages note for a %s account signed for by %s',
+  async (type, _signer, signer, note) => {
+    givenAccountOfType(type);
+    mockSigner = signer;
+    mockGetPermissionState.mockResolvedValue(GRANTED);
+    mockGetSubscription.mockResolvedValue({
+      state: 'present',
+      preferences: { ...ON_PREFS, messages: false },
+    });
+    const view = await mount();
+
+    for (const text of [NO_KEY_NOTE, NO_MESSAGING_NOTE]) {
+      if (text === note) expect(view.getByText(text)).toBeTruthy();
+      else expect(view.queryByText(text)).toBeNull();
+    }
+    // Messages can be turned on exactly when some key here reads them.
+    expect(messagesSwitch(view).props.disabled).toBe(signer !== MOCK_HELD);
   }
+);
+
+it('asks what signs only for an account whose own key is not here', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  await mount();
+  expect(mockAskedSigner).toHaveBeenCalled();
+  expect(mockAskedSigner).not.toHaveBeenCalledWith('ADDR1');
+});
+
+it('a watch account rekeyed to a key here can turn messages on, and Enable leaves them off', async () => {
+  givenAccountOfType(AccountType.WATCH);
+  mockSigner = MOCK_HELD;
+  expect((await enableFromAbsent()).messages).toBe(false);
 });
 
 it('shows no Messages note until the key check answers', async () => {
@@ -690,13 +751,13 @@ it('shows no Messages note until the key check answers', async () => {
   mockGetPermissionState.mockResolvedValue(GRANTED);
   const view = await mount();
   expect(view.getByText('New Messages')).toBeTruthy();
-  expect(view.queryByText(NO_MESSAGING_NOTE)).toBeNull();
+  expect(view.queryByText(NO_KEY_NOTE)).toBeNull();
 
   await act(async () => {
     probe.resolve(false);
   });
 
-  expect(view.getByText(NO_MESSAGING_NOTE)).toBeTruthy();
+  expect(view.getByText(NO_KEY_NOTE)).toBeTruthy();
 });
 
 it.each([
@@ -741,13 +802,15 @@ it('New Messages cannot be turned on until the key check answers', async () => {
 });
 
 it.each([
-  [AccountType.FALCON, false],
-  [AccountType.WATCH, false],
-  [AccountType.STANDARD, true],
+  [AccountType.FALCON, true, MOCK_HELD],
+  [AccountType.WATCH, false, MOCK_MISSING],
+  [AccountType.WATCH, false, MOCK_HELD],
+  [AccountType.STANDARD, true, MOCK_HELD],
 ])(
   'with no stored row, New Messages of a %s account shows %s',
-  async (type, on) => {
+  async (type, on, signer) => {
     givenAccountOfType(type);
+    mockSigner = signer;
     mockGetPermissionState.mockResolvedValue(GRANTED);
     const view = await mount();
 

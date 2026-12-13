@@ -30,9 +30,10 @@ import { wipeAllLocalData, isWipeInFlight } from '@/services/wipe';
 import { reviewGrant } from '@/services/auth/reviewGrant';
 import {
   clearAllCachedKeys,
-  deriveMessagingKeyPairFromSecret,
+  deriveMessagingKeyPairWithSign,
   getCachedKeyPair,
 } from '@/services/messaging/keyDerivation';
+import type { MessagingKeyPair } from '@/services/messaging/types';
 
 // Minimal platform so the real AccountSecureStorage class resolves; the cache
 // methods exercised here touch none of it.
@@ -206,14 +207,14 @@ async function unlockLive(rendered: Rendered) {
 }
 
 // Seeds the 60 s cache and (while the signal is unlocked) the messaging cache.
-function seedCaches() {
+async function seedCaches() {
   const cachedKey = new Uint8Array(32).fill(0xaa);
   privateKeyCache().set(CACHE_KEY, { key: cachedKey, timestamp: Date.now() });
-  let keyPair: ReturnType<typeof deriveMessagingKeyPairFromSecret> | null =
-    null;
+  let keyPair: MessagingKeyPair | null = null;
   if (AppLockSignal.isUnlocked()) {
-    keyPair = deriveMessagingKeyPairFromSecret(
-      nacl.sign.keyPair().secretKey,
+    const { secretKey } = nacl.sign.keyPair();
+    keyPair = await deriveMessagingKeyPairWithSign(
+      async (message) => nacl.sign.detached(message, secretKey),
       ADDR
     );
     expect(getCachedKeyPair(ADDR)).not.toBeNull();
@@ -237,7 +238,7 @@ async function recheck(rendered: Rendered, withRetries = false) {
   expect(settled).toBe(true);
 }
 
-function expectTornDown(seeded: ReturnType<typeof seedCaches>) {
+function expectTornDown(seeded: Awaited<ReturnType<typeof seedCaches>>) {
   // (a) The first render of the locked verdict already sees the teardown.
   const landing = probe.renders.find((r) => r.isLocked);
   expect(landing).toBeDefined();
@@ -344,7 +345,7 @@ afterEach(() => {
 // A session whose vault was cleared before the verdict (the Restore onboarding
 // recheck, or a lock that landed while the recheck was awaiting) lands locked.
 describe('recheck from a live session with a wallet and a PIN', () => {
-  function expectKept(seeded: ReturnType<typeof seedCaches>) {
+  function expectKept(seeded: Awaited<ReturnType<typeof seedCaches>>) {
     expect(probe.renders.length).toBeGreaterThan(0);
     expect(probe.renders.every((r) => !r.isLocked && r.signal && r.vault)).toBe(
       true
@@ -361,7 +362,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
     // What changePin leaves: the vault rotated to the new secret.
     SessionKeyVault.rotate('654321', 'pin');
     const epoch = SessionKeyVault.currentEpoch();
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const before = rendered.result.current.authState;
     (AccountSecureStorage.getPinTimeout as jest.Mock).mockResolvedValue(15);
 
@@ -396,7 +397,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
   it('walletAndPin_recheckFromLiveSessionVaultCleared_tearsDown', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const before = rendered.result.current.authState;
     // The Restore onboarding shape: the old session's vault is cleared first.
     SessionKeyVault.clear();
@@ -423,7 +424,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
   it('walletAndPin_lockDuringRecheck_staysLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     let resolvePin!: (value: boolean) => void;
     (AccountSecureStorage.hasPinStrict as jest.Mock).mockImplementationOnce(
       () =>
@@ -476,7 +477,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
     const rendered = await mount();
     await unlockLive(rendered);
     expect(rendered.result.current.authState.biometricEnabled).toBe(true);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     // A fail-safe biometric disable inside changePin.
     (AccountSecureStorage.isBiometricEnabled as jest.Mock).mockResolvedValue(
       false
@@ -504,7 +505,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
       biometricEnabled: true,
     });
     SessionKeyVault.rotate('654321', 'pin');
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     (AccountSecureStorage.getPinTimeout as jest.Mock).mockRejectedValue(
       new Error('keychain slow')
     );
@@ -530,7 +531,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
   it('walletAndPin_vaultRefilledDuringRecheck_landsLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     let resolvePin!: (value: boolean) => void;
     (AccountSecureStorage.hasPinStrict as jest.Mock).mockImplementationOnce(
       () =>
@@ -586,7 +587,7 @@ describe('recheck from a live session with a wallet and a PIN', () => {
       sessionId: null,
     });
     SessionKeyVault.set('fixture-restore-secret', 'pin');
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     expect(seeded.keyPair).not.toBeNull();
     (
       MultiAccountWalletService.hasWalletWithAccountsStrict as jest.Mock
@@ -707,7 +708,7 @@ describe('recheck from a live session lands locked with the session torn down', 
   it('strictReadsFail_recheckFromLiveSession_tearsDown', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const before = rendered.result.current.authState;
     (
       MultiAccountWalletService.hasWalletWithAccountsStrict as jest.Mock
@@ -730,7 +731,7 @@ describe('recheck from a live session lands locked with the session torn down', 
   it('keyBearingNoPin_recheckFromLiveSession_tearsDown', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const before = rendered.result.current.authState;
     (
       MultiAccountWalletService.hasKeyBearingAccountStrict as jest.Mock
@@ -752,7 +753,7 @@ describe('recheck from a live session lands locked with the session torn down', 
   it('unexpectedFailure_recheckFromLiveSession_tearsDown', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const before = rendered.result.current.authState;
     (clearPinSetupPending as jest.Mock).mockImplementationOnce(() => {
       throw new Error('unexpected');
@@ -801,7 +802,7 @@ describe('recheck from a locked state that fails closed on the wipe marker', () 
     const rendered = await mount();
     expect(rendered.result.current.authState.isLocked).toBe(true);
     SessionKeyVault.set('fixture-sitting-secret', 'pin');
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     expect(seeded.keyPair).toBeNull();
     const before = rendered.result.current.authState;
     arm();
@@ -827,7 +828,7 @@ describe('recheck from the unlocked setup session into setup-resume', () => {
     expect(rendered.result.current.authState.isLocked).toBe(false);
     expect(rendered.result.current.authState.isAuthenticated).toBe(true);
     expect(AppLockSignal.isUnlocked()).toBe(true);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     expect(seeded.keyPair).not.toBeNull();
     const before = rendered.result.current.authState;
     (
@@ -875,7 +876,7 @@ describe('guards', () => {
     ).mockResolvedValue(false);
     (AccountSecureStorage.hasPinStrict as jest.Mock).mockResolvedValue(false);
     const rendered = await mount();
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     expect(seeded.keyPair).not.toBeNull();
     const before = rendered.result.current.authState;
 
@@ -927,7 +928,7 @@ describe('guards', () => {
   it('throwingLockListener_stillLandsLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     let wasUnlocked = AppLockSignal.isUnlocked();
     let thrown = 0;
     const unsubscribe = AppLockSignal.subscribe(() => {
@@ -977,7 +978,7 @@ describe('guards', () => {
   it('throwingLockListener_explicitLock_stillLandsLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     let thrown = 0;
     const unsubscribe = AppLockSignal.subscribe(() => {
       if (!AppLockSignal.isUnlocked() && thrown === 0) {
@@ -1032,7 +1033,7 @@ describe('guards', () => {
   it('throwingTeardownStep_recheck_stillLandsLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const spy = throwOnceAfterClearingPrivateKeyCache();
     armLiveRecheckLandsLocked();
 
@@ -1054,7 +1055,7 @@ describe('guards', () => {
   it('throwingTeardownStep_explicitLock_stillLandsLocked', async () => {
     const rendered = await mount();
     await unlockLive(rendered);
-    const seeded = seedCaches();
+    const seeded = await seedCaches();
     const spy = throwOnceAfterClearingPrivateKeyCache();
     probe.renders = [];
     probe.armed = true;

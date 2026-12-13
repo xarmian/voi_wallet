@@ -2,12 +2,13 @@
  * Post-quantum signing is default-deny: SecureKeyManager.signTransaction
  * refuses a falcon route unless the caller opts in. Only the paths the design
  * supports may opt in (TransactionService send/sign/rekey, ASA opt-in/out,
- * unifiedSigner transfers, rekeys, keyreg, app calls, and the batch signer
- * for a session-bound dApp batch or a registered wallet-built group only).
+ * unifiedSigner transfers, rekeys, keyreg, app calls, the batch signer for a
+ * session-bound dApp batch or a registered wallet-built group only, and the
+ * chat message that sendMessage builds).
  * This walks every source file's syntax
  * tree and maps each use of the opt-in key to its file and enclosing
- * function, so a new opt-in anywhere else (the remote signer, messaging, the
- * batch planner) fails here.
+ * function, so a new opt-in anywhere else (the remote signer, the rest of
+ * messaging, the batch planner) fails here.
  *
  * The key must appear only as an identifier: a string or computed key would
  * hide from this check, so the raw text count must equal the identifier
@@ -41,6 +42,8 @@ const ALLOWED: Record<string, string[]> = {
     // group; other in-app batches refuse whole.
     'signWalletConnectBatch',
   ],
+  // Only with the check that the transaction is the message it built.
+  'services/messaging/index.ts': ['sendMessage'],
 };
 
 function sources(dir: string): string[] {
@@ -148,17 +151,33 @@ describe('post-quantum opt-in allow-list', () => {
     expect(text).not.toMatch(new RegExp(`${KEY}\\s*:\\s*true`));
   });
 
-  it('the WalletConnect service, the remote signer, messaging and the batch planner never opt in', () => {
+  it('the WalletConnect service, the remote signer, the batch planner and all of messaging but sendMessage never opt in', () => {
     const banned = uses.filter(
       (u) =>
         u.file.startsWith('services/walletconnect/') ||
         u.file.startsWith('services/remoteSigner/') ||
-        u.file.startsWith('services/messaging/') ||
+        (u.file.startsWith('services/messaging/') &&
+          !(
+            u.file === 'services/messaging/index.ts' && u.fn === 'sendMessage'
+          )) ||
         u.file.startsWith('screens/') ||
         (u.file === 'services/transactions/unifiedSigner.ts' &&
           ['planBatch', 'planBatchEntry'].includes(u.fn))
     );
     expect(banned).toEqual([]);
+  });
+
+  it('sendMessage opts in once, together with its checks of the lock and the transaction', () => {
+    const text = fs.readFileSync(
+      path.join(root, 'services/messaging/index.ts'),
+      'utf8'
+    );
+    expect(textCounts['services/messaging/index.ts']).toBe(1);
+    expect(text).toMatch(
+      new RegExp(
+        `${KEY}: true,\\s*beforeSign: \\(txns\\) => \\{\\s*if \\(!AppLockSignal\\.isUnlocked\\(\\)\\)\\s*throw new Error\\([^()]*\\);\\s*fee = assertMessagePayment\\(txns, params, maxFee\\)\\.fee;`
+      )
+    );
   });
 
   it('the batch signer opts in only for a session-bound or wallet-built batch', () => {

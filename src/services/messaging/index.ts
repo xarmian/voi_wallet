@@ -11,48 +11,101 @@
  * with fallback to indexer if MIMIR is unavailable.
  */
 
+import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
 import { TransactionService, TransactionParams } from '@/services/transactions';
+import { senderFeeParams } from '@/services/transactions/pqFees';
+import { sameBytes } from '@/services/transactions/groupAssembly';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
-import { WalletAccount } from '@/types/wallet';
+import { withTimeout } from '@/utils/withTimeout';
+import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import {
-  isPostQuantumRecord,
-  POST_QUANTUM_MESSAGING_COPY,
+  findFalconSigner,
+  findOwnKeySigner,
+  probeOwnKey,
+  type OwnKeyAccount,
+} from '@/services/wallet/ownKeyCustody';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import {
+  AccountType,
+  type AccountMetadata,
+  type FalconAccountMetadata,
+  type WalletAccount,
+} from '@/types/wallet';
+import {
+  POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import {
+  ChatKeyOutOfDateError,
+  EncryptedMessagePayloadV2,
   Message,
-  MessageDirection,
+  MessageFeeChangedError,
+  OwnChatKeyStatus,
+  RegistrationPendingError,
   SendMessageRequest,
   SendMessageResult,
-  MESSAGE_FEE_MICRO,
-  MessagingKeyPair,
+  MESSAGING_KEY_CACHE_TTL_MS,
 } from './types';
 import {
   encryptMessageV2,
-  decryptMessageV2,
   createMessageNoteV2,
+  getPublicKeyFromAddress,
   parseMessageNoteAny,
   verifySender,
-  extractPublicKeyFromSecret,
 } from './crypto';
 import {
-  deriveMessagingKeyPairFromSecret,
-  getCachedKeyPair,
+  decryptWithRing,
+  deriveChatKey,
+  recoverPrevious,
+  type ChatKeyScheme,
+  type KeyRing,
+  type RingKey,
+} from './chatKeys';
+import {
+  chatKeyStateOf,
+  isNewestFromAnotherKey,
+  isRegisteredKey,
+  readAuthAddress,
+  readChatKeyRecords,
+  readChatKeyRecordsAt,
+  readChatKeyState,
+  type ChatKeyRecords,
+} from './chatKeyRecords';
+import {
+  deriveSignatureKey,
+  getHeldRing,
+  holdRing,
+  keyCacheClears,
+  keysOf,
+  releaseRing,
+  ringOf,
   clearCachedKey,
   clearAllCachedKeys,
+  type HeldRing,
+  type RecordsRead,
 } from './keyDerivation';
 import {
   lookupMessagingKey,
-  registerMessagingKey,
+  recordConfirmedRegistration,
   isMessagingKeyRegistered,
-  getMessagingPublicKey,
+  MessagingKeyUnavailableError,
 } from './keyRegistry';
+import {
+  awaitedRegistration,
+  buildRegistrationGroup,
+  checkPendingRegistration,
+  settleRegistration,
+  type BuiltRegistration,
+  type PreparedRegistration,
+} from './registration';
 import { drainByCursor, type DrainStop } from './pagination';
 
 /**
@@ -81,6 +134,259 @@ function maxRowId(messages: MimirMessage[]): number | null {
 }
 
 /**
+ * How long a ring waits for the account's records. Past it, messages are read
+ * with the keys already held, and a late answer serves the next call.
+ */
+const RECORDS_WAIT_MS = 3_000;
+
+/** The least time between a failed read and the next one. */
+const READ_RETRY_MS = 60_000;
+
+/** How long a confirmed registration is looked for, and how often. */
+const REGISTRATION_WAIT_MS = 10_000;
+const REGISTRATION_POLL_MS = 2_000;
+
+/** A received message that no key in the ring opened. */
+export interface UnreadableMessage {
+  message: Omit<Message, 'content'>;
+  payload: EncryptedMessagePayloadV2;
+}
+
+/** What opening a batch of rows gave. */
+interface OpenedRows {
+  messages: Message[];
+  failed: UnreadableMessage[];
+  /**
+   * Transactions the account sent, which the chain has confirmed. The sender
+   * can't decrypt its own messages, so `messages` doesn't show them.
+   */
+  confirmedIds: string[];
+}
+
+export interface FetchedMessages extends OpenedRows {
+  /** Rows the source returned, before any was dropped. */
+  fetched: number;
+  /** The lowest round among those rows, or null if there were none. */
+  oldestRound: number | null;
+}
+
+export interface FetchedConversations extends Omit<OpenedRows, 'messages'> {
+  /** Friend address -> messages, oldest first. */
+  conversations: Map<string, Message[]>;
+  stop: DrainStop;
+  maxId: number | null;
+}
+
+/** A transaction that may hold a message, from either source. */
+interface ChatRow extends Pick<
+  Message,
+  'id' | 'confirmedRound' | 'sourceId' | 'fee'
+> {
+  sender: string;
+  receiver: string;
+  noteBase64: string;
+  /** Milliseconds. The time in the message is used when this is missing. */
+  timestamp?: number;
+}
+
+function mimirRows(rows: MimirMessage[]): ChatRow[] {
+  return rows
+    .filter((row) => row.version === 2)
+    .map((row) => ({
+      id: row.txid,
+      sender: row.sender,
+      receiver: row.receiver,
+      // The note in MIMIR is already decoded (UTF-8 string)
+      noteBase64: Buffer.from(row.note).toString('base64'),
+      timestamp: row.timestamp * 1000, // Convert seconds to ms
+      confirmedRound: row.round,
+      sourceId: row.id, // MIMIR ingestion id -> durable sync cursor
+    }));
+}
+
+function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
+  return txns.flatMap((txn) => {
+    const receiver = txn.paymentTransaction?.receiver;
+    if (!txn.id || !txn.note || !receiver) return [];
+    return {
+      id: txn.id,
+      sender: txn.sender,
+      receiver,
+      noteBase64: Buffer.from(txn.note).toString('base64'),
+      timestamp: txn.roundTime ? txn.roundTime * 1000 : undefined,
+      confirmedRound: txn.confirmedRound
+        ? Number(txn.confirmedRound)
+        : undefined,
+      fee: txn.fee === undefined ? undefined : Number(txn.fee),
+    };
+  });
+}
+
+/** How long messages are opened before other work gets a turn. */
+const SLICE_MS = 30;
+
+/** Call between messages: it waits when they have taken a slice of time. */
+function turnTaker(): () => Promise<void> {
+  let sliceEnd = Date.now() + SLICE_MS;
+  return async () => {
+    if (Date.now() < sliceEnd) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sliceEnd = Date.now() + SLICE_MS;
+  };
+}
+
+/**
+ * Open the messages in `rows`. Any other note is ignored, and so is a message
+ * in `held`, by ID.
+ */
+async function openRows(
+  rows: ChatRow[],
+  userAddress: string,
+  ring: KeyRing,
+  held?: ReadonlySet<string>
+): Promise<OpenedRows> {
+  const opened: OpenedRows = { messages: [], failed: [], confirmedIds: [] };
+  const takeTurns = turnTaker();
+  for (const row of rows) {
+    await takeTurns();
+    const { sender, receiver, noteBase64, timestamp, ...rest } = row;
+    const parsed = parseMessageNoteAny(noteBase64);
+    if (parsed?.version !== 2 || !verifySender(sender, parsed.payload))
+      continue;
+    const { payload } = parsed;
+    const isSent = sender === userAddress;
+    if (isSent) opened.confirmedIds.push(row.id);
+    // Only the receiver's keys open a message.
+    if ((isSent && receiver !== userAddress) || held?.has(row.id)) continue;
+
+    const message: Omit<Message, 'content'> = {
+      ...rest,
+      threadId: isSent ? receiver : sender,
+      direction: isSent ? 'sent' : 'received',
+      timestamp: timestamp ?? payload.t,
+      status: 'confirmed',
+    };
+    const content = decryptWithRing(payload, ring);
+    if (content === null) opened.failed.push({ message, payload });
+    else opened.messages.push({ ...message, content });
+  }
+  // Oldest first for chat display
+  opened.messages.sort((a, b) => a.timestamp - b.timestamp);
+  return opened;
+}
+
+/** The messages by conversation partner, oldest first. */
+function byFriend({ messages, failed, confirmedIds }: OpenedRows) {
+  const conversations = new Map<string, Message[]>();
+  for (const message of messages) {
+    const thread = conversations.get(message.threadId);
+    if (thread) thread.push(message);
+    else conversations.set(message.threadId, [message]);
+  }
+  return { conversations, failed, confirmedIds };
+}
+
+const oldestRoundOf = (rounds: (number | bigint | undefined)[]) =>
+  rounds.reduce<number | null>((oldest, round) => {
+    if (round === undefined) return oldest;
+    return oldest === null ? Number(round) : Math.min(oldest, Number(round));
+  }, null);
+
+/**
+ * The payment in `txns` if it is exactly the message in `params`, at no more
+ * than `maxFee`. A message has no review screen, so this is what decides that
+ * the transaction may be signed.
+ *
+ * @throws MessageFeeChangedError if only the fee is wrong
+ */
+function assertMessagePayment(
+  txns: algosdk.Transaction[],
+  params: TransactionParams & { networkId: string; note: string },
+  maxFee: bigint
+): algosdk.Transaction {
+  const [txn] = txns;
+  const { genesisHash } = getNetworkConfig(params.networkId);
+  const isMessage =
+    txns.length === 1 &&
+    txn.type === algosdk.TransactionType.pay &&
+    txn.group === undefined &&
+    txn.sender.toString() === params.from &&
+    txn.payment?.receiver.toString() === params.to &&
+    txn.payment.amount === 0n &&
+    txn.payment.closeRemainderTo === undefined &&
+    txn.rekeyTo === undefined &&
+    txn.lease === undefined &&
+    sameBytes(txn.note, Buffer.from(params.note)) &&
+    sameBytes(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
+  if (!isMessage)
+    throw new Error(
+      "The transaction doesn't match this message. Nothing was sent."
+    );
+  if (txn.fee <= maxFee) return txn;
+  throw new MessageFeeChangedError(txn.fee);
+}
+
+/** The record whose key signs as `address`, if it is on this device. */
+async function findSigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): Promise<FalconAccountMetadata | OwnKeyAccount | undefined> {
+  return (
+    findFalconSigner(address, accounts) ??
+    (await findOwnKeySigner(address, accounts))
+  );
+}
+
+/**
+ * Whether a record at `address` may hold its own key after all, when
+ * `findSigner` found none: to it, a look that failed means no key.
+ */
+async function mayHoldOwnKey(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): Promise<boolean> {
+  const probes = accounts
+    .filter((account) => account.address === address)
+    .map(probeOwnKey);
+  return (await Promise.all(probes)).some((found) => found !== 'absent');
+}
+
+const schemeOf = (signer: AccountMetadata): ChatKeyScheme =>
+  signer.type === AccountType.FALCON ? 'falcon1024' : 'ed25519';
+
+/** The chat key that `signer`'s stored key gives an account. */
+function chatKeyFrom(
+  signer: AccountMetadata,
+  storedKey: Uint8Array,
+  accountAddress: string
+): RingKey {
+  // An ed25519 key is stored as its 32-byte seed and its public key.
+  const secret = storedKey.subarray(0, 32);
+  return deriveChatKey(secret, schemeOf(signer), accountAddress);
+}
+
+/**
+ * Run `derive` on the stored key of `account`, which is zeroed after it. A stored
+ * key that is not the one for the account's address is not used.
+ */
+async function withStoredKey(
+  { id, type, address }: AccountMetadata,
+  pin: string | undefined,
+  derive: (storedKey: Uint8Array) => void
+): Promise<void> {
+  // The lock may have come since the caller checked. A read now could also
+  // prompt for biometrics.
+  if (!AppLockSignal.isUnlocked()) throw new Error('The app is locked');
+  const storedKey = await AccountSecureStorage.getPrivateKey(id, pin);
+  try {
+    if (storedKeyVerdict(keyKindOf(type), storedKey, address) === 'match')
+      derive(storedKey);
+  } finally {
+    storedKey.fill(0);
+  }
+}
+
+/**
  * MessagingService handles all messaging operations.
  * Uses singleton pattern for consistent state.
  */
@@ -97,25 +403,43 @@ export class MessagingService {
   }
 
   /**
-   * Get the message fee in microVOI
+   * What a message costs `address` now, in microVOI. When the network charges
+   * by size this is the minimum: the size is known only once a message is
+   * built, and `sendMessage` then gives the exact fee.
+   *
+   * @throws Error if the fee could not be read
    */
-  getMessageFee(): number {
-    return MESSAGE_FEE_MICRO;
+  async getMessageFee(address: string): Promise<bigint> {
+    const networkId = messagingNetworkId();
+    const { params } = await senderFeeParams(
+      NetworkService.getInstance(networkId),
+      address,
+      networkId
+    );
+    // Otherwise `fee` is the rate per byte.
+    return BigInt(params.flatFee ? params.fee : params.minFee);
   }
 
   /**
    * Send an encrypted message to a recipient using v2 encryption.
    *
-   * @param request - Message send request containing recipient, content, and sender
-   * @param pin - Optional PIN for key decryption
+   * Both accounts' chat keys are read from the network first, and the message
+   * is encrypted to the key that this read gave.
+   *
+   * @param request - Who sends what to whom, and the fee shown to the user
+   * @param pin - Optional PIN for transaction signing
    * @returns Transaction ID and created message object
-   * @throws Error if recipient hasn't registered their messaging key
-   * @throws MessagingKeyUnavailableError if either key lookup got no answer
+   * @throws Error if either account hasn't registered a messaging key
+   * @throws ChatKeyOutOfDateError if either account must register again
+   * @throws MessagingKeyUnavailableError if either key could not be read
+   * @throws MessageFeeChangedError if the fee is above `request.maxFee`
    */
   async sendMessage(
     request: SendMessageRequest,
     pin?: string
   ): Promise<SendMessageResult> {
+    const { senderAddress, recipientAddress, content, maxFee } = request;
+
     // Get the current wallet and find the sender account
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     if (!wallet) {
@@ -123,98 +447,93 @@ export class MessagingService {
     }
 
     const account = wallet.accounts.find(
-      (acc) => acc.address === request.senderAddress
+      (acc) => acc.address === senderAddress
     );
     if (!account) {
       throw new Error('Sender account not found');
-    }
-    // No messaging key derives from a post-quantum account's Falcon entropy.
-    if (isPostQuantumRecord(account)) {
-      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
-    }
-
-    // Verify sender has registered their messaging key (defense in depth)
-    const senderRegistered = await isMessagingKeyRegistered(
-      request.senderAddress
-    );
-    if (!senderRegistered) {
-      throw new Error(
-        'You must register for encrypted messaging before sending messages. Please enable messaging first.'
-      );
-    }
-
-    // Look up recipient's messaging public key
-    const recipientMessagingKey = await getMessagingPublicKey(
-      request.recipientAddress
-    );
-    if (!recipientMessagingKey) {
-      throw new Error(
-        'Recipient has not registered for encrypted messaging. They must enable messaging first.'
-      );
     }
 
     // Signs on the messaging network, and only while it is active.
     const networkId = messagingNetworkId();
     assertActiveNetwork(networkId);
 
-    // Get the private key to extract sender's public key
-    const privateKey = await AccountSecureStorage.getPrivateKey(
-      account.id,
-      pin
+    const [sender, recipient] = await Promise.all([
+      readChatKeyState(senderAddress, { fresh: true }),
+      readChatKeyState(recipientAddress, { fresh: true }),
+    ]);
+    if (sender.kind === 'none') {
+      throw new Error(
+        'You must register for encrypted messaging before sending messages. Please enable messaging first.'
+      );
+    }
+    if (sender.kind === 'out-of-date') {
+      throw new ChatKeyOutOfDateError('sender');
+    }
+    if (recipient.kind === 'none') {
+      throw new Error(
+        'Recipient has not registered for encrypted messaging. They must enable messaging first.'
+      );
+    }
+    if (recipient.kind === 'out-of-date') {
+      throw new ChatKeyOutOfDateError('recipient');
+    }
+
+    // The network may have changed during the reads.
+    assertActiveNetwork(networkId);
+
+    // Encrypt the message using v2 scheme
+    const encryptedPayload = await encryptMessageV2(
+      content,
+      getPublicKeyFromAddress(senderAddress),
+      recipient.publicKey
     );
 
-    try {
-      // Extract sender's Ed25519 public key for identification
-      const senderPublicKey = extractPublicKeyFromSecret(privateKey);
+    // Build transaction params with 0 amount (just paying the fee)
+    const params = {
+      from: senderAddress,
+      to: recipientAddress,
+      amount: 0,
+      note: createMessageNoteV2(encryptedPayload),
+      assetType: 'voi' as const,
+      networkId,
+    };
 
-      // Encrypt the message using v2 scheme
-      const encryptedPayload = await encryptMessageV2(
-        request.content,
-        senderPublicKey,
-        recipientMessagingKey
-      );
+    // Send the transaction. `confirmed` reflects whether the note tx actually
+    // confirmed within the wait window; propagate it so a submitted-but-
+    // unconfirmed message shows as pending instead of a premature "confirmed".
+    let fee = 0n;
+    const { txId, confirmed } = await TransactionService.sendTransaction(
+      params,
+      account as unknown as WalletAccount,
+      pin,
+      undefined,
+      {
+        allowPostQuantum: true,
+        beforeSign: (txns) => {
+          if (!AppLockSignal.isUnlocked())
+            throw new Error(
+              'Your wallet locked before this was signed. Nothing was sent.'
+            );
+          fee = assertMessagePayment(txns, params, maxFee).fee;
+        },
+      }
+    );
 
-      // Create ARC-2 compliant note
-      const noteString = createMessageNoteV2(encryptedPayload);
+    // Create the message object
+    const message: Message = {
+      id: txId,
+      threadId: recipientAddress,
+      direction: 'sent',
+      content,
+      timestamp: encryptedPayload.t,
+      // Don't claim confirmation the network hasn't given us; a pending
+      // message resolves to confirmed when the thread is next loaded from
+      // chain (the receive path parses on-chain txns as confirmed).
+      status: confirmed ? 'confirmed' : 'pending',
+      fee: Number(fee),
+    };
 
-      // Build transaction params with 0 amount (just paying the fee)
-      const params: TransactionParams = {
-        from: request.senderAddress,
-        to: request.recipientAddress,
-        amount: 0,
-        note: noteString,
-        assetType: 'voi',
-        networkId,
-      };
-
-      // Send the transaction. `confirmed` reflects whether the note tx actually
-      // confirmed within the wait window; propagate it so a submitted-but-
-      // unconfirmed message shows as pending instead of a premature "confirmed".
-      const { txId, confirmed } = await TransactionService.sendTransaction(
-        params,
-        account as unknown as WalletAccount,
-        pin
-      );
-
-      // Create the message object
-      const message: Message = {
-        id: txId,
-        threadId: request.recipientAddress,
-        direction: 'sent',
-        content: request.content,
-        timestamp: encryptedPayload.t,
-        // Don't claim confirmation the network hasn't given us; a pending
-        // message resolves to confirmed when the thread is next loaded from
-        // chain (the receive path parses on-chain txns as confirmed).
-        status: confirmed ? 'confirmed' : 'pending',
-        fee: MESSAGE_FEE_MICRO,
-      };
-
-      return { txId, message };
-    } finally {
-      // Always zero-fill the private key
-      privateKey.fill(0);
-    }
+    return { txId, message };
   }
 
   /**
@@ -225,20 +544,21 @@ export class MessagingService {
    *
    * @param userAddress - Current user's address
    * @param friendAddress - Friend's address
-   * @param messagingKeyPair - User's derived messaging keypair
+   * @param ring - The user's chat keys
    * @param limit - Maximum number of messages to fetch
    * @param afterRound - Only fetch messages after this round (for polling new messages)
    * @param beforeRound - Only fetch messages before this round (for loading older messages)
-   * @returns Array of decrypted messages sorted by timestamp
+   * @returns The decrypted messages sorted by timestamp, and what the fetch
+   *   covered. If the ring is revoked by then, nothing was tried.
    */
   async fetchMessages(
     userAddress: string,
     friendAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit = 50,
     afterRound?: number,
     beforeRound?: number
-  ): Promise<Message[]> {
+  ): Promise<FetchedMessages> {
     const supabase = getSupabaseClient();
 
     // Try MIMIR first if Supabase is configured
@@ -252,12 +572,16 @@ export class MessagingService {
           beforeRound
         );
 
-        return this.decryptMimirMessages(
-          mimirMessages,
-          userAddress,
-          friendAddress,
-          messagingKeyPair
+        // Without the ingestion id: these rows are not a sync, and a held id
+        // can stand in for the sync cursor.
+        const rows = mimirRows(mimirMessages).map(
+          ({ sourceId: _sourceId, ...row }) => row
         );
+        return {
+          ...(await openRows(rows, userAddress, ring)),
+          fetched: mimirMessages.length,
+          oldestRound: oldestRoundOf(mimirMessages.map((msg) => msg.round)),
+        };
       } catch (error) {
         console.warn('MIMIR fetch failed, falling back to indexer:', error);
       }
@@ -267,7 +591,7 @@ export class MessagingService {
     return this.fetchMessagesFromIndexer(
       userAddress,
       friendAddress,
-      messagingKeyPair,
+      ring,
       limit,
       afterRound,
       beforeRound
@@ -322,76 +646,16 @@ export class MessagingService {
   }
 
   /**
-   * Decrypt messages fetched from MIMIR
-   */
-  private decryptMimirMessages(
-    mimirMessages: MimirMessage[],
-    userAddress: string,
-    friendAddress: string,
-    messagingKeyPair: MessagingKeyPair
-  ): Message[] {
-    const messages: Message[] = [];
-
-    for (const msg of mimirMessages) {
-      // Only process v2 messages
-      if (msg.version !== 2) {
-        console.warn(
-          `Skipping v1 message ${msg.txid} - v1 format not supported`
-        );
-        continue;
-      }
-
-      // The note in MIMIR is already decoded (UTF-8 string)
-      // We need to convert it back to base64 for parseMessageNoteAny
-      const noteBase64 = Buffer.from(msg.note).toString('base64');
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) {
-        continue;
-      }
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        msg.sender === userAddress ? 'sent' : 'received';
-
-      // Verify sender matches payload public key
-      if (!verifySender(msg.sender, payload)) {
-        console.warn(`Sender verification failed for message ${msg.txid}`);
-        continue;
-      }
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        messages.push({
-          id: msg.txid,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: msg.timestamp * 1000, // Convert seconds to ms
-          status: 'confirmed',
-          confirmedRound: msg.round,
-          fee: MESSAGE_FEE_MICRO,
-        });
-      } catch (error) {
-        console.warn(`Failed to decrypt message ${msg.txid}:`, error);
-      }
-    }
-
-    // Sort by timestamp (oldest first for chat display)
-    return messages.sort((a, b) => a.timestamp - b.timestamp);
-  }
-
-  /**
    * Fetch messages from indexer (fallback method)
    */
   private async fetchMessagesFromIndexer(
     userAddress: string,
     friendAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit: number,
     afterRound?: number,
     beforeRound?: number
-  ): Promise<Message[]> {
+  ): Promise<FetchedMessages> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
@@ -414,73 +678,20 @@ export class MessagingService {
       'messages (indexer)'
     );
 
+    const txns = response.transactions || [];
+
     // Filter for transactions between user and friend
-    const allTxns = (response.transactions || []).filter((txn) => {
-      const receiver = txn.paymentTransaction?.receiver;
-      return (
-        (txn.sender === userAddress && receiver === friendAddress) ||
-        (txn.sender === friendAddress && receiver === userAddress)
-      );
-    });
+    const rows = indexerRows(txns).filter(
+      ({ sender, receiver }) =>
+        (sender === userAddress && receiver === friendAddress) ||
+        (sender === friendAddress && receiver === userAddress)
+    );
 
-    const messages: Message[] = [];
-
-    for (const txn of allTxns) {
-      if (!txn.note) continue;
-      if (!txn.id) continue;
-
-      const noteBase64 =
-        typeof txn.note === 'string'
-          ? txn.note
-          : Buffer.from(txn.note).toString('base64');
-
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed) continue;
-
-      if (parsed.version !== 2) {
-        console.warn(`Skipping v1 message ${txn.id} - v1 format not supported`);
-        continue;
-      }
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        txn.sender === userAddress ? 'sent' : 'received';
-
-      if (!verifySender(txn.sender, payload)) {
-        console.warn(`Sender verification failed for transaction ${txn.id}`);
-        continue;
-      }
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        const confirmedRound = txn.confirmedRound
-          ? typeof txn.confirmedRound === 'bigint'
-            ? Number(txn.confirmedRound)
-            : txn.confirmedRound
-          : undefined;
-        const fee = txn.fee
-          ? typeof txn.fee === 'bigint'
-            ? Number(txn.fee)
-            : txn.fee
-          : MESSAGE_FEE_MICRO;
-
-        messages.push({
-          id: txn.id,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: txn.roundTime ? txn.roundTime * 1000 : payload.t,
-          status: 'confirmed',
-          confirmedRound,
-          fee,
-        });
-      } catch (error) {
-        console.warn(`Failed to decrypt message ${txn.id}:`, error);
-      }
-    }
-
-    return messages.sort((a, b) => a.timestamp - b.timestamp);
+    return {
+      ...(await openRows(rows, userAddress, ring)),
+      fetched: txns.length,
+      oldestRound: oldestRoundOf(txns.map((txn) => txn.confirmedRound)),
+    };
   }
 
   /**
@@ -490,11 +701,14 @@ export class MessagingService {
    * with fallback to indexer if MIMIR is unavailable.
    *
    * @param userAddress - Current user's address
-   * @param messagingKeyPair - User's derived messaging keypair
+   * @param ring - The user's chat keys
    * @param limit - Maximum number of messages to fetch
    * @param afterId - MIMIR ingestion id to sync after (incremental). Undefined
    *   bootstraps from the newest window.
-   * @returns `conversations` (friend address -> messages); `stop`, why the
+   * @param held - IDs of messages already read, which are left out
+   * @param maxPages - Where an incremental fetch stops with 'page-cap'
+   * @returns `conversations` (friend address -> messages); `failed` and
+   *   `confirmedIds`, what they leave out; `stop`, why the
    *   drain ended ('complete', 'page-cap', or 'stalled-cursor'; see
    *   drainByCursor), where only a stalled drain forbids advancing the durable
    *   cursor; and `maxId`, the greatest MIMIR ingestion id fetched (null when the
@@ -503,14 +717,12 @@ export class MessagingService {
    */
   async fetchAllConversations(
     userAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit = 100,
-    afterId?: number
-  ): Promise<{
-    conversations: Map<string, Message[]>;
-    stop: DrainStop;
-    maxId: number | null;
-  }> {
+    afterId?: number,
+    held?: ReadonlySet<string>,
+    maxPages?: number
+  ): Promise<FetchedConversations> {
     const supabase = getSupabaseClient();
 
     // Try MIMIR first if Supabase is configured
@@ -520,14 +732,13 @@ export class MessagingService {
           await this.fetchAllConversationsFromMimir(
             userAddress,
             limit,
-            afterId
+            afterId,
+            maxPages
           );
 
         return {
-          conversations: this.groupAndDecryptMimirMessages(
-            messages,
-            userAddress,
-            messagingKeyPair
+          ...byFriend(
+            await openRows(mimirRows(messages), userAddress, ring, held)
           ),
           stop,
           maxId,
@@ -540,9 +751,31 @@ export class MessagingService {
     // Fallback to indexer
     return this.fetchAllConversationsFromIndexer(
       userAddress,
-      messagingKeyPair,
-      limit
+      ring,
+      limit,
+      held
     );
+  }
+
+  /** Try what failed in a fetch again, with a newer ring. */
+  async retryFailed(
+    { conversations, failed, confirmedIds, ...fetched }: FetchedConversations,
+    ring: KeyRing
+  ): Promise<FetchedConversations> {
+    const messages = [...conversations.values()].flat();
+    const stillFailed: UnreadableMessage[] = [];
+    const takeTurns = turnTaker();
+    for (const row of failed) {
+      await takeTurns();
+      const content = decryptWithRing(row.payload, ring);
+      if (content === null) stillFailed.push(row);
+      else messages.push({ ...row.message, content });
+    }
+    messages.sort((a, b) => a.timestamp - b.timestamp);
+    return {
+      ...byFriend({ messages, failed: stillFailed, confirmedIds }),
+      ...fetched,
+    };
   }
 
   /**
@@ -551,7 +784,8 @@ export class MessagingService {
   private async fetchAllConversationsFromMimir(
     userAddress: string,
     limit: number,
-    afterId?: number
+    afterId?: number,
+    maxPages?: number
   ): Promise<{
     messages: MimirMessage[];
     stop: DrainStop;
@@ -588,8 +822,8 @@ export class MessagingService {
     // the sequential Conduit pipeline, so it is a gap-free, monotonic watermark:
     // a row indexed late (even at an earlier round) gets a HIGHER id and is
     // picked up here — unlike a round watermark, which would skip it. Draining
-    // oldest-id-first means an early stop (safety cap) only defers newer rows to
-    // the next poll rather than dropping older ones.
+    // oldest-id-first means an early stop (page cap) only defers newer rows to
+    // the next fetch rather than dropping older ones.
     //
     // OPERATIONAL CAVEAT (backend, not wallet code): steady-state ingestion is
     // Conduit's per-block trigger only, which is safe. Do NOT run the bulk
@@ -619,7 +853,8 @@ export class MessagingService {
     const { rows, stop } = await drainByCursor(
       limit,
       fetchPage,
-      (row) => row.id
+      (row) => row.id,
+      maxPages
     );
     // Advance only through what we actually fetched; if nothing new, keep the
     // caller's cursor (afterId).
@@ -628,81 +863,14 @@ export class MessagingService {
   }
 
   /**
-   * Group and decrypt messages from MIMIR into conversations
-   */
-  private groupAndDecryptMimirMessages(
-    mimirMessages: MimirMessage[],
-    userAddress: string,
-    messagingKeyPair: MessagingKeyPair
-  ): Map<string, Message[]> {
-    const conversationMap = new Map<string, Message[]>();
-
-    for (const msg of mimirMessages) {
-      // Only process v2 messages
-      if (msg.version !== 2) continue;
-
-      // Determine friend address (the other party)
-      const friendAddress =
-        msg.sender === userAddress ? msg.receiver : msg.sender;
-      const direction: MessageDirection =
-        msg.sender === userAddress ? 'sent' : 'received';
-
-      // Parse and verify the message
-      const noteBase64 = Buffer.from(msg.note).toString('base64');
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) continue;
-
-      if (!verifySender(msg.sender, parsed.payload)) continue;
-
-      try {
-        const content = decryptMessageV2(
-          parsed.payload,
-          messagingKeyPair.secretKey
-        );
-
-        const message: Message = {
-          id: msg.txid,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: msg.timestamp * 1000, // Convert seconds to ms
-          status: 'confirmed',
-          confirmedRound: msg.round,
-          sourceId: msg.id, // MIMIR ingestion id -> durable sync cursor
-          fee: MESSAGE_FEE_MICRO,
-        };
-
-        const existing = conversationMap.get(friendAddress) || [];
-        existing.push(message);
-        conversationMap.set(friendAddress, existing);
-      } catch {
-        // Skip messages that fail to decrypt
-      }
-    }
-
-    // Sort messages in each conversation by timestamp
-    for (const [addr, msgs] of conversationMap) {
-      conversationMap.set(
-        addr,
-        msgs.sort((a, b) => a.timestamp - b.timestamp)
-      );
-    }
-
-    return conversationMap;
-  }
-
-  /**
    * Fetch all conversations from indexer (fallback method)
    */
   private async fetchAllConversationsFromIndexer(
     userAddress: string,
-    messagingKeyPair: MessagingKeyPair,
-    limit: number
-  ): Promise<{
-    conversations: Map<string, Message[]>;
-    stop: DrainStop;
-    maxId: number | null;
-  }> {
+    ring: KeyRing,
+    limit: number,
+    held?: ReadonlySet<string>
+  ): Promise<FetchedConversations> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
@@ -721,78 +889,12 @@ export class MessagingService {
         .do(),
       'conversations (indexer)'
     );
-    const txns = response.transactions || [];
-
-    const conversationMap = new Map<string, Message[]>();
-
-    for (const txn of txns) {
-      if (!txn.note) continue;
-      if (!txn.id) continue;
-
-      const noteBase64 =
-        typeof txn.note === 'string'
-          ? txn.note
-          : Buffer.from(txn.note).toString('base64');
-
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) continue;
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        txn.sender === userAddress ? 'sent' : 'received';
-
-      let friendAddress: string | undefined;
-      if (direction === 'sent') {
-        friendAddress = txn.paymentTransaction?.receiver;
-      } else {
-        friendAddress = txn.sender;
-      }
-
-      if (!friendAddress) continue;
-      if (!verifySender(txn.sender, payload)) continue;
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        const confirmedRound = txn.confirmedRound
-          ? typeof txn.confirmedRound === 'bigint'
-            ? Number(txn.confirmedRound)
-            : txn.confirmedRound
-          : undefined;
-        const fee = txn.fee
-          ? typeof txn.fee === 'bigint'
-            ? Number(txn.fee)
-            : txn.fee
-          : MESSAGE_FEE_MICRO;
-
-        const message: Message = {
-          id: txn.id,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: txn.roundTime ? txn.roundTime * 1000 : payload.t,
-          status: 'confirmed',
-          confirmedRound,
-          fee,
-        };
-
-        const existing = conversationMap.get(friendAddress) || [];
-        existing.push(message);
-        conversationMap.set(friendAddress, existing);
-      } catch {
-        // Skip messages that fail to decrypt
-      }
-    }
-
-    // Sort messages in each conversation by timestamp
-    for (const [addr, msgs] of conversationMap) {
-      conversationMap.set(
-        addr,
-        msgs.sort((a, b) => a.timestamp - b.timestamp)
-      );
-    }
-
-    return { conversations: conversationMap, stop: 'complete', maxId: null };
+    const rows = indexerRows(response.transactions || []);
+    return {
+      ...byFriend(await openRows(rows, userAddress, ring, held)),
+      stop: 'complete',
+      maxId: null,
+    };
   }
 
   /**
@@ -806,51 +908,351 @@ export class MessagingService {
   }
 
   /**
-   * Derive the messaging keypair for an account.
-   * For software wallets, this happens automatically without user interaction.
+   * The chat keys that read an account's messages: the one its current auth
+   * key gives, registered or not, and the earlier ones this device can work
+   * out. Reads no stored key while a ring is held.
    *
-   * @param accountAddress - Account address
-   * @param pin - Optional PIN for key access
-   * @returns Derived messaging keypair
+   * The auth address is read on every call, because a rekey replaces the ring.
+   * The records are read once per ring, again a minute or more after a failed
+   * read, and when asked. Until they have been read the ring is incomplete.
+   *
+   * A lock can come at any point, so check `revoked` after every wait.
+   *
+   * @param opts.pin - Optional PIN for key access
+   * @param opts.refreshRecords - Read the records again now
+   * @throws MessagingKeyUnavailableError if the auth address can't be read and
+   *   no ring is held
    */
-  async deriveMessagingKeyPair(
-    accountAddress: string,
-    pin?: string
-  ): Promise<MessagingKeyPair> {
-    // Check cache first
-    const cached = getCachedKeyPair(accountAddress);
-    if (cached) {
-      return cached;
-    }
-
-    // Get the wallet and account
-    const wallet = await MultiAccountWalletService.getCurrentWallet();
-    if (!wallet) {
-      throw new Error('No wallet found');
-    }
-
-    const account = wallet.accounts.find(
-      (acc) => acc.address === accountAddress
-    );
-    if (!account) {
-      throw new Error('Account not found');
-    }
-    // No messaging key derives from a post-quantum account's Falcon entropy.
-    if (isPostQuantumRecord(account)) {
-      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
-    }
-
-    // Get the private key and derive messaging keypair
-    const privateKey = await AccountSecureStorage.getPrivateKey(
-      account.id,
-      pin
-    );
-
+  async getKeyRing(
+    address: string,
+    {
+      pin,
+      refreshRecords = false,
+    }: { pin?: string; refreshRecords?: boolean } = {}
+  ): Promise<KeyRing> {
+    let authAddress: string;
     try {
-      return deriveMessagingKeyPairFromSecret(privateKey, accountAddress);
-    } finally {
-      privateKey.fill(0);
+      authAddress = await readAuthAddress(address);
+    } catch (error) {
+      // Nothing is derived. Keys already held still read what they can, but
+      // they may not be all of them.
+      const held = getHeldRing(address);
+      if (!held) throw error;
+      return ringOf(held, false);
     }
+
+    const held = await this.ringFor(address, authAddress, pin);
+    if (
+      !held.revoked &&
+      (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
+    ) {
+      await withTimeout(
+        this.readRecords(held, pin),
+        RECORDS_WAIT_MS,
+        new Error('Chat key records are late')
+      ).catch(() => {
+        held.complete = false;
+      });
+    }
+    return ringOf(held);
+  }
+
+  /**
+   * The ring held for an account, or a new one. One that was derived before
+   * the account's own key came to this device lacks the key it gives.
+   */
+  private async ringFor(
+    address: string,
+    authAddress: string,
+    pin?: string
+  ): Promise<HeldRing> {
+    const held = getHeldRing(address, authAddress);
+    if (held && !held.hadOwnKey) {
+      const wallet = await MultiAccountWalletService.getCurrentWallet();
+      if (await mayHoldOwnKey(address, wallet?.accounts ?? []))
+        releaseRing(held);
+    }
+    return (
+      getHeldRing(address, authAddress) ??
+      this.deriveRing(address, authAddress, pin)
+    );
+  }
+
+  /** Derive the keys this device's secrets give, and hold them. */
+  private async deriveRing(
+    accountAddress: string,
+    authAddress: string,
+    pin?: string
+  ): Promise<HeldRing> {
+    const clears = keyCacheClears();
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    if (!wallet) throw new Error('No wallet found');
+    const { accounts } = wallet;
+    const account = accounts.find((acc) => acc.address === accountAddress);
+    if (!account) throw new Error('Account not found');
+
+    const signer = await findSigner(authAddress, accounts);
+    if (!signer)
+      throw new Error("The key that signs for this account isn't here");
+    const scheme = schemeOf(signer);
+    if (scheme === 'falcon1024' && !(await whenFalconReady()))
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_UNAVAILABLE_COPY);
+
+    const ownKeySigns = scheme === 'ed25519' && authAddress === accountAddress;
+    const keys: { current?: RingKey; signatureKey?: RingKey } = {};
+    let hadOwnKey = ownKeySigns;
+    let isOwnKeyUnread = false;
+    try {
+      await withStoredKey(signer, pin, (storedKey) => {
+        keys.current = chatKeyFrom(signer, storedKey, accountAddress);
+        if (ownKeySigns)
+          keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
+      });
+      if (!keys.current)
+        throw new Error("The stored key doesn't match its account");
+
+      const ownKey = ownKeySigns ? 'absent' : await probeOwnKey(account);
+      hadOwnKey ||= ownKey !== 'absent';
+      isOwnKeyUnread = ownKey === 'unresolved';
+      if (ownKey === 'present') {
+        try {
+          await withStoredKey(account, pin, (storedKey) => {
+            keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
+          });
+        } catch {
+          isOwnKeyUnread = true;
+        }
+      }
+    } catch (error) {
+      keys.current?.secretKey.fill(0);
+      keys.signatureKey?.secretKey.fill(0);
+      throw error;
+    }
+
+    const ring: HeldRing = {
+      accountAddress,
+      authAddress,
+      scheme,
+      current: keys.current,
+      signatureKey: keys.signatureKey,
+      recovered: [],
+      registered: new Set(),
+      complete: false,
+      hadOwnKey,
+      isOwnKeyUnread,
+      readRecordsAt: 0,
+      // A key that should be here but couldn't be read is tried again soon.
+      expiresAt:
+        Date.now() +
+        (isOwnKeyUnread ? READ_RETRY_MS : MESSAGING_KEY_CACHE_TTL_MS),
+      revoked: false,
+    };
+    return holdRing(ring, clears);
+  }
+
+  /** Read the account's records into a held ring (see `recordsRead`). */
+  private readRecords(
+    held: HeldRing,
+    pin?: string
+  ): Promise<RecordsRead | undefined> {
+    held.recordsRead ??= (async () => {
+      try {
+        const read = await readChatKeyRecordsAt(held.accountAddress);
+        if (held.revoked) return;
+        const { records } = read;
+        held.recovered.push(...recoverPrevious(keysOf(held), records));
+        const isAllRead = await this.addEarlierKeys(held, records, pin);
+        if (held.revoked) return;
+        held.registered = new Set(records.v1.map(({ pk }) => pk));
+        held.complete = isAllRead && !held.isOwnKeyUnread;
+        held.readRecordsAt = isAllRead ? Infinity : Date.now() + READ_RETRY_MS;
+        return { ...read, isComplete: held.complete };
+      } catch {
+        held.complete = false;
+        held.readRecordsAt = Date.now() + READ_RETRY_MS;
+      } finally {
+        held.recordsRead = undefined;
+      }
+    })();
+    return held.recordsRead;
+  }
+
+  /**
+   * Add the registered chat keys that no other key leads to, but whose auth
+   * key is on this device, and the keys they lead to in turn.
+   *
+   * @returns false if one of those auth keys may be here but couldn't be read
+   */
+  private async addEarlierKeys(
+    held: HeldRing,
+    records: ChatKeyRecords,
+    pin?: string
+  ): Promise<boolean> {
+    const { accountAddress } = held;
+    const isHeld = (pk: string) => keysOf(held).some((key) => key.pk === pk);
+    // The current auth key has given its chat key already.
+    const tried = new Set([held.authAddress]);
+    let isAllRead = true;
+    for (const { pk, auth } of records.v3) {
+      if (tried.has(auth) || isHeld(pk)) continue;
+      tried.add(auth);
+      try {
+        const wallet = await MultiAccountWalletService.getCurrentWallet();
+        if (!wallet) throw new Error('No wallet found');
+        const signer = await findSigner(auth, wallet.accounts);
+        if (!signer) {
+          if (await mayHoldOwnKey(auth, wallet.accounts)) isAllRead = false;
+          continue;
+        }
+        if (schemeOf(signer) === 'falcon1024' && !(await whenFalconReady()))
+          continue;
+        if (held.revoked) return false;
+        await withStoredKey(signer, pin, (storedKey) => {
+          const key = chatKeyFrom(signer, storedKey, accountAddress);
+          const isRegistered = records.v3.some(
+            (record) => record.auth === auth && record.pk === key.pk
+          );
+          // A revoked ring is zeroed already, so it would keep this secret.
+          if (isRegistered && !isHeld(key.pk) && !held.revoked)
+            held.recovered.push(key);
+          else key.secretKey.fill(0);
+        });
+        held.recovered.push(...recoverPrevious(keysOf(held), records));
+      } catch {
+        isAllRead = false;
+      }
+    }
+    return isAllRead;
+  }
+
+  /** `readRecords`, in a read that begins after this call. */
+  private async refreshRecords(
+    held: HeldRing,
+    pin?: string
+  ): Promise<RecordsRead | undefined> {
+    await held.recordsRead;
+    return this.readRecords(held, pin);
+  }
+
+  /**
+   * Whether an account of this wallet has to register a chat key, and what
+   * this device can do with the one it has. The key ring and the answer come
+   * from the same read of the records.
+   *
+   * @throws MessagingKeyUnavailableError if what decides it could not be read.
+   *   A key that may be missing is never taken as one that is lost.
+   */
+  async getOwnChatKeyStatus(
+    address: string,
+    pin?: string
+  ): Promise<OwnChatKeyStatus> {
+    const awaited = awaitedRegistration(address);
+    let auth: string;
+    let held: HeldRing;
+    try {
+      auth = await readAuthAddress(address, { fresh: true });
+      held = await this.ringFor(address, auth, pin);
+    } catch (error) {
+      throw new MessagingKeyUnavailableError(error);
+    }
+    const read = await this.readRecords(held, pin);
+    if (!read || held.revoked) throw new MessagingKeyUnavailableError();
+
+    // Another read settled it, or one was sent, so this one may be too old.
+    if (awaitedRegistration(address) !== awaited)
+      return this.getOwnChatKeyStatus(address, pin);
+    if (awaited && settleRegistration(awaited, read) === 'waiting')
+      return { kind: 'waiting' };
+
+    const { records, isComplete } = read;
+    const { kind } = chatKeyStateOf(records, auth);
+    if (kind === 'none') return { kind };
+    const newest = records.v1.at(0) ?? records.v3[0];
+    const isReadable = keysOf(held).some(({ pk }) => pk === newest.pk);
+    if (!isReadable && !isComplete) throw new MessagingKeyUnavailableError();
+    return {
+      kind,
+      isReadable,
+      isRekeyed: auth !== address,
+      authChanged: isNewestFromAnotherKey(records, address, auth),
+    };
+  }
+
+  /**
+   * Build the group that publishes an account's current chat key, unless it is
+   * published. The group carries the newest key registered before it that this
+   * device has, so that the new key leads to it.
+   *
+   * @throws RegistrationPendingError while one that was sent may still land, or
+   *   the records don't show it yet
+   * @throws MessagingKeyUnavailableError if anything that decides it could not
+   *   be read. A key that may be missing is never taken as one that is lost.
+   */
+  async prepareRegistration(
+    address: string,
+    pin?: string
+  ): Promise<PreparedRegistration> {
+    if ((await checkPendingRegistration(address)) === 'waiting')
+      throw new RegistrationPendingError();
+    const auth = await readAuthAddress(address, { fresh: true });
+    const held = await this.ringFor(address, auth, pin);
+    const read = await this.refreshRecords(held, pin);
+    if (!read?.isComplete || held.revoked)
+      throw new MessagingKeyUnavailableError();
+    // One that was confirmed, but that the records don't show yet.
+    const awaited = awaitedRegistration(address);
+    if (awaited && settleRegistration(awaited, read) === 'waiting')
+      throw new RegistrationPendingError();
+
+    const { records } = read;
+    const { current, scheme } = held;
+    if (isRegisteredKey(records, current.pk, auth)) {
+      recordConfirmedRegistration(address, current.pk, records.v1[0].txId);
+      return { kind: 'registered' };
+    }
+
+    const earlier = records.v1.filter(({ pk }) => pk !== current.pk);
+    const [prev] = earlier.flatMap(({ pk }) =>
+      keysOf(held).filter((key) => key.pk === pk)
+    );
+    const built = await buildRegistrationGroup({
+      account: address,
+      auth,
+      next: current,
+      scheme,
+      prev,
+    });
+    const losesPrevious = earlier.length > 0 && prev?.pk !== earlier[0].pk;
+    return { kind: 'built', built, losesPrevious, carriesPrevious: !!prev };
+  }
+
+  /**
+   * After a registration is confirmed, wait until the records show it, so that
+   * a send finds it, and then have the key ring read them again. Running out
+   * of time is not an error, and a lock ends the wait.
+   */
+  async waitForRegistration({
+    account,
+    pk,
+    auth,
+  }: Pick<BuiltRegistration, 'account' | 'pk' | 'auth'>): Promise<void> {
+    const deadline = Date.now() + REGISTRATION_WAIT_MS;
+    const isShown = () =>
+      withTimeout(
+        readChatKeyRecords(account),
+        deadline - Date.now(),
+        new Error('Chat key records are late')
+      ).then(
+        (records) => isRegisteredKey(records, pk, auth),
+        () => false
+      );
+    while (AppLockSignal.isUnlocked() && !(await isShown())) {
+      if (Date.now() + REGISTRATION_POLL_MS > deadline) return;
+      await new Promise((resolve) => setTimeout(resolve, REGISTRATION_POLL_MS));
+    }
+    // Whichever one is held now: a rekey may have replaced it.
+    const held = getHeldRing(account);
+    if (held && AppLockSignal.isUnlocked()) await this.refreshRecords(held);
   }
 
   /**
@@ -862,41 +1264,6 @@ export class MessagingService {
    */
   async isKeyRegistered(address: string): Promise<boolean> {
     return isMessagingKeyRegistered(address);
-  }
-
-  /**
-   * Register the messaging public key on-chain for an account.
-   *
-   * @param accountAddress - Account to register
-   * @param pin - Optional PIN for transaction signing
-   * @returns Transaction ID
-   */
-  async registerKey(accountAddress: string, pin?: string): Promise<string> {
-    // Get the wallet and account
-    const wallet = await MultiAccountWalletService.getCurrentWallet();
-    if (!wallet) {
-      throw new Error('No wallet found');
-    }
-
-    const account = wallet.accounts.find(
-      (acc) => acc.address === accountAddress
-    );
-    if (!account) {
-      throw new Error('Account not found');
-    }
-
-    // Derive the messaging keypair
-    const messagingKeyPair = await this.deriveMessagingKeyPair(
-      accountAddress,
-      pin
-    );
-
-    // Register on-chain
-    return registerMessagingKey(
-      messagingKeyPair.publicKey,
-      account as unknown as WalletAccount,
-      pin
-    );
   }
 
   /**
@@ -938,17 +1305,17 @@ export {
   extractPublicKeyFromSecret,
 } from './crypto';
 export {
-  deriveMessagingKeyPairFromSecret,
   deriveMessagingKeyPairWithSign,
   getCachedKeyPair,
   clearCachedKey,
   clearAllCachedKeys,
   clearMessagingKeyCache,
 } from './keyDerivation';
+export { readChatKeyState } from './chatKeyRecords';
+export { checkPendingRegistration } from './registration';
 export {
   MessagingKeyUnavailableError,
   lookupMessagingKey,
-  registerMessagingKey,
   isMessagingKeyRegistered,
   getMessagingPublicKey,
 } from './keyRegistry';

@@ -7,8 +7,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   Alert,
-  ActivityIndicator,
-  TouchableOpacity,
 } from 'react-native';
 import { ImageBackground } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -30,12 +28,18 @@ import {
 } from '@/store/messagesStore';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
+import { ChatKeyBanner, type KeyCheck } from './ChatKeyBanner';
+import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
+import { useOlderMessages } from './useOlderMessages';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
-import { Message, MESSAGE_FEE_MICRO } from '@/services/messaging/types';
-import MessagingService, {
-  isMessagingKeyRegistered,
-} from '@/services/messaging';
+import {
+  ChatKeyOutOfDateError,
+  Message,
+  MessageFeeChangedError,
+} from '@/services/messaging/types';
+import MessagingService, { readChatKeyState } from '@/services/messaging';
+import { MessagingKeyUnavailableError } from '@/services/messaging/keyRegistry';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -43,6 +47,10 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { formatAddress } from '@/utils/address';
 import MessageBubble from '@/components/social/MessageBubble';
 import MessageInput from '@/components/social/MessageInput';
+import {
+  formatMessageFee,
+  type MessageFee,
+} from '@/components/social/messageFee';
 import MessagingInfoModal from '@/components/social/MessagingInfoModal';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
@@ -53,19 +61,21 @@ import { redactError } from '@/utils/logRedaction';
 // How often an open chat re-checks an unsettled placeholder (TASK-454).
 const UNSETTLED_REFRESH_MS = 30000;
 
-/** Whether a party has a messaging key; 'unavailable' when no one could say. */
-type KeyStatus = 'checking' | 'registered' | 'absent' | 'unavailable';
+const NOT_CHECKED = {
+  sender: 'checking' as KeyCheck,
+  recipient: 'checking' as KeyCheck,
+};
 
-async function keyStatusOf(
-  party: 'sender' | 'recipient',
-  lookup: Promise<boolean>
-): Promise<KeyStatus> {
-  try {
-    return (await lookup) ? 'registered' : 'absent';
-  } catch (error) {
-    console.error(`Failed to check ${party} registration:`, redactError(error));
-    return 'unavailable';
-  }
+async function checkSender(address: string): Promise<KeyCheck> {
+  const status = await MessagingService.getOwnChatKeyStatus(address);
+  if (status.kind === 'none' || status.kind === 'waiting') return status.kind;
+  if (!status.isReadable) return 'not-here';
+  return status.kind === 'out-of-date' ? 'out-of-date' : 'ready';
+}
+
+async function checkRecipient(address: string): Promise<KeyCheck> {
+  const { kind } = await readChatKeyState(address, { fresh: true });
+  return kind === 'none' || kind === 'out-of-date' ? kind : 'ready';
 }
 
 /**
@@ -96,11 +106,11 @@ function Chat() {
 
   const [isSending, setIsSending] = useState(false);
   const [showInfoModal, setShowInfoModal] = useState(false);
-  const [recipientStatus, setRecipientStatus] = useState<KeyStatus>('checking');
-  const [senderStatus, setSenderStatus] = useState<KeyStatus>('checking');
-  const [isRegistering, setIsRegistering] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [hasMoreMessages, setHasMoreMessages] = useState(true);
+  const [keyChecks, setKeyChecks] = useState({ chat: '', ...NOT_CHECKED });
+  const [accountFee, setAccountFee] = useState<{
+    address: string;
+    fee: MessageFee;
+  } | null>(null);
   const flatListRef = useRef<FlatList>(null);
   // Placeholder ids with a send in flight (TASK-454).
   const inFlightRef = useRef(new Set<string>());
@@ -118,16 +128,23 @@ function Chat() {
   const activeAccount = useActiveAccount();
   const signer = useMessagingSigner(activeAccount);
   const { canUseMessaging } = signer;
+  const messageFee: MessageFee =
+    accountFee && accountFee.address === activeAccount?.address
+      ? accountFee.fee
+      : 'checking';
+  // Checks of another chat say nothing about this one.
+  const chat = `${activeAccount?.address}:${friendAddress}`;
+  const { sender, recipient } =
+    keyChecks.chat === chat ? keyChecks : NOT_CHECKED;
+  const canSend =
+    canUseMessaging && sender === 'ready' && recipient === 'ready';
   const thread = useThread(friendAddress);
   const {
     fetchThreadMessages,
-    fetchOlderMessages,
     markThreadAsRead,
     addPendingMessage,
     updateMessageStatus,
     isInitialized,
-    registerMessagingKey,
-    checkKeyRegistration,
   } = useMessagesStore();
   const friends = useFriendsStore((state) => state.friends);
 
@@ -136,11 +153,19 @@ function Chat() {
   const displayName =
     friend?.envoiName || friendEnvoiName || formatAddress(friendAddress);
 
+  // The list is inverted, so its end is the top.
+  const { isLoadingMore, onEndReached, onScrollBeginDrag } = useOlderMessages(
+    activeAccount?.address,
+    friendAddress,
+    thread?.messages
+  );
+
   // Messages sorted newest first for inverted FlatList
   const messages = thread?.messages.slice().reverse() || [];
 
-  // Check if sender and recipient can use messaging. Runs on focus and from
-  // Retry; each run ends the one before it.
+  // Load the messages, what a message costs, and whether both chat keys allow
+  // one. None of these waits for another. Runs on focus and from Retry; each
+  // run ends the one before it.
   const endRunRef = useRef<() => void>(() => {});
   const startRun = useCallback(() => {
     endRunRef.current();
@@ -148,50 +173,63 @@ function Chat() {
     endRunRef.current = () => {
       cancelled = true;
     };
-    const initializeChat = async () => {
-      if (activeAccount?.address) {
-        setSenderStatus('checking');
-        setRecipientStatus('checking');
-
-        // Check if sender (current user) has registered their messaging key
-        const sender = await keyStatusOf(
-          'sender',
-          checkKeyRegistration(activeAccount.address)
-        );
-        if (cancelled) return;
-        setSenderStatus(sender);
-
-        // Always check if recipient has registered their messaging key
-        const recipient = await keyStatusOf(
-          'recipient',
-          isMessagingKeyRegistered(friendAddress)
-        );
-        if (cancelled) return;
-        setRecipientStatus(recipient);
-
-        // Only fetch messages and mark as read if account can use messaging and store is initialized
-        if (canUseMessaging && isInitialized) {
-          fetchThreadMessages(activeAccount.address, friendAddress);
-          markThreadAsRead(friendAddress, activeAccount.address);
-        }
+    const loadFee = async (address: string) => {
+      setAccountFee({ address, fee: 'checking' });
+      let fee: MessageFee;
+      try {
+        fee = await MessagingService.getMessageFee(address);
+      } catch (error) {
+        console.error('Failed to check the message fee:', redactError(error));
+        fee = 'unavailable';
       }
+      if (!cancelled) setAccountFee({ address, fee });
     };
-
-    initializeChat();
+    const check = async (
+      party: 'sender' | 'recipient',
+      checking: Promise<KeyCheck>
+    ) => {
+      let result: KeyCheck;
+      try {
+        result = await checking;
+      } catch (error) {
+        console.error(`Failed to check the ${party}:`, redactError(error));
+        result = 'unavailable';
+      }
+      if (!cancelled)
+        setKeyChecks((shown) =>
+          shown.chat === chat ? { ...shown, [party]: result } : shown
+        );
+    };
+    const address = activeAccount?.address;
+    if (!address) return;
+    void loadFee(address);
+    if (!canUseMessaging) return;
+    if (isInitialized) {
+      fetchThreadMessages(address, friendAddress);
+      markThreadAsRead(friendAddress, address);
+    }
+    setKeyChecks({ chat, ...NOT_CHECKED });
+    void check('sender', checkSender(address));
+    void check('recipient', checkRecipient(friendAddress));
   }, [
     activeAccount?.address,
     canUseMessaging,
+    chat,
     friendAddress,
     isInitialized,
     fetchThreadMessages,
     markThreadAsRead,
-    checkKeyRegistration,
   ]);
   useFocusEffect(
     useCallback(() => {
       startRun();
       return () => endRunRef.current();
     }, [startRun])
+  );
+
+  const { start: registerKey, isBusy: isRegistering } = useChatKeyRegistration(
+    activeAccount,
+    startRun
   );
 
   // While this chat is open with an unsettled placeholder, age it out locally:
@@ -227,15 +265,19 @@ function Chat() {
     markThreadAsRead,
   ]);
 
-  // Scroll to bottom when new message arrives
+  // Scroll to the bottom when a new message arrives, not when older ones load
+  const newestId = messages[0]?.id;
+  const shownRef = useRef<{ count: number; newestId?: string }>({ count: 0 });
   useEffect(() => {
-    if (messages.length > 0) {
+    const before = shownRef.current;
+    shownRef.current = { count: messages.length, newestId };
+    if (messages.length > before.count && newestId !== before.newestId) {
       // Small delay to ensure FlatList has rendered
       setTimeout(() => {
         flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
       }, 100);
     }
-  }, [messages.length]);
+  }, [messages.length, newestId]);
 
   // Send a message (used for both new messages and retries)
   const sendMessageAsync = useCallback(
@@ -245,7 +287,8 @@ function Chat() {
         return;
       }
 
-      if (!canUseMessaging) return;
+      // The fee on screen at the tap is the most this send may cost.
+      if (!canSend || typeof messageFee !== 'bigint') return;
 
       // The store may switch accounts while a send is in flight. Its
       // completion then belongs to an account the store no longer holds, so
@@ -312,7 +355,7 @@ function Chat() {
           content,
           timestamp: Date.now(),
           status: 'pending',
-          fee: MESSAGE_FEE_MICRO,
+          fee: Number(messageFee),
         };
         addPendingMessage(pendingMessage);
       } else {
@@ -326,6 +369,7 @@ function Chat() {
             senderAddress: activeAccount.address,
             recipientAddress: friendAddress,
             content,
+            maxFee: messageFee,
           },
           undefined // No PIN needed after wallet unlock
         );
@@ -355,13 +399,36 @@ function Chat() {
         if (holdsSender()) {
           useMessagesStore.getState().failPendingMessage(tempId);
         }
-        if (!isRetry) {
+        // What the send found, until the next check.
+        const isContactOutOfDate =
+          error instanceof ChatKeyOutOfDateError && error.party === 'recipient';
+        const found: Partial<typeof NOT_CHECKED> =
+          error instanceof ChatKeyOutOfDateError
+            ? { [error.party]: 'out-of-date' }
+            : error instanceof MessagingKeyUnavailableError
+              ? { sender: 'unavailable' }
+              : {};
+        setKeyChecks((shown) =>
+          shown.chat === chat ? { ...shown, ...found } : shown
+        );
+        if (error instanceof MessageFeeChangedError && holdsSender()) {
+          const { fee } = error;
+          setAccountFee((shown) =>
+            shown?.address === sender ? { address: sender, fee } : shown
+          );
+          Alert.alert(
+            'Message Fee Changed',
+            `Each message now costs ${formatMessageFee(fee)}. Your message was not sent. Tap it to retry at this fee.`
+          );
+        } else if (!isRetry) {
           // Only show alert for first-time sends, not retries
           Alert.alert(
             'Message Failed',
-            error instanceof Error
-              ? error.message
-              : 'Failed to send message. Tap the retry button to try again.'
+            isContactOutOfDate
+              ? `${displayName} changed keys and hasn't updated chat yet. Your message was not sent.`
+              : error instanceof Error
+                ? error.message
+                : 'Failed to send message. Tap the retry button to try again.'
           );
         }
       } finally {
@@ -373,8 +440,11 @@ function Chat() {
       }
     },
     [
-      canUseMessaging,
+      canSend,
+      messageFee,
       activeAccount?.address,
+      chat,
+      displayName,
       friendAddress,
       addPendingMessage,
       updateMessageStatus,
@@ -389,36 +459,6 @@ function Chat() {
     [sendMessageAsync]
   );
 
-  // Handle key registration
-  const handleRegisterKey = useCallback(async () => {
-    if (!activeAccount?.address || isRegistering || !canUseMessaging) return;
-
-    setIsRegistering(true);
-    try {
-      await registerMessagingKey(activeAccount.address);
-      setSenderStatus('registered');
-    } catch (error) {
-      console.error('Failed to register messaging key:', error);
-      // Submitted but not confirmed is not a failure (TASK-447).
-      const unsettled = toUnsettledTransactionAlert(error);
-      if (unsettled) {
-        Alert.alert(unsettled.title, unsettled.message);
-        return;
-      }
-      Alert.alert(
-        'Registration Failed',
-        'Failed to enable messaging. Please try again.'
-      );
-    } finally {
-      setIsRegistering(false);
-    }
-  }, [
-    activeAccount?.address,
-    isRegistering,
-    registerMessagingKey,
-    canUseMessaging,
-  ]);
-
   // Handle retrying a failed message
   const handleRetry = useCallback(
     (message: Message) => {
@@ -427,39 +467,7 @@ function Chat() {
     [sendMessageAsync]
   );
 
-  // Handle loading older messages when scrolling up (inverted list - onEndReached = top)
-  const handleLoadMore = useCallback(async () => {
-    if (!activeAccount?.address || isLoadingMore || !hasMoreMessages) {
-      return;
-    }
-
-    // Get the oldest message's round to fetch messages before it
-    const oldestMessage = thread?.messages[0];
-    if (!oldestMessage?.confirmedRound) {
-      // No confirmed messages yet or no round info
-      setHasMoreMessages(false);
-      return;
-    }
-
-    setIsLoadingMore(true);
-    try {
-      const result = await fetchOlderMessages(
-        activeAccount.address,
-        friendAddress,
-        oldestMessage.confirmedRound
-      );
-      setHasMoreMessages(result.hasMore);
-    } finally {
-      setIsLoadingMore(false);
-    }
-  }, [
-    activeAccount?.address,
-    isLoadingMore,
-    hasMoreMessages,
-    thread?.messages,
-    fetchOlderMessages,
-    friendAddress,
-  ]);
+  const canRetry = canSend && typeof messageFee === 'bigint';
 
   // Render message item
   const renderMessage = useCallback(
@@ -468,9 +476,10 @@ function Chat() {
         message={item}
         isOwn={item.direction === 'sent'}
         onRetry={handleRetry}
+        canRetry={canRetry}
       />
     ),
-    [handleRetry]
+    [handleRetry, canRetry]
   );
 
   // Key extractor
@@ -483,6 +492,10 @@ function Chat() {
 
   // Get friend's avatar for background
   const friendAvatar = friend?.avatar;
+
+  const hasRetryBanner =
+    canUseMessaging &&
+    (sender === 'ready' ? recipient : sender) === 'unavailable';
 
   const chatContent = (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -497,79 +510,19 @@ function Chat() {
 
       <MessagingSignerNotice signer={signer} />
 
-      {/* Warning banner when recipient hasn't enabled messaging */}
-      {recipientStatus === 'absent' && (
-        <View style={styles.warningBanner}>
-          <Ionicons name="warning" size={16} color={theme.colors.onError} />
-          <Text style={styles.warningText}>
-            {displayName} hasn&apos;t enabled encrypted messaging yet
-          </Text>
-        </View>
-      )}
-
-      {/* One banner when either key couldn't be checked. Until the account can
-          use messaging, MessagingSignerNotice says why and offers Retry. */}
-      {canUseMessaging &&
-        (senderStatus === 'unavailable' ||
-          recipientStatus === 'unavailable') && (
-          <View style={styles.registrationBanner}>
-            <View style={styles.registrationContent}>
-              <Ionicons
-                name="cloud-offline-outline"
-                size={20}
-                color={theme.colors.textMuted}
-              />
-              <View style={styles.registrationTextContainer}>
-                <Text style={styles.registrationTitle}>
-                  Couldn&apos;t Check Messaging
-                </Text>
-                <Text style={styles.registrationText}>
-                  Check your connection and try again.
-                </Text>
-              </View>
-            </View>
-            <TouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Retry"
-              style={styles.registrationButton}
-              onPress={startRun}
-            >
-              <Text style={styles.registrationButtonText}>Retry</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-      {/* Registration prompt when sender hasn't enabled messaging */}
-      {senderStatus === 'absent' && canUseMessaging && (
-        <View style={styles.registrationBanner}>
-          <View style={styles.registrationContent}>
-            <Ionicons
-              name="key-outline"
-              size={20}
-              color={theme.colors.primary}
-            />
-            <View style={styles.registrationTextContainer}>
-              <Text style={styles.registrationTitle}>Enable Messaging</Text>
-              <Text style={styles.registrationText}>
-                Register your key to send and receive messages
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="Enable"
-            accessibilityState={{ busy: isRegistering }}
-            style={styles.registrationButton}
-            onPress={handleRegisterKey}
-            disabled={isRegistering}
-          >
-            {isRegistering ? (
-              <ActivityIndicator size="small" color={theme.colors.buttonText} />
-            ) : (
-              <Text style={styles.registrationButtonText}>Enable</Text>
-            )}
-          </TouchableOpacity>
-        </View>
+      {/* Until the account can use messaging, the notice above says why. */}
+      {canUseMessaging && (
+        <ChatKeyBanner
+          sender={sender}
+          recipient={recipient}
+          contactName={displayName}
+          onRetry={startRun}
+          onEnable={registerKey}
+          isEnabling={isRegistering}
+          onUpdate={() =>
+            navigation.navigate('MessagesInbox', undefined, { pop: true })
+          }
+        />
       )}
 
       <KeyboardAvoidingView
@@ -590,8 +543,9 @@ function Chat() {
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          onEndReached={handleLoadMore}
+          onEndReached={onEndReached}
           onEndReachedThreshold={0.3}
+          onScrollBeginDrag={onScrollBeginDrag}
           ListFooterComponent={<ListFooterSpinner visible={isLoadingMore} />}
           ListEmptyComponent={
             <View style={styles.emptyState}>
@@ -610,16 +564,16 @@ function Chat() {
           }
         />
 
-        {/* Message Input - disabled unless the account can use messaging and both sides are registered */}
+        {/* Message Input - disabled unless the account can use messaging and both chat keys allow it */}
         <MessageInput
           onSend={handleSend}
           isSending={isSending}
-          disabled={
-            !activeAccount?.address ||
-            !canUseMessaging ||
-            recipientStatus !== 'registered' ||
-            senderStatus !== 'registered'
+          fee={messageFee}
+          // Offline, the one Retry at the top covers the fee too.
+          onRetryFee={
+            hasRetryBanner || signer.status === 'error' ? undefined : startRun
           }
+          disabled={!canSend}
           onInfoPress={() => setShowInfoModal(true)}
         />
       </KeyboardAvoidingView>
@@ -684,20 +638,6 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
     },
-    warningBanner: {
-      backgroundColor: theme.colors.error,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: theme.spacing.sm,
-      paddingHorizontal: theme.spacing.md,
-      gap: theme.spacing.xs,
-    },
-    warningText: {
-      color: theme.colors.onError,
-      fontSize: 13,
-      fontWeight: '500',
-    },
     content: {
       flex: 1,
     },
@@ -728,46 +668,5 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textMuted,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
-    },
-    registrationBanner: {
-      backgroundColor: theme.colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: theme.spacing.sm,
-      paddingHorizontal: theme.spacing.md,
-    },
-    registrationContent: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flex: 1,
-      gap: theme.spacing.sm,
-    },
-    registrationTextContainer: {
-      flex: 1,
-    },
-    registrationTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
-    registrationText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
-    },
-    registrationButton: {
-      backgroundColor: theme.colors.primary,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.sm,
-      minWidth: 70,
-      alignItems: 'center',
-    },
-    registrationButtonText: {
-      color: theme.colors.buttonText,
-      fontSize: 13,
-      fontWeight: '600',
     },
   });

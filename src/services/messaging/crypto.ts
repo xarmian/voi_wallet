@@ -429,12 +429,15 @@ export async function encryptMessageV2(
  *
  * @param payload - Encrypted v2 message payload
  * @param recipientMessagingSecretKey - Recipient's X25519 secret key (derived from signature)
+ * @param recipientPublicKey - Its public key, if known. Working it out takes as
+ *   long as the rest of the decryption.
  * @returns Decrypted message content
  * @throws Error if decryption fails
  */
 export function decryptMessageV2(
   payload: EncryptedMessagePayloadV2,
-  recipientMessagingSecretKey: Uint8Array
+  recipientMessagingSecretKey: Uint8Array,
+  recipientPublicKey?: Uint8Array
 ): string {
   // Validate payload version
   if (payload.v !== 2) {
@@ -466,8 +469,8 @@ export function decryptMessageV2(
     );
   }
 
-  // Compute recipient's public key from secret
-  const recipientPublic = nacl.scalarMult.base(recipientMessagingSecretKey);
+  const recipientPublic =
+    recipientPublicKey ?? nacl.scalarMult.base(recipientMessagingSecretKey);
 
   // Perform ECDH: sharedSecret = X25519(recipientSecret, ephemeralPublic)
   const rawSharedSecret = nacl.scalarMult(
@@ -488,7 +491,6 @@ export function decryptMessageV2(
   // Zero-fill sensitive data
   rawSharedSecret.fill(0);
   encryptionKey.fill(0);
-  recipientPublic.fill(0);
 
   if (!decrypted) {
     throw new Error('Decryption failed - message may be corrupted or tampered');

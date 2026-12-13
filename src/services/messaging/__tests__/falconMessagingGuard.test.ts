@@ -1,6 +1,6 @@
-// Messaging derives an ed25519/X25519 key from the account's secret. A
-// post-quantum account has no such key, so both entry points that read one
-// refuse it right after the record lookup, before any network call or key read.
+// A post-quantum account is treated like any other: publishing its chat key
+// and sending a message both go on to check what is on chain, before any key
+// read.
 
 const mockGetCurrentWallet = jest.fn();
 const mockGetPrivateKey = jest.fn();
@@ -17,24 +17,12 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
 }));
 jest.mock('@/services/network', () => ({ NetworkService: {} }));
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
+jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
-
-const mockIsRegistered = jest.fn(async () => true);
-const mockGetMessagingPublicKey = jest.fn(async () => new Uint8Array(32));
-jest.mock('../keyRegistry', () => {
-  const actual = jest.requireActual('../keyRegistry');
-  return {
-    ...actual,
-    isMessagingKeyRegistered: (...args: unknown[]) =>
-      mockIsRegistered(...(args as [])),
-    getMessagingPublicKey: (...args: unknown[]) =>
-      mockGetMessagingPublicKey(...(args as [])),
-  };
-});
 
 import algosdk from 'algosdk';
 import messagingService from '../index';
-import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
+import { MessagingKeyUnavailableError } from '../keyRegistry';
 import { AccountType } from '@/types/wallet';
 
 const PQ = algosdk.encodeAddress(new Uint8Array(32).fill(7));
@@ -42,35 +30,36 @@ const OTHER = algosdk.encodeAddress(new Uint8Array(32).fill(8));
 
 beforeEach(() => {
   mockGetPrivateKey.mockReset();
-  mockIsRegistered.mockClear();
-  mockGetMessagingPublicKey.mockClear();
   mockGetCurrentWallet.mockResolvedValue({
     accounts: [{ id: 'pq-1', address: PQ, type: AccountType.FALCON }],
   });
 });
 
 describe('messaging and a post-quantum account', () => {
-  it('messaging refuses a post-quantum account before any key read', async () => {
-    const error = await messagingService
-      .deriveMessagingKeyPair(PQ)
-      .catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(PostQuantumUnsupportedError);
-    expect((error as Error).message).toBe(
-      "Messaging isn't available for post-quantum accounts"
-    );
-    expect(mockGetPrivateKey).not.toHaveBeenCalled();
-  });
+  it.each([AccountType.FALCON, AccountType.STANDARD])(
+    'publishing the chat key of a %s account goes on to check its auth key',
+    async (type) => {
+      mockGetCurrentWallet.mockResolvedValue({
+        accounts: [{ id: 'pq-1', address: PQ, type }],
+      });
+      // The network is not there, so that check is where it ends.
+      await expect(
+        messagingService.prepareRegistration(PQ)
+      ).rejects.toBeInstanceOf(MessagingKeyUnavailableError);
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    }
+  );
 
-  it('sending a message from a post-quantum account is refused before any lookup or key read', async () => {
+  it('sending a message from a post-quantum account goes on to check the chat keys', async () => {
+    // The network is not there, so that check is where it ends.
     await expect(
       messagingService.sendMessage({
         senderAddress: PQ,
         recipientAddress: OTHER,
         content: 'hello',
-      } as never)
-    ).rejects.toBeInstanceOf(PostQuantumUnsupportedError);
-    expect(mockIsRegistered).not.toHaveBeenCalled();
-    expect(mockGetMessagingPublicKey).not.toHaveBeenCalled();
+        maxFee: 3000n,
+      })
+    ).rejects.toBeInstanceOf(MessagingKeyUnavailableError);
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
   });
 });

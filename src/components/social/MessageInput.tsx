@@ -14,11 +14,9 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
-import {
-  MAX_MESSAGE_LENGTH,
-  MESSAGE_FEE_DISPLAY,
-} from '@/services/messaging/types';
+import { MAX_MESSAGE_LENGTH } from '@/services/messaging/types';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { formatMessageFee, type MessageFee } from './messageFee';
 
 // Common emojis organized by category
 const EMOJI_CATEGORIES = [
@@ -220,6 +218,10 @@ const EMOJI_CATEGORIES = [
 interface MessageInputProps {
   onSend: (content: string) => Promise<void>;
   isSending: boolean;
+  /** Nothing can be sent until it is known. */
+  fee: MessageFee;
+  /** Not given while another retry on the screen covers the fee. */
+  onRetryFee?: () => void;
   disabled?: boolean;
   onInfoPress?: () => void;
   placeholder?: string;
@@ -228,6 +230,8 @@ interface MessageInputProps {
 export default function MessageInput({
   onSend,
   isSending,
+  fee,
+  onRetryFee,
   disabled = false,
   onInfoPress,
   placeholder,
@@ -239,7 +243,11 @@ export default function MessageInput({
   const [selectedCategory, setSelectedCategory] = useState(0);
   const inputRef = useRef<TextInputInstance>(null);
 
-  const canSend = message.trim().length > 0 && !isSending && !disabled;
+  const canSend =
+    message.trim().length > 0 &&
+    !isSending &&
+    !disabled &&
+    typeof fee === 'bigint';
   const isOverLimit = message.length > MAX_MESSAGE_LENGTH;
   const showCharCounter = message.length > MAX_MESSAGE_LENGTH - 100;
 
@@ -275,8 +283,24 @@ export default function MessageInput({
       {/* Fee notice */}
       <View style={styles.feeNotice}>
         <Text style={styles.feeText}>
-          Each message costs {MESSAGE_FEE_DISPLAY}
+          {fee === 'checking'
+            ? 'Checking the message fee...'
+            : fee === 'unavailable'
+              ? "Couldn't check the message fee."
+              : `Each message costs ${formatMessageFee(fee)}`}
         </Text>
+        {fee === 'unavailable' && onRetryFee && (
+          <TouchableOpacity
+            onPress={onRetryFee}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+          >
+            <Text style={[styles.feeText, { color: theme.colors.primary }]}>
+              Try again
+            </Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           onPress={onInfoPress}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}

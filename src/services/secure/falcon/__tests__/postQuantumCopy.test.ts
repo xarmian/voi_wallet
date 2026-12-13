@@ -62,7 +62,7 @@ describe('dApp fee copy', () => {
     expect(postQuantumFeeBlockedCopy(reason)).toBe(`${lead}${clause}${tail}`);
   });
 
-  it('the adjusted-fee banner and the dApp line of the limits read exactly', () => {
+  it('the adjusted-fee banner, and the dApp and claim lines of the limits, read exactly', () => {
     const {
       POST_QUANTUM_FEE_ADJUSTED_COPY,
       POST_QUANTUM_FEE_ADJUSTED_TITLE,
@@ -77,6 +77,8 @@ describe('dApp fee copy', () => {
     expect(POST_QUANTUM_LIMITS_COPY).toContain(
       "Many dApps don't support it yet, and the wallet adds the post-quantum fee to a dApp's transactions."
     );
+    expect(POST_QUANTUM_LIMITS_COPY).toContain("Claims aren't available.");
+    expect(POST_QUANTUM_LIMITS_COPY.join()).not.toMatch(/messag/i);
   });
 
   it('the requested-fee row and the proposal note read exactly', () => {

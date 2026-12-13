@@ -10,16 +10,23 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 const mockFetchMessages = jest.fn();
 const mockIsKeyRegistered = jest.fn();
 const mockFetchAllConversations = jest.fn();
-const mockRegisterKey = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    deriveMessagingKeyPair: jest.fn(async () => ({})),
+    getKeyRing: jest.fn(async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    })),
     isKeyRegistered: (...args: unknown[]) => mockIsKeyRegistered(...args),
-    fetchMessages: (...args: unknown[]) => mockFetchMessages(...args),
+    fetchMessages: async (...args: unknown[]) => ({
+      messages: await mockFetchMessages(...args),
+      confirmedIds: [],
+    }),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
-    registerKey: (...args: unknown[]) => mockRegisterKey(...args),
     clearKeyCache: jest.fn(),
   },
 }));
@@ -112,9 +119,13 @@ function holdWriteOf(
   };
 }
 
+const SYNC_KEY = `@messages/sync/${A}`;
+// Where older versions saved the cursor.
 const CURSOR_KEY = `@messages/committedid/${A}`;
 const drain = (maxId: number, messages: Message[]) => ({
   conversations: new Map([[FA, messages]]),
+  failed: [],
+  confirmedIds: [],
   stop: 'complete',
   maxId,
 });
@@ -156,6 +167,8 @@ describe('messagesStore account switches (TASK-460)', () => {
     mockIsKeyRegistered.mockReset().mockResolvedValue(true);
     mockFetchAllConversations.mockReset().mockResolvedValue({
       conversations: new Map(),
+      failed: [],
+      confirmedIds: [],
       stop: 'complete',
       maxId: null,
     });
@@ -359,6 +372,7 @@ describe('messagesStore account switches (TASK-460)', () => {
     }
 
     expect(await AsyncStorage.getItem(CURSOR_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(SYNC_KEY)).toBeNull();
   });
 
   // Codex pass A #5: a drain from cursor 100 that lands after a clear and
@@ -366,7 +380,7 @@ describe('messagesStore account switches (TASK-460)', () => {
   it('drops a drain whose starting cursor moved under it (clear, then reload A)', async () => {
     await AsyncStorage.setItem(CURSOR_KEY, JSON.stringify(100));
     await switchTo(A);
-    expect(store().committedId).toBe(100);
+    expect(store().syncState.cursor).toBe(100);
     const response = deferred<ReturnType<typeof drain>>();
     mockFetchAllConversations.mockReturnValueOnce(response.promise);
     const sync = store().fetchAllThreads(A);
@@ -377,8 +391,9 @@ describe('messagesStore account switches (TASK-460)', () => {
     response.resolve(drain(500, [msg('A-NEW', FA, 2000)]));
     await sync;
 
-    expect(store().committedId).toBeNull();
+    expect(store().syncState.cursor).toBeNull();
     expect(await AsyncStorage.getItem(CURSOR_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(SYNC_KEY)).toBeNull();
     expect(memoryIds()).toEqual([]);
   });
 
@@ -425,21 +440,14 @@ describe('messagesStore account switches (TASK-460)', () => {
     expect(store().isLoading).toBe(false);
   });
   // Codex pass B #2.
-  it("doesn't end a newer fetch's spinner or error when a registration settles", async () => {
+  it("doesn't end a fetch's spinner or error when a registration is confirmed", async () => {
     await switchTo(A);
-    const registration = deferred<string>();
-    mockRegisterKey.mockReturnValueOnce(
-      registration.promise.then(() => Promise.reject(new Error('rejected')))
-    );
-    const register = store().registerMessagingKey(A);
     const response = deferred<Message[]>();
     mockFetchMessages.mockReturnValueOnce(response.promise);
-    activate(A);
     const fetch = store().fetchThreadMessages(A, FA);
     await flush();
 
-    registration.resolve('');
-    await expect(register).rejects.toThrow('rejected');
+    store().recordKeyRegistration(A);
     expect(store().isLoading).toBe(true);
     expect(store().lastError).toBeNull();
 
@@ -448,16 +456,25 @@ describe('messagesStore account switches (TASK-460)', () => {
     expect(store().isLoading).toBe(false);
   });
 
-  it("doesn't let A's slow registration mark B registered after B's check", async () => {
-    const registration = deferred<string>();
-    mockRegisterKey.mockReturnValueOnce(registration.promise);
-    const register = store().registerMessagingKey(A);
+  it("doesn't let A's registration mark B registered after B's check", async () => {
+    activate(B);
     mockIsKeyRegistered.mockResolvedValueOnce(false);
     await store().checkKeyRegistration(B);
 
-    registration.resolve('TXID');
-    await register;
+    store().recordKeyRegistration(A);
     expect(store().isKeyRegistered).toBe(false);
+  });
+
+  it('keeps a confirmed registration over a check that began before it', async () => {
+    await switchTo(A);
+    const answer = deferred<boolean>();
+    mockIsKeyRegistered.mockReturnValueOnce(answer.promise);
+    const check = store().checkKeyRegistration(A);
+
+    store().recordKeyRegistration(A);
+    answer.resolve(false);
+    await check;
+    expect(store().isKeyRegistered).toBe(true);
   });
   // Codex pass C #1, and the rest of its class: every completion write.
   it("doesn't let A's failed fetch end B's spinner or set B's error", async () => {
@@ -550,13 +567,8 @@ describe('messagesStore account switches (TASK-460)', () => {
 
   it("doesn't let A's registration mark B registered after a switch", async () => {
     await switchTo(A);
-    const registration = deferred<string>();
-    mockRegisterKey.mockReturnValueOnce(registration.promise);
-    const register = store().registerMessagingKey(A);
-
     await switchTo(B);
-    registration.resolve('TXID');
-    await register;
+    store().recordKeyRegistration(A);
 
     expect(store().isKeyRegistered).toBeNull();
   });

@@ -2,9 +2,7 @@
 // the crypto utils behave the same under jest. Buffer is required by algosdk;
 // getRandomValues is provided by Node in the test runtime.
 const { Buffer } = require('buffer');
-if (typeof global.Buffer === 'undefined') {
-  global.Buffer = Buffer;
-}
+global.Buffer = Buffer;
 
 // Native process memory survives a JS reload. Tests may replace this value to
 // simulate a cold start while retaining the same mocked native module.

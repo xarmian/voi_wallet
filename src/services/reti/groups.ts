@@ -36,6 +36,15 @@ import {
   type SenderFeeParams,
   type SignerScheme,
 } from '@/services/transactions/pqFees';
+import {
+  GROUP_REVIEW_TTL_MS,
+  MAX_VALIDITY_ROUNDS,
+  isOneGroup,
+  regroup,
+  sameBytes,
+  settleGroup,
+  windowed,
+} from '@/services/transactions/groupAssembly';
 import { registerWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
 import type { NetworkId } from '@/types/network';
 import { ARC4_RETURN_TAG_HEX, METHODS, bytesToHex, uint64Bytes } from './abi';
@@ -50,21 +59,10 @@ import {
 import type { RetiSource } from './source';
 import { verifyPool } from './verify';
 
+export { MAX_VALIDITY_ROUNDS };
+
 /** Fee headroom on the main call while simulating; also the extra-fee cap. */
 export const SIM_FEE_HEADROOM = 240_000n;
-/**
- * The validity window of a built group, in rounds. A pool reads
- * blocks[firstValid - 11] when it rolls its bin over, and the AVM allows a
- * block read only for rounds after lastValid - 1002, so the window must stay
- * under 991 rounds. 200 is what Réti's own client uses for addStake.
- */
-export const MAX_VALIDITY_ROUNDS = 200n;
-/**
- * How long a built group stays registered for review and signing: well
- * inside MAX_VALIDITY_ROUNDS (about 9 minutes at Algorand's block time), so
- * a review left open lapses before its group can no longer be sent.
- */
-export const GROUP_REVIEW_TTL_MS = 5 * 60 * 1000;
 const FEE_UNIT = 1_000_000n;
 
 type CallSpec = AppCallSpec & { args: Uint8Array[]; note?: Uint8Array };
@@ -190,19 +188,6 @@ function makeTxn(
         suggestedParams,
       });
   }
-}
-
-/** Params with the validity window cut to MAX_VALIDITY_ROUNDS. */
-function windowed(params: algosdk.SuggestedParams): algosdk.SuggestedParams {
-  const first = BigInt(params.firstValid);
-  const last = BigInt(params.lastValid);
-  const cap = first + MAX_VALIDITY_ROUNDS;
-  return { ...params, lastValid: last < cap ? last : cap };
-}
-
-function regroup(txns: algosdk.Transaction[]): void {
-  for (const txn of txns) txn.group = undefined;
-  algosdk.assignGroupID(txns);
 }
 
 async function simulate(
@@ -359,18 +344,8 @@ async function build(
   if (mainFee > MAX_UINT64)
     throw new RetiError('feeTooHigh', 'The fee is out of range.');
   txns[plan.main].fee = mainFee;
-  for (let pass = 0; ; pass++) {
-    regroup(txns);
-    let raised = false;
-    for (const txn of txns) {
-      const before = txn.fee;
-      applyFalconPerByteFee(txn, fee);
-      raised ||= txn.fee !== before;
-    }
-    if (!raised) break;
-    if (pass >= 3)
-      throw new RetiError('groupInvalid', "The fee couldn't be settled.");
-  }
+  if (!settleGroup(txns, (txn) => applyFalconPerByteFee(txn, fee)))
+    throw new RetiError('groupInvalid', "The fee couldn't be settled.");
 
   const quote = fee.quote;
   assertGroupInvariants(txns, { ...plan.invariants, quote });
@@ -601,9 +576,6 @@ export interface InvariantContext {
   quote: FeeQuote;
 }
 
-const sameBytes = (a: Uint8Array | undefined, b: Uint8Array) =>
-  !!a && a.length === b.length && a.every((byte, i) => byte === b[i]);
-
 const selectorOf = (txn: algosdk.Transaction) => {
   const first = txn.applicationCall?.appArgs[0];
   return first ? bytesToHex(first) : '';
@@ -640,12 +612,7 @@ export function assertGroupInvariants(
       fail('fee');
   }
 
-  const copies = txns.map((txn) =>
-    algosdk.decodeUnsignedTransaction(algosdk.encodeUnsignedTransaction(txn))
-  );
-  for (const copy of copies) copy.group = undefined;
-  const groupId = algosdk.computeGroupID(copies);
-  if (txns.some((txn) => !sameBytes(txn.group, groupId))) fail('group');
+  if (!isOneGroup(txns)) fail('group');
 
   const registryAddress = algosdk
     .getApplicationAddress(ctx.registryAppId)

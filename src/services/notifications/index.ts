@@ -44,7 +44,7 @@ import {
 } from './unsubscribeMarker';
 import Toast from 'react-native-toast-message';
 import { AccountMetadata } from '@/types/wallet';
-import { probeOwnKey } from '@/services/wallet/ownKeyCustody';
+import { probeMessagesDefault } from './messageDefault';
 import { deviceId } from '../../platform';
 import { redactAddress, redactError } from '@/utils/logRedaction';
 import { withTimeout } from '@/utils/withTimeout';
@@ -537,9 +537,8 @@ class NotificationService {
    *    entirely. A blanket upsert of defaults would silently reset every user's
    *    notification settings on the next app start. A row with every flag off
    *    is the user's opt-out (see `disableAccount`) and must stay untouched.
-   * 2. Defaults are per account, not per batch: only an account whose own key
-   *    is on this device can decrypt, so it gets `messages: true`; every other
-   *    account gets `false`.
+   * 2. Defaults are per account, not per batch: an account whose own key is
+   *    on this device gets `messages: true`; every other account gets `false`.
    * 3. FAIL CLOSED on the read. A single batch `.select()` succeeds or fails
    *    wholesale — it cannot say which account failed — so per-account error
    *    tolerance is incoherent here. If the read fails we abort the whole pass
@@ -586,14 +585,15 @@ class NotificationService {
     // A batch write amplifies bad data, so a single malformed address must be
     // dropped here rather than corrupting a row. Deduplicate by address at the
     // same time: the table is keyed (device_id, account_address), so two wallet
-    // entries sharing an address are one subscription. If any of them can
-    // decrypt, the device can decrypt, so `messages` ORs across duplicates.
+    // entries sharing an address are one subscription. If any of them has
+    // its own key here, the device can decrypt, so `messages` ORs across
+    // duplicates.
     const pending = new Map<string, { messages: boolean }>();
     // Ask the custody check rather than trusting the type: it reads storage
     // only for a REKEYED record, which may or may not have kept its own key. An
     // unresolved probe skips that account this pass: defaults are
     // insert-if-absent, so writing `false` on a transient error would stick.
-    const ownKeys = await Promise.all(accounts.map(probeOwnKey));
+    const ownKeys = await Promise.all(accounts.map(probeMessagesDefault));
     for (const [index, account] of accounts.entries()) {
       const ownKey = ownKeys[index];
       if (ownKey === 'unresolved') continue;
@@ -603,15 +603,12 @@ class NotificationService {
       );
       if (!address) continue;
 
-      // Messages are read with a key derived from the account's own key. A
-      // post-quantum account is never 'present' here: none derives from its
-      // Falcon entropy.
-      const canDecryptMessages = ownKey === 'present';
+      const messages = ownKey === 'present';
       const existing = pending.get(address);
       if (existing) {
-        existing.messages = existing.messages || canDecryptMessages;
+        existing.messages = existing.messages || messages;
       } else {
-        pending.set(address, { messages: canDecryptMessages });
+        pending.set(address, { messages });
       }
     }
 
@@ -663,7 +660,7 @@ class NotificationService {
       .map((address) =>
         this.buildSubscriptionRow(deviceId, address, {
           ...DEFAULT_NOTIFICATION_PREFERENCES,
-          // Off by default for an account that can't decrypt messages here.
+          // Off by default for an account without its own key here.
           messages: pending.get(address)!.messages,
         })
       );

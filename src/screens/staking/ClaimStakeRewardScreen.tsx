@@ -33,9 +33,9 @@ import { useAssetUnit } from '@/components/staking/hooks';
 import {
   SummaryRow,
   buildErrorText,
-  useSignBuiltGroup,
   useSignerCheck,
 } from '@/components/staking/StakingFlowParts';
+import { useSignBuiltGroup } from '@/components/signing/useSignBuiltGroup';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';

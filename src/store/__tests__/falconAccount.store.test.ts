@@ -1,8 +1,8 @@
 /**
  * The wallet store's part of a post-quantum account: the import action adds
- * it and subscribes it without message notifications (it has no messaging
- * key), and a passed quiz shows as verified. A detected rekeyed account, whose
- * own key is not stored either, is subscribed the same way.
+ * it and subscribes it as it does a software account, and a passed quiz shows
+ * as verified. An account whose own key is not stored is subscribed without
+ * message notifications.
  *
  * The heavy service graph is mocked as the sibling walletStore specs do.
  */
@@ -10,6 +10,7 @@
 const mockMarkBackupVerified = jest.fn();
 const mockImportFalconAccount = jest.fn();
 const mockDetectRekeyedAccount = jest.fn();
+const mockAddAccount = jest.fn();
 const mockGetCurrentWallet = jest.fn(async (): Promise<unknown> => null);
 const mockSubscribeAccount = jest.fn(async () => true);
 
@@ -28,6 +29,10 @@ jest.mock('@/services/wallet', () => ({
       mockImportFalconAccount(...args),
     detectRekeyedAccount: (...args: unknown[]) =>
       mockDetectRekeyedAccount(...args),
+    createStandardAccount: () => mockAddAccount(),
+    importStandardAccount: () => mockAddAccount(),
+    addWatchAccount: () => mockAddAccount(),
+    addRemoteSignerAccount: () => mockAddAccount(),
     getCurrentWallet: () => mockGetCurrentWallet(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
@@ -117,7 +122,7 @@ describe('walletStore and a post-quantum account', () => {
     });
   });
 
-  it('importFalconAccount adds the account and subscribes it without message notifications', async () => {
+  it('importFalconAccount adds the account and subscribes it with the defaults', async () => {
     const account = {
       id: 'pq-2',
       address: ADDRESS,
@@ -142,10 +147,9 @@ describe('walletStore and a post-quantum account', () => {
     });
     expect(result).toEqual({ account, publicKey: new Uint8Array(0) });
     expect(useWalletStore.getState().wallet!.accounts).toEqual([account]);
-    expect(mockSubscribeAccount).toHaveBeenCalledWith(
-      ADDRESS,
-      expect.objectContaining({ messages: false, voiPayments: true })
-    );
+    expect(mockSubscribeAccount.mock.calls).toEqual([
+      [ADDRESS, { messages: true, voiPayments: true }],
+    ]);
   });
 
   it('importFalconAccount keeps the account state of a record whose key it put back', async () => {
@@ -200,4 +204,22 @@ it('detectRekeyedAccount subscribes the account without message notifications', 
 
 it('has no create-before-backup store action', () => {
   expect(useWalletStore.getState()).not.toHaveProperty('createFalconAccount');
+});
+
+it.each([
+  ['createAccount', true],
+  ['importAccount', true],
+  ['addWatchAccount', false],
+  ['addRemoteSignerAccount', false],
+] as const)('%s subscribes with messages %s', async (action, messages) => {
+  mockSubscribeAccount.mockClear();
+  const account = { id: 'new', address: ADDRESS };
+  mockAddAccount.mockResolvedValue(account);
+  mockGetCurrentWallet.mockResolvedValue({ accounts: [account] });
+
+  await useWalletStore.getState()[action]({} as never);
+
+  expect(mockSubscribeAccount.mock.calls).toEqual([
+    [ADDRESS, { messages, voiPayments: true }],
+  ]);
 });

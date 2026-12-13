@@ -30,23 +30,23 @@ jest.mock('@/services/transactions', () => ({
     sendTransaction: (...args: unknown[]) => mockSendTransaction(...args),
   },
 }));
+const mockFeeParams = jest.fn();
+jest.mock('@/services/transactions/pqFees', () => ({
+  senderFeeParams: (...args: unknown[]) => mockFeeParams(...args),
+}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
-const mockIsRegistered = jest.fn(async () => true);
-const mockGetMessagingPublicKey = jest.fn(async () => new Uint8Array(32));
-jest.mock('../keyRegistry', () => {
-  const actual = jest.requireActual('../keyRegistry');
-  return {
-    ...actual,
-    isMessagingKeyRegistered: (...args: unknown[]) =>
-      mockIsRegistered(...(args as [])),
-    getMessagingPublicKey: (...args: unknown[]) =>
-      mockGetMessagingPublicKey(...(args as [])),
-  };
-});
+const mockReadState = jest.fn(async () => ({
+  kind: 'v1-only',
+  publicKey: new Uint8Array(32),
+}));
+jest.mock('../chatKeyRecords', () => ({
+  readChatKeyState: (...args: unknown[]) => mockReadState(...(args as [])),
+}));
 
 import messagingService from '../index';
-import { registerMessagingKey } from '../keyRegistry';
+import { deriveChatKey } from '../chatKeys';
+import { buildRegistrationGroup } from '../registration';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -64,9 +64,15 @@ const send = () =>
     senderAddress: SENDER.addr,
     recipientAddress: RECIPIENT.addr,
     content: 'hello',
-  } as never);
+    maxFee: 1000n,
+  });
 const register = () =>
-  registerMessagingKey(new Uint8Array(32).fill(5), walletAccount as never);
+  buildRegistrationGroup({
+    account: SENDER.addr,
+    auth: SENDER.addr,
+    next: deriveChatKey(SENDER.sk.slice(0, 32), 'ed25519', SENDER.addr),
+    scheme: 'ed25519',
+  });
 
 beforeEach(() => {
   active = VOI;
@@ -84,23 +90,28 @@ it('messaging is declared by voi-mainnet', () => {
   expect(networkWithCapability('messaging')).toBe(VOI);
 });
 
-describe.each([
-  ['sendMessage', send],
-  ['registerMessagingKey', register],
-])('%s', (_name, run) => {
-  it('with Algorand active refuses before any key read or send', async () => {
-    active = ALGO;
-    const error = await run().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(NetworkChangedError);
-    expect((error as Error).message).toBe(
-      'The network changed to Algorand. Nothing was signed or sent.'
-    );
-    expect(mockGetPrivateKey).not.toHaveBeenCalled();
-    expect(mockSendTransaction).not.toHaveBeenCalled();
-  });
+describe('on the messaging network', () => {
+  it.each([
+    ['sending a message', send],
+    ['building a chat key registration', register],
+  ])(
+    '%s is refused before any read while Algorand is active',
+    async (_name, run) => {
+      active = ALGO;
+      const error = await run().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(NetworkChangedError);
+      expect((error as Error).message).toBe(
+        'The network changed to Algorand. Nothing was signed or sent.'
+      );
+      expect(mockReadState).not.toHaveBeenCalled();
+      expect(mockFeeParams).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(mockSendTransaction).not.toHaveBeenCalled();
+    }
+  );
 
-  it('with Voi active sends on the messaging network', async () => {
-    await run();
+  it('a message is sent on it while Voi is active', async () => {
+    await send();
     expect(mockSendTransaction).toHaveBeenCalledTimes(1);
     expect(mockSendTransaction.mock.calls[0][0]).toMatchObject({
       networkId: networkWithCapability('messaging'),
@@ -108,10 +119,10 @@ describe.each([
   });
 });
 
-it('a switch during the recipient lookup stops the send before the key is read', async () => {
-  mockGetMessagingPublicKey.mockImplementationOnce(async () => {
+it('a switch during the chat key reads stops the send before the key is read', async () => {
+  mockReadState.mockImplementationOnce(async () => {
     active = ALGO;
-    return new Uint8Array(32);
+    return { kind: 'v1-only', publicKey: new Uint8Array(32) };
   });
   await expect(send()).rejects.toBeInstanceOf(NetworkChangedError);
   expect(mockGetPrivateKey).not.toHaveBeenCalled();
