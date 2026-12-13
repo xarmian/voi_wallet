@@ -1542,6 +1542,7 @@ export const useWalletStore = create<WalletState>()(
             isBalanceLoading: false,
             isBackgroundRefreshing: false,
             balanceLastUpdated: now,
+            balanceError: null,
           });
           // TASK-458: display-only, so an external rekey shows after a refresh.
           if (getRekeyStatusEpoch() === rekeyEpoch)
@@ -2196,18 +2197,16 @@ export const useWalletStore = create<WalletState>()(
         ])
       );
 
-      // An account whose last load failed keeps its error, and raises nothing,
-      // until this result lands.
       set((state) => {
         const nextAccountStates = { ...state.accountStates };
         for (const { id } of wallet.accounts) {
           const current = nextAccountStates[id] ?? createInitialAccountState();
-          if (!current.balance && current.balanceError) continue;
           nextAccountStates[id] = {
             ...current,
             isBalanceLoading: !current.balance,
             isBackgroundRefreshing: !!current.balance,
             balanceRefreshStartedAt: now,
+            balanceError: null,
           };
         }
         return { accountStates: nextAccountStates };
@@ -2318,13 +2317,15 @@ export const useWalletStore = create<WalletState>()(
       const epoch = wipeEpoch();
       if (wipedSince(epoch)) return;
       try {
-        const { accountStates } = get();
-        const accountState =
-          accountStates[accountId] || createInitialAccountState();
-
         // Resolve account fresh from service
         const account = await MultiAccountWalletService.getAccount(accountId);
         if (wipedSince(epoch)) return;
+
+        // Read after the await: balance loads run beside this one, and an
+        // older copy written back would undo what they have set meanwhile.
+        const { accountStates } = get();
+        const accountState =
+          accountStates[accountId] || createInitialAccountState();
 
         // Skip if already loading or already has data
         if (accountState.isEnvoiLoading) {
@@ -2483,7 +2484,6 @@ export const useWalletStore = create<WalletState>()(
           count: results.size,
         });
 
-        const finalStates = { ...get().accountStates };
         const metadataUpdates: {
           accountId: string;
           nextAvatarUrl: string | undefined;
@@ -2493,13 +2493,6 @@ export const useWalletStore = create<WalletState>()(
 
         for (const { id, address } of accountsToLoad) {
           const envoiName = results.get(address) || null;
-          const currentState = finalStates[id] || createInitialAccountState();
-          finalStates[id] = {
-            ...currentState,
-            envoiName,
-            isEnvoiLoading: false,
-          };
-
           try {
             const accountMetadata =
               await MultiAccountWalletService.getAccount(id);
@@ -2529,7 +2522,14 @@ export const useWalletStore = create<WalletState>()(
 
         if (wipedSince(epoch)) return;
         set((state) => {
-          const nextAccountStates = { ...state.accountStates, ...finalStates };
+          const nextAccountStates = { ...state.accountStates };
+          for (const { id, address } of accountsToLoad) {
+            nextAccountStates[id] = {
+              ...(nextAccountStates[id] ?? createInitialAccountState()),
+              envoiName: results.get(address) || null,
+              isEnvoiLoading: false,
+            };
+          }
 
           if (!state.wallet || metadataUpdates.length === 0) {
             return { accountStates: nextAccountStates };

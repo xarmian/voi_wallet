@@ -85,6 +85,10 @@ const MINUTE = 60_000;
 
 const store = () => useWalletStore.getState();
 const stateOf = (id: string) => store().accountStates[id];
+const flags = (id: string) => ({
+  loading: stateOf(id).isBalanceLoading,
+  refreshing: stateOf(id).isBackgroundRefreshing,
+});
 /** Lets deferred cache persists finish, so none leaks into the next test. */
 const settle = () =>
   act(async () => {
@@ -343,10 +347,6 @@ describe('a refresh over a known balance', () => {
 });
 
 describe('refreshAllBalances', () => {
-  const flags = (id: string) => ({
-    loading: stateOf(id).isBalanceLoading,
-    refreshing: stateOf(id).isBackgroundRefreshing,
-  });
   const DOWN = { loading: false, refreshing: false };
 
   /** acc-1 has a six-minute-old balance, acc-2 has none. */
@@ -430,14 +430,14 @@ describe('refreshAllBalances', () => {
     expect(stateOf('acc-1').balance?.amount).toBe(10n);
   });
 
-  it('keeps a failed account’s error until its result lands', async () => {
+  it('a failed account loads again, its error gone', async () => {
     mockGetAccountBalance.mockRejectedValueOnce(new Error('offline'));
     await act(async () => store().loadAccountBalance('acc-2'));
     const { result } = await renderHook(() => useAccountBalance('acc-2'));
 
     const { fetches, batch } = await startBatch();
-    expect(result.current.error).toBe('offline');
-    expect(result.current.isLoading).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.isLoading).toBe(true);
     await act(async () => {
       fetches.forEach(({ resolve }) => resolve(balanceOf(9n)));
       await batch;
@@ -467,6 +467,54 @@ describe('refreshAllBalances', () => {
       fetches.forEach(({ resolve }) => resolve(balanceOf(9n)));
       await batch;
     });
+  });
+});
+
+// Home loads an account's name and its balance side by side.
+describe('a name load beside a balance load', () => {
+  it('leaves the balance load’s flag up', async () => {
+    const accounts = hold<object>(mockGetAccount);
+    const fetches = hold<AccountBalance>(mockGetAccountBalance);
+    let name!: Promise<void>;
+    let load!: Promise<void>;
+    await act(async () => {
+      name = store().loadEnvoiName('acc-1');
+      load = store().loadAccountBalance('acc-1');
+    });
+    // The balance load gets its account, and raises its flag, first.
+    await act(async () => accounts[1].resolve(record('acc-1')));
+    expect(flags('acc-1')).toEqual({ loading: true, refreshing: false });
+    await act(async () => {
+      accounts[0].resolve(record('acc-1'));
+      await name;
+    });
+    expect(flags('acc-1')).toEqual({ loading: true, refreshing: false });
+    await act(async () => {
+      fetches[0].resolve(balanceOf(7n));
+      await load;
+    });
+  });
+
+  it('keeps a balance that landed, and no old error', async () => {
+    mockGetAccountBalance.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => store().loadAccountBalance('acc-1'));
+    expect(stateOf('acc-1').balanceError).toBe('offline');
+
+    const accounts = hold<object>(mockGetAccount);
+    mockGetAccountBalance.mockResolvedValue(balanceOf(7n));
+    let name!: Promise<void>;
+    await act(async () => {
+      name = store().loadEnvoiName('acc-1');
+      const load = store().loadAccountBalance('acc-1');
+      accounts[1].resolve(record('acc-1'));
+      await load;
+    });
+    await act(async () => {
+      accounts[0].resolve(record('acc-1'));
+      await name;
+    });
+    expect(stateOf('acc-1').balance?.amount).toBe(7n);
+    expect(stateOf('acc-1').balanceError).toBeNull();
   });
 });
 
