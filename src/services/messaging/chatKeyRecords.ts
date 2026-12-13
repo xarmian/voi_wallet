@@ -9,13 +9,16 @@
  * what has reached the chain. An answer is complete or it is an error.
  */
 
-import type algosdk from 'algosdk';
+import algosdk from 'algosdk';
+import { sha512_256 } from '@noble/hashes/sha512';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { NetworkService } from '@/services/network';
-import { isEarlier } from './chatKeys';
+import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import { isEarlier, type ChatKeyScheme } from './chatKeys';
 import { MessagingKeyUnavailableError } from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
+import { checkPaymentSignature } from './txnProof';
 import { KEY_REGISTRATION_PREFIX } from './types';
 
 /** Every version of a registration note starts with this. */
@@ -67,17 +70,31 @@ export interface ChatKeyRecordsAt {
   round: bigint;
 }
 
-/** Which key to encrypt to, if any. */
-export type ChatKeyState =
+type CurrentKey = {
+  kind: 'current';
+  publicKey: Uint8Array;
+  authAddress: string;
+};
+
+type OtherKeyState =
   | { kind: 'none' }
   /** The account has never had a valid v3 record. */
   | { kind: 'v1-only'; publicKey: Uint8Array }
-  /** The newest key came from the account's current auth key. */
-  | { kind: 'current'; publicKey: Uint8Array; authAddress: string }
   /** Do not encrypt to this account until it registers again. */
   | { kind: 'out-of-date' };
 
+/** Which key to encrypt to, if any. */
+export type ChatKeyState =
+  | OtherKeyState
+  | (CurrentKey & { signerKind: ChatKeyScheme })
+  | { kind: 'unchecked' };
+
 type Transaction = algosdk.indexerModels.Transaction;
+
+const transactions = new WeakMap<V1Record | V3Record, Transaction>();
+const MAX_PROOFS = 500;
+const passedProofs = new Map<string, string>();
+registerWipeReset('chat-key-proofs', () => passedProofs.clear());
 
 /** `value` in standard base64 if it holds `length` bytes, otherwise null. */
 function base64Of(value: unknown, length: number): string | null {
@@ -136,15 +153,22 @@ function addRecord(
 
   if (note.startsWith(KEY_REGISTRATION_PREFIX)) {
     const pk = base64Of(note.slice(KEY_REGISTRATION_PREFIX.length), 32);
-    if (pk) records.v1.push({ pk, ...positionOf(txn) });
+    if (pk) {
+      const record = { pk, ...positionOf(txn) };
+      records.v1.push(record);
+      transactions.set(record, txn);
+    }
   } else if (note.startsWith(KEY_REGISTRATION_PREFIX_V3)) {
     const content = parseV3Content(
       note.slice(KEY_REGISTRATION_PREFIX_V3.length)
     );
     // The transaction names the auth address only when it isn't the sender.
     const signer = txn.authAddr?.toString() ?? txn.sender;
-    if (content?.auth === signer)
-      records.v3.push({ ...content, ...positionOf(txn) });
+    if (content?.auth === signer) {
+      const record = { ...content, ...positionOf(txn) };
+      records.v3.push(record);
+      transactions.set(record, txn);
+    }
   }
 }
 
@@ -274,7 +298,7 @@ export function isNewestFromAnotherKey(
 export function chatKeyStateOf(
   records: ChatKeyRecords,
   authAddress?: string
-): ChatKeyState {
+): CurrentKey | OtherKeyState {
   const newest = records.v1.at(0);
   if (records.v3.length === 0)
     return newest
@@ -290,6 +314,31 @@ export function chatKeyStateOf(
     : { kind: 'out-of-date' };
 }
 
+async function checkRegistration(
+  txn: Transaction,
+  signer: string,
+  epoch: number
+) {
+  const key = `${txn.id}:${signer}`;
+  // The ID itself comes from the indexer. Reuse a proof only for identical data.
+  let digest: string;
+  try {
+    digest = encodeBase64(sha512_256(algosdk.encodeMsgpack(txn)));
+  } catch (error) {
+    throw new MessagingKeyUnavailableError(error);
+  }
+  if (passedProofs.get(key) === digest) return 'valid';
+
+  const result = await checkPaymentSignature(txn, signer);
+  if (result === 'invalid') throw new MessagingKeyUnavailableError();
+  if (result === 'valid' && !wipedSince(epoch)) {
+    passedProofs.set(key, digest);
+    if (passedProofs.size > MAX_PROOFS)
+      passedProofs.delete(passedProofs.keys().next().value!);
+  }
+  return result;
+}
+
 /**
  * Whether an account can be encrypted to, and with which key.
  *
@@ -301,11 +350,37 @@ export async function readChatKeyState(
   address: string,
   { fresh }: { fresh: boolean }
 ): Promise<ChatKeyState> {
+  const epoch = wipeEpoch();
   const records = await readChatKeyRecords(address);
-  return chatKeyStateOf(
+  const state = chatKeyStateOf(
     records,
     records.v3.length > 0
       ? await readAuthAddress(address, { fresh })
       : undefined
   );
+  if (state.kind === 'none' || state.kind === 'out-of-date') return state;
+
+  const newest = records.v1[0];
+  const record =
+    state.kind === 'current'
+      ? records.v3.find(
+          ({ auth, pk }) => auth === state.authAddress && pk === newest.pk
+        )
+      : newest;
+  const txn = record && transactions.get(record);
+  if (!txn) throw new MessagingKeyUnavailableError();
+
+  let signer = state.kind === 'current' ? state.authAddress : address;
+  const namedSigner = txn.authAddr?.toString() ?? address;
+  if (state.kind === 'v1-only' && namedSigner !== address) {
+    signer = await readAuthAddress(address, { fresh });
+    if (signer !== namedSigner) return { kind: 'out-of-date' };
+  }
+  if ((await checkRegistration(txn, signer, epoch)) === 'unsupported')
+    return { kind: 'unchecked' };
+  if (state.kind === 'v1-only') return state;
+  return {
+    ...state,
+    signerKind: txn.signature?.sig ? 'ed25519' : 'falcon1024',
+  };
 }

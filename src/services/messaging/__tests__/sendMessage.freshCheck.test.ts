@@ -4,16 +4,7 @@
  * rules are the real ones, over a fake server; the send itself is faked.
  */
 
-interface RawTxn {
-  id: string;
-  sender: string;
-  'auth-addr'?: string;
-  'confirmed-round': number;
-  'intra-round-offset': number;
-  'tx-type': 'pay';
-  'payment-transaction': { amount: number; receiver: string };
-  note: string;
-}
+type RawTxn = ReturnType<typeof signedPayment>;
 type Query = Record<string, string | undefined>;
 type Page = { transactions: RawTxn[]; 'next-token'?: string };
 
@@ -73,10 +64,12 @@ import {
   MessagingKeyUnavailableError,
 } from '../keyRegistry';
 import { ChatKeyOutOfDateError } from '../types';
+import { signedPayment } from './signedPayment';
 
-const { addr: ME, sk } = makeAccount('fresh-check:me');
-const FRIEND = makeAccount('fresh-check:friend').addr;
-const NEW_AUTH = makeAccount('fresh-check:new-auth').addr;
+const accounts = ['me', 'friend', 'new-auth'].map((name) =>
+  makeAccount(`fresh-check:${name}`)
+);
+const [{ addr: ME, sk }, { addr: FRIEND }, { addr: NEW_AUTH }] = accounts;
 const keyOf = (seed: number) =>
   nacl.box.keyPair.fromSecretKey(new Uint8Array(32).fill(seed));
 const [KEY_A, KEY_B] = [keyOf(1), keyOf(2)];
@@ -87,22 +80,13 @@ let authOf: Record<string, string>;
 
 const base64 = (text: string) => Buffer.from(text).toString('base64');
 function post(address: string, note: string, auth = address) {
-  const round = ledger.length + 1;
-  ledger.unshift({
-    id: `TX${round}`,
-    sender: address,
-    'auth-addr': auth === address ? undefined : auth,
-    'confirmed-round': round,
-    'intra-round-offset': 0,
-    'tx-type': 'pay',
-    'payment-transaction': { amount: 0, receiver: address },
-    note: base64(note),
-  });
+  const signer = accounts.find(({ addr }) => addr === auth)!;
+  ledger.unshift(signedPayment(address, signer, note, ledger.length + 1));
 }
 const postV1 = (address: string, key: Key) =>
   post(address, createKeyRegistrationNote(key.publicKey));
 function register(address: string, key: Key, auth = address) {
-  postV1(address, key);
+  post(address, createKeyRegistrationNote(key.publicKey), auth);
   const pk = encodeBase64(key.publicKey);
   const content = JSON.stringify({ m: 'ed25519', pk, auth });
   post(address, `voi-msg-key:v3:${base64(content)}`, auth);
@@ -251,9 +235,14 @@ describe.each([
   });
 
   describe('has its only v3 record on the second page', () => {
+    const signer = accounts.find(({ addr }) => addr === address)!;
+    const note = createKeyRegistrationNote(KEY_A.publicKey);
+    const newer = Array.from({ length: 250 }, (_, i) =>
+      signedPayment(address, signer, note, 254 - i)
+    );
     beforeEach(() => {
       register(address, KEY_A);
-      for (let i = 0; i < 250; i++) postV1(address, KEY_A);
+      ledger.unshift(...newer);
     });
 
     it('which is found: its auth address is checked', async () => {

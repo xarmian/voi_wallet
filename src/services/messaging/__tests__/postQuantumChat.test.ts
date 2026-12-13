@@ -76,6 +76,7 @@ import messagingService from '../index';
 import { clearMessagingKeyCache } from '../keyDerivation';
 import { messagingNetworkId } from '../messagingNetwork';
 import { assertSignedRegistration } from '../registration';
+import { indexedPayment } from './signedPayment';
 
 const ME = makeAccount('post-quantum-chat:me');
 const FRIEND = makeAccount('post-quantum-chat:friend');
@@ -91,21 +92,9 @@ let authOf: Record<string, string>;
 function land(signed: Uint8Array[]) {
   const round = ledger.length + 10;
   signed.forEach((blob, intra) => {
-    const { txn, sgnr } = algosdk.decodeSignedTransaction(blob);
     ledger.unshift({
-      id: txn.txID(),
-      sender: txn.sender.toString(),
-      'auth-addr': sgnr?.toString(),
-      'confirmed-round': round,
-      'intra-round-offset': intra,
+      ...indexedPayment(blob, round, intra),
       'round-time': round,
-      'tx-type': 'pay',
-      fee: Number(txn.fee),
-      'payment-transaction': {
-        amount: Number(txn.payment?.amount),
-        receiver: txn.payment?.receiver.toString(),
-      },
-      note: Buffer.from(txn.note).toString('base64'),
     });
   });
 }

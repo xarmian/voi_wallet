@@ -45,6 +45,7 @@ import {
 } from '@/services/secure/falcon/postQuantum';
 import {
   ChatKeyOutOfDateError,
+  ChatKeyUncheckedError,
   EncryptedMessagePayloadV2,
   Message,
   MessageFeeChangedError,
@@ -430,6 +431,7 @@ export class MessagingService {
    * @param pin - Optional PIN for transaction signing
    * @returns Transaction ID and created message object
    * @throws Error if either account hasn't registered a messaging key
+   * @throws ChatKeyUncheckedError if this device cannot check a signature
    * @throws ChatKeyOutOfDateError if either account must register again
    * @throws MessagingKeyUnavailableError if either key could not be read
    * @throws MessageFeeChangedError if the fee is above `request.maxFee`
@@ -466,6 +468,9 @@ export class MessagingService {
         'You must register for encrypted messaging before sending messages. Please enable messaging first.'
       );
     }
+    if (sender.kind === 'unchecked') {
+      throw new ChatKeyUncheckedError('sender');
+    }
     if (sender.kind === 'out-of-date') {
       throw new ChatKeyOutOfDateError('sender');
     }
@@ -473,6 +478,9 @@ export class MessagingService {
       throw new Error(
         'Recipient has not registered for encrypted messaging. They must enable messaging first.'
       );
+    }
+    if (recipient.kind === 'unchecked') {
+      throw new ChatKeyUncheckedError('recipient');
     }
     if (recipient.kind === 'out-of-date') {
       throw new ChatKeyOutOfDateError('recipient');

@@ -11,6 +11,7 @@ import ChatScreen from '../ChatScreen';
 import { MessagingKeyUnavailableError } from '@/services/messaging/keyRegistry';
 import {
   ChatKeyOutOfDateError,
+  ChatKeyUncheckedError,
   type Message,
 } from '@/services/messaging/types';
 
@@ -126,7 +127,13 @@ const NOT_HERE =
 const UNAVAILABLE = "Couldn't Check Messaging";
 const CONTACT_NONE = "Friend hasn't enabled encrypted messaging yet";
 const CONTACT_OUT_OF_DATE = "Friend changed keys and hasn't updated chat yet.";
+const UNCHECKED =
+  "Friend's chat key can't be checked on this device, so messages can't be sent.";
+const OWN_UNCHECKED =
+  "Your chat key can't be checked on this device, so messages can't be sent.";
 const ALL = [
+  OWN_UNCHECKED,
+  UNCHECKED,
   ENABLE,
   WAITING,
   OUT_OF_DATE,
@@ -169,6 +176,7 @@ it.each<[string, unknown, unknown, string?]>([
   ['it is lost and old', own('out-of-date', false), 'current', NOT_HERE],
   ['the sender is not known', down, 'current', UNAVAILABLE],
   ['the contact has no key', own('current'), 'none', CONTACT_NONE],
+  ['the contact cannot be checked', own('current'), 'unchecked', UNCHECKED],
   ['the contact is old', own('current'), 'out-of-date', CONTACT_OUT_OF_DATE],
   ['the contact is not known', own('current'), down, UNAVAILABLE],
   // The sender's own problem comes first.
@@ -192,6 +200,10 @@ it.each<[string, unknown, unknown, string?]>([
 
   // Retry on a failed message goes with sending.
   expect(canSend(view)).toBe(!banner);
+  if (banner === UNCHECKED)
+    expect(
+      view.queryByRole('button', { name: /Retry|Update|Enable/ })
+    ).toBeNull();
   const retries = view.queryAllByLabelText('Retry sending message');
   expect(retries).toHaveLength(banner ? 0 : 1);
   expect(view.getByText(/^Failed to send/)).toHaveTextContent(
@@ -277,6 +289,18 @@ describe('a send', () => {
       new ChatKeyOutOfDateError('sender'),
       OUT_OF_DATE,
       'Your chat key is out of date. Nothing was sent.',
+    ],
+    [
+      'the contact cannot be checked',
+      new ChatKeyUncheckedError('recipient'),
+      UNCHECKED,
+      "This contact's chat key can't be checked on this device. Nothing was sent.",
+    ],
+    [
+      'the sender cannot be checked',
+      new ChatKeyUncheckedError('sender'),
+      OWN_UNCHECKED,
+      "Your chat key can't be checked on this device. Nothing was sent.",
     ],
     ['a key is not known', down, UNAVAILABLE, down.message],
   ])(

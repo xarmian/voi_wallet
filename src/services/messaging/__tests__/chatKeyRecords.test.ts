@@ -52,7 +52,7 @@ jest.mock('@/services/network', () => {
 });
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 
-import algosdk from 'algosdk';
+import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { encodeBase64 } from 'tweetnacl-util';
 import {
   readAuthAddress,
@@ -66,13 +66,15 @@ import {
 } from '../keyRegistry';
 import { messagingNetworkId } from '../messagingNetwork';
 import { MESSAGING_REQUEST_TIMEOUT_MS } from '../requestDeadline';
+import { signedPayment } from './signedPayment';
 
 const bytes = (value: number, length = 32) =>
   new Uint8Array(length).fill(value);
-const addressOf = (value: number) => algosdk.encodeAddress(bytes(value));
-const ACCOUNT = addressOf(1);
-const NEW_AUTH = addressOf(2);
-const OTHER = addressOf(3);
+const account = makeAccount('records:account');
+const newAuth = makeAccount('records:auth');
+const ACCOUNT = account.addr;
+const NEW_AUTH = newAuth.addr;
+const OTHER = makeAccount('records:other').addr;
 const [KEY_A, KEY_B, KEY_C] = [bytes(10), bytes(11), bytes(12)];
 const pkOf = (key: Uint8Array) => encodeBase64(key);
 const base64 = (text: string) => Buffer.from(text).toString('base64');
@@ -82,15 +84,9 @@ let nextRound: number;
 
 /** Add a self-payment to the ledger, one round after the one before. */
 function post(note: string, changes: Partial<RawTxn> = {}): RawTxn {
-  const round = nextRound++;
+  const signer = changes['auth-addr'] === NEW_AUTH ? newAuth : account;
   const txn: RawTxn = {
-    id: `TX${round}`,
-    sender: ACCOUNT,
-    'confirmed-round': round,
-    'intra-round-offset': 0,
-    'tx-type': 'pay',
-    'payment-transaction': { amount: 0, receiver: ACCOUNT },
-    note: base64(note),
+    ...signedPayment(ACCOUNT, signer, note, nextRound++),
     ...changes,
   };
   ledger.unshift(txn);
@@ -164,15 +160,15 @@ describe('readChatKeyRecords', () => {
       c: encodeBase64(bytes(2, 48)),
     };
     const signer = { 'auth-addr': NEW_AUTH };
-    postV1(KEY_A, signer);
+    const first = postV1(KEY_A, signer);
     const fields = { m: 'falcon1024', pk: pkOf(KEY_A), auth: NEW_AUTH, prev };
-    post(v3Note({ ...fields, later: 'ignored' }), {
+    const second = post(v3Note({ ...fields, later: 'ignored' }), {
       ...signer,
       'intra-round-offset': 7,
     });
     await expect(readChatKeyRecords(ACCOUNT)).resolves.toEqual({
-      v1: [{ pk: pkOf(KEY_A), round: 1, intra: 0, txId: 'TX1' }],
-      v3: [{ ...fields, round: 2, intra: 7, txId: 'TX2' }],
+      v1: [{ pk: pkOf(KEY_A), round: 1, intra: 0, txId: first.id }],
+      v3: [{ ...fields, round: 2, intra: 7, txId: second.id }],
     });
   });
 
@@ -241,9 +237,13 @@ describe('readChatKeyRecords', () => {
 
   it('is unaffected by many matching notes sent by others', async () => {
     register(KEY_A);
-    const junk = { sender: OTHER };
-    for (let i = 0; i < 20_000; i++)
-      post(createKeyRegistrationNote(KEY_B), junk);
+    const junk = postV1(KEY_B, { sender: OTHER });
+    for (let i = 1; i < 20_000; i++)
+      ledger.unshift({
+        ...junk,
+        id: `junk-${i}`,
+        'confirmed-round': nextRound++,
+      });
     await expect(state()).resolves.toMatchObject({
       kind: 'current',
       publicKey: KEY_A,
@@ -262,10 +262,13 @@ describe('readChatKeyRecords', () => {
 });
 
 describe('a search of more than one page', () => {
+  // Newer notes that match the search, enough to fill the first page.
+  const junk = Array.from({ length: 250 }, (_, i) =>
+    signedPayment(ACCOUNT, account, 'voi-msg-key:v3:junk', 252 - i)
+  );
   beforeEach(() => {
     register(KEY_A);
-    // Newer notes that match the search, enough to fill the first page.
-    for (let i = 0; i < 250; i++) post('voi-msg-key:v3:junk');
+    ledger.unshift(...junk);
   });
 
   it('finds the only valid records on the second page', async () => {
@@ -437,6 +440,7 @@ describe('readChatKeyState', () => {
       kind: 'current',
       publicKey: KEY_A,
       authAddress: ACCOUNT,
+      signerKind: 'ed25519',
     });
     register(KEY_B, NEW_AUTH);
     rekey();
@@ -444,6 +448,7 @@ describe('readChatKeyState', () => {
       kind: 'current',
       publicKey: KEY_B,
       authAddress: NEW_AUTH,
+      signerKind: 'ed25519',
     });
   });
 

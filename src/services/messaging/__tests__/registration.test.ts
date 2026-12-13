@@ -92,6 +92,7 @@ import {
   type PendingRegistration,
 } from '../registration';
 import { RegistrationPendingError } from '../types';
+import { indexedPayment, signedPayment } from './signedPayment';
 
 const ME = makeAccount('registration:me');
 const SIGNER = makeAccount('registration:signer');
@@ -142,33 +143,19 @@ const sign = (built: BuiltRegistration, auth = built.auth) =>
 function land(signed: Uint8Array[]) {
   indexerRound += 1;
   signed.forEach((blob, intra) => {
-    const { txn, sgnr } = algosdk.decodeSignedTransaction(blob);
-    ledger.unshift({
-      id: txn.txID(),
-      sender: txn.sender.toString(),
-      'auth-addr': sgnr?.toString(),
-      'confirmed-round': indexerRound,
-      'intra-round-offset': intra,
-      'tx-type': 'pay',
-      'payment-transaction': {
-        amount: Number(txn.payment?.amount),
-        receiver: txn.payment?.receiver.toString(),
-      },
-      note: Buffer.from(txn.note).toString('base64'),
-    });
+    ledger.unshift(indexedPayment(blob, indexerRound, intra));
   });
 }
 /** Put a registration from an older app version on chain. */
-const landV1 = ({ publicKey }: RingKey, account = ME.addr) =>
-  ledger.unshift({
-    id: `V1-${++indexerRound}`,
-    sender: account,
-    'confirmed-round': indexerRound,
-    'intra-round-offset': 0,
-    'tx-type': 'pay',
-    'payment-transaction': { amount: 0, receiver: account },
-    note: Buffer.from(createKeyRegistrationNote(publicKey)).toString('base64'),
-  });
+const landV1 = ({ publicKey }: RingKey) =>
+  ledger.unshift(
+    signedPayment(
+      ME.addr,
+      ME,
+      createKeyRegistrationNote(publicKey),
+      ++indexerRound
+    )
+  );
 async function serveLedger(query: Record<string, string>) {
   return {
     'current-round': indexerRound,
@@ -262,6 +249,7 @@ describe('a registration group', () => {
         kind: 'current',
         publicKey: algosdk.base64ToBytes(built.pk),
         authAddress: auth(),
+        signerKind: auth() === falconAddress ? 'falcon1024' : 'ed25519',
       });
     }
   );
