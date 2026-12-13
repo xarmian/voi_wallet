@@ -924,7 +924,8 @@ export const useMessagesStore = create<MessagesState>()(
           });
           if (isStale()) return abandon();
           if (syncStart(state, ring) !== state) continue;
-          fetched = MessagingService.retryFailed(fetched, ring);
+          fetched = await MessagingService.retryFailed(fetched, ring);
+          if (isStale()) return abandon();
           break;
         }
         const { floor = 0 } = state;

@@ -193,9 +193,9 @@ export function decryptWithRing(
   ring: KeyRing
 ): string | null {
   if (ring.revoked) return null;
-  for (const { secretKey } of [ring.current, ...ring.previous]) {
+  for (const { secretKey, publicKey } of [ring.current, ...ring.previous]) {
     try {
-      return decryptMessageV2(p, secretKey);
+      return decryptMessageV2(p, secretKey, publicKey);
     } catch {
       // Not this key.
     }

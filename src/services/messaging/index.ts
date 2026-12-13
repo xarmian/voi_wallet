@@ -190,18 +190,33 @@ function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
   });
 }
 
+/** How long messages are opened before other work gets a turn. */
+const SLICE_MS = 30;
+
+/** Call between messages: it waits when they have taken a slice of time. */
+function turnTaker(): () => Promise<void> {
+  let sliceEnd = Date.now() + SLICE_MS;
+  return async () => {
+    if (Date.now() < sliceEnd) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sliceEnd = Date.now() + SLICE_MS;
+  };
+}
+
 /**
  * Open the messages in `rows`. Any other note is ignored, and so is a message
  * in `held`, by ID.
  */
-function openRows(
+async function openRows(
   rows: ChatRow[],
   userAddress: string,
   ring: KeyRing,
   held?: ReadonlySet<string>
-): OpenedRows {
+): Promise<OpenedRows> {
   const opened: OpenedRows = { messages: [], failed: [], confirmedIds: [] };
+  const takeTurns = turnTaker();
   for (const row of rows) {
+    await takeTurns();
     const { sender, receiver, noteBase64, timestamp, ...rest } = row;
     const parsed = parseMessageNoteAny(noteBase64);
     if (parsed?.version !== 2 || !verifySender(sender, parsed.payload))
@@ -424,7 +439,7 @@ export class MessagingService {
           ({ sourceId: _sourceId, ...row }) => row
         );
         return {
-          ...openRows(rows, userAddress, ring),
+          ...(await openRows(rows, userAddress, ring)),
           fetched: mimirMessages.length,
           oldestRound: oldestRoundOf(mimirMessages.map((msg) => msg.round)),
         };
@@ -534,7 +549,7 @@ export class MessagingService {
     );
 
     return {
-      ...openRows(rows, userAddress, ring),
+      ...(await openRows(rows, userAddress, ring)),
       fetched: txns.length,
       oldestRound: oldestRoundOf(txns.map((txn) => txn.confirmedRound)),
     };
@@ -580,7 +595,9 @@ export class MessagingService {
           );
 
         return {
-          ...byFriend(openRows(mimirRows(messages), userAddress, ring, held)),
+          ...byFriend(
+            await openRows(mimirRows(messages), userAddress, ring, held)
+          ),
           stop,
           maxId,
         };
@@ -599,16 +616,19 @@ export class MessagingService {
   }
 
   /** Try what failed in a fetch again, with a newer ring. */
-  retryFailed(
+  async retryFailed(
     { conversations, failed, confirmedIds, ...fetched }: FetchedConversations,
     ring: KeyRing
-  ): FetchedConversations {
+  ): Promise<FetchedConversations> {
     const messages = [...conversations.values()].flat();
-    const stillFailed = failed.filter(({ message, payload }) => {
-      const content = decryptWithRing(payload, ring);
-      if (content !== null) messages.push({ ...message, content });
-      return content === null;
-    });
+    const stillFailed: UnreadableMessage[] = [];
+    const takeTurns = turnTaker();
+    for (const row of failed) {
+      await takeTurns();
+      const content = decryptWithRing(row.payload, ring);
+      if (content === null) stillFailed.push(row);
+      else messages.push({ ...row.message, content });
+    }
     messages.sort((a, b) => a.timestamp - b.timestamp);
     return {
       ...byFriend({ messages, failed: stillFailed, confirmedIds }),
@@ -727,7 +747,7 @@ export class MessagingService {
     );
     const rows = indexerRows(response.transactions || []);
     return {
-      ...byFriend(openRows(rows, userAddress, ring, held)),
+      ...byFriend(await openRows(rows, userAddress, ring, held)),
       stop: 'complete',
       maxId: null,
     };

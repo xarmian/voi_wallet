@@ -8,7 +8,7 @@ jest.mock('@/services/supabase', () => ({
   getSupabaseClient: () => {
     if (!mockMimirRows) return null;
     const query: Record<string, unknown> = {};
-    for (const method of 'schema from select or order limit'.split(' '))
+    for (const method of 'schema from select or order limit gt'.split(' '))
       query[method] = () => query;
     query.then = (resolve: (result: unknown) => void) =>
       resolve({ data: mockMimirRows, error: null });
@@ -37,6 +37,7 @@ jest.mock('@/services/secure/AccountSecureStorage', () => ({
 jest.mock('@/services/wallet', () => ({ MultiAccountWalletService: {} }));
 
 import { randomBytes } from 'crypto';
+import nacl from 'tweetnacl';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { crypto as platformCrypto } from '@/platform';
 import { deriveChatKey, type KeyRing, type RingKey } from '../chatKeys';
@@ -197,4 +198,56 @@ it('a chat from the indexer also counts the payments of others it looked through
   );
   expect(ids(result.messages)).toEqual(['TX0']);
   expect(result).toMatchObject({ fetched: 2, oldestRound: 98 });
+});
+
+describe('a sync over many messages', () => {
+  const tries = jest.spyOn(nacl.secretbox, 'open');
+  const publicKeys = jest.spyOn(nacl.scalarMult, 'base');
+  const syncRows = (held?: Set<string>) =>
+    messagingService.fetchAllConversations(ME.addr, RING, 100, 0, held);
+
+  it.each(['MIMIR', 'the indexer'])(
+    'from %s leaves out the ones already held, and still confirms sent ones',
+    async (source) => {
+      serve(source, [
+        [FRIEND, ME, await note(CURRENT, 'held')],
+        [FRIEND, ME, await note(MISSING, 'held, read with a key now gone')],
+        [ME, FRIEND, await note(MISSING, 'sent', ME)],
+        [FRIEND, ME, await note(CURRENT, 'new')],
+      ]);
+      tries.mockClear();
+      const result = await syncRows(new Set(['TX0', 'TX1', 'TX2']));
+      expect(ids([...result.conversations.values()].flat())).toEqual(['TX3']);
+      expect(result).toMatchObject({ failed: [], confirmedIds: ['TX2'] });
+      expect(tries).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('works out no public key again', async () => {
+    serve('MIMIR', [[FRIEND, ME, await note(PREVIOUS, 'hello')]]);
+    publicKeys.mockClear();
+    const { conversations } = await syncRows();
+    expect(conversations.size).toBe(1);
+    expect(publicKeys).not.toHaveBeenCalled();
+    // The ring's own copy is still there for the next message.
+    expect(PREVIOUS.publicKey.some((byte) => byte !== 0)).toBe(true);
+  });
+
+  it('lets other work run in between', async () => {
+    const text = await note(CURRENT, 'hello');
+    serve(
+      'MIMIR',
+      Array.from({ length: 20 }, () => [FRIEND, ME, text])
+    );
+    let now = 0;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => (now += 10));
+    const seen: number[] = [];
+    tries.mockClear();
+    const timer = setInterval(() => seen.push(tries.mock.calls.length), 0);
+    await syncRows();
+    clearInterval(timer);
+    clock.mockRestore();
+    expect(tries).toHaveBeenCalledTimes(20);
+    expect(seen.filter((count) => count > 0 && count < 20)).not.toEqual([]);
+  });
 });
