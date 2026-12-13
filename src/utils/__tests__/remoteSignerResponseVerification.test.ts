@@ -18,6 +18,11 @@
 
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import {
+  SMALL_ORDER_ADDR,
+  SMALL_ORDER_KEY,
+  forgeSignature,
+} from '@/__tests__/fixtures/smallOrderKeys';
 
 import {
   verifyRemoteSignerResponse,
@@ -112,53 +117,6 @@ const R = seededAccount(2); // rekeyed account (sender)
 const A = seededAccount(3); // auth address / paired remote signer
 const B = seededAccount(4); // a different auth address
 const W = seededAccount(9); // a wrong key
-
-// ---------------------------------------------------------------------------
-// Small-order public keys: anyone can make a signature tweetnacl accepts for
-// one of these, with no secret key.
-// ---------------------------------------------------------------------------
-
-const SMALL_ORDER_KEYS = [
-  '0000000000000000000000000000000000000000000000000000000000000000',
-  '0100000000000000000000000000000000000000000000000000000000000000',
-  '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
-  'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
-  'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
-  'edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
-  'eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
-].flatMap((hex) =>
-  [0, 0x80].map((sign) => {
-    const key = new Uint8Array(Buffer.from(hex, 'hex'));
-    key[31] |= sign;
-    return key;
-  })
-);
-
-/** A point of order 8; unlike the all-zero key, algosdk encodes it in full. */
-const SMALL_ORDER_KEY = SMALL_ORDER_KEYS[4];
-const SMALL_ORDER_ADDR = algosdk.encodeAddress(SMALL_ORDER_KEY);
-
-/**
- * Vary the message through `messageFor(n)` until tweetnacl accepts a signature
- * made of a small-order R and S = 0 for SMALL_ORDER_KEY.
- */
-function forgeSignature(messageFor: (n: number) => Uint8Array): {
-  n: number;
-  signature: Uint8Array;
-} {
-  for (let n = 0; n < 100; n++) {
-    const message = messageFor(n);
-    // Not the all-zero R: algosdk drops an all-zero signature when encoding.
-    for (const r of SMALL_ORDER_KEYS.slice(1)) {
-      const signature = new Uint8Array(64);
-      signature.set(r);
-      if (nacl.sign.detached.verify(message, signature, SMALL_ORDER_KEY)) {
-        return { n, signature };
-      }
-    }
-  }
-  throw new Error('test setup: no forgery found within the search bound');
-}
 
 // ---------------------------------------------------------------------------
 // Happy paths
