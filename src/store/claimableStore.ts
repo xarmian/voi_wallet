@@ -45,6 +45,14 @@ const ERROR_BACKOFF_MS = 30 * 1000;
 const inFlightFetches = new Map<string, Promise<void>>();
 
 /**
+ * Hides (true) and unhides (false) made while an account's saved hidden set was
+ * not loaded, by account address and then approval id. They are applied on top
+ * of the saved set by the first read that succeeds: writing the set from memory
+ * before that would drop the ids saved earlier.
+ */
+const unsavedHiddenChanges = new Map<string, Map<string, boolean>>();
+
+/**
  * Generation guard, same idiom as `walletStore`'s `transactionsRequestSeq`.
  * `fetchApprovals` awaits four networked legs; without a re-check before every
  * commit, a fetch for account A resolving after a switch to B overwrites B's
@@ -240,32 +248,13 @@ export const useClaimableStore = create<ClaimableState>()(
     /**
      * Hide an approval from the claimable list
      */
-    hideApproval: async (approvalId: string) => {
-      const epoch = wipeEpoch();
-      const { hiddenApprovals, currentAccountAddress } = get();
-      const newHidden = new Set(hiddenApprovals);
-      newHidden.add(approvalId);
-      set({ hiddenApprovals: newHidden });
-
-      if (currentAccountAddress) {
-        await persistHiddenApprovals(currentAccountAddress, newHidden, epoch);
-      }
-    },
+    hideApproval: (approvalId: string) => setApprovalHidden(approvalId, true),
 
     /**
      * Unhide an approval
      */
-    unhideApproval: async (approvalId: string) => {
-      const epoch = wipeEpoch();
-      const { hiddenApprovals, currentAccountAddress } = get();
-      const newHidden = new Set(hiddenApprovals);
-      newHidden.delete(approvalId);
-      set({ hiddenApprovals: newHidden });
-
-      if (currentAccountAddress) {
-        await persistHiddenApprovals(currentAccountAddress, newHidden, epoch);
-      }
-    },
+    unhideApproval: (approvalId: string) =>
+      setApprovalHidden(approvalId, false),
 
     /**
      * Toggle showing hidden approvals
@@ -307,6 +296,7 @@ export const useClaimableStore = create<ClaimableState>()(
       // Any such request is already blocked from committing by the generation
       // guard (its owning account is now null).
       inFlightFetches.clear();
+      unsavedHiddenChanges.clear();
 
       if (currentAccountAddress) {
         await AsyncStorage.removeItem(
@@ -324,6 +314,7 @@ export const useClaimableStore = create<ClaimableState>()(
  */
 export function resetClaimableSession(): void {
   inFlightFetches.clear();
+  unsavedHiddenChanges.clear();
   useClaimableStore.setState({
     approvals: [],
     claimableItems: [],
@@ -397,27 +388,7 @@ async function runFetchApprovals(
   // otherwise skip hydration, supersede the request that was loading, and
   // commit an empty hidden set over the user's hidden tokens.
   if (get().hiddenApprovalsAccount !== accountAddress) {
-    const hiddenStorageKey = getHiddenStorageKey(accountAddress);
-    try {
-      const storedHiddenJson = await AsyncStorage.getItem(hiddenStorageKey);
-      const storedHidden = storedHiddenJson
-        ? new Set<string>(JSON.parse(storedHiddenJson))
-        : new Set<string>();
-      if (!isLatest()) return;
-      set({
-        hiddenApprovals: storedHidden,
-        hiddenApprovalsAccount: accountAddress,
-        showHiddenApprovals: false,
-      });
-    } catch (error) {
-      console.error('Failed to load hidden approvals:', error);
-      if (!isLatest()) return;
-      set({
-        hiddenApprovals: new Set<string>(),
-        hiddenApprovalsAccount: accountAddress,
-        showHiddenApprovals: false,
-      });
-    }
+    await loadHiddenApprovals(accountAddress, epoch, isLatest);
   }
 
   if (!isLatest()) return;
@@ -623,6 +594,101 @@ function omitAccount(
   const next = { ...stamps };
   delete next[accountAddress];
   return next;
+}
+
+/** The saved hidden set. One that is not valid JSON reads as empty. */
+function parseHiddenApprovals(storedJson: string | null): Set<string> {
+  try {
+    return new Set<string>(storedJson ? JSON.parse(storedJson) : []);
+  } catch (error) {
+    console.error('Failed to parse hidden approvals:', error);
+    return new Set<string>();
+  }
+}
+
+/**
+ * Load the account's saved hidden set into the store, with the changes made
+ * before it was loaded applied on top, and save the result if there were any.
+ *
+ * A read that fails leaves the set in memory as it is and
+ * `hiddenApprovalsAccount` unset, so the next fetch or change reads it again.
+ */
+async function loadHiddenApprovals(
+  accountAddress: string,
+  epoch: number,
+  ownsStore: () => boolean
+): Promise<void> {
+  let storedJson: string | null;
+  try {
+    storedJson = await AsyncStorage.getItem(
+      getHiddenStorageKey(accountAddress)
+    );
+  } catch (error) {
+    console.error('Failed to load hidden approvals:', error);
+    return;
+  }
+  // Another read of the same set may have landed first; what it installed can
+  // already hold newer changes.
+  if (
+    !ownsStore() ||
+    useClaimableStore.getState().hiddenApprovalsAccount === accountAddress
+  )
+    return;
+
+  const hiddenApprovals = parseHiddenApprovals(storedJson);
+  const changes = unsavedHiddenChanges.get(accountAddress);
+  changes?.forEach((hidden, approvalId) => {
+    if (hidden) hiddenApprovals.add(approvalId);
+    else hiddenApprovals.delete(approvalId);
+  });
+  unsavedHiddenChanges.delete(accountAddress);
+  useClaimableStore.setState({
+    hiddenApprovals,
+    hiddenApprovalsAccount: accountAddress,
+  });
+  if (changes) {
+    await persistHiddenApprovals(accountAddress, hiddenApprovals, epoch);
+  }
+}
+
+/**
+ * Hide or unhide an approval: at once in memory, then in storage, on top of the
+ * account's saved set. Never throws.
+ */
+async function setApprovalHidden(
+  approvalId: string,
+  hidden: boolean
+): Promise<void> {
+  const epoch = wipeEpoch();
+  const {
+    hiddenApprovals,
+    hiddenApprovalsAccount,
+    currentAccountAddress: accountAddress,
+  } = useClaimableStore.getState();
+  const newHidden = new Set(hiddenApprovals);
+  if (hidden) newHidden.add(approvalId);
+  else newHidden.delete(approvalId);
+  useClaimableStore.setState({ hiddenApprovals: newHidden });
+
+  // A change made during a wipe is not kept for a later load either.
+  if (!accountAddress || wipedSince(epoch)) return;
+
+  if (hiddenApprovalsAccount === accountAddress) {
+    await persistHiddenApprovals(accountAddress, newHidden, epoch);
+    return;
+  }
+
+  const changes =
+    unsavedHiddenChanges.get(accountAddress) ?? new Map<string, boolean>();
+  changes.set(approvalId, hidden);
+  unsavedHiddenChanges.set(accountAddress, changes);
+  await loadHiddenApprovals(
+    accountAddress,
+    epoch,
+    () =>
+      !wipedSince(epoch) &&
+      useClaimableStore.getState().currentAccountAddress === accountAddress
+  );
 }
 
 /**

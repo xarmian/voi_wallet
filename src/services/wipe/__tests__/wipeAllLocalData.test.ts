@@ -579,6 +579,18 @@ describe('in-memory state', () => {
     expect(mockEvents.indexOf('reset')).toBeLessThan(firstDelete);
   });
 
+  /** Start adding carol; resolves once the name lookup is under way. */
+  async function startAdding() {
+    mockEnvoiLookup.resolve = undefined;
+    const adding = useFriendsStore.getState().addFriend('carol');
+    adding.catch(() => undefined);
+    // The store reads its saved list before it looks the name up.
+    for (let i = 0; i < 1000 && !mockEnvoiLookup.resolve; i++)
+      await Promise.resolve();
+    expect(mockEnvoiLookup.resolve).toBeDefined();
+    return { adding };
+  }
+
   test('the friends store is back at its initial state', async () => {
     useFriendsStore.setState({
       friends: [{ envoiName: 'bob' } as never],
@@ -592,14 +604,10 @@ describe('in-memory state', () => {
 
   test('a friends save in flight when the wipe starts does not bring its key back', async () => {
     seed(WIPED);
-    const adding = useFriendsStore
-      .getState()
-      .addFriend('carol')
-      .catch(() => undefined);
-    await Promise.resolve();
+    const { adding } = await startAdding();
     await wipeAllLocalData();
     mockEnvoiLookup.resolve?.({ name: 'carol', address: ADDRESS });
-    await adding;
+    await adding.catch(() => undefined);
     expect(mockPlain.has('@friends/list')).toBe(false);
     expect(useFriendsStore.getState().friends).toEqual([]);
   });
@@ -633,8 +641,7 @@ describe('in-memory state', () => {
     }
     expect(mockPlain.has('@friends/list')).toBe(false);
 
-    const adding = useFriendsStore.getState().addFriend('carol');
-    await Promise.resolve();
+    const { adding } = await startAdding();
     mockEnvoiLookup.resolve?.({ name: 'carol', address: ADDRESS });
     await adding;
     expect(mockPlain.get('@friends/list')).toContain('carol');

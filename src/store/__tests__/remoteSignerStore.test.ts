@@ -36,6 +36,7 @@ import {
   RemoteSignerRequest,
   SignerDeviceInfo,
 } from '@/types/remoteSigner';
+import { runWipeResets } from '@/services/wipe/gate';
 
 // getCrypto().randomUUID() backs generateDeviceId (initializeSignerConfig).
 // Route it through Node's CSPRNG so the store runs under jest without the
@@ -55,12 +56,23 @@ jest.mock('@/platform', () => {
 // mockAsyncStore in beforeEach. setItem commits only after a microtask so the
 // store's non-awaited (fire-and-forget) persistence surfaces in tests.
 const mockAsyncStore = new Map<string, string>();
+// How many more reads of a key reject.
+const mockReadFailures = new Map<string, number>();
+// Reads wait for this promise, when one is set.
+let mockReadGate: Promise<void> | null = null;
 jest.mock('@react-native-async-storage/async-storage', () => ({
   __esModule: true,
   default: {
-    getItem: jest.fn(async (key: string) =>
-      mockAsyncStore.has(key) ? mockAsyncStore.get(key)! : null
-    ),
+    getItem: jest.fn(async (key: string) => {
+      const value = mockAsyncStore.has(key) ? mockAsyncStore.get(key)! : null;
+      const failures = mockReadFailures.get(key) ?? 0;
+      if (mockReadGate) await mockReadGate;
+      if (failures > 0) {
+        mockReadFailures.set(key, failures - 1);
+        throw new Error('read failed');
+      }
+      return value;
+    }),
     setItem: jest.fn(async (key: string, value: string) => {
       await Promise.resolve();
       mockAsyncStore.set(key, value);
@@ -887,6 +899,402 @@ describe('remoteSignerStore (TASK-159)', () => {
       expect(useRemoteSignerStore.getState().validateRequest(request)).toEqual({
         valid: true,
       });
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // 4. Saved data that could not be read is kept
+  // -------------------------------------------------------------------------
+  describe('saved data that could not be read', () => {
+    const { SIGNER_CONFIG, PAIRED_SIGNERS, PROCESSED_REQUESTS } = STORAGE_KEYS;
+    const SIGNERS_UNREADABLE =
+      "Your paired signers couldn't be read, so nothing was changed. Try again.";
+    const CONFIG_UNREADABLE =
+      "This device's signer settings couldn't be read, so nothing was changed. Try again.";
+    const config = {
+      deviceId: 'voi-signer-saved',
+      deviceName: 'Saved',
+      requirePinPerTxn: true,
+    };
+    const signer = (deviceId: string): SignerDeviceInfo => ({
+      deviceId,
+      pairedAt: 1,
+      addresses: [`ADDRESS-${deviceId}`],
+    });
+    const store = () => useRemoteSignerStore.getState();
+    const stored = (key: string) => JSON.parse(mockAsyncStore.get(key)!);
+
+    /** Hold every read that starts from now on; returns the release. */
+    function holdReads(): () => void {
+      let release: () => void = () => {};
+      mockReadGate = new Promise((resolve) => (release = resolve));
+      return () => {
+        mockReadGate = null;
+        release();
+      };
+    }
+
+    /** Launch with the read of `key` failing `times` times. */
+    async function launchWithFailedRead(key: string, times: number) {
+      mockReadFailures.set(key, times);
+      await store().initialize();
+    }
+
+    beforeEach(() => {
+      runWipeResets();
+      mockReadFailures.clear();
+      mockReadGate = null;
+      mockAsyncStore.set(SIGNER_CONFIG, JSON.stringify(config));
+      mockAsyncStore.set(
+        PAIRED_SIGNERS,
+        JSON.stringify([['saved', signer('saved')]])
+      );
+      mockAsyncStore.set(PROCESSED_REQUESTS, JSON.stringify(['old-id']));
+    });
+
+    afterEach(() => {
+      runWipeResets();
+      mockReadFailures.clear();
+      mockReadGate = null;
+    });
+
+    const loaded = () => ({
+      [SIGNER_CONFIG]: store().signerConfig !== null,
+      [PAIRED_SIGNERS]: store().pairedSigners.has('saved'),
+      [PROCESSED_REQUESTS]: store().processedRequestIds.has('old-id'),
+    });
+    const keys = [SIGNER_CONFIG, PAIRED_SIGNERS, PROCESSED_REQUESTS];
+
+    it.each(keys)(
+      'a rejected read of %s leaves the other two loaded',
+      async (key) => {
+        await launchWithFailedRead(key, 1);
+        expect(store().isInitialized).toBe(true);
+        expect(loaded()).toEqual({
+          [SIGNER_CONFIG]: true,
+          [PAIRED_SIGNERS]: true,
+          [PROCESSED_REQUESTS]: true,
+          [key]: false,
+        });
+      }
+    );
+
+    it.each(keys)(
+      'invalid JSON in %s leaves the other two loaded',
+      async (key) => {
+        mockAsyncStore.set(key, '{not json');
+        await store().initialize();
+        expect(store().isInitialized).toBe(true);
+        expect(loaded()).toEqual({
+          [SIGNER_CONFIG]: true,
+          [PAIRED_SIGNERS]: true,
+          [PROCESSED_REQUESTS]: true,
+          [key]: false,
+        });
+      }
+    );
+
+    it('paired signers that are not valid JSON still allow pairing', async () => {
+      mockAsyncStore.set(PAIRED_SIGNERS, '{not json');
+      await store().initialize();
+      await store().addPairedSigner(signer('new'));
+      expect(new Map(stored(PAIRED_SIGNERS)).has('new')).toBe(true);
+    });
+
+    it('a pairing after a failed load keeps the saved one', async () => {
+      await launchWithFailedRead(PAIRED_SIGNERS, 1);
+      await store().addPairedSigner(signer('new'));
+      expect(stored(PAIRED_SIGNERS)).toEqual([
+        ['saved', signer('saved')],
+        ['new', signer('new')],
+      ]);
+      expect([...store().pairedSigners.keys()]).toEqual(['saved', 'new']);
+    });
+
+    it('a slow second read does not undo a pairing that already landed', async () => {
+      await launchWithFailedRead(PAIRED_SIGNERS, 1);
+      const release = holdReads();
+      const slow = store().addPairedSigner(signer('slow'));
+      mockReadGate = null;
+      await store().addPairedSigner(signer('fast'));
+      release();
+      await slow;
+      expect([...store().pairedSigners.keys()]).toEqual([
+        'saved',
+        'fast',
+        'slow',
+      ]);
+      expect(stored(PAIRED_SIGNERS)).toHaveLength(3);
+    });
+
+    it.each([
+      ['addPairedSigner', () => store().addPairedSigner(signer('new'))],
+      ['removePairedSigner', () => store().removePairedSigner('saved')],
+      ['updateSignerActivity', () => store().updateSignerActivity('saved')],
+      ['ensurePairedSignersLoaded', () => store().ensurePairedSignersLoaded()],
+    ] as [string, () => Promise<void>][])(
+      '%s rejects and writes nothing while the pairings cannot be read',
+      async (_name, call) => {
+        const before = mockAsyncStore.get(PAIRED_SIGNERS);
+        await launchWithFailedRead(PAIRED_SIGNERS, Infinity);
+        await expect(call()).rejects.toThrow(SIGNERS_UNREADABLE);
+        expect(setItemMock).not.toHaveBeenCalled();
+        expect(mockAsyncStore.get(PAIRED_SIGNERS)).toBe(before);
+      }
+    );
+
+    it('removing a pairing after a failed load removes only that one', async () => {
+      mockAsyncStore.set(
+        PAIRED_SIGNERS,
+        JSON.stringify([
+          ['saved', signer('saved')],
+          ['other', signer('other')],
+        ])
+      );
+      await launchWithFailedRead(PAIRED_SIGNERS, 1);
+      await store().removePairedSigner('saved');
+      expect(stored(PAIRED_SIGNERS)).toEqual([['other', signer('other')]]);
+    });
+
+    it('ensurePairedSignersLoaded loads them, and reads nothing once loaded', async () => {
+      await launchWithFailedRead(PAIRED_SIGNERS, 1);
+      await store().ensurePairedSignersLoaded();
+      expect(store().pairedSigners.has('saved')).toBe(true);
+
+      const getItemMock = AsyncStorage.getItem as jest.Mock;
+      getItemMock.mockClear();
+      await store().ensurePairedSignersLoaded();
+      expect(getItemMock).not.toHaveBeenCalled();
+    });
+
+    it('setting up the signer after a failed config read keeps its saved id', async () => {
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      await store().initializeSignerConfig('New name');
+      const expected = { ...config, deviceName: 'New name' };
+      expect(stored(SIGNER_CONFIG)).toEqual(expected);
+      expect(store().signerConfig).toEqual(expected);
+    });
+
+    it('keeps the saved id when the first save of the new name fails', async () => {
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      setItemMock.mockImplementationOnce(async () => {
+        throw new Error('disk full');
+      });
+      await expect(store().initializeSignerConfig('New name')).rejects.toThrow(
+        'disk full'
+      );
+      await store().initializeSignerConfig('New name');
+      expect(stored(SIGNER_CONFIG).deviceId).toBe(config.deviceId);
+    });
+
+    it('running setup again after the config was recovered keeps its saved id', async () => {
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      await store().initializeSignerConfig('New name');
+      // The mode switch that follows setup can fail, and the person tries again.
+      await store().initializeSignerConfig('Newer name');
+      expect(stored(SIGNER_CONFIG)).toEqual({
+        ...config,
+        deviceName: 'Newer name',
+      });
+    });
+
+    it('setting up the signer generates an id when nothing was saved', async () => {
+      mockAsyncStore.delete(SIGNER_CONFIG);
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      await store().initializeSignerConfig('New name');
+      expect(stored(SIGNER_CONFIG)).toEqual({
+        deviceId: expect.stringMatching(/^voi-signer-/),
+        deviceName: 'New name',
+        requirePinPerTxn: false,
+      });
+    });
+
+    it('renaming the signer after a failed config read renames the saved one', async () => {
+      await launchWithFailedRead(SIGNER_CONFIG, 1);
+      await store().updateSignerDeviceName('New name');
+      expect(stored(SIGNER_CONFIG)).toEqual({
+        ...config,
+        deviceName: 'New name',
+      });
+    });
+
+    it.each([
+      ['initializeSignerConfig', () => store().initializeSignerConfig('New')],
+      ['updateSignerDeviceName', () => store().updateSignerDeviceName('New')],
+    ] as [string, () => Promise<void>][])(
+      '%s rejects and writes nothing while the config cannot be read',
+      async (_name, call) => {
+        await launchWithFailedRead(SIGNER_CONFIG, Infinity);
+        await expect(call()).rejects.toThrow(CONFIG_UNREADABLE);
+        expect(setItemMock).not.toHaveBeenCalled();
+        expect(stored(SIGNER_CONFIG)).toEqual(config);
+      }
+    );
+
+    it('a processed id after a failed read is saved with the earlier ones', async () => {
+      await launchWithFailedRead(PROCESSED_REQUESTS, 1);
+      store().markRequestProcessed('new-id');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'new-id'])
+      );
+      expect(store().isRequestProcessed('old-id')).toBe(true);
+    });
+
+    it('a processed id is saved with the earlier ones when a later read attempt works', async () => {
+      // The launch read and the first two attempts fail.
+      await launchWithFailedRead(PROCESSED_REQUESTS, 3);
+      store().markRequestProcessed('new-id');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'new-id'])
+      );
+      expect(store().isRequestProcessed('old-id')).toBe(true);
+    });
+
+    it('a processed id is saved even when the earlier ones cannot be read', async () => {
+      // The launch read and all three attempts fail.
+      await launchWithFailedRead(PROCESSED_REQUESTS, 4);
+      store().markRequestProcessed('first');
+      await flush();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['first']);
+
+      // Storage now matches memory, so the next mark has nothing to read.
+      const getItemMock = AsyncStorage.getItem as jest.Mock;
+      getItemMock.mockClear();
+      store().markRequestProcessed('second');
+      await flush();
+      expect(getItemMock).not.toHaveBeenCalled();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['first', 'second']);
+
+      // Restart: only storage survives.
+      useRemoteSignerStore.setState({
+        processedRequestIds: new Set(),
+        isInitialized: false,
+      });
+      await store().initialize();
+      for (const id of ['first', 'second'])
+        expect(store().validateRequest(makeRequest({ id }))).toEqual({
+          valid: false,
+          error: 'Request has already been processed',
+        });
+    });
+
+    it('reads the saved ids again on the next mark when the write failed too', async () => {
+      await launchWithFailedRead(PROCESSED_REQUESTS, 4);
+      for (let i = 0; i < 3; i++)
+        setItemMock.mockImplementationOnce(async () => {
+          throw new Error('disk full');
+        });
+      store().markRequestProcessed('first');
+      await flush();
+      expect(setItemMock).toHaveBeenCalledTimes(3);
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['old-id']);
+
+      store().markRequestProcessed('second');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'first', 'second'])
+      );
+    });
+
+    it('a wipe between read attempts stops them and writes nothing', async () => {
+      await launchWithFailedRead(PROCESSED_REQUESTS, Infinity);
+      const getItemMock = AsyncStorage.getItem as jest.Mock;
+      getItemMock.mockClear();
+      getItemMock.mockImplementationOnce(async () => {
+        throw new Error('read failed');
+      });
+      getItemMock.mockImplementationOnce(async () => {
+        runWipeResets();
+        throw new Error('read failed');
+      });
+      store().markRequestProcessed('new-id');
+      await flush();
+      expect(getItemMock).toHaveBeenCalledTimes(2);
+      expect(setItemMock).not.toHaveBeenCalled();
+      expect(stored(PROCESSED_REQUESTS)).toEqual(['old-id']);
+    });
+
+    it('a write from before a wipe does not hide a failed read after it', async () => {
+      await store().initialize();
+      let finishWrite: () => void = () => {};
+      setItemMock.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (finishWrite = resolve))
+      );
+      store().markRequestProcessed('before');
+      await flush();
+      expect(setItemMock).toHaveBeenCalledTimes(1);
+      runWipeResets();
+      await launchWithFailedRead(PROCESSED_REQUESTS, 1);
+      finishWrite();
+      await flush();
+
+      store().markRequestProcessed('after');
+      await flush();
+      expect(new Set(stored(PROCESSED_REQUESTS))).toEqual(
+        new Set(['old-id', 'after'])
+      );
+    });
+
+    it.each([
+      [
+        'addPairedSigner',
+        PAIRED_SIGNERS,
+        () => store().addPairedSigner(signer('new')),
+      ],
+      [
+        'ensurePairedSignersLoaded',
+        PAIRED_SIGNERS,
+        () => store().ensurePairedSignersLoaded(),
+      ],
+      [
+        'initializeSignerConfig',
+        SIGNER_CONFIG,
+        () => store().initializeSignerConfig('New'),
+      ],
+      [
+        'updateSignerDeviceName',
+        SIGNER_CONFIG,
+        () => store().updateSignerDeviceName('New'),
+      ],
+      [
+        'markRequestProcessed',
+        PROCESSED_REQUESTS,
+        async () => {
+          store().markRequestProcessed('new-id');
+          await flush();
+        },
+      ],
+    ] as [string, string, () => Promise<void>][])(
+      '%s: a wipe during the second read installs and writes nothing',
+      async (_name, key, call) => {
+        await launchWithFailedRead(key, 1);
+        const release = holdReads();
+        const getItemMock = AsyncStorage.getItem as jest.Mock;
+        getItemMock.mockClear();
+        const settled = call().catch(() => undefined);
+        await flush();
+        expect(getItemMock).toHaveBeenCalledWith(key);
+        runWipeResets();
+        release();
+        await settled;
+        await __drainProcessedPersistChainForTests();
+        expect(setItemMock).not.toHaveBeenCalled();
+        expect(store().signerConfig).toBeNull();
+        expect(store().pairedSigners.size).toBe(0);
+        expect(store().processedRequestIds.size).toBe(0);
+      }
+    );
+
+    it('a wipe forgets which reads failed', async () => {
+      await launchWithFailedRead(PAIRED_SIGNERS, Infinity);
+      runWipeResets();
+      mockAsyncStore.clear();
+      await expect(
+        store().addPairedSigner(signer('new'))
+      ).resolves.toBeUndefined();
+      expect(stored(PAIRED_SIGNERS)).toEqual([['new', signer('new')]]);
     });
   });
 });
