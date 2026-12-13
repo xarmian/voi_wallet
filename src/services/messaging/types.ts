@@ -192,9 +192,6 @@ export const KEY_REGISTRATION_PREFIX = 'voi-msg-key:v1:';
 /** Maximum message length (accounting for encryption overhead) */
 export const MAX_MESSAGE_LENGTH = 850;
 
-/** Message fee display string */
-export const MESSAGE_FEE_DISPLAY = '0.001 VOI';
-
 // ============================================================================
 // V2 Signature-Derived Encryption Constants
 // ============================================================================
