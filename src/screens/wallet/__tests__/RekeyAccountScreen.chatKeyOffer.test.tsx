@@ -24,6 +24,7 @@ import {
 } from '@react-navigation/native';
 import type { NativeStackNavigatorProps } from '@react-navigation/native-stack';
 import { lightTheme as mockTheme } from '@/constants/themes';
+import { clearCachedKey } from '@/services/messaging/keyDerivation';
 import { AccountType } from '@/types/wallet';
 
 const mockAccount = (id: string, label: string, type: AccountType) => ({
@@ -61,6 +62,9 @@ const mockReadRecords = jest.fn();
 jest.mock('@/services/messaging/chatKeyRecords', () => ({
   ...jest.requireActual('@/services/messaging/chatKeyRecords'),
   readChatKeyRecords: (address: string) => mockReadRecords(address),
+}));
+jest.mock('@/services/messaging/keyDerivation', () => ({
+  clearCachedKey: jest.fn(),
 }));
 let mockRekeyInfo: { isRekeyed: boolean; authAddress?: string };
 jest.mock('@/services/network', () => ({
@@ -386,6 +390,41 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+describe('the chat key cache', () => {
+  it.each(['standard', 'reverse', 'postquantum', 'ledger', 'airgap'])(
+    'clears only the source account once before the confirmed %s rekey alert',
+    async (flow) => {
+      if (flow === 'reverse') isRekeyed();
+      if (flow === 'ledger') hold([SOURCE, LEDGER]);
+      if (flow === 'airgap') hold([SOURCE, AIRGAP]);
+      await rekey(flow);
+
+      const clear = jest.mocked(clearCachedKey).mock;
+      expect(clear.calls).toEqual([[SOURCE.address]]);
+      expect(alerts().at(-1)![0]).toBe(DONE[flow][0]);
+      expect(clear.invocationCallOrder[0]).toBeLessThan(
+        jest.mocked(Alert.alert).mock.invocationCallOrder.at(-1)!
+      );
+    }
+  );
+
+  it('keeps the cache for a submitted but unconfirmed rekey', async () => {
+    await rekey('standard', { confirmed: false });
+    expect(clearCachedKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cache when confirmation is missing', async () => {
+    await rekey('standard', {});
+    expect(clearCachedKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cache for a confirmed rekey on another network', async () => {
+    mockNetwork.setState('algorand-mainnet', true);
+    await rekey();
+    expect(clearCachedKey).not.toHaveBeenCalled();
+  });
+});
+
 describe('the offer to update the chat key', () => {
   it.each(['standard', 'reverse', 'postquantum'])(
     'follows a confirmed %s rekey',
@@ -523,6 +562,7 @@ describe('the alert is the one it always was', () => {
     await flows.standard(view);
     await change(view);
     await finish();
+    expect(clearCachedKey).not.toHaveBeenCalled();
     expect(mockReadRecords).toHaveBeenCalled();
     await expectNoOffer();
   });

@@ -41,6 +41,8 @@ import RekeyToPostQuantum, {
   POST_QUANTUM_UPGRADE_CONFIRM_COPY,
 } from '@/components/rekey/RekeyToPostQuantum';
 import { useTheme } from '@/contexts/ThemeContext';
+import { clearCachedKey } from '@/services/messaging/keyDerivation';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { getNetworkConfig } from '@/services/network/config';
 import { NetworkService, type RekeyInfo } from '@/services/network';
 import { useCurrentNetwork } from '@/store/networkStore';
@@ -971,6 +973,13 @@ export default function RekeyAccountScreen() {
       }
 
       if (success && result?.transactionId) {
+        if (
+          result.confirmed === true &&
+          currentRequest?.networkId === messagingNetworkId()
+        ) {
+          clearCachedKey(currentRequest.account.address);
+        }
+
         // TASK-452: custody metadata is written only for a CONFIRMED rekey. A
         // submitted-but-unconfirmed one may never land, and signing authority
         // comes from chain state anyway (getSigningInfo reads the auth address),
