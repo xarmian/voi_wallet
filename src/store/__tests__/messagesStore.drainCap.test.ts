@@ -127,8 +127,8 @@ describe('messagesStore: a drain stopped at the page cap advances the cursor (TA
       .spyOn(MessagingService, 'isKeyRegistered')
       .mockResolvedValue(true as never);
     jest
-      .spyOn(MessagingService, 'deriveMessagingKeyPair')
-      .mockResolvedValue({ secretKey: new Uint8Array(32) } as never);
+      .spyOn(MessagingService, 'getKeyRing')
+      .mockResolvedValue({ complete: true, revoked: false } as never);
     // An existing cursor, so the sync drains incrementally (null = bootstrap).
     useMessagesStore.setState({ currentUserAddress: ADDRESS, committedId: 0 });
   });

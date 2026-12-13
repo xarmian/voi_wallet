@@ -29,8 +29,10 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     isKeyRegistered: (address: string) => mockRegistered(address),
-    deriveMessagingKeyPair: async () => ({}),
-    fetchMessages: (...args: unknown[]) => mockFetchMessages(...args),
+    getKeyRing: async () => ({ complete: true, revoked: false }),
+    fetchMessages: async (...args: unknown[]) => ({
+      messages: await mockFetchMessages(...args),
+    }),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
     clearKeyCache: () => {},

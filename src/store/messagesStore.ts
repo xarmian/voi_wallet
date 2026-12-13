@@ -4,8 +4,7 @@
  * Zustand store for managing E2E encrypted messaging state.
  * Handles message threads, caching, and polling for new messages.
  *
- * V2: Uses signature-derived encryption. The messaging keypair is derived
- * once per session from signing a challenge message.
+ * Messages are read with the account's key ring (see getKeyRing).
  *
  * Message fetching uses MIMIR for efficient queries. Push notifications
  * trigger message refresh when the app is open.
@@ -669,17 +668,14 @@ export const useMessagesStore = create<MessagesState>()(
         // account the store last held (TASK-460).
         if (!(await adoptAccount(userAddress, set, get))) return abandon();
 
-        // Derive messaging keypair (automatic for software wallets)
-        const messagingKeyPair = await MessagingService.deriveMessagingKeyPair(
-          userAddress,
-          pin
-        );
-
-        const messages = await MessagingService.fetchMessages(
+        const ring = await MessagingService.getKeyRing(userAddress, { pin });
+        const { messages } = await MessagingService.fetchMessages(
           userAddress,
           friendAddress,
-          messagingKeyPair
+          ring
         );
+        // A lock zeroed the keys, so nothing was really tried.
+        if (ring.revoked) return abandon();
 
         // The account may have switched while the fetch was in flight. From
         // here to the set() below nothing awaits (TASK-460).
@@ -751,19 +747,17 @@ export const useMessagesStore = create<MessagesState>()(
         if (!(await adoptAccount(userAddress, set, get))) {
           return { hasMore: false };
         }
-        const messagingKeyPair = await MessagingService.deriveMessagingKeyPair(
-          userAddress,
-          pin
-        );
-
-        const messages = await MessagingService.fetchMessages(
+        const ring = await MessagingService.getKeyRing(userAddress, { pin });
+        const { messages } = await MessagingService.fetchMessages(
           userAddress,
           friendAddress,
-          messagingKeyPair,
+          ring,
           50, // limit
           undefined, // afterRound
           beforeRound // beforeRound - fetch older messages
         );
+        // A lock zeroed the keys, so an empty page says nothing.
+        if (ring.revoked) return { hasMore: true };
 
         if (messages.length === 0) {
           return { hasMore: false };
@@ -863,11 +857,7 @@ export const useMessagesStore = create<MessagesState>()(
         // If not registered, can't fetch messages (need to register first)
         if (!isRegistered) return abandon();
 
-        // Derive messaging keypair (automatic for software wallets)
-        const messagingKeyPair = await MessagingService.deriveMessagingKeyPair(
-          userAddress,
-          pin
-        );
+        const ring = await MessagingService.getKeyRing(userAddress, { pin });
 
         // Sync from the committed ingestion-id cursor. Once we have committed a
         // cursor for this account, EVERY fetch (poll, focus, pull-to-refresh,
@@ -886,7 +876,7 @@ export const useMessagesStore = create<MessagesState>()(
         const { conversations, stop, maxId } =
           await MessagingService.fetchAllConversations(
             userAddress,
-            messagingKeyPair,
+            ring,
             CONVERSATION_FETCH_LIMIT,
             afterId
           );
@@ -898,7 +888,10 @@ export const useMessagesStore = create<MessagesState>()(
         // (a clearCache and reload), its rows are not the whole range above
         // the cursor it would commit (TASK-460). Everything from here to the
         // set() below runs without awaiting, so neither can change mid-writeback.
+        // A revoked ring failed to open rows that it should have, so passing
+        // them would lose them.
         if (
+          ring.revoked ||
           get().currentUserAddress !== userAddress ||
           get().committedId !== committed
         ) {
@@ -917,7 +910,11 @@ export const useMessagesStore = create<MessagesState>()(
           // Merge messages (dedupe by ID; reconcile pending->confirmed)
           const allMessages = mergeMessagesById(
             existing?.messages || [],
-            messages
+            // Rows a key may be missing for must not stand in for the cursor
+            // on a later start (see resolveCommittedCursor).
+            ring.complete
+              ? messages
+              : messages.map(({ sourceId: _sourceId, ...message }) => message)
           );
           allMessages.sort((a, b) => a.timestamp - b.timestamp);
 
@@ -956,13 +953,12 @@ export const useMessagesStore = create<MessagesState>()(
         // stopped by the page cap: the rows are a contiguous prefix, and not
         // advancing would refetch the same prefix on every poll. A stalled
         // drain, or the indexer fallback (maxId null), leaves the cursor
-        // untouched so nothing below it is skipped.
+        // untouched so nothing below it is skipped. So does an incomplete ring:
+        // a key still to come may open a row that failed here.
         const previousCommitted = get().committedId;
-        const nextCommitted = computeSyncCursor({
-          previous: previousCommitted,
-          stop,
-          maxId,
-        });
+        const nextCommitted = ring.complete
+          ? computeSyncCursor({ previous: previousCommitted, stop, maxId })
+          : previousCommitted;
 
         set({
           threads: newThreads,
@@ -1360,8 +1356,8 @@ async function persistThreads(
  * ingestion id is monotonic, that is a safe watermark: everything with a higher
  * id (including anything that arrived during the gap) is still fetched by the
  * next `id > cursor` drain, so no message is skipped. Held rows without a
- * `sourceId` (indexer-sourced / pending) are ignored; if none have one, we fall
- * through to a bootstrap.
+ * `sourceId` (indexer-sourced, pending, or read while a key may have been
+ * missing) are ignored; if none have one, we fall through to a bootstrap.
  */
 async function resolveCommittedCursor(
   userAddress: string,

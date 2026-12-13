@@ -14,9 +14,11 @@ const mockRegisterKey = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    deriveMessagingKeyPair: jest.fn(async () => ({})),
+    getKeyRing: jest.fn(async () => ({ complete: true, revoked: false })),
     isKeyRegistered: (...args: unknown[]) => mockIsKeyRegistered(...args),
-    fetchMessages: (...args: unknown[]) => mockFetchMessages(...args),
+    fetchMessages: async (...args: unknown[]) => ({
+      messages: await mockFetchMessages(...args),
+    }),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
     registerKey: (...args: unknown[]) => mockRegisterKey(...args),

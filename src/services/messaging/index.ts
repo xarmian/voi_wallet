@@ -11,6 +11,7 @@
  * with fallback to indexer if MIMIR is unavailable.
  */
 
+import type algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
 import { TransactionService, TransactionParams } from '@/services/transactions';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -36,23 +37,22 @@ import {
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import {
+  EncryptedMessagePayloadV2,
   Message,
-  MessageDirection,
   SendMessageRequest,
   SendMessageResult,
   MESSAGE_FEE_MICRO,
   MESSAGING_KEY_CACHE_TTL_MS,
-  MessagingKeyPair,
 } from './types';
 import {
   encryptMessageV2,
-  decryptMessageV2,
   createMessageNoteV2,
   parseMessageNoteAny,
   verifySender,
   extractPublicKeyFromSecret,
 } from './crypto';
 import {
+  decryptWithRing,
   deriveChatKey,
   recoverPrevious,
   type KeyRing,
@@ -112,6 +112,134 @@ const RECORDS_WAIT_MS = 3_000;
 
 /** The least time between a failed read and the next one. */
 const READ_RETRY_MS = 60_000;
+
+/** A received message that no key in the ring opened. */
+export interface UnreadableMessage {
+  message: Omit<Message, 'content'>;
+  payload: EncryptedMessagePayloadV2;
+}
+
+/** What opening a batch of rows gave. */
+interface OpenedRows {
+  messages: Message[];
+  failed: UnreadableMessage[];
+  /**
+   * Transactions the account sent, which the chain has confirmed. The sender
+   * can't decrypt its own messages, so `messages` doesn't show them.
+   */
+  confirmedIds: string[];
+}
+
+export interface FetchedMessages extends OpenedRows {
+  /** Rows the source returned, before any was dropped. */
+  fetched: number;
+  /** The lowest round among those rows, or null if there were none. */
+  oldestRound: number | null;
+}
+
+export interface FetchedConversations extends Omit<OpenedRows, 'messages'> {
+  /** Friend address -> messages, oldest first. */
+  conversations: Map<string, Message[]>;
+  stop: DrainStop;
+  maxId: number | null;
+}
+
+/** A transaction that may hold a message, from either source. */
+interface ChatRow extends Pick<
+  Message,
+  'id' | 'confirmedRound' | 'sourceId' | 'fee'
+> {
+  sender: string;
+  receiver: string;
+  noteBase64: string;
+  /** Milliseconds. The time in the message is used when this is missing. */
+  timestamp?: number;
+}
+
+function mimirRows(rows: MimirMessage[]): ChatRow[] {
+  return rows
+    .filter((row) => row.version === 2)
+    .map((row) => ({
+      id: row.txid,
+      sender: row.sender,
+      receiver: row.receiver,
+      // The note in MIMIR is already decoded (UTF-8 string)
+      noteBase64: Buffer.from(row.note).toString('base64'),
+      timestamp: row.timestamp * 1000, // Convert seconds to ms
+      confirmedRound: row.round,
+      sourceId: row.id, // MIMIR ingestion id -> durable sync cursor
+      fee: MESSAGE_FEE_MICRO,
+    }));
+}
+
+function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
+  return txns.flatMap((txn) => {
+    const receiver = txn.paymentTransaction?.receiver;
+    if (!txn.id || !txn.note || !receiver) return [];
+    return {
+      id: txn.id,
+      sender: txn.sender,
+      receiver,
+      noteBase64: Buffer.from(txn.note).toString('base64'),
+      timestamp: txn.roundTime ? txn.roundTime * 1000 : undefined,
+      confirmedRound: txn.confirmedRound
+        ? Number(txn.confirmedRound)
+        : undefined,
+      fee: txn.fee ? Number(txn.fee) : MESSAGE_FEE_MICRO,
+    };
+  });
+}
+
+/** Open the messages in `rows`. Any other note is ignored. */
+function openRows(
+  rows: ChatRow[],
+  userAddress: string,
+  ring: KeyRing
+): OpenedRows {
+  const opened: OpenedRows = { messages: [], failed: [], confirmedIds: [] };
+  for (const row of rows) {
+    const { sender, receiver, noteBase64, timestamp, ...rest } = row;
+    const parsed = parseMessageNoteAny(noteBase64);
+    if (parsed?.version !== 2 || !verifySender(sender, parsed.payload))
+      continue;
+    const { payload } = parsed;
+    const isSent = sender === userAddress;
+    if (isSent) opened.confirmedIds.push(row.id);
+    // Only the receiver's keys open a message.
+    if (isSent && receiver !== userAddress) continue;
+
+    const message: Omit<Message, 'content'> = {
+      ...rest,
+      threadId: isSent ? receiver : sender,
+      direction: isSent ? 'sent' : 'received',
+      timestamp: timestamp ?? payload.t,
+      status: 'confirmed',
+    };
+    const content = decryptWithRing(payload, ring);
+    if (content === null) opened.failed.push({ message, payload });
+    else opened.messages.push({ ...message, content });
+  }
+  // Oldest first for chat display
+  opened.messages.sort((a, b) => a.timestamp - b.timestamp);
+  return opened;
+}
+
+/** The messages by conversation partner, in the order given. */
+function byFriend({ messages, failed, confirmedIds }: OpenedRows) {
+  const conversations = new Map<string, Message[]>();
+  for (const message of messages) {
+    const thread = conversations.get(message.threadId);
+    if (thread) thread.push(message);
+    else conversations.set(message.threadId, [message]);
+  }
+  return { conversations, failed, confirmedIds };
+}
+
+const oldestRoundOf = (rounds: (number | bigint | undefined)[]) =>
+  rounds.reduce<number | null>((oldest, round) => {
+    if (round === undefined) return oldest;
+    return oldest === null ? Number(round) : Math.min(oldest, Number(round));
+  }, null);
 
 /**
  * MessagingService handles all messaging operations.
@@ -258,20 +386,21 @@ export class MessagingService {
    *
    * @param userAddress - Current user's address
    * @param friendAddress - Friend's address
-   * @param messagingKeyPair - User's derived messaging keypair
+   * @param ring - The user's chat keys
    * @param limit - Maximum number of messages to fetch
    * @param afterRound - Only fetch messages after this round (for polling new messages)
    * @param beforeRound - Only fetch messages before this round (for loading older messages)
-   * @returns Array of decrypted messages sorted by timestamp
+   * @returns The decrypted messages sorted by timestamp, and what the fetch
+   *   covered. If the ring is revoked by then, nothing was tried.
    */
   async fetchMessages(
     userAddress: string,
     friendAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit = 50,
     afterRound?: number,
     beforeRound?: number
-  ): Promise<Message[]> {
+  ): Promise<FetchedMessages> {
     const supabase = getSupabaseClient();
 
     // Try MIMIR first if Supabase is configured
@@ -285,12 +414,16 @@ export class MessagingService {
           beforeRound
         );
 
-        return this.decryptMimirMessages(
-          mimirMessages,
-          userAddress,
-          friendAddress,
-          messagingKeyPair
+        // Without the ingestion id: these rows are not a sync, and a held id
+        // can stand in for the sync cursor.
+        const rows = mimirRows(mimirMessages).map(
+          ({ sourceId: _sourceId, ...row }) => row
         );
+        return {
+          ...openRows(rows, userAddress, ring),
+          fetched: mimirMessages.length,
+          oldestRound: oldestRoundOf(mimirMessages.map((msg) => msg.round)),
+        };
       } catch (error) {
         console.warn('MIMIR fetch failed, falling back to indexer:', error);
       }
@@ -300,7 +433,7 @@ export class MessagingService {
     return this.fetchMessagesFromIndexer(
       userAddress,
       friendAddress,
-      messagingKeyPair,
+      ring,
       limit,
       afterRound,
       beforeRound
@@ -355,76 +488,16 @@ export class MessagingService {
   }
 
   /**
-   * Decrypt messages fetched from MIMIR
-   */
-  private decryptMimirMessages(
-    mimirMessages: MimirMessage[],
-    userAddress: string,
-    friendAddress: string,
-    messagingKeyPair: MessagingKeyPair
-  ): Message[] {
-    const messages: Message[] = [];
-
-    for (const msg of mimirMessages) {
-      // Only process v2 messages
-      if (msg.version !== 2) {
-        console.warn(
-          `Skipping v1 message ${msg.txid} - v1 format not supported`
-        );
-        continue;
-      }
-
-      // The note in MIMIR is already decoded (UTF-8 string)
-      // We need to convert it back to base64 for parseMessageNoteAny
-      const noteBase64 = Buffer.from(msg.note).toString('base64');
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) {
-        continue;
-      }
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        msg.sender === userAddress ? 'sent' : 'received';
-
-      // Verify sender matches payload public key
-      if (!verifySender(msg.sender, payload)) {
-        console.warn(`Sender verification failed for message ${msg.txid}`);
-        continue;
-      }
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        messages.push({
-          id: msg.txid,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: msg.timestamp * 1000, // Convert seconds to ms
-          status: 'confirmed',
-          confirmedRound: msg.round,
-          fee: MESSAGE_FEE_MICRO,
-        });
-      } catch (error) {
-        console.warn(`Failed to decrypt message ${msg.txid}:`, error);
-      }
-    }
-
-    // Sort by timestamp (oldest first for chat display)
-    return messages.sort((a, b) => a.timestamp - b.timestamp);
-  }
-
-  /**
    * Fetch messages from indexer (fallback method)
    */
   private async fetchMessagesFromIndexer(
     userAddress: string,
     friendAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit: number,
     afterRound?: number,
     beforeRound?: number
-  ): Promise<Message[]> {
+  ): Promise<FetchedMessages> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
@@ -447,73 +520,20 @@ export class MessagingService {
       'messages (indexer)'
     );
 
+    const txns = response.transactions || [];
+
     // Filter for transactions between user and friend
-    const allTxns = (response.transactions || []).filter((txn) => {
-      const receiver = txn.paymentTransaction?.receiver;
-      return (
-        (txn.sender === userAddress && receiver === friendAddress) ||
-        (txn.sender === friendAddress && receiver === userAddress)
-      );
-    });
+    const rows = indexerRows(txns).filter(
+      ({ sender, receiver }) =>
+        (sender === userAddress && receiver === friendAddress) ||
+        (sender === friendAddress && receiver === userAddress)
+    );
 
-    const messages: Message[] = [];
-
-    for (const txn of allTxns) {
-      if (!txn.note) continue;
-      if (!txn.id) continue;
-
-      const noteBase64 =
-        typeof txn.note === 'string'
-          ? txn.note
-          : Buffer.from(txn.note).toString('base64');
-
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed) continue;
-
-      if (parsed.version !== 2) {
-        console.warn(`Skipping v1 message ${txn.id} - v1 format not supported`);
-        continue;
-      }
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        txn.sender === userAddress ? 'sent' : 'received';
-
-      if (!verifySender(txn.sender, payload)) {
-        console.warn(`Sender verification failed for transaction ${txn.id}`);
-        continue;
-      }
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        const confirmedRound = txn.confirmedRound
-          ? typeof txn.confirmedRound === 'bigint'
-            ? Number(txn.confirmedRound)
-            : txn.confirmedRound
-          : undefined;
-        const fee = txn.fee
-          ? typeof txn.fee === 'bigint'
-            ? Number(txn.fee)
-            : txn.fee
-          : MESSAGE_FEE_MICRO;
-
-        messages.push({
-          id: txn.id,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: txn.roundTime ? txn.roundTime * 1000 : payload.t,
-          status: 'confirmed',
-          confirmedRound,
-          fee,
-        });
-      } catch (error) {
-        console.warn(`Failed to decrypt message ${txn.id}:`, error);
-      }
-    }
-
-    return messages.sort((a, b) => a.timestamp - b.timestamp);
+    return {
+      ...openRows(rows, userAddress, ring),
+      fetched: txns.length,
+      oldestRound: oldestRoundOf(txns.map((txn) => txn.confirmedRound)),
+    };
   }
 
   /**
@@ -523,11 +543,12 @@ export class MessagingService {
    * with fallback to indexer if MIMIR is unavailable.
    *
    * @param userAddress - Current user's address
-   * @param messagingKeyPair - User's derived messaging keypair
+   * @param ring - The user's chat keys
    * @param limit - Maximum number of messages to fetch
    * @param afterId - MIMIR ingestion id to sync after (incremental). Undefined
    *   bootstraps from the newest window.
-   * @returns `conversations` (friend address -> messages); `stop`, why the
+   * @returns `conversations` (friend address -> messages); `failed` and
+   *   `confirmedIds`, what they leave out; `stop`, why the
    *   drain ended ('complete', 'page-cap', or 'stalled-cursor'; see
    *   drainByCursor), where only a stalled drain forbids advancing the durable
    *   cursor; and `maxId`, the greatest MIMIR ingestion id fetched (null when the
@@ -536,14 +557,10 @@ export class MessagingService {
    */
   async fetchAllConversations(
     userAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit = 100,
     afterId?: number
-  ): Promise<{
-    conversations: Map<string, Message[]>;
-    stop: DrainStop;
-    maxId: number | null;
-  }> {
+  ): Promise<FetchedConversations> {
     const supabase = getSupabaseClient();
 
     // Try MIMIR first if Supabase is configured
@@ -557,11 +574,7 @@ export class MessagingService {
           );
 
         return {
-          conversations: this.groupAndDecryptMimirMessages(
-            messages,
-            userAddress,
-            messagingKeyPair
-          ),
+          ...byFriend(openRows(mimirRows(messages), userAddress, ring)),
           stop,
           maxId,
         };
@@ -571,11 +584,7 @@ export class MessagingService {
     }
 
     // Fallback to indexer
-    return this.fetchAllConversationsFromIndexer(
-      userAddress,
-      messagingKeyPair,
-      limit
-    );
+    return this.fetchAllConversationsFromIndexer(userAddress, ring, limit);
   }
 
   /**
@@ -661,81 +670,13 @@ export class MessagingService {
   }
 
   /**
-   * Group and decrypt messages from MIMIR into conversations
-   */
-  private groupAndDecryptMimirMessages(
-    mimirMessages: MimirMessage[],
-    userAddress: string,
-    messagingKeyPair: MessagingKeyPair
-  ): Map<string, Message[]> {
-    const conversationMap = new Map<string, Message[]>();
-
-    for (const msg of mimirMessages) {
-      // Only process v2 messages
-      if (msg.version !== 2) continue;
-
-      // Determine friend address (the other party)
-      const friendAddress =
-        msg.sender === userAddress ? msg.receiver : msg.sender;
-      const direction: MessageDirection =
-        msg.sender === userAddress ? 'sent' : 'received';
-
-      // Parse and verify the message
-      const noteBase64 = Buffer.from(msg.note).toString('base64');
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) continue;
-
-      if (!verifySender(msg.sender, parsed.payload)) continue;
-
-      try {
-        const content = decryptMessageV2(
-          parsed.payload,
-          messagingKeyPair.secretKey
-        );
-
-        const message: Message = {
-          id: msg.txid,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: msg.timestamp * 1000, // Convert seconds to ms
-          status: 'confirmed',
-          confirmedRound: msg.round,
-          sourceId: msg.id, // MIMIR ingestion id -> durable sync cursor
-          fee: MESSAGE_FEE_MICRO,
-        };
-
-        const existing = conversationMap.get(friendAddress) || [];
-        existing.push(message);
-        conversationMap.set(friendAddress, existing);
-      } catch {
-        // Skip messages that fail to decrypt
-      }
-    }
-
-    // Sort messages in each conversation by timestamp
-    for (const [addr, msgs] of conversationMap) {
-      conversationMap.set(
-        addr,
-        msgs.sort((a, b) => a.timestamp - b.timestamp)
-      );
-    }
-
-    return conversationMap;
-  }
-
-  /**
    * Fetch all conversations from indexer (fallback method)
    */
   private async fetchAllConversationsFromIndexer(
     userAddress: string,
-    messagingKeyPair: MessagingKeyPair,
+    ring: KeyRing,
     limit: number
-  ): Promise<{
-    conversations: Map<string, Message[]>;
-    stop: DrainStop;
-    maxId: number | null;
-  }> {
+  ): Promise<FetchedConversations> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
 
@@ -754,78 +695,12 @@ export class MessagingService {
         .do(),
       'conversations (indexer)'
     );
-    const txns = response.transactions || [];
-
-    const conversationMap = new Map<string, Message[]>();
-
-    for (const txn of txns) {
-      if (!txn.note) continue;
-      if (!txn.id) continue;
-
-      const noteBase64 =
-        typeof txn.note === 'string'
-          ? txn.note
-          : Buffer.from(txn.note).toString('base64');
-
-      const parsed = parseMessageNoteAny(noteBase64);
-      if (!parsed || parsed.version !== 2) continue;
-
-      const payload = parsed.payload;
-      const direction: MessageDirection =
-        txn.sender === userAddress ? 'sent' : 'received';
-
-      let friendAddress: string | undefined;
-      if (direction === 'sent') {
-        friendAddress = txn.paymentTransaction?.receiver;
-      } else {
-        friendAddress = txn.sender;
-      }
-
-      if (!friendAddress) continue;
-      if (!verifySender(txn.sender, payload)) continue;
-
-      try {
-        const content = decryptMessageV2(payload, messagingKeyPair.secretKey);
-
-        const confirmedRound = txn.confirmedRound
-          ? typeof txn.confirmedRound === 'bigint'
-            ? Number(txn.confirmedRound)
-            : txn.confirmedRound
-          : undefined;
-        const fee = txn.fee
-          ? typeof txn.fee === 'bigint'
-            ? Number(txn.fee)
-            : txn.fee
-          : MESSAGE_FEE_MICRO;
-
-        const message: Message = {
-          id: txn.id,
-          threadId: friendAddress,
-          direction,
-          content,
-          timestamp: txn.roundTime ? txn.roundTime * 1000 : payload.t,
-          status: 'confirmed',
-          confirmedRound,
-          fee,
-        };
-
-        const existing = conversationMap.get(friendAddress) || [];
-        existing.push(message);
-        conversationMap.set(friendAddress, existing);
-      } catch {
-        // Skip messages that fail to decrypt
-      }
-    }
-
-    // Sort messages in each conversation by timestamp
-    for (const [addr, msgs] of conversationMap) {
-      conversationMap.set(
-        addr,
-        msgs.sort((a, b) => a.timestamp - b.timestamp)
-      );
-    }
-
-    return { conversations: conversationMap, stop: 'complete', maxId: null };
+    const rows = indexerRows(response.transactions || []);
+    return {
+      ...byFriend(openRows(rows, userAddress, ring)),
+      stop: 'complete',
+      maxId: null,
+    };
   }
 
   /**
@@ -1001,54 +876,6 @@ export class MessagingService {
   }
 
   /**
-   * Derive the messaging keypair for an account.
-   * For software wallets, this happens automatically without user interaction.
-   *
-   * @param accountAddress - Account address
-   * @param pin - Optional PIN for key access
-   * @returns Derived messaging keypair
-   */
-  async deriveMessagingKeyPair(
-    accountAddress: string,
-    pin?: string
-  ): Promise<MessagingKeyPair> {
-    // Check cache first
-    const cached = getCachedKeyPair(accountAddress);
-    if (cached) {
-      return cached;
-    }
-
-    // Get the wallet and account
-    const wallet = await MultiAccountWalletService.getCurrentWallet();
-    if (!wallet) {
-      throw new Error('No wallet found');
-    }
-
-    const account = wallet.accounts.find(
-      (acc) => acc.address === accountAddress
-    );
-    if (!account) {
-      throw new Error('Account not found');
-    }
-    // No messaging key derives from a post-quantum account's Falcon entropy.
-    if (isPostQuantumRecord(account)) {
-      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
-    }
-
-    // Get the private key and derive messaging keypair
-    const privateKey = await AccountSecureStorage.getPrivateKey(
-      account.id,
-      pin
-    );
-
-    try {
-      return deriveMessagingKeyPairFromSecret(privateKey, accountAddress);
-    } finally {
-      privateKey.fill(0);
-    }
-  }
-
-  /**
    * Check if an account has registered their messaging key on-chain.
    *
    * @param address - Address to check
@@ -1080,11 +907,27 @@ export class MessagingService {
       throw new Error('Account not found');
     }
 
+    // No signature-derived key comes from Falcon entropy.
+    if (isPostQuantumRecord(account)) {
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
+    }
+
     // Derive the messaging keypair
-    const messagingKeyPair = await this.deriveMessagingKeyPair(
-      accountAddress,
-      pin
-    );
+    let messagingKeyPair = getCachedKeyPair(accountAddress);
+    if (!messagingKeyPair) {
+      const privateKey = await AccountSecureStorage.getPrivateKey(
+        account.id,
+        pin
+      );
+      try {
+        messagingKeyPair = deriveMessagingKeyPairFromSecret(
+          privateKey,
+          accountAddress
+        );
+      } finally {
+        privateKey.fill(0);
+      }
+    }
 
     // Register on-chain
     return registerMessagingKey(

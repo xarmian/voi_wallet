@@ -21,6 +21,7 @@ jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
 const mockIsRegistered = jest.fn(async () => true);
 const mockGetMessagingPublicKey = jest.fn(async () => new Uint8Array(32));
+const mockRegister = jest.fn(async (..._args: unknown[]) => 'TX');
 jest.mock('../keyRegistry', () => {
   const actual = jest.requireActual('../keyRegistry');
   return {
@@ -29,11 +30,15 @@ jest.mock('../keyRegistry', () => {
       mockIsRegistered(...(args as [])),
     getMessagingPublicKey: (...args: unknown[]) =>
       mockGetMessagingPublicKey(...(args as [])),
+    registerMessagingKey: (...args: unknown[]) => mockRegister(...args),
   };
 });
 
 import algosdk from 'algosdk';
+import { makeAccount } from '@/__tests__/fixtures/algorand';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import messagingService from '../index';
+import { deriveSignatureKey } from '../keyDerivation';
 import { PostQuantumUnsupportedError } from '@/services/secure/falcon/postQuantum';
 import { AccountType } from '@/types/wallet';
 
@@ -50,15 +55,31 @@ beforeEach(() => {
 });
 
 describe('messaging and a post-quantum account', () => {
-  it('messaging refuses a post-quantum account before any key read', async () => {
+  it('registering a chat key for a post-quantum account is refused before any key read', async () => {
     const error = await messagingService
-      .deriveMessagingKeyPair(PQ)
+      .registerKey(PQ)
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(PostQuantumUnsupportedError);
     expect((error as Error).message).toBe(
       "Messaging isn't available for post-quantum accounts"
     );
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
+  it('an ed25519 account still registers the key its own signature gives', async () => {
+    const { addr, sk } = makeAccount('register-key:me');
+    const account = { id: 'me', address: addr, type: AccountType.STANDARD };
+    mockGetCurrentWallet.mockResolvedValue({ accounts: [account] });
+    const stored = sk.slice();
+    mockGetPrivateKey.mockResolvedValue(stored);
+    AppLockSignal.setUnlocked(true);
+
+    expect(await messagingService.registerKey(addr, '1234')).toBe('TX');
+    expect(mockRegister.mock.calls).toEqual([
+      [deriveSignatureKey(sk, addr).publicKey, account, '1234'],
+    ]);
+    expect(stored.every((byte) => byte === 0)).toBe(true);
   });
 
   it('sending a message from a post-quantum account is refused before any lookup or key read', async () => {
