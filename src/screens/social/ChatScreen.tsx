@@ -31,6 +31,7 @@ import {
 import { useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { useMessagingSigner } from './useMessagingSigner';
+import { useOlderMessages } from './useOlderMessages';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import { Message, MESSAGE_FEE_MICRO } from '@/services/messaging/types';
 import MessagingService, {
@@ -99,8 +100,6 @@ function Chat() {
   const [recipientStatus, setRecipientStatus] = useState<KeyStatus>('checking');
   const [senderStatus, setSenderStatus] = useState<KeyStatus>('checking');
   const [isRegistering, setIsRegistering] = useState(false);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [hasMoreMessages, setHasMoreMessages] = useState(true);
   const flatListRef = useRef<FlatList>(null);
   // Placeholder ids with a send in flight (TASK-454).
   const inFlightRef = useRef(new Set<string>());
@@ -121,7 +120,6 @@ function Chat() {
   const thread = useThread(friendAddress);
   const {
     fetchThreadMessages,
-    fetchOlderMessages,
     markThreadAsRead,
     addPendingMessage,
     updateMessageStatus,
@@ -135,6 +133,13 @@ function Chat() {
   const friend = friends.find((f) => f.address === friendAddress);
   const displayName =
     friend?.envoiName || friendEnvoiName || formatAddress(friendAddress);
+
+  // The list is inverted, so its end is the top.
+  const { isLoadingMore, onEndReached, onScrollBeginDrag } = useOlderMessages(
+    activeAccount?.address,
+    friendAddress,
+    thread?.messages
+  );
 
   // Messages sorted newest first for inverted FlatList
   const messages = thread?.messages.slice().reverse() || [];
@@ -427,40 +432,6 @@ function Chat() {
     [sendMessageAsync]
   );
 
-  // Handle loading older messages when scrolling up (inverted list - onEndReached = top)
-  const handleLoadMore = useCallback(async () => {
-    if (!activeAccount?.address || isLoadingMore || !hasMoreMessages) {
-      return;
-    }
-
-    // Get the oldest message's round to fetch messages before it
-    const oldestMessage = thread?.messages[0];
-    if (!oldestMessage?.confirmedRound) {
-      // No confirmed messages yet or no round info
-      setHasMoreMessages(false);
-      return;
-    }
-
-    setIsLoadingMore(true);
-    try {
-      const result = await fetchOlderMessages(
-        activeAccount.address,
-        friendAddress,
-        oldestMessage.confirmedRound
-      );
-      setHasMoreMessages(result.hasMore);
-    } finally {
-      setIsLoadingMore(false);
-    }
-  }, [
-    activeAccount?.address,
-    isLoadingMore,
-    hasMoreMessages,
-    thread?.messages,
-    fetchOlderMessages,
-    friendAddress,
-  ]);
-
   // Render message item
   const renderMessage = useCallback(
     ({ item }: { item: Message }) => (
@@ -590,8 +561,9 @@ function Chat() {
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
-          onEndReached={handleLoadMore}
+          onEndReached={onEndReached}
           onEndReachedThreshold={0.3}
+          onScrollBeginDrag={onScrollBeginDrag}
           ListFooterComponent={<ListFooterSpinner visible={isLoadingMore} />}
           ListEmptyComponent={
             <View style={styles.emptyState}>

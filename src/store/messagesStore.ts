@@ -81,6 +81,13 @@ const POLLING_INTERVAL_MS = 30000; // 30 seconds (used when chat is open)
 // this many messages; incremental polls drain every page in the new range.
 const CONVERSATION_FETCH_LIMIT = 100;
 
+// Page size when reading back through a chat, and how many pages one call reads
+// while they show nothing new.
+const OLDER_PAGE_SIZE = 50;
+const OLDER_PAGES_PER_CALL = 5;
+// For a round that fills a page: the most rows that MIMIR gives.
+const FULL_ROUND_LIMIT = 1000;
+
 /**
  * Optimistic sent messages carry a local id with this prefix until the send
  * returns a txid (TASK-454).
@@ -190,6 +197,19 @@ const getCommittedIdStorageKey = (userAddress: string) =>
 const storeHolds = (userAddress: string) =>
   useMessagesStore.getState().currentUserAddress === userAddress;
 
+/** What one call of fetchOlderMessages covered. */
+export interface OlderMessagesRead {
+  /** False once the source has nothing older. */
+  hasMore: boolean;
+  /**
+   * Where the next call should start: it reads only lower rounds. It follows
+   * what was fetched, readable or not. Missing before anything was.
+   */
+  beforeRound?: number;
+  /** An error, a lock or a switch stopped it. The next call goes on from there. */
+  isCutShort: boolean;
+}
+
 interface MessagesState {
   // State
   threads: Record<string, MessageThread>;
@@ -249,9 +269,9 @@ interface MessagesState {
   fetchOlderMessages: (
     userAddress: string,
     friendAddress: string,
-    beforeRound: number,
+    beforeRound?: number,
     pin?: string
-  ) => Promise<{ hasMore: boolean }>;
+  ) => Promise<OlderMessagesRead>;
   fetchAllThreads: (userAddress: string, pin?: string) => Promise<void>;
 
   // Polling
@@ -743,8 +763,8 @@ export const useMessagesStore = create<MessagesState>()(
     },
 
     /**
-     * Fetch older messages for a thread (pagination - load more when scrolling up)
-     * @returns hasMore - whether there might be more messages to load
+     * Read back through a chat, a page at a time, until something new shows.
+     * Starts below beforeRound, or at the newest messages without one.
      */
     fetchOlderMessages: async (
       userAddress,
@@ -752,72 +772,92 @@ export const useMessagesStore = create<MessagesState>()(
       beforeRound,
       pin
     ) => {
+      let before = beforeRound;
+      const outcome = (hasMore: boolean, isCutShort = false) => ({
+        hasMore,
+        beforeRound: before,
+        isCutShort,
+      });
       try {
         // Don't set global isLoading to avoid UI flicker during pagination
-        if (!(await adoptAccount(userAddress, set, get))) {
-          return { hasMore: false };
-        }
+        if (!(await adoptAccount(userAddress, set, get)))
+          return outcome(true, true);
         const ring = await MessagingService.getKeyRing(userAddress, { pin });
-        const { messages } = await MessagingService.fetchMessages(
-          userAddress,
-          friendAddress,
-          ring,
-          50, // limit
-          undefined, // afterRound
-          beforeRound // beforeRound - fetch older messages
-        );
-        // A lock zeroed the keys, so an empty page says nothing.
-        if (ring.revoked) return { hasMore: true };
+        const fetchPage = (limit: number) =>
+          MessagingService.fetchMessages(
+            userAddress,
+            friendAddress,
+            ring,
+            limit,
+            undefined, // afterRound
+            before
+          );
 
-        if (messages.length === 0) {
-          return { hasMore: false };
-        }
+        for (let page = 0; page < OLDER_PAGES_PER_CALL; page++) {
+          let read = await fetchPage(OLDER_PAGE_SIZE);
+          // A round can have more messages than a page.
+          if (
+            before !== undefined &&
+            read.oldestRound === before - 1 &&
+            read.fetched >= OLDER_PAGE_SIZE
+          )
+            read = await fetchPage(FULL_ROUND_LIMIT);
 
-        // As in fetchThreadMessages: nothing awaits from here to the set().
-        if (get().currentUserAddress !== userAddress) {
-          return { hasMore: false };
-        }
+          // A lock zeroed the keys, so nothing was really tried. And as in
+          // fetchThreadMessages, nothing awaits from here to the set().
+          if (ring.revoked || get().currentUserAddress !== userAddress)
+            return outcome(true, true);
 
-        const { threads } = get();
-        const existingThread = threads[friendAddress];
+          // Only an empty page is the end. The indexer gives one row for an app
+          // call that made several payments, so a short page can have more
+          // after it.
+          if (read.oldestRound === null) return outcome(false);
+          // The page may end inside its oldest round, so that one is read
+          // again, but never twice.
+          before = Math.min(read.oldestRound + 1, (before ?? Infinity) - 1);
 
-        // Get friend's Envoi name if available
-        const friend = useFriendsStore
-          .getState()
-          .friends.find((f) => f.address === friendAddress);
+          const { threads } = get();
+          const existingThread = threads[friendAddress];
+          const held = new Set(existingThread?.messages.map((m) => m.id));
+          if (read.messages.every((m) => held.has(m.id))) continue;
 
-        // Merge with existing messages (dedupe by ID; reconcile pending->confirmed)
-        const allMessages = mergeMessagesById(
-          existingThread?.messages || [],
-          messages
-        );
-        allMessages.sort((a, b) => a.timestamp - b.timestamp);
+          // Get friend's Envoi name if available
+          const friend = useFriendsStore
+            .getState()
+            .friends.find((f) => f.address === friendAddress);
 
-        const lastMsg = allMessages[allMessages.length - 1];
+          // Merge with existing messages (dedupe by ID; reconcile pending->confirmed)
+          const allMessages = mergeMessagesById(
+            existingThread?.messages || [],
+            read.messages
+          );
+          allMessages.sort((a, b) => a.timestamp - b.timestamp);
 
-        set({
-          threads: {
-            ...threads,
-            [friendAddress]: {
-              ...existingThread,
-              friendAddress,
-              friendEnvoiName:
-                friend?.envoiName || existingThread?.friendEnvoiName,
-              messages: allMessages,
-              lastMessage: lastMsg,
-              lastMessageTimestamp: lastMsg?.timestamp || 0,
-              unreadCount: existingThread?.unreadCount || 0,
+          const lastMsg = allMessages[allMessages.length - 1];
+
+          set({
+            threads: {
+              ...threads,
+              [friendAddress]: {
+                ...existingThread,
+                friendAddress,
+                friendEnvoiName:
+                  friend?.envoiName || existingThread?.friendEnvoiName,
+                messages: allMessages,
+                lastMessage: lastMsg,
+                lastMessageTimestamp: lastMsg?.timestamp || 0,
+                unreadCount: existingThread?.unreadCount || 0,
+              },
             },
-          },
-        });
+          });
 
-        await persistThreads(userAddress, get().threads);
-
-        // If we got fewer messages than the limit, there are no more
-        return { hasMore: messages.length >= 50 };
+          await persistThreads(userAddress, get().threads);
+          break;
+        }
+        return outcome(true);
       } catch (error) {
-        console.error('Failed to fetch older messages:', error);
-        return { hasMore: false };
+        console.error('Failed to fetch older messages:', redactError(error));
+        return outcome(true, true);
       }
     },
 

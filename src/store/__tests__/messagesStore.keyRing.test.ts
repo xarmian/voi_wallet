@@ -82,14 +82,18 @@ let mockRecordReads = 0;
 let mockDuringRecords = () => {};
 let mockIndexerUp = true;
 let mockAuth: string | undefined;
+type MockBounds = { maxRound: number; limit: number };
 jest.mock('@/services/network', () => {
-  const search = (answer: () => unknown[]) => () => {
+  const search = (answer: (bounds: MockBounds) => unknown[]) => () => {
     const query: Record<string, unknown> = {};
-    const methods = 'address addressRole notePrefix limit txType maxRound';
-    for (const method of methods.split(' ')) query[method] = () => query;
+    const bounds: MockBounds = { maxRound: Infinity, limit: Infinity };
+    for (const method of 'address addressRole notePrefix txType'.split(' '))
+      query[method] = () => query;
+    for (const bound of ['maxRound', 'limit'] as const)
+      query[bound] = (value: number) => ((bounds[bound] = value), query);
     query.do = async () => {
       if (!mockIndexerUp) throw new Error('down');
-      return { transactions: answer() };
+      return { transactions: answer(bounds) };
     };
     return query;
   };
@@ -99,7 +103,13 @@ jest.mock('@/services/network', () => {
       mockDuringRecords();
       return mockRecords;
     }),
-    lookupAccountTransactions: search(() => mockRows.map(mockTxnOf)),
+    lookupAccountTransactions: search(({ maxRound, limit }) =>
+      mockRows
+        .filter(({ round }) => round <= maxRound)
+        .sort((a, b) => b.round - a.round)
+        .slice(0, limit)
+        .map(mockTxnOf)
+    ),
   };
   const network = {
     getAccountRekeyInfo: async () => ({
@@ -310,6 +320,8 @@ describe('a lock while messages are fetched', () => {
     AppLockSignal.setUnlocked(true);
     expect(await store().fetchOlderMessages(ME.addr, FRIEND.addr, 12)).toEqual({
       hasMore: true,
+      beforeRound: 12,
+      isCutShort: true,
     });
     expect(store().threads).toBe(before);
     expect(await savedThreads()).toBe(saved);
@@ -724,4 +736,122 @@ describe('the saved place', () => {
     expect(disk()).toEqual({});
     expect(store().syncState).toEqual({ cursor: null });
   });
+});
+
+/** Rows that show nothing, with the IDs from `first` to `last`. */
+const unreadable = (first: number, last: number, from = FRIEND) =>
+  Array.from({ length: last - first + 1 }, (_, i) =>
+    rowOf(first + i, from, ME, 'not a message')
+  );
+const switchTo = async (address: string) => {
+  mockMe = address;
+  await store().loadCachedThreads(address);
+};
+const recover = async () => {
+  mockDuringFetch = () => {};
+  mockMimirUp = mockIndexerUp = true;
+  AppLockSignal.setUnlocked(true);
+  await switchTo(ME.addr);
+};
+const interruptions: [string, () => unknown][] = [
+  ['a lock', lock],
+  ['a failed request', () => (mockMimirUp = mockIndexerUp = false)],
+  ['a switch to another account', () => switchTo(FRIEND.addr)],
+];
+
+describe('older messages', () => {
+  const older = (beforeRound?: number) =>
+    store().fetchOlderMessages(ME.addr, FRIEND.addr, beforeRound);
+  /** Read on from the newest until there is no more. */
+  const readAll = async () => {
+    const positions = [Infinity];
+    for (let hasMore = true; hasMore;) {
+      const read = await older(positions.at(-1));
+      ({ hasMore } = read);
+      if (hasMore) expect(read.beforeRound).toBeLessThan(positions.at(-1)!);
+      positions.push(read.beforeRound!);
+    }
+  };
+  beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => {}));
+
+  it('are reached past pages where nothing can be read', async () => {
+    mockRows = [await received(1, oldKey), ...unreadable(2, 160)];
+    mockRows.push(await received(161, oldKey));
+    const { beforeRound } = await older();
+    expect(texts()).toEqual(['message 161']);
+    mockFetches = [];
+    const read = await older(beforeRound);
+    expect(texts()).toEqual(['message 1', 'message 161']);
+    expect(read).toMatchObject({ hasMore: true, isCutShort: false });
+    expect(mockFetches).toHaveLength(3);
+  });
+
+  it('are looked for in a few pages at a time', async () => {
+    mockRows = [await received(1, oldKey), ...unreadable(2, 300)];
+    const read = await older();
+    expect(texts()).toEqual([]);
+    expect(read).toMatchObject({ hasMore: true, isCutShort: false });
+    expect(mockFetches).toHaveLength(5);
+    expect(store().threads).toEqual({});
+    await older(read.beforeRound);
+    expect(texts()).toEqual(['message 1']);
+  });
+
+  it('are all read when many are in one round, or a page ends inside one', async () => {
+    mockRows = [await received(1, oldKey), ...unreadable(2, 200)];
+    for (const id of [60, 120, 150, 152])
+      mockRows[id - 1] = await received(id, oldKey);
+    // Newest first: 48 rounds of one row, one of four, and one of 130.
+    mockRows = mockRows.map((row) => ({
+      ...row,
+      round: row.id > 152 ? row.round : row.id > 148 ? 100 : 50,
+    }));
+    mockRows[0].round = 20;
+    await readAll();
+    expect(texts()).toEqual(
+      [1, 60, 120, 150, 152].map((id) => `message ${id}`)
+    );
+  });
+
+  it('end only when the source has no more', async () => {
+    mockRows = [await received(1, oldKey), await received(2, oldKey)];
+    const read = await older();
+    expect(read).toMatchObject({ hasMore: true, isCutShort: false });
+    expect(await older(read.beforeRound)).toMatchObject({ hasMore: false });
+  });
+
+  it("are found among the account's other payments when MIMIR is down", async () => {
+    mockMimirUp = false;
+    const other = makeAccount('store-key-ring:other');
+    mockRows = [await received(1, oldKey), ...unreadable(2, 130, other)];
+    mockRows.push(await received(131, oldKey));
+    await readAll();
+    expect(texts()).toEqual(['message 1', 'message 131']);
+  });
+
+  it.each(interruptions)(
+    'can be read on from where %s stopped them',
+    async (_event, happens) => {
+      mockRows = [await received(1, oldKey), ...unreadable(2, 70)];
+      mockDuringFetch = async () => {
+        if (mockFetches.length === 2) await happens();
+      };
+      const read = await older();
+      expect(texts()).toEqual([]);
+      // Rounds 31 to 80 were read.
+      expect(read).toEqual({
+        hasMore: true,
+        beforeRound: 32,
+        isCutShort: true,
+      });
+      // It is no end while that lasts, either.
+      expect(await older(read.beforeRound)).toEqual(read);
+
+      await recover();
+      mockFetches = [];
+      await older(read.beforeRound);
+      expect(texts()).toEqual(['message 1']);
+      expect(mockFetches).toHaveLength(1);
+    }
+  );
 });
