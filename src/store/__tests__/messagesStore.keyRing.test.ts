@@ -402,6 +402,8 @@ describe('an account with only the old registration', () => {
   );
 });
 
+/** The unread count of the one chat. */
+const unread = () => store().threads[FRIEND.addr]?.unreadCount;
 /** How often a sync was sent back to the start, on disk. */
 const rewinds = () =>
   jest
@@ -437,12 +439,14 @@ describe('a key the account turns out to have', () => {
     floor: 3,
   };
 
-  it('brings back the earlier messages it opens, once', async () => {
+  it('brings back the earlier messages it opens, once, and as read', async () => {
     await passMessage2();
     await sync();
     expect(texts()).toEqual(all);
     expect(mockFetches).toEqual([0]);
     expect(await savedSync()).toEqual(synced);
+    // Message 4 is new. Message 2 is history.
+    expect(unread()).toBe(1);
 
     readAgain();
     await sync();
@@ -471,6 +475,7 @@ describe('a key the account turns out to have', () => {
       setItem.mockClear();
       await sync();
       expect(texts()).toEqual(all);
+      expect(unread()).toBe(1);
       expect(await savedSync()).toEqual(synced);
       expect(rewinds()).toBe(i === 0 ? 1 : 0);
     }
@@ -621,6 +626,8 @@ describe('the saved place', () => {
     await sync();
     expect(shown()).toHaveLength(300);
     expect(await savedCursor()).toBe('300');
+    // The first 100 and the 150 that came later, not the 50 before them.
+    expect(unread()).toBe(250);
   });
 
   it('counts as tried with the old key when an older version saved it', async () => {
@@ -651,6 +658,7 @@ describe('the saved place', () => {
     expect(await savedCursor()).toBe('1');
     await sync();
     expect(await savedCursor()).toBe('2');
+    expect(unread()).toBe(1);
   });
 
   it('is reported by a wipe without the address', () => {

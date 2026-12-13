@@ -927,6 +927,7 @@ export const useMessagesStore = create<MessagesState>()(
           fetched = MessagingService.retryFailed(fetched, ring);
           break;
         }
+        const { floor = 0 } = state;
         const next = syncedTo(state, ring, fetched);
         if (!ring.complete) {
           // Rows past the cursor are about to be saved. Without a saved cursor,
@@ -957,11 +958,12 @@ export const useMessagesStore = create<MessagesState>()(
 
           const lastMsg = allMessages[allMessages.length - 1];
 
-          // Count new received messages
+          // Count new received messages, but not history read only now
           const existingUnread = existing?.unreadCount || 0;
           const newReceived = messages.filter(
             (m) =>
               m.direction === 'received' &&
+              (m.sourceId ?? Infinity) > floor &&
               !existing?.messages.some((em) => em.id === m.id)
           ).length;
 
