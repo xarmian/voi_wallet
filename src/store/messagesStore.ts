@@ -259,7 +259,7 @@ interface MessagesState {
 
   // Key registration
   checkKeyRegistration: (userAddress: string) => Promise<boolean>; // Rejects when the lookup got no answer
-  registerMessagingKey: (userAddress: string, pin?: string) => Promise<string>;
+  recordKeyRegistration: (userAddress: string) => void;
 
   // Fetch operations
   loadCachedThreads: (userAddress: string) => Promise<void>;
@@ -656,27 +656,14 @@ export const useMessagesStore = create<MessagesState>()(
     },
 
     /**
-     * Register the user's messaging key on-chain
+     * Record that a registration is confirmed on chain. Checks that began
+     * before it no longer write. Only the active account is shown, so for any
+     * other one nothing is written: its next check finds the registration.
      */
-    registerMessagingKey: async (userAddress: string, pin?: string) => {
-      const check = startKeyCheck(userAddress);
-      const loading = ++loadingOwner;
-      try {
-        set({ isLoading: true, lastError: null });
-        const txId = await MessagingService.registerKey(userAddress, pin);
-        if (keyCheckMayWrite(check, get().currentUserAddress)) {
-          set({ isKeyRegistered: true, keyCheckedAddress: userAddress });
-        }
-        set(doneLoading(loading));
-        return txId;
-      } catch (error) {
-        // The caller gets the error either way; the store's error and
-        // spinner are only this call's while it still owns them (TASK-460).
-        set(
-          failedLoading(loading, userAddress, error, get().currentUserAddress)
-        );
-        throw error;
-      }
+    recordKeyRegistration: (userAddress: string) => {
+      if (activeWalletAddress() !== userAddress) return;
+      startKeyCheck(userAddress);
+      set({ isKeyRegistered: true, keyCheckedAddress: userAddress });
     },
 
     /**

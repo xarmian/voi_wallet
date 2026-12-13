@@ -7,7 +7,10 @@ import algosdk from 'algosdk';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '@/navigation/AppNavigator';
-import { registerNavigationCallbacks } from '@/services/navigation/callbackRegistry';
+import {
+  registerNavigationCallbacks,
+  type CallbackNavigation,
+} from '@/services/navigation/callbackRegistry';
 import {
   isWalletBuiltGroup,
   releaseWalletBuiltGroup,
@@ -75,10 +78,15 @@ function sentBy(transactions: string[], address: string): boolean {
  * A send that ends without success while this screen is in focus drops the
  * group then.
  */
-export function useSignBuiltGroup(options: {
+export function useSignBuiltGroup<Group extends BuiltGroup>(options: {
   account: AccountMetadata | null | undefined;
   title: string;
-  onSigned: (result: unknown) => Promise<unknown>;
+  /** Sends the signed group. `review` goes back from the signing screen. */
+  onSigned: (
+    result: unknown,
+    built: Group,
+    review?: CallbackNavigation
+  ) => Promise<unknown>;
   onReturn: () => void;
 }) {
   const navigation = useNavigation<Nav>();
@@ -104,19 +112,19 @@ export function useSignBuiltGroup(options: {
     }, [drop])
   );
   const sign = useCallback(
-    (built: BuiltGroup): boolean => {
+    (built: Group): boolean => {
       if (sending.current || isGroupSendInFlight()) return false;
       if (!account || !isWalletBuiltGroup(built.transactions, built.networkId))
         return false;
       if (!sentBy(built.transactions, account.address)) return false;
       const callbackId = registerNavigationCallbacks({
-        onSuccess: async (result) => {
+        onSuccess: async (result, review) => {
           releaseWalletBuiltGroup(built.transactions, built.networkId);
           sending.current = true;
           setGroupSendInFlight(true);
           let sent = false;
           try {
-            sent = (await onSigned(result)) === true;
+            sent = (await onSigned(result, built, review)) === true;
           } finally {
             sending.current = false;
             setGroupSendInFlight(false);
@@ -124,8 +132,10 @@ export function useSignBuiltGroup(options: {
             if (!sent && navigation.isFocused()) drop();
           }
         },
-        onReject: async () => {
-          navigation.goBack();
+        onReject: async (review) => {
+          // The signing screen may be in an outer stack, where this screen's
+          // own navigation would remove this screen instead.
+          (review ?? navigation).goBack();
         },
       });
       handedOver.current = built;

@@ -30,11 +30,13 @@ import {
 } from '@/store/messagesStore';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
+import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
 import { useOlderMessages } from './useOlderMessages';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import { Message, MessageFeeChangedError } from '@/services/messaging/types';
 import MessagingService, {
+  checkPendingRegistration,
   isMessagingKeyRegistered,
 } from '@/services/messaging';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
@@ -58,8 +60,12 @@ import { redactError } from '@/utils/logRedaction';
 // How often an open chat re-checks an unsettled placeholder (TASK-454).
 const UNSETTLED_REFRESH_MS = 30000;
 
-/** Whether a party has a messaging key; 'unavailable' when no one could say. */
-type KeyStatus = 'checking' | 'registered' | 'absent' | 'unavailable';
+/**
+ * Whether a party has a messaging key; 'unavailable' when no one could say. The
+ * sender's is 'waiting' while a registration it sent may still land.
+ */
+type KeyStatus =
+  'checking' | 'registered' | 'absent' | 'waiting' | 'unavailable';
 
 async function keyStatusOf(
   party: 'sender' | 'recipient',
@@ -103,7 +109,6 @@ function Chat() {
   const [showInfoModal, setShowInfoModal] = useState(false);
   const [recipientStatus, setRecipientStatus] = useState<KeyStatus>('checking');
   const [senderStatus, setSenderStatus] = useState<KeyStatus>('checking');
-  const [isRegistering, setIsRegistering] = useState(false);
   const [accountFee, setAccountFee] = useState<{
     address: string;
     fee: MessageFee;
@@ -136,7 +141,6 @@ function Chat() {
     addPendingMessage,
     updateMessageStatus,
     isInitialized,
-    registerMessagingKey,
     checkKeyRegistration,
   } = useMessagesStore();
   const friends = useFriendsStore((state) => state.friends);
@@ -182,13 +186,18 @@ function Chat() {
         setSenderStatus('checking');
         setRecipientStatus('checking');
 
-        // Check if sender (current user) has registered their messaging key
+        // Check if sender (current user) has registered their messaging key.
+        // One that was sent and has landed is found by the check after it.
+        const pending = await checkPendingRegistration(activeAccount.address);
+        if (cancelled) return;
         const sender = await keyStatusOf(
           'sender',
           checkKeyRegistration(activeAccount.address)
         );
         if (cancelled) return;
-        setSenderStatus(sender);
+        setSenderStatus(
+          sender === 'absent' && pending === 'waiting' ? 'waiting' : sender
+        );
 
         // Always check if recipient has registered their messaging key
         const recipient = await keyStatusOf(
@@ -221,6 +230,11 @@ function Chat() {
       startRun();
       return () => endRunRef.current();
     }, [startRun])
+  );
+
+  const { start: registerKey, isBusy: isRegistering } = useChatKeyRegistration(
+    activeAccount,
+    startRun
   );
 
   // While this chat is open with an unsettled placeholder, age it out locally:
@@ -430,36 +444,6 @@ function Chat() {
     [sendMessageAsync]
   );
 
-  // Handle key registration
-  const handleRegisterKey = useCallback(async () => {
-    if (!activeAccount?.address || isRegistering || !canUseMessaging) return;
-
-    setIsRegistering(true);
-    try {
-      await registerMessagingKey(activeAccount.address);
-      setSenderStatus('registered');
-    } catch (error) {
-      console.error('Failed to register messaging key:', error);
-      // Submitted but not confirmed is not a failure (TASK-447).
-      const unsettled = toUnsettledTransactionAlert(error);
-      if (unsettled) {
-        Alert.alert(unsettled.title, unsettled.message);
-        return;
-      }
-      Alert.alert(
-        'Registration Failed',
-        'Failed to enable messaging. Please try again.'
-      );
-    } finally {
-      setIsRegistering(false);
-    }
-  }, [
-    activeAccount?.address,
-    isRegistering,
-    registerMessagingKey,
-    canUseMessaging,
-  ]);
-
   // Handle retrying a failed message
   const handleRetry = useCallback(
     (message: Message) => {
@@ -567,7 +551,7 @@ function Chat() {
             accessibilityLabel="Enable"
             accessibilityState={{ busy: isRegistering }}
             style={styles.registrationButton}
-            onPress={handleRegisterKey}
+            onPress={registerKey}
             disabled={isRegistering}
           >
             {isRegistering ? (
@@ -575,6 +559,36 @@ function Chat() {
             ) : (
               <Text style={styles.registrationButtonText}>Enable</Text>
             )}
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* In place of the prompt while a registration that was sent may land */}
+      {senderStatus === 'waiting' && canUseMessaging && (
+        <View style={styles.registrationBanner}>
+          <View style={styles.registrationContent}>
+            <Ionicons
+              name="time-outline"
+              size={20}
+              color={theme.colors.textMuted}
+            />
+            <View style={styles.registrationTextContainer}>
+              <Text style={styles.registrationTitle}>
+                Waiting for confirmation
+              </Text>
+              <Text style={styles.registrationText}>
+                Your chat key was sent. You can send messages once it is
+                confirmed.
+              </Text>
+            </View>
+          </View>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Check again"
+            style={styles.registrationButton}
+            onPress={startRun}
+          >
+            <Text style={styles.registrationButtonText}>Check again</Text>
           </TouchableOpacity>
         </View>
       )}

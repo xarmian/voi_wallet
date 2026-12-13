@@ -41,6 +41,9 @@ jest.mock('@/store/experimentalStore', () => ({
 jest.mock('../useMessagingSigner', () => ({
   useMessagingSigner: () => ({ canUseMessaging: true }),
 }));
+jest.mock('../useChatKeyRegistration', () => ({
+  useChatKeyRegistration: () => ({ start: jest.fn(), isBusy: false }),
+}));
 jest.mock('../MessagingSignerNotice', () => ({
   MessagingSignerNotice: () => null,
 }));
@@ -50,6 +53,7 @@ jest.mock('@/components/network/NetworkSwitchPrompt', () => ({
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {},
+  checkPendingRegistration: async () => 'none',
   isMessagingKeyRegistered: async () => true,
 }));
 let mockFriend = 'FRIEND';

@@ -31,9 +31,11 @@ import {
 } from '@/store/messagesStore';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
+import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
-import { MessageThread, MESSAGE_FEE_DISPLAY } from '@/services/messaging/types';
+import { checkPendingRegistration } from '@/services/messaging';
+import { MessageThread } from '@/services/messaging/types';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -74,7 +76,6 @@ function MessagesInbox() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isAccountModalVisible, setIsAccountModalVisible] = useState(false);
-  const [isRegistering, setIsRegistering] = useState(false);
 
   // Experimental feature guard - redirect if messaging is not enabled
   const isMessagingEnabled = useIsMessagingEnabled();
@@ -91,13 +92,14 @@ function MessagesInbox() {
   const hiddenThreadsCount = useHiddenThreadsCount();
   const showHiddenThreads = useShowHiddenThreads();
   const [isCheckingRegistration, setIsCheckingRegistration] = useState(true);
+  // A registration that was sent for this account may still land.
+  const [isWaiting, setIsWaiting] = useState(false);
   const {
     initialize,
     isInitialized,
     isKeyRegistered,
     checkKeyRegistration,
     fetchAllThreads,
-    registerMessagingKey,
     startPolling,
     stopPolling,
     hideThread,
@@ -144,6 +146,10 @@ function MessagesInbox() {
 
         setIsCheckingRegistration(true);
 
+        // One that was sent and has landed is found by the check after it.
+        const pending = await checkPendingRegistration(activeAccount.address);
+        if (cancelled) return;
+
         // First check registration status (this is the slow part)
         let registered: boolean;
         try {
@@ -158,6 +164,7 @@ function MessagesInbox() {
         }
         // A blurred or superseded focus must not start account work (TASK-462).
         if (cancelled) return;
+        setIsWaiting(pending === 'waiting');
         setIsCheckingRegistration(false);
 
         // Only fetch threads and start polling if registered
@@ -184,6 +191,11 @@ function MessagesInbox() {
       startRun();
       return () => endRunRef.current();
     }, [startRun])
+  );
+
+  const { start: registerKey, isBusy: isRegistering } = useChatKeyRegistration(
+    activeAccount,
+    startRun
   );
 
   // Handle back button for modals
@@ -249,28 +261,6 @@ function MessagesInbox() {
     await fetchAllThreads(activeAccount.address);
     setIsRefreshing(false);
   }, [activeAccount?.address, fetchAllThreads]);
-
-  // Handle key registration
-  const handleRegisterKey = useCallback(async () => {
-    if (!activeAccount?.address || isRegistering || !canUseMessaging) return;
-
-    const address = activeAccount.address;
-    setIsRegistering(true);
-    try {
-      await registerMessagingKey(address);
-      await fetchAllThreads(address);
-    } catch (error) {
-      console.error('Failed to register messaging key:', error);
-    } finally {
-      setIsRegistering(false);
-    }
-  }, [
-    activeAccount?.address,
-    isRegistering,
-    registerMessagingKey,
-    canUseMessaging,
-    fetchAllThreads,
-  ]);
 
   // Handle hiding/unhiding a thread
   const handleHideThread = useCallback(
@@ -547,6 +537,24 @@ function MessagesInbox() {
 
   // Render key registration prompt
   const renderKeyRegistrationPrompt = useCallback(() => {
+    if (isWaiting)
+      return (
+        <ListEmptyState
+          icon="time-outline"
+          title="Waiting for confirmation"
+          subtitle="Your chat key was sent. Messages open here once it is confirmed."
+          style={styles.emptyState}
+          action={
+            <GlassButton
+              variant="primary"
+              size="md"
+              label="Check again"
+              onPress={startRun}
+              style={{ marginTop: theme.spacing.lg }}
+            />
+          }
+        />
+      );
     return (
       <View style={styles.emptyState}>
         <Ionicons name="key-outline" size={64} color={theme.colors.primary} />
@@ -556,14 +564,14 @@ function MessagesInbox() {
           to the blockchain. This is a one-time setup.
         </Text>
         <Text style={styles.feeText}>
-          Transaction fee: {MESSAGE_FEE_DISPLAY}
+          You&apos;ll see the network fee before you sign.
         </Text>
         <GlassButton
           variant="primary"
           size="lg"
-          label={isRegistering ? 'Registering...' : 'Enable Messaging'}
+          label={isRegistering ? 'Preparing...' : 'Enable Messaging'}
           icon={isRegistering ? undefined : 'shield-checkmark-outline'}
-          onPress={handleRegisterKey}
+          onPress={registerKey}
           disabled={isRegistering || !canUseMessaging}
           style={{ marginTop: theme.spacing.lg }}
         />
@@ -576,7 +584,15 @@ function MessagesInbox() {
         )}
       </View>
     );
-  }, [styles, theme, isRegistering, handleRegisterKey, canUseMessaging]);
+  }, [
+    styles,
+    theme,
+    isWaiting,
+    startRun,
+    isRegistering,
+    registerKey,
+    canUseMessaging,
+  ]);
 
   // Render empty state. Memoized: an unstable component identity makes
   // VirtualizedList remount the empty subtree (and its GlassButton animations)

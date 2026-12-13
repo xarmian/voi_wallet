@@ -141,6 +141,8 @@ jest.mock('@/services/walletconnect/postQuantumDappWarning', () => ({
   acknowledgePostQuantumDappWarning: async () => {},
 }));
 
+import { deriveChatKey } from '@/services/messaging/chatKeys';
+import { buildRegistrationGroup } from '@/services/messaging/registration';
 import { useNetworkStore } from '@/store/networkStore';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import UniversalTransactionSigningScreen from '../UniversalTransactionSigningScreen';
@@ -274,6 +276,32 @@ describe('wallet-built fees on the review', () => {
     expect(params.reviewedPostQuantumSigners).toEqual([F]);
     expect(params.sessionBinding).toBeNull();
     expect(params).not.toHaveProperty('dappTransactions');
+  });
+
+  it('a chat key group: both payments are listed and signed at the fees it was built with', async () => {
+    const built = await buildRegistrationGroup({
+      account: F,
+      auth: F,
+      next: deriveChatKey(new Uint8Array(32).fill(1), 'falcon1024', F),
+      scheme: 'falcon1024',
+    });
+    expect(built.fees).toBe(6000n);
+    const view = await renderScreen(built.transactions, F);
+    await waitFor(() =>
+      expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
+    );
+    expect(view.getAllByText(/Post-quantum key/)).toHaveLength(2);
+    expect(view.getByText(/voi-msg-key:v1:/)).toBeTruthy();
+    expect(view.getByText(/voi-msg-key:v3:/)).toBeTruthy();
+    expect(view.queryByTestId('pq-fee-adjusted-banner')).toBeNull();
+    expect(view.queryByTestId('pq-fee-blocked-banner')).toBeNull();
+
+    await pressSign(view);
+    const params = mockModalProps.request.walletConnectParams;
+    expect(params.walletBuiltFees).toBe(true);
+    expect(params.transactions.map((e: { txn: string }) => e.txn)).toEqual(
+      built.transactions
+    );
   });
 
   it('a retry after the registration is used up says the review expired', async () => {

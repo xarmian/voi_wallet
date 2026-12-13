@@ -63,6 +63,9 @@ jest.mock('@/store/experimentalStore', () => ({
 jest.mock('../useMessagingSigner', () => ({
   useMessagingSigner: () => ({ canUseMessaging: true }),
 }));
+jest.mock('../useChatKeyRegistration', () => ({
+  useChatKeyRegistration: () => ({ start: jest.fn(), isBusy: false }),
+}));
 jest.mock('../MessagingSignerNotice', () => ({
   MessagingSignerNotice: () => null,
 }));
@@ -77,6 +80,7 @@ jest.mock('@/services/messaging', () => ({
     getMessageFee: (address: string) => mockGetMessageFee(address),
     sendMessage: (request: unknown) => mockSendMessage(request),
   },
+  checkPendingRegistration: async () => 'none',
   isMessagingKeyRegistered: async () => true,
 }));
 jest.mock('@react-navigation/native', () => ({

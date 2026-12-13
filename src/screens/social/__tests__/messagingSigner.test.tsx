@@ -52,8 +52,11 @@ const mockMessages = {
   markThreadAsRead: jest.fn(),
   startPolling: jest.fn(),
   stopPolling: jest.fn(),
-  registerMessagingKey: jest.fn(),
 };
+const mockRegister = jest.fn();
+jest.mock('../useChatKeyRegistration', () => ({
+  useChatKeyRegistration: () => ({ start: mockRegister, isBusy: false }),
+}));
 const mockFriends = {
   friends: [{ address: 'FRIEND', envoiName: 'Friend' }],
   isInitialized: true,
@@ -120,6 +123,7 @@ jest.mock('@/utils/address', () => ({
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => () => null);
 jest.mock('@/services/envoi', () => ({}));
 jest.mock('@/services/messaging', () => ({
+  checkPendingRegistration: async () => 'none',
   isMessagingKeyRegistered: async () => true,
 }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
@@ -366,26 +370,12 @@ it('does not sync or poll when Inbox registration resolves after blur (TASK-462)
   view.unmount();
 });
 
-it('fetches threads after registration; the store rejects a stale account (TASK-462)', async () => {
+it('Enable Messaging starts a registration', async () => {
   mockMessages.isKeyRegistered = false;
-  let finish!: (txId: string) => void;
-  mockMessages.registerMessagingKey.mockReturnValueOnce(
-    new Promise((done) => {
-      finish = done;
-    })
-  );
   const view = await render(<MessagesInboxScreen />);
-  mockMessages.fetchAllThreads.mockClear();
-  await act(async () => {
-    fireEvent.press(view.getByText('Enable Messaging:false'));
-  });
-  expect(mockMessages.registerMessagingKey).toHaveBeenCalledWith('SOURCE');
-
-  await act(async () => finish('TXID'));
-
-  expect(
-    mockMessages.fetchAllThreads.mock.calls.map(([address]) => address)
-  ).toEqual(['SOURCE']);
+  expect(mockRegister).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByText('Enable Messaging:false'));
+  expect(mockRegister).toHaveBeenCalledTimes(1);
   view.unmount();
 });
 
@@ -406,7 +396,7 @@ describe.each([
     expect(view.getByText(PROMPT)).toBeTruthy();
     expect(view.getByText('Switch')).toBeTruthy();
     expect(view.queryByText(content)).toBeNull();
-    expect(mockMessages.registerMessagingKey).not.toHaveBeenCalled();
+    expect(mockRegister).not.toHaveBeenCalled();
     view.unmount();
   });
 
