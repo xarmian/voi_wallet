@@ -930,7 +930,7 @@ describe('a sent message that was not confirmed in time', () => {
     'is confirmed by %s that shows nothing new (MIMIR up: %s)',
     async (_name, mimirUp, read) => {
       mockMimirUp = mimirUp;
-      held(1);
+      held(1, { fee: 3_000 });
       // The chain has these two as well, but they aren't waiting for it.
       held(2, { status: 'failed' });
       held(3, { direction: 'received' });
@@ -951,6 +951,8 @@ describe('a sent message that was not confirmed in time', () => {
       const thread = store().threads[FRIEND.addr];
       expect(statuses(thread)).toEqual(expected);
       expect(thread.lastMessage).toBe(thread.messages[4]);
+      // It keeps the fee it was sent with.
+      expect(thread.messages[0].fee).toBe(3_000);
       const saved = JSON.parse((await savedThreads())!)[FRIEND.addr];
       expect(statuses(saved)).toEqual(expected);
       expect(saved.lastMessage.status).toBe('confirmed');

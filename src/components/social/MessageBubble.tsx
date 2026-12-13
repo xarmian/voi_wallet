@@ -16,7 +16,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
-import { Message, MESSAGE_FEE_MICRO } from '@/services/messaging/types';
+import { Message } from '@/services/messaging/types';
 
 interface MessageBubbleProps {
   message: Message;
@@ -146,10 +146,8 @@ export default function MessageBubble({
     return new Date(timestamp).toLocaleString();
   };
 
-  const formatFee = (fee?: number): string => {
-    const feeValue = fee || MESSAGE_FEE_MICRO;
-    return `${(feeValue / 1_000_000).toFixed(6)} VOI`;
-  };
+  const formatFee = (fee: number): string =>
+    `${(fee / 1_000_000).toFixed(6)} VOI`;
 
   return (
     <View
@@ -240,7 +238,7 @@ export default function MessageBubble({
               </Text>
             </View>
 
-            {message.fee && (
+            {message.fee !== undefined && (
               <View style={styles.detailsRow}>
                 <Text
                   style={[

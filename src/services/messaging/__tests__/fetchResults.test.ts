@@ -92,7 +92,7 @@ const serve = (source: string, rows: Row[]) => {
     paymentTransaction: { receiver },
     confirmedRound: BigInt(round),
     roundTime: time,
-    fee: 1_000n,
+    fee: 1_500n,
     note: new TextEncoder().encode(text),
   }));
 };
@@ -141,7 +141,8 @@ describe.each(['MIMIR', 'the indexer'])('from %s', (source) => {
           timestamp: 498_000,
           status: 'confirmed',
           confirmedRound: 97,
-          fee: 1_000,
+          // MIMIR gives no fee, and what it was can't be told from here.
+          fee: source === 'MIMIR' ? undefined : 1_500,
         },
         payload: expect.objectContaining({ v: 2, epk: expect.any(String) }),
       },

@@ -50,8 +50,8 @@ export interface Message {
    * sync cursor. Undefined for indexer-sourced or locally-pending messages.
    */
   sourceId?: number;
-  /** Transaction fee paid in microVOI */
-  fee: number;
+  /** Transaction fee paid in microVOI. Missing when the source has none. */
+  fee?: number;
   /**
    * Set on a local placeholder whose send may have landed but returned no
    * txid (TASK-454). With no txid there is no identity to match on chain, so
@@ -191,9 +191,6 @@ export const KEY_REGISTRATION_PREFIX = 'voi-msg-key:v1:';
 
 /** Maximum message length (accounting for encryption overhead) */
 export const MAX_MESSAGE_LENGTH = 850;
-
-/** Transaction fee for sending a message (0.001 VOI in microVOI) */
-export const MESSAGE_FEE_MICRO = 1000;
 
 /** Message fee display string */
 export const MESSAGE_FEE_DISPLAY = '0.001 VOI';

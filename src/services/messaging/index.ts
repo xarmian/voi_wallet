@@ -51,7 +51,6 @@ import {
   RegistrationPendingError,
   SendMessageRequest,
   SendMessageResult,
-  MESSAGE_FEE_MICRO,
   MESSAGING_KEY_CACHE_TTL_MS,
 } from './types';
 import {
@@ -200,7 +199,6 @@ function mimirRows(rows: MimirMessage[]): ChatRow[] {
       timestamp: row.timestamp * 1000, // Convert seconds to ms
       confirmedRound: row.round,
       sourceId: row.id, // MIMIR ingestion id -> durable sync cursor
-      fee: MESSAGE_FEE_MICRO,
     }));
 }
 
@@ -217,7 +215,7 @@ function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
       confirmedRound: txn.confirmedRound
         ? Number(txn.confirmedRound)
         : undefined,
-      fee: txn.fee ? Number(txn.fee) : MESSAGE_FEE_MICRO,
+      fee: txn.fee === undefined ? undefined : Number(txn.fee),
     };
   });
 }
