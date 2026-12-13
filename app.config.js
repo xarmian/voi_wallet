@@ -8,6 +8,7 @@ const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
 const withImageColorsJvmTarget = require('./plugins/withImageColorsJvmTarget');
 const withExpoUpdatesEmbeddedAssetWins = require('./plugins/withExpoUpdatesEmbeddedAssetWins');
+const withAsyncStorageReadErrorKeepsKey = require('./plugins/withAsyncStorageReadErrorKeepsKey');
 
 // One source of truth for the marketing version (PLAN-375): package.json.
 // runtimeVersion uses the appVersion policy, so changing package.json's
@@ -332,6 +333,10 @@ export default {
       // in-place update from a build whose node_modules layout differed).
       // Throws if expo-updates changes.
       withExpoUpdatesEmbeddedAssetWins,
+      // iOS: an AsyncStorage key stays in the manifest when its file exists but
+      // cannot be read (one failed read otherwise loses the stored value for
+      // good). Throws if AsyncStorage changes.
+      withAsyncStorageReadErrorKeepsKey,
     ]
   }
 };
