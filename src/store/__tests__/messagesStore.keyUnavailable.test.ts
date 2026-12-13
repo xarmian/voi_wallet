@@ -13,7 +13,13 @@ const mockRegisterKey = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    getKeyRing: jest.fn(async () => ({ complete: true, revoked: false })),
+    getKeyRing: jest.fn(async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    })),
     isKeyRegistered: (...args: unknown[]) => mockIsKeyRegistered(...args),
     fetchAllConversations: (...args: unknown[]) =>
       mockFetchAllConversations(...args),
@@ -70,6 +76,8 @@ beforeEach(async () => {
   mockIsKeyRegistered.mockReset();
   mockFetchAllConversations.mockReset().mockResolvedValue({
     conversations: new Map(),
+    failed: [],
+    confirmedIds: [],
     stop: 'complete',
     maxId: null,
   });

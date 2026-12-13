@@ -36,6 +36,8 @@ export interface KeyRing {
   scheme: ChatKeyScheme;
   current: RingKey;
   previous: readonly RingKey[];
+  /** The public key of the old signature-derived key, if it is in the ring. */
+  signaturePk?: string;
   /** The records were read in full and all that can be recovered here was. */
   complete: boolean;
   /** The public keys the account has registered. */

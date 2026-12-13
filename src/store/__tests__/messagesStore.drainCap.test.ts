@@ -126,11 +126,18 @@ describe('messagesStore: a drain stopped at the page cap advances the cursor (TA
     jest
       .spyOn(MessagingService, 'isKeyRegistered')
       .mockResolvedValue(true as never);
-    jest
-      .spyOn(MessagingService, 'getKeyRing')
-      .mockResolvedValue({ complete: true, revoked: false } as never);
+    jest.spyOn(MessagingService, 'getKeyRing').mockResolvedValue({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(['K']),
+      complete: true,
+      revoked: false,
+    } as never);
     // An existing cursor, so the sync drains incrementally (null = bootstrap).
-    useMessagesStore.setState({ currentUserAddress: ADDRESS, committedId: 0 });
+    useMessagesStore.setState({
+      currentUserAddress: ADDRESS,
+      syncState: { cursor: 0, keys: ['K'] },
+    });
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -140,13 +147,31 @@ describe('messagesStore: a drain stopped at the page cap advances the cursor (TA
     await store().fetchAllThreads(ADDRESS);
     expect(store().lastError).toBeNull();
     // Cap stop: pages 1..3 fetched rows 1..300.
-    expect(store().committedId).toBe(TEST_CAP_PAGES * LIMIT);
+    expect(store().syncState.cursor).toBe(TEST_CAP_PAGES * LIMIT);
 
     mockGtBounds = [];
     await store().fetchAllThreads(ADDRESS);
     // The second sync's first page starts at the advanced cursor, not at 0.
     expect(mockGtBounds[0]).toBe(TEST_CAP_PAGES * LIMIT);
     // 150 rows left: a short page, a complete drain, the newest row reached.
-    expect(store().committedId).toBe(NEWEST);
+    expect(store().syncState.cursor).toBe(NEWEST);
+  });
+
+  it('a sync sent back to the start by a new key goes on from the cap too', async () => {
+    const store = () => useMessagesStore.getState();
+    useMessagesStore.setState({ syncState: { cursor: NEWEST, keys: [] } });
+
+    await store().fetchAllThreads(ADDRESS);
+    expect(mockGtBounds[0]).toBe(0);
+    expect(store().syncState).toEqual({
+      cursor: TEST_CAP_PAGES * LIMIT,
+      keys: ['K'],
+      floor: NEWEST,
+    });
+
+    mockGtBounds = [];
+    await store().fetchAllThreads(ADDRESS);
+    expect(mockGtBounds[0]).toBe(TEST_CAP_PAGES * LIMIT);
+    expect(store().syncState.cursor).toBe(NEWEST);
   });
 });

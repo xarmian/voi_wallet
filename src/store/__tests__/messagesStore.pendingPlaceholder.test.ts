@@ -12,7 +12,13 @@ const mockFetchAllConversations = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    getKeyRing: jest.fn(async () => ({ complete: true, revoked: false })),
+    getKeyRing: jest.fn(async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    })),
     isKeyRegistered: jest.fn(async () => true),
     fetchMessages: async (...args: unknown[]) => ({
       messages: await mockFetchMessages(...args),
@@ -100,6 +106,8 @@ describe('messagesStore pending placeholders (TASK-454)', () => {
     mockFetchMessages.mockReset().mockResolvedValue([]);
     mockFetchAllConversations.mockReset().mockResolvedValue({
       conversations: new Map(),
+      failed: [],
+      confirmedIds: [],
       stop: 'complete',
       maxId: null,
     });

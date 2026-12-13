@@ -88,9 +88,13 @@ describe('messagesStore: stalled messaging requests release the sync guard', () 
     jest
       .spyOn(MessagingService, 'isKeyRegistered')
       .mockResolvedValue(true as never);
-    jest
-      .spyOn(MessagingService, 'getKeyRing')
-      .mockResolvedValue({ complete: true, revoked: false } as never);
+    jest.spyOn(MessagingService, 'getKeyRing').mockResolvedValue({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    } as never);
   });
   afterEach(() => {
     jest.useRealTimers();

@@ -29,7 +29,13 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     isKeyRegistered: (address: string) => mockRegistered(address),
-    getKeyRing: async () => ({ complete: true, revoked: false }),
+    getKeyRing: async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    }),
     fetchMessages: async (...args: unknown[]) => ({
       messages: await mockFetchMessages(...args),
     }),
@@ -239,6 +245,8 @@ beforeEach(async () => {
   mockFetchMessages.mockReset().mockResolvedValue([]);
   mockFetchAllConversations.mockReset().mockResolvedValue({
     conversations: new Map(),
+    failed: [],
+    confirmedIds: [],
     stop: 'complete',
     maxId: null,
   });

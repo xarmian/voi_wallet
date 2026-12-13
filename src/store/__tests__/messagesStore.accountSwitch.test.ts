@@ -14,7 +14,13 @@ const mockRegisterKey = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    getKeyRing: jest.fn(async () => ({ complete: true, revoked: false })),
+    getKeyRing: jest.fn(async () => ({
+      current: { pk: 'K' },
+      previous: [],
+      registered: new Set(),
+      complete: true,
+      revoked: false,
+    })),
     isKeyRegistered: (...args: unknown[]) => mockIsKeyRegistered(...args),
     fetchMessages: async (...args: unknown[]) => ({
       messages: await mockFetchMessages(...args),
@@ -114,9 +120,13 @@ function holdWriteOf(
   };
 }
 
+const SYNC_KEY = `@messages/sync/${A}`;
+// Where older versions saved the cursor.
 const CURSOR_KEY = `@messages/committedid/${A}`;
 const drain = (maxId: number, messages: Message[]) => ({
   conversations: new Map([[FA, messages]]),
+  failed: [],
+  confirmedIds: [],
   stop: 'complete',
   maxId,
 });
@@ -158,6 +168,8 @@ describe('messagesStore account switches (TASK-460)', () => {
     mockIsKeyRegistered.mockReset().mockResolvedValue(true);
     mockFetchAllConversations.mockReset().mockResolvedValue({
       conversations: new Map(),
+      failed: [],
+      confirmedIds: [],
       stop: 'complete',
       maxId: null,
     });
@@ -361,6 +373,7 @@ describe('messagesStore account switches (TASK-460)', () => {
     }
 
     expect(await AsyncStorage.getItem(CURSOR_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(SYNC_KEY)).toBeNull();
   });
 
   // Codex pass A #5: a drain from cursor 100 that lands after a clear and
@@ -368,7 +381,7 @@ describe('messagesStore account switches (TASK-460)', () => {
   it('drops a drain whose starting cursor moved under it (clear, then reload A)', async () => {
     await AsyncStorage.setItem(CURSOR_KEY, JSON.stringify(100));
     await switchTo(A);
-    expect(store().committedId).toBe(100);
+    expect(store().syncState.cursor).toBe(100);
     const response = deferred<ReturnType<typeof drain>>();
     mockFetchAllConversations.mockReturnValueOnce(response.promise);
     const sync = store().fetchAllThreads(A);
@@ -379,8 +392,9 @@ describe('messagesStore account switches (TASK-460)', () => {
     response.resolve(drain(500, [msg('A-NEW', FA, 2000)]));
     await sync;
 
-    expect(store().committedId).toBeNull();
+    expect(store().syncState.cursor).toBeNull();
     expect(await AsyncStorage.getItem(CURSOR_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(SYNC_KEY)).toBeNull();
     expect(memoryIds()).toEqual([]);
   });
 

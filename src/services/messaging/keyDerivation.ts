@@ -155,6 +155,7 @@ export function ringOf(held: HeldRing, complete = held.complete): KeyRing {
       ...held.recovered,
       ...(held.signatureKey ? [held.signatureKey] : []),
     ],
+    signaturePk: held.signatureKey?.pk,
     complete,
     registered,
     get revoked() {

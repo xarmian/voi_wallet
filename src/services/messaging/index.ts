@@ -190,11 +190,15 @@ function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
   });
 }
 
-/** Open the messages in `rows`. Any other note is ignored. */
+/**
+ * Open the messages in `rows`. Any other note is ignored, and so is a message
+ * in `held`, by ID.
+ */
 function openRows(
   rows: ChatRow[],
   userAddress: string,
-  ring: KeyRing
+  ring: KeyRing,
+  held?: ReadonlySet<string>
 ): OpenedRows {
   const opened: OpenedRows = { messages: [], failed: [], confirmedIds: [] };
   for (const row of rows) {
@@ -206,7 +210,7 @@ function openRows(
     const isSent = sender === userAddress;
     if (isSent) opened.confirmedIds.push(row.id);
     // Only the receiver's keys open a message.
-    if (isSent && receiver !== userAddress) continue;
+    if ((isSent && receiver !== userAddress) || held?.has(row.id)) continue;
 
     const message: Omit<Message, 'content'> = {
       ...rest,
@@ -224,7 +228,7 @@ function openRows(
   return opened;
 }
 
-/** The messages by conversation partner, in the order given. */
+/** The messages by conversation partner, oldest first. */
 function byFriend({ messages, failed, confirmedIds }: OpenedRows) {
   const conversations = new Map<string, Message[]>();
   for (const message of messages) {
@@ -547,6 +551,7 @@ export class MessagingService {
    * @param limit - Maximum number of messages to fetch
    * @param afterId - MIMIR ingestion id to sync after (incremental). Undefined
    *   bootstraps from the newest window.
+   * @param held - IDs of messages already read, which are left out
    * @returns `conversations` (friend address -> messages); `failed` and
    *   `confirmedIds`, what they leave out; `stop`, why the
    *   drain ended ('complete', 'page-cap', or 'stalled-cursor'; see
@@ -559,7 +564,8 @@ export class MessagingService {
     userAddress: string,
     ring: KeyRing,
     limit = 100,
-    afterId?: number
+    afterId?: number,
+    held?: ReadonlySet<string>
   ): Promise<FetchedConversations> {
     const supabase = getSupabaseClient();
 
@@ -574,7 +580,7 @@ export class MessagingService {
           );
 
         return {
-          ...byFriend(openRows(mimirRows(messages), userAddress, ring)),
+          ...byFriend(openRows(mimirRows(messages), userAddress, ring, held)),
           stop,
           maxId,
         };
@@ -584,7 +590,30 @@ export class MessagingService {
     }
 
     // Fallback to indexer
-    return this.fetchAllConversationsFromIndexer(userAddress, ring, limit);
+    return this.fetchAllConversationsFromIndexer(
+      userAddress,
+      ring,
+      limit,
+      held
+    );
+  }
+
+  /** Try what failed in a fetch again, with a newer ring. */
+  retryFailed(
+    { conversations, failed, confirmedIds, ...fetched }: FetchedConversations,
+    ring: KeyRing
+  ): FetchedConversations {
+    const messages = [...conversations.values()].flat();
+    const stillFailed = failed.filter(({ message, payload }) => {
+      const content = decryptWithRing(payload, ring);
+      if (content !== null) messages.push({ ...message, content });
+      return content === null;
+    });
+    messages.sort((a, b) => a.timestamp - b.timestamp);
+    return {
+      ...byFriend({ messages, failed: stillFailed, confirmedIds }),
+      ...fetched,
+    };
   }
 
   /**
@@ -675,7 +704,8 @@ export class MessagingService {
   private async fetchAllConversationsFromIndexer(
     userAddress: string,
     ring: KeyRing,
-    limit: number
+    limit: number,
+    held?: ReadonlySet<string>
   ): Promise<FetchedConversations> {
     const networkService = NetworkService.getInstance(messagingNetworkId());
     const indexer = networkService.getIndexerClient();
@@ -697,7 +727,7 @@ export class MessagingService {
     );
     const rows = indexerRows(response.transactions || []);
     return {
-      ...byFriend(openRows(rows, userAddress, ring)),
+      ...byFriend(openRows(rows, userAddress, ring, held)),
       stop: 'complete',
       maxId: null,
     };

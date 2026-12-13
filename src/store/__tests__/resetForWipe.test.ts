@@ -63,7 +63,7 @@ describe('messages', () => {
       isInitialized: true,
       isKeyRegistered: true,
       keyCheckedAddress: ADDRESS,
-      committedId: 42,
+      syncState: { cursor: 42, keys: ['K'], floor: 7 },
       hiddenThreads: new Set(['F']),
       showHiddenThreads: true,
       pollingInterval: interval,
@@ -73,7 +73,7 @@ describe('messages', () => {
     const state = useMessagesStore.getState();
     expect(state.threads).toEqual({});
     expect(state.currentUserAddress).toBeNull();
-    expect(state.committedId).toBeNull();
+    expect(state.syncState).toEqual({ cursor: null });
     expect(state.hiddenThreads.size).toBe(0);
     expect(state.isKeyRegistered).toBeNull();
     expect(state.keyCheckedAddress).toBeNull();

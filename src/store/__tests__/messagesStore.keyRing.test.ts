@@ -10,6 +10,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 let mockMe = '';
+let mockFriend = '';
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: {
     getState: () => ({
@@ -23,31 +24,52 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/services/wallet', () => ({
   MultiAccountWalletService: {
     getCurrentWallet: async () => ({
-      accounts: [{ id: 'me', address: mockMe, type: 'standard' }],
+      // FRIEND's key is here too, so that the account can be rekeyed to it.
+      accounts: [
+        { id: 'me', address: mockMe, type: 'standard' },
+        { id: 'friend', address: mockFriend, type: 'standard' },
+      ],
     }),
   },
 }));
 const mockGetPrivateKey = jest.fn();
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
-  AccountSecureStorage: { getPrivateKey: () => mockGetPrivateKey() },
+  AccountSecureStorage: {
+    getPrivateKey: (id: string) => mockGetPrivateKey(id),
+  },
 }));
 jest.mock('@/services/transactions', () => ({ TransactionService: {} }));
 
 let mockRows: ReturnType<typeof rowOf>[] = [];
 let mockMimirUp = true;
-let mockDuringFetch = () => {};
+let mockDuringFetch: () => unknown = () => {};
+/** Where each fetch from MIMIR started: after an id, or at the newest row. */
+let mockFetches: (number | 'newest')[] = [];
 jest.mock('@/services/supabase', () => ({
   getSupabaseClient: () => {
-    let afterId = 0;
+    let afterId: number | undefined;
+    let beforeRound = Infinity;
+    let limit = 0;
     const query: Record<string, unknown> = {};
-    for (const method of 'schema from select or order limit lt'.split(' '))
+    for (const method of 'schema from select or order'.split(' '))
       query[method] = () => query;
     query.gt = (_column: string, id: number) => ((afterId = id), query);
-    query.then = (resolve: (result: unknown) => void) => {
-      mockDuringFetch();
+    query.lt = (_column: string, round: number) => (
+      (beforeRound = round),
+      query
+    );
+    query.limit = (rows: number) => ((limit = rows), query);
+    query.then = async (resolve: (result: unknown) => void) => {
+      const after = afterId;
+      mockFetches.push(after ?? 'newest');
+      await mockDuringFetch();
+      const rows = mockRows
+        .filter(({ round }) => round < beforeRound)
+        .sort((a, b) => (after === undefined ? b.round - a.round : a.id - b.id))
+        .filter(({ id }) => after === undefined || id > after);
       resolve(
         mockMimirUp
-          ? { data: mockRows.filter(({ id }) => id > afterId), error: null }
+          ? { data: rows.slice(0, limit), error: null }
           : { data: null, error: { message: 'down' } }
       );
     };
@@ -56,7 +78,9 @@ jest.mock('@/services/supabase', () => ({
 }));
 
 let mockRecords: unknown[] = [];
+let mockRecordReads = 0;
 let mockIndexerUp = true;
+let mockAuth: string | undefined;
 jest.mock('@/services/network', () => {
   const search = (answer: () => unknown[]) => () => {
     const query: Record<string, unknown> = {};
@@ -69,11 +93,14 @@ jest.mock('@/services/network', () => {
     return query;
   };
   const indexer = {
-    searchForTransactions: search(() => mockRecords),
+    searchForTransactions: search(() => (mockRecordReads++, mockRecords)),
     lookupAccountTransactions: search(() => mockRows.map(mockTxnOf)),
   };
   const network = {
-    getAccountRekeyInfo: async () => ({ isRekeyed: false }),
+    getAccountRekeyInfo: async () => ({
+      isRekeyed: !!mockAuth,
+      authAddress: mockAuth,
+    }),
     getIndexerClient: () => indexer,
   };
   return { NetworkService: { getInstance: () => network } };
@@ -99,6 +126,7 @@ import {
   deriveSignatureKey,
 } from '@/services/messaging/keyDerivation';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { redactKeyName } from '@/services/wipe/allowList';
 import { useMessagesStore } from '@/store/messagesStore';
 
 const ME = makeAccount('store-key-ring:me');
@@ -142,8 +170,15 @@ const store = () => useMessagesStore.getState();
 const sync = () => store().fetchAllThreads(ME.addr);
 const shown = () => store().threads[FRIEND.addr]?.messages ?? [];
 const texts = () => shown().map(({ content }) => content);
-const savedCursor = () =>
-  AsyncStorage.getItem(`@messages/committedid/${ME.addr}`);
+const SYNC_KEY = `@messages/sync/${ME.addr}`;
+const savedSync = async () =>
+  JSON.parse((await AsyncStorage.getItem(SYNC_KEY)) ?? 'null');
+const savedCursor = async () => {
+  const saved = await savedSync();
+  return saved
+    ? String(saved.cursor)
+    : AsyncStorage.getItem(`@messages/committedid/${ME.addr}`);
+};
 const savedThreads = () => AsyncStorage.getItem(`@messages/${ME.addr}`);
 /** What AuthContext does on a lock. */
 const lock = () => {
@@ -156,7 +191,7 @@ const restart = () => {
   useMessagesStore.setState({
     threads: {},
     currentUserAddress: null,
-    committedId: null,
+    syncState: { cursor: null },
   });
   return store().loadCachedThreads(ME.addr);
 };
@@ -167,15 +202,38 @@ const startFrom = async (cursor: number) => {
   );
   await restart();
 };
-/** The account moved from `carriedKey` to `newKey`, and carried the old one. */
-async function carryKey() {
+/**
+ * The account moved from `carriedKey` to `newKey`, and carried the old one
+ * unless `isCarried` is false.
+ */
+async function carryKey(isCarried = true) {
   const prev = await sealPrevious(carriedKey.secretKey, newKey.secretKey);
-  const v3 = { m: 'ed25519', pk: newKey.pk, auth: ME.addr, prev };
   mockRecords = [
-    recordOf(1, `voi-msg-key:v1:${carriedKey.pk}`),
-    recordOf(2, `voi-msg-key:v1:${newKey.pk}`),
-    recordOf(3, `voi-msg-key:v3:${encodeBase64(utf8(JSON.stringify(v3)))}`),
+    recordOf(1, `voi-msg-key:v1:${oldKey.pk}`),
+    recordOf(2, `voi-msg-key:v1:${carriedKey.pk}`),
+    ...registrationOf(newKey, ME, 3, isCarried ? prev : undefined),
   ];
+}
+/** A registration of `key`, signed by `auth`, in the two rounds from `round`. */
+const registrationOf = (
+  { pk }: RingKey,
+  auth: typeof ME,
+  round: number,
+  prev?: object
+) => {
+  const v3 = { m: 'ed25519', pk, auth: auth.addr, prev };
+  return [
+    `voi-msg-key:v1:${pk}`,
+    `voi-msg-key:v3:${encodeBase64(utf8(JSON.stringify(v3)))}`,
+  ].map((note, i) => ({
+    ...recordOf(round + i, note),
+    authAddr: auth === ME ? undefined : auth.addr,
+  }));
+};
+async function damaged(id: number) {
+  const payload = await encryptMessageV2('x', FRIEND.pk, oldKey.publicKey);
+  payload.c = encodeBase64(new Uint8Array(40));
+  return rowOf(id, FRIEND, ME, createMessageNoteV2(payload));
 }
 
 let now: number;
@@ -188,7 +246,13 @@ beforeEach(async () => {
   jest.spyOn(MessagingService, 'isKeyRegistered').mockResolvedValue(true);
   now = 1_000_000_000;
   mockMe = ME.addr;
-  mockGetPrivateKey.mockImplementation(async () => ME.sk.slice());
+  mockFriend = FRIEND.addr;
+  mockAuth = undefined;
+  mockFetches = [];
+  mockRecordReads = 0;
+  mockGetPrivateKey.mockImplementation(async (id) =>
+    (id === 'me' ? ME : FRIEND).sk.slice()
+  );
   mockRows = [];
   mockRecords = [recordOf(1, `voi-msg-key:v1:${oldKey.pk}`)];
   mockMimirUp = mockIndexerUp = true;
@@ -209,7 +273,7 @@ describe('a lock while messages are fetched', () => {
       await sync();
       expect(store()).toMatchObject({
         threads: {},
-        committedId: cursor,
+        syncState: { cursor },
         isLoading: false,
         lastError: null,
       });
@@ -254,7 +318,7 @@ describe('a message that no key opens', () => {
     mockIndexerUp = false;
     await sync();
     expect(texts()).toEqual(['message 3']);
-    expect(store().committedId).toBe(1);
+    expect(store().syncState.cursor).toBe(1);
     expect(await savedCursor()).toBe('1');
 
     mockIndexerUp = true;
@@ -275,7 +339,8 @@ describe('a message that no key opens', () => {
     mockIndexerUp = true;
     await restart();
     expect(texts()).toContain('message 3');
-    expect(store().committedId).toBeNull();
+    // So the next sync starts over, and not at the newest messages.
+    expect(store().syncState.cursor).toBe(0);
     await sync();
     expect(texts()).toEqual(['message 1', 'message 2', 'message 3']);
     expect(await savedCursor()).toBe('3');
@@ -283,13 +348,11 @@ describe('a message that no key opens', () => {
 
   it('is passed when every key was tried, so one damaged message cannot stop a sync', async () => {
     await startFrom(1);
-    const payload = await encryptMessageV2('x', FRIEND.pk, oldKey.publicKey);
-    payload.c = encodeBase64(new Uint8Array(40));
-    const damaged = rowOf(3, FRIEND, ME, createMessageNoteV2(payload));
-    mockRows = [await received(2, oldKey), damaged, await received(4, oldKey)];
+    mockRows = [await received(2, oldKey), await damaged(3)];
+    mockRows.push(await received(4, oldKey));
     await sync();
     expect(texts()).toEqual(['message 2', 'message 4']);
-    expect(store().committedId).toBe(4);
+    expect(store().syncState.cursor).toBe(4);
     expect(await savedCursor()).toBe('4');
   });
 });
@@ -337,4 +400,269 @@ describe('an account with only the old registration', () => {
       ).toEqual([message(1), message(2)]);
     }
   );
+});
+
+/** How often a sync was sent back to the start, on disk. */
+const rewinds = () =>
+  jest
+    .mocked(AsyncStorage.setItem)
+    .mock.calls.filter(
+      ([key, value]) => key === SYNC_KEY && JSON.parse(value).cursor === 0
+    ).length;
+const disk = (): Record<string, string> => ({
+  ...(AsyncStorage as unknown as Record<string, Record<string, string>>)
+    .__INTERNAL_MOCK_STORAGE__,
+});
+const readAgain = () => (now += 30 * 60_000);
+
+describe('a key the account turns out to have', () => {
+  /** Message 2 was passed before the key that opens it was known. */
+  async function passMessage2() {
+    mockRows = [await received(1, oldKey), await received(2, carriedKey)];
+    mockRows.push(await received(3, oldKey));
+    await sync();
+    expect(texts()).toEqual(['message 1', 'message 3']);
+    expect(await savedSync()).toEqual({ cursor: 3, keys: [oldKey.pk] });
+    await store().markThreadAsRead(FRIEND.addr, ME.addr);
+    await carryKey();
+    mockRows.push(await received(4, newKey));
+    readAgain();
+    mockFetches = [];
+    jest.mocked(AsyncStorage.setItem).mockClear();
+  }
+  const all = [1, 2, 3, 4].map((id) => `message ${id}`);
+  const synced = {
+    cursor: 4,
+    keys: [oldKey.pk, newKey.pk, carriedKey.pk],
+    floor: 3,
+  };
+
+  it('brings back the earlier messages it opens, once', async () => {
+    await passMessage2();
+    await sync();
+    expect(texts()).toEqual(all);
+    expect(mockFetches).toEqual([0]);
+    expect(await savedSync()).toEqual(synced);
+
+    readAgain();
+    await sync();
+    expect(mockFetches).toEqual([0, 4]);
+    expect(rewinds()).toBe(1);
+  });
+
+  it('loses nothing and goes back once, wherever the app stops', async () => {
+    await passMessage2();
+    const disks = [disk()];
+    const setItem = jest.mocked(AsyncStorage.setItem);
+    const write = setItem.getMockImplementation()!;
+    setItem.mockImplementation(async (...args) => {
+      await write(...args);
+      disks.push(disk());
+    });
+    await sync();
+    setItem.mockImplementation(write);
+    const cursors = disks.map((d) => d[SYNC_KEY] && JSON.parse(d[SYNC_KEY]));
+    expect(cursors.map(({ cursor }) => cursor)).toEqual([3, 0, 0, 4]);
+
+    for (const [i, saved] of disks.entries()) {
+      await AsyncStorage.clear();
+      await AsyncStorage.multiSet(Object.entries(saved));
+      await restart();
+      setItem.mockClear();
+      await sync();
+      expect(texts()).toEqual(all);
+      expect(await savedSync()).toEqual(synced);
+      expect(rewinds()).toBe(i === 0 ? 1 : 0);
+    }
+  });
+
+  const other = async (address: string) => {
+    mockMe = address;
+    await store().loadCachedThreads(address);
+  };
+  it.each<[string, () => unknown, object]>([
+    ['a lock', lock, synced],
+    ['a clear', () => store().clearCache(), { ...synced, floor: undefined }],
+    [
+      'a switch to another account and back',
+      () => other(FRIEND.addr).then(() => other(ME.addr)),
+      synced,
+    ],
+    ['a second sync', sync, synced],
+  ])(
+    'comes back in the next sync after %s between going back and fetching',
+    async (_event, happens, after) => {
+      await passMessage2();
+      let atFetch: unknown;
+      mockDuringFetch = async () => {
+        mockDuringFetch = () => {};
+        atFetch = await savedSync();
+        await happens();
+      };
+      await sync();
+      expect(atFetch).toEqual({ ...synced, cursor: 0 });
+      expect(store().isLoading).toBe(false);
+      AppLockSignal.setUnlocked(true);
+      await sync();
+      expect(texts()).toEqual(all);
+      expect({ floor: undefined, ...(await savedSync()) }).toEqual({
+        ...after,
+        keys: expect.arrayContaining(synced.keys),
+      });
+      expect(rewinds()).toBe(1);
+    }
+  );
+
+  it('is looked for once in a sync when a message fails', async () => {
+    mockRows = [await received(1, oldKey)];
+    await sync();
+    await carryKey();
+    mockRows.push(await received(2, carriedKey), await damaged(3));
+    mockRows.push(await damaged(4));
+    mockRecordReads = 0;
+    await sync();
+    expect(texts()).toEqual(['message 1', 'message 2']);
+    expect(mockRecordReads).toBe(1);
+    expect(await savedCursor()).toBe('4');
+    await sync();
+    expect(mockRecordReads).toBe(1);
+  });
+
+  it('opens what failed in a first sync, without going back', async () => {
+    await store().fetchThreadMessages(ME.addr, FRIEND.addr);
+    await carryKey();
+    mockRows = [await received(2, carriedKey), await received(3, newKey)];
+    mockFetches = [];
+    await sync();
+    expect(texts()).toEqual(['message 2', 'message 3']);
+    expect(mockFetches).toEqual(['newest']);
+    expect(await savedCursor()).toBe('3');
+  });
+
+  it('keeps the cursor back when it could not be looked for', async () => {
+    await store().fetchThreadMessages(ME.addr, FRIEND.addr);
+    await carryKey();
+    mockRows = [await received(2, carriedKey), await received(3, oldKey)];
+    mockIndexerUp = false;
+    await sync();
+    expect(texts()).toEqual(['message 3']);
+    expect(await savedCursor()).toBe('0');
+
+    mockIndexerUp = true;
+    await restart();
+    await sync();
+    expect(texts()).toEqual(['message 2', 'message 3']);
+  });
+
+  it('does not hold the cursor back when it can never be recovered', async () => {
+    await carryKey(false);
+    await startFrom(1);
+    mockRows = [await received(2, carriedKey), await received(3, newKey)];
+    await sync();
+    expect(texts()).toEqual(['message 3']);
+    expect(await savedCursor()).toBe('3');
+  });
+});
+
+describe('an account rekeyed away and back', () => {
+  it('goes back only when a key returns that a message was passed without', async () => {
+    const rekeyTo = async (auth?: typeof ME) => {
+      mockAuth = auth?.addr;
+      mockFetches = [];
+      await sync();
+      return mockFetches[0];
+    };
+    mockRecords = [
+      recordOf(1, `voi-msg-key:v1:${oldKey.pk}`),
+      ...registrationOf(newKey, ME, 2),
+    ];
+    mockRows = [await received(1, newKey)];
+    await sync();
+    mockRecords.push(...registrationOf(carriedKey, FRIEND, 4));
+    mockRows.push(await received(2, carriedKey));
+    expect(await rekeyTo(FRIEND)).toBe(0);
+
+    mockRows.push(await received(3, newKey));
+    expect(await rekeyTo()).toBe(2);
+    expect(await rekeyTo(FRIEND)).toBe(3);
+    expect(await rekeyTo()).toBe(3);
+
+    // An older app still sends to the key of the other auth address.
+    mockRows.push(await received(4, carriedKey));
+    expect(await rekeyTo()).toBe(3);
+    expect(await rekeyTo(FRIEND)).toBe(0);
+    expect(texts()).toHaveLength(4);
+    expect(await rekeyTo()).toBe(4);
+    expect(await rekeyTo(FRIEND)).toBe(4);
+  });
+});
+
+describe('the saved place', () => {
+  it('is the start after a first sync that may miss a key, so none of many new messages is skipped', async () => {
+    const { note } = await received(1, oldKey);
+    const rows = Array.from({ length: 300 }, (_, i) =>
+      rowOf(i + 1, FRIEND, ME, note)
+    );
+    mockRows = rows.slice(0, 150);
+    mockIndexerUp = false;
+    await sync();
+    expect(shown()).toHaveLength(100);
+    expect(mockFetches).toEqual(['newest']);
+    expect(await savedSync()).toEqual({ cursor: 0, keys: [], floor: 150 });
+
+    // Only the newest are read while a key may be missing, not all 150.
+    mockFetches = [];
+    await sync();
+    expect(mockFetches).toEqual(['newest']);
+
+    mockRows = rows;
+    mockIndexerUp = true;
+    await restart();
+    await sync();
+    expect(shown()).toHaveLength(300);
+    expect(await savedCursor()).toBe('300');
+  });
+
+  it('counts as tried with the old key when an older version saved it', async () => {
+    await startFrom(3);
+    mockRows = [await received(1, oldKey), await received(4, oldKey)];
+    mockFetches = [];
+    await sync();
+    expect(mockFetches).toEqual([3]);
+    expect(await savedSync()).toEqual({ cursor: 4, keys: [oldKey.pk] });
+  });
+
+  it('is the start when what was saved is damaged', async () => {
+    mockRows = [await received(1, oldKey)];
+    await sync();
+    await AsyncStorage.setItem(SYNC_KEY, '{');
+    await restart();
+    expect(store().syncState).toEqual({ cursor: 0, keys: [] });
+  });
+
+  it('never passes messages that were not saved', async () => {
+    await startFrom(1);
+    mockRows = [await received(2, oldKey)];
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+    await sync();
+    expect(texts()).toEqual(['message 2']);
+    expect(store().syncState.cursor).toBe(1);
+    expect(await savedCursor()).toBe('1');
+    await sync();
+    expect(await savedCursor()).toBe('2');
+  });
+
+  it('is reported by a wipe without the address', () => {
+    expect(redactKeyName(SYNC_KEY)).toMatch(/^@messages\/sync\/\w{6}…/);
+  });
+
+  it('goes with the messages when the cache is cleared', async () => {
+    await startFrom(1);
+    mockRows = [await received(2, oldKey)];
+    await sync();
+    await store().clearCache();
+    expect(disk()).toEqual({});
+    expect(store().syncState).toEqual({ cursor: null });
+  });
 });
