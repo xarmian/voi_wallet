@@ -52,6 +52,17 @@ export interface BuiltRegistration {
   lastValid: bigint;
 }
 
+/** What an account has to do to publish its current chat key. */
+export type PreparedRegistration =
+  /** Nothing: it is published. */
+  | { kind: 'registered' }
+  | {
+      kind: 'built';
+      built: BuiltRegistration;
+      /** The key others encrypt to now is not on this device. */
+      losesPrevious: boolean;
+    };
+
 /** Raise `txn`'s fee to what its signed size costs, if that is more. */
 function raiseToSize(
   txn: algosdk.Transaction,

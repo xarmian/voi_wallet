@@ -215,6 +215,21 @@ export async function readAuthAddress(
 }
 
 /**
+ * Whether `pk` is the account's registered chat key: the newest one, with a v3
+ * record that says it came from the key of `auth`.
+ */
+export function isRegisteredKey(
+  { v1, v3 }: ChatKeyRecords,
+  pk: string,
+  auth: string
+): boolean {
+  return (
+    v1.at(0)?.pk === pk &&
+    v3.some((record) => record.pk === pk && record.auth === auth)
+  );
+}
+
+/**
  * Whether an account can be encrypted to, and with which key.
  *
  * @param opts.fresh - Also read the auth address now, not from its short-lived
@@ -225,9 +240,9 @@ export async function readChatKeyState(
   address: string,
   { fresh }: { fresh: boolean }
 ): Promise<ChatKeyState> {
-  const { v1, v3 } = await readChatKeyRecords(address);
-  const newest = v1.at(0);
-  if (v3.length === 0)
+  const records = await readChatKeyRecords(address);
+  const newest = records.v1.at(0);
+  if (records.v3.length === 0)
     return newest
       ? { kind: 'v1-only', publicKey: decodeBase64(newest.pk) }
       : { kind: 'none' };
@@ -235,10 +250,7 @@ export async function readChatKeyState(
   // One valid v3 record rules out v1-only for good: a newer v1 key that no v3
   // record vouches for may come from a key the account has moved away from.
   const authAddress = await readAuthAddress(address, { fresh });
-  const isCurrent = v3.some(
-    ({ pk, auth }) => pk === newest?.pk && auth === authAddress
-  );
-  return newest && isCurrent
+  return newest && isRegisteredKey(records, newest.pk, authAddress)
     ? { kind: 'current', publicKey: decodeBase64(newest.pk), authAddress }
     : { kind: 'out-of-date' };
 }

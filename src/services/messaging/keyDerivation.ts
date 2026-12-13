@@ -21,6 +21,7 @@ import {
   MESSAGING_KEY_CACHE_TTL_MS,
   MessagingKeyPair,
 } from './types';
+import type { ChatKeyRecords } from './chatKeyRecords';
 import type { ChatKeyScheme, KeyRing, RingKey } from './chatKeys';
 
 /**
@@ -77,8 +78,11 @@ export interface HeldRing {
   readonly isOwnKeyUnread: boolean;
   /** When to read the records again. */
   readRecordsAt: number;
-  /** A read of the records under way. Never rejects. */
-  recordsRead?: Promise<void>;
+  /**
+   * A read of the records under way. Never rejects. It gives the records if
+   * the ring is complete with them.
+   */
+  recordsRead?: Promise<ChatKeyRecords | undefined>;
   readonly expiresAt: number;
   revoked: boolean;
 }

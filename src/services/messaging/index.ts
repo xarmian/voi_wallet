@@ -70,6 +70,7 @@ import {
   type RingKey,
 } from './chatKeys';
 import {
+  isRegisteredKey,
   readAuthAddress,
   readChatKeyRecords,
   readChatKeyState,
@@ -92,7 +93,12 @@ import {
   lookupMessagingKey,
   registerMessagingKey,
   isMessagingKeyRegistered,
+  MessagingKeyUnavailableError,
 } from './keyRegistry';
+import {
+  buildRegistrationGroup,
+  type PreparedRegistration,
+} from './registration';
 import { drainByCursor, type DrainStop } from './pagination';
 
 /**
@@ -1010,8 +1016,11 @@ export class MessagingService {
     return holdRing(ring, clears);
   }
 
-  /** Read the account's records into a held ring. Never rejects. */
-  private readRecords(held: HeldRing, pin?: string): Promise<void> {
+  /** Read the account's records into a held ring (see `recordsRead`). */
+  private readRecords(
+    held: HeldRing,
+    pin?: string
+  ): Promise<ChatKeyRecords | undefined> {
     held.recordsRead ??= (async () => {
       try {
         const records = await readChatKeyRecords(held.accountAddress);
@@ -1022,6 +1031,7 @@ export class MessagingService {
         held.registered = new Set(records.v1.map(({ pk }) => pk));
         held.complete = isAllRead && !held.isOwnKeyUnread;
         held.readRecordsAt = isAllRead ? Infinity : Date.now() + READ_RETRY_MS;
+        return held.complete ? records : undefined;
       } catch {
         held.complete = false;
         held.readRecordsAt = Date.now() + READ_RETRY_MS;
@@ -1078,6 +1088,52 @@ export class MessagingService {
       }
     }
     return isAllRead;
+  }
+
+  /** `readRecords`, in a read that begins after this call. */
+  private async refreshRecords(
+    held: HeldRing,
+    pin?: string
+  ): Promise<ChatKeyRecords | undefined> {
+    await held.recordsRead;
+    return this.readRecords(held, pin);
+  }
+
+  /**
+   * Build the group that publishes an account's current chat key, unless it is
+   * published. The group carries the newest key registered before it that this
+   * device has, so that the new key leads to it.
+   *
+   * @throws MessagingKeyUnavailableError if anything that decides it could not
+   *   be read. A key that may be missing is never taken as one that is lost.
+   */
+  async prepareRegistration(
+    address: string,
+    pin?: string
+  ): Promise<PreparedRegistration> {
+    const auth = await readAuthAddress(address, { fresh: true });
+    const held =
+      getHeldRing(address, auth) ?? (await this.deriveRing(address, auth, pin));
+    const records = await this.refreshRecords(held, pin);
+    if (!records || held.revoked) throw new MessagingKeyUnavailableError();
+
+    const { current, scheme } = held;
+    if (isRegisteredKey(records, current.pk, auth))
+      return { kind: 'registered' };
+
+    const earlier = records.v1.filter(({ pk }) => pk !== current.pk);
+    const [prev] = earlier.flatMap(({ pk }) =>
+      keysOf(held).filter((key) => key.pk === pk)
+    );
+    const built = await buildRegistrationGroup({
+      account: address,
+      auth,
+      next: current,
+      scheme,
+      prev,
+    });
+    const losesPrevious = earlier.length > 0 && prev?.pk !== earlier[0].pk;
+    return { kind: 'built', built, losesPrevious };
   }
 
   /**

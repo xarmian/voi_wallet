@@ -68,9 +68,15 @@ import { runFalconSelfTest } from '@/services/secure/falcon/selfTest';
 import * as groupAssembly from '@/services/transactions/groupAssembly';
 import { falconMinimumFee } from '@/services/transactions/pqFees';
 import * as walletBuiltGroups from '@/services/transactions/walletBuiltGroups';
-import { readChatKeyState } from '../chatKeyRecords';
-import { deriveChatKey } from '../chatKeys';
-import { createKeyRegistrationNote } from '../keyRegistry';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import { readChatKeyRecords, readChatKeyState } from '../chatKeyRecords';
+import { deriveChatKey, recoverPrevious, type RingKey } from '../chatKeys';
+import messagingService from '../index';
+import { clearMessagingKeyCache, deriveSignatureKey } from '../keyDerivation';
+import {
+  createKeyRegistrationNote,
+  MessagingKeyUnavailableError,
+} from '../keyRegistry';
 import { messagingNetworkId } from '../messagingNetwork';
 import {
   assertSignedRegistration,
@@ -90,7 +96,9 @@ let falconAddress: string;
 
 const seedOf = (sk: Uint8Array) => sk.slice(0, 32);
 const myKey = deriveChatKey(seedOf(ME.sk), 'ed25519', ME.addr);
+const myOldKey = deriveSignatureKey(ME.sk, ME.addr);
 const signerKey = deriveChatKey(seedOf(SIGNER.sk), 'ed25519', ME.addr);
+const lostKey = deriveChatKey(seedOf(OTHER.sk), 'ed25519', ME.addr);
 const bytes = (value: number) => new Uint8Array(32).fill(value);
 const encode = (txn: algosdk.Transaction) =>
   algosdk.bytesToBase64(algosdk.encodeUnsignedTransaction(txn));
@@ -141,6 +149,17 @@ function land(signed: Uint8Array[]) {
     });
   });
 }
+/** Put a registration from an older app version on chain. */
+const landV1 = ({ publicKey }: RingKey, account = ME.addr) =>
+  ledger.unshift({
+    id: `V1-${++indexerRound}`,
+    sender: account,
+    'confirmed-round': indexerRound,
+    'intra-round-offset': 0,
+    'tx-type': 'pay',
+    'payment-transaction': { amount: 0, receiver: account },
+    note: Buffer.from(createKeyRegistrationNote(publicKey)).toString('base64'),
+  });
 async function serveLedger(query: Record<string, string>) {
   return {
     'current-round': indexerRound,
@@ -449,5 +468,245 @@ describe('a signed registration', () => {
     const { txn, sgnr } = algosdk.decodeSignedTransaction(v3);
     const unsigned = new algosdk.SignedTransaction({ txn, sgnr });
     expectRefused([v1, algosdk.encodeMsgpack(unsigned)]);
+  });
+});
+
+describe('preparing a registration', () => {
+  let register: jest.SpyInstance;
+  let secrets: Record<string, Uint8Array>;
+  const prepare = (account = ME.addr) =>
+    messagingService.prepareRegistration(account);
+  const built = async (account?: string) => {
+    const prepared = await prepare(account);
+    if (prepared.kind !== 'built') throw new Error('Nothing was built');
+    return prepared;
+  };
+  /** Build a registration for ME, put it on chain, and return it. */
+  const registerNow = async () => {
+    const prepared = await built();
+    land(await sign(prepared.built));
+    return prepared;
+  };
+  const expectUnavailable = async () => {
+    expect(await errorOf(prepare())).toBeInstanceOf(
+      MessagingKeyUnavailableError
+    );
+    expect(register).not.toHaveBeenCalled();
+  };
+  /** The chat keys that the one just registered leads to, through the chain. */
+  const carriedBy = async (key: RingKey) => {
+    const records = await readChatKeyRecords(ME.addr);
+    return recoverPrevious([key], records).map(({ pk }) => pk);
+  };
+  const holds = (types: Record<string, string> = {}) =>
+    mockGetCurrentWallet.mockResolvedValue({
+      accounts: [
+        { id: 'me', address: ME.addr, type: 'rekeyed' },
+        { id: 'signer', address: SIGNER.addr, type: 'standard' },
+        { id: 'falcon', address: falconAddress, type: 'falcon' },
+      ].map((record) => ({ ...record, type: types[record.id] ?? record.type })),
+    });
+  beforeEach(() => {
+    register = jest.spyOn(walletBuiltGroups, 'registerWalletBuiltGroup');
+    AppLockSignal.setUnlocked(true);
+    clearMessagingKeyCache();
+    secrets = { me: ME.sk, signer: SIGNER.sk, falcon: ENTROPY };
+    mockGetPrivateKey.mockReset().mockImplementation(async (id: string) => {
+      if (!secrets[id]) throw new Error('unreadable');
+      return secrets[id].slice();
+    });
+    holds();
+  });
+
+  it.each(SIGNERS)(
+    'builds the first one of %s, and none after it landed',
+    async (_name, account, auth) => {
+      if (auth() !== account()) authOf[account()] = auth();
+      const prepared = await built(account());
+      expect(prepared).toMatchObject({
+        losesPrevious: false,
+        built: { account: account(), auth: auth() },
+      });
+      const signed = await sign(prepared.built);
+      assertSignedRegistration(prepared.built, signed);
+      land(signed);
+      const [v3] = (await readChatKeyRecords(account())).v3;
+      expect(v3.m).toBe(auth() === falconAddress ? 'falcon1024' : 'ed25519');
+      expect(v3.pk).toBe(prepared.built.pk);
+      expect(v3.prev).toBeUndefined();
+      register.mockClear();
+      await expect(prepare(account())).resolves.toEqual({ kind: 'registered' });
+      expect(register).not.toHaveBeenCalled();
+    }
+  );
+
+  it('carries the key from an older app version', async () => {
+    landV1(myOldKey);
+    expect(await registerNow()).toMatchObject({
+      losesPrevious: false,
+      built: { pk: myKey.pk },
+    });
+    expect(await carriedBy(myKey)).toEqual([myOldKey.pk]);
+  });
+
+  it('carries the key from before an upgrade to a post-quantum key', async () => {
+    await registerNow();
+    authOf[ME.addr] = falconAddress;
+    const next = deriveChatKey(ENTROPY, 'falcon1024', ME.addr);
+    expect(await registerNow()).toMatchObject({
+      losesPrevious: false,
+      built: { pk: next.pk, auth: falconAddress },
+    });
+    expect(await carriedBy(next)).toEqual([myKey.pk]);
+  });
+
+  it('builds again after a rekey away and back, and then stops', async () => {
+    landV1(myOldKey);
+    await registerNow();
+    authOf[ME.addr] = SIGNER.addr;
+    expect((await registerNow()).built.pk).toBe(signerKey.pk);
+    delete authOf[ME.addr];
+    expect(await registerNow()).toMatchObject({
+      losesPrevious: false,
+      built: { pk: myKey.pk, auth: ME.addr },
+    });
+    // The old key is here too, but the newest one is carried.
+    expect((await carriedBy(myKey)).sort()).toEqual(
+      [signerKey.pk, myOldKey.pk].sort()
+    );
+    await expect(prepare()).resolves.toEqual({ kind: 'registered' });
+  });
+
+  it('builds when no v3 record vouches for the newest key', async () => {
+    landV1(myKey);
+    expect(await built()).toMatchObject({
+      losesPrevious: false,
+      built: { pk: myKey.pk },
+    });
+  });
+
+  it.each([
+    ['the newest key is lost', [lostKey], true, []],
+    ['only an older key is here', [myOldKey, lostKey], true, [myOldKey.pk]],
+    ['only an older key is lost', [lostKey, myOldKey], false, [myOldKey.pk]],
+    [
+      'the newest is its own, without a v3 record',
+      [signerKey, myOldKey, myKey],
+      false,
+      [myOldKey.pk],
+    ],
+  ])(
+    'carries the newest key that is here when %s',
+    async (_name, registered, losesPrevious, carried) => {
+      registered.forEach((key) => landV1(key));
+      expect((await registerNow()).losesPrevious).toBe(losesPrevious);
+      expect(await carriedBy(myKey)).toEqual(carried);
+    }
+  );
+
+  it.each<[string, () => unknown]>([
+    ['the records', () => mockServe.mockRejectedValue(new Error('down'))],
+    [
+      'the auth address',
+      () => mockRekeyInfo.mockResolvedValue({ unavailable: true }),
+    ],
+    [
+      "the account's own key",
+      () => ((authOf[ME.addr] = SIGNER.addr), delete secrets.me),
+    ],
+    ['an earlier auth key', () => delete secrets.signer],
+  ])('builds nothing when %s cannot be read', async (_name, fail) => {
+    authOf[ME.addr] = SIGNER.addr;
+    await registerNow();
+    delete authOf[ME.addr];
+    clearMessagingKeyCache();
+    register.mockClear();
+    fail();
+    await expectUnavailable();
+  });
+
+  it('reads the auth address now, and drops a ring from the one before', async () => {
+    // The short-lived cache doesn't know of the rekey.
+    mockRekeyInfo.mockImplementation(async (_address, _skip, fresh) =>
+      fresh ? { isRekeyed: true, authAddress: SIGNER.addr } : {}
+    );
+    const before = await messagingService.getKeyRing(ME.addr);
+    expect((await built()).built).toMatchObject({
+      auth: SIGNER.addr,
+      pk: signerKey.pk,
+    });
+    expect(before.revoked).toBe(true);
+  });
+
+  it('builds nothing when a rekey is seen while the records are read', async () => {
+    mockServe.mockImplementationOnce(async (query) => {
+      authOf[ME.addr] = SIGNER.addr;
+      // The new ring's own read of the records comes after this one.
+      void messagingService.getKeyRing(ME.addr);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return serveLedger(query);
+    });
+    await expectUnavailable();
+  });
+
+  it('waits for records that are slower than a ring would wait for', async () => {
+    jest.useFakeTimers();
+    try {
+      mockServe.mockImplementationOnce(async (query) => {
+        await new Promise((resolve) => setTimeout(resolve, 14_000));
+        return serveLedger(query);
+      });
+      const preparing = built();
+      await jest.advanceTimersByTimeAsync(14_000);
+      expect((await preparing).built.pk).toBe(myKey.pk);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not rely on a read of the records that began before it', async () => {
+    const { built: first } = await built();
+    let answer!: () => void;
+    const before = serveLedger({ address: ME.addr });
+    mockServe.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return before;
+    });
+    const reading = messagingService.getKeyRing(ME.addr, {
+      refreshRecords: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    land(await sign(first));
+    const preparing = prepare();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer();
+    await reading;
+    await expect(preparing).resolves.toEqual({ kind: 'registered' });
+  });
+
+  it.each([
+    ['the auth address is read', mockRekeyInfo],
+    ['the wallet is read', mockGetCurrentWallet],
+    ['the auth key is read', mockGetPrivateKey],
+    ['the records are read', mockServe],
+    ['the fee is read', mockParams],
+    ['the previous key is sealed', undefined],
+  ] as const)('builds nothing after a lock while %s', async (_name, read) => {
+    landV1(myOldKey);
+    const lock = () => {
+      AppLockSignal.setUnlocked(false);
+      clearMessagingKeyCache();
+    };
+    const target = read ?? jest.mocked(platformCrypto.getRandomBytes);
+    const answer = target.getMockImplementation() as (
+      ...args: unknown[]
+    ) => unknown;
+    (target as jest.Mock).mockImplementation(async (...args) => {
+      const result = await answer(...args);
+      lock();
+      return result;
+    });
+    await errorOf(prepare());
+    expect(register).not.toHaveBeenCalled();
   });
 });
