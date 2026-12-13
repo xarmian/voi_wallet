@@ -219,10 +219,12 @@ export default function AccountInfoScreen() {
     !routeParams?.address || routeParams.address === activeAccount?.address;
   // The active account's balance on the active network.
   const {
-    balance: accountBalance,
+    balance: activeBalance,
     isLoading: isBalanceLoading,
     isRefreshingStale,
   } = useActiveAccountBalance();
+  // Another account's profile must not show the active account's holdings.
+  const accountBalance = isOwnAccount ? activeBalance : undefined;
   const currentNetworkConfig = useCurrentNetworkConfig();
   const currentNetwork = useCurrentNetwork();
   const availableNetworks = useAvailableNetworks();
@@ -653,27 +655,31 @@ export default function AccountInfoScreen() {
 
           {/* Account Stats */}
           <View style={styles.statsContainer}>
-            <BlurredContainer
-              style={styles.statCard}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <View style={styles.statLabelRow}>
-                <Text style={[styles.statLabel, styles.statLabelInRow]}>
-                  Total Portfolio
-                </Text>
-                {isRefreshingStale && <BalanceRefreshIndicator />}
-              </View>
-              {renderBalanceStat(totalValue)}
-            </BlurredContainer>
+            {isOwnAccount && (
+              <>
+                <BlurredContainer
+                  style={styles.statCard}
+                  borderRadius={theme.borderRadius.lg}
+                >
+                  <View style={styles.statLabelRow}>
+                    <Text style={[styles.statLabel, styles.statLabelInRow]}>
+                      Total Portfolio
+                    </Text>
+                    {isRefreshingStale && <BalanceRefreshIndicator />}
+                  </View>
+                  {renderBalanceStat(totalValue)}
+                </BlurredContainer>
 
-            <BlurredContainer
-              style={styles.statCard}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <Text style={styles.statLabel}>Total Assets</Text>
-              {/* The native token plus every held asset. */}
-              {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
-            </BlurredContainer>
+                <BlurredContainer
+                  style={styles.statCard}
+                  borderRadius={theme.borderRadius.lg}
+                >
+                  <Text style={styles.statLabel}>Total Assets</Text>
+                  {/* The native token plus every held asset. */}
+                  {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
+                </BlurredContainer>
+              </>
+            )}
 
             <BlurredContainer
               style={styles.statCard}
