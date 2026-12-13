@@ -1,0 +1,172 @@
+/**
+ * Publishing a chat key: one atomic group of two zero payments from the
+ * account to itself. The first carries the v1 note, which every app version
+ * reads. The second carries the v3 note, which says which auth key the chat
+ * key came from and can carry the chat secret before it, sealed.
+ */
+import algosdk from 'algosdk';
+import { NetworkService } from '@/services/network';
+import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { getNetworkConfig } from '@/services/network/config';
+import {
+  GROUP_REVIEW_TTL_MS,
+  isOneGroup,
+  settleGroup,
+  windowed,
+} from '@/services/transactions/groupAssembly';
+import {
+  applyFalconPerByteFee,
+  senderFeeParams,
+  type SenderFeeParams,
+} from '@/services/transactions/pqFees';
+import { registerWalletBuiltGroup } from '@/services/transactions/walletBuiltGroups';
+import type { NetworkId } from '@/types/network';
+import { KEY_REGISTRATION_PREFIX_V3 } from './chatKeyRecords';
+import {
+  assertUsableSecret,
+  sealPrevious,
+  type ChatKeyScheme,
+  type RingKey,
+} from './chatKeys';
+import { createKeyRegistrationNote } from './keyRegistry';
+import { messagingNetworkId } from './messagingNetwork';
+
+/** What an ed25519 signature adds to a transaction. */
+const SIGNATURE_BYTES = 75;
+/** The `sgnr` field of a transaction signed by another key than its sender's. */
+const SIGNER_FIELD_BYTES = 39;
+
+/** A group that publishes a chat key, checked and registered for review. */
+export interface BuiltRegistration {
+  networkId: NetworkId;
+  account: string;
+  /** The unsigned transactions, base64, in group order. */
+  transactions: string[];
+  /** The chat key it publishes, base64. */
+  pk: string;
+  /** The address whose key must sign it. */
+  auth: string;
+  /** Both fees, in microVOI. */
+  fees: bigint;
+  /** The last round it can land in. */
+  lastValid: bigint;
+}
+
+/** Raise `txn`'s fee to what its signed size costs, if that is more. */
+function raiseToSize(
+  txn: algosdk.Transaction,
+  fee: SenderFeeParams,
+  isRekeyed: boolean
+): void {
+  if (fee.scheme === 'falcon') return applyFalconPerByteFee(txn, fee);
+  const size =
+    txn.toByte().length +
+    SIGNATURE_BYTES +
+    (isRekeyed ? SIGNER_FIELD_BYTES : 0);
+  const wanted = fee.quote.perByte * BigInt(size);
+  if (txn.fee < wanted) txn.fee = wanted;
+}
+
+/** Throws unless `txns` are exactly the two payments that were asked for. */
+function assertRegistrationGroup(
+  txns: readonly algosdk.Transaction[],
+  account: string,
+  notes: readonly string[],
+  networkId: NetworkId
+): void {
+  const genesisHash = Buffer.from(
+    getNetworkConfig(networkId).genesisHash,
+    'base64'
+  );
+  const isAsked =
+    txns.length === notes.length &&
+    txns.every(
+      (txn, i) =>
+        txn.sender.toString() === account &&
+        txn.payment?.receiver.toString() === account &&
+        txn.payment.amount === 0n &&
+        txn.payment.closeRemainderTo === undefined &&
+        txn.rekeyTo === undefined &&
+        txn.lease === undefined &&
+        Buffer.from(notes[i]).equals(txn.note) &&
+        !!txn.genesisHash &&
+        genesisHash.equals(txn.genesisHash)
+    ) &&
+    isOneGroup(txns);
+  if (!isAsked)
+    throw new Error(
+      'The chat key transactions failed a check. Nothing was signed.'
+    );
+}
+
+/**
+ * Build, check and register the group that publishes `next` for `account`.
+ *
+ * @param request.auth - The address whose key `next` came from, which must
+ *   also sign the group
+ * @param request.prev - The chat key to carry, sealed so that only `next`
+ *   opens it
+ */
+export async function buildRegistrationGroup({
+  account,
+  auth,
+  next,
+  scheme,
+  prev,
+}: {
+  account: string;
+  auth: string;
+  next: RingKey;
+  scheme: ChatKeyScheme;
+  prev?: RingKey;
+}): Promise<BuiltRegistration> {
+  const networkId = messagingNetworkId();
+  assertActiveNetwork(networkId);
+  const fee = await senderFeeParams(
+    NetworkService.getInstance(networkId),
+    account,
+    networkId
+  );
+  const sealed = prev && (await sealPrevious(prev.secretKey, next.secretKey));
+  // The network may have changed, or a lock zeroed the key, during the waits.
+  assertActiveNetwork(networkId);
+  assertUsableSecret(next.secretKey);
+
+  const content = { m: scheme, pk: next.pk, auth, prev: sealed };
+  const notes = [
+    createKeyRegistrationNote(next.publicKey),
+    KEY_REGISTRATION_PREFIX_V3 +
+      Buffer.from(JSON.stringify(content)).toString('base64'),
+  ];
+  const txns = notes.map((note) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: account,
+      receiver: account,
+      amount: 0n,
+      note: new TextEncoder().encode(note),
+      suggestedParams: windowed(fee.params),
+    })
+  );
+  if (!settleGroup(txns, (txn) => raiseToSize(txn, fee, auth !== account)))
+    throw new Error("The fee couldn't be settled. Nothing was signed.");
+  assertRegistrationGroup(txns, account, notes, networkId);
+
+  const transactions = txns.map((txn) =>
+    algosdk.bytesToBase64(algosdk.encodeUnsignedTransaction(txn))
+  );
+  registerWalletBuiltGroup(
+    transactions,
+    networkId,
+    Date.now(),
+    GROUP_REVIEW_TTL_MS
+  );
+  return {
+    networkId,
+    account,
+    transactions,
+    pk: next.pk,
+    auth,
+    fees: txns.reduce((sum, txn) => sum + txn.fee, 0n),
+    lastValid: txns[0].lastValid,
+  };
+}

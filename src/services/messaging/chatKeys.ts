@@ -51,8 +51,11 @@ export function isEarlier(a: ChatKeyPosition, b: ChatKeyPosition): boolean {
   return a.round === b.round ? a.intra < b.intra : a.round < b.round;
 }
 
-// A lock zeroes secrets in place, and a key made from zeros is public.
-function assertUsableSecret(secret: Uint8Array): void {
+/**
+ * Throws on zeros too: a lock zeroes secrets in place, and a key made from
+ * zeros is public.
+ */
+export function assertUsableSecret(secret: Uint8Array): void {
   if (secret.length !== SECRET_BYTES || secret.every((byte) => byte === 0))
     throw new Error('Not a usable 32-byte secret');
 }
