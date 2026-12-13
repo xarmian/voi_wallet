@@ -417,11 +417,7 @@ function SendForm() {
   // With no balance in the store yet (Send opened from a link at launch, or
   // right after a switch), load it. A failed load is not retried here.
   const reloadActiveBalance = activeBalance.reload;
-  const balanceMissing =
-    !!activeAccount &&
-    !storeBalance &&
-    !activeBalance.isLoading &&
-    !activeBalance.error;
+  const balanceMissing = activeBalance.isMissing;
   useEffect(() => {
     if (balanceMissing) void reloadActiveBalance();
   }, [balanceMissing, reloadActiveBalance]);

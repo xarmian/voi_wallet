@@ -390,6 +390,7 @@ export default function HomeScreen() {
   const {
     balance: accountBalance,
     isLoading: isBalanceLoading,
+    isMissing: isBalanceMissing,
     isRefreshingStale,
     // Exposed by the store since forever but destructured by no consumer, so
     // balance failures rendered as "no balance" (TASK-40 / U-03).
@@ -519,12 +520,6 @@ export default function HomeScreen() {
   // (its state was rebuilt while its result was dropped), which would show as
   // loading for good. Load it; a failure sets an error, which ends this. A load
   // that has not raised its flag yet is joined, not repeated.
-  const isBalanceLoadRunning = useWalletStore((state) =>
-    activeAccountId
-      ? (state.accountStates[activeAccountId]?.isBalanceLoading ?? false)
-      : false
-  );
-  const isBalanceMissing = isBalanceLoading && !isBalanceLoadRunning;
   useEffect(() => {
     if (activeAccountId && isBalanceMissing) {
       void loadAccountBalance(activeAccountId);

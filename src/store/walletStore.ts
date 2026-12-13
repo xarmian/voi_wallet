@@ -2953,6 +2953,7 @@ export const useWalletStore = create<WalletState>()(
               balance: undefined,
               balanceNetworkId: undefined,
               balanceLastUpdated: 0,
+              balanceError: null,
               isBalanceLoading: false,
               isBackgroundRefreshing: false,
               recentTransactions: [],
@@ -3165,6 +3166,8 @@ export const STALE_BALANCE_MS = 5 * 60 * 1000;
  * What a surface shows for an account's balance, from its state alone:
  * - `isLoading`: there is no balance yet and no failure to show instead,
  *   whether or not a load has started;
+ * - `isMissing`: the same, with no load running to bring one. A load that has
+ *   only just begun reads as missing too; asking again joins it;
  * - `isRefreshingStale`: the balance shown was already older than
  *   STALE_BALANCE_MS when the refresh now running began.
  */
@@ -3178,8 +3181,9 @@ export const deriveBalanceStatus = (
     | 'balanceLastUpdated'
     | 'balanceRefreshStartedAt'
   >
-): { isLoading: boolean; isRefreshingStale: boolean } => ({
+): { isLoading: boolean; isMissing: boolean; isRefreshingStale: boolean } => ({
   isLoading: !state.balance && (!state.balanceError || state.isBalanceLoading),
+  isMissing: !state.balance && !state.balanceError && !state.isBalanceLoading,
   isRefreshingStale:
     !!state.balance &&
     state.isBackgroundRefreshing &&
@@ -3189,6 +3193,7 @@ export const deriveBalanceStatus = (
 interface AccountBalanceView {
   balance: AccountBalance | undefined;
   isLoading: boolean;
+  isMissing: boolean;
   isBackgroundRefreshing: boolean;
   isRefreshingStale: boolean;
   error: string | null;
@@ -3241,6 +3246,7 @@ export const useAccountBalance = (accountId: string) =>
     const result = Object.freeze({
       balance: accountState.balance,
       isLoading: inWallet && status.isLoading,
+      isMissing: inWallet && status.isMissing,
       isBackgroundRefreshing: accountState.isBackgroundRefreshing,
       isRefreshingStale: status.isRefreshingStale,
       // Balance-scoped (TASK-40): `lastError` is clobbered by every other
@@ -3261,6 +3267,7 @@ export const useAccountBalance = (accountId: string) =>
 const EMPTY_BALANCE_STATE: AccountBalanceView = Object.freeze({
   balance: undefined,
   isLoading: false,
+  isMissing: false,
   isBackgroundRefreshing: false,
   isRefreshingStale: false,
   error: null,

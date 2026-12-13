@@ -44,11 +44,14 @@ let mockBalanceView: {
 function mockActiveBalanceView() {
   const key = [mockStoreBalance, mockStoreLoading, mockStoreError];
   if (!mockBalanceView || mockBalanceView.key.some((v, i) => v !== key[i])) {
+    const isMissing = !mockStoreBalance && !mockStoreLoading && !mockStoreError;
     mockBalanceView = {
       key,
       value: {
         balance: mockStoreBalance,
-        isLoading: mockStoreLoading,
+        // With no balance and no error the store reads as loading.
+        isLoading: mockStoreLoading || isMissing,
+        isMissing,
         isBackgroundRefreshing: false,
         isRefreshingStale: false,
         error: mockStoreError,

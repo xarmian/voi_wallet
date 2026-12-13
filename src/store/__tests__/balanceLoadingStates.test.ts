@@ -184,6 +184,8 @@ describe('a balance that has not loaded', () => {
     // No entry for the account yet.
     expect(stateOf('acc-1')).toBeUndefined();
     expect(result.current.isLoading).toBe(true);
+    expect(result.current.isMissing).toBe(true);
+    expect(active.current.isMissing).toBe(true);
     expect(active.current.isLoading).toBe(true);
 
     let load!: Promise<void>;
@@ -197,6 +199,9 @@ describe('a balance that has not loaded', () => {
     await act(async () => accounts[0].resolve(record('acc-1')));
     expect(fetches).toHaveLength(1);
     expect(result.current.isLoading).toBe(true);
+    // A load is bringing it now.
+    expect(result.current.isMissing).toBe(false);
+    expect(active.current.isMissing).toBe(false);
 
     // Zero is a balance like any other.
     await act(async () => {
@@ -205,12 +210,14 @@ describe('a balance that has not loaded', () => {
     });
     expect(result.current.isLoading).toBe(false);
     expect(active.current.isLoading).toBe(false);
+    expect(result.current.isMissing).toBe(false);
     expect(result.current.balance?.amount).toBe(0n);
   });
 
   it('is not loading for an id the wallet does not have, nor with no active account', async () => {
     const { result } = await renderHook(() => useAccountBalance('nobody'));
     expect(result.current.isLoading).toBe(false);
+    expect(result.current.isMissing).toBe(false);
 
     const { result: active } = await renderHook(() =>
       useActiveAccountBalance()
@@ -437,6 +444,18 @@ describe('refreshAllBalances', () => {
     });
     expect(result.current.error).toBeNull();
     expect(result.current.balance?.amount).toBe(9n);
+  });
+
+  it('a network switch’s cache clear drops the old network’s error', async () => {
+    mockGetAccountBalance.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => store().loadAccountBalance('acc-2'));
+    const { result } = await renderHook(() => useAccountBalance('acc-2'));
+    expect(result.current.error).toBe('offline');
+    expect(result.current.isMissing).toBe(false);
+
+    await act(async () => store().clearSingleNetworkCache());
+    expect(result.current.error).toBeNull();
+    expect(result.current.isLoading).toBe(true);
   });
 
   it('a network switch’s cache clear lowers every flag', async () => {
