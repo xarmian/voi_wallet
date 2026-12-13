@@ -131,6 +131,25 @@ export class RegistrationPendingError extends Error {
   }
 }
 
+/** What the app knows about an account's own chat key. */
+export type OwnChatKeyStatus =
+  | { kind: 'none' }
+  /**
+   * A registration was sent from here, and may still land or is confirmed, but
+   * the records don't show it yet.
+   */
+  | { kind: 'waiting' }
+  | {
+      /** As in `ChatKeyState`. */
+      kind: 'current' | 'v1-only' | 'out-of-date';
+      /** The newest registered key is on this device. */
+      isReadable: boolean;
+      /** Another key than the account's own signs for it. */
+      isRekeyed: boolean;
+      /** The key that signs now is not the one the newest chat key came from. */
+      authChanged: boolean;
+    };
+
 /**
  * Result of sending a message
  */

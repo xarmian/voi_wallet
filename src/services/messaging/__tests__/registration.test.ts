@@ -85,9 +85,11 @@ import {
   assertSignedRegistration,
   buildRegistrationGroup,
   checkPendingRegistration,
+  confirmPendingRegistration,
   dropPendingRegistration,
   holdPendingRegistration,
   type BuiltRegistration,
+  type PendingRegistration,
 } from '../registration';
 import { RegistrationPendingError } from '../types';
 
@@ -822,6 +824,238 @@ describe('preparing a registration', () => {
         return serveLedger(query);
       });
       await expect(check()).resolves.toBe('none');
+    });
+  });
+
+  describe("the account's own status", () => {
+    const status = (account = ME.addr) =>
+      messagingService.getOwnChatKeyStatus(account);
+    const expectUnknown = async () =>
+      expect(await errorOf(status())).toBeInstanceOf(
+        MessagingKeyUnavailableError
+      );
+    const FINE = { isReadable: true, isRekeyed: false, authChanged: false };
+    beforeEach(() => {
+      runWipeResets();
+      clearAllKeyLookupCache();
+    });
+    afterEach(runWipeResets);
+
+    it('is none before any registration', async () => {
+      await expect(status()).resolves.toEqual({ kind: 'none' });
+      authOf[ME.addr] = falconAddress;
+      await expect(status()).resolves.toEqual({ kind: 'none' });
+    });
+
+    it.each(SIGNERS)(
+      'is current, and readable, once %s registered',
+      async (_name, account, auth) => {
+        const isRekeyed = auth() !== account();
+        if (isRekeyed) authOf[account()] = auth();
+        land(await sign((await built(account())).built));
+        await expect(status(account())).resolves.toEqual({
+          ...FINE,
+          kind: 'current',
+          isRekeyed,
+        });
+      }
+    );
+
+    it.each([
+      ['as it was', undefined, FINE],
+      [
+        'rekeyed since',
+        SIGNER,
+        { isReadable: true, isRekeyed: true, authChanged: true },
+      ],
+    ])('is v1-only for an account %s', async (_name, signer, flags) => {
+      landV1(myOldKey);
+      if (signer) authOf[ME.addr] = signer.addr;
+      await expect(status()).resolves.toEqual({ kind: 'v1-only', ...flags });
+    });
+
+    it('is not readable when the newest key is from elsewhere', async () => {
+      landV1(myOldKey);
+      landV1(lostKey);
+      await expect(status()).resolves.toEqual({
+        ...FINE,
+        kind: 'v1-only',
+        isReadable: false,
+      });
+    });
+
+    it("is not readable when the account's own key was removed", async () => {
+      landV1(myOldKey);
+      authOf[ME.addr] = SIGNER.addr;
+      holds({ me: 'watch' });
+      await expect(status()).resolves.toMatchObject({
+        kind: 'v1-only',
+        isReadable: false,
+      });
+    });
+
+    it('goes out of date with a rekey, and back with a registration', async () => {
+      await registerNow();
+      authOf[ME.addr] = SIGNER.addr;
+      await expect(status()).resolves.toEqual({
+        kind: 'out-of-date',
+        isReadable: true,
+        isRekeyed: true,
+        authChanged: true,
+      });
+      await registerNow();
+      await expect(status()).resolves.toEqual({
+        kind: 'current',
+        isReadable: true,
+        isRekeyed: true,
+        authChanged: false,
+      });
+      // The key of the first record fits again, but it is not the newest.
+      delete authOf[ME.addr];
+      await expect(status()).resolves.toEqual({
+        kind: 'out-of-date',
+        isReadable: true,
+        isRekeyed: false,
+        authChanged: true,
+      });
+      await registerNow();
+      await expect(status()).resolves.toEqual({ ...FINE, kind: 'current' });
+    });
+
+    it.each([
+      ['its own key', undefined, { isRekeyed: false, authChanged: false }],
+      ['another key', SIGNER, { isRekeyed: true, authChanged: true }],
+    ])(
+      'is out of date after an older app registered, when %s signs',
+      async (_name, signer, flags) => {
+        if (signer) authOf[ME.addr] = signer.addr;
+        await registerNow();
+        // It came from the account's own key, whoever signs.
+        landV1(myOldKey);
+        await expect(status()).resolves.toEqual({
+          kind: 'out-of-date',
+          isReadable: true,
+          ...flags,
+        });
+      }
+    );
+
+    describe('with a key that should be here but cannot be read', () => {
+      beforeEach(() => {
+        authOf[ME.addr] = SIGNER.addr;
+        delete secrets.me;
+      });
+
+      it('is not known when that may be the newest one', async () => {
+        landV1(myOldKey);
+        await expectUnknown();
+      });
+
+      it('is readable when the newest one is held', async () => {
+        landV1(myOldKey);
+        landV1(signerKey);
+        await expect(status()).resolves.toMatchObject({
+          kind: 'v1-only',
+          isReadable: true,
+        });
+      });
+    });
+
+    it.each<[string, () => unknown]>([
+      ['the records', () => mockServe.mockRejectedValue(new Error('down'))],
+      [
+        'the auth address',
+        () => mockRekeyInfo.mockResolvedValue({ unavailable: true }),
+      ],
+      ['the auth key', () => delete secrets.me],
+      [
+        'a key zeroed by a lock',
+        () =>
+          mockServe.mockImplementation(async (query) => {
+            clearMessagingKeyCache();
+            return serveLedger(query);
+          }),
+      ],
+    ])('is not known without %s', async (_name, fail) => {
+      await registerNow();
+      clearMessagingKeyCache();
+      fail();
+      await expectUnknown();
+    });
+
+    it('comes from one read of the records, and the auth address now', async () => {
+      await registerNow();
+      clearMessagingKeyCache();
+      mockServe.mockClear();
+      mockRekeyInfo.mockImplementation(async (_address, _skip, fresh) =>
+        fresh ? { isRekeyed: true, authAddress: SIGNER.addr } : {}
+      );
+      await expect(status()).resolves.toMatchObject({ kind: 'out-of-date' });
+      expect(mockServe).toHaveBeenCalledTimes(1);
+    });
+
+    describe('after a registration was sent', () => {
+      const WAITING = { kind: 'waiting' };
+      let sent: BuiltRegistration;
+      let pending: PendingRegistration;
+      const confirm = () => confirmPendingRegistration(pending, 'TX');
+      beforeEach(async () => {
+        landV1(myOldKey);
+        sent = (await built()).built;
+        pending = holdPendingRegistration(sent);
+      });
+
+      it.each(['sent', 'confirmed'])(
+        'waits while the records do not show the one that was %s',
+        async (state) => {
+          if (state === 'confirmed') confirm();
+          await expect(status()).resolves.toEqual(WAITING);
+          land(await sign(sent));
+          mockServe.mockClear();
+          await expect(status()).resolves.toEqual({ ...FINE, kind: 'current' });
+          expect(mockServe).toHaveBeenCalledTimes(1);
+          // It is settled, so a later rekey doesn't read as waiting.
+          authOf[ME.addr] = SIGNER.addr;
+          await expect(status()).resolves.toMatchObject({
+            kind: 'out-of-date',
+          });
+        }
+      );
+
+      it('a confirmed one is recorded, and no longer holds up another', async () => {
+        confirm();
+        await expect(checkPendingRegistration(ME.addr)).resolves.toBe('none');
+        await expect(lookupMessagingKey(ME.addr)).resolves.toMatchObject({
+          messagingPublicKey: sent.pk,
+          registrationTxId: 'TX',
+        });
+        runWipeResets();
+        await expect(status()).resolves.toMatchObject({ kind: 'v1-only' });
+      });
+
+      it('stops waiting past its last valid round', async () => {
+        indexerRound = Number(sent.lastValid) + 1;
+        await expect(status()).resolves.toMatchObject({ kind: 'v1-only' });
+      });
+
+      it('is not known while the records cannot be read', async () => {
+        mockServe.mockRejectedValue(new Error('down'));
+        await expectUnknown();
+      });
+
+      it('is read again when the registration ended during the read', async () => {
+        mockServe.mockImplementationOnce(async (query) => {
+          const before = await serveLedger(query);
+          land(await sign(sent));
+          await checkPendingRegistration(ME.addr);
+          return before;
+        });
+        await expect(status()).resolves.toEqual({ ...FINE, kind: 'current' });
+      });
+
+      it("another account's does not count", async () => {
+        await expect(status(falconAddress)).resolves.toEqual({ kind: 'none' });
+      });
     });
   });
 

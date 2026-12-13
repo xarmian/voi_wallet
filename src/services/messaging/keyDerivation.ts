@@ -21,7 +21,7 @@ import {
   MESSAGING_KEY_CACHE_TTL_MS,
   MessagingKeyPair,
 } from './types';
-import type { ChatKeyRecords } from './chatKeyRecords';
+import type { ChatKeyRecordsAt } from './chatKeyRecords';
 import type { ChatKeyScheme, KeyRing, RingKey } from './chatKeys';
 
 /**
@@ -62,6 +62,12 @@ function cacheKeyPairUnlessLocked(
  */
 const keyCache = new Map<string, MessagingKeyPair>();
 
+/** A read of an account's records, after its ring took the keys in them. */
+export interface RecordsRead extends ChatKeyRecordsAt {
+  /** Every key the records lead to that should be here is in the ring. */
+  isComplete: boolean;
+}
+
 /** The keys behind an account's ring, held for reading its messages. */
 export interface HeldRing {
   readonly accountAddress: string;
@@ -79,10 +85,10 @@ export interface HeldRing {
   /** When to read the records again. */
   readRecordsAt: number;
   /**
-   * A read of the records under way. Never rejects. It gives the records if
-   * the ring is complete with them.
+   * A read of the records under way. Never rejects. It gives nothing if it
+   * failed, or the ring was revoked by then.
    */
-  recordsRead?: Promise<ChatKeyRecords | undefined>;
+  recordsRead?: Promise<RecordsRead | undefined>;
   readonly expiresAt: number;
   revoked: boolean;
 }

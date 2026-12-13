@@ -69,6 +69,7 @@ import {
 } from '@/services/messaging/keyRegistry';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import {
+  awaitedRegistration,
   checkPendingRegistration,
   holdPendingRegistration,
   type BuiltRegistration,
@@ -508,11 +509,14 @@ describe('after the review', () => {
     expect(checks).toEqual([`Chat:${ME.addr}`]);
     expect(panels.Chat.isBusy).toBe(false);
 
-    // The messages are read once the records show the key.
+    // The messages are read, and the account checked again, once the records
+    // show the key.
+    expect(awaitedRegistration(ME.addr)).toMatchObject({ pk: PK });
     expect(mockWaitFor.mock.calls).toEqual([[built]]);
     expect(mockStore.fetchAllThreads).not.toHaveBeenCalled();
     await act(async () => waiting.resolve());
     expect(mockStore.fetchAllThreads.mock.calls).toEqual([[ME.addr]]);
+    expect(checks).toEqual([`Chat:${ME.addr}`, `Chat:${ME.addr}`]);
   });
 
   it('holds it as sent, with no wait before the submit', async () => {
@@ -688,7 +692,25 @@ describe('after the review', () => {
     }
   );
 
+  it.each([
+    ['another account is active', () => switchTo(OTHER.addr)],
+    [
+      'another screen is in front',
+      () => act(async () => panels.Chat.navigation.push('Inbox')),
+    ],
+  ])('does not check again for it once %s', async (_name, change) => {
+    const waiting = deferred<void>();
+    mockWaitFor.mockReturnValue(waiting.promise);
+    await finish(signed());
+    await change();
+    checks = [];
+    await act(async () => waiting.resolve());
+    expect(checks).toEqual([]);
+    expect(mockStore.fetchAllThreads.mock.calls).toEqual([[ME.addr]]);
+  });
+
   it('checks again when the user was back before it ended', async () => {
+    mockWaitFor.mockReturnValue(new Promise(() => {}));
     const sending = deferred<{ txId: string; confirmed: boolean }>();
     mockSubmit.mockReturnValue(sending.promise);
     await finish(signed());

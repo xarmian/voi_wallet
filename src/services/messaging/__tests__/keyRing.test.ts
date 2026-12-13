@@ -29,7 +29,10 @@ jest.mock('@/services/transactions/pqFees', () => ({}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 jest.mock('../chatKeyRecords', () => ({
   readAuthAddress: (address: string) => mockReadAuthAddress(address),
-  readChatKeyRecords: (address: string) => mockReadRecords(address),
+  readChatKeyRecordsAt: async (address: string) => ({
+    records: await mockReadRecords(address),
+    round: 0n,
+  }),
 }));
 
 import { randomBytes } from 'crypto';

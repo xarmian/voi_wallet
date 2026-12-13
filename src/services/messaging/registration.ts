@@ -26,6 +26,7 @@ import {
   isRegisteredKey,
   KEY_REGISTRATION_PREFIX_V3,
   readChatKeyRecordsAt,
+  type ChatKeyRecordsAt,
 } from './chatKeyRecords';
 import {
   assertUsableSecret,
@@ -230,13 +231,18 @@ export type PendingRegistration = Pick<
  */
 const pendingRegistrations = new Map<string, PendingRegistration>();
 
-registerWipeReset('pending-chat-key-registrations', () =>
-  pendingRegistrations.clear()
-);
+/** The ones that were confirmed here, until the records show them. */
+const unseenRegistrations = new Map<string, PendingRegistration>();
+
+registerWipeReset('pending-chat-key-registrations', () => {
+  pendingRegistrations.clear();
+  unseenRegistrations.clear();
+});
 
 /**
- * Hold `built` as sent. Call it right before the group is submitted, and
- * `dropPendingRegistration` once it is confirmed or certain not to land.
+ * Hold `built` as sent. Call it right before the group is submitted, then
+ * `confirmPendingRegistration` once it is confirmed, or
+ * `dropPendingRegistration` once it is certain not to land.
  *
  * @throws RegistrationPendingError if one is held for the account already
  */
@@ -258,6 +264,41 @@ export function dropPendingRegistration(pending: PendingRegistration): void {
     pendingRegistrations.delete(pending.account);
 }
 
+/** Record that `pending` is confirmed. The records may show it only later. */
+export function confirmPendingRegistration(
+  pending: PendingRegistration,
+  txId: string
+): void {
+  recordConfirmedRegistration(pending.account, pending.pk, txId);
+  dropPendingRegistration(pending);
+  unseenRegistrations.set(pending.account, pending);
+}
+
+/** The registration from here that the records may not show yet, if any. */
+export const awaitedRegistration = (
+  address: string
+): PendingRegistration | undefined =>
+  pendingRegistrations.get(address) ?? unseenRegistrations.get(address);
+
+/**
+ * What `read` says became of `awaited`, which is dropped unless it is still
+ * waiting. One that landed is recorded as confirmed.
+ */
+export function settleRegistration(
+  awaited: PendingRegistration,
+  { records, round }: ChatKeyRecordsAt
+): 'none' | 'waiting' | 'registered' {
+  const { account, pk, auth, lastValid } = awaited;
+  const hasLanded = isRegisteredKey(records, pk, auth);
+  if (!hasLanded && round <= lastValid) return 'waiting';
+  dropPendingRegistration(awaited);
+  if (unseenRegistrations.get(account) === awaited)
+    unseenRegistrations.delete(account);
+  if (!hasLanded) return 'none';
+  recordConfirmedRegistration(account, pk, records.v1[0].txId);
+  return 'registered';
+}
+
 /**
  * What became of the registration last sent for `address`, if its end isn't
  * known. One that landed is recorded as confirmed.
@@ -275,15 +316,5 @@ export async function checkPendingRegistration(
   // It was settled, or replaced, during the read.
   if (pendingRegistrations.get(address) !== pending)
     return checkPendingRegistration(address);
-  if (!read) return 'waiting';
-
-  const { records, round } = read;
-  if (isRegisteredKey(records, pending.pk, pending.auth)) {
-    dropPendingRegistration(pending);
-    recordConfirmedRegistration(address, pending.pk, records.v1[0].txId);
-    return 'registered';
-  }
-  if (round <= pending.lastValid) return 'waiting';
-  dropPendingRegistration(pending);
-  return 'none';
+  return read ? settleRegistration(pending, read) : 'waiting';
 }

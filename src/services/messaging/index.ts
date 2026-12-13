@@ -47,6 +47,7 @@ import {
   EncryptedMessagePayloadV2,
   Message,
   MessageFeeChangedError,
+  OwnChatKeyStatus,
   RegistrationPendingError,
   SendMessageRequest,
   SendMessageResult,
@@ -69,9 +70,12 @@ import {
   type RingKey,
 } from './chatKeys';
 import {
+  chatKeyStateOf,
+  isNewestFromAnotherKey,
   isRegisteredKey,
   readAuthAddress,
   readChatKeyRecords,
+  readChatKeyRecordsAt,
   readChatKeyState,
   type ChatKeyRecords,
 } from './chatKeyRecords';
@@ -85,6 +89,7 @@ import {
   clearCachedKey,
   clearAllCachedKeys,
   type HeldRing,
+  type RecordsRead,
 } from './keyDerivation';
 import {
   lookupMessagingKey,
@@ -93,8 +98,10 @@ import {
   MessagingKeyUnavailableError,
 } from './keyRegistry';
 import {
+  awaitedRegistration,
   buildRegistrationGroup,
   checkPendingRegistration,
+  settleRegistration,
   type BuiltRegistration,
   type PreparedRegistration,
 } from './registration';
@@ -1023,18 +1030,19 @@ export class MessagingService {
   private readRecords(
     held: HeldRing,
     pin?: string
-  ): Promise<ChatKeyRecords | undefined> {
+  ): Promise<RecordsRead | undefined> {
     held.recordsRead ??= (async () => {
       try {
-        const records = await readChatKeyRecords(held.accountAddress);
+        const read = await readChatKeyRecordsAt(held.accountAddress);
         if (held.revoked) return;
+        const { records } = read;
         held.recovered.push(...recoverPrevious(keysOf(held), records));
         const isAllRead = await this.addEarlierKeys(held, records, pin);
         if (held.revoked) return;
         held.registered = new Set(records.v1.map(({ pk }) => pk));
         held.complete = isAllRead && !held.isOwnKeyUnread;
         held.readRecordsAt = isAllRead ? Infinity : Date.now() + READ_RETRY_MS;
-        return held.complete ? records : undefined;
+        return { ...read, isComplete: held.complete };
       } catch {
         held.complete = false;
         held.readRecordsAt = Date.now() + READ_RETRY_MS;
@@ -1097,9 +1105,55 @@ export class MessagingService {
   private async refreshRecords(
     held: HeldRing,
     pin?: string
-  ): Promise<ChatKeyRecords | undefined> {
+  ): Promise<RecordsRead | undefined> {
     await held.recordsRead;
     return this.readRecords(held, pin);
+  }
+
+  /**
+   * Whether an account of this wallet has to register a chat key, and what
+   * this device can do with the one it has. The key ring and the answer come
+   * from the same read of the records.
+   *
+   * @throws MessagingKeyUnavailableError if what decides it could not be read.
+   *   A key that may be missing is never taken as one that is lost.
+   */
+  async getOwnChatKeyStatus(
+    address: string,
+    pin?: string
+  ): Promise<OwnChatKeyStatus> {
+    const awaited = awaitedRegistration(address);
+    let auth: string;
+    let held: HeldRing;
+    try {
+      auth = await readAuthAddress(address, { fresh: true });
+      held =
+        getHeldRing(address, auth) ??
+        (await this.deriveRing(address, auth, pin));
+    } catch (error) {
+      throw new MessagingKeyUnavailableError(error);
+    }
+    const read = await this.readRecords(held, pin);
+    if (!read || held.revoked) throw new MessagingKeyUnavailableError();
+
+    // Another read settled it, or one was sent, so this one may be too old.
+    if (awaitedRegistration(address) !== awaited)
+      return this.getOwnChatKeyStatus(address, pin);
+    if (awaited && settleRegistration(awaited, read) === 'waiting')
+      return { kind: 'waiting' };
+
+    const { records, isComplete } = read;
+    const { kind } = chatKeyStateOf(records, auth);
+    if (kind === 'none') return { kind };
+    const newest = records.v1.at(0) ?? records.v3[0];
+    const isReadable = keysOf(held).some(({ pk }) => pk === newest.pk);
+    if (!isReadable && !isComplete) throw new MessagingKeyUnavailableError();
+    return {
+      kind,
+      isReadable,
+      isRekeyed: auth !== address,
+      authChanged: isNewestFromAnotherKey(records, address, auth),
+    };
   }
 
   /**
@@ -1120,9 +1174,11 @@ export class MessagingService {
     const auth = await readAuthAddress(address, { fresh: true });
     const held =
       getHeldRing(address, auth) ?? (await this.deriveRing(address, auth, pin));
-    const records = await this.refreshRecords(held, pin);
-    if (!records || held.revoked) throw new MessagingKeyUnavailableError();
+    const read = await this.refreshRecords(held, pin);
+    if (!read?.isComplete || held.revoked)
+      throw new MessagingKeyUnavailableError();
 
+    const { records } = read;
     const { current, scheme } = held;
     if (isRegisteredKey(records, current.pk, auth)) {
       recordConfirmedRegistration(address, current.pk, records.v1[0].txId);

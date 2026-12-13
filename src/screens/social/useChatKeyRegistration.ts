@@ -19,12 +19,10 @@ import {
   flowLapsedSince,
 } from '@/services/auth/flowLapse';
 import MessagingService from '@/services/messaging';
-import {
-  MessagingKeyUnavailableError,
-  recordConfirmedRegistration,
-} from '@/services/messaging/keyRegistry';
+import { MessagingKeyUnavailableError } from '@/services/messaging/keyRegistry';
 import {
   assertSignedRegistration,
+  confirmPendingRegistration,
   dropPendingRegistration,
   holdPendingRegistration,
   type BuiltRegistration,
@@ -78,7 +76,7 @@ async function sendRegistration(
   result: unknown,
   built: BuiltRegistration
 ): Promise<'confirmed' | 'pending' | 'failed'> {
-  const { account, networkId, pk } = built;
+  const { account, networkId } = built;
   let pending: PendingRegistration | undefined;
   let isSubmitted = false;
   let sent: { txId: string; confirmed: boolean };
@@ -127,8 +125,7 @@ async function sendRegistration(
     Alert.alert(title, message);
     return 'pending';
   }
-  recordConfirmedRegistration(account, pk, sent.txId);
-  dropPendingRegistration(pending);
+  confirmPendingRegistration(pending, sent.txId);
   useMessagesStore.getState().recordKeyRegistration(account);
   Toast.show({
     type: 'success',
@@ -188,9 +185,15 @@ export function useChatKeyRegistration(
       // come back to it already.
       if (!review?.goBack() && navigation.isFocused()) shown.current?.refresh();
       if (outcome === 'confirmed')
-        void MessagingService.waitForRegistration(built).then(() =>
-          useMessagesStore.getState().fetchAllThreads(built.account)
-        );
+        void MessagingService.waitForRegistration(built).then(() => {
+          // Until now the screen may have shown that it is waiting.
+          if (
+            shown.current?.address === built.account &&
+            navigation.isFocused()
+          )
+            shown.current.refresh();
+          return useMessagesStore.getState().fetchAllThreads(built.account);
+        });
       return outcome !== 'failed';
     },
     [navigation]
