@@ -78,12 +78,16 @@ jest.mock('@/services/messaging', () => ({
   },
   readChatKeyState: (...args: unknown[]) => mockContact(...args),
 }));
+let mockFocused = true;
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate, goBack: jest.fn() }),
   useRoute: () => ({ params: { friendAddress: 'FRIEND' } }),
   useFocusEffect: (callback: () => void) =>
-    require('react').useEffect(callback, [callback]),
+    require('react').useEffect(
+      () => (mockFocused ? callback() : undefined),
+      [callback]
+    ),
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
@@ -142,6 +146,7 @@ const answer = (mock: jest.Mock, value: unknown) =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockMe = 'ME';
+  mockFocused = true;
   mockSigner = { status: 'loaded', canUseMessaging: true };
   mockMessages.length = 0;
   mockFee.mockReset().mockResolvedValue(1000n);
@@ -209,12 +214,27 @@ it('Enable starts a registration, and Update opens the inbox', async () => {
   expect(mockEnable).toHaveBeenCalledTimes(1);
 });
 
-it('shows no banner of its own while the signer notice applies', async () => {
-  mockSigner = { status: 'loaded', canUseMessaging: false };
-  mockOwn.mockRejectedValue(down);
-  mockContact.mockResolvedValue({ kind: 'none' });
+it.each(['current', 'none'])(
+  'stops, with no banner of its own, once the signer notice applies (%s)',
+  async (kind) => {
+    mockContact.mockResolvedValue({ kind });
+    const view = await render(<ChatScreen />);
+    expect(canSend(view)).toBe(kind === 'current');
+    // As when the account is rekeyed to a Ledger while the chat is open.
+    mockSigner = { status: 'loaded', canUseMessaging: false };
+    await view.rerender(<ChatScreen />);
+    expect(shown(view)).toEqual([]);
+    expect(canSend(view)).toBe(false);
+  }
+);
+
+it('what was found for one account says nothing about the next', async () => {
   const view = await render(<ChatScreen />);
-  expect(shown(view)).toEqual([]);
+  expect(canSend(view)).toBe(true);
+  // Before the next check begins.
+  mockFocused = false;
+  mockMe = 'OTHER';
+  await view.rerender(<ChatScreen />);
   expect(canSend(view)).toBe(false);
 });
 

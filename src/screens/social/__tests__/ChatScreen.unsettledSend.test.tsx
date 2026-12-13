@@ -18,6 +18,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 );
 
 let mockThread: unknown;
+let mockContactKey = 'current';
 
 const mockStore = {
   isInitialized: true,
@@ -76,7 +77,7 @@ jest.mock('@/services/messaging', () => ({
     getMessageFee: async () => 1000n,
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
-  readChatKeyState: async () => ({ kind: 'current' }),
+  readChatKeyState: async () => ({ kind: mockContactKey }),
 }));
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn(), goBack: jest.fn() }),
@@ -118,6 +119,7 @@ const sendMessage = jest.mocked(MessagingService.sendMessage);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockContactKey = 'current';
   mockThread = undefined;
   mockStore.threads = {};
   mockStore.currentUserAddress = 'ME';
@@ -224,6 +226,20 @@ it('does not poll when no placeholder is unsettled', async () => {
 
 // Codex pass B #2: two taps on one failed row start one send, and a row that
 // is no longer 'failed' can't be retried at all.
+it('sends nothing, new or again, while a chat key stops it', async () => {
+  mockContactKey = 'out-of-date';
+  const failed = { id: 'pending-9', content: 'again', status: 'failed' };
+  mockThread = { messages: [failed] };
+  mockStore.threads = { FRIEND: { messages: [failed] } };
+  const view = await render(<ChatScreen />);
+  await act(async () => {
+    fireEvent.press(view.getByText('send'));
+    fireEvent.press(view.getByText('retry-pending-9'));
+  });
+  expect(sendMessage).not.toHaveBeenCalled();
+  expect(mockStore.addPendingMessage).not.toHaveBeenCalled();
+});
+
 it('starts one send for two quick retries of the same failed row', async () => {
   const failed = {
     id: 'pending-9',

@@ -1014,8 +1014,8 @@ describe('preparing a registration', () => {
           mockServe.mockClear();
           await expect(status()).resolves.toEqual({ ...FINE, kind: 'current' });
           expect(mockServe).toHaveBeenCalledTimes(1);
-          // It is settled, so a later rekey doesn't read as waiting.
-          authOf[ME.addr] = SIGNER.addr;
+          // It is settled, so a later one from elsewhere isn't waited for.
+          landV1(myOldKey);
           await expect(status()).resolves.toMatchObject({
             kind: 'out-of-date',
           });
