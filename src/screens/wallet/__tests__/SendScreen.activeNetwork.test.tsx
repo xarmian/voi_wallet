@@ -50,6 +50,7 @@ function mockActiveBalanceView() {
         balance: mockStoreBalance,
         isLoading: mockStoreLoading,
         isBackgroundRefreshing: false,
+        isRefreshingStale: false,
         error: mockStoreError,
         reload: mockReloadBalance,
       },
