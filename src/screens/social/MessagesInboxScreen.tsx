@@ -27,15 +27,22 @@ import {
   useMessagesStore,
   useSortedThreads,
   useHiddenThreadsCount,
+  useIsCatchingUp,
   useShowHiddenThreads,
 } from '@/store/messagesStore';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useActiveAccount } from '@/store/walletStore';
+import { ChatKeyCard, chatKeyNotice } from './ChatKeyCard';
 import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
-import { checkPendingRegistration } from '@/services/messaging';
-import { MessageThread } from '@/services/messaging/types';
+import MessagingService, {
+  checkPendingRegistration,
+} from '@/services/messaging';
+import type {
+  MessageThread,
+  OwnChatKeyStatus,
+} from '@/services/messaging/types';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -49,6 +56,7 @@ import { formatAddress } from '@/utils/address';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { redactError } from '@/utils/logRedaction';
 
 /**
  * The inbox registers the messaging key ("Enable Messaging") on the messaging
@@ -91,9 +99,14 @@ function MessagesInbox() {
   const sortedThreads = useSortedThreads();
   const hiddenThreadsCount = useHiddenThreadsCount();
   const showHiddenThreads = useShowHiddenThreads();
+  const isCatchingUp = useIsCatchingUp();
   const [isCheckingRegistration, setIsCheckingRegistration] = useState(true);
   // A registration that was sent for this account may still land.
   const [isWaiting, setIsWaiting] = useState(false);
+  const [ownKey, setOwnKey] = useState<{
+    address: string;
+    status: OwnChatKeyStatus;
+  }>();
   const {
     initialize,
     isInitialized,
@@ -136,6 +149,16 @@ function MessagesInbox() {
       // Stop polling when screen loses focus
       stopPolling();
     };
+    // What the card says about the account's own key. Nothing waits for it.
+    const loadOwnKey = async (address: string) => {
+      setOwnKey(undefined);
+      try {
+        const status = await MessagingService.getOwnChatKeyStatus(address);
+        if (!cancelled) setOwnKey({ address, status });
+      } catch (error) {
+        console.error('Failed to check the own chat key:', redactError(error));
+      }
+    };
     const initializeMessaging = async () => {
       if (activeAccount?.address && isInitialized) {
         // Skip everything for Ledger-backed accounts - messaging not supported
@@ -149,6 +172,7 @@ function MessagesInbox() {
         // One that was sent and has landed is found by the check after it.
         const pending = await checkPendingRegistration(activeAccount.address);
         if (cancelled) return;
+        void loadOwnKey(activeAccount.address);
 
         // First check registration status (this is the slow part)
         let registered: boolean;
@@ -654,6 +678,9 @@ function MessagesInbox() {
       );
     }
 
+    // The line above the list says why there is nothing yet
+    if (isCatchingUp) return null;
+
     return (
       <ListEmptyState
         icon="chatbubbles-outline"
@@ -679,6 +706,7 @@ function MessagesInbox() {
     signerReady,
     isCheckingRegistration,
     isKeyRegistered,
+    isCatchingUp,
     searchQuery,
     styles,
     theme,
@@ -693,6 +721,28 @@ function MessagesInbox() {
   const canShowThreads =
     canUseMessaging && !isCheckingRegistration && isKeyRegistered;
   const threadListData = canShowThreads ? filteredThreads : [];
+
+  const notice =
+    ownKey && ownKey.address === activeAccount?.address
+      ? chatKeyNotice(ownKey.status)
+      : null;
+  const listHeader = canShowThreads && (notice || isCatchingUp) && (
+    <View style={styles.listHeader}>
+      {notice && (
+        <ChatKeyCard
+          notice={notice}
+          onUpdate={registerKey}
+          isUpdating={isRegistering}
+          onCheckAgain={startRun}
+        />
+      )}
+      {isCatchingUp && (
+        <Text style={styles.catchingUp} accessibilityLiveRegion="polite">
+          Catching up on your messages...
+        </Text>
+      )}
+    </View>
+  );
 
   const keyExtractor = useCallback(
     (item: MessageThread) => item.friendAddress,
@@ -809,7 +859,7 @@ function MessagesInbox() {
           keyExtractor={keyExtractor}
           contentContainerStyle={
             threadListData.length === 0
-              ? styles.emptyListContent
+              ? [styles.emptyListContent, listHeader && styles.aboveTabBar]
               : styles.listContent
           }
           refreshControl={
@@ -821,6 +871,8 @@ function MessagesInbox() {
               />
             ) : undefined
           }
+          // An element, so that it scrolls with the rows and isn't remounted.
+          ListHeaderComponent={listHeader || undefined}
           ListEmptyComponent={renderEmptyState}
           // Rows are variable height (name/preview wrapping), so no
           // getItemLayout here — a wrong fixed height breaks scrolling.
@@ -874,9 +926,22 @@ const createStyles = (theme: Theme) =>
       paddingBottom: 100,
       gap: theme.spacing.sm,
     },
+    // It fills the screen, and can grow past it when there is a card.
     emptyListContent: {
-      flex: 1,
+      flexGrow: 1,
       padding: theme.spacing.md,
+    },
+    aboveTabBar: {
+      paddingBottom: 100,
+    },
+    listHeader: {
+      gap: theme.spacing.sm,
+      marginBottom: theme.spacing.xs,
+    },
+    catchingUp: {
+      fontSize: 13,
+      color: theme.colors.textMuted,
+      textAlign: 'center',
     },
     emptyState: {
       flex: 1,

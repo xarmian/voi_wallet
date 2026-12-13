@@ -131,6 +131,7 @@ jest.mock('@/store/messagesStore', () => ({
   useSortedThreads: () => [],
   useHiddenThreadsCount: () => 0,
   useShowHiddenThreads: () => false,
+  useIsCatchingUp: () => false,
 }));
 jest.mock('@/store/friendsStore', () => ({
   useFriendsStore: (select: (state: unknown) => unknown) => select(mockFriends),

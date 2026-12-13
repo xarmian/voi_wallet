@@ -226,6 +226,9 @@ interface MessagesState {
   // are saved, and is the incremental `afterId` (query `id > cursor`). A new
   // object for every load, so a sync can tell that it was replaced.
   syncState: SyncState;
+  // The account whose sync is going back over messages it has passed before,
+  // because a key was gained. That can take a while. Null for any other sync.
+  catchingUpAddress: string | null;
   hiddenThreads: Set<string>; // Set of hidden friend addresses
   showHiddenThreads: boolean; // Toggle to show hidden threads in the list
 
@@ -297,6 +300,7 @@ export const useMessagesStore = create<MessagesState>()(
     lastError: null,
     pollingInterval: null,
     syncState: { cursor: null },
+    catchingUpAddress: null,
     hiddenThreads: new Set<string>(),
     showHiddenThreads: false,
 
@@ -942,6 +946,11 @@ export const useMessagesStore = create<MessagesState>()(
           // Saved before the fetch, so it is done once wherever the app stops.
           // If the write fails, the next start goes back again.
           const start = syncStart(state, ring);
+          const isCatchingUp =
+            ring.complete &&
+            start.cursor !== null &&
+            start.cursor < (start.floor ?? 0);
+          set({ catchingUpAddress: isCatchingUp ? userAddress : null });
           if (start !== state) await moveTo(start);
           const maxPages = Math.min(SYNC_CHUNK_PAGES, pagesLeft);
           pagesLeft -= maxPages;
@@ -1060,6 +1069,8 @@ export const useMessagesStore = create<MessagesState>()(
           failedLoading(loading, userAddress, error, get().currentUserAddress)
         );
       } finally {
+        if (get().catchingUpAddress === userAddress)
+          set({ catchingUpAddress: null });
         inFlightThreadFetches.delete(userAddress);
       }
     },
@@ -1163,6 +1174,7 @@ registerWipeReset('messages', () => {
     lastError: null,
     pollingInterval: null,
     syncState: { cursor: null },
+    catchingUpAddress: null,
     hiddenThreads: new Set<string>(),
     showHiddenThreads: false,
   });
@@ -1541,6 +1553,16 @@ export function useTotalUnreadCount(): number {
     (sum, thread) => sum + thread.unreadCount,
     0
   );
+}
+
+/**
+ * Whether the active account's messages are being read again from the start
+ * (reactive)
+ */
+export function useIsCatchingUp(): boolean {
+  const catchingUp = useMessagesStore((state) => state.catchingUpAddress);
+  const active = useActiveWalletAddress();
+  return catchingUp !== null && catchingUp === active;
 }
 
 /**

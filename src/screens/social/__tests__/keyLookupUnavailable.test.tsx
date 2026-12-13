@@ -546,11 +546,11 @@ describe.each([
       answers.ME = true;
       mockCheckPending.mockResolvedValue('waiting');
       const view = await render(<Screen />);
+      expect(view.getByText(WAITING)).toBeTruthy();
       if (name === 'Chat') {
-        expect(view.getByText(WAITING)).toBeTruthy();
         expect(view.getByText('send-disabled')).toBeTruthy();
         expect(mockFetchMessages).toHaveBeenCalled();
-      } else expect(view.queryByText(WAITING)).toBeNull();
+      } else expect(mockFetchAllConversations).toHaveBeenCalled();
       expect(view.queryByText(title)).toBeNull();
       await view.unmount();
     });
