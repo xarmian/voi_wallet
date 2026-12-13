@@ -903,10 +903,7 @@ export const useMessagesStore = create<MessagesState>()(
           // Saved before the fetch, so it is done once wherever the app stops.
           // If the write fails, the next start goes back again.
           const start = syncStart(state, ring);
-          if (start !== state) {
-            await moveTo(start);
-            if (isStale()) return abandon();
-          }
+          if (start !== state) await moveTo(start);
           fetched = await MessagingService.fetchAllConversations(
             userAddress,
             ring,

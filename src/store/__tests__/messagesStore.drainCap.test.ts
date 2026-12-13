@@ -174,4 +174,17 @@ describe('messagesStore: a drain stopped at the page cap advances the cursor (TA
     expect(mockGtBounds[0]).toBe(TEST_CAP_PAGES * LIMIT);
     expect(store().syncState.cursor).toBe(NEWEST);
   });
+
+  it('what was history stays so when another key sends the sync back before it caught up', async () => {
+    const store = () => useMessagesStore.getState();
+    useMessagesStore.setState({
+      syncState: { cursor: 10, keys: ['OTHER'], floor: NEWEST },
+    });
+    await store().fetchAllThreads(ADDRESS);
+    expect(store().syncState).toEqual({
+      cursor: TEST_CAP_PAGES * LIMIT,
+      keys: ['OTHER', 'K'],
+      floor: NEWEST,
+    });
+  });
 });

@@ -79,6 +79,7 @@ jest.mock('@/services/supabase', () => ({
 
 let mockRecords: unknown[] = [];
 let mockRecordReads = 0;
+let mockDuringRecords = () => {};
 let mockIndexerUp = true;
 let mockAuth: string | undefined;
 jest.mock('@/services/network', () => {
@@ -93,7 +94,11 @@ jest.mock('@/services/network', () => {
     return query;
   };
   const indexer = {
-    searchForTransactions: search(() => (mockRecordReads++, mockRecords)),
+    searchForTransactions: search(() => {
+      mockRecordReads++;
+      mockDuringRecords();
+      return mockRecords;
+    }),
     lookupAccountTransactions: search(() => mockRows.map(mockTxnOf)),
   };
   const network = {
@@ -250,6 +255,7 @@ beforeEach(async () => {
   mockAuth = undefined;
   mockFetches = [];
   mockRecordReads = 0;
+  mockDuringRecords = () => {};
   mockGetPrivateKey.mockImplementation(async (id) =>
     (id === 'me' ? ME : FRIEND).sk.slice()
   );
@@ -533,6 +539,39 @@ describe('a key the account turns out to have', () => {
     expect(mockRecordReads).toBe(1);
   });
 
+  it('is still looked for after a lock while the records are read', async () => {
+    mockRows = [await received(1, oldKey)];
+    await sync();
+    const before = disk();
+    await carryKey();
+    mockRows.push(await received(2, carriedKey), await received(3, oldKey));
+    mockDuringRecords = lock;
+    await sync();
+    expect(store()).toMatchObject({ isLoading: false, lastError: null });
+    expect(disk()).toEqual(before);
+
+    mockDuringRecords = () => {};
+    AppLockSignal.setUnlocked(true);
+    await sync();
+    expect(texts()).toEqual(['message 1', 'message 2', 'message 3']);
+  });
+
+  it("changes nothing that is saved while the account's own key can't be read", async () => {
+    mockRows = [await received(1, oldKey)];
+    await sync();
+    const saved = await savedSync();
+    mockAuth = FRIEND.addr;
+    mockRecords.push(...registrationOf(carriedKey, FRIEND, 2));
+    mockGetPrivateKey.mockImplementation(async (id) => {
+      if (id === 'me') throw new Error('unreadable');
+      return FRIEND.sk.slice();
+    });
+    mockRows.push(await received(2, carriedKey), await received(3, oldKey));
+    await sync();
+    expect(texts()).toEqual(['message 1', 'message 2']);
+    expect(await savedSync()).toEqual(saved);
+  });
+
   it('opens what failed in a first sync, without going back', async () => {
     await store().fetchThreadMessages(ME.addr, FRIEND.addr);
     await carryKey();
@@ -604,14 +643,16 @@ describe('an account rekeyed away and back', () => {
 
 describe('the saved place', () => {
   it('is the start after a first sync that may miss a key, so none of many new messages is skipped', async () => {
-    const { note } = await received(1, oldKey);
+    // A row every round. Only these are messages, because each takes a while.
+    const ids = [10, 100, 170, 300];
     const rows = Array.from({ length: 300 }, (_, i) =>
-      rowOf(i + 1, FRIEND, ME, note)
+      rowOf(i + 1, FRIEND, ME, 'not a message')
     );
+    for (const id of ids) rows[id - 1] = await received(id, oldKey);
     mockRows = rows.slice(0, 150);
     mockIndexerUp = false;
     await sync();
-    expect(shown()).toHaveLength(100);
+    expect(texts()).toEqual(['message 100']);
     expect(mockFetches).toEqual(['newest']);
     expect(await savedSync()).toEqual({ cursor: 0, keys: [], floor: 150 });
 
@@ -624,10 +665,20 @@ describe('the saved place', () => {
     mockIndexerUp = true;
     await restart();
     await sync();
-    expect(shown()).toHaveLength(300);
+    expect(texts()).toEqual(ids.map((id) => `message ${id}`));
     expect(await savedCursor()).toBe('300');
-    // The first 100 and the 150 that came later, not the 50 before them.
-    expect(unread()).toBe(250);
+    // Not message 10, which the first sync didn't reach.
+    expect(unread()).toBe(3);
+  });
+
+  it('is saved before messages that it does not cover', async () => {
+    mockRows = [await received(1, carriedKey), await received(2, oldKey)];
+    mockIndexerUp = false;
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+    await sync();
+    expect(disk()).toEqual({});
+    expect(store().threads).toEqual({});
   });
 
   it('counts as tried with the old key when an older version saved it', async () => {
