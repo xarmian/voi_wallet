@@ -567,6 +567,7 @@ export class MessagingService {
    * @param afterId - MIMIR ingestion id to sync after (incremental). Undefined
    *   bootstraps from the newest window.
    * @param held - IDs of messages already read, which are left out
+   * @param maxPages - Where an incremental fetch stops with 'page-cap'
    * @returns `conversations` (friend address -> messages); `failed` and
    *   `confirmedIds`, what they leave out; `stop`, why the
    *   drain ended ('complete', 'page-cap', or 'stalled-cursor'; see
@@ -580,7 +581,8 @@ export class MessagingService {
     ring: KeyRing,
     limit = 100,
     afterId?: number,
-    held?: ReadonlySet<string>
+    held?: ReadonlySet<string>,
+    maxPages?: number
   ): Promise<FetchedConversations> {
     const supabase = getSupabaseClient();
 
@@ -591,7 +593,8 @@ export class MessagingService {
           await this.fetchAllConversationsFromMimir(
             userAddress,
             limit,
-            afterId
+            afterId,
+            maxPages
           );
 
         return {
@@ -642,7 +645,8 @@ export class MessagingService {
   private async fetchAllConversationsFromMimir(
     userAddress: string,
     limit: number,
-    afterId?: number
+    afterId?: number,
+    maxPages?: number
   ): Promise<{
     messages: MimirMessage[];
     stop: DrainStop;
@@ -679,8 +683,8 @@ export class MessagingService {
     // the sequential Conduit pipeline, so it is a gap-free, monotonic watermark:
     // a row indexed late (even at an earlier round) gets a HIGHER id and is
     // picked up here — unlike a round watermark, which would skip it. Draining
-    // oldest-id-first means an early stop (safety cap) only defers newer rows to
-    // the next poll rather than dropping older ones.
+    // oldest-id-first means an early stop (page cap) only defers newer rows to
+    // the next fetch rather than dropping older ones.
     //
     // OPERATIONAL CAVEAT (backend, not wallet code): steady-state ingestion is
     // Conduit's per-block trigger only, which is safe. Do NOT run the bulk
@@ -710,7 +714,8 @@ export class MessagingService {
     const { rows, stop } = await drainByCursor(
       limit,
       fetchPage,
-      (row) => row.id
+      (row) => row.id,
+      maxPages
     );
     // Advance only through what we actually fetched; if nothing new, keep the
     // caller's cursor (afterId).

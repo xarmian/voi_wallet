@@ -34,24 +34,11 @@ jest.mock('@/store/walletStore', () => ({
 }));
 
 const TEST_CAP_PAGES = 3;
-jest.mock('@/services/messaging/pagination', () => {
-  const actual = jest.requireActual('@/services/messaging/pagination');
-  return {
-    ...actual,
-    drainByCursor: (
-      limit: number,
-      fetchPage: never,
-      getCursor: never,
-      maxPages?: number
-    ) =>
-      actual.drainByCursor(
-        limit,
-        fetchPage,
-        getCursor,
-        maxPages ?? TEST_CAP_PAGES
-      ),
-  };
-});
+jest.mock('@/services/messaging/pagination', () => ({
+  ...jest.requireActual('@/services/messaging/pagination'),
+  MAX_DRAIN_PAGES: 3, // TEST_CAP_PAGES
+  SYNC_CHUNK_PAGES: 2,
+}));
 
 // Fake Supabase: rows are kept in `mockRows`; each query records its `gt` bound.
 let mockRows: { id: number }[] = [];

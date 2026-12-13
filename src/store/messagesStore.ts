@@ -18,9 +18,11 @@ import {
   MessageThread,
   MessageStatus,
 } from '@/services/messaging/types';
-import MessagingService, {
-  type FetchedConversations,
-} from '@/services/messaging';
+import MessagingService from '@/services/messaging';
+import {
+  MAX_DRAIN_PAGES,
+  SYNC_CHUNK_PAGES,
+} from '@/services/messaging/pagination';
 import {
   parseSyncState,
   syncedTo,
@@ -942,127 +944,130 @@ export const useMessagesStore = create<MessagesState>()(
         // undefined and the service bootstraps from the newest window. The
         // service drains the range so a burst of more than the page limit can't
         // be truncated, and returns `stop` + `maxId` so we advance the durable
-        // cursor through the rows it fetched (see syncedTo).
+        // cursor through the rows it fetched (see syncedTo). A long range is
+        // drained in chunks, each saved before the next one is fetched.
         // While a key may be missing, the cursor can't move, so only the newest
         // window is read, to show what can be.
-        let fetched: FetchedConversations;
-        for (let isRetry = false; ; isRetry = true) {
+        let pagesLeft = MAX_DRAIN_PAGES;
+        let hasReadRecords = false;
+        while (pagesLeft > 0) {
           if (isStale()) return abandon();
           // Saved before the fetch, so it is done once wherever the app stops.
           // If the write fails, the next start goes back again.
           const start = syncStart(state, ring);
           if (start !== state) await moveTo(start);
-          fetched = await MessagingService.fetchAllConversations(
+          const maxPages = Math.min(SYNC_CHUNK_PAGES, pagesLeft);
+          pagesLeft -= maxPages;
+          let fetched = await MessagingService.fetchAllConversations(
             userAddress,
             ring,
             CONVERSATION_FETCH_LIMIT,
             (ring.complete ? state.cursor : null) ?? undefined,
-            confirmedIdsOf(get().threads)
+            confirmedIdsOf(get().threads),
+            maxPages
           );
           if (isStale()) return abandon();
-          if (isRetry || !ring.complete || fetched.failed.length === 0) break;
-
-          // The records may have changed since the ring was made.
-          ring = await MessagingService.getKeyRing(userAddress, {
-            pin,
-            refreshRecords: true,
-          });
-          if (isStale()) return abandon();
-          if (syncStart(state, ring) !== state) continue;
-          fetched = await MessagingService.retryFailed(fetched, ring);
-          if (isStale()) return abandon();
-          break;
-        }
-        const { floor = 0 } = state;
-        const next = syncedTo(state, ring, fetched);
-        if (!ring.complete) {
-          // Rows past the cursor are about to be saved. Without a saved cursor,
-          // the next start would take it from them (see loadSyncState).
-          if (!(await moveTo(next)))
-            throw new Error("Couldn't save the sync state");
-          if (isStale()) return abandon();
-        }
-
-        // From here to the set() below nothing awaits, so nothing can change
-        // mid-writeback.
-        const { conversations, confirmedIds } = fetched;
-        const existingThreads = Object.fromEntries(
-          Object.entries(get().threads).map(([addr, thread]) => [
-            addr,
-            withConfirmedSends(thread, confirmedIds),
-          ])
-        );
-        const newThreads: Record<string, MessageThread> = {};
-
-        for (const [friendAddress, messages] of conversations) {
-          const existing = existingThreads[friendAddress];
-          const friend = useFriendsStore
-            .getState()
-            .friends.find((f) => f.address === friendAddress);
-
-          // Merge messages (dedupe by ID; reconcile pending->confirmed)
-          const allMessages = mergeMessagesById(
-            existing?.messages || [],
-            messages
-          );
-          allMessages.sort((a, b) => a.timestamp - b.timestamp);
-
-          const lastMsg = allMessages[allMessages.length - 1];
-
-          // Count new received messages, but not history read only now
-          const existingUnread = existing?.unreadCount || 0;
-          const newReceived = messages.filter(
-            (m) =>
-              m.direction === 'received' &&
-              (m.sourceId ?? Infinity) > floor &&
-              !existing?.messages.some((em) => em.id === m.id)
-          ).length;
-
-          newThreads[friendAddress] = {
-            friendAddress,
-            friendEnvoiName: friend?.envoiName,
-            messages: allMessages,
-            lastMessage: lastMsg,
-            lastMessageTimestamp: lastMsg?.timestamp || 0,
-            unreadCount: existingUnread + newReceived,
-          };
-        }
-
-        // Preserve threads not in this fetch (they still exist), ageing out
-        // any placeholder whose spinner window has ended (TASK-454).
-        const now = Date.now();
-        for (const [addr, thread] of Object.entries(existingThreads)) {
-          if (!newThreads[addr]) {
-            const reconciled = withReconciledPlaceholders(thread, now);
-            if (reconciled.messages.length > 0) newThreads[addr] = reconciled;
+          if (!hasReadRecords && ring.complete && fetched.failed.length > 0) {
+            // The records may have changed since the ring was made.
+            hasReadRecords = true;
+            ring = await MessagingService.getKeyRing(userAddress, {
+              pin,
+              refreshRecords: true,
+            });
+            if (isStale()) return abandon();
+            if (syncStart(state, ring) !== state) continue;
+            fetched = await MessagingService.retryFailed(fetched, ring);
+            if (isStale()) return abandon();
           }
-        }
+          const { floor = 0 } = state;
+          const next = syncedTo(state, ring, fetched);
+          if (!ring.complete) {
+            // Rows past the cursor are about to be saved. Without a saved cursor,
+            // the next start would take it from them (see loadSyncState).
+            if (!(await moveTo(next)))
+              throw new Error("Couldn't save the sync state");
+            if (isStale()) return abandon();
+          }
 
-        set({
-          threads: newThreads,
-          currentUserAddress: userAddress,
-          ...doneLoading(loading),
-        });
+          // From here to the set() below nothing awaits, so nothing can change
+          // mid-writeback.
+          const { conversations, confirmedIds } = fetched;
+          const existingThreads = Object.fromEntries(
+            Object.entries(get().threads).map(([addr, thread]) => [
+              addr,
+              withConfirmedSends(thread, confirmedIds),
+            ])
+          );
+          const newThreads: Record<string, MessageThread> = {};
 
-        // Persist the message rows BEFORE the cursor, and only advance the
-        // cursor if the rows actually persisted. The cursor must never be ahead
-        // of the saved rows it represents: a stale (lower) cursor just
-        // re-fetches on the next sync (dedup-safe), whereas the reverse would
-        // skip the just-fetched rows below the advanced cursor.
-        // A clearCache or switch while the rows were being written leaves the
-        // durable cursor where it was, which is the safe direction (TASK-460).
-        // This check suffices because AsyncStorage runs operations in issue
-        // order (a serial queue on iOS and Android): a write issued here,
-        // before a clearCache, lands before that clearCache's removals.
-        const rowsPersisted = await persistThreads(userAddress, newThreads);
-        if (
-          rowsPersisted &&
-          next !== state &&
-          get().currentUserAddress === userAddress &&
-          get().syncState === state
-        ) {
+          for (const [friendAddress, messages] of conversations) {
+            const existing = existingThreads[friendAddress];
+            const friend = useFriendsStore
+              .getState()
+              .friends.find((f) => f.address === friendAddress);
+
+            // Merge messages (dedupe by ID; reconcile pending->confirmed)
+            const allMessages = mergeMessagesById(
+              existing?.messages || [],
+              messages
+            );
+            allMessages.sort((a, b) => a.timestamp - b.timestamp);
+
+            const lastMsg = allMessages[allMessages.length - 1];
+
+            // Count new received messages, but not history read only now
+            const existingUnread = existing?.unreadCount || 0;
+            const newReceived = messages.filter(
+              (m) =>
+                m.direction === 'received' &&
+                (m.sourceId ?? Infinity) > floor &&
+                !existing?.messages.some((em) => em.id === m.id)
+            ).length;
+
+            newThreads[friendAddress] = {
+              friendAddress,
+              friendEnvoiName: friend?.envoiName,
+              messages: allMessages,
+              lastMessage: lastMsg,
+              lastMessageTimestamp: lastMsg?.timestamp || 0,
+              unreadCount: existingUnread + newReceived,
+            };
+          }
+
+          // Preserve threads not in this fetch (they still exist), ageing out
+          // any placeholder whose spinner window has ended (TASK-454).
+          const now = Date.now();
+          for (const [addr, thread] of Object.entries(existingThreads)) {
+            if (!newThreads[addr]) {
+              const reconciled = withReconciledPlaceholders(thread, now);
+              if (reconciled.messages.length > 0) newThreads[addr] = reconciled;
+            }
+          }
+
+          set({ threads: newThreads, currentUserAddress: userAddress });
+
+          // Persist the message rows BEFORE the cursor, and only advance the
+          // cursor if the rows actually persisted. The cursor must never be ahead
+          // of the saved rows it represents: a stale (lower) cursor just
+          // re-fetches on the next sync (dedup-safe), whereas the reverse would
+          // skip the just-fetched rows below the advanced cursor.
+          // A clearCache or switch while the rows were being written leaves the
+          // durable cursor where it was, which is the safe direction (TASK-460).
+          // This check suffices because AsyncStorage runs operations in issue
+          // order (a serial queue on iOS and Android): a write issued here,
+          // before a clearCache, lands before that clearCache's removals.
+          const rowsPersisted = await persistThreads(userAddress, newThreads);
+          if (
+            !rowsPersisted ||
+            next === state ||
+            get().currentUserAddress !== userAddress ||
+            get().syncState !== state
+          )
+            break;
           await moveTo(next);
+          if (fetched.stop !== 'page-cap') break;
         }
+        set(doneLoading(loading));
       } catch (error) {
         set(
           failedLoading(loading, userAddress, error, get().currentUserAddress)

@@ -927,3 +927,131 @@ describe('a sent message that was not confirmed in time', () => {
     }
   );
 });
+
+describe('a sync of a long history', () => {
+  /** Readable: 10, 510 and 1010, one in each part that is read. */
+  const all = ['message 10', 'message 510', 'message 1010'];
+  /** What runs when the second part is asked for. */
+  let atSecondPart: () => unknown;
+  beforeEach(async () => {
+    mockRows = unreadable(1, 1_100);
+    for (const id of [10, 510, 1_010])
+      mockRows[id - 1] = await received(id, oldKey);
+    await startFrom(0);
+    mockFetches = [];
+    mockDuringFetch = async () => {
+      if (mockFetches.length === 6) await atSecondPart();
+    };
+  });
+
+  it('shows and saves each part as it comes, and goes on to the end', async () => {
+    let then: unknown[] = [];
+    atSecondPart = async () => {
+      then = [texts(), store().isLoading];
+      then.push(await savedCursor(), await savedThreads());
+    };
+    await sync();
+    const saved = expect.stringContaining('message 10"');
+    expect(then).toEqual([['message 10'], true, '500', saved]);
+    expect(mockFetches).toEqual(
+      Array.from({ length: 12 }, (_, page) => page * 100)
+    );
+    expect(texts()).toEqual(all);
+    expect(await savedCursor()).toBe('1100');
+    expect(store()).toMatchObject({ isLoading: false, lastError: null });
+  });
+
+  it.each(interruptions)(
+    'goes on from the second part after %s',
+    async (event, happens) => {
+      atSecondPart = happens;
+      await sync();
+      expect(store().isLoading).toBe(false);
+      expect(store().lastError).toBe(
+        event === 'a failed request' ? 'down' : null
+      );
+      expect(await savedCursor()).toBe('500');
+      expect(await savedThreads()).toContain('message 10"');
+      expect(await savedThreads()).not.toContain('message 510"');
+      expect(await AsyncStorage.getItem(`@messages/${FRIEND.addr}`)).toBeNull();
+
+      await recover();
+      expect(texts()).toEqual(all.slice(0, 1));
+      mockFetches = [];
+      await sync();
+      expect(mockFetches[0]).toBe(500);
+      expect(texts()).toEqual(all);
+    }
+  );
+
+  it('goes on from the second part after a restart', async () => {
+    let saved: Record<string, string> = {};
+    atSecondPart = () => (saved = disk());
+    await sync();
+    await AsyncStorage.clear();
+    await AsyncStorage.multiSet(Object.entries(saved));
+    await restart();
+    expect(texts()).toEqual(all.slice(0, 1));
+    mockFetches = [];
+    await sync();
+    expect(mockFetches[0]).toBe(500);
+    expect(texts()).toEqual(all);
+  });
+
+  it("stops at a part that can't be saved", async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('full'));
+    await sync();
+    expect(mockFetches).toHaveLength(5);
+    expect(store()).toMatchObject({
+      isLoading: false,
+      syncState: { cursor: 0 },
+    });
+    expect(await savedCursor()).toBe('0');
+  });
+
+  it('asks for nothing more after a lock while a part is saved', async () => {
+    const setItem = jest.mocked(AsyncStorage.setItem);
+    const write = setItem.getMockImplementation()!;
+    setItem.mockImplementation(async (...args) => {
+      await write(...args);
+      if (args[0] === SYNC_KEY) lock();
+    });
+    await sync();
+    setItem.mockImplementation(write);
+    expect(mockFetches).toHaveLength(5);
+    expect(await savedCursor()).toBe('500');
+    expect(store().isLoading).toBe(false);
+  });
+
+  it('stays at a part that a key may be missing for', async () => {
+    await store().fetchThreadMessages(ME.addr, FRIEND.addr);
+    mockRows[599] = await damaged(600);
+    mockIndexerUp = false;
+    mockFetches = [];
+    mockDuringFetch = () => {};
+    await sync();
+    expect(mockFetches).toHaveLength(10);
+    expect(texts()).toEqual(all.slice(0, 2));
+    expect(await savedCursor()).toBe('500');
+  });
+
+  it('looks for a missing key once, and goes back once for it', async () => {
+    await sync();
+    await carryKey();
+    mockRows[19] = await received(20, carriedKey);
+    for (const id of [1_110, 1_610])
+      mockRows.push(...unreadable(id - 9, id - 1), await damaged(id));
+    mockRows.push(...unreadable(1_111, 1_600));
+    readAgain();
+    clearMessagingKeyCache();
+    mockRecordReads = 0;
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    await sync();
+    expect(rewinds()).toBe(1);
+    // One for the new ring, and one for what failed.
+    expect(mockRecordReads).toBe(2);
+    expect(texts()).toEqual([all[0], 'message 20', ...all.slice(1)]);
+    expect(await savedCursor()).toBe('1610');
+  });
+});
