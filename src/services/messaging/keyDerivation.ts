@@ -21,6 +21,7 @@ import {
   MESSAGING_KEY_CACHE_TTL_MS,
   MessagingKeyPair,
 } from './types';
+import type { ChatKeyScheme, KeyRing, RingKey } from './chatKeys';
 
 /**
  * Type for a function that signs arbitrary bytes.
@@ -49,7 +50,7 @@ function cacheKeyPairUnlessLocked(
     return keyPair;
   }
   // Clear old cache entry if exists, then cache the new keypair.
-  clearCachedKey(accountAddress);
+  dropKeyPair(accountAddress);
   keyCache.set(accountAddress, keyPair);
   return keyPair;
 }
@@ -59,6 +60,108 @@ function cacheKeyPairUnlessLocked(
  * Keyed by account address.
  */
 const keyCache = new Map<string, MessagingKeyPair>();
+
+/** The keys behind an account's ring, held for reading its messages. */
+export interface HeldRing {
+  readonly accountAddress: string;
+  readonly authAddress: string;
+  readonly scheme: ChatKeyScheme;
+  readonly current: RingKey;
+  /** From the account's own ed25519 key, when this device has it. */
+  readonly signatureKey?: RingKey;
+  /** From the previous secrets the account's records carry. */
+  readonly recovered: RingKey[];
+  registered: ReadonlySet<string>;
+  complete: boolean;
+  /** The account's own key is here but couldn't be read. */
+  readonly isOwnKeyUnread: boolean;
+  /** When to read the records again. */
+  readRecordsAt: number;
+  /** A read of the records under way. Never rejects. */
+  recordsRead?: Promise<void>;
+  readonly expiresAt: number;
+  revoked: boolean;
+}
+
+/** One ring per account: a rekey replaces it. */
+const heldRings = new Map<string, HeldRing>();
+
+/** Moves on with every clear, so a ring begun before one is not kept. */
+let clears = 0;
+export const keyCacheClears = () => clears;
+
+/** Zero a ring's secrets in place, also for a fetch still using them. */
+function revokeRing(held: HeldRing): void {
+  held.revoked = true;
+  for (const key of [held.current, held.signatureKey, ...held.recovered])
+    key?.secretKey.fill(0);
+}
+
+function dropRing(accountAddress: string): void {
+  const held = heldRings.get(accountAddress);
+  if (!held) return;
+  heldRings.delete(accountAddress);
+  revokeRing(held);
+}
+
+/**
+ * The ring held for an account, if any. One that has expired, or that came
+ * from another auth key than `authAddress`, is revoked instead.
+ */
+export function getHeldRing(
+  accountAddress: string,
+  authAddress?: string
+): HeldRing | undefined {
+  const held = heldRings.get(accountAddress);
+  if (!held) return undefined;
+  const isRekeyed = !!authAddress && held.authAddress !== authAddress;
+  if (!isRekeyed && Date.now() < held.expiresAt) return held;
+  dropRing(accountAddress);
+  return undefined;
+}
+
+/**
+ * Hold a new ring, and return the one to use. It comes back revoked if the app
+ * is locked, or if the cache was cleared since `since` (a `keyCacheClears`
+ * value read before the first key was).
+ */
+export function holdRing(held: HeldRing, since: number): HeldRing {
+  if (!AppLockSignal.isUnlocked() || clears !== since) {
+    revokeRing(held);
+    return held;
+  }
+  // Another call may have finished first, and its ring may be in use.
+  const existing = getHeldRing(held.accountAddress, held.authAddress);
+  if (existing) {
+    revokeRing(held);
+    return existing;
+  }
+  heldRings.set(held.accountAddress, held);
+  return held;
+}
+
+/**
+ * The ring as it is now. Only `revoked` changes afterwards, so `complete`
+ * stays true to the keys a message was tried with.
+ */
+export function ringOf(held: HeldRing, complete = held.complete): KeyRing {
+  const { accountAddress, authAddress, scheme, current, registered } = held;
+  return {
+    accountAddress,
+    authAddress,
+    scheme,
+    current,
+    previous: [
+      ...held.recovered,
+      ...(held.signatureKey ? [held.signatureKey] : []),
+    ],
+    complete,
+    registered,
+    get revoked() {
+      return held.revoked;
+    },
+  };
+}
 
 /**
  * Derive an X25519 keypair from a signature.
@@ -108,6 +211,27 @@ function deriveKeyPairFromSignature(signature: Uint8Array): {
 }
 
 /**
+ * The chat key that comes from an account's own ed25519 key. Nothing is
+ * cached; the caller zeroes the result.
+ */
+export function deriveSignatureKey(
+  ed25519SecretKey: Uint8Array,
+  accountAddress: string
+): RingKey {
+  const challenge = createMessagingChallenge(accountAddress);
+  const signature = nacl.sign.detached(
+    new TextEncoder().encode(challenge),
+    ed25519SecretKey
+  );
+  try {
+    const key = deriveKeyPairFromSignature(signature);
+    return { ...key, pk: encodeBase64(key.publicKey) };
+  } finally {
+    signature.fill(0);
+  }
+}
+
+/**
  * Derive messaging keypair for a software wallet.
  *
  * For software wallets, we have access to the Ed25519 secret key,
@@ -129,21 +253,15 @@ export function deriveMessagingKeyPairFromSecret(
     return cached;
   }
 
-  // Sign the account-specific challenge message
-  const challenge = createMessagingChallenge(accountAddress);
-  const challengeBytes = new TextEncoder().encode(challenge);
-  const signature = nacl.sign.detached(challengeBytes, ed25519SecretKey);
-
-  // Derive keypair from signature
-  const { secretKey, publicKey } = deriveKeyPairFromSignature(signature);
-
-  // Zero-fill the signature
-  signature.fill(0);
+  const { secretKey, publicKey } = deriveSignatureKey(
+    ed25519SecretKey,
+    accountAddress
+  );
 
   // Create keypair object
   const keyPair: MessagingKeyPair = {
-    secretKey: new Uint8Array(secretKey),
-    publicKey: new Uint8Array(publicKey),
+    secretKey,
+    publicKey,
     accountAddress,
     derivedAt: now,
   };
@@ -212,19 +330,15 @@ export function getCachedKeyPair(
 
   const now = Date.now();
   if (now - cached.derivedAt >= MESSAGING_KEY_CACHE_TTL_MS) {
-    clearCachedKey(accountAddress);
+    dropKeyPair(accountAddress);
     return null;
   }
 
   return cached;
 }
 
-/**
- * Clear a cached messaging keypair, zeroing the secret key.
- *
- * @param accountAddress - Account address to clear
- */
-export function clearCachedKey(accountAddress: string): void {
+/** Drop a cached messaging keypair, zeroing the secret key. */
+function dropKeyPair(accountAddress: string): void {
   const cached = keyCache.get(accountAddress);
   if (cached) {
     // Zero-fill the secret key
@@ -235,21 +349,32 @@ export function clearCachedKey(accountAddress: string): void {
 }
 
 /**
- * Clear all cached messaging keypairs.
+ * Clear every key cached for an account, zeroing the secrets.
+ *
+ * @param accountAddress - Account address to clear
+ */
+export function clearCachedKey(accountAddress: string): void {
+  clears++;
+  dropKeyPair(accountAddress);
+  dropRing(accountAddress);
+}
+
+/**
+ * Clear all cached messaging keys.
  * Should be called when user logs out or app is backgrounded.
  */
 export function clearAllCachedKeys(): void {
-  for (const [address] of keyCache) {
-    clearCachedKey(address);
-  }
+  clears++;
+  for (const address of [...keyCache.keys()]) dropKeyPair(address);
+  for (const address of [...heldRings.keys()]) dropRing(address);
 }
 
 /**
  * Clear the derived messaging key cache on session lock (DOC-137 §6.5 / Codex
  * P1-E). Named entry point invoked by AuthContext.lock() (via
  * `clearSessionSecurity`) so a locked device stops holding — and stops being
- * able to decrypt with — the ~30 min-cached X25519 secret key. Zeroes every
- * cached secret key. Idempotent.
+ * able to decrypt with — the ~30 min-cached X25519 secret keys. Zeroes every
+ * cached secret key and revokes every ring. Idempotent.
  */
 export function clearMessagingKeyCache(): void {
   clearAllCachedKeys();

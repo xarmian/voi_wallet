@@ -19,10 +19,20 @@ import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
+import { withTimeout } from '@/utils/withTimeout';
+import { storedKeyVerdict } from '@/utils/keyIdentity';
+import {
+  findFalconSigner,
+  findOwnKeySigner,
+  probeOwnKey,
+} from '@/services/wallet/ownKeyCustody';
+import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import { AppLockSignal } from '@/services/secure/appLockState';
 import { WalletAccount } from '@/types/wallet';
 import {
   isPostQuantumRecord,
   POST_QUANTUM_MESSAGING_COPY,
+  POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
 import {
@@ -31,6 +41,7 @@ import {
   SendMessageRequest,
   SendMessageResult,
   MESSAGE_FEE_MICRO,
+  MESSAGING_KEY_CACHE_TTL_MS,
   MessagingKeyPair,
 } from './types';
 import {
@@ -42,10 +53,23 @@ import {
   extractPublicKeyFromSecret,
 } from './crypto';
 import {
+  deriveChatKey,
+  recoverPrevious,
+  type KeyRing,
+  type RingKey,
+} from './chatKeys';
+import { readAuthAddress, readChatKeyRecords } from './chatKeyRecords';
+import {
   deriveMessagingKeyPairFromSecret,
+  deriveSignatureKey,
   getCachedKeyPair,
+  getHeldRing,
+  holdRing,
+  keyCacheClears,
+  ringOf,
   clearCachedKey,
   clearAllCachedKeys,
+  type HeldRing,
 } from './keyDerivation';
 import {
   lookupMessagingKey,
@@ -79,6 +103,15 @@ function maxRowId(messages: MimirMessage[]): number | null {
   }
   return max;
 }
+
+/**
+ * How long a ring waits for the account's records. Past it, messages are read
+ * with the keys already held, and a late answer serves the next call.
+ */
+const RECORDS_WAIT_MS = 3_000;
+
+/** The least time between a failed read and the next one. */
+const READ_RETRY_MS = 60_000;
 
 /**
  * MessagingService handles all messaging operations.
@@ -803,6 +836,168 @@ export class MessagingService {
    */
   isMessageTransaction(noteBase64: string): boolean {
     return parseMessageNoteAny(noteBase64) !== null;
+  }
+
+  /**
+   * The chat keys that read an account's messages: the one its current auth
+   * key gives, registered or not, and the earlier ones this device can work
+   * out. Reads no stored key while a ring is held.
+   *
+   * The auth address is read on every call, because a rekey replaces the ring.
+   * The records are read once per ring, again a minute or more after a failed
+   * read, and when asked. Until they have been read the ring is incomplete.
+   *
+   * A lock can come at any point, so check `revoked` after every wait.
+   *
+   * @param opts.pin - Optional PIN for key access
+   * @param opts.refreshRecords - Read the records again now
+   * @throws MessagingKeyUnavailableError if the auth address can't be read and
+   *   no ring is held
+   */
+  async getKeyRing(
+    address: string,
+    {
+      pin,
+      refreshRecords = false,
+    }: { pin?: string; refreshRecords?: boolean } = {}
+  ): Promise<KeyRing> {
+    let authAddress: string;
+    try {
+      authAddress = await readAuthAddress(address);
+    } catch (error) {
+      // Nothing is derived. Keys already held still read what they can, but
+      // they may not be all of them.
+      const held = getHeldRing(address);
+      if (!held) throw error;
+      return ringOf(held, false);
+    }
+
+    const held =
+      getHeldRing(address, authAddress) ??
+      (await this.deriveRing(address, authAddress, pin));
+    if (
+      !held.revoked &&
+      (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
+    ) {
+      await withTimeout(
+        this.readRecords(held),
+        RECORDS_WAIT_MS,
+        new Error('Chat key records are late')
+      ).catch(() => {
+        held.complete = false;
+      });
+    }
+    return ringOf(held);
+  }
+
+  /** Derive the keys this device's secrets give, and hold them. */
+  private async deriveRing(
+    accountAddress: string,
+    authAddress: string,
+    pin?: string
+  ): Promise<HeldRing> {
+    const clears = keyCacheClears();
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    if (!wallet) throw new Error('No wallet found');
+    const { accounts } = wallet;
+    const account = accounts.find((acc) => acc.address === accountAddress);
+    if (!account) throw new Error('Account not found');
+
+    const falconSigner = findFalconSigner(authAddress, accounts);
+    const signer =
+      falconSigner ?? (await findOwnKeySigner(authAddress, accounts));
+    if (!signer)
+      throw new Error("The key that signs for this account isn't here");
+    if (falconSigner && !(await whenFalconReady()))
+      throw new PostQuantumUnsupportedError(POST_QUANTUM_UNAVAILABLE_COPY);
+
+    const scheme = falconSigner ? 'falcon1024' : 'ed25519';
+    const ownKeySigns = !falconSigner && authAddress === accountAddress;
+    const readKey = async (id: string) => {
+      // The lock may have come since the caller checked. A read now could
+      // also prompt for biometrics.
+      if (!AppLockSignal.isUnlocked()) throw new Error('The app is locked');
+      return AccountSecureStorage.getPrivateKey(id, pin);
+    };
+    let current: RingKey | undefined;
+    let signatureKey: RingKey | undefined;
+    let isOwnKeyUnread = false;
+    try {
+      const authKey = await readKey(signer.id);
+      try {
+        const kind = falconSigner ? 'falcon' : 'ed25519';
+        if (storedKeyVerdict(kind, authKey, authAddress) !== 'match')
+          throw new Error("The stored key doesn't match its account");
+        // An ed25519 key is stored as its 32-byte seed and its public key.
+        const secret = authKey.subarray(0, 32);
+        current = deriveChatKey(secret, scheme, accountAddress);
+        if (ownKeySigns)
+          signatureKey = deriveSignatureKey(authKey, accountAddress);
+      } finally {
+        authKey.fill(0);
+      }
+
+      const ownKey = ownKeySigns ? 'absent' : await probeOwnKey(account);
+      if (ownKey === 'present') {
+        let key: Uint8Array | undefined;
+        try {
+          key = await readKey(account.id);
+          if (storedKeyVerdict('ed25519', key, accountAddress) === 'match')
+            signatureKey = deriveSignatureKey(key, accountAddress);
+        } catch {
+          isOwnKeyUnread = true;
+        } finally {
+          key?.fill(0);
+        }
+      } else {
+        isOwnKeyUnread = ownKey === 'unresolved';
+      }
+    } catch (error) {
+      current?.secretKey.fill(0);
+      signatureKey?.secretKey.fill(0);
+      throw error;
+    }
+
+    const ring: HeldRing = {
+      accountAddress,
+      authAddress,
+      scheme,
+      current,
+      signatureKey,
+      recovered: [],
+      registered: new Set(),
+      complete: false,
+      isOwnKeyUnread,
+      readRecordsAt: 0,
+      // A key that should be here but couldn't be read is tried again soon.
+      expiresAt:
+        Date.now() +
+        (isOwnKeyUnread ? READ_RETRY_MS : MESSAGING_KEY_CACHE_TTL_MS),
+      revoked: false,
+    };
+    return holdRing(ring, clears);
+  }
+
+  /** Read the account's records into a held ring. Never rejects. */
+  private readRecords(held: HeldRing): Promise<void> {
+    held.recordsRead ??= (async () => {
+      try {
+        const records = await readChatKeyRecords(held.accountAddress);
+        if (held.revoked) return;
+        const known = [held.current, ...held.recovered];
+        if (held.signatureKey) known.push(held.signatureKey);
+        held.recovered.push(...recoverPrevious(known, records));
+        held.registered = new Set(records.v1.map(({ pk }) => pk));
+        held.complete = !held.isOwnKeyUnread;
+        held.readRecordsAt = Infinity;
+      } catch {
+        held.complete = false;
+        held.readRecordsAt = Date.now() + READ_RETRY_MS;
+      } finally {
+        held.recordsRead = undefined;
+      }
+    })();
+    return held.recordsRead;
   }
 
   /**
