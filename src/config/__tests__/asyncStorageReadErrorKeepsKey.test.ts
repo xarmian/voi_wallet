@@ -11,7 +11,8 @@
  * This reads source text: no unit test can run the Objective-C. It proves (a)
  * the patch applies to the REAL pinned AsyncStorage file, (b) it is idempotent,
  * (c) it fails loudly on a changed file or version instead of doing nothing,
- * (d) it is registered.
+ * (d) it is registered, (e) the pod is compiled from source, so the patch is
+ * what ships.
  *
  * The patch writes into a temp COPY of the package, never into node_modules,
  * which worktrees can share.
@@ -265,5 +266,16 @@ describe('withAsyncStorageReadErrorKeepsKey', () => {
     const { mods } = plugin({ name: 'app', slug: 'app' });
     expect(Object.keys(mods ?? {})).toEqual(['ios']);
     expect(mods?.ios).toHaveProperty('dangerous');
+  });
+
+  it('keeps the pod on a source build, where the patch takes effect', () => {
+    // Expo can link a precompiled RNCAsyncStorage framework during pod install,
+    // which would ignore the patched source without any error.
+    const { expo } = require('../../../package.json') as {
+      expo?: { autolinking?: { ios?: { buildFromSource?: string[] } } };
+    };
+    expect(expo?.autolinking?.ios?.buildFromSource).toContain(
+      'RNCAsyncStorage'
+    );
   });
 });

@@ -23,8 +23,10 @@ const { withDangerousMod } = require('expo/config-plugins');
 //  - it throws unless the anchor snippet is found exactly once.
 // It is idempotent (a marker) so repeated prebuilds don't stack edits.
 //
-// It takes effect only where the RNCAsyncStorage pod is compiled from source. A
-// pod install that links a precompiled RNCAsyncStorage framework ignores it.
+// It takes effect only where the RNCAsyncStorage pod is compiled from source:
+// Expo can link a precompiled framework instead, which would ignore the patch.
+// expo.autolinking.ios.buildFromSource in package.json keeps this pod on source.
+// Remove that entry together with this plugin.
 
 const EXPECTED_VERSION = '2.2.0';
 const MARKER =

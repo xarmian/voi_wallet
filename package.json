@@ -138,5 +138,14 @@
       "react-native-url-polyfill": "$react-native-url-polyfill"
     }
   },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "buildFromSource": [
+          "RNCAsyncStorage"
+        ]
+      }
+    }
+  },
   "private": true
 }
