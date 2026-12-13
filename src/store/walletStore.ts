@@ -984,15 +984,15 @@ export const useWalletStore = create<WalletState>()(
           });
         }
 
-        // No messaging key derives from a post-quantum account. A record whose
-        // key was put back keeps the subscription it had: subscribing again
-        // would reset the preferences chosen for it to the defaults.
+        // A record whose key was put back keeps the subscription it had:
+        // subscribing again would reset the preferences chosen for it to the
+        // defaults.
         if (!imported.repaired && notificationService.getDeviceId()) {
           notificationService
-            .subscribeAccount(imported.account.address, {
-              ...DEFAULT_NOTIFICATION_PREFERENCES,
-              messages: false,
-            })
+            .subscribeAccount(
+              imported.account.address,
+              DEFAULT_NOTIFICATION_PREFERENCES
+            )
             .catch((err) =>
               console.warn(
                 'Failed to subscribe imported account to notifications:',
@@ -1079,7 +1079,7 @@ export const useWalletStore = create<WalletState>()(
           notificationService
             .subscribeAccount(watchAccount.address, {
               ...DEFAULT_NOTIFICATION_PREFERENCES,
-              messages: false, // Watch accounts can't decrypt messages
+              messages: false, // Its own key is not here
             })
             .catch((err) =>
               console.warn(

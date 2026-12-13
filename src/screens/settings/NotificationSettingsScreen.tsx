@@ -24,6 +24,7 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
+import { useMessagingSigner } from '@/screens/social/useMessagingSigner';
 import { Theme } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -40,7 +41,7 @@ import {
   microVoiToVoi,
 } from '@/services/notifications';
 import { isSupabaseConfigured } from '@/services/supabase';
-import { holdsOwnKey } from '@/services/wallet/ownKeyCustody';
+import { probeMessagesDefault } from '@/services/notifications/messageDefault';
 
 interface SettingToggleProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -349,18 +350,29 @@ export default function NotificationSettingsScreen() {
   // Check if Supabase is configured
   const isConfigured = isSupabaseConfigured();
 
-  // Messages are read with the account's own key, so an account whose key is
-  // not on this device can't read them. Undefined until the first check
-  // answers: no note yet, and New Messages can't be turned on.
+  // Messages are read with the account's own key, or with the one that signs
+  // for it on the messaging network. Undefined until that is known: no note
+  // yet, and New Messages can't be turned on.
   const ownKeyAccounts = useOwnKeyAccounts(accounts);
-  const canReadMessages = ownKeyAccounts?.some(
+  const holdsOwnKey = ownKeyAccounts?.some(
     (account) => account.id === selectedAccount?.id
   );
+  const signer = useMessagingSigner(
+    holdsOwnKey === false ? selectedAccount : null
+  );
+  const canReadMessages =
+    holdsOwnKey || signer.canUseMessaging
+      ? true
+      : signer.status === 'loaded'
+        ? false
+        : undefined;
   // With no stored row the preferences are the general defaults, which have
-  // messages on; an account that can't read them would not get that default.
+  // messages on; not every account gets that default (probeMessagesDefault).
   const messagesOn =
     preferences.messages &&
-    (subscription === 'present' || canReadMessages !== false);
+    (subscription === 'present' ||
+      holdsOwnKey !== false ||
+      selectedAccount?.type === AccountType.FALCON);
 
   // Initialize the selected account to the active account, at render time — the
   // React-canonical replacement for the old init-in-effect. The guard is
@@ -497,7 +509,8 @@ export default function NotificationSettingsScreen() {
           ? preferences
           : {
               ...DEFAULT_NOTIFICATION_PREFERENCES,
-              messages: await holdsOwnKey(selectedAccount),
+              messages:
+                (await probeMessagesDefault(selectedAccount)) === 'present',
               minVoiAmount: preferences.minVoiAmount,
               minArc200Amount: preferences.minArc200Amount,
               priceAlertThreshold: preferences.priceAlertThreshold,
@@ -765,9 +778,9 @@ export default function NotificationSettingsScreen() {
                   style={{ marginRight: theme.spacing.xs }}
                 />
                 <Text style={styles.watchWarningText}>
-                  {selectedAccount?.type === AccountType.WATCH
-                    ? 'Watch-only accounts cannot decrypt messages'
-                    : "Messaging isn't available for this account"}
+                  {signer.isLedgerBacked || signer.isPostQuantumUnavailable
+                    ? "Messaging isn't available for this account"
+                    : "The key that signs for this account isn't in this wallet, so its messages can't be read here."}
                 </Text>
               </View>
             )}

@@ -364,19 +364,30 @@ describe('subscribeAllAccounts — defaults are decided per account', () => {
     expect(writtenRow(REMOTE_A)?.notify_messages).toBe(false);
   });
 
-  it('a post-quantum account never subscribes to message notifications', async () => {
+  it('a post-quantum account gets the defaults of a software one', async () => {
     const PQ_A = address(9);
     await notificationService.subscribeAllAccounts([
       account(PQ_A, AccountType.FALCON),
       account(STANDARD_A, AccountType.STANDARD),
     ]);
 
-    expect(writtenRow(PQ_A)).toMatchObject({
+    expect(writtenRow(PQ_A)).toEqual({
+      ...writtenRow(STANDARD_A),
       account_address: PQ_A,
-      notify_messages: false,
-      notify_voi_payments: DEFAULT_NOTIFICATION_PREFERENCES.voiPayments,
     });
-    expect(writtenRow(STANDARD_A)?.notify_messages).toBe(true);
+    expect(writtenRow(PQ_A)?.notify_messages).toBe(true);
+  });
+
+  it('leaves the stored choice of a post-quantum account as it is', async () => {
+    const PQ_A = address(9);
+    seedExisting(PQ_A, { notify_messages: false });
+    await notificationService.subscribeAllAccounts([
+      account(PQ_A, AccountType.FALCON),
+      account(STANDARD_A, AccountType.STANDARD),
+    ]);
+
+    expect(writtenAddresses()).toEqual([STANDARD_A]);
+    expect(mockDb.rows.get(PQ_A)?.notify_messages).toBe(false);
   });
 
   it('produces exactly the right payload for a mixed batch (existing + new + watch + non-watch)', async () => {
