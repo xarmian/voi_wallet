@@ -240,45 +240,6 @@ export function deriveSignatureKey(
 }
 
 /**
- * Derive messaging keypair for a software wallet.
- *
- * For software wallets, we have access to the Ed25519 secret key,
- * so we can sign the challenge programmatically without user interaction.
- *
- * @param ed25519SecretKey - 64-byte Ed25519 secret key
- * @param accountAddress - Account address for cache key
- * @returns Derived X25519 messaging keypair
- */
-export function deriveMessagingKeyPairFromSecret(
-  ed25519SecretKey: Uint8Array,
-  accountAddress: string
-): MessagingKeyPair {
-  // Check cache first
-  const cached = keyCache.get(accountAddress);
-  const now = Date.now();
-
-  if (cached && now - cached.derivedAt < MESSAGING_KEY_CACHE_TTL_MS) {
-    return cached;
-  }
-
-  const { secretKey, publicKey } = deriveSignatureKey(
-    ed25519SecretKey,
-    accountAddress
-  );
-
-  // Create keypair object
-  const keyPair: MessagingKeyPair = {
-    secretKey,
-    publicKey,
-    accountAddress,
-    derivedAt: now,
-  };
-
-  // Cache the new keypair — unless the app locked while we derived (P1-E).
-  return cacheKeyPairUnlessLocked(accountAddress, keyPair);
-}
-
-/**
  * Derive messaging keypair using a sign function (for Ledger/hardware wallets).
  *
  * For hardware wallets, we pass a sign function that prompts the user

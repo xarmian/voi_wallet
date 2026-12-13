@@ -12,7 +12,7 @@
  * from the shared algosdk fixtures (`makeAccount`), which derive real Ed25519
  * keypairs from a 25-word mnemonic — there is NO fabricated/mocked key material
  * and no fake signature anywhere. The recipient's v2 X25519 messaging keypair is
- * produced by the production derivation (`deriveMessagingKeyPairFromSecret`), so
+ * produced by the production derivation (`deriveSignatureKey`), so
  * the encrypt/decrypt path is exercised end-to-end with genuine curve points.
  * As a rule these tests never log `sk`/`mnemonic`/`secretKey` bytes.
  *
@@ -43,7 +43,7 @@ import {
   decryptMessageV2,
   createMessageNoteV2,
 } from '../crypto';
-import { deriveMessagingKeyPairFromSecret } from '../keyDerivation';
+import { deriveSignatureKey } from '../keyDerivation';
 import {
   EncryptedMessagePayload,
   EncryptedMessagePayloadV2,
@@ -302,7 +302,7 @@ describe('messaging crypto: verifySender', () => {
 
   it('returns true/false correctly for a real v2 payload (uses `from`)', async () => {
     AppLockSignal.setUnlocked(true);
-    const bobKeys = deriveMessagingKeyPairFromSecret(bob.sk, bob.addr);
+    const bobKeys = deriveSignatureKey(bob.sk, bob.addr);
     const payload = await encryptMessageV2(
       'v2 sender check',
       alice.pk,
@@ -321,7 +321,7 @@ describe('messaging crypto: verifySender', () => {
     // authenticity therefore rests entirely on verifySender comparing `from`
     // against the on-chain, signature-authenticated transaction sender.
     AppLockSignal.setUnlocked(true);
-    const bobKeys = deriveMessagingKeyPairFromSecret(bob.sk, bob.addr);
+    const bobKeys = deriveSignatureKey(bob.sk, bob.addr);
 
     // Alice is the real (on-chain) sender of this transaction.
     const payload = await encryptMessageV2(
@@ -366,7 +366,7 @@ describe('messaging crypto v2: ephemeral encrypt -> decrypt round-trip', () => {
   });
 
   function bobMessagingKeyPair() {
-    return deriveMessagingKeyPairFromSecret(bob.sk, bob.addr);
+    return deriveSignatureKey(bob.sk, bob.addr);
   }
 
   it('round-trips plaintext via ephemeral X25519 + secretbox', async () => {
@@ -442,7 +442,7 @@ describe('messaging crypto v2: tampered / wrong-key rejection', () => {
 
   beforeEach(async () => {
     AppLockSignal.setUnlocked(true);
-    const bobKeys = deriveMessagingKeyPairFromSecret(bob.sk, bob.addr);
+    const bobKeys = deriveSignatureKey(bob.sk, bob.addr);
     // Copy the secret: derivation may zero the cached original on later clears.
     bobSecret = new Uint8Array(bobKeys.secretKey);
     payload = await encryptMessageV2('v2 secret', alice.pk, bobKeys.publicKey);
@@ -472,10 +472,7 @@ describe('messaging crypto v2: tampered / wrong-key rejection', () => {
   });
 
   it('rejects decryption with the wrong recipient secret key', () => {
-    const malloryKeys = deriveMessagingKeyPairFromSecret(
-      mallory.sk,
-      mallory.addr
-    );
+    const malloryKeys = deriveSignatureKey(mallory.sk, mallory.addr);
     expect(() =>
       decryptMessageV2(payload, new Uint8Array(malloryKeys.secretKey))
     ).toThrow(/corrupted or tampered/);

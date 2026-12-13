@@ -25,8 +25,6 @@ export const POST_QUANTUM_REKEYED_ON_CHAIN_COPY =
   "This post-quantum account is rekeyed on chain to another account, and this version can't sign for it";
 export const POST_QUANTUM_KEY_EXPORT_COPY =
   "Post-quantum accounts can't export a private key";
-export const POST_QUANTUM_MESSAGING_COPY =
-  "Messaging isn't available for post-quantum accounts";
 export const POST_QUANTUM_REKEY_COPY =
   "Post-quantum accounts can't be rekeyed yet";
 export const POST_QUANTUM_UNAVAILABLE_COPY =

@@ -1,9 +1,9 @@
 /**
  * Messaging Key Registry Service
  *
- * Handles on-chain registration and lookup of messaging public keys.
- * Users must register their derived X25519 messaging public key before
- * they can receive encrypted messages.
+ * Lookup of the messaging public keys that accounts registered on chain
+ * (registration.ts builds a registration). Users must register their derived
+ * X25519 messaging public key before they can receive encrypted messages.
  *
  * Key registration format (transaction note):
  *   voi-msg-key:v1:<base64_public_key>
@@ -16,11 +16,8 @@
 
 import { encodeBase64, decodeBase64 } from 'tweetnacl-util';
 import { NetworkService } from '@/services/network';
-import { TransactionService, TransactionParams } from '@/services/transactions';
 import { getSupabaseClient } from '@/services/supabase';
-import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { messagingNetworkId } from './messagingNetwork';
-import { WalletAccount } from '@/types/wallet';
 import { KEY_REGISTRATION_PREFIX, MessagingKeyRegistration } from './types';
 import { withMessagingDeadline } from './requestDeadline';
 import { redactAddress, redactError } from '@/utils/logRedaction';
@@ -360,60 +357,6 @@ export function recordConfirmedRegistration(
     registeredAt: Date.now(),
   });
   cacheTimestamps.set(address, Date.now());
-}
-
-/**
- * Register a messaging public key on-chain.
- *
- * Creates a self-transfer transaction with the public key in the note field.
- *
- * @param publicKey - X25519 messaging public key (32 bytes)
- * @param account - Wallet account to register for
- * @param pin - Optional PIN for transaction signing
- * @returns Transaction ID of the registration
- */
-export async function registerMessagingKey(
-  publicKey: Uint8Array,
-  account: WalletAccount,
-  pin?: string
-): Promise<string> {
-  // Signs on the messaging network, and only while it is active.
-  const networkId = messagingNetworkId();
-  assertActiveNetwork(networkId);
-
-  // Create registration note
-  const noteString = createKeyRegistrationNote(publicKey);
-
-  // Build self-transfer transaction with 0 amount (just paying the fee)
-  const params: TransactionParams = {
-    from: account.address,
-    to: account.address, // Self-transfer
-    amount: 0,
-    note: noteString,
-    assetType: 'voi',
-    networkId,
-  };
-
-  // Send the transaction (bare txId; confirmation state not needed for key reg)
-  const { txId } = await TransactionService.sendTransaction(
-    params,
-    account,
-    pin
-  );
-
-  // Immediately update cache with the new registration
-  const registration: MessagingKeyRegistration = {
-    address: account.address,
-    messagingPublicKey: encodeBase64(publicKey),
-    registrationTxId: txId,
-    registrationRound: 0, // Will be updated on confirmation
-    registeredAt: Date.now(),
-  };
-
-  keyLookupCache.set(account.address, registration);
-  cacheTimestamps.set(account.address, Date.now());
-
-  return txId;
 }
 
 /**

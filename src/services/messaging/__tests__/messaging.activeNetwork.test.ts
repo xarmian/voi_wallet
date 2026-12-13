@@ -30,7 +30,10 @@ jest.mock('@/services/transactions', () => ({
     sendTransaction: (...args: unknown[]) => mockSendTransaction(...args),
   },
 }));
-jest.mock('@/services/transactions/pqFees', () => ({}));
+const mockFeeParams = jest.fn();
+jest.mock('@/services/transactions/pqFees', () => ({
+  senderFeeParams: (...args: unknown[]) => mockFeeParams(...args),
+}));
 jest.mock('@/services/supabase', () => ({ getSupabaseClient: () => null }));
 
 const mockReadState = jest.fn(async () => ({
@@ -42,7 +45,8 @@ jest.mock('../chatKeyRecords', () => ({
 }));
 
 import messagingService from '../index';
-import { registerMessagingKey } from '../keyRegistry';
+import { deriveChatKey } from '../chatKeys';
+import { buildRegistrationGroup } from '../registration';
 
 const VOI = NetworkId.VOI_MAINNET;
 const ALGO = NetworkId.ALGORAND_MAINNET;
@@ -63,7 +67,12 @@ const send = () =>
     maxFee: 1000n,
   });
 const register = () =>
-  registerMessagingKey(new Uint8Array(32).fill(5), walletAccount as never);
+  buildRegistrationGroup({
+    account: SENDER.addr,
+    auth: SENDER.addr,
+    next: deriveChatKey(SENDER.sk.slice(0, 32), 'ed25519', SENDER.addr),
+    scheme: 'ed25519',
+  });
 
 beforeEach(() => {
   active = VOI;
@@ -81,24 +90,28 @@ it('messaging is declared by voi-mainnet', () => {
   expect(networkWithCapability('messaging')).toBe(VOI);
 });
 
-describe.each([
-  ['sendMessage', send],
-  ['registerMessagingKey', register],
-])('%s', (_name, run) => {
-  it('with Algorand active refuses before any key read or send', async () => {
-    active = ALGO;
-    const error = await run().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(NetworkChangedError);
-    expect((error as Error).message).toBe(
-      'The network changed to Algorand. Nothing was signed or sent.'
-    );
-    expect(mockReadState).not.toHaveBeenCalled();
-    expect(mockGetPrivateKey).not.toHaveBeenCalled();
-    expect(mockSendTransaction).not.toHaveBeenCalled();
-  });
+describe('on the messaging network', () => {
+  it.each([
+    ['sending a message', send],
+    ['building a chat key registration', register],
+  ])(
+    '%s is refused before any read while Algorand is active',
+    async (_name, run) => {
+      active = ALGO;
+      const error = await run().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(NetworkChangedError);
+      expect((error as Error).message).toBe(
+        'The network changed to Algorand. Nothing was signed or sent.'
+      );
+      expect(mockReadState).not.toHaveBeenCalled();
+      expect(mockFeeParams).not.toHaveBeenCalled();
+      expect(mockGetPrivateKey).not.toHaveBeenCalled();
+      expect(mockSendTransaction).not.toHaveBeenCalled();
+    }
+  );
 
-  it('with Voi active sends on the messaging network', async () => {
-    await run();
+  it('a message is sent on it while Voi is active', async () => {
+    await send();
     expect(mockSendTransaction).toHaveBeenCalledTimes(1);
     expect(mockSendTransaction.mock.calls[0][0]).toMatchObject({
       networkId: networkWithCapability('messaging'),

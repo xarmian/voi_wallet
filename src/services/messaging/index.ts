@@ -39,8 +39,6 @@ import {
   type WalletAccount,
 } from '@/types/wallet';
 import {
-  isPostQuantumRecord,
-  POST_QUANTUM_MESSAGING_COPY,
   POST_QUANTUM_UNAVAILABLE_COPY,
   PostQuantumUnsupportedError,
 } from '@/services/secure/falcon/postQuantum';
@@ -78,9 +76,7 @@ import {
   type ChatKeyRecords,
 } from './chatKeyRecords';
 import {
-  deriveMessagingKeyPairFromSecret,
   deriveSignatureKey,
-  getCachedKeyPair,
   getHeldRing,
   holdRing,
   keyCacheClears,
@@ -93,7 +89,6 @@ import {
 import {
   lookupMessagingKey,
   recordConfirmedRegistration,
-  registerMessagingKey,
   isMessagingKeyRegistered,
   MessagingKeyUnavailableError,
 } from './keyRegistry';
@@ -1190,57 +1185,6 @@ export class MessagingService {
   }
 
   /**
-   * Register the messaging public key on-chain for an account.
-   *
-   * @param accountAddress - Account to register
-   * @param pin - Optional PIN for transaction signing
-   * @returns Transaction ID
-   */
-  async registerKey(accountAddress: string, pin?: string): Promise<string> {
-    // Get the wallet and account
-    const wallet = await MultiAccountWalletService.getCurrentWallet();
-    if (!wallet) {
-      throw new Error('No wallet found');
-    }
-
-    const account = wallet.accounts.find(
-      (acc) => acc.address === accountAddress
-    );
-    if (!account) {
-      throw new Error('Account not found');
-    }
-
-    // No signature-derived key comes from Falcon entropy.
-    if (isPostQuantumRecord(account)) {
-      throw new PostQuantumUnsupportedError(POST_QUANTUM_MESSAGING_COPY);
-    }
-
-    // Derive the messaging keypair
-    let messagingKeyPair = getCachedKeyPair(accountAddress);
-    if (!messagingKeyPair) {
-      const privateKey = await AccountSecureStorage.getPrivateKey(
-        account.id,
-        pin
-      );
-      try {
-        messagingKeyPair = deriveMessagingKeyPairFromSecret(
-          privateKey,
-          accountAddress
-        );
-      } finally {
-        privateKey.fill(0);
-      }
-    }
-
-    // Register on-chain
-    return registerMessagingKey(
-      messagingKeyPair.publicKey,
-      account as unknown as WalletAccount,
-      pin
-    );
-  }
-
-  /**
    * Look up a user's messaging public key.
    *
    * @param address - Address to look up
@@ -1279,7 +1223,6 @@ export {
   extractPublicKeyFromSecret,
 } from './crypto';
 export {
-  deriveMessagingKeyPairFromSecret,
   deriveMessagingKeyPairWithSign,
   getCachedKeyPair,
   clearCachedKey,
@@ -1290,7 +1233,6 @@ export { checkPendingRegistration } from './registration';
 export {
   MessagingKeyUnavailableError,
   lookupMessagingKey,
-  registerMessagingKey,
   isMessagingKeyRegistered,
   getMessagingPublicKey,
 } from './keyRegistry';

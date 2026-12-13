@@ -5,8 +5,9 @@ import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
  * them before any key is read. A WalletConnect batch (bound to a session)
  * opts in and plans a post-quantum signer's entries for signing (declining
  * only a signer that can't sign here); an in-app batch (swaps, claims)
- * refuses whole; the remote-signer signer role, registering a messaging key
- * and SimplifiedKeyManager refuse. Sending a chat message opts in.
+ * refuses whole, unless the wallet built it with its own fees, as it does to
+ * publish a chat key; the remote-signer signer role and SimplifiedKeyManager
+ * refuse. Sending a chat message opts in.
  *
  * Storage is mocked so each test can assert that no key was read.
  */
@@ -105,7 +106,8 @@ import {
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { SimplifiedKeyManager } from '@/services/secure/simplifiedKeyManager';
 import { RemoteSignerService } from '@/services/remoteSigner';
-import { registerMessagingKey } from '@/services/messaging/keyRegistry';
+import { deriveChatKey } from '@/services/messaging/chatKeys';
+import { buildRegistrationGroup } from '@/services/messaging/registration';
 import {
   POST_QUANTUM_SIGNER_UNAVAILABLE_COPY,
   POST_QUANTUM_UNSUPPORTED_COPY,
@@ -363,16 +365,46 @@ describe('the remote-signer signer role', () => {
 });
 
 describe('messaging', () => {
-  it('an account rekeyed to a post-quantum record cannot register a messaging key', async () => {
-    const error = await registerMessagingKey(
-      new Uint8Array(32).fill(1),
-      { ...rekeyedToFalcon } as never,
-      '1234'
-    ).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain(POST_QUANTUM_UNSUPPORTED_COPY);
+  it('an account rekeyed to a post-quantum record signs its chat key registration only as the group the wallet built', async () => {
+    const built = await buildRegistrationGroup({
+      account: S,
+      auth: F,
+      next: deriveChatKey(new Uint8Array(32).fill(1), 'falcon1024', S),
+      scheme: 'falcon1024',
+    });
+    const signer = new UnifiedTransactionSigner();
+    const request = (extra: { walletBuiltFees?: true }) => ({
+      type: 'walletconnect_batch' as const,
+      account: rekeyedToFalcon as never,
+      pin: '1234',
+      networkId: NetworkId.VOI_MAINNET,
+      walletConnectParams: {
+        transactions: built.transactions.map((unsigned) => ({ txn: unsigned })),
+        reviewedSigners: [S],
+        reviewedPostQuantumSigners: [S],
+        sessionBinding: null,
+        ...extra,
+      },
+    });
+    const signTransaction = jest
+      .spyOn(SecureKeyManager, 'signTransaction')
+      .mockResolvedValue(new Uint8Array([9]));
+
+    const refused = await signer.signTransaction(request({}));
+    expect(refused.error).toBeInstanceOf(PostQuantumUnsupportedError);
+    expect(signTransaction).not.toHaveBeenCalled();
+
+    const signed = await signer.signTransaction(
+      request({ walletBuiltFees: true })
+    );
+    expect(signed.success).toBe(true);
+    expect(signTransaction.mock.calls.map((call) => call[5])).toEqual([
+      { allowPostQuantum: true },
+      { allowPostQuantum: true },
+    ]);
     expect(mockGetPrivateKey).not.toHaveBeenCalled();
     expect(mockSubmit).not.toHaveBeenCalled();
+    signTransaction.mockRestore();
   });
 
   it('an account rekeyed to a post-quantum record sends a message with the opt-in', async () => {
