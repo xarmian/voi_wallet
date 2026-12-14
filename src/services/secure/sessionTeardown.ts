@@ -18,6 +18,7 @@
  *   4. clearFalconRecordChecks()          — forget which post-quantum records
  *                                           passed their key check this
  *                                           session (no key material).
+ *   5. clearGroupSession()               — revoke groups and clear keys and text.
  *
  * Idempotent and safe to call when already locked. This module never logs any
  * secret or key material.
@@ -26,6 +27,7 @@
 import { AccountSecureStorage } from './AccountSecureStorage';
 import { SessionKeyVault } from './SessionKeyVault';
 import { AppLockSignal } from './appLockState';
+import { clearGroupSession } from '../messaging/groups/session';
 import { clearMessagingKeyCache } from '../messaging/keyDerivation';
 import { clearFalconRecordChecks } from '../wallet/falconRecordCheckCache';
 import { registerWipeReset } from '../wipe/gate';
@@ -54,7 +56,7 @@ function runAllThenRethrow(steps: (() => void)[]): void {
 
 /**
  * Clear the session vault, the 60 s key cache, the messaging key cache and
- * the post-quantum record checks.
+ * the post-quantum record checks, along with open groups.
  */
 export function clearSessionSecurity(): void {
   runAllThenRethrow([
@@ -62,6 +64,7 @@ export function clearSessionSecurity(): void {
     () => AccountSecureStorage.clearPrivateKeyCache(),
     () => clearMessagingKeyCache(),
     () => clearFalconRecordChecks(),
+    () => clearGroupSession(),
   ]);
 }
 

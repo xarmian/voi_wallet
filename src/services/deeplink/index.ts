@@ -50,6 +50,8 @@ import {
   notificationService,
   NotificationData,
 } from '@/services/notifications';
+import { address as isAddress } from '@/services/messaging/groups/groupFile';
+import { readJoinedGroups } from '@/services/messaging/groups/storage';
 import { useWalletStore } from '@/store/walletStore';
 import { useNetworkStore } from '@/store/networkStore';
 import {
@@ -78,17 +80,20 @@ const redactAddress = (address?: string): string =>
 // truncate the sender/receiver addresses and redact the amount.
 const redactNotificationData = (
   data: NotificationData
-): Record<string, unknown> => ({
-  type: data.type,
-  eventType: data.eventType,
-  sender: data.sender ? redactAddress(data.sender) : undefined,
-  receiver: data.receiver ? redactAddress(data.receiver) : undefined,
-  amount: data.amount !== undefined ? '[redacted]' : undefined,
-  hasTxId: !!data.txId,
-  contractId: data.contractId,
-  tokenId: data.tokenId,
-  round: data.round,
-});
+): Record<string, unknown> =>
+  data.type === 'group'
+    ? { type: 'group' }
+    : {
+        type: data.type,
+        eventType: data.eventType,
+        sender: data.sender ? redactAddress(data.sender) : undefined,
+        receiver: data.receiver ? redactAddress(data.receiver) : undefined,
+        amount: data.amount !== undefined ? '[redacted]' : undefined,
+        hasTxId: !!data.txId,
+        contractId: data.contractId,
+        tokenId: data.tokenId,
+        round: data.round,
+      };
 
 export type DeepLinkHandler = (url: string) => Promise<boolean>;
 
@@ -199,6 +204,7 @@ function notificationTargetTab(data: NotificationData): string | undefined {
     case 'test':
       return 'Home';
     case 'message':
+    case 'group':
       return 'Friends';
     default:
       return undefined;
@@ -600,7 +606,7 @@ export class DeepLinkService {
         });
         return Promise.resolve();
       }
-      return this.navigateForNotification(data);
+      return this.navigateForNotification(data, epoch);
     });
   }
 
@@ -628,7 +634,10 @@ export class DeepLinkService {
     return Promise.resolve();
   }
 
-  private async navigateForNotification(data: NotificationData): Promise<void> {
+  private async navigateForNotification(
+    data: NotificationData,
+    epoch: number
+  ): Promise<void> {
     console.log(
       'Processing notification navigation:',
       redactNotificationData(data)
@@ -636,71 +645,78 @@ export class DeepLinkService {
 
     switch (data.type) {
       case 'message':
-        // Navigate to MessagesInbox first (handles initialization), then to Chat
-        if (data.sender) {
-          // No messaging on the active network: say so, and touch nothing.
-          if (
-            this.refuseHiddenTab({
-              screen: 'Main',
-              params: { screen: 'Friends' },
-            })
-          )
-            break;
-          // If receiver is provided, switch to that account first
-          let openChat = true;
-          if (data.receiver) {
-            try {
-              let walletStore = useWalletStore.getState();
-              // A fast cold-start unlock can beat wallet hydration; initialize()
-              // shares the in-flight pass, so await it (TASK-465).
-              if (!walletStore.isInitialized) {
-                await walletStore.initialize();
-                walletStore = useWalletStore.getState();
-              }
-              const receiverAccount = walletStore.wallet?.accounts.find(
-                (acc) => acc.address === data.receiver
+      case 'group': {
+        const group = data.type === 'group';
+        if (!group && !data.sender) break;
+        const inbox = tabRoute('Friends', 'MessagesInbox');
+        if (this.refuseHiddenTab(inbox)) break;
+
+        const receiver = data.receiver;
+        let memberId: string | undefined;
+        let openThread = !group && !receiver;
+        if (group || receiver) {
+          try {
+            let store = useWalletStore.getState();
+            // A cold-start unlock can beat wallet hydration.
+            if (!store.isInitialized) {
+              await store.initialize();
+              store = useWalletStore.getState();
+            }
+            const wallet = store.wallet;
+            if (wallet && receiver && (!group || isAddress(receiver))) {
+              let target = wallet.accounts.find(
+                (account) => account.address === receiver
               );
-              if (!receiverAccount) {
-                // Never open Chat under whichever account happens to be active.
-                openChat = false;
-              } else if (
-                walletStore.wallet?.activeAccountId !== receiverAccount.id
-              ) {
-                console.log(
-                  'Switching to receiver account:',
-                  redactAddress(receiverAccount.address)
+              if (group && !target) {
+                const joined = await readJoinedGroups(
+                  wallet.accounts.map((account) => account.address)
                 );
-                await walletStore.setActiveAccount(receiverAccount.id);
+                const members = wallet.accounts.filter((account) =>
+                  joined
+                    ?.get(account.address)
+                    ?.some((g) => g.address === receiver)
+                );
+                target =
+                  members.find(
+                    (account) => account.id === wallet.activeAccountId
+                  ) ?? members[0];
+                memberId = target?.id;
               }
-            } catch (error) {
-              // Hydration or the switch failed: still land on the inbox.
-              console.warn('Receiver account resolution failed:', error);
-              openChat = false;
+              if (group && wipedSince(epoch)) break;
+              if (target && target.id !== wallet.activeAccountId) {
+                await store.setActiveAccount(target.id);
+              }
+              openThread = group ? !!memberId : !!target;
             }
-          }
-
-          // Navigate to MessagesInbox, then immediately push Chat on top
-          // This ensures the messages store is properly initialized
-          this.navigateToRoute(tabRoute('Friends', 'MessagesInbox'));
-
-          // Small delay to let MessagesInbox initialize, then navigate to Chat
-          if (!openChat) break;
-          setTimeout(() => {
-            // The account may have changed during the delay; Chat is only
-            // right under the receiver account.
-            if (data.receiver) {
-              const wallet = useWalletStore.getState().wallet;
-              const active = wallet?.accounts.find(
-                (acc) => acc.id === wallet.activeAccountId
-              );
-              if (active?.address !== data.receiver) return;
-            }
-            this.navigateToRoute(
-              tabRoute('Friends', 'Chat', { friendAddress: data.sender })
+          } catch (error) {
+            // Hydration or the switch failed: still land on the inbox.
+            console.warn(
+              'Receiver account resolution failed:',
+              redactError(error)
             );
-          }, 100);
+          }
         }
+        if (group && wipedSince(epoch)) break;
+        this.navigateToRoute(inbox);
+        if (!openThread) break;
+        // Let the inbox initialize before pushing a thread on top.
+        setTimeout(() => {
+          if (receiver) {
+            const wallet = useWalletStore.getState().wallet;
+            const active = wallet?.accounts.find(
+              (account) => account.id === wallet.activeAccountId
+            );
+            if (group && (wipedSince(epoch) || active?.id !== memberId)) return;
+            if (!group && active?.address !== receiver) return;
+          }
+          this.navigateToRoute(
+            group
+              ? tabRoute('Friends', 'GroupChat', { groupAddress: receiver })
+              : tabRoute('Friends', 'Chat', { friendAddress: data.sender })
+          );
+        }, 100);
         break;
+      }
 
       case 'payment':
       case 'arc200':

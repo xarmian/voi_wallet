@@ -37,6 +37,11 @@ jest.mock('@/store/networkStore', () => ({
     require('@/services/network/config').getNetworkConfig('voi-mainnet'),
 }));
 
+jest.mock('@/store/groupsStore', () => ({
+  useGroupInvites: () => [],
+  useGroupUnreadCount: () => 0,
+}));
+
 jest.mock('@/store/messagesStore', () => ({
   useTotalUnreadCount: () => mockUnreadCount,
 }));

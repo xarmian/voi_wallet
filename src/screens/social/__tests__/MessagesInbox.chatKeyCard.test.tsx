@@ -216,6 +216,8 @@ const NOT_HERE = "Your chat key isn't on this device";
 const TITLES = [V1_ONLY, OUT_OF_DATE, NOT_HERE, 'Waiting for confirmation'];
 const WORKS =
   "Your current key still works. The new one can be updated when this account's signing key changes.";
+const WORKS_REKEYED =
+  'Your current key still works. The new one comes from the key that signs for this account now.';
 const BLOCKED =
   "You can't send messages until you update it, and contacts may not be able to write to you.";
 const BLOCKED_HERE = "You can't send messages here until you update it.";
@@ -336,7 +338,14 @@ describe('the chat key card', () => {
     [
       'only the old registration, from before a rekey',
       status('v1-only', { isRekeyed: true, authChanged: true }),
-      [V1_ONLY, WORKS, ALL_DEVICES, BEFORE_REKEY, EARLIER_READABLE, UPDATE],
+      [
+        V1_ONLY,
+        WORKS_REKEYED,
+        ALL_DEVICES,
+        BEFORE_REKEY,
+        EARLIER_READABLE,
+        UPDATE,
+      ],
     ],
     [
       'only an old registration that this device cannot read',

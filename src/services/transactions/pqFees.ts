@@ -95,6 +95,11 @@ export function falconMinimumFee(
   return base + (FALCON_FEE_MULTIPLIER - 1n) * quote.minFee;
 }
 
+export function noteSurcharge(noteBytes: number, minFee: bigint): bigint {
+  if (noteBytes <= 1024) return 0n;
+  return (BigInt(noteBytes - 1024) * minFee + 9999n) / 10000n;
+}
+
 /** The flat Falcon fee before any per-byte adjustment. */
 function falconFlatFee(quote: FeeQuote): bigint {
   return FALCON_FEE_MULTIPLIER * quote.minFee;

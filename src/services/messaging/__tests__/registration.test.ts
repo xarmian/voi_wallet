@@ -70,7 +70,11 @@ import { falconMinimumFee } from '@/services/transactions/pqFees';
 import * as walletBuiltGroups from '@/services/transactions/walletBuiltGroups';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { runWipeResets } from '@/services/wipe/gate';
-import { readChatKeyRecords, readChatKeyState } from '../chatKeyRecords';
+import {
+  KEY_REGISTRATION_PREFIX_V3,
+  readChatKeyRecords,
+  readChatKeyState,
+} from '../chatKeyRecords';
 import { deriveChatKey, recoverPrevious, type RingKey } from '../chatKeys';
 import messagingService from '../index';
 import { clearMessagingKeyCache, deriveSignatureKey } from '../keyDerivation';
@@ -92,6 +96,7 @@ import {
   type PendingRegistration,
 } from '../registration';
 import { RegistrationPendingError } from '../types';
+import { indexedPayment, signedPayment } from './signedPayment';
 
 const ME = makeAccount('registration:me');
 const SIGNER = makeAccount('registration:signer');
@@ -142,33 +147,19 @@ const sign = (built: BuiltRegistration, auth = built.auth) =>
 function land(signed: Uint8Array[]) {
   indexerRound += 1;
   signed.forEach((blob, intra) => {
-    const { txn, sgnr } = algosdk.decodeSignedTransaction(blob);
-    ledger.unshift({
-      id: txn.txID(),
-      sender: txn.sender.toString(),
-      'auth-addr': sgnr?.toString(),
-      'confirmed-round': indexerRound,
-      'intra-round-offset': intra,
-      'tx-type': 'pay',
-      'payment-transaction': {
-        amount: Number(txn.payment?.amount),
-        receiver: txn.payment?.receiver.toString(),
-      },
-      note: Buffer.from(txn.note).toString('base64'),
-    });
+    ledger.unshift(indexedPayment(blob, indexerRound, intra));
   });
 }
 /** Put a registration from an older app version on chain. */
-const landV1 = ({ publicKey }: RingKey, account = ME.addr) =>
-  ledger.unshift({
-    id: `V1-${++indexerRound}`,
-    sender: account,
-    'confirmed-round': indexerRound,
-    'intra-round-offset': 0,
-    'tx-type': 'pay',
-    'payment-transaction': { amount: 0, receiver: account },
-    note: Buffer.from(createKeyRegistrationNote(publicKey)).toString('base64'),
-  });
+const landV1 = ({ publicKey }: RingKey) =>
+  ledger.unshift(
+    signedPayment(
+      ME.addr,
+      ME,
+      createKeyRegistrationNote(publicKey),
+      ++indexerRound
+    )
+  );
 async function serveLedger(query: Record<string, string>) {
   return {
     'current-round': indexerRound,
@@ -262,6 +253,7 @@ describe('a registration group', () => {
         kind: 'current',
         publicKey: algosdk.base64ToBytes(built.pk),
         authAddress: auth(),
+        signerKind: auth() === falconAddress ? 'falcon1024' : 'ed25519',
       });
     }
   );
@@ -855,6 +847,36 @@ describe('preparing a registration', () => {
       clearAllKeyLookupCache();
     });
     afterEach(runWipeResets);
+
+    it('offers to republish after a newer v3 alone changes the key and recognizes the repair', async () => {
+      await registerNow();
+      const note =
+        KEY_REGISTRATION_PREFIX_V3 +
+        Buffer.from(
+          JSON.stringify({
+            m: 'ed25519',
+            pk: lostKey.pk,
+            auth: ME.addr,
+          })
+        ).toString('base64');
+      ledger.unshift(signedPayment(ME.addr, ME, note, ++indexerRound));
+      expect(await readChatKeyState(ME.addr, { fresh: true })).toMatchObject({
+        kind: 'current',
+        publicKey: lostKey.publicKey,
+      });
+      expect(await status()).toMatchObject({ kind: 'out-of-date' });
+      const repair = (await built()).built;
+      const pending = holdPendingRegistration(repair);
+      expect(await checkPendingRegistration(ME.addr)).toBe('waiting');
+      const signed = await sign(repair);
+      land(signed);
+      expect(await checkPendingRegistration(pending.account)).toBe(
+        'registered'
+      );
+      await messagingService.waitForRegistration(repair);
+      expect(await status()).toEqual({ ...FINE, kind: 'current' });
+      expect(await prepare()).toEqual({ kind: 'registered' });
+    });
 
     it('is none before any registration', async () => {
       await expect(status()).resolves.toEqual({ kind: 'none' });

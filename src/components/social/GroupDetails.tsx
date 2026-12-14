@@ -1,0 +1,178 @@
+import React from 'react';
+import { Text, View, TouchableOpacity, StyleSheet } from 'react-native';
+import AccountAvatar from '@/components/account/AccountAvatar';
+import { Ionicons } from '@/components/common/Ionicons';
+import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { useTheme } from '@/contexts/ThemeContext';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import type { Theme } from '@/constants/themes';
+import type { GroupRow, GroupInvite } from '@/store/groupsStore';
+import { GroupAvatar } from './GroupAvatar';
+
+interface Props {
+  data: GroupRow | GroupInvite;
+  title: string;
+  subtitle?: string;
+  address: string;
+  name: (a: string) => string;
+  status: (a: string) => string | undefined;
+  onPress?: (a: string) => void;
+  children?: React.ReactNode;
+}
+export function GroupDetails({
+  data,
+  title,
+  subtitle,
+  address,
+  name,
+  status,
+  onPress,
+  children,
+}: Props) {
+  const styles = useThemedStyles(groupStyles);
+  const { theme } = useTheme();
+  return (
+    <>
+      <View style={styles.heading}>
+        <GroupAvatar address={data.group} size={64} />
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
+        {data.members && (
+          <Text style={styles.center}>
+            {data.threshold} of {data.members.length} people must approve
+          </Text>
+        )}
+        {subtitle && <Text style={styles.muted}>{subtitle}</Text>}
+      </View>
+      {children}
+      {data.members && (
+        <BlurredContainer
+          style={styles.card}
+          borderRadius={theme.borderRadius.lg}
+        >
+          {data.members.map(({ account }) => {
+            const own = address === account;
+            const detail = status(account);
+            const row = (
+              <>
+                <AccountAvatar
+                  address={account}
+                  size={40}
+                  useEnvoiAvatar={false}
+                  showRekeyIndicator={false}
+                  showActiveIndicator={false}
+                />
+                <View style={styles.expand}>
+                  <Text style={styles.name}>{name(account)}</Text>
+                  {own && <Text style={styles.you}>You</Text>}
+                  {detail && <Text style={styles.detail}>{detail}</Text>}
+                </View>
+              </>
+            );
+            return onPress && !own ? (
+              <TouchableOpacity
+                key={account}
+                style={styles.row}
+                accessibilityRole="button"
+                accessibilityLabel={[name(account), own ? 'You' : '', detail]
+                  .filter(Boolean)
+                  .join(', ')}
+                onPress={() => onPress(account)}
+              >
+                {row}
+                <Ionicons
+                  name="chevron-forward"
+                  size={20}
+                  color={theme.colors.textMuted}
+                />
+              </TouchableOpacity>
+            ) : (
+              <View key={account} style={styles.row}>
+                {row}
+              </View>
+            );
+          })}
+        </BlurredContainer>
+      )}
+    </>
+  );
+}
+export const groupStyles = (theme: Theme) =>
+  StyleSheet.create({
+    content: {
+      padding: theme.spacing.md,
+      paddingBottom: theme.spacing.xxl,
+      gap: theme.spacing.md,
+    },
+    heading: {
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+      paddingVertical: theme.spacing.sm,
+    },
+    title: {
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      textAlign: 'center',
+    },
+    center: {
+      ...theme.typography.bodySmall,
+      color: theme.colors.text,
+      textAlign: 'center',
+    },
+    muted: {
+      ...theme.typography.bodySmall,
+      color: theme.colors.textMuted,
+      textAlign: 'center',
+    },
+    warning: {
+      ...theme.typography.bodySmall,
+      color: theme.colors.text,
+      backgroundColor: theme.colors.warningLight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.md,
+    },
+    card: {
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
+    },
+    row: {
+      flexDirection: 'row',
+      gap: theme.spacing.md,
+      alignItems: 'center',
+      minHeight: 52,
+      paddingVertical: theme.spacing.sm,
+    },
+    expand: { flex: 1 },
+    name: {
+      ...theme.typography.body,
+      color: theme.colors.text,
+      fontWeight: '600',
+    },
+    you: {
+      ...theme.typography.caption,
+      color: theme.colors.text,
+      fontWeight: '700',
+    },
+    detail: { ...theme.typography.bodySmall, color: theme.colors.textMuted },
+    joinCost: {
+      ...theme.typography.bodySmall,
+      color: theme.colors.text,
+      flexGrow: 1,
+      flexBasis: 190,
+    },
+    actions: {
+      gap: theme.spacing.md,
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      flexWrap: 'wrap',
+      justifyContent: 'center',
+    },
+    block: { minHeight: 44, justifyContent: 'center' },
+    danger: {
+      ...theme.typography.body,
+      color: theme.colors.error,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+  });

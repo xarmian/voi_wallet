@@ -188,6 +188,28 @@ function verify(
   }
 }
 
+export function verifyFalconSignature(
+  message: Uint8Array,
+  proof: algosdk.indexerModels.TransactionSignaturePQsig,
+  signer: string
+): boolean {
+  requireAvailable();
+  const { publicKey, signature } = proof;
+  if (
+    proof.scheme !== 'f1' ||
+    !(publicKey instanceof Uint8Array) ||
+    publicKey.length !== FALCON_PUBLIC_KEY_BYTES ||
+    !(signature instanceof Uint8Array)
+  )
+    return false;
+  const { address, salt } = algosdk.addressFromPQKey(F1, publicKey);
+  return (
+    address.toString() === signer &&
+    salt === proof.salt &&
+    verify(requireNative(), publicKey, signature, message)
+  );
+}
+
 interface DerivedCore {
   address: algosdk.Address;
   salt: number;

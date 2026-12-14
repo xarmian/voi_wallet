@@ -9,6 +9,7 @@ import { NetworkService } from '@/services/network';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { getNetworkConfig } from '@/services/network/config';
 import {
+  assertSignedGroup,
   GROUP_REVIEW_TTL_MS,
   isOneGroup,
   sameBytes,
@@ -77,7 +78,7 @@ export type PreparedRegistration =
     };
 
 /** Raise `txn`'s fee to what its signed size costs, if that is more. */
-function raiseToSize(
+export function raiseToSize(
   txn: algosdk.Transaction,
   fee: SenderFeeParams,
   isRekeyed: boolean
@@ -203,22 +204,11 @@ export function assertSignedRegistration(
   built: BuiltRegistration,
   signed: readonly Uint8Array[]
 ): void {
-  const isBuilt =
-    signed.length === built.transactions.length &&
-    signed.every((blob, i) => {
-      const { txn, sig, pqsig, sgnr } = algosdk.decodeSignedTransaction(blob);
-      const unsigned = algosdk.encodeUnsignedTransaction(txn);
-      return (
-        algosdk.bytesToBase64(unsigned) === built.transactions[i] &&
-        // The signer is named only when it isn't the sender.
-        (sgnr ?? txn.sender).toString() === built.auth &&
-        !!(sig ?? pqsig)
-      );
-    });
-  if (!isBuilt)
-    throw new Error(
-      'The signed chat key transactions are not the ones that were reviewed. Nothing was sent.'
-    );
+  assertSignedGroup(
+    built,
+    signed,
+    'The signed chat key transactions are not the ones that were reviewed. Nothing was sent.'
+  );
 }
 
 /** A registration that was sent, or is about to be, and may still land. */

@@ -1767,6 +1767,17 @@ export function TransactionReview({
     <View style={styles.summaryContainer}>
       <Text style={styles.sectionTitle}>Transaction Summary</Text>
 
+      {walletBuilt && parsedTransactions.length > 1 && (
+        <View style={styles.detailRow}>
+          <Text style={styles.detailLabel}>Total fee:</Text>
+          <Text style={styles.detailValue}>
+            {renderFee(
+              parsedTransactions.reduce((total, { fee }) => total + fee, 0n)
+            )}
+          </Text>
+        </View>
+      )}
+
       {parsedTransactions.map((txn, index) => (
         <View key={index} style={styles.transactionItem}>
           <Text style={styles.transactionTitle}>Transaction {index + 1}</Text>

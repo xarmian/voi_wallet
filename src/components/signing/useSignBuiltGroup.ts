@@ -3,6 +3,7 @@
  * signed group at a time.
  */
 import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { Alert } from 'react-native';
 import algosdk from 'algosdk';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -120,6 +121,17 @@ export function useSignBuiltGroup<Group extends BuiltGroup>(options: {
       const callbackId = registerNavigationCallbacks({
         onSuccess: async (result, review) => {
           releaseWalletBuiltGroup(built.transactions, built.networkId);
+          // Another review may have finished signing while this one was open.
+          if (isGroupSendInFlight()) {
+            if (!sending.current) {
+              Alert.alert(
+                title,
+                'Another transaction is being sent. Try again.'
+              );
+              review?.goBack();
+            }
+            return;
+          }
           sending.current = true;
           setGroupSendInFlight(true);
           let sent = false;

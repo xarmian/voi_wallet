@@ -13,15 +13,15 @@
 
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
-import { TransactionService, TransactionParams } from '@/services/transactions';
+import { TransactionService } from '@/services/transactions';
 import { senderFeeParams } from '@/services/transactions/pqFees';
-import { sameBytes } from '@/services/transactions/groupAssembly';
+import { assertMessagePayment } from './notePayment';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
-import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
+import { turnTaker } from './turnTaker';
 import { withMessagingDeadline } from './requestDeadline';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
@@ -45,9 +45,9 @@ import {
 } from '@/services/secure/falcon/postQuantum';
 import {
   ChatKeyOutOfDateError,
+  ChatKeyUncheckedError,
   EncryptedMessagePayloadV2,
   Message,
-  MessageFeeChangedError,
   OwnChatKeyStatus,
   RegistrationPendingError,
   SendMessageRequest,
@@ -222,19 +222,6 @@ function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
   });
 }
 
-/** How long messages are opened before other work gets a turn. */
-const SLICE_MS = 30;
-
-/** Call between messages: it waits when they have taken a slice of time. */
-function turnTaker(): () => Promise<void> {
-  let sliceEnd = Date.now() + SLICE_MS;
-  return async () => {
-    if (Date.now() < sliceEnd) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    sliceEnd = Date.now() + SLICE_MS;
-  };
-}
-
 /**
  * Open the messages in `rows`. Any other note is ignored, and so is a message
  * in `held`, by ID.
@@ -291,40 +278,6 @@ const oldestRoundOf = (rounds: (number | bigint | undefined)[]) =>
     if (round === undefined) return oldest;
     return oldest === null ? Number(round) : Math.min(oldest, Number(round));
   }, null);
-
-/**
- * The payment in `txns` if it is exactly the message in `params`, at no more
- * than `maxFee`. A message has no review screen, so this is what decides that
- * the transaction may be signed.
- *
- * @throws MessageFeeChangedError if only the fee is wrong
- */
-function assertMessagePayment(
-  txns: algosdk.Transaction[],
-  params: TransactionParams & { networkId: string; note: string },
-  maxFee: bigint
-): algosdk.Transaction {
-  const [txn] = txns;
-  const { genesisHash } = getNetworkConfig(params.networkId);
-  const isMessage =
-    txns.length === 1 &&
-    txn.type === algosdk.TransactionType.pay &&
-    txn.group === undefined &&
-    txn.sender.toString() === params.from &&
-    txn.payment?.receiver.toString() === params.to &&
-    txn.payment.amount === 0n &&
-    txn.payment.closeRemainderTo === undefined &&
-    txn.rekeyTo === undefined &&
-    txn.lease === undefined &&
-    sameBytes(txn.note, Buffer.from(params.note)) &&
-    sameBytes(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
-  if (!isMessage)
-    throw new Error(
-      "The transaction doesn't match this message. Nothing was sent."
-    );
-  if (txn.fee <= maxFee) return txn;
-  throw new MessageFeeChangedError(txn.fee);
-}
 
 /** The record whose key signs as `address`, if it is on this device. */
 async function findSigner(
@@ -430,6 +383,7 @@ export class MessagingService {
    * @param pin - Optional PIN for transaction signing
    * @returns Transaction ID and created message object
    * @throws Error if either account hasn't registered a messaging key
+   * @throws ChatKeyUncheckedError if this device cannot check a signature
    * @throws ChatKeyOutOfDateError if either account must register again
    * @throws MessagingKeyUnavailableError if either key could not be read
    * @throws MessageFeeChangedError if the fee is above `request.maxFee`
@@ -466,6 +420,9 @@ export class MessagingService {
         'You must register for encrypted messaging before sending messages. Please enable messaging first.'
       );
     }
+    if (sender.kind === 'unchecked') {
+      throw new ChatKeyUncheckedError('sender');
+    }
     if (sender.kind === 'out-of-date') {
       throw new ChatKeyOutOfDateError('sender');
     }
@@ -473,6 +430,9 @@ export class MessagingService {
       throw new Error(
         'Recipient has not registered for encrypted messaging. They must enable messaging first.'
       );
+    }
+    if (recipient.kind === 'unchecked') {
+      throw new ChatKeyUncheckedError('recipient');
     }
     if (recipient.kind === 'out-of-date') {
       throw new ChatKeyOutOfDateError('recipient');

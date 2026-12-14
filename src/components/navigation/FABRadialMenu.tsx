@@ -35,6 +35,7 @@ import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { springConfigs } from '@/utils/animations';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useActiveAccount } from '@/store/walletStore';
+import { useGroupUnreadCount, useGroupInvites } from '@/store/groupsStore';
 import { useTotalUnreadCount } from '@/store/messagesStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { visibleFabItems, type FabItemId } from '@/navigation/tabVisibility';
@@ -198,11 +199,16 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
 // be announced after it drops to zero. An expanded accessibilityState is left
 // out because Android would then offer expand and collapse actions that only
 // flip the native state without opening or closing the menu.
-const fabAccessibilityLabel = (open: boolean, unreadCount: number): string => {
-  const action = open ? 'Close actions menu' : 'Open actions menu';
-  if (unreadCount <= 0) return action;
-  const noun = unreadCount === 1 ? 'message' : 'messages';
-  return `${action}, ${unreadCount} unread ${noun}`;
+const fabAccessibilityLabel = (
+  open: boolean,
+  messages: number,
+  invites: number
+): string => {
+  const parts = [open ? 'Close actions menu' : 'Open actions menu'];
+  if (messages)
+    parts.push(`${messages} unread message${messages === 1 ? '' : 's'}`);
+  if (invites) parts.push(`${invites} group invite${invites === 1 ? '' : 's'}`);
+  return parts.join(', ');
 };
 
 // Main FAB Radial Menu component. The button is seated in the tab bar's
@@ -213,7 +219,9 @@ export const FABRadialMenu: React.FC = () => {
   const bottomOffset = fabBottomOffset(insets.bottom);
   const navigation = useNavigation<any>();
   const activeAccount = useActiveAccount();
-  const unreadCount = useTotalUnreadCount();
+  const messages = useTotalUnreadCount() + useGroupUnreadCount();
+  const invites = useGroupInvites('known').length;
+  const unreadCount = messages + invites;
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Experimental feature flags
@@ -392,7 +400,11 @@ export const FABRadialMenu: React.FC = () => {
             onPress={toggleMenu}
             activeOpacity={0.8}
             accessibilityRole="button"
-            accessibilityLabel={fabAccessibilityLabel(menuOpen, unreadCount)}
+            accessibilityLabel={fabAccessibilityLabel(
+              menuOpen,
+              messages,
+              invites
+            )}
             testID="fab-button"
           >
             <Animated.View

@@ -1,0 +1,438 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  readGroupFile,
+  read,
+  GROUP_PREFIX,
+  MAX_CHUNKS,
+  address,
+  parseAccount,
+  noteRow,
+} from './groupFile';
+import { wipedSince, wipeEpoch } from '@/services/wipe/gate';
+import type { ChatKeyPosition } from '../chatKeyRecords';
+import { decodeNote, GROUP_NOTE_PREFIX } from './codec';
+import { keyId } from './groupKeys';
+import { clearGroupSession, type OpenGroup } from './session';
+import type { AcceptedKeyNote } from './trust';
+import type { GroupNote } from './types';
+
+const ACCOUNT_PREFIX = '@messages/groups/account/';
+const NOTES_PREFIX = '@messages/groups/notes/';
+const BLOCKED_KEY = '@messages/groups/blocked';
+const CHUNK_SIZE = 100;
+const MAX_UPDATES = 50;
+const MAX_OLDER_UPDATES = 100;
+
+export interface ReadCursor {
+  id: number | null;
+  round: number | null;
+}
+export interface GroupFile {
+  v: 1;
+  create: AcceptedKeyNote;
+  keyUpdates: AcceptedKeyNote[];
+  cursor: ReadCursor;
+  chunks: { first: number; last: number } | null;
+}
+export interface LocalGroup {
+  state: 'invited' | 'joined' | 'ignored';
+  createRound: number;
+  creator: string;
+  cannotOpen?: true;
+  joinedAt?: ChatKeyPosition;
+  readTo?: ChatKeyPosition;
+  hidden?: true;
+  muted?: true;
+}
+export interface AccountGroups {
+  v: 1;
+  discovered: boolean;
+  invites: ReadCursor;
+  groups: Record<string, LocalGroup>;
+}
+export interface GroupSnapshot {
+  file: GroupFile;
+  notes: GroupNote[];
+}
+
+const emptyCursor = (): ReadCursor => ({ id: null, round: null });
+function chunkNote(n: GroupNote) {
+  const fields = decodeNote(n.note);
+  if (fields !== 'unknown' && fields?.type !== 4 && fields?.type !== 5)
+    return [];
+  const row = publicRow(n);
+  if (fields === 'unknown') row.note = row.note.slice(0, 15);
+  return row;
+}
+function publicRow({
+  txId,
+  sender,
+  receiver,
+  round,
+  intra,
+  time,
+  note,
+}: GroupNote) {
+  return { txId, sender, receiver, round, intra, time, note };
+}
+
+function write(path: string, value: unknown, epoch: number) {
+  if (wipedSince(epoch)) throw Error('Group data was wiped');
+  return value === null
+    ? AsyncStorage.removeItem(path)
+    : AsyncStorage.setItem(path, JSON.stringify(value));
+}
+const pending = new Map<string, Promise<unknown>>();
+function serialize<T>(
+  path: string,
+  job: (epoch: number) => Promise<T>
+): Promise<T> {
+  const epoch = wipeEpoch();
+  const previous = pending.get(path) ?? Promise.resolve();
+  const run = previous
+    .catch(() => undefined)
+    .then(() => job(epoch))
+    .finally(() => {
+      if (pending.get(path) === run) pending.delete(path);
+    });
+  pending.set(path, run);
+  return run;
+}
+
+export async function readBlocked(): Promise<string[]> {
+  const data = await read(BLOCKED_KEY);
+  return Array.isArray(data) && data.every(address) ? data : [];
+}
+export function saveBlocked(blocked: string[]) {
+  if (!blocked.every(address)) throw Error('Invalid address');
+  return write(BLOCKED_KEY, blocked, wipeEpoch());
+}
+export async function readAccountGroups(
+  account: string
+): Promise<AccountGroups> {
+  return (
+    parseAccount(await read(ACCOUNT_PREFIX + account)) ?? {
+      v: 1,
+      discovered: false,
+      invites: emptyCursor(),
+      groups: {},
+    }
+  );
+}
+function joinedGroups(data: AccountGroups) {
+  return Object.entries(data.groups)
+    .filter(([, local]) => local.state === 'joined')
+    .map(([address, local]) => ({ address, muted: !!local.muted }));
+}
+
+export async function readJoinedGroups(accounts: string[]) {
+  const joined = new Map<string, ReturnType<typeof joinedGroups>>();
+  try {
+    for (const account of new Set(accounts)) {
+      // A missing record is empty. A damaged one must never cause a deletion.
+      const raw = await AsyncStorage.getItem(ACCOUNT_PREFIX + account);
+      if (raw === null) {
+        joined.set(account, []);
+        continue;
+      }
+      const data = parseAccount(JSON.parse(raw));
+      if (!data) return null;
+      joined.set(account, joinedGroups(data));
+    }
+    return joined;
+  } catch {
+    return null;
+  }
+}
+
+const listeners = new Set<() => void>();
+export function onJoinedGroupsChanged(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function unmutedGroups(data: AccountGroups) {
+  return joinedGroups(data)
+    .filter((g) => !g.muted)
+    .map((g) => g.address)
+    .sort()
+    .join(',');
+}
+
+export function updateAccountGroups(
+  account: string,
+  change: (data: AccountGroups) => AccountGroups | void
+): Promise<AccountGroups> {
+  const path = ACCOUNT_PREFIX + account;
+  return serialize(path, async (epoch) => {
+    const data = await readAccountGroups(account);
+    const before = JSON.stringify(data);
+    const unmuted = unmutedGroups(data);
+    const clean = parseAccount(change(data) ?? data);
+    if (!clean) throw Error('Invalid group state');
+    if (JSON.stringify(clean) === before) return clean;
+    await write(path, clean, epoch);
+    if (!wipedSince(epoch) && unmutedGroups(clean) !== unmuted) {
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch {
+          // A listener cannot undo a saved change.
+        }
+      }
+    }
+    return clean;
+  });
+}
+
+function changedFields(before: LocalGroup | undefined, after: LocalGroup) {
+  const fields = Object.keys({ ...before, ...after }) as (keyof LocalGroup)[];
+  return fields.filter((field) => {
+    const a = before?.[field];
+    const b = after[field];
+    if (typeof a === 'object' && typeof b === 'object')
+      return order(a, b) !== 0;
+    return a !== b;
+  });
+}
+
+export function mergeAccountGroups(
+  before: AccountGroups,
+  synced: AccountGroups,
+  current: AccountGroups
+): AccountGroups {
+  const groups = { ...current.groups };
+  for (const [group, original] of Object.entries(before.groups)) {
+    if (
+      !synced.groups[group] &&
+      groups[group] &&
+      !changedFields(original, groups[group]).length
+    )
+      delete groups[group];
+  }
+  for (const [group, local] of Object.entries(synced.groups)) {
+    const changes = changedFields(before.groups[group], local);
+    if (!changes.length) continue;
+    const merged = { ...(groups[group] ?? local) };
+    for (const field of changes) {
+      if (
+        field === 'readTo' &&
+        merged.readTo &&
+        (!local.readTo || order(merged.readTo, local.readTo) >= 0)
+      )
+        continue;
+      if (
+        field === 'state' &&
+        merged.state !== before.groups[group]?.state &&
+        local.state !== 'joined'
+      )
+        continue;
+      Object.assign(merged, { [field]: local[field] });
+    }
+    groups[group] = merged;
+  }
+  // A reset during the sync asks for another full search.
+  const discovered =
+    synced.discovered && (current.discovered || !before.discovered);
+  return { ...synced, discovered, groups };
+}
+
+const chunkPath = (group: string, n: number) => NOTES_PREFIX + group + '/' + n;
+async function load(group: string): Promise<GroupSnapshot | null> {
+  const file = await readGroupFile(group);
+  if (!file) return null;
+  const notes: GroupNote[] = [];
+  if (file.chunks) {
+    const { first, last } = file.chunks;
+    for (let i = first; i <= last; i++) {
+      const data = await read(chunkPath(group, i));
+      if (
+        !Array.isArray(data) ||
+        !data.length ||
+        data.length > CHUNK_SIZE ||
+        !data.every((n) => noteRow(n, group))
+      ) {
+        return {
+          file: { ...file, cursor: emptyCursor(), chunks: null },
+          notes: [],
+        };
+      }
+      notes.push(...data.flatMap(chunkNote));
+    }
+  }
+  return { file, notes: uniqueNotes(notes) };
+}
+export function readGroup(group: string) {
+  return serialize(GROUP_PREFIX + group, () => load(group));
+}
+
+const order = (a: ChatKeyPosition, b: ChatKeyPosition) =>
+  a.round - b.round || a.intra - b.intra;
+function merge<T extends GroupNote>(existing: T[], incoming: T[]) {
+  const held = new Map(existing.map((n) => [n.txId, n]));
+  for (const n of incoming) if (!held.has(n.txId)) held.set(n.txId, n);
+  return [...held.values()].sort(order);
+}
+export function uniqueNotes(notes: GroupNote[]) {
+  const ids = new Set<string>();
+  const messages = new Set<string>();
+  return notes.filter(({ txId, sender, note }) => {
+    if (ids.has(txId)) return false;
+    ids.add(txId);
+    if (!note.startsWith(GROUP_NOTE_PREFIX + 'BQAA')) return true;
+    const key = sender + note;
+    if (messages.has(key)) return false;
+    messages.add(key);
+    return true;
+  });
+}
+
+function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
+  const cutoff = updates.length - MAX_UPDATES;
+  if (cutoff <= 0) return updates;
+  const used = new Set<string>();
+  for (const note of notes) {
+    const fields = decodeNote(note.note);
+    if (fields && fields !== 'unknown' && 'keyId' in fields)
+      used.add(fields.keyId.join(','));
+  }
+  // Any member can repeat a commitment, so only its first update is kept.
+  const older = updates.slice(0, cutoff).filter((n) => {
+    const fields = decodeNote(n.note);
+    return (
+      fields &&
+      fields !== 'unknown' &&
+      fields.type === 2 &&
+      used.delete(keyId(fields.commit).join(','))
+    );
+  });
+  return [...older.slice(-MAX_OLDER_UPDATES), ...updates.slice(cutoff)];
+}
+
+export function trimUpdates(live: OpenGroup, notes: GroupNote[]) {
+  if (live.revoked || live.keys.length <= MAX_UPDATES + 1) return;
+  const updates = live.keys
+    .slice(1)
+    .map((k) => k.note)
+    .sort(order);
+  const keep = new Set(retainedUpdates(updates, notes));
+  live.keys = live.keys.filter((k) => {
+    if (k === live.create || keep.has(k.note)) return true;
+    if (k.kind === 'opened') k.groupKey.fill(0);
+    return false;
+  });
+}
+
+function greatest(a: number | null, b: number | null) {
+  return a === null ? b : b === null ? a : Math.max(a, b);
+}
+
+export function saveGroup(
+  create: AcceptedKeyNote,
+  updates: AcceptedKeyNote[],
+  incoming: GroupNote[],
+  next: ReadCursor,
+  indexed = false
+): Promise<GroupSnapshot> {
+  const group = create.receiver;
+  const path = GROUP_PREFIX + group;
+  return serialize(path, async (epoch) => {
+    const { isAcceptedKeyNote } = await import('./trust');
+    const trusted = (n: AcceptedKeyNote, type: 1 | 2) => {
+      if (!isAcceptedKeyNote(n) || n.receiver !== group) return false;
+      const fields = decodeNote(n.note);
+      return fields && fields !== 'unknown' && fields.type === type;
+    };
+    if (!trusted(create, 1) || !updates.every((n) => trusted(n, 2)))
+      throw Error('Unverified group key note');
+    const old = await load(group);
+    if (old && old.file.create.txId !== create.txId)
+      throw Error('Group already created');
+    const before = old?.notes ?? [];
+    const fresh = incoming.filter((n) => noteRow(n, group)).flatMap(chunkNote);
+    const all = uniqueNotes(
+      indexed ? [...fresh, ...before] : [...before, ...fresh]
+    ).sort(order);
+    const first = old?.file.chunks?.first ?? 0;
+    const count = Math.ceil(all.length / CHUNK_SIZE);
+    const start = Math.max(0, count - MAX_CHUNKS);
+    const chunks = count
+      ? { first: first + start, last: first + count - 1 }
+      : null;
+    const notes = all.slice(start * CHUNK_SIZE);
+    const previous = old?.file.cursor ?? emptyCursor();
+    const file: GroupFile = {
+      v: 1,
+      create,
+      keyUpdates: retainedUpdates(
+        merge(old?.file.keyUpdates ?? [], updates),
+        notes
+      ),
+      cursor: {
+        id: greatest(previous.id, next.id),
+        round: greatest(previous.round, next.round),
+      },
+      chunks,
+    };
+    // A late note can shift later chunks. Copy the tail before overwriting its source.
+    for (let i = count - 1; i >= start; i--) {
+      const offset = i * CHUNK_SIZE;
+      const part = all.slice(offset, offset + CHUNK_SIZE);
+      if (
+        part.length === Math.min(CHUNK_SIZE, before.length - offset) &&
+        part.every((n, j) => before[offset + j] === n)
+      )
+        continue;
+      await write(chunkPath(group, first + i), part, epoch);
+    }
+    const asKey = (n: AcceptedKeyNote) => ({
+      ...publicRow(n),
+      signer: n.signer,
+    });
+    await write(
+      path,
+      {
+        ...file,
+        create: asKey(create),
+        keyUpdates: file.keyUpdates.map(asKey),
+      },
+      epoch
+    );
+    for (
+      let i = first;
+      i < first + start && i <= (old?.file.chunks?.last ?? -1);
+      i++
+    )
+      await write(chunkPath(group, i), null, epoch);
+    return { file, notes };
+  });
+}
+
+export async function forgetAccountGroups(account: string) {
+  const epoch = wipeEpoch();
+  clearGroupSession(account);
+  const path = ACCOUNT_PREFIX + account;
+  const removed = await serialize(path, async () => {
+    const own = await readAccountGroups(account);
+    await write(path, null, epoch);
+    return own;
+  });
+  const unused = new Set(Object.keys(removed.groups));
+  if (!unused.size) return;
+  const paths = await AsyncStorage.getAllKeys();
+  for (const key of paths) {
+    if (!key.startsWith(ACCOUNT_PREFIX)) continue;
+    const other = parseAccount(await read(key));
+    if (!other) return;
+    for (const [group, local] of Object.entries(other.groups))
+      if (local.state === 'joined') unused.delete(group);
+  }
+  for (const group of unused) {
+    await serialize(GROUP_PREFIX + group, async () => {
+      const prefix = NOTES_PREFIX + group + '/';
+      for (const key of await AsyncStorage.getAllKeys())
+        if (key.startsWith(prefix)) await write(key, null, epoch);
+      await write(GROUP_PREFIX + group, null, epoch);
+    });
+  }
+}

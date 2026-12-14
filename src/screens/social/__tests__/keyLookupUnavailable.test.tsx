@@ -163,12 +163,12 @@ jest.mock(
       renderRightActions,
     }: {
       children: React.ReactNode;
-      renderRightActions: () => React.ReactNode;
+      renderRightActions: (progress: { value: number }) => React.ReactNode;
     }) {
       return (
         <MockView>
           {children}
-          {renderRightActions()}
+          {renderRightActions({ value: 1 })}
         </MockView>
       );
     }

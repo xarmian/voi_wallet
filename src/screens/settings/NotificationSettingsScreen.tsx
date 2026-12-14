@@ -41,6 +41,7 @@ import {
   microVoiToVoi,
 } from '@/services/notifications';
 import { isSupabaseConfigured } from '@/services/supabase';
+import { refreshGroupSubscriptions } from '@/services/notifications/groupSubscriptions';
 import { probeMessagesDefault } from '@/services/notifications/messageDefault';
 
 interface SettingToggleProps {
@@ -526,6 +527,7 @@ export default function NotificationSettingsScreen() {
           );
           return;
         }
+        void refreshGroupSubscriptions();
         setPermissionGranted(true);
         showWriteResult(selectedAccount.address, load, () => {
           setSubscription('present');
@@ -581,6 +583,7 @@ export default function NotificationSettingsScreen() {
                 Alert.alert('Error', 'Failed to disable notifications.');
                 return;
               }
+              void refreshGroupSubscriptions();
               showWriteResult(selectedAccount.address, load, () => {
                 setPreferences({
                   ...preferences,
@@ -626,6 +629,7 @@ export default function NotificationSettingsScreen() {
       try {
         const saved = await write;
         if (!saved) throw new Error('Notification preference save failed');
+        if (key === 'messages') void refreshGroupSubscriptions();
       } catch (error) {
         console.error('Failed to update preference:', error);
         // Revert on error

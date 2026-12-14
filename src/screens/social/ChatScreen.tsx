@@ -35,6 +35,7 @@ import { useOlderMessages } from './useOlderMessages';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import {
   ChatKeyOutOfDateError,
+  ChatKeyUncheckedError,
   Message,
   MessageFeeChangedError,
 } from '@/services/messaging/types';
@@ -75,7 +76,7 @@ async function checkSender(address: string): Promise<KeyCheck> {
 
 async function checkRecipient(address: string): Promise<KeyCheck> {
   const { kind } = await readChatKeyState(address, { fresh: true });
-  return kind === 'none' || kind === 'out-of-date' ? kind : 'ready';
+  return kind === 'current' || kind === 'v1-only' ? 'ready' : kind;
 }
 
 /**
@@ -402,12 +403,13 @@ function Chat() {
         // What the send found, until the next check.
         const isContactOutOfDate =
           error instanceof ChatKeyOutOfDateError && error.party === 'recipient';
-        const found: Partial<typeof NOT_CHECKED> =
-          error instanceof ChatKeyOutOfDateError
-            ? { [error.party]: 'out-of-date' }
-            : error instanceof MessagingKeyUnavailableError
-              ? { sender: 'unavailable' }
-              : {};
+        const found: Partial<typeof NOT_CHECKED> = {};
+        if (error instanceof ChatKeyOutOfDateError)
+          found[error.party] = 'out-of-date';
+        else if (error instanceof ChatKeyUncheckedError)
+          found[error.party] = 'unchecked';
+        else if (error instanceof MessagingKeyUnavailableError)
+          found.sender = 'unavailable';
         setKeyChecks((shown) =>
           shown.chat === chat ? { ...shown, ...found } : shown
         );
@@ -501,7 +503,11 @@ function Chat() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
         title={displayName}
-        subtitle={friend?.envoiName ? formatAddress(friendAddress) : undefined}
+        subtitle={
+          displayName !== formatAddress(friendAddress)
+            ? formatAddress(friendAddress)
+            : undefined
+        }
         showBackButton
         onBackPress={handleBackPress}
         showAccountSelector={false}

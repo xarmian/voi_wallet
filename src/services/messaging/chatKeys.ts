@@ -22,6 +22,11 @@ const SECRET_BYTES = 32;
 /** The kind of auth key a chat key is derived from. */
 export type ChatKeyScheme = 'ed25519' | 'falcon1024';
 
+export function isWeakChatKey(publicKey: Uint8Array): boolean {
+  // X25519 clamps this fixed scalar to 2^254, killing all small-order points.
+  return !nacl.scalarMult(new Uint8Array(32), publicKey).some(Boolean);
+}
+
 /** One X25519 chat key. `pk` is the public key in base64. */
 export interface RingKey {
   secretKey: Uint8Array;

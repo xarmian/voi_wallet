@@ -304,6 +304,39 @@ describe('wallet-built fees on the review', () => {
     );
   });
 
+  it('the total fee is shown for a registered group of several payments only', async () => {
+    const several = algosdk
+      .assignGroupID([pay(E, 1234), pay(E, 1000, 2), pay(E, 1000, 3)])
+      .map((t) => b64(t));
+    const one = [b64(pay(E, 1000))];
+    registerWalletBuiltGroup(several, VOI);
+    registerWalletBuiltGroup(one, VOI);
+    const view = await renderScreen(several, E);
+    expect(view.getByText('Total fee:')).toBeTruthy();
+    expect(view.getByText('0.003234 VOI')).toBeTruthy();
+    await view.unmount();
+    const single = await renderScreen(one, E);
+    expect(single.queryByText('Total fee:')).toBeNull();
+    await single.unmount();
+    const chain = chainIdFor(config);
+    const dapp = await renderScreen(several, E, {
+      walletBuiltFees: true,
+      chainId: chain,
+      walletConnect: {
+        transactions: several.map((txn) => ({ txn })),
+        requestKey: 'topic-built:2',
+        dapp: { name: 'Example dApp', url: 'https://example.org' },
+        binding: {
+          topic: 'topic-built',
+          chainId: chain,
+          networkId: VOI,
+          approvedAccounts: [`${chain}:${E}`],
+        },
+      },
+    });
+    expect(dapp.queryByText('Total fee:')).toBeNull();
+  });
+
   it('a retry after the registration is used up says the review expired', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const txns = algosdk

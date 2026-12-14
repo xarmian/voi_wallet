@@ -20,6 +20,9 @@ import { AccountType } from '@/types/wallet';
 
 const NOTICE = 'Notifications are off for Voi Wallet in your device settings.';
 
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn(), navigate: jest.fn() }),
   useIsFocused: () => true,
@@ -50,6 +53,7 @@ jest.mock('@/screens/social/useMessagingSigner', () => ({
     return account ? mockSigner : { ...mockSigner, status: 'loading' };
   },
 }));
+const mockRemoveStale = jest.fn(async () => {});
 const mockGetPermissionState = jest.fn();
 const mockGetSubscription = jest.fn();
 const mockDisableAccount = jest.fn();
@@ -62,6 +66,8 @@ jest.mock('@/services/notifications', () => {
   return {
     ...types,
     notificationService: {
+      getDeviceId: () => 'device',
+      removeStaleSubscriptions: () => mockRemoveStale(),
       getPermissionState: () => mockGetPermissionState(),
       getPreferences: jest.fn(async () => null),
       getSubscription: (address: string) => mockGetSubscription(address),
@@ -995,4 +1001,56 @@ it('an Enable that fails after another account is selected reports it and leaves
     'Failed to enable notifications. Please try again.'
   );
   expect(shownSettings(view)).toEqual(B_SHOWN);
+});
+
+it.each(['messages', 'enable', 'disable', 'other'] as const)(
+  'refreshes group subscriptions only after a relevant save (%s)',
+  async (setting) => {
+    mockGetPermissionState.mockResolvedValue(GRANTED);
+    mockGetSubscription.mockResolvedValue({
+      state: 'present',
+      preferences: setting === 'enable' ? OFF_PREFS : ON_PREFS,
+    });
+    const view = await mount();
+    confirmDestructiveAlerts();
+    const save =
+      setting === 'enable'
+        ? mockSubscribeAccount
+        : setting === 'disable'
+          ? mockDisableAccount
+          : mockUpdatePreferences;
+    const control =
+      setting === 'messages'
+        ? messagesSwitch
+        : setting === 'other'
+          ? nftSwitch
+          : masterSwitch;
+    const result = deferred<boolean>();
+    save.mockReturnValueOnce(result.promise);
+    await act(async () => {
+      control(view).props.onChange({
+        nativeEvent: { value: setting === 'enable' },
+      });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(mockRemoveStale).not.toHaveBeenCalled();
+    await act(async () => result.resolve(true));
+    expect(mockRemoveStale).toHaveBeenCalledTimes(setting === 'other' ? 0 : 1);
+  }
+);
+
+it('does not refresh groups when a Messages save fails', async () => {
+  mockGetPermissionState.mockResolvedValue(GRANTED);
+  mockGetSubscription.mockResolvedValue({
+    state: 'present',
+    preferences: ON_PREFS,
+  });
+  mockUpdatePreferences.mockResolvedValueOnce(false);
+  const view = await mount();
+  await fireEvent(messagesSwitch(view), 'valueChange', false);
+  await act(async () => {});
+  expect(mockUpdatePreferences).toHaveBeenCalledWith('ADDR1', {
+    messages: false,
+  });
+  expect(mockRemoveStale).not.toHaveBeenCalled();
 });

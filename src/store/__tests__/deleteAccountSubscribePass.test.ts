@@ -38,6 +38,7 @@ jest.mock('@/services/wallet', () => ({
     deleteAccount: (id: string, expected: unknown) =>
       mockDeleteAccount(id, expected),
     getCurrentWallet: () => mockGetCurrentWallet(),
+    setActiveAccount: jest.fn(),
     getAccount: jest.fn(async () => null),
     updateAccountMetadata: jest.fn(async () => {}),
   },
@@ -59,6 +60,7 @@ jest.mock('@/services/notifications', () => ({
   notificationService: {
     getDeviceId: () => mockGetDeviceId(),
     unsubscribeAccount: (address: string) => mockUnsubscribeAccount(address),
+    requestDeviceRowsClear: async () => {},
   },
   DEFAULT_NOTIFICATION_PREFERENCES: {},
 }));
@@ -81,7 +83,28 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
   },
 }));
 
+import { AppLockSignal } from '@/services/secure/appLockState';
+import {
+  a,
+  b,
+  chat,
+  created,
+  ring,
+} from '@/services/messaging/groups/__tests__/fixtures';
+import {
+  clearGroupSession,
+  groupSession,
+  memberCache,
+} from '@/services/messaging/groups/session';
+import { GroupService } from '@/services/messaging/groups';
+import {
+  holdRing,
+  keyCacheClears,
+  ringOf,
+} from '@/services/messaging/keyDerivation';
+
 import { useWalletStore } from '../walletStore';
+import * as groups from '@/services/messaging/groups/storage';
 import { AccountType } from '@/types/wallet';
 import {
   isAccountSubscribeTokenCurrent,
@@ -136,6 +159,27 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
     expect(isAccountSubscribeTokenCurrent(inFlightToken)).toBe(false);
   });
 
+  it('finishes deletion and notification cleanup when group cleanup fails', async () => {
+    const forget = jest
+      .spyOn(groups, 'forgetAccountGroups')
+      .mockRejectedValueOnce(Error(ADDRESS));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await useWalletStore.getState().deleteAccount('acct-1', EXPECTED);
+      expect(mockDeleteAccount).toHaveBeenCalledWith('acct-1', EXPECTED);
+      expect(useWalletStore.getState().wallet?.accounts).toEqual([]);
+      expect(useWalletStore.getState().lastError).toBeNull();
+      expect(forget).toHaveBeenCalledWith(ADDRESS);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/group/i));
+      expect(warn.mock.calls.flat().join(' ')).not.toContain(ADDRESS);
+      expect(mockUnsubscribeAccount).toHaveBeenCalledWith(ADDRESS);
+      expect(mockRemoveAddress).toHaveBeenCalledWith(ADDRESS);
+    } finally {
+      warn.mockRestore();
+      forget.mockRestore();
+    }
+  });
+
   it('invalidates even when the deletion itself fails', async () => {
     // Invalidation happens BEFORE the delete, so a failure part-way through
     // cannot leave a stale pass armed against a half-removed account.
@@ -158,4 +202,77 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
     const nextToken = takeAccountSubscribeToken();
     expect(isAccountSubscribeTokenCurrent(nextToken)).toBe(true);
   });
+});
+
+it('revokes other group sessions on any active wallet change', async () => {
+  AppLockSignal.setUnlocked(true);
+  const accounts = [a, b].map(({ addr }) => ({ id: addr, address: addr }));
+  useWalletStore.setState({
+    wallet: { accounts, activeAccountId: b.addr } as never,
+  });
+  const before = groupSession(ring);
+  const live = before.install(await created());
+  const other = groupSession({
+    ...ring,
+    accountAddress: a.addr,
+    current: chat(3),
+  });
+  const cache = memberCache(b.addr);
+  mockGetCurrentWallet.mockImplementationOnce(async () => ({
+    id: 'wallet-1',
+    accounts,
+    activeAccountId: a.addr,
+  }));
+  await useWalletStore.getState().setActiveAccount(a.addr);
+  expect(() => before.check()).toThrow('Group session unavailable');
+  expect(live.create.groupKey.some(Boolean)).toBe(false);
+  expect(memberCache(b.addr)).not.toBe(cache);
+  other.check();
+  clearGroupSession();
+});
+
+it('revokes the cached ring before forgetting groups so a new sync cannot write back', async () => {
+  AppLockSignal.setUnlocked(true);
+  useWalletStore.setState({
+    wallet: {
+      activeAccountId: 'b',
+      accounts: [{ id: 'b', address: b.addr }],
+    } as never,
+  });
+  const held = holdRing(
+    {
+      ...ring,
+      current: chat(4),
+      authAddress: b.addr,
+      scheme: 'ed25519',
+      recovered: [],
+      registered: new Set(),
+      hadOwnKey: true,
+      isOwnKeyUnread: false,
+      readRecordsAt: 0,
+      expiresAt: Date.now() + 60000,
+    },
+    keyCacheClears()
+  );
+  const source = ringOf(held);
+  const forget = groups.forgetAccountGroups;
+  let revoked = false;
+  const spy = jest
+    .spyOn(groups, 'forgetAccountGroups')
+    .mockImplementationOnce(async (address) => {
+      revoked = source.revoked;
+      await forget(address);
+    });
+  try {
+    await useWalletStore
+      .getState()
+      .deleteAccount('b', { ...EXPECTED, address: b.addr });
+    expect(revoked).toBe(true);
+    expect(source.current.secretKey.some(Boolean)).toBe(false);
+    await expect(GroupService.syncAccount(source)).rejects.toThrow(
+      'Group session unavailable'
+    );
+  } finally {
+    spy.mockRestore();
+  }
 });

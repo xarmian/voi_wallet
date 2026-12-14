@@ -72,3 +72,22 @@ export function isOneGroup(txns: readonly algosdk.Transaction[]): boolean {
   const groupId = algosdk.computeGroupID(copies);
   return txns.every(({ group }) => sameBytes(group, groupId));
 }
+
+export function assertSignedGroup(
+  { transactions, auth }: { transactions: readonly string[]; auth: string },
+  signed: readonly Uint8Array[],
+  message: string
+): void {
+  if (signed.length !== transactions.length) throw new Error(message);
+  for (const [i, blob] of signed.entries()) {
+    const { txn, sig, pqsig, sgnr } = algosdk.decodeSignedTransaction(blob);
+    const unsigned = algosdk.encodeUnsignedTransaction(txn);
+    if (
+      algosdk.bytesToBase64(unsigned) !== transactions[i] ||
+      // The signer is named only when it isn't the sender.
+      (sgnr ?? txn.sender).toString() !== auth ||
+      !(sig ?? pqsig)
+    )
+      throw new Error(message);
+  }
+}

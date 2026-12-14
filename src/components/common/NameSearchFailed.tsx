@@ -66,6 +66,7 @@ const createStyles = (theme: Theme) =>
       lineHeight: 20,
     },
     button: {
+      minHeight: 44,
       marginTop: theme.spacing.lg,
     },
   });

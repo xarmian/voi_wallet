@@ -118,6 +118,17 @@ export class ChatKeyOutOfDateError extends Error {
   }
 }
 
+export class ChatKeyUncheckedError extends Error {
+  constructor(readonly party: 'sender' | 'recipient') {
+    super(
+      party === 'sender'
+        ? "Your chat key can't be checked on this device. Nothing was sent."
+        : "This contact's chat key can't be checked on this device. Nothing was sent."
+    );
+    this.name = 'ChatKeyUncheckedError';
+  }
+}
+
 /**
  * A chat key registration was sent for this account and may still land, so
  * another one is not built.

@@ -222,3 +222,14 @@ describe('account subscription logging', () => {
     }
   );
 });
+
+it('recognizes a group push in logs without including its payload', () => {
+  mockListeners.response!({
+    notification: notification('group-tap', {
+      data: { ...PAYLOAD, type: 'group', eventType: 'group_activity' },
+    }),
+  });
+  const logged = allConsoleOutput(spies);
+  expect(logged).toContain('group');
+  expectNoSensitive(logged);
+});

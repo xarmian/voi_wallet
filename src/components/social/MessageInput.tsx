@@ -216,7 +216,7 @@ const EMOJI_CATEGORIES = [
 ];
 
 interface MessageInputProps {
-  onSend: (content: string) => Promise<void>;
+  onSend: (content: string) => Promise<void | false>;
   isSending: boolean;
   /** Nothing can be sent until it is known. */
   fee: MessageFee;
@@ -225,6 +225,8 @@ interface MessageInputProps {
   disabled?: boolean;
   onInfoPress?: () => void;
   placeholder?: string;
+  limit?: { max: number; measure: (text: string) => number };
+  feeNote?: string;
 }
 
 export default function MessageInput({
@@ -235,6 +237,8 @@ export default function MessageInput({
   disabled = false,
   onInfoPress,
   placeholder,
+  limit,
+  feeNote,
 }: MessageInputProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -248,8 +252,11 @@ export default function MessageInput({
     !isSending &&
     !disabled &&
     typeof fee === 'bigint';
-  const isOverLimit = message.length > MAX_MESSAGE_LENGTH;
-  const showCharCounter = message.length > MAX_MESSAGE_LENGTH - 100;
+  const remaining =
+    (limit?.max ?? MAX_MESSAGE_LENGTH) -
+    (limit ? limit.measure(message) : message.length);
+  const isOverLimit = remaining < 0;
+  const showCharCounter = remaining < 100;
 
   const handleSend = useCallback(async () => {
     if (!canSend || isOverLimit) return;
@@ -257,8 +264,9 @@ export default function MessageInput({
     const content = message.trim();
     setMessage('');
     setShowEmojiPicker(false);
-    await onSend(content);
-  }, [message, canSend, isOverLimit, onSend]);
+    if ((await onSend(content)) === false && limit)
+      setMessage((draft) => draft || message);
+  }, [message, canSend, isOverLimit, onSend, limit]);
 
   const handleEmojiPress = useCallback((emoji: string) => {
     setMessage((prev) => prev + emoji);
@@ -281,16 +289,18 @@ export default function MessageInput({
   return (
     <BlurredContainer style={styles.container} borderRadius={0}>
       {/* Fee notice */}
-      <View style={styles.feeNotice}>
-        <Text style={styles.feeText}>
-          {fee === 'checking'
-            ? 'Checking the message fee...'
-            : fee === 'unavailable'
-              ? "Couldn't check the message fee."
-              : `Each message costs ${formatMessageFee(fee)}`}
+      <View style={[styles.feeNotice, limit && styles.noteRow]}>
+        <Text style={[styles.feeText, limit && styles.note]}>
+          {feeNote ??
+            (fee === 'checking'
+              ? 'Checking the message fee...'
+              : fee === 'unavailable'
+                ? "Couldn't check the message fee."
+                : `Each message costs ${formatMessageFee(fee)}`)}
         </Text>
         {fee === 'unavailable' && onRetryFee && (
           <TouchableOpacity
+            style={limit && styles.target}
             onPress={onRetryFee}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityRole="button"
@@ -302,6 +312,7 @@ export default function MessageInput({
           </TouchableOpacity>
         )}
         <TouchableOpacity
+          style={limit && styles.target}
           onPress={onInfoPress}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityRole="button"
@@ -319,7 +330,7 @@ export default function MessageInput({
       <View style={styles.inputRow}>
         {/* Emoji button */}
         <TouchableOpacity
-          style={styles.emojiButton}
+          style={[styles.emojiButton, limit && styles.target]}
           onPress={toggleEmojiPicker}
           activeOpacity={0.7}
           accessibilityRole="button"
@@ -339,19 +350,20 @@ export default function MessageInput({
         <View
           style={[
             styles.inputContainer,
+            limit && styles.groupInput,
             isOverLimit && styles.inputContainerError,
           ]}
         >
           <TextInput
             ref={inputRef}
-            style={styles.input}
+            style={[styles.input, limit && styles.flexible]}
             placeholder={placeholder || 'Type a message...'}
             placeholderTextColor={theme.colors.textMuted}
             value={message}
             onChangeText={setMessage}
             onFocus={handleInputFocus}
             multiline
-            maxLength={MAX_MESSAGE_LENGTH + 50} // Allow slight overage to show error
+            maxLength={limit ? undefined : MAX_MESSAGE_LENGTH + 50} // Allow slight overage to show error
             editable={!disabled}
           />
           {showCharCounter && (
@@ -361,7 +373,9 @@ export default function MessageInput({
                 isOverLimit && { color: theme.colors.error },
               ]}
             >
-              {message.length}/{MAX_MESSAGE_LENGTH}
+              {limit
+                ? `${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`
+                : `${message.length}/${MAX_MESSAGE_LENGTH}`}
             </Text>
           )}
         </View>
@@ -369,6 +383,7 @@ export default function MessageInput({
         <TouchableOpacity
           style={[
             styles.sendButton,
+            limit && styles.target,
             {
               backgroundColor:
                 canSend && !isOverLimit
@@ -381,6 +396,11 @@ export default function MessageInput({
           activeOpacity={0.7}
           accessibilityRole="button"
           accessibilityLabel="Send message"
+          accessibilityHint={
+            limit && typeof fee === 'bigint'
+              ? (feeNote ?? `Each message costs ${formatMessageFee(fee)}`)
+              : undefined
+          }
           accessibilityState={{
             busy: isSending,
             disabled: !canSend || isOverLimit,
@@ -414,7 +434,7 @@ export default function MessageInput({
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={styles.categoryTabs}
+            style={[styles.categoryTabs, limit && styles.groupTabs]}
             contentContainerStyle={styles.categoryTabsContent}
           >
             {EMOJI_CATEGORIES.map((category, index) => (
@@ -422,11 +442,14 @@ export default function MessageInput({
                 key={category.name}
                 style={[
                   styles.categoryTab,
+                  limit && styles.target,
                   selectedCategory === index && {
                     backgroundColor: theme.colors.primary + '20',
                     borderColor: theme.colors.primary,
                   },
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel={category.name}
                 onPress={() => setSelectedCategory(index)}
               >
                 <Text
@@ -456,7 +479,9 @@ export default function MessageInput({
               {EMOJI_CATEGORIES[selectedCategory].emojis.map((emoji, index) => (
                 <TouchableOpacity
                   key={`${emoji}-${index}`}
-                  style={styles.emojiItem}
+                  accessibilityRole="button"
+                  accessibilityLabel={emoji}
+                  style={[styles.emojiItem, limit && styles.target]}
                   onPress={() => handleEmojiPress(emoji)}
                   activeOpacity={0.6}
                 >
@@ -480,6 +505,17 @@ const createStyles = (theme: Theme) =>
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
     },
+    target: {
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    noteRow: { paddingHorizontal: theme.spacing.md },
+    note: { flexShrink: 1, textAlign: 'center', ...theme.typography.caption },
+    groupInput: { maxHeight: undefined },
+    flexible: { flexShrink: 1 },
+    groupTabs: { maxHeight: undefined, flexGrow: 0 },
     feeNotice: {
       flexDirection: 'row',
       alignItems: 'center',

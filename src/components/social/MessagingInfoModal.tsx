@@ -18,6 +18,7 @@ import { BlurredContainer } from '@/components/common/BlurredContainer';
 
 interface MessagingInfoModalProps {
   visible: boolean;
+  group?: boolean;
   onClose: () => void;
 }
 
@@ -56,6 +57,7 @@ function InfoItem({ icon, title, description, iconColor }: InfoItemProps) {
 
 export default function MessagingInfoModal({
   visible,
+  group = false,
   onClose,
 }: MessagingInfoModalProps) {
   const styles = useThemedStyles(createStyles);
@@ -97,6 +99,7 @@ export default function MessagingInfoModal({
               <TouchableOpacity
                 onPress={onClose}
                 style={styles.closeButton}
+                hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
               >
@@ -109,10 +112,21 @@ export default function MessagingInfoModal({
               <InfoItem
                 icon="lock-closed"
                 title="End-to-End Encrypted"
-                description="Messages are encrypted before being sent. Only you and the recipient can read them."
+                description={
+                  group
+                    ? 'Messages are encrypted before being sent.'
+                    : 'Messages are encrypted before being sent. Only you and the recipient can read them.'
+                }
                 iconColor={theme.colors.success}
               />
 
+              {group && (
+                <InfoItem
+                  icon="people-outline"
+                  title="Groups"
+                  description="Everyone invited to a group can read it from the start. Who is in a group, and when people write, is visible on the blockchain."
+                />
+              )}
               <InfoItem
                 icon="cube-outline"
                 title="Blockchain Powered"
@@ -161,6 +175,8 @@ export default function MessagingInfoModal({
                 { backgroundColor: theme.colors.primary },
               ]}
               onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Got it"
               activeOpacity={0.8}
             >
               <Text style={styles.doneButtonText}>Got it</Text>

@@ -17,6 +17,7 @@ export type KeyCheck =
   | 'ready'
   | 'none'
   | 'out-of-date'
+  | 'unchecked'
   /** No one could say. */
   | 'unavailable'
   /** The sender's only: a registration it sent doesn't show yet. */
@@ -53,17 +54,24 @@ export function ChatKeyBanner({
   const problem = sender === 'ready' ? recipient : sender;
   if (problem === 'ready' || problem === 'checking') return null;
 
-  if (sender === 'ready' && problem !== 'unavailable')
+  if (
+    problem === 'unchecked' ||
+    (sender === 'ready' && problem !== 'unavailable')
+  ) {
+    const owner = sender === 'unchecked' ? 'Your' : `${contactName}'s`;
     return (
       <View style={styles.warning}>
         <Ionicons name="warning" size={16} color={theme.colors.onError} />
         <Text style={styles.warningText}>
-          {problem === 'none'
-            ? `${contactName} hasn't enabled encrypted messaging yet`
-            : `${contactName} changed keys and hasn't updated chat yet.`}
+          {problem === 'unchecked'
+            ? `${owner} chat key can't be checked on this device, so messages can't be sent.`
+            : problem === 'none'
+              ? `${contactName} hasn't enabled encrypted messaging yet`
+              : `${contactName} changed keys and hasn't updated chat yet.`}
         </Text>
       </View>
     );
+  }
 
   const { icon, title, text, action, onPress } = {
     unavailable: {
