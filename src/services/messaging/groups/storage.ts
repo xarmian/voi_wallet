@@ -159,7 +159,10 @@ export function mergeAccountGroups(
       Object.assign(merged, { [field]: local[field] });
     groups[group] = merged;
   }
-  return { ...synced, groups };
+  // A reset during the sync asks for another full search.
+  const discovered =
+    synced.discovered && (current.discovered || !before.discovered);
+  return { ...synced, discovered, groups };
 }
 
 const chunkPath = (group: string, n: number) => NOTES_PREFIX + group + '/' + n;

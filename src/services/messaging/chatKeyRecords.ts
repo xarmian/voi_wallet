@@ -352,12 +352,21 @@ export async function readChatKeyState(
 ): Promise<ChatKeyState> {
   const epoch = wipeEpoch();
   const records = await readChatKeyRecords(address);
-  const state = chatKeyStateOf(
-    records,
+  const auth =
     records.v3.length > 0
       ? await readAuthAddress(address, { fresh })
-      : undefined
-  );
+      : undefined;
+  return checkedChatKeyState(address, records, auth, epoch, fresh);
+}
+
+export async function checkedChatKeyState(
+  address: string,
+  records: ChatKeyRecords,
+  auth: string | undefined,
+  epoch: number,
+  fresh = true
+): Promise<ChatKeyState> {
+  const state = chatKeyStateOf(records, auth);
   if (state.kind === 'none' || state.kind === 'out-of-date') return state;
 
   const newest = records.v1[0];
@@ -373,7 +382,7 @@ export async function readChatKeyState(
   let signer = state.kind === 'current' ? state.authAddress : address;
   const namedSigner = txn.authAddr?.toString() ?? address;
   if (state.kind === 'v1-only' && namedSigner !== address) {
-    signer = await readAuthAddress(address, { fresh });
+    signer = auth ?? (await readAuthAddress(address, { fresh }));
     if (signer !== namedSigner) return { kind: 'out-of-date' };
   }
   if ((await checkRegistration(txn, signer, epoch)) === 'unsupported')

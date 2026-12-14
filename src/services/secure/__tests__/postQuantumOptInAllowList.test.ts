@@ -4,7 +4,7 @@
  * supports may opt in (TransactionService send/sign/rekey, ASA opt-in/out,
  * unifiedSigner transfers, rekeys, keyreg, app calls, the batch signer for a
  * session-bound dApp batch or a registered wallet-built group only, and the
- * chat message that sendMessage builds).
+ * chat payments that sendMessage and sendGroupNote build).
  * This walks every source file's syntax
  * tree and maps each use of the opt-in key to its file and enclosing
  * function, so a new opt-in anywhere else (the remote signer, the rest of
@@ -44,6 +44,7 @@ const ALLOWED: Record<string, string[]> = {
   ],
   // Only with the check that the transaction is the message it built.
   'services/messaging/index.ts': ['sendMessage'],
+  'services/messaging/groups/send.ts': ['sendGroupNote'],
 };
 
 function sources(dir: string): string[] {
@@ -151,14 +152,17 @@ describe('post-quantum opt-in allow-list', () => {
     expect(text).not.toMatch(new RegExp(`${KEY}\\s*:\\s*true`));
   });
 
-  it('the WalletConnect service, the remote signer, the batch planner and all of messaging but sendMessage never opt in', () => {
+  it('the WalletConnect service, the remote signer, the batch planner and messaging outside the two checked payment functions never opt in', () => {
     const banned = uses.filter(
       (u) =>
         u.file.startsWith('services/walletconnect/') ||
         u.file.startsWith('services/remoteSigner/') ||
         (u.file.startsWith('services/messaging/') &&
           !(
-            u.file === 'services/messaging/index.ts' && u.fn === 'sendMessage'
+            (u.file === 'services/messaging/index.ts' &&
+              u.fn === 'sendMessage') ||
+            (u.file === 'services/messaging/groups/send.ts' &&
+              u.fn === 'sendGroupNote')
           )) ||
         u.file.startsWith('screens/') ||
         (u.file === 'services/transactions/unifiedSigner.ts' &&
@@ -178,6 +182,53 @@ describe('post-quantum opt-in allow-list', () => {
         `${KEY}: true,\\s*beforeSign: \\(txns\\) => \\{\\s*if \\(!AppLockSignal\\.isUnlocked\\(\\)\\)\\s*throw new Error\\([^()]*\\);\\s*fee = assertMessagePayment\\(txns, params, maxFee\\)\\.fee;`
       )
     );
+  });
+
+  it('sendGroupNote opts in once, with lock and payment checks, and stays private', () => {
+    const file = 'services/messaging/groups/send.ts';
+    expect(textCounts[file]).toBe(1);
+    const text = fs.readFileSync(path.join(root, file), 'utf8');
+    expect(text).toMatch(
+      new RegExp(
+        `${KEY}: true,\\s*beforeSign: \\(txns\\) => \\{\\s*if \\(!AppLockSignal\\.isUnlocked\\(\\)\\)\\s*throw new Error\\([^()]*\\);\\s*fee = assertMessagePayment\\(txns, params, maxFee\\)\\.fee;`
+      )
+    );
+    const source = ts.createSourceFile(
+      file,
+      text,
+      ts.ScriptTarget.Latest,
+      true
+    );
+    const exported = source.statements.filter(
+      (node) =>
+        ts.isExportDeclaration(node) ||
+        ts.isExportAssignment(node) ||
+        (ts.canHaveModifiers(node) &&
+          ts
+            .getModifiers(node)
+            ?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+    );
+    expect(exported.map(nameOf).sort()).toEqual([
+      'joinGroup',
+      'sendGroupMessage',
+    ]);
+  });
+
+  it('group creation cannot import the send module', () => {
+    const file = path.join(root, 'services/messaging/groups/create.ts');
+    const importsSend = (source: string) =>
+      ts
+        .preProcessFile(source, true, true)
+        .importedFiles.some(({ fileName }) =>
+          /(?:^|\/)send(?:\.[jt]s)?$/.test(fileName)
+        );
+    expect(importsSend("import { joinGroup } from './send';")).toBe(true);
+    expect(importsSend("require('@/services/messaging/groups/send')")).toBe(
+      true
+    );
+    expect(importsSend("import('./send.ts')")).toBe(true);
+    if (fs.existsSync(file))
+      expect(importsSend(fs.readFileSync(file, 'utf8'))).toBe(false);
   });
 
   it('the batch signer opts in only for a session-bound or wallet-built batch', () => {

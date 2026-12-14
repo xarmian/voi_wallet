@@ -62,6 +62,7 @@ import { errorKind, redactError } from '@/utils/logRedaction';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import {
   applyFalconPerByteFee,
+  noteSurcharge,
   senderFeeParams,
   signerSchemeFor,
   type SignerScheme,
@@ -94,6 +95,7 @@ export interface TransactionParams {
   contractId?: number;
   tokenId?: string;
   note?: string;
+  payForNoteSize?: true;
   networkId?: NetworkId; // Network to execute the transaction on
 }
 
@@ -157,6 +159,7 @@ export class TransactionService {
       contractId: params.contractId ?? null,
       tokenId: params.tokenId ?? null,
       note: params.note ?? null,
+      payForNoteSize: params.payForNoteSize,
     };
     return JSON.stringify(normalized);
   }
@@ -441,6 +444,8 @@ export class TransactionService {
         suggestedParams: fee.params,
       });
       applyFalconPerByteFee(txn, fee);
+      if (params.payForNoteSize)
+        txn.fee += noteSurcharge(txn.note.length, fee.quote.minFee);
 
       const txnBytes = algosdk.encodeUnsignedTransaction(txn);
 
@@ -983,7 +988,8 @@ export class TransactionService {
           : new LedgerUserRejectedError('Transaction cancelled by user');
       }
       throw new Error(
-        `Transaction failed: ${error instanceof Error ? error.message : 'Unknown error'}`
+        `Transaction failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        { cause: error }
       );
     }
   }

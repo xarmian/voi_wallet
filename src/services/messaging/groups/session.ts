@@ -1,5 +1,6 @@
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import type { MemberState } from './members';
 import type { AcceptedCreate, AcceptedKey } from './trust';
 import type { GroupNote, GroupRing } from './types';
 
@@ -27,9 +28,22 @@ function revoke(group: OpenGroup) {
   group.unknown = false;
 }
 
+const memberCaches = new Map<string, Map<string, MemberState>>();
+
+export function memberCache(account: string) {
+  let cache = memberCaches.get(account);
+  if (!cache) {
+    cache = new Map();
+    memberCaches.set(account, cache);
+  }
+  return cache;
+}
+
 const sessions = new Map<string, Map<string, OpenGroup>>();
 
 export function clearGroupSession(account?: string) {
+  if (account) memberCaches.delete(account);
+  else memberCaches.clear();
   for (const [address, groups] of sessions) {
     if (account && account !== address) continue;
     for (const group of groups.values()) revoke(group);

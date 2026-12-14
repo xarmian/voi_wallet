@@ -5,6 +5,7 @@ import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
 import { turnTaker } from '../turnTaker';
 import { decodeNote } from './codec';
+import { addKeyUpdates, restoreUpdates } from './updates';
 import { findNotes, readNewNotes } from './notes';
 import { groupSession, type OpenGroup } from './session';
 import {
@@ -19,7 +20,6 @@ import {
 } from './storage';
 import {
   acceptCreate,
-  acceptKeyUpdate,
   acceptNote,
   newestKey,
   payment,
@@ -60,7 +60,7 @@ class Reader {
   ) {}
 
   private async updates(live: OpenGroup) {
-    const { check, ring } = this.session;
+    const { check } = this.session;
     const address = live.create.note.receiver;
     if (this.searched.has(address)) return;
     const transactions = await findNotes({
@@ -71,25 +71,7 @@ class Reader {
     });
     check(live);
     this.searched.add(address);
-    const known = new Set(live.keys.map((k) => k.note.txId));
-    for (const tx of transactions) {
-      if (!member(live, tx.sender) || !tx.id || known.has(tx.id)) continue;
-      const key = await acceptKeyUpdate(tx, live.create, ring, auth);
-      if (live.revoked || ring.revoked) {
-        if (key.kind === 'opened') key.groupKey.fill(0);
-        check(live);
-      }
-      if (key.kind === 'rejected') {
-        if (key.reason === 'auth-unavailable')
-          throw Error('Group signer unavailable');
-        continue;
-      }
-      known.add(tx.id);
-      live.keys.push(key);
-      await this.takeTurns();
-      check(live);
-    }
-    live.checkedUpdates = true;
+    await addKeyUpdates(this.session, live, transactions, auth, this.takeTurns);
   }
 
   private async open(
@@ -128,14 +110,13 @@ class Reader {
       }
     }
     check(live);
-    const held = new Set(live.keys.map((k) => k.note.txId));
-    for (const note of saved?.file.keyUpdates ?? []) {
-      if (held.has(note.txId)) continue;
-      const result = reopenKeyNote(note, ring, live.create);
-      if (result.kind !== 'rejected') live.keys.push(result);
-      await this.takeTurns();
-      check(live);
-    }
+    await restoreUpdates(
+      this.session,
+      live,
+      saved?.file.keyUpdates ?? [],
+      this.takeTurns
+    );
+    check(live);
     if (!live.checkedUpdates) {
       await this.updates(live);
       check(live);
@@ -553,6 +534,14 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
 }
 
 export const GroupService = {
+  prepareSend: async (
+    ...args: Parameters<typeof import('./sendReads').prepareSend>
+  ) => (await import('./sendReads')).prepareSend(...args),
+  joinGroup: async (...args: Parameters<typeof import('./send').joinGroup>) =>
+    (await import('./send')).joinGroup(...args),
+  sendGroupMessage: async (
+    ...args: Parameters<typeof import('./send').sendGroupMessage>
+  ) => (await import('./send')).sendGroupMessage(...args),
   discover: (ring: GroupRing, options: Options = {}) =>
     sync(ring, options, true),
   syncAccount: (ring: GroupRing, options: Options = {}) =>

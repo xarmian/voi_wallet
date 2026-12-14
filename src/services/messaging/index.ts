@@ -13,14 +13,13 @@
 
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
-import { TransactionService, TransactionParams } from '@/services/transactions';
+import { TransactionService } from '@/services/transactions';
 import { senderFeeParams } from '@/services/transactions/pqFees';
-import { sameBytes } from '@/services/transactions/groupAssembly';
+import { assertMessagePayment } from './notePayment';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
-import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
 import { turnTaker } from './turnTaker';
 import { withMessagingDeadline } from './requestDeadline';
@@ -49,7 +48,6 @@ import {
   ChatKeyUncheckedError,
   EncryptedMessagePayloadV2,
   Message,
-  MessageFeeChangedError,
   OwnChatKeyStatus,
   RegistrationPendingError,
   SendMessageRequest,
@@ -280,40 +278,6 @@ const oldestRoundOf = (rounds: (number | bigint | undefined)[]) =>
     if (round === undefined) return oldest;
     return oldest === null ? Number(round) : Math.min(oldest, Number(round));
   }, null);
-
-/**
- * The payment in `txns` if it is exactly the message in `params`, at no more
- * than `maxFee`. A message has no review screen, so this is what decides that
- * the transaction may be signed.
- *
- * @throws MessageFeeChangedError if only the fee is wrong
- */
-function assertMessagePayment(
-  txns: algosdk.Transaction[],
-  params: TransactionParams & { networkId: string; note: string },
-  maxFee: bigint
-): algosdk.Transaction {
-  const [txn] = txns;
-  const { genesisHash } = getNetworkConfig(params.networkId);
-  const isMessage =
-    txns.length === 1 &&
-    txn.type === algosdk.TransactionType.pay &&
-    txn.group === undefined &&
-    txn.sender.toString() === params.from &&
-    txn.payment?.receiver.toString() === params.to &&
-    txn.payment.amount === 0n &&
-    txn.payment.closeRemainderTo === undefined &&
-    txn.rekeyTo === undefined &&
-    txn.lease === undefined &&
-    sameBytes(txn.note, Buffer.from(params.note)) &&
-    sameBytes(txn.genesisHash, Buffer.from(genesisHash, 'base64'));
-  if (!isMessage)
-    throw new Error(
-      "The transaction doesn't match this message. Nothing was sent."
-    );
-  if (txn.fee <= maxFee) return txn;
-  throw new MessageFeeChangedError(txn.fee);
-}
 
 /** The record whose key signs as `address`, if it is on this device. */
 async function findSigner(
