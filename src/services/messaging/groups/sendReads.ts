@@ -47,14 +47,6 @@ const freshAuth = (address: string) =>
     'group signer'
   );
 
-export async function lookupPayment(txId: string) {
-  const { transaction } = await withMessagingDeadline(
-    network().getIndexerClient().lookupTransactionByID(txId).do(),
-    'group payment'
-  );
-  return transaction?.id === txId ? transaction : undefined;
-}
-
 /** What `read` finds once the indexer shows a payment the node has confirmed. */
 export async function untilSeen<T>(
   read: () => Promise<T | undefined>,
@@ -160,15 +152,12 @@ export async function openForSend(
 export type SendContext = Awaited<ReturnType<typeof openForSend>>;
 
 async function memberState(
-  address: string,
+  { account: address, signer: listedSigner }: Member,
   { auth, cache, check }: SendContext
 ): Promise<MemberState> {
   const signer = auth.get(address)!;
   const cached = cache.get(address);
-  if (
-    (cached?.kind === 'current' || cached?.kind === 'unchecked') &&
-    cached.authAddress === signer
-  )
+  if (cached?.kind === 'current' && cached.authAddress === signer)
     return cached;
   cache.delete(address);
   const epoch = wipeEpoch();
@@ -177,14 +166,10 @@ async function memberState(
   if (!records.v3.length) return { kind: 'failed' };
   const state = await checkedChatKeyState(address, records, signer, epoch);
   check();
-  // An out-of-date member can register again without another signer change.
-  const result =
-    state.kind === 'unchecked'
-      ? { ...state, records, authAddress: signer }
-      : state;
-  if (result.kind === 'current' || result.kind === 'unchecked')
-    cache.set(address, result);
-  return result;
+  if (state.kind === 'current') cache.set(address, state);
+  return state.kind === 'unchecked'
+    ? { ...state, listedSigner, authAddress: signer }
+    : state;
 }
 
 export async function saveUpdates(live: OpenGroup) {
@@ -279,7 +264,7 @@ export async function checkSend(
   const { live, check, auth } = ctx;
   const members = live.create.list.members;
   const [states] = await Promise.all([
-    Promise.all(members.map((m) => memberState(m.account, ctx))),
+    Promise.all(members.map((m) => memberState(m, ctx))),
     refreshKeys(ctx),
   ]);
   check();

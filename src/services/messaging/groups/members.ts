@@ -1,16 +1,15 @@
 import nacl from 'tweetnacl';
-import {
-  chatKeyStateOf,
-  type ChatKeyRecords,
-  type ChatKeyState,
-} from '../chatKeyRecords';
+import type { ChatKeyState } from '../chatKeyRecords';
 import { keyToSendUnder, type SendKey } from './sendKey';
 import type { AcceptedKey } from './trust';
 
 export type MemberState =
   | Exclude<ChatKeyState, { kind: 'unchecked' }>
   | { kind: 'failed' }
-  | { kind: 'unchecked'; records: ChatKeyRecords; authAddress: string };
+  | (Extract<ChatKeyState, { kind: 'unchecked' }> & {
+      listedSigner: string;
+      authAddress: string;
+    });
 type Blocked = {
   kind: 'blocked';
   index: number;
@@ -18,8 +17,7 @@ type Blocked = {
 };
 
 export function neededKeys(
-  states: readonly MemberState[],
-  sealed: readonly Uint8Array[] | null
+  states: readonly MemberState[]
 ): Blocked | { kind: 'ready'; keys: Uint8Array[] } {
   const keys: Uint8Array[] = [];
   for (const [index, state] of states.entries()) {
@@ -30,18 +28,14 @@ export function neededKeys(
       case 'out-of-date':
         keys.push(new Uint8Array(32));
         break;
-      case 'unchecked': {
-        const claimed = chatKeyStateOf(state.records, state.authAddress);
-        const existing = sealed?.[index];
+      case 'unchecked':
         if (
-          !existing ||
-          claimed.kind !== 'current' ||
-          !nacl.verify(existing, claimed.publicKey)
+          state.reason === 'falcon' ||
+          state.authAddress === state.listedSigner
         )
           return { kind: 'blocked', index, reason: state.kind };
-        keys.push(existing);
+        keys.push(new Uint8Array(32));
         break;
-      }
       default:
         return { kind: 'blocked', index, reason: state.kind };
     }
@@ -57,7 +51,6 @@ export function compareKeys(
   | Blocked
   | { kind: 'send'; key: SendKey }
   | { kind: 'update'; keys: Uint8Array[] } {
-  const sealed = latest.kind === 'opened' ? latest.keys : null;
   const count = latest.kind === 'opened' ? latest.keys.length : latest.count;
   if (states.length !== count)
     return {
@@ -65,7 +58,7 @@ export function compareKeys(
       index: Math.min(count, states.length),
       reason: 'failed',
     };
-  const needed = neededKeys(states, sealed);
+  const needed = neededKeys(states);
   if (needed.kind === 'blocked') return needed;
   if (
     latest.kind === 'opened' &&

@@ -24,6 +24,7 @@ interface Query {
   address: string;
   role: string;
   prefix: string;
+  rekey?: boolean;
   min?: number;
   max?: number;
   next?: string;
@@ -52,16 +53,21 @@ export const noteText = (tx: Tx) => new TextDecoder().decode(tx.note);
 const mockLastRound = jest.fn<Promise<bigint>, []>();
 export const lastRound = mockLastRound;
 const mockSearch = jest.fn<
-  Promise<{ transactions: Tx[]; nextToken?: string }>,
+  Promise<{ transactions: Tx[]; nextToken?: string; currentRound?: bigint }>,
   [Query]
 >();
 export const search = mockSearch;
+const mockAuth = jest.fn();
+export const readSigner = mockAuth;
+const mockLookup = jest.fn();
+export const lookupTransaction = mockLookup;
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
       getLastRound: mockLastRound,
-      getAccountRekeyInfo: async () => ({ isRekeyed: false }),
+      getAccountRekeyInfo: mockAuth,
       getIndexerClient: () => ({
+        lookupTransactionByID: (id: string) => ({ do: () => mockLookup(id) }),
         searchForTransactions() {
           const q = {} as Query;
           return {
@@ -71,6 +77,10 @@ jest.mock('@/services/network', () => ({
             },
             addressRole(x: string) {
               q.role = x;
+              return this;
+            },
+            rekeyTo(x: boolean) {
+              q.rekey = x;
               return this;
             },
             notePrefix(x: Uint8Array) {
@@ -122,6 +132,11 @@ jest.mock('@/services/supabase', () => ({
   getSupabaseClient: () => mockClient(),
 }));
 beforeEach(() => {
+  mockAuth.mockReset().mockResolvedValue({ isRekeyed: false });
+  mockLookup.mockReset().mockImplementation(async (id: string) => ({
+    transaction: chain.find((t) => t.id === id),
+    currentRound: 1000n,
+  }));
   mockLastRound.mockReset().mockResolvedValue(1000n);
   disk.clear();
   chain.length = 0;
@@ -153,11 +168,12 @@ beforeEach(() => {
     data: rows.filter((x) => x.receiver === r && x.id > after).slice(0, n),
   }));
   mockSearch.mockReset().mockImplementation(async (q) => ({
+    currentRound: 1000n,
     transactions: chain.filter(
       (t) =>
         (q.role === 'sender' ? t.sender : t.paymentTransaction?.receiver) ===
           q.address &&
-        noteText(t).startsWith(q.prefix) &&
+        (q.rekey ? !!t.rekeyTo : noteText(t).startsWith(q.prefix)) &&
         Number(t.confirmedRound) >= (q.min ?? 0) &&
         Number(t.confirmedRound) <= (q.max ?? Infinity)
     ),

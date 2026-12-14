@@ -22,7 +22,7 @@ import {
   deriveFalcon,
   signWithEntropy,
 } from '@/services/secure/falcon/falconKeys';
-import { whenFalconReady } from '@/services/secure/falcon/falconReady';
+import * as readiness from '@/services/secure/falcon/falconReady';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { TransactionService } from '@/services/transactions';
 import { runWipeResets } from '@/services/wipe/gate';
@@ -226,7 +226,7 @@ async function refused(action: () => Promise<unknown>, alreadySigned = 0) {
 }
 
 beforeAll(async () => {
-  await whenFalconReady();
+  await readiness.whenFalconReady();
   falcon = deriveFalcon(entropy);
   // Jest has no native random source. Supply Node's CSPRNG to the Expo adapter.
   getCrypto().getRandomBytes = async (n) => new Uint8Array(randomBytes(n));
@@ -437,7 +437,7 @@ it.each([
   'bad proof',
   'own missing',
   'own unreadable',
-  'unchecked change',
+  'unchecked without rekey',
 ])('refuses unsigned for %s', async (reason) => {
   await setup();
   const address = reason.startsWith('own') ? own : c.addr;
@@ -461,25 +461,91 @@ it.each([
   if (reason === 'v1') chain.splice(chain.indexOf(proof), 1);
   if (reason === 'bad proof') proof.signature!.sig![0] ^= 1;
   if (reason === 'own unreadable') register(b, b, 25, derive(c));
-  if (reason === 'unchecked change')
-    register(c, outsider, 25).signature = undefined;
+  if (reason === 'unchecked without rekey')
+    register(c, c, 25, derive(c, outsider)).signature = undefined;
   const error = await refused(() => send(2000n));
-  if (reason === 'unchecked change')
+  if (reason === 'unchecked without rekey')
     expect(error).toBeInstanceOf(GroupMemberUncheckedError);
 });
-it('keeps an unchecked member only for a matching claim', async () => {
-  await setup();
-  chain.find(
-    (t) =>
-      t.sender === c.addr && noteText(t).startsWith(KEY_REGISTRATION_PREFIX_V3)
-  )!.signature = undefined;
-  await prepare();
-  await send();
-  expect(search.mock.calls.filter(([q]) => q.address === c.addr)).toHaveLength(
-    1
+function claimedPayment(note: string, receiver: string, sender = a.addr) {
+  return algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+    sender,
+    receiver,
+    amount: 0n,
+    note: new TextEncoder().encode(note),
+    suggestedParams: { ...params, flatFee: true, fee: 3000n },
+  });
+}
+
+async function falconPayment(note: string, receiver = a.addr) {
+  const blob = await signWithEntropy(entropy, claimedPayment(note, receiver));
+  const tx = decodePayment(indexedPayment(blob, 30));
+  expect(await checkPaymentSignature(tx, falcon.address)).toBe('valid');
+  chain.push(tx);
+}
+
+it.each([false, true])(
+  'stops for an unchecked Falcon claim matching the sealed key (Falcon update %s)',
+  async (hasUpdate) => {
+    await setup();
+    signers.set(a.addr, falcon.address);
+    await falconPayment(v3(derive(a).pk, falcon.address, 'falcon1024'));
+    if (hasUpdate)
+      await falconPayment(encodeNote(update(create).fields), group);
+    jest.spyOn(readiness, 'whenFalconReady').mockResolvedValue(false);
+    expect(await refused(() => send(2000n))).toBeInstanceOf(
+      GroupMemberUncheckedError
+    );
+    expect((await readGroup(group))!.file.keyUpdates).toHaveLength(0);
+  }
+);
+
+function inventMultisig(auth: string) {
+  const tx = claimedPayment(v3(derive(c).pk, auth), c.addr, c.addr);
+  const meta = { version: 1, threshold: 1, addrs: [outsider.addr, a.addr] };
+  const { blob } = algosdk.signMultisigTransaction(tx, meta, outsider.sk);
+  const { msig } = algosdk.decodeSignedTransaction(blob);
+  chain.push(
+    decodePayment({
+      ...indexedPayment(blob, 30),
+      'auth-addr': auth,
+      signature: {
+        multisig: {
+          version: msig!.v,
+          threshold: msig!.thr,
+          subsignature: msig!.subsig.map(({ pk, s }) => ({
+            'public-key': algosdk.bytesToBase64(pk),
+            signature: s && algosdk.bytesToBase64(s),
+          })),
+        },
+      },
+    })
   );
-  expectMessage(key);
+}
+
+it('stops for an invented multisig claim matching the listed signer and sealed key', async () => {
+  await setup();
+  inventMultisig(c.addr);
+  expect(await refused(() => send(2000n))).toBeInstanceOf(
+    GroupMemberUncheckedError
+  );
 });
+
+it('omits a rekeyed member despite a matching multisig claim and checks again after registration', async () => {
+  await setup();
+  signers.set(c.addr, outsider.addr);
+  inventMultisig(outsider.addr);
+  await send(2000n);
+  const { keys, fields } = updated();
+  expect(keys[2]).toEqual(bytes(0));
+  expect(
+    unwrap(derive(c).secretKey, fields.epk, fields.commit, fields.wraps)
+  ).toBeNull();
+  register(c, outsider, 35);
+  await send(2000n);
+  expect(updated(2).keys[2]).toEqual(derive(c, outsider).publicKey);
+});
+
 function measureConcurrency() {
   let active = 0,
     peak = 0;
@@ -881,6 +947,7 @@ it('joins with a proven change, preserving concurrent account edits and the exac
   await setup(16, false);
   const peak = measureConcurrency();
   signers.set(c.addr, outsider.addr);
+  chain.push(payment('', c.addr, c.addr, c, 21, 0, outsider.addr));
   submit.mockImplementationOnce(async (blob: Uint8Array) => {
     await updateAccountGroups(own, (d) => {
       d.groups[group].muted = true;
@@ -910,6 +977,7 @@ it.each([a, b, c])(
         readAuth: auth,
         readRecords: async () => ({ v1: [], v3: [] }),
         readTransaction: async () => undefined,
+        readRekeys: async () => [],
       })
     ).toMatchObject({ kind: 'allowed' });
     signers.set(owner.addr, owner === b ? falcon.address : outsider.addr);

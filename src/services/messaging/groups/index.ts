@@ -26,6 +26,7 @@ import {
   newestKey,
   payment,
   reopenKeyNote,
+  verifyOwnMembership,
 } from './trust';
 import type { GroupNote, GroupRing } from './types';
 
@@ -149,8 +150,31 @@ class Reader {
     return live;
   }
 
-  private async verifyJoin(live: OpenGroup) {
+  private async verifyJoin(live: OpenGroup, candidates: Candidate[]) {
     const { account, check } = this.session;
+    const { note } = live.create;
+    if (note.sender === account) {
+      const own = candidates.find(
+        ({ own, row }) =>
+          own &&
+          row.txId === note.txId &&
+          row.note === note.note &&
+          row.round === note.round &&
+          row.intra === note.intra
+      );
+      if (own) {
+        const proof = await verifyOwnMembership(
+          own.tx,
+          live.create,
+          account,
+          auth
+        );
+        check(live);
+        if (proof.kind === 'verified') return position(note);
+        if (proof.reason === 'auth-unavailable')
+          throw Error('Group signer unavailable');
+      }
+    }
     for (const tx of this.joins ?? []) {
       if (
         tx.sender !== account ||
@@ -166,6 +190,8 @@ class Reader {
       );
       check(live);
       if (result.kind === 'accept') return position(result.note);
+      if (result.kind === 'rejected' && result.reason === 'auth-unavailable')
+        throw Error('Group signer unavailable');
     }
   }
 
@@ -225,7 +251,7 @@ class Reader {
   }
 
   private async discoverGroup(group: string, candidates: Candidate[]) {
-    const { account, check } = this.session;
+    const { check } = this.session;
     const local = this.data.groups[group];
     if (local?.state === 'ignored') return;
     const saved = await readGroup(group);
@@ -237,14 +263,14 @@ class Reader {
       return;
     }
     const note = live.create.note;
-    const joinedAt =
-      note.sender === account ? position(note) : await this.verifyJoin(live);
+    if (local?.state === 'joined') return;
+    const joinedAt = await this.verifyJoin(live, candidates);
     check(live);
     this.data.groups[group] = {
       ...local,
       creator: note.sender,
       createRound: note.round,
-      state: joinedAt || local?.state === 'joined' ? 'joined' : 'invited',
+      state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
     };
   }

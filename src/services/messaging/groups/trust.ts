@@ -4,12 +4,14 @@ import { decodeBase64 } from 'tweetnacl-util';
 import { safeDappText } from '@/utils/dappText';
 import { isSmallOrderPublicKey } from '@/utils/ed25519';
 import {
+  chatKeyStateOf,
   KEY_REGISTRATION_PREFIX_V3,
   type ChatKeyRecords,
   type V3Record,
 } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
 import { checkPaymentSignature } from '../txnProof';
+import { joinReads } from './joinReads';
 import { wasRestored } from './groupFile';
 import { groupAddress } from './address';
 import { decodeNote } from './codec';
@@ -423,7 +425,7 @@ export async function acceptNote(
   if (body?.type !== 4) return reject('context');
   if (row.sender === account) {
     if ('txId' in input) return reject('signature');
-    const proof = await verifyMember(input, member.signer, readAuth);
+    const proof = await verifyOwnMembership(input, create, account, readAuth);
     if (proof.kind === 'rejected') return proof;
   }
   return { kind: 'accept', note: row };
@@ -431,7 +433,8 @@ export async function acceptNote(
 
 interface JoinReads {
   readAuth: ReadAuth;
-  readRecords: (address: string) => Promise<ChatKeyRecords>;
+  readRecords: (address: string, through: number) => Promise<ChatKeyRecords>;
+  readRekeys: (address: string, through: number) => Promise<Transaction[]>;
   readTransaction: (id: string) => Promise<Transaction | undefined>;
 }
 
@@ -473,12 +476,23 @@ async function priorRegistration(
   create: AcceptedKeyNote,
   reads: JoinReads
 ) {
-  const { v3 } = await reads.readRecords(account);
+  const records = await reads.readRecords(account, create.round);
+  const prior = {
+    v1: records.v1.filter((r) => isEarlier(r, create)),
+    v3: records.v3.filter((r) => isEarlier(r, create)),
+  };
+  if (chatKeyStateOf(prior, signer).kind !== 'current') return 'invalid';
   let retry = false;
-  for (const record of v3) {
-    if (record.auth !== signer || !isEarlier(record, create)) continue;
-    const tx = await reads.readTransaction(record.txId);
-    if (!tx) {
+  for (const record of prior.v3) {
+    if (record.auth !== signer || record.pk !== prior.v1[0].pk) continue;
+    const tx = await reads.readTransaction(record.txId).catch(() => undefined);
+    if (
+      !tx?.id ||
+      tx.confirmedRound === undefined ||
+      tx.intraRoundOffset === undefined ||
+      !tx.note ||
+      !tx.paymentTransaction
+    ) {
       retry = true;
       continue;
     }
@@ -488,6 +502,93 @@ async function priorRegistration(
     if (proof === 'unsupported') retry = true;
   }
   return retry ? 'retry' : 'invalid';
+}
+
+function lastRekey(tx: Transaction, account: string): string | undefined {
+  let target = tx.sender === account ? tx.rekeyTo?.toString() : undefined;
+  for (const inner of tx.innerTxns ?? [])
+    target = lastRekey(inner, account) ?? target;
+  return target;
+}
+
+async function priorSigner(
+  account: string,
+  signer: string,
+  current: string,
+  create: AcceptedKeyNote,
+  reads: JoinReads
+) {
+  const [registration, transactions] = await Promise.all([
+    priorRegistration(account, signer, create, reads),
+    reads.readRekeys(account, create.round),
+  ]);
+  if (registration === 'retry') return 'retry';
+
+  // Inner transactions execute within their parent's position in the block.
+  const changes = [];
+  for (const tx of transactions) {
+    const target = lastRekey(tx, account);
+    if (!target) continue;
+    const round = Number(tx.confirmedRound);
+    const intra = Number(tx.intraRoundOffset);
+    if (
+      !Number.isSafeInteger(round) ||
+      round < 0 ||
+      !Number.isSafeInteger(intra) ||
+      intra < 0 ||
+      !algosdk.isValidAddress(target)
+    )
+      return 'retry';
+    changes.push({ round, intra, target });
+  }
+  changes.sort((a, b) => a.round - b.round || a.intra - b.intra);
+  let before = account;
+  let latest = account;
+  for (const [index, change] of changes.entries()) {
+    if (
+      index &&
+      !isEarlier(changes[index - 1], change) &&
+      latest !== change.target
+    )
+      return 'retry';
+    latest = change.target;
+    if (isEarlier(change, create)) before = latest;
+    else if (!isEarlier(create, change)) return 'retry';
+  }
+  if (latest !== current) return 'retry';
+  return before === signer ? registration : 'invalid';
+}
+
+export async function verifyOwnMembership(
+  tx: Transaction,
+  create: AcceptedCreate,
+  account: string,
+  readAuth: ReadAuth
+) {
+  const member = create.list.members.find((m) => m.account === account);
+  if (!member || tx.sender !== account) return reject('not-listed');
+  const { signer } = member;
+  try {
+    const current = await readAuth(account);
+    if (current !== signer) {
+      if (signer !== account) return reject('unproven');
+      const prior = await priorSigner(
+        account,
+        signer,
+        current,
+        create.note,
+        joinReads(readAuth)
+      );
+      if (prior === 'retry') return reject('auth-unavailable');
+      if (prior !== 'valid') return reject('unproven');
+    }
+  } catch {
+    return reject('auth-unavailable');
+  }
+  const proof = await checkPaymentSignature(tx, signer);
+  if (proof !== 'valid')
+    return reject(proof === 'unsupported' ? 'unsupported' : 'signature');
+  return { kind: 'verified' as const };
 }
 
 export async function checkListForJoin(
@@ -501,13 +602,15 @@ export async function checkListForJoin(
   for (const member of create.list.members) {
     const { account: address, signer } = member;
     try {
-      if ((await reads.readAuth(address)) === signer) continue;
+      const current = await reads.readAuth(address);
+      if (current === signer) continue;
       if (address === create.note.sender)
         return reject('creator-changed', address);
       if (address === account) return reject('own-changed', address);
-      const proof = await priorRegistration(
+      const proof = await priorSigner(
         address,
         signer,
+        current,
         create.note,
         reads
       );

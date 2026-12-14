@@ -5,6 +5,8 @@ import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { crypto as platformCrypto } from '@/platform';
 import { runWipeResets } from '@/services/wipe/gate';
 import { AccountType } from '@/types/wallet';
+import * as readiness from '@/services/secure/falcon/falconReady';
+import registrations from './fixtures/registrations.json';
 import * as ed25519 from '@/utils/ed25519';
 import {
   readChatKeyState,
@@ -170,6 +172,35 @@ it.each(['sender', 'recipient'])(
   }
 );
 
+it('reports a device without Falcon and keeps the direct message error', async () => {
+  const native = registrations
+    .filter((tx) => tx.signature.pqsig && !tx['auth-addr'])
+    .map(decodePayment);
+  const recipientAddress = native[0].sender;
+  mockSearch.mockImplementation((who: string) =>
+    who === me.addr ? [mine] : native
+  );
+  jest.spyOn(readiness, 'whenFalconReady').mockResolvedValue(false);
+  await expect(
+    messagingService.sendMessage({
+      senderAddress: me.addr,
+      recipientAddress,
+      content: 'hello',
+      maxFee: 1000n,
+    })
+  ).rejects.toMatchObject({
+    name: 'ChatKeyUncheckedError',
+    party: 'recipient',
+  });
+  expectNothingBuilt();
+  await expect(
+    readChatKeyState(recipientAddress, { fresh: true })
+  ).resolves.toEqual({
+    kind: 'unchecked',
+    reason: 'falcon',
+  });
+});
+
 it('caches a passed check across reads until a wipe', async () => {
   const verify = jest.spyOn(ed25519, 'verifyEd25519');
   await read();
@@ -256,7 +287,10 @@ it('checks the newer v1 payment only when the v3 signer is still current', async
   mockAuth.mockResolvedValueOnce({ isRekeyed: true, authAddress: signer.addr });
   await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
   newer.signature = undefined;
-  await expect(read()).resolves.toEqual({ kind: 'unchecked' });
+  await expect(read()).resolves.toEqual({
+    kind: 'unchecked',
+    reason: 'unsupported',
+  });
   mockSearch.mockReturnValue([
     decodePayment(signedPayment(contact.addr, contact, note, 3)),
     current,

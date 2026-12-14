@@ -9,13 +9,13 @@ import {
   TransactionRejectedError,
 } from '@/types/network';
 import type { WalletAccount } from '@/types/wallet';
-import { readChatKeyRecords } from '../chatKeyRecords';
 import { generateNonce } from '../crypto';
 import { messagingNetworkId } from '../messagingNetwork';
 import { assertMessagePayment } from '../notePayment';
 import { MessageFeeChangedError } from '../types';
 import { encodeNote } from './codec';
 import { commit, seal, wrap } from './groupKeys';
+import { joinReads, lookupPayment } from './joinReads';
 import { compareKeys } from './members';
 import { findKeyUpdates, findNotes } from './notes';
 import { sealMessage } from './sendKey';
@@ -23,7 +23,6 @@ import {
   checkSend,
   authAddresses,
   fees,
-  lookupPayment,
   openForSend,
   pendingKeyUpdates,
   pastLastValid,
@@ -324,11 +323,7 @@ async function submitJoin(
     if (!txs || !past) throw new GroupJoinPendingError();
     pendingJoins.delete(id);
   }
-  const allowed = await checkListForJoin(create, account, {
-    readAuth,
-    readRecords: readChatKeyRecords,
-    readTransaction: lookupPayment,
-  });
+  const allowed = await checkListForJoin(create, account, joinReads(readAuth));
   check();
   if (allowed.kind !== 'allowed')
     throw Error("Couldn't check this invite. Nothing was sent.");

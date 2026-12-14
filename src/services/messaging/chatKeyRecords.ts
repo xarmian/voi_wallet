@@ -18,7 +18,7 @@ import { isEarlier, isWeakChatKey, type ChatKeyScheme } from './chatKeys';
 import { MessagingKeyUnavailableError } from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
-import { checkPaymentSignature } from './txnProof';
+import { checkPaymentSignature, unsupportedReason } from './txnProof';
 import { KEY_REGISTRATION_PREFIX } from './types';
 
 /** Every version of a registration note starts with this. */
@@ -87,7 +87,7 @@ type OtherKeyState =
 export type ChatKeyState =
   | OtherKeyState
   | (CurrentKey & { signerKind: ChatKeyScheme })
-  | { kind: 'unchecked' };
+  | { kind: 'unchecked'; reason: ReturnType<typeof unsupportedReason> };
 
 type Transaction = algosdk.indexerModels.Transaction;
 
@@ -391,7 +391,7 @@ export async function checkedChatKeyState(
     if (signer !== namedSigner) return { kind: 'out-of-date' };
   }
   if ((await checkRegistration(txn, signer, epoch)) === 'unsupported')
-    return { kind: 'unchecked' };
+    return { kind: 'unchecked', reason: unsupportedReason(txn) };
   if (state.kind === 'out-of-date' || isWeakChatKey(state.publicKey))
     return { kind: 'out-of-date' };
   if (state.kind === 'v1-only') return state;

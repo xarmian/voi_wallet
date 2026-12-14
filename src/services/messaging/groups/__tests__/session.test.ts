@@ -1,5 +1,7 @@
 import {
   chain,
+  readSigner,
+  lookupTransaction,
   history,
   known,
   rows,
@@ -24,6 +26,8 @@ import {
   created,
   creation,
   list,
+  key,
+  nonce,
   outsider,
   payment,
   ring,
@@ -32,7 +36,7 @@ import {
 } from './fixtures';
 import { encodeNote } from '../codec';
 import { acceptKeyUpdate } from '../trust';
-import { wrap } from '../groupKeys';
+import { wrap, seal } from '../groupKeys';
 import * as proof from '../../txnProof';
 
 import { GroupService as service } from '..';
@@ -200,6 +204,164 @@ it('reuses verified accepts on an unchanged poll', async () => {
   } finally {
     signature.mockRestore();
   }
+});
+
+it.each(['accept', 'create'])(
+  'leaves a planted list invited after an own %s signed by its invented signer',
+  async (kind) => {
+    const roster = {
+      ...list,
+      members: list.members.map((m) =>
+        m.account === b.addr ? { ...m, signer: outsider.addr } : m
+      ),
+    };
+    const { group, candidate, invite, fields } = creation(
+      roster,
+      undefined,
+      kind === 'create' ? b.addr : a.addr
+    );
+    if (kind === 'create') chain.push(candidate(outsider));
+    else
+      chain.push(
+        invite,
+        candidate(),
+        payment(
+          encodeNote({
+            type: 4,
+            keyId: fields.commit.slice(0, 16),
+            sealed: seal({ type: 4 }, group, b.addr, key, nonce),
+          }),
+          group,
+          b.addr,
+          outsider,
+          22
+        )
+      );
+    const result = await service.syncAccount(ring, known);
+    expect(result.account.groups[group].state).toBe('invited');
+    expect(result.account.groups[group].joinedAt).toBeUndefined();
+  }
+);
+
+function ownHistory() {
+  readSigner.mockResolvedValue({ isRekeyed: true, authAddress: outsider.addr });
+  const pk = ring.current.pk;
+  const v3 = Buffer.from(
+    JSON.stringify({ pk, auth: b.addr, m: 'ed25519' })
+  ).toString('base64');
+  const proof = payment('voi-msg-key:v3:' + v3, b.addr, b.addr, b, 10, 1);
+  chain.push(payment('voi-msg-key:v1:' + pk, b.addr, b.addr, b, 10, 0), proof);
+  return payment('', b.addr, b.addr, b, 23, 0, outsider.addr);
+}
+
+it.each(['accept', 'create'])(
+  'recovers our %s after a rekey only once the full history is available',
+  async (kind) => {
+    const { group, candidate } = creation(list, undefined, b.addr);
+    if (kind === 'create') chain.push(candidate(b));
+    else await history();
+    const change = ownHistory();
+    const read = search.getMockImplementation()!;
+    const outer = payment('', a.addr, a.addr, a, 23, 0);
+    outer.innerTxns = [change];
+    let offline = true;
+    search.mockImplementation(async (q) => {
+      if (!q.rekey) return read(q);
+      if (!q.next)
+        return { transactions: [], nextToken: 'more', currentRound: 30n };
+      if (offline) throw Error('offline');
+      return { transactions: [outer], currentRound: 30n };
+    });
+    const failed = await service.syncAccount(ring, known);
+    expect(failed.account.groups[group]).toBeUndefined();
+    expect(failed.account.discovered).toBe(false);
+    offline = false;
+    const restored = await service.syncAccount(ring, known);
+    expect(restored.account.groups[group]).toMatchObject({
+      state: 'joined',
+      joinedAt: { round: kind === 'create' ? 20 : 22, intra: 2 },
+    });
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        address: b.addr,
+        role: 'sender',
+        rekey: true,
+        size: 200,
+        next: 'more',
+      })
+    );
+    expect(lookupTransaction).toHaveBeenCalled();
+    session.clearGroupSession();
+    readSigner.mockRejectedValue(Error('offline'));
+    const saved = await service.syncAccount(ring, { ...known, refresh: true });
+    expect(saved.account.groups[group]).toEqual(restored.account.groups[group]);
+  }
+);
+
+it.each(['missing round', 'behind', 'stalled', 'too many pages'])(
+  'defers recovery with an incomplete rekey search (%s)',
+  async (why) => {
+    const { group } = await history();
+    const change = ownHistory();
+    const read = search.getMockImplementation()!;
+    let pages = 0;
+    search.mockImplementation(async (q) => {
+      if (!q.rekey) return read(q);
+      pages++;
+      return {
+        transactions: [change],
+        currentRound:
+          why === 'missing round' ? undefined : why === 'behind' ? 19n : 30n,
+        nextToken:
+          why === 'stalled'
+            ? 'same'
+            : why === 'too many pages'
+              ? String(pages)
+              : undefined,
+      };
+    });
+    const result = await service.syncAccount(ring, known);
+    expect(result.failed).toEqual([group]);
+    expect(result.account.discovered).toBe(false);
+    expect(result.account.groups[group]).toBeUndefined();
+    expect(pages).toBe(
+      why === 'too many pages' ? 50 : why === 'stalled' ? 2 : 1
+    );
+  }
+);
+
+it('keeps an invite during a failed signer read and retries without a refresh', async () => {
+  const { group, accept } = await history();
+  chain.pop();
+  const before = await service.discover(ring, known);
+  chain.push(accept);
+  readSigner.mockRejectedValueOnce(Error('offline'));
+  const failed = await service.syncAccount(ring, { ...known, refresh: true });
+  expect(failed.account.groups[group]).toEqual(before.account.groups[group]);
+  expect(failed.account.discovered).toBe(false);
+  expect(
+    (await service.syncAccount(ring, known)).account.groups[group].state
+  ).toBe('joined');
+});
+
+it('requires both prior proofs and never substitutes the current signer for an own accept', async () => {
+  const { group } = await history(outsider);
+  const change = ownHistory();
+  chain.push(change);
+  expect(
+    (await service.discover(ring, known)).account.groups[group].state
+  ).toBe('invited');
+  chain.length = 0;
+  await history();
+  chain.push(change);
+  expect(
+    (await service.discover(ring, known)).account.groups[group].state
+  ).toBe('invited');
+  ownHistory();
+  change.confirmedRound = 18n;
+  expect(
+    (await service.discover(ring, known)).account.groups[group].state
+  ).toBe('invited');
 });
 
 it('restores a verified join with history already read', async () => {

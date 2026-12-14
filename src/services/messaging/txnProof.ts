@@ -7,6 +7,10 @@ import { messagingNetworkId } from './messagingNetwork';
 
 export type ProofResult = 'valid' | 'invalid' | 'unsupported';
 
+export function unsupportedReason(txn: algosdk.indexerModels.Transaction) {
+  return txn.signature?.pqsig?.scheme === 'f1' ? 'falcon' : 'unsupported';
+}
+
 /**
  * Checks that signer signed this payment on the messaging network.
  * This cannot detect an omitted newer registration or a node and indexer

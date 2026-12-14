@@ -517,7 +517,7 @@ describe('messages and accepts', () => {
       ).toMatchObject(rejected('non-member'));
     }
   );
-  it('requires proof of our own accept against either allowed signer', async () => {
+  it('requires proof of our own accept against the listed signer alone', async () => {
     const create = await created();
     const group = create.note.receiver;
     const note = encodeNote({
@@ -546,7 +546,7 @@ describe('messages and accepts', () => {
           async () => outsider.addr
         )
       ).kind
-    ).toBe('accept');
+    ).toBe('rejected');
     expect(
       (
         await acceptNote(
@@ -591,26 +591,137 @@ describe('join', () => {
       'auth-addr': listed.addr === c.addr ? undefined : listed.addr,
     });
   }
+  const legacy = (seed = 9, round = 10, intra = 0) =>
+    payment('voi-msg-key:v1:' + chat(seed).pk, c.addr, c.addr, c, round, intra);
+  const rekey = (round: number, intra: number, to = outsider, from = c) =>
+    payment('', c.addr, c.addr, from, round, intra, to.addr);
   function check(
     create: Create,
     transactions: algosdk.indexerModels.Transaction[],
-    changed = c.addr
+    changed = c.addr,
+    rekeys = [rekey(21, 0)],
+    readTransaction = async (id: string) =>
+      transactions.find((txn) => txn.id === id)
   ) {
-    mockRecords.mockResolvedValue({ transactions, currentRound: 30n });
+    mockRecords.mockResolvedValue({
+      transactions: [...transactions, legacy()],
+      currentRound: 30n,
+    });
     return checkListForJoin(create, b.addr, {
       readAuth: async (address) =>
         address === changed ? outsider.addr : address,
       readRecords: readChatKeyRecords,
-      readTransaction: async (id) => transactions.find((txn) => txn.id === id),
+      readTransaction,
+      readRekeys: async () => rekeys,
     });
   }
   const allowed = { kind: 'allowed', changed: [c.addr] };
+  it('orders rekeys on either side of creation within a round and checks the final signer', async () => {
+    const create = await created();
+    const records = [registration(c, 12)];
+    expect(await check(create, records, c.addr, [rekey(20, 1)])).toMatchObject(
+      rejected('unproven')
+    );
+    expect(await check(create, records, c.addr, [rekey(20, 3)])).toEqual(
+      allowed
+    );
+    for (const incomplete of [[], [rekey(20, 3, a)]]) {
+      expect(await check(create, records, c.addr, incomplete)).toMatchObject({
+        kind: 'retry',
+      });
+    }
+  });
+  it('allows an honest return to the registered key with a legacy registration in between', async () => {
+    const create = await created();
+    const records = [
+      registration(c, 12),
+      payment('voi-msg-key:v1:' + chat(15).pk, c.addr, c.addr, outsider, 14),
+      legacy(9, 19),
+      legacy(11, 20, 3),
+    ];
+    const changes = [rekey(20, 4), rekey(17, 0, c, outsider), rekey(13, 0)];
+    const read = jest.fn(async (id: string) =>
+      records.find((tx) => tx.id === id)
+    );
+    expect(await check(create, records, c.addr, changes, read)).toEqual(
+      allowed
+    );
+    expect(read).toHaveBeenCalledWith(records[0].id);
+    expect(
+      await check(create, records.slice(0, 2), c.addr, changes)
+    ).toMatchObject(rejected('unproven'));
+  });
+  it('follows only the member rekeys through nested transactions in execution order', async () => {
+    const create = await created();
+    const outer = rekey(18, 0);
+    const inner = rekey(18, 1, c, outsider);
+    const nested = rekey(18, 2);
+    const other = payment('', a.addr, a.addr, a, 18, 4, c.addr);
+    inner.innerTxns = [nested];
+    outer.innerTxns = [inner, other];
+    const prove = () =>
+      check(create, [registration(c, 12)], c.addr, [rekey(22, 0), outer]);
+    expect(await prove()).toMatchObject(rejected('unproven'));
+    outer.innerTxns.splice(1, 0, rekey(18, 3, c, outsider));
+    expect(await prove()).toEqual(allowed);
+    inner.innerTxns = [];
+    outer.innerTxns = [inner];
+    expect(await prove()).toEqual(allowed);
+  });
+  it('retries if a rekey cannot be placed on chain', async () => {
+    const change = rekey(21, 0);
+    change.intraRoundOffset = undefined;
+    expect(
+      await check(await created(), [registration()], c.addr, [change])
+    ).toMatchObject({ kind: 'retry' });
+  });
+  it('retries an incomplete independent lookup and conflicting rekey positions', async () => {
+    const create = await created();
+    const incomplete = registration();
+    incomplete.intraRoundOffset = undefined;
+    expect(
+      await check(
+        create,
+        [registration()],
+        c.addr,
+        undefined,
+        async () => incomplete
+      )
+    ).toMatchObject({ kind: 'retry' });
+    expect(
+      await check(create, [registration()], c.addr, [
+        rekey(21, 0, a),
+        rekey(21, 0),
+      ])
+    ).toMatchObject({ kind: 'retry' });
+  });
+  it('tries every matching v3 proof even if another lookup fails', async () => {
+    const create = await created();
+    const good = registration(c, 12);
+    const bad = registration(outsider, 13);
+    const missing = registration(c, 14);
+    const records = [missing, bad, good];
+    const read = async (id: string) => {
+      if (id === missing.id) throw Error('offline');
+      return records.find((tx) => tx.id === id);
+    };
+    expect(await check(create, records, c.addr, undefined, read)).toEqual(
+      allowed
+    );
+    expect(
+      await check(create, [missing, bad], c.addr, undefined, read)
+    ).toMatchObject({ kind: 'retry' });
+    expect(await check(create, [bad, good])).toEqual(allowed);
+    expect(await check(create, [good, legacy(15, 19), bad])).toMatchObject(
+      rejected('unproven')
+    );
+  });
   it('requires a registration from the named account for the exact signer on the list', async () => {
     const create = await created(
       roster([alice, bob, { ...carol, signer: outsider.addr }])
     );
     const checkSigner = (txn: algosdk.indexerModels.Transaction) =>
-      check(create, [txn], '');
+      check(create, [txn], '', [rekey(15, 0), rekey(21, 0, c, outsider)]);
     expect(await checkSigner(registration())).toMatchObject({
       ...rejected('unproven'),
       account: c.addr,

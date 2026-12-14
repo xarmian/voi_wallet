@@ -21,7 +21,7 @@ const states = list.members.map((m) => ({
 }));
 it('uses the current key only when every slot and the signer still match', async () => {
   const create = await created();
-  expect(neededKeys(states, keys)).toEqual({ kind: 'ready', keys });
+  expect(neededKeys(states)).toEqual({ kind: 'ready', keys });
   expect(compareKeys(states, create, authMap).kind).toBe('send');
   expect(compareKeys(states, create, new Map()).kind).toBe('update');
   const changed = [
@@ -40,11 +40,11 @@ it('leaves out stale members and includes them again once current', async () => 
     kind: 'update',
     keys: omitted,
   });
-  expect(neededKeys(states, omitted)).toEqual({ kind: 'ready', keys });
+  expect(neededKeys(states)).toEqual({ kind: 'ready', keys });
 });
 it.each(['none', 'failed', 'v1-only'] as const)('stops for %s', (kind) => {
   expect(
-    neededKeys([states[0], { kind, publicKey: keys[1] }, states[2]], keys)
+    neededKeys([states[0], { kind, publicKey: keys[1] }, states[2]])
   ).toMatchObject({ kind: 'blocked', index: 1, reason: kind });
 });
 it('cannot fall back from a closed update', async () => {
@@ -64,41 +64,31 @@ it('cannot fall back from a closed update', async () => {
     keys,
   });
 });
-it('keeps an unchecked key only when it matches the existing slot', async () => {
-  const create = await created();
-  const claims = (pk: string) => [
-    states[0],
-    {
-      kind: 'unchecked' as const,
-      authAddress: states[1].authAddress,
-      records: {
-        v1: [{ pk, round: 1, intra: 1, txId: 'v1' }],
-        v3: [
-          {
-            pk,
-            round: 1,
-            intra: 2,
-            txId: 'v3',
-            auth: states[1].authAddress,
-            m: 'ed25519',
-          },
-        ],
+it.each([
+  ['falcon', a.addr, 'blocked'],
+  ['falcon', states[1].authAddress, 'blocked'],
+  ['unsupported', states[1].authAddress, 'blocked'],
+  ['unsupported', a.addr, 'ready'],
+] as const)(
+  'checks %s against the listed signer with auth %s',
+  (reason, authAddress, kind) => {
+    const result = neededKeys([
+      states[0],
+      {
+        kind: 'unchecked',
+        reason,
+        listedSigner: states[1].authAddress,
+        authAddress,
       },
-    },
-    states[2],
-  ];
-  expect(compareKeys(claims(chat(4).pk), create, authMap).kind).toBe('send');
-  expect(compareKeys(claims(chat(40).pk), create, authMap)).toMatchObject({
-    kind: 'blocked',
-    index: 1,
-    reason: 'unchecked',
-  });
-  expect(neededKeys(claims(chat(4).pk), null)).toMatchObject({
-    kind: 'blocked',
-    index: 1,
-    reason: 'unchecked',
-  });
-});
+      states[2],
+    ]);
+    expect(result).toEqual(
+      kind === 'ready'
+        ? { kind, keys: [keys[0], bytes(0), keys[2]] }
+        : { kind, index: 1, reason: 'unchecked' }
+    );
+  }
+);
 it('stops when a member state is missing even if the newest key is closed', async () => {
   const create = await created();
   const closed = await acceptKeyUpdate(

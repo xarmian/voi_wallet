@@ -65,13 +65,15 @@ export function payment(
   sender = a.addr,
   signer = a,
   round = 20,
-  intra = 2
+  intra = 2,
+  rekeyTo?: string
 ) {
   const network = getNetworkConfig(messagingNetworkId());
   const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
     sender,
     receiver,
     amount: 0n,
+    rekeyTo,
     note: new TextEncoder().encode(note),
     suggestedParams: {
       flatFee: true,
@@ -83,7 +85,10 @@ export function payment(
       genesisHash: algosdk.base64ToBytes(network.genesisHash),
     },
   });
-  return decodePayment(indexedPayment(txn.signTxn(signer.sk), round, intra));
+  return decodePayment({
+    ...indexedPayment(txn.signTxn(signer.sk), round, intra),
+    'rekey-to': rekeyTo,
+  });
 }
 
 export function envelope(
