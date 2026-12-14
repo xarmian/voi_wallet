@@ -32,7 +32,12 @@ import {
 } from './sendReads';
 import { joinId, pendingJoins } from './session';
 import { updateAccountGroups } from './storage';
-import { acceptNote, checkListForJoin, newestKey } from './trust';
+import {
+  acceptNote,
+  checkListForJoin,
+  newestKey,
+  type AcceptedKey,
+} from './trust';
 import {
   GroupJoinPendingError,
   GroupKeyPendingError,
@@ -55,13 +60,13 @@ function cannotLand(error: unknown) {
 
 async function sendGroupNote(
   ctx: SendContext,
+  latest: AcceptedKey,
   note: string,
   maxFee: bigint,
   pin?: string,
   kind: 'message' | 'join' | 'update' = 'message'
 ) {
   const { account: from, group, check } = ctx;
-  const latest = newestKey(ctx.live.keys);
   const wallet = await MultiAccountWalletService.getCurrentWallet();
   check();
   const account = wallet?.accounts.find((a) => a.address === from);
@@ -163,6 +168,7 @@ async function postGroupKey(
     }
     const result = await sendGroupNote(
       ctx,
+      previous,
       note,
       maxFee - message,
       pin,
@@ -207,7 +213,7 @@ async function postGroupKey(
     const resultKey = compareKeys(states, latest, current);
     if (latest !== accepted || resultKey.kind !== 'send')
       throw Error('Group key changed. Try again.');
-    return { key: resultKey.key, fee: result.fee };
+    return { key: resultKey.key, latest, fee: result.fee };
   } finally {
     posting.delete(group);
   }
@@ -233,25 +239,29 @@ export async function sendGroupMessage(
     newestKey(ctx.live.keys) !== plan.latest
   )
     throw new GroupKeyPendingError();
-  const { key, fee } =
+  const { key, latest, fee } =
     decision.kind === 'send'
-      ? { key: decision.key, fee: 0n }
+      ? { key: decision.key, latest: plan.latest, fee: 0n }
       : await postGroupKey(plan, decision.keys, maxFee, pin);
   ctx.check();
   const nonce = await generateNonce();
   ctx.check();
   const note = sealMessage(key, account, text, nonce);
-  const result = await sendGroupNote(ctx, note, maxFee - fee, pin).catch(
-    (error) => {
-      if (fee && error instanceof MessageFeeChangedError) {
-        const changed = new MessageFeeChangedError(fee + error.fee);
-        changed.message =
-          'The group key was updated, but the message fee changed. Your message was not sent.';
-        throw changed;
-      }
-      throw error;
+  const result = await sendGroupNote(
+    ctx,
+    latest,
+    note,
+    maxFee - fee,
+    pin
+  ).catch((error) => {
+    if (fee && error instanceof MessageFeeChangedError) {
+      const changed = new MessageFeeChangedError(fee + error.fee);
+      changed.message =
+        'The group key was updated, but the message fee changed. Your message was not sent.';
+      throw changed;
     }
-  );
+    throw error;
+  });
   return { ...result, fee: fee + result.fee };
 }
 
@@ -334,7 +344,14 @@ async function submitJoin(
     keyId: create.keyId,
     sealed: seal({ type: 4 }, group, account, create.groupKey, nonce),
   });
-  const result = await sendGroupNote(ctx, note, maxFee, pin, 'join');
+  const result = await sendGroupNote(
+    ctx,
+    newestKey(live.keys),
+    note,
+    maxFee,
+    pin,
+    'join'
+  );
   async function confirmed() {
     check();
     if (!result.confirmed) return false;

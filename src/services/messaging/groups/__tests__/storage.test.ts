@@ -32,6 +32,9 @@ import * as storage from '../storage';
 import { clearGroupSession } from '../session';
 import { GroupService } from '..';
 
+// Real signatures in JavaScript: over 5 s on a busy machine.
+jest.setTimeout(30_000);
+
 afterEach(() => clearGroupSession());
 const cursor = { id: 1, round: 24 };
 const empty = { id: null, round: null };

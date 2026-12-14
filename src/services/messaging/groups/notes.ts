@@ -9,7 +9,7 @@ import {
   SYNC_CHUNK_PAGES,
 } from '../pagination';
 import { withMessagingDeadline } from '../requestDeadline';
-import { GROUP_NOTE_PREFIX } from './codec';
+import { encodeNote, GROUP_NOTE_PREFIX } from './codec';
 import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
 import type { GroupNote, GroupNoteType, Member } from './types';
@@ -20,6 +20,7 @@ interface Search {
   address: string;
   role: 'sender' | 'receiver';
   type: GroupNoteType;
+  inviteGroup?: string;
   minRound?: number;
   maxRound?: number;
 }
@@ -28,6 +29,7 @@ async function indexerSearch(
     address,
     role,
     type,
+    inviteGroup,
     minRound,
     maxRound,
   }: Omit<Search, 'type'> & { type?: GroupNoteType },
@@ -35,9 +37,12 @@ async function indexerSearch(
 ) {
   const indexer =
     NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
-  const prefix = type
-    ? GROUP_NOTE_PREFIX + encodeBase64(Uint8Array.of(type, 0, 0))
-    : ANY_GROUP_PREFIX;
+  const prefix = inviteGroup
+    ? encodeNote({ type: 3, group: inviteGroup })
+    : type
+      ? GROUP_NOTE_PREFIX + encodeBase64(Uint8Array.of(type, 0, 0))
+      : ANY_GROUP_PREFIX;
+  const invites = type === 3 && role === 'receiver';
   const result: algosdk.indexerModels.Transaction[] = [];
   const tokens = new Set<string>();
   let next: string | undefined;
@@ -68,11 +73,13 @@ async function indexerSearch(
       result.push(tx);
     }
     next = response.nextToken;
-    if (!next || !response.transactions.length) return result;
+    if (!next) return result;
     if (fallback && page === 2) return fallback();
     if (tokens.has(next)) throw Error('Group search stalled');
     tokens.add(next);
   }
+  // Anyone can send invites, so many of them can't be an error: keep the newest.
+  if (invites) return result;
   throw Error('Too many group note pages');
 }
 

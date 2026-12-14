@@ -29,12 +29,17 @@ import { runWipeResets } from '@/services/wipe/gate';
 import { TransactionRejectedError } from '@/types/network';
 import { AccountType } from '@/types/wallet';
 import messaging from '../../index';
-import { decodePayment, indexedPayment } from '../../__tests__/signedPayment';
+import {
+  decodePayment,
+  indexedPayment,
+  programRecords,
+} from '../../__tests__/signedPayment';
 import { KEY_REGISTRATION_PREFIX_V3 } from '../../chatKeyRecords';
 import { deriveChatKey } from '../../chatKeys';
 import { createKeyRegistrationNote } from '../../keyRegistry';
 import { messagingNetworkId } from '../../messagingNetwork';
-import { checkPaymentSignature } from '../../txnProof';
+import * as proofs from '../../txnProof';
+import * as sendKeys from '../sendKey';
 import { MessageFeeChangedError } from '../../types';
 import { GroupService } from '..';
 import { decodeNote, encodeNote } from '../codec';
@@ -42,6 +47,7 @@ import { open, seal, unwrap } from '../groupKeys';
 import { clearGroupSession, groupSession } from '../session';
 import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
 import {
+  acceptKeyUpdate,
   checkListForJoin,
   payment as toRow,
   type AcceptedCreate,
@@ -60,6 +66,9 @@ import {
   payment,
   update,
 } from './fixtures';
+
+// Real signatures in JavaScript: over 5 s on a busy machine.
+jest.setTimeout(30_000);
 
 const network = getNetworkConfig(messagingNetworkId());
 const params = {
@@ -309,8 +318,72 @@ it('signs one zero payment under the original key when nobody changed', async ()
   expect(txn.payment?.receiver.toString()).toBe(group);
   expect(txn.fee).toBe(1000n);
   expectMessage(key);
-  expect(await checkPaymentSignature(chain.at(-1)!, own)).toBe('valid');
+  expect(await proofs.checkPaymentSignature(chain.at(-1)!, own)).toBe('valid');
 });
+it.each(['context', 'list-id'])(
+  'verifies an update with a bad %s only once across sends',
+  async (reason) => {
+    await setup();
+    const { fields, next } = update(create);
+    if (reason === 'context') fields.sealed[0] ^= 1;
+    else
+      fields.sealed = seal(
+        { type: 2, listId: bytes(77, 16), keys: create.keys },
+        group,
+        a.addr,
+        next,
+        nonce
+      );
+    const tx = payment(encodeNote(fields), group, a.addr, a, 21);
+    chain.push(tx);
+    const verify = jest.spyOn(proofs, 'checkPaymentSignature');
+    await send();
+    await send();
+    expectMessage(key);
+    expectMessage(key, 1);
+    expect(verify.mock.calls.filter(([t]) => t.id === tx.id)).toHaveLength(1);
+  }
+);
+
+it('retries an update after the node names its signer', async () => {
+  await setup();
+  const change = update(create);
+  const tx = change.txn(outsider);
+  chain.push(tx);
+  const verify = jest.spyOn(proofs, 'checkPaymentSignature');
+  await send();
+  expectMessage(key);
+  expect(verify).toHaveBeenCalledWith(tx, a.addr);
+  register(a, outsider, 23, derive(a));
+  await send();
+  expect(verify).toHaveBeenCalledWith(tx, outsider.addr);
+  expectMessage(change.next, 1);
+});
+
+it('stops before signing if a new key is accepted just after sealing', async () => {
+  await setup();
+  await prepare();
+  const ring = await messaging.getKeyRing(own);
+  const live = groupSession(ring).get(group)!;
+  const change = await acceptKeyUpdate(
+    update(live.create).txn(),
+    live.create,
+    ring,
+    auth
+  );
+  if (change.kind !== 'opened') throw Error('Expected an open key');
+  const sealMessage = sendKeys.sealMessage;
+  jest.spyOn(sendKeys, 'sealMessage').mockImplementationOnce((...args) => {
+    const note = sealMessage(...args);
+    live.keys.push(change);
+    return note;
+  });
+  expect((await refused(send)).message).toContain(
+    'Group key changed. Try again.'
+  );
+  expect(live.keys).toContain(change);
+});
+
 it('rejects a forged update wrapped to all real members before choosing a send key', async () => {
   await setup();
   const forged = update(create);
@@ -461,8 +534,10 @@ it.each([
   if (reason === 'v1') chain.splice(chain.indexOf(proof), 1);
   if (reason === 'bad proof') proof.signature!.sig![0] ^= 1;
   if (reason === 'own unreadable') register(b, b, 25, derive(c));
-  if (reason === 'unchecked without rekey')
+  if (reason === 'unchecked without rekey') {
+    chain.splice(chain.indexOf(proof), 1);
     register(c, c, 25, derive(c, outsider)).signature = undefined;
+  }
   const error = await refused(() => send(2000n));
   if (reason === 'unchecked without rekey')
     expect(error).toBeInstanceOf(GroupMemberUncheckedError);
@@ -480,7 +555,7 @@ function claimedPayment(note: string, receiver: string, sender = a.addr) {
 async function falconPayment(note: string, receiver = a.addr) {
   const blob = await signWithEntropy(entropy, claimedPayment(note, receiver));
   const tx = decodePayment(indexedPayment(blob, 30));
-  expect(await checkPaymentSignature(tx, falcon.address)).toBe('valid');
+  expect(await proofs.checkPaymentSignature(tx, falcon.address)).toBe('valid');
   chain.push(tx);
 }
 
@@ -523,8 +598,70 @@ function inventMultisig(auth: string) {
   );
 }
 
+function removeRegistration() {
+  for (const tx of chain.slice())
+    if (tx.sender === c.addr) chain.splice(chain.indexOf(tx), 1);
+}
+
+it.each([true, false])(
+  'handles program-signed records with the valid registration present: %s',
+  async (present) => {
+    await setup();
+    if (!present) removeRegistration();
+    chain.push(...programRecords(c, derive(c).pk, derive(c, outsider).pk));
+    if (!present) {
+      expect(await refused(() => send(2000n))).toBeInstanceOf(
+        GroupMemberUncheckedError
+      );
+      return;
+    }
+    await send();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expectMessage(key);
+  }
+);
+
+it('stops when only another signer has a registration and the listed signer is current', async () => {
+  await setup();
+  removeRegistration();
+  register(c, outsider, 25);
+  signers.delete(c.addr);
+  await refused(() => send(2000n));
+});
+
+it('omits a member when the old signer claimed to register for the new one', async () => {
+  await setup();
+  signers.set(c.addr, outsider.addr);
+  chain.push(payment(v3(derive(c).pk, outsider.addr), c.addr, c.addr, c, 25));
+  await send(2000n);
+  expect(updated().keys[2]).toEqual(bytes(0));
+});
+
+it.each([c, outsider])(
+  'counts a newer v1 from $addr only when that signer is current',
+  async (signer) => {
+    await setup();
+    chain.push(
+      payment(
+        createKeyRegistrationNote(derive(c, outsider).publicKey),
+        c.addr,
+        c.addr,
+        signer,
+        25
+      )
+    );
+    await send(2000n);
+    if (signer === c) expect(updated().keys[2]).toEqual(bytes(0));
+    else {
+      expect(submit).toHaveBeenCalledTimes(1);
+      expectMessage(key);
+    }
+  }
+);
+
 it('stops for an invented multisig claim matching the listed signer and sealed key', async () => {
   await setup();
+  removeRegistration();
   inventMultisig(c.addr);
   expect(await refused(() => send(2000n))).toBeInstanceOf(
     GroupMemberUncheckedError
@@ -918,7 +1055,9 @@ it.each([8, 16])(
     expect(signed(1).txn.fee).toBe(3000n);
     for (const tx of chain.slice(-2)) {
       expect(tx.signature?.pqsig).toBeDefined();
-      expect(await checkPaymentSignature(tx, falcon.address)).toBe('valid');
+      expect(await proofs.checkPaymentSignature(tx, falcon.address)).toBe(
+        'valid'
+      );
     }
     updated(0, next);
   }
@@ -959,7 +1098,7 @@ it('joins with a proven change, preserving concurrent account edits and the exac
   expect(submit).toHaveBeenCalledTimes(1);
   expect(open(fieldsAt(), group, own, key)).toEqual({ type: 4 });
   expect(signed().txn.fee).toBe(1000n);
-  expect(await checkPaymentSignature(chain.at(-1)!, own)).toBe('valid');
+  expect(await proofs.checkPaymentSignature(chain.at(-1)!, own)).toBe('valid');
   const pos = { round: 31, intra: 7 };
   expect((await readAccountGroups(own)).groups[group]).toMatchObject({
     state: 'joined',
@@ -976,7 +1115,6 @@ it.each([a, b, c])(
       await checkListForJoin(create, own, {
         readAuth: auth,
         readRecords: async () => ({ v1: [], v3: [] }),
-        readTransaction: async () => undefined,
         readRekeys: async () => [],
       })
     ).toMatchObject({ kind: 'allowed' });

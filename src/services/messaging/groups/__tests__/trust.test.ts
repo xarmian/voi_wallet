@@ -599,9 +599,7 @@ describe('join', () => {
     create: Create,
     transactions: algosdk.indexerModels.Transaction[],
     changed = c.addr,
-    rekeys = [rekey(21, 0)],
-    readTransaction = async (id: string) =>
-      transactions.find((txn) => txn.id === id)
+    rekeys = [rekey(21, 0)]
   ) {
     mockRecords.mockResolvedValue({
       transactions: [...transactions, legacy()],
@@ -611,7 +609,6 @@ describe('join', () => {
       readAuth: async (address) =>
         address === changed ? outsider.addr : address,
       readRecords: readChatKeyRecords,
-      readTransaction,
       readRekeys: async () => rekeys,
     });
   }
@@ -640,16 +637,10 @@ describe('join', () => {
       legacy(11, 20, 3),
     ];
     const changes = [rekey(20, 4), rekey(17, 0, c, outsider), rekey(13, 0)];
-    const read = jest.fn(async (id: string) =>
-      records.find((tx) => tx.id === id)
-    );
-    expect(await check(create, records, c.addr, changes, read)).toEqual(
+    expect(await check(create, records, c.addr, changes)).toEqual(allowed);
+    expect(await check(create, records.slice(0, 2), c.addr, changes)).toEqual(
       allowed
     );
-    expect(read).toHaveBeenCalledWith(records[0].id);
-    expect(
-      await check(create, records.slice(0, 2), c.addr, changes)
-    ).toMatchObject(rejected('unproven'));
   });
   it('follows only the member rekeys through nested transactions in execution order', async () => {
     const create = await created();
@@ -675,19 +666,8 @@ describe('join', () => {
       await check(await created(), [registration()], c.addr, [change])
     ).toMatchObject({ kind: 'retry' });
   });
-  it('retries an incomplete independent lookup and conflicting rekey positions', async () => {
+  it('retries conflicting rekey positions', async () => {
     const create = await created();
-    const incomplete = registration();
-    incomplete.intraRoundOffset = undefined;
-    expect(
-      await check(
-        create,
-        [registration()],
-        c.addr,
-        undefined,
-        async () => incomplete
-      )
-    ).toMatchObject({ kind: 'retry' });
     expect(
       await check(create, [registration()], c.addr, [
         rekey(21, 0, a),
@@ -695,22 +675,16 @@ describe('join', () => {
       ])
     ).toMatchObject({ kind: 'retry' });
   });
-  it('tries every matching v3 proof even if another lookup fails', async () => {
+  it('tries every matching v3 proof even if a newer one is invalid or unsupported', async () => {
     const create = await created();
     const good = registration(c, 12);
     const bad = registration(outsider, 13);
-    const missing = registration(c, 14);
-    const records = [missing, bad, good];
-    const read = async (id: string) => {
-      if (id === missing.id) throw Error('offline');
-      return records.find((tx) => tx.id === id);
-    };
-    expect(await check(create, records, c.addr, undefined, read)).toEqual(
-      allowed
-    );
-    expect(
-      await check(create, [missing, bad], c.addr, undefined, read)
-    ).toMatchObject({ kind: 'retry' });
+    const unsupported = registration(c, 14);
+    unsupported.signature = undefined;
+    expect(await check(create, [unsupported, bad, good])).toEqual(allowed);
+    expect(await check(create, [unsupported, bad])).toMatchObject({
+      kind: 'retry',
+    });
     expect(await check(create, [bad, good])).toEqual(allowed);
     expect(await check(create, [good, legacy(15, 19), bad])).toMatchObject(
       rejected('unproven')

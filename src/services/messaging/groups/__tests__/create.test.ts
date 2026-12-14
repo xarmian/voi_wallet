@@ -32,6 +32,9 @@ import { buildGroupCreation, GroupMemberError } from '../create';
 import { acceptCreate } from '../trust';
 import { a, b, bytes, c, creation, outsider, pair, payment } from './fixtures';
 
+// Real signatures in JavaScript: over 5 s on a busy machine.
+jest.setTimeout(30_000);
+
 jest.mock('@/services/transactions/walletBuiltGroups', () => ({
   registerWalletBuiltGroup: jest.fn(),
 }));

@@ -290,7 +290,7 @@ it.each(['accept', 'create'])(
         next: 'more',
       })
     );
-    expect(lookupTransaction).toHaveBeenCalled();
+    expect(lookupTransaction).not.toHaveBeenCalled();
     session.clearGroupSession();
     readSigner.mockRejectedValue(Error('offline'));
     const saved = await service.syncAccount(ring, { ...known, refresh: true });

@@ -167,6 +167,12 @@ async function memberState(
   const state = await checkedChatKeyState(address, records, signer, epoch);
   check();
   if (state.kind === 'current') cache.set(address, state);
+  if (
+    state.kind === 'out-of-date' &&
+    !state.registered &&
+    signer === listedSigner
+  )
+    return { kind: 'failed' };
   return state.kind === 'unchecked'
     ? { ...state, listedSigner, authAddress: signer }
     : state;

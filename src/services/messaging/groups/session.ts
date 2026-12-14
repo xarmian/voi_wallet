@@ -13,6 +13,7 @@ export interface OpenGroup {
   unknown: boolean;
   revoked: boolean;
   checkedUpdates: boolean;
+  refusedUpdates: Set<string>;
   ringKeys: string;
 }
 
@@ -23,6 +24,7 @@ function revoke(group: OpenGroup) {
   for (const message of group.messages) message.text = '';
   group.messages.length = 0;
   group.keys.length = 0;
+  group.refusedUpdates.clear();
   group.accepts.length = 0;
   group.unreadable.length = 0;
   group.unknown = false;
@@ -118,6 +120,7 @@ export function groupSession(source: GroupRing) {
       unknown: false,
       revoked: false,
       checkedUpdates: false,
+      refusedUpdates: new Set(),
       ringKeys,
     };
     groups.set(address, group);

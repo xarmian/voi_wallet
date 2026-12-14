@@ -458,10 +458,22 @@ describe('readChatKeyState', () => {
     await expect(state()).resolves.toEqual({ kind: 'out-of-date' });
   });
 
-  it('is current again when the account returns to an old key', async () => {
+  it('keeps the key of the current auth key over a newer one from another', async () => {
     register(KEY_A);
     register(KEY_B, NEW_AUTH);
-    await expect(state()).resolves.toEqual({ kind: 'out-of-date' });
+    await expect(state()).resolves.toMatchObject({
+      kind: 'current',
+      publicKey: KEY_A,
+    });
+    register(KEY_A);
+    await expect(state()).resolves.toMatchObject({
+      kind: 'current',
+      publicKey: KEY_A,
+    });
+  });
+
+  it('is current when only an older v1 record has another key', async () => {
+    postV1(KEY_B);
     register(KEY_A);
     await expect(state()).resolves.toMatchObject({
       kind: 'current',
@@ -475,9 +487,12 @@ describe('readChatKeyState', () => {
     await expect(state()).resolves.toEqual({ kind: 'out-of-date' });
   });
 
-  it('is out of date with a v3 record and no v1 key at all', async () => {
+  it('is current with a v3 record and no v1 key at all', async () => {
     postV3(KEY_A);
-    await expect(state()).resolves.toEqual({ kind: 'out-of-date' });
+    await expect(state()).resolves.toMatchObject({
+      kind: 'current',
+      publicKey: KEY_A,
+    });
   });
 
   it.each<[string, () => void]>([

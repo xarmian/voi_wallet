@@ -32,8 +32,9 @@ export async function addKeyUpdates(
 ) {
   for (const tx of transactions) {
     if (
-      !live.create.list.members.some((m) => m.account === tx.sender) ||
       !tx.id ||
+      live.refusedUpdates.has(tx.id) ||
+      !live.create.list.members.some((m) => m.account === tx.sender) ||
       holds(live, tx.id)
     )
       continue;
@@ -43,6 +44,9 @@ export async function addKeyUpdates(
       check(live);
     }
     if (key.kind === 'rejected') {
+      // Only a verified signature binds the indexer's ID to the rejected body.
+      if (key.reason === 'context' || key.reason === 'list-id')
+        live.refusedUpdates.add(tx.id);
       if (key.reason === 'auth-unavailable')
         throw Error('Group signer unavailable');
       continue;

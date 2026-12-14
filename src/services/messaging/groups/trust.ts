@@ -1,14 +1,9 @@
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
-import { decodeBase64 } from 'tweetnacl-util';
 import { safeDappText } from '@/utils/dappText';
 import { isSmallOrderPublicKey } from '@/utils/ed25519';
-import {
-  chatKeyStateOf,
-  KEY_REGISTRATION_PREFIX_V3,
-  type ChatKeyRecords,
-  type V3Record,
-} from '../chatKeyRecords';
+import { wipeEpoch } from '@/services/wipe/gate';
+import { selectRegistration, type ChatKeyRecords } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
 import { checkPaymentSignature } from '../txnProof';
 import { joinReads } from './joinReads';
@@ -435,7 +430,6 @@ interface JoinReads {
   readAuth: ReadAuth;
   readRecords: (address: string, through: number) => Promise<ChatKeyRecords>;
   readRekeys: (address: string, through: number) => Promise<Transaction[]>;
-  readTransaction: (id: string) => Promise<Transaction | undefined>;
 }
 
 type JoinResult =
@@ -443,65 +437,21 @@ type JoinResult =
   | { kind: 'retry'; account: string }
   | { kind: 'allowed'; changed: string[] };
 
-// The record reader keeps its payment private. An independent lookup must
-// prove the signed fields too, since an indexer supplies both transaction IDs.
-function matchesRecord(tx: Transaction, account: string, record: V3Record) {
-  if (
-    tx.id !== record.txId ||
-    tx.sender !== account ||
-    tx.paymentTransaction?.receiver !== account ||
-    Number(tx.confirmedRound) !== record.round ||
-    Number(tx.intraRoundOffset) !== record.intra ||
-    !tx.note
-  )
-    return false;
-  const text = new TextDecoder().decode(tx.note);
-  if (!text.startsWith(KEY_REGISTRATION_PREFIX_V3)) return false;
-  try {
-    const bytes = decodeBase64(text.slice(KEY_REGISTRATION_PREFIX_V3.length));
-    const content = JSON.parse(new TextDecoder().decode(bytes));
-    return (
-      content.auth === record.auth &&
-      content.m === record.m &&
-      content.pk === record.pk
-    );
-  } catch {
-    return false;
-  }
-}
-
 async function priorRegistration(
   account: string,
   signer: string,
   create: AcceptedKeyNote,
   reads: JoinReads
 ) {
+  const epoch = wipeEpoch();
   const records = await reads.readRecords(account, create.round);
   const prior = {
     v1: records.v1.filter((r) => isEarlier(r, create)),
     v3: records.v3.filter((r) => isEarlier(r, create)),
   };
-  if (chatKeyStateOf(prior, signer).kind !== 'current') return 'invalid';
-  let retry = false;
-  for (const record of prior.v3) {
-    if (record.auth !== signer || record.pk !== prior.v1[0].pk) continue;
-    const tx = await reads.readTransaction(record.txId).catch(() => undefined);
-    if (
-      !tx?.id ||
-      tx.confirmedRound === undefined ||
-      tx.intraRoundOffset === undefined ||
-      !tx.note ||
-      !tx.paymentTransaction
-    ) {
-      retry = true;
-      continue;
-    }
-    if (!matchesRecord(tx, account, record)) continue;
-    const proof = await checkPaymentSignature(tx, signer);
-    if (proof === 'valid') return 'valid';
-    if (proof === 'unsupported') retry = true;
-  }
-  return retry ? 'retry' : 'invalid';
+  const state = await selectRegistration(prior, signer, epoch);
+  if (state.kind === 'unchecked') return 'retry';
+  return state.kind === 'current' ? 'valid' : 'invalid';
 }
 
 function lastRekey(tx: Transaction, account: string): string | undefined {

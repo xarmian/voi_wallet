@@ -17,7 +17,7 @@ import {
   createKeyRegistrationNote,
   MessagingKeyUnavailableError,
 } from '../keyRegistry';
-import { decodePayment, signedPayment } from './signedPayment';
+import { decodePayment, programRecords, signedPayment } from './signedPayment';
 
 const mockSearch = jest.fn();
 const mockAuth = jest.fn();
@@ -199,6 +199,18 @@ it('reports a device without Falcon and keeps the direct message error', async (
     kind: 'unchecked',
     reason: 'falcon',
   });
+
+  // Another device might still check the Falcon one, so it decides.
+  const older = native.map((tx) =>
+    Object.assign(Object.create(tx), {
+      signature: undefined,
+      confirmedRound: tx.confirmedRound! - 1n,
+    })
+  );
+  mockSearch.mockReturnValue([...native, ...older]);
+  await expect(
+    readChatKeyState(recipientAddress, { fresh: true })
+  ).resolves.toEqual({ kind: 'unchecked', reason: 'falcon' });
 });
 
 it('caches a passed check across reads until a wipe', async () => {
@@ -276,20 +288,66 @@ it.each(['v1', 'v3'])(
   }
 );
 
-it('checks the newer v1 payment only when the v3 signer is still current', async () => {
+it('passes over program-signed v1 and v3 records with matching and different keys', async () => {
+  const current = decodePayment(signedPayment(contact.addr, contact, v3, 2));
+  const programs = programRecords(
+    contact,
+    encodeBase64(key),
+    encodeBase64(new Uint8Array(32).fill(8))
+  );
+  for (const tx of programs)
+    expect(tx.signature?.logicsig?.signature).toHaveLength(64);
+  for (const tx of programs) {
+    mockSearch.mockReturnValue([tx, current, theirs]);
+    await expect(read()).resolves.toMatchObject({
+      kind: 'current',
+      publicKey: key,
+    });
+  }
+  mockSearch.mockReturnValue(programs);
+  await expect(read()).resolves.toEqual({
+    kind: 'unchecked',
+    reason: 'unsupported',
+  });
+});
+
+it('passes over a v3 naming the current signer when another signer signed it', async () => {
+  const current = decodePayment(signedPayment(contact.addr, contact, v3, 2));
+  const other = decodePayment(signedPayment(contact.addr, signer, v3, 3));
+  mockSearch.mockReturnValue([other, current, theirs]);
+  await expect(read()).resolves.toMatchObject({
+    kind: 'current',
+    publicKey: key,
+  });
+  other.authAddr = undefined;
+  await expect(read()).resolves.toMatchObject({
+    kind: 'current',
+    publicKey: key,
+  });
+});
+
+it('counts only a newer v1 payment verified against the current v3 signer', async () => {
   const current = decodePayment(signedPayment(contact.addr, contact, v3, 2));
   const note = createKeyRegistrationNote(
     nacl.box.keyPair.fromSecretKey(new Uint8Array(32).fill(33)).publicKey
   );
   const newer = decodePayment(signedPayment(contact.addr, signer, note, 3));
   mockSearch.mockReturnValue([newer, current, theirs]);
-  await expect(read()).rejects.toBeInstanceOf(MessagingKeyUnavailableError);
+  await expect(read()).resolves.toMatchObject({
+    kind: 'current',
+    publicKey: key,
+  });
   mockAuth.mockResolvedValueOnce({ isRekeyed: true, authAddress: signer.addr });
   await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
+  newer.authAddr = undefined;
+  await expect(read()).resolves.toMatchObject({
+    kind: 'current',
+    publicKey: key,
+  });
   newer.signature = undefined;
-  await expect(read()).resolves.toEqual({
-    kind: 'unchecked',
-    reason: 'unsupported',
+  await expect(read()).resolves.toMatchObject({
+    kind: 'current',
+    publicKey: key,
   });
   mockSearch.mockReturnValue([
     decodePayment(signedPayment(contact.addr, contact, note, 3)),

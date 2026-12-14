@@ -27,6 +27,9 @@ import { encodeNote } from '../codec';
 import { clearGroupSession, groupSession } from '../session';
 import { readGroup } from '../storage';
 
+// Real signatures in JavaScript: over 5 s on a busy machine.
+jest.setTimeout(30_000);
+
 afterEach(() => clearGroupSession());
 
 function addCreate(sender = a, round = 20, intra = 1, signer = sender) {
@@ -105,6 +108,93 @@ it('retries the earliest unread candidate before accepting a later own create', 
   search.mockImplementation(read);
   await service.syncAccount(ring, known);
   expect((await readGroup(group))?.file.create.txId).toBe(first.id);
+});
+
+it('finds a recent invite among the newest 10,000 of 10,001', async () => {
+  const real = creation();
+  const old = creation({ ...list, threshold: 1 });
+  chain.push(real.candidate(), old.candidate());
+  const junk = payment(
+    encodeNote({ type: 3, group: real.group }),
+    b.addr,
+    outsider.addr,
+    outsider,
+    20
+  );
+  const invites = [real.invite, ...Array(9999).fill(junk), old.invite];
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (!q.prefix.endsWith('AwAA')) return read(q);
+    const start = Number(q.next ?? 0);
+    const end = start + q.size;
+    return {
+      transactions: invites.slice(start, end),
+      nextToken: end < invites.length ? String(end) : undefined,
+    };
+  });
+  expect(await service.discover(ring, known)).toMatchObject({
+    known: [real.group],
+    discoveryFailed: false,
+  });
+  expect(
+    search.mock.calls.filter(([q]) => q.prefix.endsWith('AwAA'))
+  ).toHaveLength(50);
+});
+
+it('recovers own creates and joins on a new phone through a failed invite search', async () => {
+  const joined = await history();
+  const own = creation({ ...list, threshold: 1 }, undefined, b.addr);
+  chain.push(own.candidate(b));
+  search.mockRejectedValueOnce(Error('offline'));
+  const result = await service.syncAccount(ring, known);
+  expect(result).toMatchObject({
+    discoveryFailed: true,
+    failed: [],
+    account: {
+      discovered: false,
+      groups: {
+        [joined.group]: { state: 'joined' },
+        [own.group]: { state: 'joined' },
+      },
+    },
+  });
+});
+
+it('searches one range for 50 invites and takes the oldest matching valid create', async () => {
+  const first = addCreate(a, 30);
+  const group = first.paymentTransaction!.receiver;
+  addCreate(a, 69);
+  const invite = encodeNote({ type: 3, group });
+  for (let round = 20; round < 69; round++) {
+    if (round !== 30) chain.push(payment(invite, b.addr, a.addr, a, round));
+  }
+  const wrong = creation(list, group, c.addr);
+  chain.push(payment(encodeNote(wrong.fields), group, c.addr, c, 21));
+  await service.discover(ring, known);
+  expect((await readGroup(group))?.file.create.txId).toBe(first.id);
+  const queries = search.mock.calls
+    .map(([q]) => q)
+    .filter((q) => q.address === group && q.prefix.endsWith('AQAA'));
+  expect(queries).toMatchObject([{ role: 'receiver', min: 20, max: 69 }]);
+});
+
+it('discards a partial range even when it contains a valid create and continues with other groups', async () => {
+  const first = addCreate(a, 20);
+  const group = first.paymentTransaction!.receiver;
+  const later = addCreate(a, 30);
+  const other = creation({ ...list, threshold: 1 });
+  chain.push(other.invite, other.candidate());
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (q.address !== group || q.min !== 20 || q.max !== 30) return read(q);
+    if (q.next) throw Error('offline');
+    return { transactions: [later], nextToken: 'more' };
+  });
+  const result = await service.discover(ring, known);
+  expect(result.failed).toEqual([group]);
+  expect(result.known).toEqual([other.group]);
+  expect(await readGroup(group)).toBeNull();
+  expect(groupSession(ring).get(group)).toBeUndefined();
 });
 
 it('syncs joined groups through a failed invite search and retries discovery', async () => {

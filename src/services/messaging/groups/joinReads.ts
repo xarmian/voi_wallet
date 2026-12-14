@@ -43,7 +43,6 @@ async function readRekeys(address: string, through: number) {
 export function joinReads(readAuth: (address: string) => Promise<string>) {
   return {
     readAuth,
-    readTransaction: lookupPayment,
     readRekeys,
     async readRecords(address: string, through: number) {
       const { records, round } = await readChatKeyRecordsAt(address);
