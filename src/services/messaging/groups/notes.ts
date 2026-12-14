@@ -10,6 +10,7 @@ import {
 } from '../pagination';
 import { withMessagingDeadline } from '../requestDeadline';
 import { encodeNote, GROUP_NOTE_PREFIX } from './codec';
+import { checkGroupRound } from './round';
 import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
 import type { GroupNote, GroupNoteType, Member } from './types';
@@ -19,21 +20,14 @@ const PAGE_SIZE = 100;
 interface Search {
   address: string;
   role: 'sender' | 'receiver';
-  type: GroupNoteType;
+  type?: GroupNoteType;
   inviteGroup?: string;
   minRound?: number;
   maxRound?: number;
 }
 async function indexerSearch(
-  {
-    address,
-    role,
-    type,
-    inviteGroup,
-    minRound,
-    maxRound,
-  }: Omit<Search, 'type'> & { type?: GroupNoteType },
-  fallback?: () => Promise<algosdk.indexerModels.Transaction[]>
+  { address, role, type, inviteGroup, minRound, maxRound }: Search,
+  maxPages = 50
 ) {
   const indexer =
     NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
@@ -42,11 +36,10 @@ async function indexerSearch(
     : type
       ? GROUP_NOTE_PREFIX + encodeBase64(Uint8Array.of(type, 0, 0))
       : ANY_GROUP_PREFIX;
-  const invites = type === 3 && role === 'receiver';
   const result: algosdk.indexerModels.Transaction[] = [];
   const tokens = new Set<string>();
   let next: string | undefined;
-  for (let page = 0; page < 50; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const request = indexer
       .searchForTransactions()
       .address(address)
@@ -60,7 +53,10 @@ async function indexerSearch(
       request.do(),
       'group notes (indexer)'
     );
+    let highest = 0n;
     for (const tx of response.transactions) {
+      if (tx.confirmedRound !== undefined && tx.confirmedRound > highest)
+        highest = tx.confirmedRound;
       if (
         (role === 'receiver' ? tx.paymentTransaction?.receiver : tx.sender) !==
         address
@@ -72,54 +68,94 @@ async function indexerSearch(
         continue;
       result.push(tx);
     }
+    await checkGroupRound(highest);
     next = response.nextToken;
-    if (!next) return result;
-    if (fallback && page === 2) return fallback();
+    if (!next) return { transactions: result, cut: false };
     if (tokens.has(next)) throw Error('Group search stalled');
     tokens.add(next);
   }
-  // Anyone can send invites, so many of them can't be an error: keep the newest.
-  if (invites) return result;
-  throw Error('Too many group note pages');
+  return { transactions: result, cut: true };
 }
 
-export function findNotes(q: Search) {
-  return indexerSearch(q);
+export async function findNotes(q: Search) {
+  const { transactions, cut } = await indexerSearch(q);
+  if (cut) throw Error('Too many group note pages');
+  return transactions;
 }
 
-export function findKeyUpdates(
+export function findInvites(account: string, inviteGroup?: string) {
+  return indexerSearch({
+    address: account,
+    role: 'receiver',
+    type: 3,
+    inviteGroup,
+  });
+}
+
+async function bySender(group: string, searches: Search[]) {
+  const result: algosdk.indexerModels.Transaction[] = [];
+  for (let i = 0; i < searches.length; i += 8) {
+    const pages = await Promise.all(
+      searches.slice(i, i + 8).map(async (q) => {
+        if (q.type !== 1) return findNotes(q);
+        const { transactions, cut } = await indexerSearch(q);
+        return cut ? [] : transactions;
+      })
+    );
+    for (const page of pages)
+      for (const tx of page)
+        if (tx.paymentTransaction?.receiver === group) result.push(tx);
+  }
+  return result;
+}
+
+export async function findCreates(
+  group: string,
+  invites: Pick<GroupNote, 'sender' | 'round'>[]
+) {
+  const { transactions, cut } = await indexerSearch({
+    address: group,
+    role: 'receiver',
+    type: 1,
+    minRound: invites[0].round,
+    maxRound: invites.at(-1)!.round,
+  });
+  if (!cut) return transactions;
+  const senders = new Map<string, Search>();
+  for (const { sender, round } of invites) {
+    const search = senders.get(sender);
+    if (search) search.maxRound = round;
+    else
+      senders.set(sender, {
+        address: sender,
+        role: 'sender',
+        type: 1,
+        minRound: round,
+        maxRound: round,
+      });
+  }
+  return bySender(group, [...senders.values()]);
+}
+
+export async function findKeyUpdates(
   group: string,
   members: Member[],
   minRound: number
 ) {
-  return indexerSearch(
+  const { transactions, cut } = await indexerSearch(
     { address: group, role: 'receiver', type: 2, minRound },
-    async () => {
-      const result: algosdk.indexerModels.Transaction[] = [];
-      for (let i = 0; i < members.length; i += 8) {
-        const pages = await Promise.all(
-          members
-            .slice(i, i + 8)
-            .map(({ account }) =>
-              findNotes({ address: account, role: 'sender', type: 2, minRound })
-            )
-        );
-        for (const page of pages)
-          for (const tx of page)
-            if (tx.paymentTransaction?.receiver === group) result.push(tx);
-      }
-      return result;
-    }
+    3
   );
-}
-
-export function syncRound() {
-  let round: Promise<bigint> | undefined;
-  return () =>
-    (round ??= withMessagingDeadline(
-      NetworkService.getInstance(messagingNetworkId()).getLastRound(),
-      'group node round'
-    ));
+  if (!cut) return transactions;
+  return bySender(
+    group,
+    members.map(({ account }) => ({
+      address: account,
+      role: 'sender',
+      type: 2,
+      minRound,
+    }))
+  );
 }
 
 interface MimirNote {
@@ -162,7 +198,6 @@ export async function readNewNotes(
   receiver: string,
   cursor: ReadCursor,
   onPage: (notes: GroupNote[], cursor: ReadCursor) => Promise<void>,
-  getRound = syncRound(),
   onIndexer = onPage
 ): Promise<void> {
   let { id, round } = cursor;
@@ -195,12 +230,15 @@ export async function readNewNotes(
     try {
       batch = await drain(receiver, id);
       if (batch.rows.length) {
-        const tip = await getRound();
-        if (batch.rows.some((row) => row.round > tip))
-          throw Error('Group note ahead of node');
+        await checkGroupRound(
+          batch.rows.reduce(
+            (max, row) => (row.round > max ? row.round : max),
+            0
+          )
+        );
       }
     } catch {
-      const txns = await indexerSearch({
+      const txns = await findNotes({
         address: receiver,
         role: 'receiver',
         minRound: Math.max(0, (round ?? 0) - 200),

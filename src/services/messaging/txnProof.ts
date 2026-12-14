@@ -56,7 +56,8 @@ export async function checkPaymentSignature(
       rebuilt.txID() !== txn.id ||
       typeof txn.confirmedRound !== 'bigint' ||
       txn.confirmedRound < rebuilt.firstValid ||
-      txn.confirmedRound > rebuilt.lastValid
+      txn.confirmedRound > rebuilt.lastValid ||
+      rebuilt.lastValid - rebuilt.firstValid > 1000n
     )
       return 'invalid';
 

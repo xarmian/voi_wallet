@@ -45,7 +45,8 @@ export function signedPayment(
   signer: TestAccount | algosdk.LogicSigAccount,
   note: string,
   round = 1,
-  genesisHash?: Uint8Array
+  genesisHash?: Uint8Array,
+  window = 200
 ) {
   const network = getNetworkConfig(messagingNetworkId());
   const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
@@ -58,7 +59,7 @@ export function signedPayment(
       fee: 1000n,
       minFee: 1000n,
       firstValid: round,
-      lastValid: round + 200,
+      lastValid: round + window,
       genesisID: network.genesisId,
       genesisHash: genesisHash ?? algosdk.base64ToBytes(network.genesisHash),
     },

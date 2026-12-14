@@ -1,8 +1,19 @@
-import { chain, client, noteText, page, row, rows, search } from './reads';
+import {
+  chain,
+  client,
+  lastRound,
+  noteText,
+  page,
+  row,
+  rows,
+  search,
+} from './reads';
 import { a, b, payment } from './fixtures';
 import type { GroupNote } from '../types';
 import type { ReadCursor } from '../storage';
 
+import { runWipeResets } from '@/services/wipe/gate';
+import { lookupPayment } from '../joinReads';
 import * as notes from '../notes';
 const initial = { id: null, round: null };
 const save = jest.fn<Promise<void>, [GroupNote[], ReadCursor]>(async () => {});
@@ -88,4 +99,24 @@ it('fails a runaway search at 50 pages', async () => {
     notes.findNotes({ address: b.addr, role: 'sender', type: 4 })
   ).rejects.toThrow();
   expect(search).toHaveBeenCalledTimes(50);
+});
+
+it('checks the indexer fallback and direct join lookup against the node across a wipe', async () => {
+  runWipeResets();
+  client.mockReturnValue(null);
+  lastRound.mockResolvedValue(548n);
+  await expect(notes.readNewNotes(b.addr, initial, save)).rejects.toThrow(
+    'ahead'
+  );
+  expect(save).not.toHaveBeenCalled();
+  lastRound.mockResolvedValue(549n);
+  await notes.readNewNotes(b.addr, initial, save);
+  expect(save).toHaveBeenCalledTimes(1);
+  const join = payment('voi-grp:v1:BAAA', a.addr, b.addr, b, 549);
+  chain.push(join);
+  await expect(lookupPayment(join.id!)).resolves.toBe(join);
+  expect(lastRound).toHaveBeenCalledTimes(2);
+  runWipeResets();
+  lastRound.mockResolvedValue(548n);
+  await expect(lookupPayment(join.id!)).rejects.toThrow('ahead');
 });

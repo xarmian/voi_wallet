@@ -13,7 +13,9 @@ export function groupAddress(
 interface AddressReads {
   randomBytes: (size: number) => Promise<Uint8Array>;
   hasAuthAddress: (group: string) => Promise<boolean>;
-  createSenders: (group: string) => Promise<readonly string[]>;
+  createSenders: (
+    group: string
+  ) => Promise<Pick<Member, 'account' | 'signer'>[]>;
 }
 
 export async function chooseAddress(
@@ -21,10 +23,11 @@ export async function chooseAddress(
   members: readonly Member[],
   reads: AddressReads
 ) {
+  const signers = new Set(members.map((m) => m.signer));
   if (
     members.length < 2 ||
     members.length > MAX_GROUP_MEMBERS ||
-    new Set(members.map((m) => m.signer)).size !== members.length
+    signers.size !== members.length
   )
     throw Error('Invalid group signers');
   // Even 16! fits in six bytes. Sampling permutation numbers without
@@ -56,7 +59,9 @@ export async function chooseAddress(
     );
     if (await reads.hasAuthAddress(group)) continue;
     if (
-      !(await reads.createSenders(group)).some((sender) => accounts.has(sender))
+      !(await reads.createSenders(group)).some(
+        ({ account, signer }) => accounts.has(account) || signers.has(signer)
+      )
     )
       return { group, members: order };
   }

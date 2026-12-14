@@ -70,7 +70,11 @@ import { falconMinimumFee } from '@/services/transactions/pqFees';
 import * as walletBuiltGroups from '@/services/transactions/walletBuiltGroups';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { runWipeResets } from '@/services/wipe/gate';
-import { readChatKeyRecords, readChatKeyState } from '../chatKeyRecords';
+import {
+  KEY_REGISTRATION_PREFIX_V3,
+  readChatKeyRecords,
+  readChatKeyState,
+} from '../chatKeyRecords';
 import { deriveChatKey, recoverPrevious, type RingKey } from '../chatKeys';
 import messagingService from '../index';
 import { clearMessagingKeyCache, deriveSignatureKey } from '../keyDerivation';
@@ -843,6 +847,36 @@ describe('preparing a registration', () => {
       clearAllKeyLookupCache();
     });
     afterEach(runWipeResets);
+
+    it('offers to republish after a newer v3 alone changes the key and recognizes the repair', async () => {
+      await registerNow();
+      const note =
+        KEY_REGISTRATION_PREFIX_V3 +
+        Buffer.from(
+          JSON.stringify({
+            m: 'ed25519',
+            pk: lostKey.pk,
+            auth: ME.addr,
+          })
+        ).toString('base64');
+      ledger.unshift(signedPayment(ME.addr, ME, note, ++indexerRound));
+      expect(await readChatKeyState(ME.addr, { fresh: true })).toMatchObject({
+        kind: 'current',
+        publicKey: lostKey.publicKey,
+      });
+      expect(await status()).toMatchObject({ kind: 'out-of-date' });
+      const repair = (await built()).built;
+      const pending = holdPendingRegistration(repair);
+      expect(await checkPendingRegistration(ME.addr)).toBe('waiting');
+      const signed = await sign(repair);
+      land(signed);
+      expect(await checkPendingRegistration(pending.account)).toBe(
+        'registered'
+      );
+      await messagingService.waitForRegistration(repair);
+      expect(await status()).toEqual({ ...FINE, kind: 'current' });
+      expect(await prepare()).toEqual({ kind: 'registered' });
+    });
 
     it('is none before any registration', async () => {
       await expect(status()).resolves.toEqual({ kind: 'none' });

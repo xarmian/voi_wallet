@@ -11,9 +11,9 @@ import {
 import { registerWipeReset, wipeEpoch } from '@/services/wipe/gate';
 import messaging from '../index';
 import {
-  checkedChatKeyState,
   readAuthAddress,
   readChatKeyRecords,
+  selectRegistration,
 } from '../chatKeyRecords';
 import { getHeldRing } from '../keyDerivation';
 import { messagingNetworkId } from '../messagingNetwork';
@@ -164,8 +164,12 @@ async function memberState(
   const records = await readChatKeyRecords(address);
   check();
   if (!records.v3.length) return { kind: 'failed' };
-  const state = await checkedChatKeyState(address, records, signer, epoch);
+  const state = await selectRegistration(records, signer, epoch);
   check();
+  if (state.kind === 'invalid')
+    return signer === listedSigner
+      ? { kind: 'failed' }
+      : { kind: 'out-of-date' };
   if (state.kind === 'current') cache.set(address, state);
   if (
     state.kind === 'out-of-date' &&

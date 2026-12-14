@@ -105,6 +105,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
         g.state !== 'ignored') ||
       (g.readTo !== undefined && !position(g.readTo)) ||
       (g.joinedAt !== undefined && !position(g.joinedAt)) ||
+      (g.cannotOpen !== undefined && g.cannotOpen !== true) ||
       (g.hidden !== undefined && g.hidden !== true) ||
       (g.muted !== undefined && g.muted !== true)
     )
@@ -118,6 +119,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
         round: g.joinedAt.round,
         intra: g.joinedAt.intra,
       },
+      cannotOpen: g.cannotOpen,
       hidden: g.hidden,
       muted: g.muted,
     };

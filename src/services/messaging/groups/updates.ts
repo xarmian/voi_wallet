@@ -1,7 +1,12 @@
 import type algosdk from 'algosdk';
 import { turnTaker } from '../turnTaker';
 import type { groupSession, OpenGroup } from './session';
-import { acceptKeyUpdate, reopenKeyNote, type AcceptedKeyNote } from './trust';
+import {
+  acceptKeyUpdate,
+  oldestFirst,
+  reopenKeyNote,
+  type AcceptedKeyNote,
+} from './trust';
 
 type Session = ReturnType<typeof groupSession>;
 
@@ -30,7 +35,7 @@ export async function addKeyUpdates(
   readAuth: (account: string) => Promise<string>,
   takeTurns = turnTaker()
 ) {
-  for (const tx of transactions) {
+  for (const tx of transactions.sort(oldestFirst)) {
     if (
       !tx.id ||
       live.refusedUpdates.has(tx.id) ||
@@ -47,18 +52,16 @@ export async function addKeyUpdates(
       // Only a verified signature binds the indexer's ID to the rejected body.
       if (key.reason === 'context' || key.reason === 'list-id')
         live.refusedUpdates.add(tx.id);
-      if (key.reason === 'auth-unavailable')
-        throw Error('Group signer unavailable');
-      continue;
-    }
-    // A sync and a send can read the same update at once.
-    if (holds(live, tx.id)) {
+    } else if (holds(live, tx.id)) {
+      // A sync and a send can read the same update at once.
       if (key.kind === 'opened') key.groupKey.fill(0);
-      continue;
+    } else {
+      live.keys.push(key);
     }
-    live.keys.push(key);
     await takeTurns();
     check(live);
+    if (key.kind === 'rejected' && key.reason === 'auth-unavailable')
+      throw Error('Group signer unavailable');
   }
   live.checkedUpdates = true;
 }

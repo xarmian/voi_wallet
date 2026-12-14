@@ -753,7 +753,6 @@ describe('join', () => {
     'later round',
     'same position',
     'later position',
-    'wrong signature',
   ] as const)('refuses an unproven signer with %s', async (condition) => {
     const create = await created();
     const records =
@@ -761,7 +760,7 @@ describe('join', () => {
         ? []
         : [
             registration(
-              condition === 'wrong signature' ? outsider : c,
+              c,
               condition === 'later round' ? 21 : 20,
               condition === 'later position'
                 ? 3
@@ -772,6 +771,14 @@ describe('join', () => {
           ];
     expect(await check(create, records)).toMatchObject({
       ...rejected('unproven'),
+      account: c.addr,
+    });
+    expect(await check(create, [registration()])).toMatchObject(allowed);
+  });
+  it('retries an unproven signer with a wrong signature', async () => {
+    const create = await created();
+    expect(await check(create, [registration(outsider)])).toEqual({
+      kind: 'retry',
       account: c.addr,
     });
     expect(await check(create, [registration()])).toMatchObject(allowed);

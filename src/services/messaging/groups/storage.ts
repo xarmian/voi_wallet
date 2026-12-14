@@ -36,6 +36,7 @@ export interface LocalGroup {
   state: 'invited' | 'joined' | 'ignored';
   createRound: number;
   creator: string;
+  cannotOpen?: true;
   joinedAt?: ChatKeyPosition;
   readTo?: ChatKeyPosition;
   hidden?: true;

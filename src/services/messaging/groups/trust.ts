@@ -222,6 +222,10 @@ async function checkCreate(
   return openedCreate(verifiedNote(row, signer), result);
 }
 
+export function cleanGroupName(name: string) {
+  return Array.from(safeDappText(name)).slice(0, 32).join('');
+}
+
 function openCreate(row: GroupNote, ring: GroupRing) {
   const fields = decodeNote(row.note);
   if (!fields || fields === 'unknown' || fields.type !== 1)
@@ -237,9 +241,7 @@ function openCreate(row: GroupNote, ring: GroupRing) {
     const { list } = body;
     const checked = checkList(list, row, ring.accountAddress);
     if (checked.kind === 'rejected') return checked;
-    list.name =
-      Array.from(safeDappText(list.name)).slice(0, 32).join('') ||
-      'Unnamed group';
+    list.name = cleanGroupName(list.name) || 'Unnamed group';
     accepted = true;
     return {
       kind: 'create' as const,
@@ -268,16 +270,17 @@ function openedCreate(
   return Object.assign(opened, { list });
 }
 
+export function oldestFirst(a: Transaction, b: Transaction) {
+  return (
+    Number(a.confirmedRound) - Number(b.confirmedRound) ||
+    Number(a.intraRoundOffset) - Number(b.intraRoundOffset)
+  );
+}
+
 export async function acceptCreate(
   input: CreateInput
 ): Promise<AcceptedCreate | Rejection> {
-  const candidates = input.candidates
-    .slice()
-    .sort(
-      (a, b) =>
-        Number(a.confirmedRound) - Number(b.confirmedRound) ||
-        Number(a.intraRoundOffset) - Number(b.intraRoundOffset)
-    );
+  const candidates = input.candidates.slice().sort(oldestFirst);
   let failure: Rejection | undefined;
   for (const tx of candidates) {
     const result = await checkCreate(tx, input);
@@ -470,7 +473,7 @@ async function priorRegistration(
     v3: records.v3.filter((r) => isEarlier(r, create)),
   };
   const state = await selectRegistration(prior, signer, epoch);
-  if (state.kind === 'unchecked') return 'retry';
+  if (state.kind === 'unchecked' || state.kind === 'invalid') return 'retry';
   return state.kind === 'current' ? 'valid' : 'invalid';
 }
 

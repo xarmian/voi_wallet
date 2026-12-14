@@ -356,3 +356,14 @@ it('counts only a newer v1 payment verified against the current v3 signer', asyn
   ]);
   await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
 });
+
+it('lets the newest valid v1 restore the key after a different v1', async () => {
+  const current = decodePayment(signedPayment(contact.addr, contact, v3, 2));
+  const other = createKeyRegistrationNote(new Uint8Array(32).fill(9));
+  const changed = decodePayment(signedPayment(contact.addr, contact, other, 3));
+  const restored = decodePayment(signedPayment(contact.addr, contact, v1, 4));
+  mockSearch.mockReturnValue([restored, changed, current]);
+  expect(await read()).toMatchObject({ kind: 'current', publicKey: key });
+  restored.signature!.sig![0] ^= 1;
+  expect(await read()).toEqual({ kind: 'out-of-date' });
+});

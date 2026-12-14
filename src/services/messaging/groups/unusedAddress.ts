@@ -23,7 +23,10 @@ export async function findUnusedAddress(
     },
     async createSenders(address) {
       const notes = await findNotes({ address, role: 'receiver', type: 1 });
-      return notes.map((tx) => tx.sender);
+      return notes.map(({ sender, authAddr }) => ({
+        account: sender,
+        signer: authAddr?.toString() ?? sender,
+      }));
     },
   });
   if (!chosen)

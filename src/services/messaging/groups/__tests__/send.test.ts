@@ -1366,3 +1366,12 @@ it('allows another join after a definitive refusal', async () => {
   await refused(() => join(), 1);
   expect(await join()).toMatchObject({ confirmed: true });
 });
+
+it('sends without a rekeyed member whose new registration signature is refused', async () => {
+  await setup();
+  const proof = register(c, outsider, 25);
+  proof.signature!.sig![0] ^= 1;
+  await send(2000n);
+  expect(updated().keys[2]).toEqual(bytes(0));
+  expect(submit).toHaveBeenCalledTimes(2);
+});

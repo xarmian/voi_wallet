@@ -258,8 +258,7 @@ export async function readAuthAddress(
 }
 
 /**
- * Whether `pk` is the account's registered chat key: the newest one, with a v3
- * record that says it came from the key of `auth`.
+ * The newest v1 and the newest v3 naming this signer must agree on the key.
  */
 export function isRegisteredKey(
   { v1, v3 }: ChatKeyRecords,
@@ -267,8 +266,7 @@ export function isRegisteredKey(
   auth: string
 ): boolean {
   return (
-    v1.at(0)?.pk === pk &&
-    v3.some((record) => record.pk === pk && record.auth === auth)
+    v1.at(0)?.pk === pk && v3.find((record) => record.auth === auth)?.pk === pk
   );
 }
 
@@ -396,15 +394,17 @@ export async function selectRegistration(
       return { kind: 'out-of-date', registered: true };
     for (const newer of v1) {
       if (!isEarlier(record, newer)) break;
-      if (newer.pk === record.pk) continue;
       const payment = transactions.get(newer);
       if (
         !payment ||
         (payment.authAddr?.toString() ?? payment.sender) !== signer
       )
         continue;
-      if ((await checkRegistration(payment, signer, epoch)) === 'valid')
+      if ((await checkRegistration(payment, signer, epoch)) !== 'valid')
+        continue;
+      if (newer.pk !== record.pk)
         return { kind: 'out-of-date', registered: true };
+      break;
     }
     return {
       kind: 'current',

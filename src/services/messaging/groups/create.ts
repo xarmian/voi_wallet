@@ -30,6 +30,7 @@ import {
   type GroupList,
   type Member,
 } from './types';
+import { cleanGroupName } from './trust';
 import { findUnusedAddress } from './unusedAddress';
 
 type MemberReason =
@@ -182,7 +183,7 @@ export async function buildGroupCreation({
   )
     throw Error('Invalid group threshold.');
   const nameBytes = new TextEncoder().encode(name).length;
-  if (!nameBytes || nameBytes > MAX_NAME_BYTES)
+  if (nameBytes > MAX_NAME_BYTES || !cleanGroupName(name))
     throw Error('Invalid group name.');
   for (const [i, address] of accounts.entries()) {
     if (accounts.indexOf(address) !== i)

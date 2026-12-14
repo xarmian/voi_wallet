@@ -137,7 +137,7 @@ it('tries both orders even with repeated randomness, skipping a rekeyed group an
   const result = await chooseAddress(2, pair, {
     randomBytes: async (n) => bytes(0, n),
     hasAuthAddress: first,
-    createSenders: async () => ['outsider'],
+    createSenders: async () => [{ account: 'outsider', signer: 'outsider' }],
   });
   expect(first).toHaveBeenCalledTimes(2);
   expect(result?.group).toBe(
@@ -161,7 +161,7 @@ it.each([2, 3, 10])(
       hasAuthAddress: async () => false,
       createSenders: async (group) => {
         seen.add(group);
-        return [a.addr];
+        return [pair[0]];
       },
     });
     expect(result).toBeNull();

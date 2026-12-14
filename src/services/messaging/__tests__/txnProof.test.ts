@@ -102,3 +102,14 @@ it.each([
   const txn = Object.assign(decodePayment(ed), fields);
   await expect(checkPaymentSignature(txn, ed.sender)).resolves.toBe('invalid');
 });
+
+it('limits a signed payment to a validity window of 1000 rounds', async () => {
+  for (const window of [1000, 1001]) {
+    const tx = decodePayment(
+      signedPayment(owner.addr, owner, 'test', 1, undefined, window)
+    );
+    expect(await checkPaymentSignature(tx, owner.addr)).toBe(
+      window === 1000 ? 'valid' : 'invalid'
+    );
+  }
+});

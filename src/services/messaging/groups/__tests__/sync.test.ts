@@ -6,6 +6,7 @@ import {
   lastRound,
   message,
   noteText,
+  readSigner,
   row,
   rows,
   search,
@@ -15,6 +16,10 @@ import {
   a,
   b,
   c,
+  auth,
+  bytes,
+  chat,
+  created,
   creation,
   list,
   outsider,
@@ -25,11 +30,17 @@ import {
 import { GroupService as service } from '..';
 import { encodeNote } from '../codec';
 import { clearGroupSession, groupSession } from '../session';
-import { readGroup } from '../storage';
+import { readAccountGroups, readGroup } from '../storage';
+import { addKeyUpdates } from '../updates';
+import { acceptKeyUpdate } from '../trust';
+import { runWipeResets } from '@/services/wipe/gate';
 
 // Real signatures in JavaScript: over 5 s on a busy machine.
 jest.setTimeout(30_000);
 
+beforeEach(() => {
+  runWipeResets();
+});
 afterEach(() => clearGroupSession());
 
 function addCreate(sender = a, round = 20, intra = 1, signer = sender) {
@@ -113,7 +124,7 @@ it('retries the earliest unread candidate before accepting a later own create', 
 it('finds a recent invite among the newest 10,000 of 10,001', async () => {
   const real = creation();
   const old = creation({ ...list, threshold: 1 });
-  chain.push(real.candidate(), old.candidate());
+  chain.push(real.candidate(), real.invite, old.candidate(), old.invite);
   const junk = payment(
     encodeNote({ type: 3, group: real.group }),
     b.addr,
@@ -345,7 +356,7 @@ it('shares one node read across honest groups and skips it on empty polls', asyn
   const extra = creation({ ...list, threshold: 1 }, undefined, b.addr);
   chain.push(extra.candidate(b));
   await service.syncAccount(ring, known);
-  expect(lastRound).not.toHaveBeenCalled();
+  expect(lastRound).toHaveBeenCalledTimes(1);
   rows.push(
     row(message(create), 1),
     row(message(create, 25), 2),
@@ -361,3 +372,309 @@ it('shares one node read across honest groups and skips it on empty polls', asyn
   ).toEqual([text, text]);
   expect((await readGroup(extra.group))?.file.cursor.id).toBe(3);
 });
+
+it('retries the older update after a signer read fails before keeping the newer one', async () => {
+  const { group, create, opened, change } = await history();
+  await service.syncAccount(ring, known);
+  const earlier = payment(noteText(change), group, a.addr, outsider, 21);
+  const later = payment(
+    encodeNote(update(create, 76).fields),
+    group,
+    a.addr,
+    a,
+    22
+  );
+  const next = await acceptKeyUpdate(later, create, ring, auth);
+  if (next.kind !== 'opened') throw Error('Expected open update');
+  chain.push(later, earlier);
+  rows.push(
+    row(earlier, 1),
+    row(message(opened), 2),
+    row(message(next, 25), 3)
+  );
+  readSigner.mockRejectedValueOnce(Error('offline')).mockResolvedValue({
+    isRekeyed: true,
+    authAddress: outsider.addr,
+  });
+  await expect(service.syncGroup(ring, group)).rejects.toThrow(
+    'signer unavailable'
+  );
+  const live = await service.syncGroup(ring, group);
+  expect(live.messages.map((m) => m.text)).toEqual([text, text]);
+  expect(live.keys.slice(1).map((k) => k.note.txId)).toEqual([
+    earlier.id,
+    later.id,
+  ]);
+});
+
+it('yields after each refused update and checks for revocation before continuing', async () => {
+  const session = groupSession(ring);
+  const create = await created();
+  const live = session.install(create);
+  const txs = Array.from({ length: 12 }, (_, i) =>
+    payment('voi-grp:v1:AgAA', create.note.receiver, a.addr, a, 21 + i)
+  );
+  const turn = jest.fn(async () => {});
+  await addKeyUpdates(session, live, txs, auth, turn);
+  expect(turn).toHaveBeenCalledTimes(txs.length);
+  turn.mockImplementationOnce(async () => clearGroupSession());
+  await expect(addKeyUpdates(session, live, txs, auth, turn)).rejects.toThrow(
+    'session unavailable'
+  );
+  expect(turn).toHaveBeenCalledTimes(txs.length + 1);
+});
+
+it('rejects a future update without advancing the next search past an honest one', async () => {
+  const { group, change, opened, create } = await history();
+  await service.syncAccount(ring, known);
+  const future = payment(
+    encodeNote(update(create).fields),
+    group,
+    a.addr,
+    a,
+    1200
+  );
+  chain.push(future);
+  rows.push(row(change, 1), row(message(opened), 2));
+  await expect(service.syncGroup(ring, group)).rejects.toThrow('ahead');
+  expect((await readGroup(group))?.file.keyUpdates).toEqual([]);
+  chain.pop();
+  chain.push(change);
+  const live = await service.syncGroup(ring, group);
+  expect(live.keys.map((k) => k.note.txId)).toEqual([
+    create.note.txId,
+    change.id,
+  ]);
+  expect(live.messages[0].text).toBe(text);
+});
+
+it('recovers a joined group once the node catches up to the indexer', async () => {
+  const { group, change, opened } = await history();
+  chain.push(change);
+  rows.push(row(message(opened), 1));
+  lastRound.mockResolvedValue(19n);
+  await expect(service.discover(ring, known)).rejects.toThrow('ahead');
+  expect(await readGroup(group)).toBeNull();
+  lastRound.mockResolvedValue(24n);
+  expect((await service.syncAccount(ring, known)).failed).toEqual([]);
+  expect(groupSession(ring).get(group)?.messages[0].text).toBe(text);
+});
+
+function partial(tx: ReturnType<typeof payment>, next?: string) {
+  return { transactions: [tx], nextToken: String(Number(next ?? 0) + 1) };
+}
+
+it('recovers a joined group hidden beyond the invite limit', async () => {
+  const { group } = await history();
+  const junk = payment(
+    encodeNote({ type: 3, group: a.addr }),
+    b.addr,
+    outsider.addr,
+    outsider
+  );
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    q.prefix.endsWith('AwAA') ? partial(junk, q.next) : read(q)
+  );
+  expect(await service.discover(ring, known)).toMatchObject({
+    account: { discovered: true, groups: { [group]: { state: 'joined' } } },
+    failed: [],
+  });
+});
+
+it('asks nothing more about a joined group when the invite search is cut', async () => {
+  const { group, invite } = { ...(await history()), ...creation() };
+  await service.syncAccount(ring, known);
+  const junk = payment(
+    encodeNote({ type: 3, group: a.addr }),
+    b.addr,
+    outsider.addr,
+    outsider
+  );
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    q.prefix.endsWith('AwAA') ? partial(junk, q.next) : read(q)
+  );
+  search.mockClear();
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group].state).toBe('joined');
+  expect(result.failed).toEqual([]);
+  expect(
+    search.mock.calls.filter(([q]) => q.prefix === noteText(invite))
+  ).toEqual([]);
+});
+
+it('keeps an unopened invite whose exact search finds nothing', async () => {
+  const { group } = await history();
+  const otherRing = { ...ring, current: chat(90) };
+  const first = await service.discover(otherRing, known);
+  expect(first.known).toEqual([group]);
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (q.prefix.endsWith('AwAA')) throw Error('offline');
+    return q.prefix.startsWith('voi-grp:v1:Aw')
+      ? { transactions: [] }
+      : read(q);
+  });
+  const result = await service.discover(otherRing, known);
+  expect(result.known).toEqual([group]);
+});
+
+it('opens a later create after one that no chat key here opens', async () => {
+  const { group, fields } = creation();
+  const closed = { ...fields, wraps: fields.wraps.map(() => bytes(1, 48)) };
+  chain.push(
+    payment(encodeNote({ type: 3, group }), b.addr, a.addr, a, 18),
+    payment(encodeNote(closed), group, a.addr, a, 18, 2)
+  );
+  const only = await service.discover(ring, known);
+  expect(only.account.groups[group]).toMatchObject({
+    cannotOpen: true,
+    createRound: 18,
+  });
+  const real = creation();
+  chain.push(real.invite, real.candidate());
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group].cannotOpen).toBeUndefined();
+  expect((await readGroup(group))?.file.create.txId).toBe(real.candidate().id);
+});
+
+it('does not list an invite whose create opens but is refused', async () => {
+  const refused = addCreate(a, 20, 1, outsider);
+  const result = await service.discover(ring, known);
+  expect(result.known).toEqual([]);
+  expect(
+    result.account.groups[refused.paymentTransaction!.receiver]
+  ).toBeUndefined();
+});
+
+it('searches an inviter over all their invites when the create range is cut', async () => {
+  const refused = addCreate(a, 20, 1, outsider);
+  const group = refused.paymentTransaction!.receiver;
+  const real = addCreate(a, 30);
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    q.address === group && q.prefix.endsWith('AQAA')
+      ? partial(refused, q.next)
+      : read(q)
+  );
+  await service.discover(ring, known);
+  expect((await readGroup(group))?.file.create.txId).toBe(real.id);
+});
+
+it.each([false, true])(
+  'never chooses a later create from partial invites when exact search is cut: %s',
+  async (cut) => {
+    const first = addCreate();
+    const group = first.paymentTransaction!.receiver;
+    addCreate(c, 30);
+    const laterInvite = chain.at(-1)!;
+    // The indexer answers newest first.
+    chain.reverse();
+    const read = search.getMockImplementation()!;
+    search.mockImplementation(async (q) =>
+      q.prefix.endsWith('AwAA') || (cut && q.prefix === noteText(laterInvite))
+        ? partial(laterInvite, q.next)
+        : read(q)
+    );
+    const result = await service.discover(ring, { includeUnknown: true });
+    expect(result.failed).toEqual(cut ? [group] : []);
+    expect(result.account.discovered).toBe(true);
+    if (cut) expect(await readGroup(group)).toBeNull();
+    else expect((await readGroup(group))?.file.create.txId).toBe(first.id);
+  }
+);
+
+it.each(['complete', 'cut', 'failed'])(
+  'searches each inviter when the create range is cut and the first inviter search is %s',
+  async (outcome) => {
+    const first = addCreate(c, 20);
+    const group = first.paymentTransaction!.receiver;
+    const later = addCreate(a, 30);
+    const other = creation({ ...list, threshold: 1 });
+    chain.push(other.invite, other.candidate());
+    const read = search.getMockImplementation()!;
+    search.mockImplementation(async (q) => {
+      if (!q.prefix.endsWith('AQAA')) return read(q);
+      if (q.address === group) return partial(later, q.next);
+      if (q.address === c.addr && q.role === 'sender') {
+        if (outcome === 'cut') return partial(first, q.next);
+        if (outcome === 'failed') throw Error('offline');
+      }
+      return read(q);
+    });
+    const result = await service.discover(ring, known);
+    expect(result.known).toContain(other.group);
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'sender',
+        address: c.addr,
+        min: 20,
+        max: 20,
+        prefix: 'voi-grp:v1:AQAA',
+      })
+    );
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'sender',
+        address: a.addr,
+        min: 30,
+        max: 30,
+        prefix: 'voi-grp:v1:AQAA',
+      })
+    );
+    if (outcome === 'failed') {
+      expect(result.failed).toEqual([group]);
+      expect(await readGroup(group)).toBeNull();
+    } else {
+      expect(result.failed).toEqual([]);
+      expect((await readGroup(group))?.file.create.txId).toBe(
+        outcome === 'cut' ? later.id : first.id
+      );
+    }
+  }
+);
+
+it('finds our own create when outsiders fill the group search', async () => {
+  const own = addCreate(b);
+  const group = own.paymentTransaction!.receiver;
+  const junk = addCreate(outsider, 30);
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    q.address === group && q.prefix.endsWith('AQAA')
+      ? partial(junk, q.next)
+      : read(q)
+  );
+  const result = await service.discover(ring, known);
+  expect(result.failed).toEqual([]);
+  expect(result.account.groups[group].state).toBe('joined');
+  expect((await readGroup(group))?.file.create.txId).toBe(own.id);
+});
+
+it.each(['known', 'unknown'] as const)(
+  'lists a matching invite that cannot be opened in the %s section',
+  async (section) => {
+    const { group, invite, candidate } = creation();
+    const missing = creation({ ...list, threshold: 1 });
+    chain.push(invite, candidate(), missing.invite);
+    const otherRing = { ...ring, current: chat(90) };
+    if (section === 'unknown') await service.discover(otherRing);
+    const result = await service.discover(
+      otherRing,
+      section === 'known' ? known : { includeUnknown: true }
+    );
+    expect(result[section]).toEqual([group]);
+    expect((await readAccountGroups(b.addr)).groups[group]).toMatchObject({
+      state: 'invited',
+      creator: a.addr,
+      createRound: 20,
+      cannotOpen: true,
+    });
+    expect(await readGroup(group)).toBeNull();
+    const reopened = await service.discover(ring, known);
+    expect(reopened.account.groups[group].cannotOpen).toBeUndefined();
+    expect((await readGroup(group))?.file.create.txId).toBe(candidate().id);
+    const closedAgain = await service.discover(otherRing, known);
+    expect(closedAgain.account.groups[group].cannotOpen).toBe(true);
+  }
+);

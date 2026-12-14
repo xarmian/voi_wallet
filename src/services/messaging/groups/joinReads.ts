@@ -3,6 +3,7 @@ import { NetworkService } from '@/services/network';
 import { readChatKeyRecordsAt } from '../chatKeyRecords';
 import { messagingNetworkId } from '../messagingNetwork';
 import { withMessagingDeadline } from '../requestDeadline';
+import { checkGroupRound } from './round';
 
 const indexer = () =>
   NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
@@ -12,7 +13,10 @@ export async function lookupPayment(txId: string) {
     indexer().lookupTransactionByID(txId).do(),
     'group payment'
   );
-  return transaction?.id === txId ? transaction : undefined;
+  if (transaction?.id !== txId) return;
+  if (transaction.confirmedRound !== undefined)
+    await checkGroupRound(transaction.confirmedRound);
+  return transaction;
 }
 
 async function readRekeys(address: string, through: number) {

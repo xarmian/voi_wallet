@@ -452,6 +452,26 @@ describe('unused group address', () => {
     );
   });
 
+  it('skips an address used by another account under a proposed signer', async () => {
+    const read = search.getMockImplementation()!;
+    search.mockImplementation(async (q) => {
+      if (!groups.includes(q.address) || tried().length !== 1) return read(q);
+      const earlier = creation(
+        {
+          name: 'Earlier',
+          threshold: 2,
+          members: orders[groups.indexOf(q.address)],
+        },
+        q.address,
+        outsider.addr
+      );
+      return { transactions: [earlier.candidate(b)] };
+    });
+    const built = await buildGroupCreation(request);
+    expect(tried()).toHaveLength(2);
+    expect(built.group).toBe(tried()[1]);
+  });
+
   it('skips an address with an auth address', async () => {
     readSigner.mockImplementation(async (address: string) =>
       groups.includes(address) && tried().length === 1
@@ -541,4 +561,13 @@ describe('checking signed groups', () => {
     }
     expect(() => assertSignedGroup(built, signed, message)).toThrow(message);
   });
+});
+
+it('rejects a group name that is empty after cleaning', async () => {
+  register(a);
+  register(b);
+  await expect(
+    buildGroupCreation({ ...request, name: ' \u200b\u202e ' })
+  ).rejects.toThrow('Invalid group name.');
+  expect(registerWalletBuiltGroup).not.toHaveBeenCalled();
 });
