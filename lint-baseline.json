@@ -2,15 +2,15 @@
   "$comment": "Committed ESLint baseline for the `npm run lint` ratchet (PLAN-229 DR-2). Regenerate with `npm run lint:baseline`; verify with `npm run lint:baseline:check`. The `lint` script's --max-warnings MUST equal totals.warnings. Lower it in the same PR that clears the warnings. It never goes up.",
   "totals": {
     "errors": 0,
-    "warnings": 136,
-    "filesLinted": 1373,
-    "filesWithFindings": 53
+    "warnings": 133,
+    "filesLinted": 1379,
+    "filesWithFindings": 52
   },
   "rules": {
     "react-hooks/exhaustive-deps": 1,
-    "react-hooks/immutability": 86,
-    "react-hooks/preserve-manual-memoization": 15,
-    "react-hooks/set-state-in-effect": 34
+    "react-hooks/immutability": 85,
+    "react-hooks/preserve-manual-memoization": 14,
+    "react-hooks/set-state-in-effect": 33
   },
   "files": {
     "src/components/UnifiedAuthModal.tsx": {
@@ -269,15 +269,6 @@
       "warnings": 2,
       "rules": {
         "react-hooks/preserve-manual-memoization": 2
-      }
-    },
-    "src/screens/social/NewMessageScreen.tsx": {
-      "errors": 0,
-      "warnings": 3,
-      "rules": {
-        "react-hooks/immutability": 1,
-        "react-hooks/preserve-manual-memoization": 1,
-        "react-hooks/set-state-in-effect": 1
       }
     },
     "src/screens/wallet/AccountInfoScreen.tsx": {

@@ -2,6 +2,7 @@ import {
   chain,
   client,
   history,
+  health,
   known,
   lastRound,
   message,
@@ -31,7 +32,7 @@ import {
 import { GroupService as service } from '..';
 import { decodeNote, encodeNote } from '../codec';
 import { seal } from '../groupKeys';
-import { clearGroupSession, groupSession } from '../session';
+import { clearGroupSession, pendingCreations, groupSession } from '../session';
 import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
 import { addKeyUpdates } from '../updates';
 import { acceptKeyUpdate } from '../trust';
@@ -1014,3 +1015,70 @@ it.each(['known', 'unknown'] as const)(
     expect(closedAgain.account.groups[group].cannotOpen).toBe(true);
   }
 );
+
+describe('pending creation', () => {
+  const account = b.addr;
+  const group = creation().group;
+  beforeEach(async () => {
+    await updateAccountGroups(account, (data) => {
+      data.discovered = true;
+    });
+    pendingCreations.set(account, { group, lastValid: 1000n });
+  });
+  it('searches again until joined, even if discovery previously completed', async () => {
+    const result = await service.syncAccount(ring);
+    expect(
+      search.mock.calls.some(
+        ([q]) =>
+          q.address === account &&
+          q.role === 'sender' &&
+          q.prefix.endsWith('AQAA')
+      )
+    ).toBe(true);
+    expect(result.account.discovered).toBe(false);
+    expect(result.discoveryFailed).toBe(false);
+    expect(pendingCreations.has(account)).toBe(true);
+    addCreate(b);
+    const found = await service.syncAccount(ring);
+    expect(found.account.groups[group]?.state).toBe('joined');
+    expect(pendingCreations.has(account)).toBe(false);
+  });
+  it('leaves a recovery search on disk across session teardown and restart', async () => {
+    await service.syncAccount(ring);
+    clearGroupSession(account);
+    expect(pendingCreations.has(account)).toBe(true);
+    expect((await readAccountGroups(account)).discovered).toBe(false);
+    runWipeResets();
+    expect(pendingCreations.has(account)).toBe(false);
+    addCreate(b);
+    expect((await service.syncAccount(ring)).account.groups[group]?.state).toBe(
+      'joined'
+    );
+  });
+  it('expires only after the indexer passed lastValid before the search', async () => {
+    const read = search.getMockImplementation()!;
+    search.mockImplementation((q) => {
+      health.mockResolvedValue({ round: 1001n });
+      return read(q);
+    });
+    await service.syncAccount(ring);
+    expect(pendingCreations.has(account)).toBe(true);
+    await service.syncAccount(ring);
+    expect(pendingCreations.has(account)).toBe(false);
+  });
+  it.each(['deferred', 'round', 'search', 'unverified'])(
+    'does not release on %s',
+    async (kind) => {
+      health.mockResolvedValue({ round: 1001n });
+      if (kind === 'round') health.mockRejectedValue(Error('offline'));
+      if (kind === 'search') search.mockRejectedValue(Error('offline'));
+      if (kind === 'unverified') addCreate(b, 20, 1, outsider);
+      const result = await service.syncAccount(ring, {
+        deferDiscovery: kind === 'deferred',
+      });
+      if (kind === 'deferred') expect(search).not.toHaveBeenCalled();
+      expect(result.account.discovered).toBe(false);
+      expect(pendingCreations.has(account)).toBe(true);
+    }
+  );
+});

@@ -52,6 +52,8 @@ export const chain: Tx[] = [];
 export const noteText = (tx: Tx) => new TextDecoder().decode(tx.note);
 const mockLastRound = jest.fn<Promise<bigint>, []>();
 export const lastRound = mockLastRound;
+const mockHealth = jest.fn();
+export const health = mockHealth;
 const mockSearch = jest.fn<
   Promise<{ transactions: Tx[]; nextToken?: string; currentRound?: bigint }>,
   [Query]
@@ -67,6 +69,7 @@ jest.mock('@/services/network', () => ({
       getLastRound: mockLastRound,
       getAccountRekeyInfo: mockAuth,
       getIndexerClient: () => ({
+        makeHealthCheck: () => ({ do: mockHealth }),
         lookupTransactionByID: (id: string) => ({ do: () => mockLookup(id) }),
         searchForTransactions() {
           const q = {} as Query;
@@ -137,6 +140,7 @@ beforeEach(() => {
     transaction: chain.find((t) => t.id === id),
     currentRound: 1000n,
   }));
+  mockHealth.mockReset().mockResolvedValue({ round: 1000n });
   mockLastRound.mockReset().mockResolvedValue(1000n);
   disk.clear();
   chain.length = 0;

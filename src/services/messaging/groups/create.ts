@@ -22,7 +22,9 @@ import { readChatKeyState } from '../chatKeyRecords';
 import { messagingNetworkId } from '../messagingNetwork';
 import { raiseToSize } from '../registration';
 import { withMessagingDeadline } from '../requestDeadline';
-import { encodeNote } from './codec';
+import { withTimeout } from '@/utils/withTimeout';
+import { findNotes } from './notes';
+import { creationNoteSize, INVITE_NOTE_SIZE, encodeNote } from './codec';
 import { commit, seal, wrap } from './groupKeys';
 import {
   MAX_GROUP_MEMBERS,
@@ -66,7 +68,7 @@ export interface BuiltGroupCreation {
   lastValid: bigint;
 }
 
-async function readMember(account: string): Promise<Member> {
+export async function readMember(account: string): Promise<Member> {
   const state = await readChatKeyState(account, { fresh: true }).catch(() => {
     throw new GroupMemberError(account, 'failed');
   });
@@ -102,6 +104,103 @@ async function creatorSigner(account: string, networkId: NetworkId) {
   if (!signer || !isOwnKeyType(signer))
     throw new GroupMemberError(account, 'unsupported-route');
   return route.signingAddress;
+}
+
+export async function checkCreator(account: string) {
+  const networkId = messagingNetworkId();
+  assertActiveNetwork(networkId);
+  const auth = await creatorSigner(account, networkId);
+  const member = await readMember(account);
+  if (member.signer !== auth)
+    throw new GroupMemberError(account, 'out-of-date');
+  return member;
+}
+
+async function creationFee(account: string, networkId: NetworkId) {
+  const fee = await withMessagingDeadline(
+    senderFeeParams(NetworkService.getInstance(networkId), account, networkId),
+    'group fee'
+  );
+  if (fee.scheme !== 'ed25519') throw new GroupMemberError(account, 'falcon');
+  return fee;
+}
+
+function settlePayments(
+  account: string,
+  auth: string,
+  fee: Awaited<ReturnType<typeof creationFee>>,
+  payments: { receiver: string; note: Uint8Array }[]
+) {
+  const txns = payments.map((payment) =>
+    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+      sender: account,
+      receiver: payment.receiver,
+      amount: 0n,
+      note: payment.note,
+      suggestedParams: windowed(fee.params),
+    })
+  );
+  const { minFee } = fee.quote;
+  const settled = settleGroup(txns, (tx) => {
+    const floor = minFee + noteSurcharge(tx.note.length, minFee);
+    if (tx.fee < floor) tx.fee = floor;
+    raiseToSize(tx, fee, account !== auth);
+  });
+  if (!settled) throw Error("The fee couldn't be settled. Nothing was signed.");
+  return txns;
+}
+
+export async function quoteCreation(
+  account: string,
+  memberCount: number,
+  nameBytes: number
+) {
+  const networkId = messagingNetworkId();
+  assertActiveNetwork(networkId);
+  const auth = await creatorSigner(account, networkId);
+  const fee = await creationFee(account, networkId);
+  // Only the length of each note and the presence of the signer field affect the fee.
+  const payments = Array.from({ length: memberCount }, (_, i) => ({
+    receiver: account,
+    note: new Uint8Array(
+      i ? INVITE_NOTE_SIZE : creationNoteSize(memberCount, nameBytes)
+    ),
+  }));
+  return settlePayments(account, auth, fee, payments).reduce(
+    (sum, tx) => sum + tx.fee,
+    0n
+  );
+}
+
+export async function waitForCreation(
+  { account, group }: BuiltGroupCreation,
+  txId: string
+) {
+  const { untilSeen } = await import('./sendReads');
+  let done = false;
+  try {
+    await withTimeout(
+      untilSeen(
+        async () => {
+          const notes = await findNotes({
+            address: group,
+            role: 'receiver',
+            type: 1,
+          });
+          return notes.find((tx) => tx.sender === account && tx.id === txId);
+        },
+        () => {
+          if (done) throw Error('Search ended');
+        }
+      ),
+      10000,
+      new Error('Search ended')
+    );
+  } catch {
+    // Refresh even if the indexer has not caught up.
+  } finally {
+    done = true;
+  }
 }
 
 async function createNote(account: string, group: string, list: GroupList) {
@@ -205,11 +304,7 @@ export async function buildGroupCreation({
     checked,
     threshold
   );
-  const fee = await withMessagingDeadline(
-    senderFeeParams(NetworkService.getInstance(networkId), account, networkId),
-    'group fee'
-  );
-  if (fee.scheme !== 'ed25519') throw new GroupMemberError(account, 'falcon');
+  const fee = await creationFee(account, networkId);
   const note = await createNote(account, group, {
     name,
     threshold,
@@ -224,22 +319,15 @@ export async function buildGroupCreation({
       .filter((a) => a !== account)
       .map((receiver) => ({ receiver, note: invite })),
   ];
-  const txns = payments.map((payment) =>
-    algosdk.makePaymentTxnWithSuggestedParamsFromObject({
-      sender: account,
-      receiver: payment.receiver,
-      amount: 0n,
-      note: new TextEncoder().encode(payment.note),
-      suggestedParams: windowed(fee.params),
-    })
+  const txns = settlePayments(
+    account,
+    auth,
+    fee,
+    payments.map(({ receiver, note }) => ({
+      receiver,
+      note: new TextEncoder().encode(note),
+    }))
   );
-  const { minFee } = fee.quote;
-  const settled = settleGroup(txns, (tx) => {
-    const floor = minFee + noteSurcharge(tx.note.length, minFee);
-    if (tx.fee < floor) tx.fee = floor;
-    raiseToSize(tx, fee, account !== auth);
-  });
-  if (!settled) throw Error("The fee couldn't be settled. Nothing was signed.");
   assertCreationGroup(txns, payments, account, networkId);
   const transactions = txns.map((tx) =>
     algosdk.bytesToBase64(algosdk.encodeUnsignedTransaction(tx))

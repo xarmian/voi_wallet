@@ -28,7 +28,13 @@ import { deriveChatKey } from '../../chatKeys';
 import { createKeyRegistrationNote } from '../../keyRegistry';
 import { messagingNetworkId } from '../../messagingNetwork';
 import { groupAddress } from '../address';
-import { buildGroupCreation, GroupMemberError } from '../create';
+import {
+  buildGroupCreation,
+  GroupMemberError,
+  quoteCreation,
+  readMember,
+  checkCreator,
+} from '../create';
 import { acceptCreate } from '../trust';
 import { a, b, bytes, c, creation, outsider, pair, payment } from './fixtures';
 
@@ -570,4 +576,50 @@ it('rejects a group name that is empty after cleaning', async () => {
     buildGroupCreation({ ...request, name: ' \u200b\u202e ' })
   ).rejects.toThrow('Invalid group name.');
   expect(registerWalletBuiltGroup).not.toHaveBeenCalled();
+});
+
+describe.each([false, true])('creation quote, rekeyed=%s', (rekeyed) => {
+  it.each([2, 8, 16])(
+    'matches signed-size and minimum fees with %i members',
+    async (n) => {
+      const members = addresses.slice(0, n);
+      owners
+        .slice(0, n)
+        .forEach((owner) =>
+          register(owner, owner === a && rekeyed ? c : owner)
+        );
+      for (const [name, fee] of [
+        ['Hi', 0n],
+        [request.name, 0n],
+        ['Hi', 7n],
+        [request.name, 7n],
+      ] as const) {
+        suggested.mockResolvedValue({ ...params, fee });
+        const quote = await quoteCreation(
+          a.addr,
+          n,
+          new TextEncoder().encode(name).length
+        );
+        expect(quote).toBe(
+          (await buildGroupCreation({ ...request, members, name })).fees
+        );
+      }
+    }
+  );
+});
+it('rechecks each signer when choosing a member or opening a draft', async () => {
+  register(a);
+  register(b);
+  expect(await checkCreator(a.addr)).toMatchObject({ signer: a.addr });
+  expect(await readMember(b.addr)).toMatchObject({ signer: b.addr });
+  signers.set(a.addr, c.addr);
+  signers.set(b.addr, c.addr);
+  await expect(checkCreator(a.addr)).rejects.toMatchObject({
+    account: a.addr,
+    reason: 'out-of-date',
+  });
+  await expect(readMember(b.addr)).rejects.toMatchObject({
+    account: b.addr,
+    reason: 'out-of-date',
+  });
 });

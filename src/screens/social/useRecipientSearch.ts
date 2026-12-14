@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import algosdk from 'algosdk';
+import { networkWithCapability } from '@/services/network/config';
+import { EnvoiService } from '@/services/envoi';
+import { useFriendsStore } from '@/store/friendsStore';
+import type { Friend } from '@/types/social';
+
+export interface RecipientOption {
+  address: string;
+  name?: string;
+  avatar?: string;
+  isFriend: boolean;
+}
+
+function friendOption(friend: Friend): RecipientOption {
+  return {
+    address: friend.address,
+    name: friend.envoiName,
+    avatar: friend.avatar,
+    isFriend: true,
+  };
+}
+
+function localResults(friends: Friend[], query: string): RecipientOption[] {
+  if (!query) return friends.map(friendOption);
+  if (algosdk.isValidAddress(query)) {
+    const friend = friends.find((f) => f.address === query);
+    return [
+      friend ? friendOption(friend) : { address: query, isFriend: false },
+    ];
+  }
+  const term = query.toLowerCase();
+  return friends
+    .filter(
+      (f) =>
+        f.envoiName.toLowerCase().includes(term) ||
+        f.address.toLowerCase().includes(term)
+    )
+    .slice(0, 5)
+    .map(friendOption);
+}
+
+async function searchNames(
+  query: string,
+  friends: Friend[],
+  local: RecipientOption[]
+) {
+  const service = EnvoiService.forNetwork(networkWithCapability('messaging'));
+  const results = await service?.searchNames(query);
+  if (!results?.length) return local;
+  const combined = local.slice(0, 3);
+  const distinct = results
+    .filter((item, i, all) => all.findIndex((r) => r.name === item.name) === i)
+    .slice(0, 10);
+  for (const { address, name, avatar } of distinct) {
+    if (!combined.some((r) => r.address === address))
+      combined.push({
+        address,
+        name,
+        avatar,
+        isFriend: friends.some((f) => f.address === address),
+      });
+  }
+  return combined.slice(0, 10);
+}
+
+export function useRecipientSearch() {
+  const friends = useFriendsStore((s) => s.friends);
+  const initialize = useFriendsStore((s) => s.initialize);
+  const initialized = useFriendsStore((s) => s.isInitialized);
+  useEffect(() => {
+    if (!initialized) void initialize();
+  }, [initialized, initialize]);
+
+  const [input, setInput] = useState<{
+    text: string;
+    previous: RecipientOption[];
+  }>({ text: '', previous: [] });
+  const request = useMemo(() => {
+    const query = input.text.trim();
+    const valid = algosdk.isValidAddress(query);
+    return {
+      query,
+      valid,
+      remote: !valid && query.length >= 2,
+      local: localResults(friends, query),
+    };
+  }, [input, friends]);
+  const [answer, setAnswer] = useState<{
+    request: typeof request;
+    status: 'loading' | 'failed' | 'done';
+    results?: RecipientOption[];
+  }>();
+  const current = answer?.request === request ? answer : undefined;
+  const searchPending =
+    request.remote && (!current || current.status === 'loading');
+  const searchResults =
+    current?.results ??
+    (searchPending && !request.local.length ? input.previous : request.local);
+
+  const run = useCallback(async () => {
+    setAnswer({ request, status: 'loading' });
+    try {
+      const results = await searchNames(request.query, friends, request.local);
+      setAnswer((old) =>
+        old?.request === request ? { request, status: 'done', results } : old
+      );
+    } catch {
+      setAnswer((old) =>
+        old?.request === request ? { request, status: 'failed' } : old
+      );
+    }
+  }, [request, friends]);
+  useEffect(() => {
+    if (!request.remote) return;
+    const timer = setTimeout(() => void run(), 400);
+    return () => clearTimeout(timer);
+  }, [request, run]);
+  return {
+    friends,
+    searchQuery: input.text,
+    setSearchQuery: (text: string) =>
+      setInput({ text, previous: searchResults }),
+    searchResults,
+    isLoading: current?.status === 'loading',
+    searchFailed: current?.status === 'failed',
+    searchPending,
+    isValidAddress: request.valid,
+    retrySearch: run,
+  };
+}

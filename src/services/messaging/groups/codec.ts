@@ -14,6 +14,21 @@ const KEY_HEADER = 3 + 32 + 32 + 1;
 const WRAP_SIZE = 48;
 const ID_HEADER = 3 + 16;
 
+const encodedSize = (bytes: number) =>
+  GROUP_NOTE_PREFIX.length + 4 * Math.ceil(bytes / 3);
+const listSize = (count: number) => 2 + count * 96;
+const inviteSize = 3 + 32;
+export const INVITE_NOTE_SIZE = encodedSize(inviteSize);
+export function creationNoteSize(count: number, nameBytes: number) {
+  return encodedSize(
+    KEY_HEADER +
+      count * WRAP_SIZE +
+      SEALED_OVERHEAD +
+      listSize(count) +
+      nameBytes
+  );
+}
+
 function validSize(type: number, length: number, n = 0) {
   switch (type) {
     case 1:
@@ -21,11 +36,11 @@ function validSize(type: number, length: number, n = 0) {
       if (n < 2 || n > MAX_GROUP_MEMBERS) return false;
       const payload = length - KEY_HEADER - n * WRAP_SIZE - SEALED_OVERHEAD;
       if (type === 2) return payload === 16 + n * 32;
-      const name = payload - 2 - n * 96;
+      const name = payload - listSize(n);
       return name >= 1 && name <= MAX_NAME_BYTES;
     }
     case 3:
-      return length === 3 + 32;
+      return length === inviteSize;
     case 4:
       return length === ID_HEADER + SEALED_OVERHEAD;
     case 5: {

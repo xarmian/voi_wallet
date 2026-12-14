@@ -4,6 +4,7 @@ import type { KeyRing } from '../chatKeys';
 export const MAX_GROUP_MEMBERS = 16;
 export const MAX_GROUP_TEXT_BYTES = 635;
 export const MAX_NAME_BYTES = 64;
+export const MAX_NAME_CHARACTERS = 32;
 export const SEALED_OVERHEAD = 24 + 16 + 32;
 
 export interface Member {

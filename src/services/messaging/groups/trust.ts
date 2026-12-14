@@ -11,7 +11,13 @@ import { wasRestored } from './groupFile';
 import { groupAddress } from './address';
 import { decodeNote } from './codec';
 import { commit, keyId, open, unwrap } from './groupKeys';
-import type { GroupList, GroupNote, GroupRing, KeyEnvelope } from './types';
+import {
+  MAX_NAME_CHARACTERS,
+  type GroupList,
+  type GroupNote,
+  type GroupRing,
+  type KeyEnvelope,
+} from './types';
 
 type Transaction = algosdk.indexerModels.Transaction;
 type ReadAuth = (address: string) => Promise<string>;
@@ -225,7 +231,7 @@ async function checkCreate(
 }
 
 export function cleanGroupName(name: string) {
-  return Array.from(safeDappText(name)).slice(0, 32).join('');
+  return Array.from(safeDappText(name)).slice(0, MAX_NAME_CHARACTERS).join('');
 }
 
 function openCreate(row: GroupNote, ring: GroupRing) {

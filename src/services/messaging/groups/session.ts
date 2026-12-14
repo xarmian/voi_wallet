@@ -41,6 +41,14 @@ export const pendingJoins = new Map<
 >();
 registerWipeReset('pending-group-joins', () => pendingJoins.clear());
 
+export interface PendingCreation {
+  group: string;
+  lastValid: bigint;
+  txId?: string;
+}
+export const pendingCreations = new Map<string, PendingCreation>();
+registerWipeReset('pending-group-creations', () => pendingCreations.clear());
+
 const memberCaches = new Map<string, Map<string, MemberState>>();
 
 export function memberCache(account: string) {

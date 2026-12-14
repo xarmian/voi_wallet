@@ -99,6 +99,7 @@ import AddFriendScreen from '@/screens/social/AddFriendScreen';
 import FriendProfileScreen from '@/screens/social/FriendProfileScreen';
 import MyProfileScreen from '@/screens/social/MyProfileScreen';
 import MessagesInboxScreen from '@/screens/social/MessagesInboxScreen';
+import NewGroupScreen from '@/screens/social/NewGroupScreen';
 import NewMessageScreen from '@/screens/social/NewMessageScreen';
 import GroupInviteScreen from '@/screens/social/GroupInviteScreen';
 import GroupChatScreen from '@/screens/social/GroupChatScreen';
@@ -631,6 +632,7 @@ export type FriendsStackParamList = {
   GroupChat: { groupAddress: string };
   GroupInfo: { groupAddress: string };
   NewMessage: undefined;
+  NewGroup: undefined;
   Chat: {
     friendAddress: string;
     friendEnvoiName?: string;
@@ -901,6 +903,7 @@ function FriendsStackNavigator() {
           name="MessagesInbox"
           component={MessagesInboxScreen}
         />
+        <FriendsStack.Screen name="NewGroup" component={NewGroupScreen} />
         <FriendsStack.Screen name="NewMessage" component={NewMessageScreen} />
         <FriendsStack.Screen name="GroupInvite" component={GroupInviteScreen} />
         <FriendsStack.Screen name="GroupChat" component={GroupChatScreen} />

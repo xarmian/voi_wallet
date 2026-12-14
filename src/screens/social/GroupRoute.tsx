@@ -32,10 +32,6 @@ export type GroupProps = { group: string; address: string; ready: boolean };
 type Props = { title: string; screen: React.ComponentType<GroupProps> };
 
 export function GroupRoute(props: Props) {
-  const enabled = useIsMessagingEnabled();
-  const navigation = useNavigation<GroupNavigation>();
-  const account = useActiveAccount();
-  const session = useMessagingSession();
   const {
     params: { groupAddress },
   } =
@@ -45,6 +41,26 @@ export function GroupRoute(props: Props) {
         'GroupChat' | 'GroupInfo' | 'GroupInvite'
       >
     >();
+  const Screen = props.screen;
+  return (
+    <GroupGate key={groupAddress} title={props.title}>
+      {(account, ready) => (
+        <Screen group={groupAddress} address={account.address} ready={ready} />
+      )}
+    </GroupGate>
+  );
+}
+
+type Account = NonNullable<ReturnType<typeof useActiveAccount>>;
+interface GateProps {
+  title: string;
+  children: (account: Account, ready: boolean) => React.ReactNode;
+}
+export function GroupGate(props: GateProps) {
+  const enabled = useIsMessagingEnabled();
+  const navigation = useNavigation<GroupNavigation>();
+  const account = useActiveAccount();
+  const session = useMessagingSession();
   useEffect(() => {
     if (!enabled) navigation.goBack();
   }, [enabled, navigation]);
@@ -56,9 +72,8 @@ export function GroupRoute(props: Props) {
       cancelLabel="Cancel"
     >
       <SignedGroup
-        key={session + ':' + account.address + ':' + groupAddress}
+        key={session + ':' + account.address}
         {...props}
-        group={groupAddress}
         account={account}
       />
     </RouteNetworkGate>
@@ -67,13 +82,9 @@ export function GroupRoute(props: Props) {
 
 function SignedGroup({
   title,
-  screen: Screen,
-  group,
+  children,
   account,
-}: Props & {
-  group: string;
-  account: NonNullable<ReturnType<typeof useActiveAccount>>;
-}) {
+}: GateProps & { account: Account }) {
   const navigation = useNavigation<GroupNavigation>();
   const signer = useMessagingSigner(account);
   const ready = signer.canUseMessaging;
@@ -92,7 +103,7 @@ function SignedGroup({
           </>
         )}
         <View style={ready ? styles.fill : styles.hidden}>
-          <Screen group={group} address={account.address} ready={ready} />
+          {children(account, ready)}
         </View>
       </SafeAreaView>
     </NFTBackground>

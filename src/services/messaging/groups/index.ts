@@ -16,7 +16,14 @@ import {
   GroupSearchCut,
   readNewNotes,
 } from './notes';
-import { groupSession, joinId, pendingJoins, type OpenGroup } from './session';
+import {
+  groupSession,
+  joinId,
+  pendingJoins,
+  pendingCreations,
+  type PendingCreation,
+  type OpenGroup,
+} from './session';
 import {
   mergeAccountGroups,
   readAccountGroups,
@@ -68,6 +75,7 @@ const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
   b.round - a.round || b.intra - a.intra;
 
 class Reader {
+  settledCreation?: PendingCreation;
   private searched = new Set<OpenGroup>();
   private triedHistory = new Set<OpenGroup>();
   private joins?: Transaction[];
@@ -351,6 +359,11 @@ class Reader {
     failed: string[]
   ) {
     const { account, check } = this.session;
+    const creation = pendingCreations.get(account);
+    const expired =
+      creation &&
+      (await (await import('./sendReads')).pastLastValid(creation.lastValid));
+    check();
     const [invites, creates, joins] = await Promise.all([
       findInvites(account).catch(() => undefined),
       findNotes({ address: account, role: 'sender', type: 1 }),
@@ -454,6 +467,19 @@ class Reader {
       check();
     }
     this.data.discovered = complete;
+    if (
+      creation &&
+      (this.data.groups[creation.group]?.state === 'joined' ||
+        (complete &&
+          expired &&
+          !creates.some(
+            (tx) =>
+              tx.sender === account &&
+              tx.paymentTransaction?.receiver === creation.group
+          )))
+    ) {
+      this.settledCreation = creation;
+    }
   }
 
   private async process(live: OpenGroup, notes: GroupNote[]) {
@@ -669,9 +695,21 @@ async function run<T>(
     check();
     const merged = await updateAccountGroups(account, (current) => {
       check();
-      return mergeAccountGroups(before, data, current);
+      const next = mergeAccountGroups(before, data, current);
+      // Another creation can start while an earlier search is still running.
+      if (
+        pendingCreations.get(account) !== reader.settledCreation &&
+        pendingCreations.has(account)
+      )
+        next.discovered = false;
+      return next;
     });
     check();
+    if (
+      reader.settledCreation &&
+      reader.settledCreation === pendingCreations.get(account)
+    )
+      pendingCreations.delete(account);
     if (pendingJoins.size) {
       for (const [group, local] of Object.entries(merged.groups))
         if (local.state === 'joined')
@@ -779,7 +817,11 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
       check();
       try {
         let discover =
-          full || options.refresh || options.includeUnknown || !data.discovered;
+          full ||
+          options.refresh ||
+          options.includeUnknown ||
+          !data.discovered ||
+          pendingCreations.has(account);
         if (!full && options.deferDiscovery) {
           // Reading new invites would commit their cursor without examining them.
           data.discovered = false;
