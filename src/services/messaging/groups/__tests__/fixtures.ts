@@ -139,14 +139,19 @@ export function update(create: Awaited<ReturnType<typeof created>>, seed = 11) {
   const {
     note: { receiver: group },
     list: { members },
-    keyId: listId,
+    listHash,
   } = create;
   const next = bytes(seed);
   const fields = {
     type: 2 as const,
     ...envelope(group, members, next, undefined, bytes(seed + 40)),
     sealed: seal(
-      { type: 2, listId, keys: members.map((m) => m.chatKey) },
+      {
+        type: 2,
+        listHash,
+        listId: listHash.slice(0, 16),
+        keys: members.map((m) => m.chatKey),
+      },
       group,
       a.addr,
       next,

@@ -43,11 +43,15 @@ export type Envelope =
   | { type: 3; group: string }
   | { type: 4 | 5; keyId: Uint8Array; sealed: Uint8Array };
 export type GroupNoteType = Envelope['type'];
+type CreateBody = { type: 1; list: GroupList };
+type MemberControl =
+  { type: 2; listId: Uint8Array; keys: Uint8Array[] } | { type: 4 };
 export type ControlBody =
-  | { type: 1; list: GroupList }
-  | { type: 2; listId: Uint8Array; keys: Uint8Array[] }
-  | { type: 4 };
-export type Plaintext = ControlBody | { type: 5; text: string };
+  CreateBody | (MemberControl & { listHash: Uint8Array });
+export type Plaintext =
+  | (CreateBody & { listHash: Uint8Array })
+  | MemberControl
+  | { type: 5; text: string };
 
 export class GroupMemberUncheckedError extends Error {
   constructor(readonly account: string) {

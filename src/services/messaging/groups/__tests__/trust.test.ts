@@ -215,6 +215,25 @@ describe('creation', () => {
       await acceptCreate(options(creation(roster(members))))
     ).toMatchObject(rejected(reason));
   });
+  it.each([0, 1])(
+    'refuses a small-order chat key starting with %i',
+    async (first) => {
+      const info = creation();
+      const chatKey = bytes(0);
+      chatKey[0] = first;
+      const members = [alice, bob, { ...carol, chatKey }];
+      info.fields.sealed = seal(
+        { type: 1, list: roster(members) },
+        info.group,
+        a.addr,
+        key,
+        nonce
+      );
+      expect(await acceptCreate(options(info))).toMatchObject(
+        rejected('weak-chat-key')
+      );
+    }
+  );
   it('requires the exact order at the group address', async () => {
     const info = creation(list, groupAddress(2, [b.addr, a.addr, c.addr]));
     expect(await acceptCreate(options(info))).toMatchObject(
@@ -363,7 +382,9 @@ describe('key updates', () => {
       fields.sealed = seal(
         {
           type: 2,
-          listId: reason === 'list-id' ? bytes(35, 16) : create.keyId,
+          listHash: create.listHash,
+          listId:
+            reason === 'list-id' ? bytes(35, 16) : create.listHash.slice(0, 16),
           keys: list.members
             .slice(0, fields.wraps.length)
             .map((m) => m.chatKey),
@@ -465,12 +486,18 @@ describe('messages and accepts', () => {
       kind: 'message',
       text: 'hello',
     });
-    expect(await read(row(create, note, c.addr))).toMatchObject(
-      rejected('context')
-    );
-    expect(await read(row(create, note, outsider.addr))).toMatchObject(
-      rejected('non-member')
-    );
+    const copy = await read(row(create, note, c.addr));
+    expect(copy).toMatchObject(rejected('message-context'));
+    expect(copy).not.toHaveProperty('text');
+    const decrypt = jest.spyOn(nacl.secretbox, 'open');
+    try {
+      expect(await read(row(create, note, outsider.addr))).toMatchObject(
+        rejected('non-member')
+      );
+      expect(decrypt).not.toHaveBeenCalled();
+    } finally {
+      decrypt.mockRestore();
+    }
     expect(
       await read({ ...row(create, note), receiver: c.addr })
     ).toMatchObject(rejected('shape'));
@@ -485,7 +512,7 @@ describe('messages and accepts', () => {
   it('skips reply bytes and ignores future flags', async () => {
     const create = await created();
     const plain = concatBytes(
-      context(5, create.note.receiver, a.addr, create.keyId),
+      context(5, create.note.receiver, a.addr, create.keyId, create.listHash),
       Uint8Array.of(129),
       bytes(77),
       utf8ToBytes('reply')
@@ -523,7 +550,13 @@ describe('messages and accepts', () => {
     const note = encodeNote({
       type: 4,
       keyId: create.keyId,
-      sealed: seal({ type: 4 }, group, b.addr, key, nonce),
+      sealed: seal(
+        { type: 4, listHash: create.listHash },
+        group,
+        b.addr,
+        key,
+        nonce
+      ),
     });
     const data = row(create, note, b.addr);
     expect(

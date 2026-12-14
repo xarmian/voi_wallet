@@ -31,20 +31,32 @@ export function keyId(hash: Uint8Array) {
   return hash.slice(0, 16);
 }
 
+export function listHash(group: string, list: Uint8Array) {
+  return sha512_256
+    .create()
+    .update(utf8ToBytes('voi-grp-v1-list'))
+    .update(publicKey(group))
+    .update(list)
+    .digest();
+}
+
+type ContextFields = [group: string, sender: string, id: Uint8Array];
+
 export function context(
-  type: 1 | 2 | 4 | 5,
-  group: string,
-  sender: string,
-  id: Uint8Array
+  ...[type, group, sender, id, hash]:
+    | [type: 1, ...ContextFields]
+    | [type: 2 | 4 | 5, ...ContextFields, listHash: Uint8Array]
 ) {
   if (id.length !== 16) throw Error('Invalid key ID');
+  if (type !== 1 && hash.length !== 32) throw Error('Invalid list hash');
   return sha512_256(
     concatBytes(
       utf8ToBytes('voi-grp-v1-context'),
       Uint8Array.of(type),
       publicKey(group),
       publicKey(sender),
-      id
+      id,
+      ...(type === 1 ? [] : [hash])
     )
   );
 }
@@ -164,19 +176,19 @@ export function seal(
   groupKey: Uint8Array,
   nonce: Uint8Array
 ) {
-  const digest = context(
-    body.type,
-    group,
-    sender,
-    keyId(commit(group, groupKey))
-  );
+  const id = keyId(commit(group, groupKey));
+  const digest =
+    body.type === 1
+      ? context(1, group, sender, id)
+      : context(body.type, group, sender, id, body.listHash);
   const plain = concatBytes(digest, controlBytes(body));
   return concatBytes(nonce, nacl.secretbox(plain, nonce, groupKey));
 }
 
 function readBody(
   note: Exclude<Envelope, { type: 3 }>,
-  data: Uint8Array
+  data: Uint8Array,
+  group: string
 ): Plaintext | null {
   const decode = (bytes: Uint8Array) =>
     new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -198,7 +210,11 @@ function readBody(
           chatKey: data.slice(offset + 64, offset + 96),
         };
       });
-      return { type: 1, list: { name, threshold: data[1 + size], members } };
+      return {
+        type: 1,
+        list: { name, threshold: data[1 + size], members },
+        listHash: listHash(group, data),
+      };
     }
     case 2:
       if (data.length !== 16 + 32 * note.wraps.length) return null;
@@ -222,8 +238,9 @@ export function open(
   note: Exclude<Envelope, { type: 3 }>,
   group: string,
   sender: string,
-  groupKey: Uint8Array
-): Plaintext | null {
+  groupKey: Uint8Array,
+  listDigest: Uint8Array | null
+): Plaintext | { type: 'message-context' } | null {
   let plain: Uint8Array | null = null;
   try {
     const hash = commit(group, groupKey);
@@ -239,12 +256,15 @@ export function open(
       note.sealed.subarray(0, 24),
       groupKey
     );
-    if (
-      !plain ||
-      !nacl.verify(plain.subarray(0, 32), context(note.type, group, sender, id))
-    )
-      return null;
-    return readBody(note, plain.subarray(32));
+    if (!plain) return null;
+    const expected =
+      note.type === 1
+        ? context(1, group, sender, id)
+        : listDigest && context(note.type, group, sender, id, listDigest);
+    if (!expected) return null;
+    if (!nacl.verify(plain.subarray(0, 32), expected))
+      return note.type === 5 ? { type: 'message-context' } : null;
+    return readBody(note, plain.subarray(32), group);
   } catch {
     return null;
   } finally {

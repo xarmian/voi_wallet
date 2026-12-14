@@ -123,6 +123,7 @@ async function sendGroupNote(
 
 function updateNote(ctx: SendContext, keys: Uint8Array[], random: Uint8Array) {
   const { account, group, live } = ctx;
+  const { listHash } = live.create;
   const secret = random.subarray(0, 32);
   const ephemeral = random.subarray(32, 64);
   const nonce = random.slice(64, 88);
@@ -137,7 +138,7 @@ function updateNote(ctx: SendContext, keys: Uint8Array[], random: Uint8Array) {
         : random.slice(88 + 48 * i, 136 + 48 * i)
     ),
     sealed: seal(
-      { type: 2, listId: live.create.keyId, keys },
+      { type: 2, listHash, listId: listHash.subarray(0, 16), keys },
       group,
       account,
       secret,
@@ -342,7 +343,13 @@ async function submitJoin(
   const note = encodeNote({
     type: 4,
     keyId: create.keyId,
-    sealed: seal({ type: 4 }, group, account, create.groupKey, nonce),
+    sealed: seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      account,
+      create.groupKey,
+      nonce
+    ),
   });
   const result = await sendGroupNote(
     ctx,

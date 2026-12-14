@@ -208,7 +208,10 @@ function fieldsAt(i = 0) {
   return fields;
 }
 function expectMessage(secret: Uint8Array, i = 0) {
-  expect(open(fieldsAt(i), group, own, secret)).toEqual({ type: 5, text });
+  expect(open(fieldsAt(i), group, own, secret, create.listHash)).toEqual({
+    type: 5,
+    text,
+  });
 }
 function updated(i = 0, chat = ownRing.current) {
   const fields = fieldsAt(i);
@@ -220,9 +223,9 @@ function updated(i = 0, chat = ownRing.current) {
     fields.wraps
   );
   if (!secret) throw Error('Missing wrap');
-  const body = open(fields, group, own, secret);
+  const body = open(fields, group, own, secret, create.listHash);
   if (body?.type !== 2) throw Error('Invalid update');
-  expect(body.listId).toEqual(create.keyId);
+  expect(body.listId).toEqual(create.listHash.slice(0, 16));
   expectMessage(secret, i + 1);
   return { secret, fields, keys: body.keys };
 }
@@ -328,7 +331,12 @@ it.each(['context', 'list-id'])(
     if (reason === 'context') fields.sealed[0] ^= 1;
     else
       fields.sealed = seal(
-        { type: 2, listId: bytes(77, 16), keys: create.keys },
+        {
+          type: 2,
+          listHash: create.listHash,
+          listId: bytes(77, 16),
+          keys: create.keys,
+        },
         group,
         a.addr,
         next,
@@ -390,7 +398,7 @@ it('rejects a forged update wrapped to all real members before choosing a send k
   chain.push(forged.txn(outsider));
   await send();
   expectMessage(key);
-  expect(open(fieldsAt(), group, own, forged.next)).toBeNull();
+  expect(open(fieldsAt(), group, own, forged.next, create.listHash)).toBeNull();
   expect((await readGroup(group))?.file.keyUpdates).toHaveLength(0);
 });
 it('uses the higher position in the same round, including after reopening from disk', async () => {
@@ -425,7 +433,13 @@ it.each(['create', 'update'])(
     await send(2000n);
     expect(updated().keys).toEqual(create.keys);
     expect(
-      open(fieldsAt(1), group, own, which === 'update' ? bytes(11) : key)
+      open(
+        fieldsAt(1),
+        group,
+        own,
+        which === 'update' ? bytes(11) : key,
+        create.listHash
+      )
     ).toBeNull();
   }
 );
@@ -436,7 +450,13 @@ it('never uses an update supplied by MIMIR or planted in a saved chunk after res
     encodeNote({
       type: 4,
       keyId: create.keyId,
-      sealed: seal({ type: 4 }, group, a.addr, key, nonce),
+      sealed: seal(
+        { type: 4, listHash: create.listHash },
+        group,
+        a.addr,
+        key,
+        nonce
+      ),
     }),
     group
   );
@@ -1096,7 +1116,9 @@ it('joins with a proven change, preserving concurrent account edits and the exac
   await join();
   expect(peak()).toBe(8);
   expect(submit).toHaveBeenCalledTimes(1);
-  expect(open(fieldsAt(), group, own, key)).toEqual({ type: 4 });
+  expect(open(fieldsAt(), group, own, key, create.listHash)).toEqual({
+    type: 4,
+  });
   expect(signed().txn.fee).toBe(1000n);
   expect(await proofs.checkPaymentSignature(chain.at(-1)!, own)).toBe('valid');
   const pos = { round: 31, intra: 7 };

@@ -445,7 +445,9 @@ class Reader {
       check(live);
       if (result.kind === 'rejected') {
         if (
-          (result.reason !== 'unknown-key' && result.reason !== 'closed') ||
+          (result.reason !== 'unknown-key' &&
+            result.reason !== 'closed' &&
+            result.reason !== 'message-context') ||
           fields === 'unknown' ||
           fields.type !== 5
         )

@@ -197,18 +197,25 @@ export async function history(signer = b) {
     encodeNote({
       type: 4,
       keyId: create.keyId,
-      sealed: seal({ type: 4 }, group, b.addr, key, nonce),
+      sealed: seal(
+        { type: 4, listHash: create.listHash },
+        group,
+        b.addr,
+        key,
+        nonce
+      ),
     }),
     group,
     b.addr,
     signer,
     22
   );
-  chain.push(invite, candidate(), accept);
+  const tx = candidate();
+  chain.push(invite, tx, accept);
   const change = update(create, 75).txn();
   const opened = await acceptKeyUpdate(change, create, ring, auth);
   if (opened.kind !== 'opened') throw Error('Fixture update rejected');
-  return { create, group, accept, change, opened };
+  return { create, group, accept, change, opened, tx };
 }
 export function deferred() {
   let resolve!: () => void;

@@ -7,6 +7,7 @@ import {
   rows,
   row,
   message,
+  noteText,
   search,
   page,
   deferred,
@@ -33,9 +34,11 @@ import {
   ring,
   update,
   auth,
+  authMap,
 } from './fixtures';
-import { encodeNote } from '../codec';
-import { acceptKeyUpdate } from '../trust';
+import { decodeNote, encodeNote } from '../codec';
+import { keyToSendUnder, sealMessage } from '../sendKey';
+import { acceptCreate, acceptKeyUpdate, acceptNote } from '../trust';
 import { wrap, seal } from '../groupKeys';
 import * as proof from '../../txnProof';
 
@@ -221,7 +224,8 @@ it.each(['accept', 'create'])(
       kind === 'create' ? b.addr : a.addr
     );
     if (kind === 'create') chain.push(candidate(outsider));
-    else
+    else {
+      const create = await created(roster);
       chain.push(
         invite,
         candidate(),
@@ -229,7 +233,13 @@ it.each(['accept', 'create'])(
           encodeNote({
             type: 4,
             keyId: fields.commit.slice(0, 16),
-            sealed: seal({ type: 4 }, group, b.addr, key, nonce),
+            sealed: seal(
+              { type: 4, listHash: create.listHash },
+              group,
+              b.addr,
+              key,
+              nonce
+            ),
           }),
           group,
           b.addr,
@@ -237,6 +247,7 @@ it.each(['accept', 'create'])(
           22
         )
       );
+    }
     const result = await service.syncAccount(ring, known);
     expect(result.account.groups[group].state).toBe('invited');
     expect(result.account.groups[group].joinedAt).toBeUndefined();
@@ -469,6 +480,117 @@ it('opens at most the newest 20 invitations per section', async () => {
   expect(reads).toHaveLength(40);
   expect(reads.every(([q]) => q.min! > 30)).toBe(true);
 });
+it('keeps only the member copy as unreadable and drops a damaged message', async () => {
+  const { group, create } = await history();
+  const original = noteText(message(create));
+  const copy = payment(original, group, c.addr, c, 25);
+  const fields = decodeNote(original);
+  if (!fields || fields === 'unknown' || fields.type !== 5)
+    throw Error('Expected message');
+  fields.sealed[24] ^= 1;
+  rows.push(
+    row(copy, 1),
+    row(payment(original, group, outsider.addr, outsider, 26), 2),
+    row(payment(encodeNote(fields), group, a.addr, a, 27), 3)
+  );
+  await service.syncAccount(ring, known);
+  session.clearGroupSession();
+  const live = await service.syncGroup(ring, group);
+  expect(live.messages).toHaveLength(0);
+  expect(live.unreadable.map((n) => n.txId)).toEqual([copy.id]);
+  expect((await storage.readGroup(group))?.notes.map((n) => n.txId)).toEqual([
+    copy.id,
+  ]);
+}, 30_000);
+
+it('keeps notes from two same-round lists separate even with the same group key', async () => {
+  const { group, tx: later } = await history();
+  const first = creation({ ...list, name: 'Trip\u200b fund' });
+  first.fields.wraps[1] = bytes(0, 48);
+  const earlier = first.candidate(a, 1);
+  chain.push(earlier);
+  const other = await acceptCreate({
+    candidates: [earlier, later],
+    ring: { ...ring, accountAddress: c.addr, current: chat(9) },
+    invite: payment(encodeNote({ type: 3, group }), c.addr),
+  });
+  if (other.kind !== 'opened') throw Error('Expected first list');
+  expect(other.note.txId).toBe(earlier.id);
+  const change = update(other).txn();
+  const accept = encodeNote({
+    type: 4,
+    keyId: other.keyId,
+    sealed: seal(
+      { type: 4, listHash: other.listHash },
+      group,
+      c.addr,
+      key,
+      nonce
+    ),
+  });
+  const sent = message(other);
+  chain.push(change);
+  rows.push(row(payment(accept, group, c.addr, c, 23), 1), row(sent, 2));
+  await service.syncAccount(ring, known);
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.txId).toBe(later.id);
+  expect(live.create.groupKey).toEqual(other.groupKey);
+  expect(live.create.list).toEqual(other.list);
+  expect(await acceptKeyUpdate(change, live.create, ring, auth)).toMatchObject({
+    kind: 'rejected',
+    reason: 'context',
+  });
+  expect(live.keys).toHaveLength(1);
+  expect(live.accepts).toHaveLength(0);
+  expect(live.messages).toHaveLength(0);
+  expect(live.unreadable.map((n) => n.txId)).toEqual([sent.id]);
+  expect((await storage.readGroup(group))?.notes.map((n) => n.txId)).toEqual([
+    sent.id,
+  ]);
+}, 30_000);
+
+it('exchanges messages after name cleaning and reopening the create from storage', async () => {
+  const { group, candidate, invite } = creation({
+    ...list,
+    name: 'Trip\u200b fund',
+  });
+  const tx = candidate();
+  const sender = await acceptCreate({
+    candidates: [tx],
+    ring: { ...ring, accountAddress: a.addr, current: chat(3) },
+  });
+  if (sender.kind !== 'opened') throw Error('Expected creator key');
+  expect(sender.list.name).toBe(list.name);
+  expect(sender.listHash).not.toEqual((await created()).listHash);
+  chain.push(invite, tx);
+  await service.discover(ring, known);
+  await storage.updateAccountGroups(b.addr, (data) => {
+    data.groups[group].state = 'joined';
+  });
+  for (const round of [24, 25]) {
+    rows.push(row(message(sender, round), rows.length + 1));
+    const live = await service.syncGroup(ring, group);
+    expect(live.create.listHash).toEqual(sender.listHash);
+    expect(live.messages.map((m) => m.text)).toEqual(rows.map(() => text));
+    const reply = sealMessage(
+      keyToSendUnder(live.create, authMap)!,
+      b.addr,
+      'reply',
+      bytes(round + 2, 24)
+    );
+    expect(
+      await acceptNote(
+        payment(reply, group, b.addr, b),
+        sender,
+        [sender],
+        a.addr,
+        auth
+      )
+    ).toMatchObject({ kind: 'message', text: 'reply' });
+    session.clearGroupSession();
+  }
+}, 30_000);
+
 it('shows one unknown line and saves nothing from non-members', async () => {
   const { group, create } = await history();
   rows.push(

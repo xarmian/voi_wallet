@@ -4,7 +4,7 @@ import { safeDappText } from '@/utils/dappText';
 import { isSmallOrderPublicKey } from '@/utils/ed25519';
 import { wipeEpoch } from '@/services/wipe/gate';
 import { selectRegistration, type ChatKeyRecords } from '../chatKeyRecords';
-import { isEarlier } from '../chatKeys';
+import { isEarlier, isWeakChatKey } from '../chatKeys';
 import { checkPaymentSignature } from '../txnProof';
 import { joinReads } from './joinReads';
 import { wasRestored } from './groupFile';
@@ -39,6 +39,7 @@ class Opened {
   constructor(
     readonly note: AcceptedKeyNote,
     readonly keyId: Uint8Array,
+    readonly listHash: Uint8Array,
     readonly keys: Uint8Array[],
     secret: Uint8Array
   ) {
@@ -65,10 +66,12 @@ type Reason =
   | 'wrap'
   | 'commit'
   | 'context'
+  | 'message-context'
   | 'threshold'
   | 'duplicate-account'
   | 'duplicate-signer'
   | 'weak-signer'
+  | 'weak-chat-key'
   | 'address'
   | 'creator'
   | 'not-listed'
@@ -211,6 +214,11 @@ async function checkCreate(
           : 'signature'
     );
   }
+  // Slow, so only here: a saved note passed it when it was first accepted.
+  if (result.list.members.some((m) => isWeakChatKey(m.chatKey))) {
+    key.fill(0);
+    return reject('weak-chat-key');
+  }
   return openedCreate(verifiedNote(row, signer), result);
 }
 
@@ -224,7 +232,7 @@ function openCreate(row: GroupNote, ring: GroupRing) {
   const { key } = recovered;
   let accepted = false;
   try {
-    const body = open(fields, row.receiver, row.sender, key);
+    const body = open(fields, row.receiver, row.sender, key, null);
     if (body?.type !== 1) return reject('context');
     const { list } = body;
     const checked = checkList(list, row, ring.accountAddress);
@@ -236,6 +244,7 @@ function openCreate(row: GroupNote, ring: GroupRing) {
     return {
       kind: 'create' as const,
       signer: checked.signer,
+      listHash: body.listHash,
       list,
       key,
       id: keyId(fields.commit),
@@ -247,11 +256,12 @@ function openCreate(row: GroupNote, ring: GroupRing) {
 
 function openedCreate(
   note: AcceptedKeyNote,
-  { list, key, id }: Exclude<ReturnType<typeof openCreate>, Rejection>
+  { list, key, id, listHash }: Exclude<ReturnType<typeof openCreate>, Rejection>
 ): AcceptedCreate {
   const opened = new Opened(
     note,
     id,
+    listHash,
     list.members.map((m) => m.chatKey),
     key
   );
@@ -343,12 +353,15 @@ function openUpdate(
   if (recovered.kind !== 'key')
     return { kind: 'closed', note, keyId: id, count: fields.wraps.length };
   const { key } = recovered;
-  const body = open(fields, row.receiver, row.sender, key);
-  if (body?.type !== 2 || !nacl.verify(body.listId, create.keyId)) {
+  const body = open(fields, row.receiver, row.sender, key, create.listHash);
+  if (
+    body?.type !== 2 ||
+    !nacl.verify(body.listId, create.listHash.subarray(0, 16))
+  ) {
     key.fill(0);
     return reject(body?.type === 2 ? 'list-id' : 'context');
   }
-  return new Opened(note, id, body.keys, key);
+  return new Opened(note, id, create.listHash, body.keys, key);
 }
 
 export function reopenKeyNote(
@@ -415,7 +428,14 @@ export async function acceptNote(
     keys.find((k) => k.kind === 'opened' && matches(k)) ?? keys.find(matches);
   if (!key) return reject('unknown-key');
   if (key.kind === 'closed') return reject('closed');
-  const body = open(fields, row.receiver, row.sender, key.groupKey);
+  const body = open(
+    fields,
+    row.receiver,
+    row.sender,
+    key.groupKey,
+    create.listHash
+  );
+  if (body?.type === 'message-context') return reject(body.type);
   if (body?.type === 5) return { kind: 'message', note: row, text: body.text };
   if (body?.type !== 4) return reject('context');
   if (row.sender === account) {
