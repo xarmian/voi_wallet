@@ -34,7 +34,12 @@ export async function chooseAddress(
   const accounts = new Set(members.map((m) => m.account));
   for (let attempt = 0; remaining > 0 && attempt < 10; attempt++) {
     const bytes = await reads.randomBytes(6);
-    const index = bytes.reduce((x, b) => x * 256 + b, 0) % remaining;
+    let index: number;
+    try {
+      index = bytes.reduce((x, b) => x * 256 + b, 0) % remaining;
+    } finally {
+      bytes.fill(0);
+    }
     let rank = picked.get(index) ?? index;
     remaining--;
     picked.set(index, picked.get(remaining) ?? remaining);
