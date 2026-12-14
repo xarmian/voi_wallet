@@ -1,0 +1,178 @@
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { Alert, View, StyleSheet } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  useFocusEffect,
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import { useActiveAccount } from '@/store/walletStore';
+import { useGroupsStore } from '@/store/groupsStore';
+import { useIsMessagingEnabled } from '@/store/experimentalStore';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import UniversalHeader from '@/components/common/UniversalHeader';
+import type { FriendsStackParamList } from '@/navigation/AppNavigator';
+import { useMessagingSigner } from './useMessagingSigner';
+import { MessagingSignerNotice } from './MessagingSignerNotice';
+import { useMessagingSession } from './useMessagingSession';
+
+export type GroupNavigation = NativeStackNavigationProp<FriendsStackParamList>;
+export type GroupProps = { group: string; address: string; ready: boolean };
+type Props = { title: string; screen: React.ComponentType<GroupProps> };
+
+export function GroupRoute(props: Props) {
+  const enabled = useIsMessagingEnabled();
+  const navigation = useNavigation<GroupNavigation>();
+  const account = useActiveAccount();
+  const session = useMessagingSession();
+  const {
+    params: { groupAddress },
+  } =
+    useRoute<
+      RouteProp<
+        FriendsStackParamList,
+        'GroupChat' | 'GroupInfo' | 'GroupInvite'
+      >
+    >();
+  useEffect(() => {
+    if (!enabled) navigation.goBack();
+  }, [enabled, navigation]);
+  if (!enabled || session === null || !account) return null;
+  return (
+    <RouteNetworkGate
+      networkId={messagingNetworkId()}
+      title={props.title}
+      cancelLabel="Cancel"
+    >
+      <SignedGroup
+        key={session + ':' + account.address + ':' + groupAddress}
+        {...props}
+        group={groupAddress}
+        account={account}
+      />
+    </RouteNetworkGate>
+  );
+}
+
+function SignedGroup({
+  title,
+  screen: Screen,
+  group,
+  account,
+}: Props & {
+  group: string;
+  account: NonNullable<ReturnType<typeof useActiveAccount>>;
+}) {
+  const navigation = useNavigation<GroupNavigation>();
+  const signer = useMessagingSigner(account);
+  const ready = signer.canUseMessaging;
+  return (
+    <NFTBackground>
+      <SafeAreaView style={styles.fill} edges={['top', 'bottom']}>
+        {!ready && (
+          <>
+            <UniversalHeader
+              title={title}
+              showBackButton
+              onBackPress={() => navigation.goBack()}
+              showAccountSelector={false}
+            />
+            <MessagingSignerNotice signer={signer} />
+          </>
+        )}
+        <View style={ready ? styles.fill : styles.hidden}>
+          <Screen group={group} address={account.address} ready={ready} />
+        </View>
+      </SafeAreaView>
+    </NFTBackground>
+  );
+}
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  hidden: { display: 'none' },
+});
+
+const holders = new Map<string, number>();
+/** Stops a poll with its last screen: a new one starts before the old one ends. */
+export function holdPoll(key: string, stop: () => void) {
+  holders.set(key, (holders.get(key) ?? 0) + 1);
+  return () => {
+    const left = holders.get(key)! - 1;
+    if (left) {
+      holders.set(key, left);
+    } else {
+      holders.delete(key);
+      stop();
+    }
+  };
+}
+
+/** What the service says went wrong, if it got far enough to know. */
+export function statedReason(error: unknown) {
+  const message = error instanceof Error ? error.message : '';
+  return /^Transaction failed:|(Try again|Nothing was sent)\.$/.test(message)
+    ? message
+    : undefined;
+}
+
+export function useGroupRead(group: string, ready: boolean) {
+  const [completed, setCompleted] = useState<number>();
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  useFocusEffect(
+    useCallback(() => {
+      if (!ready) return;
+      const { openGroup, closeGroup } = useGroupsStore.getState();
+      const release = holdPoll(group, () => closeGroup(group));
+      let active = true;
+      setCompleted(undefined);
+      const done = () => {
+        if (active) setCompleted(attempt);
+      };
+      void openGroup(group).then(done, done);
+      return () => {
+        active = false;
+        release();
+      };
+    }, [group, ready, attempt])
+  );
+  return { finished: completed === attempt, retry };
+}
+
+export function useGroupAction(address: string) {
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const current = useCallback(
+    () =>
+      mounted.current &&
+      AppLockSignal.isUnlocked() &&
+      useGroupsStore.getState().account === address,
+    [address]
+  );
+  return async (action: () => Promise<void>, after?: () => void) => {
+    if (!current()) return;
+    try {
+      await action();
+      if (current()) after?.();
+    } catch {
+      if (current())
+        Alert.alert('Messages', 'Check your connection and try again.');
+    }
+  };
+}

@@ -283,7 +283,9 @@ export async function checkSend(
   if (decision.kind === 'blocked') {
     if (decision.reason === 'unchecked')
       throw new GroupMemberUncheckedError(members[decision.index].account);
-    throw Error("Couldn't check everyone's chat keys. Nothing was sent.");
+    throw Error(
+      "Couldn't check everyone's chat keys. Check your connection and try again. Nothing was sent."
+    );
   }
   const needsUpdate = decision.kind === 'update';
   const changed =

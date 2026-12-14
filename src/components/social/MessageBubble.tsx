@@ -21,6 +21,7 @@ import { Message } from '@/services/messaging/types';
 interface MessageBubbleProps {
   message: Message;
   isOwn: boolean;
+  senderName?: string;
   onRetry?: (message: Message) => void;
   /** False while nothing can be sent. */
   canRetry?: boolean;
@@ -31,12 +32,14 @@ export default function MessageBubble({
   isOwn,
   onRetry,
   canRetry = true,
+  senderName,
 }: MessageBubbleProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const networkConfig = useCurrentNetworkConfig();
   const [showDetails, setShowDetails] = useState(false);
 
+  const group = senderName !== undefined;
   const isFailed = message.status === 'failed';
   const isPending = message.status === 'pending';
   const isConfirmed = message.status === 'confirmed';
@@ -159,7 +162,7 @@ export default function MessageBubble({
       {/* Failed message indicator with retry button */}
       {isFailed && isOwn && canRetry && (
         <TouchableOpacity
-          style={styles.retryButton}
+          style={[styles.retryButton, group && styles.target]}
           onPress={handleRetry}
           activeOpacity={0.7}
           accessibilityRole="button"
@@ -169,11 +172,31 @@ export default function MessageBubble({
         </TouchableOpacity>
       )}
 
-      <View style={styles.bubbleWrapper}>
+      <View style={[styles.bubbleWrapper, group && !isOwn && styles.received]}>
+        {group && !isOwn && (
+          <Text style={styles.sender} numberOfLines={1}>
+            {senderName}
+          </Text>
+        )}
         <Pressable
-          onPress={handleBubblePress}
+          accessibilityRole={
+            group
+              ? isConfirmed || (isFailed && canRetry)
+                ? 'button'
+                : 'text'
+              : undefined
+          }
+          accessibilityLabel={
+            group
+              ? `${senderName}: ${message.content}, ${message.unsettled ? 'unsettled' : message.status}, ${formatTime(message.timestamp)}`
+              : undefined
+          }
+          onPress={
+            group && isFailed && canRetry ? handleRetry : handleBubblePress
+          }
           style={[
             styles.bubble,
+            group && styles.targetBubble,
             isOwn
               ? [
                   styles.bubbleOwn,
@@ -279,8 +302,11 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
+                  group && styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel="Explorer"
                 onPress={handleOpenExplorer}
               >
                 <Ionicons
@@ -301,8 +327,11 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
+                  group && styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel="Copy TX ID"
                 onPress={handleCopyTxId}
               >
                 <Ionicons
@@ -323,8 +352,11 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
+                  group && styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
+                accessibilityRole="button"
+                accessibilityLabel="Copy Text"
                 onPress={handleCopyMessage}
               >
                 <Ionicons
@@ -367,6 +399,21 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.sm,
       marginRight: theme.spacing.xs,
       marginTop: theme.spacing.xs,
+    },
+    targetBubble: { minWidth: 44, minHeight: 44 },
+    received: { width: '80%', alignItems: 'flex-start' },
+    sender: {
+      ...theme.typography.caption,
+      maxWidth: '95%',
+      color: theme.colors.textSecondary,
+      marginLeft: theme.spacing.sm,
+      marginBottom: theme.spacing.xs,
+    },
+    target: {
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     bubbleWrapper: {
       maxWidth: '80%',

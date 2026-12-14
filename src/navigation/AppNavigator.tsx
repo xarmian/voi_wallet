@@ -100,6 +100,9 @@ import FriendProfileScreen from '@/screens/social/FriendProfileScreen';
 import MyProfileScreen from '@/screens/social/MyProfileScreen';
 import MessagesInboxScreen from '@/screens/social/MessagesInboxScreen';
 import NewMessageScreen from '@/screens/social/NewMessageScreen';
+import GroupInviteScreen from '@/screens/social/GroupInviteScreen';
+import GroupChatScreen from '@/screens/social/GroupChatScreen';
+import GroupInfoScreen from '@/screens/social/GroupInfoScreen';
 import ChatScreen from '@/screens/social/ChatScreen';
 
 // ---------------------------------------------------------------------------
@@ -624,6 +627,9 @@ export type FriendsStackParamList = {
   AddFriend: { initialQuery?: string } | undefined;
   MyProfile: undefined;
   MessagesInbox: undefined;
+  GroupInvite: { groupAddress: string };
+  GroupChat: { groupAddress: string };
+  GroupInfo: { groupAddress: string };
   NewMessage: undefined;
   Chat: {
     friendAddress: string;
@@ -896,6 +902,9 @@ function FriendsStackNavigator() {
           component={MessagesInboxScreen}
         />
         <FriendsStack.Screen name="NewMessage" component={NewMessageScreen} />
+        <FriendsStack.Screen name="GroupInvite" component={GroupInviteScreen} />
+        <FriendsStack.Screen name="GroupChat" component={GroupChatScreen} />
+        <FriendsStack.Screen name="GroupInfo" component={GroupInfoScreen} />
         <FriendsStack.Screen name="Chat" component={ChatScreen} />
       </FriendsStack.Navigator>
     </NFTBackground>

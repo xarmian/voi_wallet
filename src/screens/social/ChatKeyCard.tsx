@@ -40,7 +40,9 @@ export function chatKeyNotice(
         ]
       : [
           'Update your chat key',
-          "Your current key still works. The new one can be updated when this account's signing key changes.",
+          isRekeyed
+            ? 'Your current key still works. The new one comes from the key that signs for this account now.'
+            : "Your current key still works. The new one can be updated when this account's signing key changes.",
         ];
   const lines = [
     text,

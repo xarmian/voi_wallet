@@ -56,7 +56,12 @@ import { formatAddress } from '@/utils/address';
 import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { SwipeReveal } from '@/components/social/SwipeReveal';
+import type { InboxData } from './GroupInbox';
+import { useMessagingSession } from './useMessagingSession';
 import { redactError } from '@/utils/logRedaction';
+
+const GroupInbox = React.lazy(() => import('./GroupInbox'));
 
 /**
  * The inbox registers the messaging key ("Enable Messaging") on the messaging
@@ -75,6 +80,10 @@ export default function MessagesInboxScreen() {
 }
 
 function MessagesInbox() {
+  // Groups load at the first unlock, and stay: a lock must not reset the list.
+  const isUnlocked = useMessagingSession() !== null;
+  const [showGroups, setShowGroups] = useState(isUnlocked);
+  if (isUnlocked && !showGroups) setShowGroups(true);
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =
@@ -94,10 +103,11 @@ function MessagesInbox() {
   }, [isMessagingEnabled, navigation]);
 
   const activeAccount = useActiveAccount();
+  const address = activeAccount?.address;
   const signer = useMessagingSigner(activeAccount);
   const { ready: signerReady, isLedgerBacked, canUseMessaging } = signer;
   const sortedThreads = useSortedThreads();
-  const hiddenThreadsCount = useHiddenThreadsCount();
+  const hiddenChats = useHiddenThreadsCount();
   const showHiddenThreads = useShowHiddenThreads();
   const isCatchingUp = useIsCatchingUp();
   const [isCheckingRegistration, setIsCheckingRegistration] = useState(true);
@@ -160,7 +170,7 @@ function MessagesInbox() {
       }
     };
     const initializeMessaging = async () => {
-      if (activeAccount?.address && isInitialized) {
+      if (address && isInitialized) {
         // Skip everything for Ledger-backed accounts - messaging not supported
         if (!canUseMessaging) {
           setIsCheckingRegistration(false);
@@ -170,21 +180,21 @@ function MessagesInbox() {
         setIsCheckingRegistration(true);
 
         // One that was sent and has landed is found by the check after it.
-        const pending = await checkPendingRegistration(activeAccount.address);
+        const pending = await checkPendingRegistration(address);
         if (cancelled) return;
-        void loadOwnKey(activeAccount.address);
+        void loadOwnKey(address);
 
         // First check registration status (this is the slow part)
         let registered: boolean;
         try {
-          registered = await checkKeyRegistration(activeAccount.address);
+          registered = await checkKeyRegistration(address);
         } catch {
           // No answer. An account already known to be registered carries on,
           // so its list recovers through polling.
           const known = useMessagesStore.getState();
           registered =
             known.isKeyRegistered === true &&
-            known.keyCheckedAddress === activeAccount.address;
+            known.keyCheckedAddress === address;
         }
         // A blurred or superseded focus must not start account work (TASK-462).
         if (cancelled) return;
@@ -193,16 +203,16 @@ function MessagesInbox() {
 
         // Only fetch threads and start polling if registered
         if (registered) {
-          fetchAllThreads(activeAccount.address);
+          fetchAllThreads(address);
           // Use polling for updates (push notifications trigger refresh when app is open)
-          startPolling(activeAccount.address);
+          startPolling(address);
         }
       }
     };
 
     initializeMessaging();
   }, [
-    activeAccount?.address,
+    address,
     isInitialized,
     canUseMessaging,
     checkKeyRegistration,
@@ -260,6 +270,9 @@ function MessagesInbox() {
       })
     : sortedThreads;
 
+  const canShowThreads =
+    canUseMessaging && !isCheckingRegistration && isKeyRegistered;
+
   // Handle thread press
   const handleThreadPress = useCallback(
     (thread: MessageThread) => {
@@ -279,12 +292,20 @@ function MessagesInbox() {
   }, [navigation, canUseMessaging]);
 
   // Handle refresh
-  const handleRefresh = useCallback(async () => {
+  const handleRefresh = async (groups?: InboxData) => {
     if (!activeAccount?.address) return;
     setIsRefreshing(true);
-    await fetchAllThreads(activeAccount.address);
-    setIsRefreshing(false);
-  }, [activeAccount?.address, fetchAllThreads]);
+    try {
+      await Promise.all([
+        fetchAllThreads(activeAccount.address),
+        groups?.refresh(),
+      ]);
+    } catch {
+      Alert.alert('Messages', 'Check your connection and try again.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
 
   // Handle hiding/unhiding a thread
   const handleHideThread = useCallback(
@@ -437,7 +458,11 @@ function MessagesInbox() {
 
     return (
       <ReanimatedSwipeable
-        renderRightActions={() => renderRightActions(thread.friendAddress)}
+        renderRightActions={(progress) => (
+          <SwipeReveal progress={progress}>
+            {renderRightActions(thread.friendAddress)}
+          </SwipeReveal>
+        )}
         overshootRight={false}
       >
         <BlurredContainer
@@ -715,12 +740,6 @@ function MessagesInbox() {
     renderKeyRegistrationPrompt,
   ]);
 
-  // Threads are only listable once messaging is usable for this account;
-  // otherwise the list stays empty and ListEmptyComponent explains why.
-  const canShowThreads =
-    canUseMessaging && !isCheckingRegistration && isKeyRegistered;
-  const threadListData = canShowThreads ? filteredThreads : [];
-
   const notice =
     ownKey && ownKey.address === activeAccount?.address
       ? chatKeyNotice(ownKey.status)
@@ -743,154 +762,186 @@ function MessagesInbox() {
     </View>
   );
 
-  const keyExtractor = useCallback(
-    (item: MessageThread) => item.friendAddress,
-    []
-  );
-
-  return (
-    <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <UniversalHeader
-          title={showHiddenThreads ? 'Hidden Messages' : 'Messages'}
-          showAccountSelector
-          onAccountSelectorPress={handleAccountSelectorPress}
-          rightAction={
-            canUseMessaging && isKeyRegistered ? (
-              <View style={styles.headerActions}>
-                {/* Hidden conversations toggle - only show if there are hidden threads */}
-                {hiddenThreadsCount > 0 && (
+  function renderInbox(groups?: InboxData) {
+    const hiddenThreadsCount = hiddenChats + (groups?.hiddenCount ?? 0);
+    const threadListData: InboxData['data'] = canShowThreads
+      ? (groups?.data ??
+        filteredThreads.map((thread) => ({ kind: 'chat', thread })))
+      : [];
+    return (
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <UniversalHeader
+            title={showHiddenThreads ? 'Hidden Messages' : 'Messages'}
+            showAccountSelector
+            onAccountSelectorPress={handleAccountSelectorPress}
+            rightAction={
+              canUseMessaging && isKeyRegistered ? (
+                <View style={styles.headerActions}>
+                  {(hiddenThreadsCount > 0 || showHiddenThreads) && (
+                    <TouchableOpacity
+                      style={styles.headerActionButton}
+                      onPress={toggleShowHiddenThreads}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        showHiddenThreads
+                          ? 'Hide hidden conversations'
+                          : 'Show hidden conversations'
+                      }
+                      // A disclosure toggle: it reveals/collapses the hidden
+                      // threads rather than selecting anything, so `expanded` is
+                      // the state a screen reader should announce.
+                      accessibilityState={{ expanded: showHiddenThreads }}
+                    >
+                      <Ionicons
+                        name={
+                          showHiddenThreads ? 'eye-outline' : 'eye-off-outline'
+                        }
+                        size={22}
+                        color={
+                          showHiddenThreads
+                            ? theme.colors.primary
+                            : theme.colors.textMuted
+                        }
+                      />
+                      {!showHiddenThreads && (
+                        <View
+                          style={[
+                            styles.hiddenCountBadge,
+                            { backgroundColor: theme.colors.textMuted },
+                          ]}
+                        >
+                          <Text style={styles.hiddenCountText}>
+                            {hiddenThreadsCount}
+                          </Text>
+                        </View>
+                      )}
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity
                     style={styles.headerActionButton}
-                    onPress={toggleShowHiddenThreads}
+                    onPress={handleNewMessage}
                     accessibilityRole="button"
-                    accessibilityLabel={
-                      showHiddenThreads
-                        ? 'Hide hidden conversations'
-                        : 'Show hidden conversations'
-                    }
-                    // A disclosure toggle: it reveals/collapses the hidden
-                    // threads rather than selecting anything, so `expanded` is
-                    // the state a screen reader should announce.
-                    accessibilityState={{ expanded: showHiddenThreads }}
+                    accessibilityLabel="New message"
                   >
                     <Ionicons
-                      name={
-                        showHiddenThreads ? 'eye-outline' : 'eye-off-outline'
-                      }
-                      size={22}
-                      color={
-                        showHiddenThreads
-                          ? theme.colors.primary
-                          : theme.colors.textMuted
-                      }
+                      name="create-outline"
+                      size={24}
+                      color={theme.colors.primary}
                     />
-                    {!showHiddenThreads && (
-                      <View
-                        style={[
-                          styles.hiddenCountBadge,
-                          { backgroundColor: theme.colors.textMuted },
-                        ]}
-                      >
-                        <Text style={styles.hiddenCountText}>
-                          {hiddenThreadsCount}
-                        </Text>
-                      </View>
-                    )}
+                  </TouchableOpacity>
+                </View>
+              ) : undefined
+            }
+          />
+
+          {/* Search Bar - only show when registered and not Ledger */}
+          {canUseMessaging && isKeyRegistered && (
+            <BlurredContainer style={styles.searchContainer} borderRadius={0}>
+              <View style={styles.searchInputContainer}>
+                <Ionicons
+                  name="search"
+                  size={20}
+                  color={theme.colors.textMuted}
+                />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Search conversations"
+                  placeholderTextColor={theme.colors.textMuted}
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {searchQuery.length > 0 && (
+                  <TouchableOpacity
+                    onPress={() => setSearchQuery('')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear search"
+                    hitSlop={12}
+                  >
+                    <Ionicons
+                      name="close-circle"
+                      size={20}
+                      color={theme.colors.textMuted}
+                    />
                   </TouchableOpacity>
                 )}
-                <TouchableOpacity
-                  style={styles.headerActionButton}
-                  onPress={handleNewMessage}
-                  accessibilityRole="button"
-                  accessibilityLabel="New message"
-                >
-                  <Ionicons
-                    name="create-outline"
-                    size={24}
-                    color={theme.colors.primary}
-                  />
-                </TouchableOpacity>
               </View>
-            ) : undefined
-          }
-        />
+            </BlurredContainer>
+          )}
 
-        {/* Search Bar - only show when registered and not Ledger */}
-        {canUseMessaging && isKeyRegistered && (
-          <BlurredContainer style={styles.searchContainer} borderRadius={0}>
-            <View style={styles.searchInputContainer}>
-              <Ionicons
-                name="search"
-                size={20}
-                color={theme.colors.textMuted}
-              />
-              <TextInput
-                style={styles.searchInput}
-                placeholder="Search conversations"
-                placeholderTextColor={theme.colors.textMuted}
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              {searchQuery.length > 0 && (
-                <TouchableOpacity
-                  onPress={() => setSearchQuery('')}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear search"
-                >
-                  <Ionicons
-                    name="close-circle"
-                    size={20}
-                    color={theme.colors.textMuted}
-                  />
-                </TouchableOpacity>
-              )}
-            </View>
-          </BlurredContainer>
-        )}
+          {/* Messages List */}
+          <FlatList
+            data={threadListData}
+            renderItem={({ item }) =>
+              item.kind === 'chat'
+                ? renderThreadItem({ item: item.thread })
+                : (groups?.render(item, formatTimestamp) ?? null)
+            }
+            keyExtractor={
+              groups?.inboxKey ??
+              ((item) =>
+                item.kind === 'chat' ? item.thread.friendAddress : item.kind)
+            }
+            ListFooterComponent={
+              canShowThreads ? (groups?.footer ?? undefined) : undefined
+            }
+            contentContainerStyle={
+              threadListData.length === 0
+                ? [styles.emptyListContent, listHeader && styles.aboveTabBar]
+                : styles.listContent
+            }
+            refreshControl={
+              canShowThreads ? (
+                <RefreshControl
+                  refreshing={isRefreshing}
+                  onRefresh={() => void handleRefresh(groups)}
+                  tintColor={theme.colors.primary}
+                />
+              ) : undefined
+            }
+            // An element, so that it scrolls with the rows and isn't remounted.
+            ListHeaderComponent={listHeader || undefined}
+            ListEmptyComponent={
+              canShowThreads && groups?.footer ? undefined : renderEmptyState
+            }
+            // Rows are variable height (name/preview wrapping), so no
+            // getItemLayout here — a wrong fixed height breaks scrolling.
+            initialNumToRender={12}
+            maxToRenderPerBatch={12}
+            windowSize={11}
+            // Safe: rows pass `disableBlur`, so no BlurView is mounted inside
+            // this VirtualizedList (see SafeBlurView's Android warning).
+            removeClippedSubviews
+            showsVerticalScrollIndicator={false}
+          />
 
-        {/* Messages List */}
-        <FlatList
-          data={threadListData}
-          renderItem={renderThreadItem}
-          keyExtractor={keyExtractor}
-          contentContainerStyle={
-            threadListData.length === 0
-              ? [styles.emptyListContent, listHeader && styles.aboveTabBar]
-              : styles.listContent
-          }
-          refreshControl={
-            canShowThreads ? (
-              <RefreshControl
-                refreshing={isRefreshing}
-                onRefresh={handleRefresh}
-                tintColor={theme.colors.primary}
-              />
-            ) : undefined
-          }
-          // An element, so that it scrolls with the rows and isn't remounted.
-          ListHeaderComponent={listHeader || undefined}
-          ListEmptyComponent={renderEmptyState}
-          // Rows are variable height (name/preview wrapping), so no
-          // getItemLayout here — a wrong fixed height breaks scrolling.
-          initialNumToRender={12}
-          maxToRenderPerBatch={12}
-          windowSize={11}
-          // Safe: rows pass `disableBlur`, so no BlurView is mounted inside
-          // this VirtualizedList (see SafeBlurView's Android warning).
-          removeClippedSubviews
-          showsVerticalScrollIndicator={false}
-        />
+          {/* Account List Modal */}
+          <AccountListModal
+            isVisible={isAccountModalVisible}
+            onClose={handleAccountModalClose}
+          />
+        </SafeAreaView>
+      </NFTBackground>
+    );
+  }
+  if (!showGroups || !activeAccount?.type || !isMessagingEnabled)
+    return renderInbox();
 
-        {/* Account List Modal */}
-        <AccountListModal
-          isVisible={isAccountModalVisible}
-          onClose={handleAccountModalClose}
-        />
-      </SafeAreaView>
-    </NFTBackground>
+  return (
+    <React.Suspense fallback={renderInbox()}>
+      <GroupInbox
+        key={activeAccount.address}
+        address={activeAccount.address}
+        enabled={!!canShowThreads}
+        hidden={showHiddenThreads}
+        search={searchQuery}
+        threads={filteredThreads}
+      >
+        {renderInbox}
+      </GroupInbox>
+    </React.Suspense>
   );
 }
 
@@ -1042,6 +1093,10 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     headerActionButton: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
       padding: theme.spacing.sm,
       position: 'relative',
     },
