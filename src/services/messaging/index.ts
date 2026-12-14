@@ -20,6 +20,7 @@ import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { chainTxId } from './chainTxId';
 import { messagingNetworkId } from './messagingNetwork';
 import { turnTaker } from './turnTaker';
 import { withMessagingDeadline } from './requestDeadline';
@@ -193,7 +194,7 @@ function mimirRows(rows: MimirMessage[]): ChatRow[] {
   return rows
     .filter((row) => row.version === 2)
     .map((row) => ({
-      id: row.txid,
+      id: chainTxId(row.txid),
       sender: row.sender,
       receiver: row.receiver,
       // The note in MIMIR is already decoded (UTF-8 string)

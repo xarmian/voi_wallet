@@ -62,13 +62,13 @@ const RING: KeyRing = {
   revoked: false,
 };
 
-type Row = [from: typeof ME, to: typeof ME, note: string];
+type Row = [from: typeof ME, to: typeof ME, note: string, txid?: string];
 const note = async (key: RingKey, text: string, author = FRIEND) =>
   createMessageNoteV2(await encryptMessageV2(text, author.pk, key.publicKey));
 /** Serve `rows` from one source. The first is the newest, in round 99. */
 const serve = (source: string, rows: Row[]) => {
-  const at = rows.map(([from, to, text], i) => ({
-    id: `TX${i}`,
+  const at = rows.map(([from, to, text, txid], i) => ({
+    id: txid ?? `TX${i}`,
     sender: from.addr,
     receiver: to.addr,
     round: 99 - i,
@@ -187,6 +187,22 @@ describe.each(['MIMIR', 'the indexer'])('from %s', (source) => {
     expect(confirmedIds).toEqual(['TX0']);
   });
 });
+
+const txid = '5NKU6RDMVUZNGRMMILGTX47ODXOWJYMQOZU2LM4H2N2I4A25XIHA';
+const twice =
+  'GVHEWVJWKJCE2VSVLJHEOUSNJVEUYR2ULA2DOT2ELBHVOSSZJVIU6WSVGJGE2NCIGJHDESJUIEZDKWCJJBAQ';
+it.each([twice, txid])(
+  'uses the chain ID for both the message and confirmation when MIMIR returns %s',
+  async (id) => {
+    serve('MIMIR', [[ME, ME, await note(CURRENT, 'to me', ME), id]]);
+    const { messages, confirmedIds } = await messagingService.fetchMessages(
+      ME.addr,
+      ME.addr,
+      RING
+    );
+    expect([ids(messages), confirmedIds]).toEqual([[txid], [txid]]);
+  }
+);
 
 it('a chat from the indexer also counts the payments of others it looked through', async () => {
   serve('the indexer', [
