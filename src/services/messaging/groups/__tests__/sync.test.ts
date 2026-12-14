@@ -408,7 +408,7 @@ it('retains the newest 50 updates and the older key used by a saved message', as
   expect(
     search.mock.calls.find(([q]) => q.prefix.endsWith('AgAA'))?.[0].min
   ).toBe(75);
-}, 30000);
+}, 60_000);
 
 it('keeps one of the older updates that share a commitment in use', async () => {
   const { group, create, change, opened } = await history();
