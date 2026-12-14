@@ -10,9 +10,9 @@ import {
 } from '../pagination';
 import { withMessagingDeadline } from '../requestDeadline';
 import { GROUP_NOTE_PREFIX } from './codec';
-import type { ReadCursor } from './storage';
+import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
-import type { GroupNote, GroupNoteType } from './types';
+import type { GroupNote, GroupNoteType, Member } from './types';
 
 const ANY_GROUP_PREFIX = 'voi-grp:';
 const PAGE_SIZE = 100;
@@ -23,13 +23,16 @@ interface Search {
   minRound?: number;
   maxRound?: number;
 }
-async function indexerSearch({
-  address,
-  role,
-  type,
-  minRound,
-  maxRound,
-}: Omit<Search, 'type'> & { type?: GroupNoteType }) {
+async function indexerSearch(
+  {
+    address,
+    role,
+    type,
+    minRound,
+    maxRound,
+  }: Omit<Search, 'type'> & { type?: GroupNoteType },
+  fallback?: () => Promise<algosdk.indexerModels.Transaction[]>
+) {
   const indexer =
     NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
   const prefix = type
@@ -66,6 +69,7 @@ async function indexerSearch({
     }
     next = response.nextToken;
     if (!next || !response.transactions.length) return result;
+    if (fallback && page === 2) return fallback();
     if (tokens.has(next)) throw Error('Group search stalled');
     tokens.add(next);
   }
@@ -74,6 +78,41 @@ async function indexerSearch({
 
 export function findNotes(q: Search) {
   return indexerSearch(q);
+}
+
+export function findKeyUpdates(
+  group: string,
+  members: Member[],
+  minRound: number
+) {
+  return indexerSearch(
+    { address: group, role: 'receiver', type: 2, minRound },
+    async () => {
+      const result: algosdk.indexerModels.Transaction[] = [];
+      for (let i = 0; i < members.length; i += 8) {
+        const pages = await Promise.all(
+          members
+            .slice(i, i + 8)
+            .map(({ account }) =>
+              findNotes({ address: account, role: 'sender', type: 2, minRound })
+            )
+        );
+        for (const page of pages)
+          for (const tx of page)
+            if (tx.paymentTransaction?.receiver === group) result.push(tx);
+      }
+      return result;
+    }
+  );
+}
+
+export function syncRound() {
+  let round: Promise<bigint> | undefined;
+  return () =>
+    (round ??= withMessagingDeadline(
+      NetworkService.getInstance(messagingNetworkId()).getLastRound(),
+      'group node round'
+    ));
 }
 
 interface MimirNote {
@@ -115,11 +154,13 @@ function drain(receiver: string, id: number | null) {
 export async function readNewNotes(
   receiver: string,
   cursor: ReadCursor,
-  onPage: (notes: GroupNote[], cursor: ReadCursor) => Promise<void>
+  onPage: (notes: GroupNote[], cursor: ReadCursor) => Promise<void>,
+  getRound = syncRound(),
+  onIndexer = onPage
 ): Promise<void> {
   let { id, round } = cursor;
   const held = new Set<string>();
-  async function save(rows: GroupNote[]) {
+  async function save(rows: GroupNote[], indexed = false) {
     const notes: GroupNote[] = [];
     for (const row of rows) {
       if (
@@ -134,17 +175,23 @@ export async function readNewNotes(
       )
         continue;
       round = Math.max(round ?? 0, row.round);
-      if (held.has(row.txId)) continue;
+      if (!indexed && held.has(row.txId)) continue;
       held.add(row.txId);
       notes.push(row);
     }
-    notes.sort((a, b) => a.round - b.round || a.intra - b.intra);
-    await onPage(notes, { id, round });
+    const distinct = uniqueNotes(notes);
+    distinct.sort((a, b) => a.round - b.round || a.intra - b.intra);
+    await (indexed ? onIndexer : onPage)(distinct, { id, round });
   }
   for (let pages = 0; pages < MAX_DRAIN_PAGES; pages += SYNC_CHUNK_PAGES) {
     let batch;
     try {
       batch = await drain(receiver, id);
+      if (batch.rows.length) {
+        const tip = await getRound();
+        if (batch.rows.some((row) => row.round > tip))
+          throw Error('Group note ahead of node');
+      }
     } catch {
       const txns = await indexerSearch({
         address: receiver,
@@ -152,7 +199,7 @@ export async function readNewNotes(
         minRound: Math.max(0, (round ?? 0) - 200),
       });
       const notes = txns.map(payment).filter((n): n is GroupNote => n !== null);
-      if (notes.length) await save(notes);
+      if (notes.length) await save(notes, true);
       return;
     }
     if (batch.stop === 'stalled-cursor')

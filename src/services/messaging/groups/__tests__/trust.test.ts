@@ -691,3 +691,44 @@ it('does not make a SendKey from a raw row or a closed update', async () => {
   if (opened.kind !== 'opened') throw Error('Expected open update');
   expect(keyToSendUnder(opened, authMap)).not.toBeNull();
 });
+
+it('opens a message even when an earlier closed update claims the same ID', async () => {
+  const create = await created();
+  const bad = update(create);
+  bad.fields.wraps[1] = bytes(0, 48);
+  const closed = await acceptKeyUpdate(bad.txn(), create, ring, auth);
+  if (closed.kind !== 'closed') throw Error('Expected a closed key');
+  const good = await acceptedUpdate(create, 11, 3);
+  const message = sealMessage(
+    keyToSendUnder(good, authMap)!,
+    a.addr,
+    'hello',
+    nonce
+  );
+  expect(
+    await acceptNote(
+      row(create, message),
+      create,
+      [create, closed, good],
+      b.addr,
+      auth
+    )
+  ).toMatchObject({ kind: 'message', text: 'hello' });
+});
+
+it('rejects an off-curve signer even when the group address matches', async () => {
+  const invalid = bytes(0);
+  invalid[0] = 2;
+  expect(algosdk.couldBeCurvePoint(invalid)).toBe(false);
+  const signer = algosdk.encodeAddress(invalid);
+  const info = creation(roster([alice, bob, { ...carol, signer }]));
+  expect(await acceptCreate(options(info))).toMatchObject(
+    rejected('weak-signer')
+  );
+});
+
+it('gives a group with an invisible name a readable default', async () => {
+  expect((await created({ ...list, name: ' \u200b\u202e ' })).list.name).toBe(
+    'Unnamed group'
+  );
+});

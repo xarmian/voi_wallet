@@ -14,7 +14,7 @@ import { sha512_256 } from '@noble/hashes/sha512';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { NetworkService } from '@/services/network';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
-import { isEarlier, type ChatKeyScheme } from './chatKeys';
+import { isEarlier, isWeakChatKey, type ChatKeyScheme } from './chatKeys';
 import { MessagingKeyUnavailableError } from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
@@ -367,9 +367,14 @@ export async function checkedChatKeyState(
   fresh = true
 ): Promise<ChatKeyState> {
   const state = chatKeyStateOf(records, auth);
-  if (state.kind === 'none' || state.kind === 'out-of-date') return state;
+  if (state.kind === 'none') return state;
 
   const newest = records.v1[0];
+  if (state.kind === 'out-of-date') {
+    const latest = records.v3[0];
+    if (!newest || !auth || latest.auth !== auth || !isEarlier(latest, newest))
+      return state;
+  }
   const record =
     state.kind === 'current'
       ? records.v3.find(
@@ -379,7 +384,7 @@ export async function checkedChatKeyState(
   const txn = record && transactions.get(record);
   if (!txn) throw new MessagingKeyUnavailableError();
 
-  let signer = state.kind === 'current' ? state.authAddress : address;
+  let signer = state.kind === 'v1-only' ? address : auth!;
   const namedSigner = txn.authAddr?.toString() ?? address;
   if (state.kind === 'v1-only' && namedSigner !== address) {
     signer = auth ?? (await readAuthAddress(address, { fresh }));
@@ -387,6 +392,8 @@ export async function checkedChatKeyState(
   }
   if ((await checkRegistration(txn, signer, epoch)) === 'unsupported')
     return { kind: 'unchecked' };
+  if (state.kind === 'out-of-date' || isWeakChatKey(state.publicKey))
+    return { kind: 'out-of-date' };
   if (state.kind === 'v1-only') return state;
   return {
     ...state,

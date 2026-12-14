@@ -55,6 +55,13 @@ export class GroupMemberUncheckedError extends Error {
     this.name = 'GroupMemberUncheckedError';
   }
 }
+export class GroupJoinPendingError extends Error {
+  constructor() {
+    super('Your request to join this group is waiting for confirmation.');
+    this.name = 'GroupJoinPendingError';
+  }
+}
+
 export class GroupKeyPendingError extends Error {
   constructor() {
     super("The group's key update is waiting for confirmation.");

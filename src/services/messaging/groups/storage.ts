@@ -10,8 +10,8 @@ import {
 } from './groupFile';
 import { wipedSince, wipeEpoch } from '@/services/wipe/gate';
 import type { ChatKeyPosition } from '../chatKeyRecords';
-import { decodeNote } from './codec';
-import { clearGroupSession } from './session';
+import { decodeNote, GROUP_NOTE_PREFIX } from './codec';
+import { clearGroupSession, type OpenGroup } from './session';
 import type { AcceptedKeyNote } from './trust';
 import type { GroupNote } from './types';
 
@@ -19,6 +19,7 @@ const ACCOUNT_PREFIX = '@messages/groups/account/';
 const NOTES_PREFIX = '@messages/groups/notes/';
 const BLOCKED_KEY = '@messages/groups/blocked';
 const CHUNK_SIZE = 100;
+const MAX_UPDATES = 50;
 
 export interface ReadCursor {
   id: number | null;
@@ -188,7 +189,7 @@ async function load(group: string): Promise<GroupSnapshot | null> {
       notes.push(...data.filter(chunkNote).map(publicRow));
     }
   }
-  return { file, notes };
+  return { file, notes: uniqueNotes(notes) };
 }
 export function readGroup(group: string) {
   return serialize(GROUP_PREFIX + group, () => load(group));
@@ -201,6 +202,55 @@ function merge<T extends GroupNote>(existing: T[], incoming: T[]) {
   for (const n of incoming) if (!held.has(n.txId)) held.set(n.txId, n);
   return [...held.values()].sort(order);
 }
+export function uniqueNotes(notes: GroupNote[]) {
+  const ids = new Set<string>();
+  const messages = new Set<string>();
+  return notes.filter(({ txId, sender, note }) => {
+    if (ids.has(txId)) return false;
+    ids.add(txId);
+    if (!note.startsWith(GROUP_NOTE_PREFIX + 'BQAA')) return true;
+    const key = sender + note;
+    if (messages.has(key)) return false;
+    messages.add(key);
+    return true;
+  });
+}
+
+function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
+  const cutoff = updates.length - MAX_UPDATES;
+  if (cutoff <= 0) return updates;
+  const used = new Set<string>();
+  for (const note of notes) {
+    const fields = decodeNote(note.note);
+    if (fields && fields !== 'unknown' && fields.type === 5)
+      used.add(fields.keyId.join(','));
+  }
+  return updates.filter((n, i) => {
+    if (i >= cutoff) return true;
+    const fields = decodeNote(n.note);
+    return (
+      fields &&
+      fields !== 'unknown' &&
+      fields.type === 2 &&
+      used.has(fields.commit.subarray(0, 16).join(','))
+    );
+  });
+}
+
+export function trimUpdates(live: OpenGroup, notes: GroupNote[]) {
+  if (live.revoked || live.keys.length <= MAX_UPDATES + 1) return;
+  const updates = live.keys
+    .slice(1)
+    .map((k) => k.note)
+    .sort(order);
+  const keep = new Set(retainedUpdates(updates, notes));
+  live.keys = live.keys.filter((k) => {
+    if (k === live.create || keep.has(k.note)) return true;
+    if (k.kind === 'opened') k.groupKey.fill(0);
+    return false;
+  });
+}
+
 function greatest(a: number | null, b: number | null) {
   return a === null ? b : b === null ? a : Math.max(a, b);
 }
@@ -209,7 +259,8 @@ export function saveGroup(
   create: AcceptedKeyNote,
   updates: AcceptedKeyNote[],
   incoming: GroupNote[],
-  next: ReadCursor
+  next: ReadCursor,
+  indexed = false
 ): Promise<GroupSnapshot> {
   const group = create.receiver;
   const path = GROUP_PREFIX + group;
@@ -226,10 +277,12 @@ export function saveGroup(
     if (old && old.file.create.txId !== create.txId)
       throw Error('Group already created');
     const before = old?.notes ?? [];
-    const all = merge(
-      before,
-      incoming.filter((n) => noteRow(n, group) && chunkNote(n)).map(publicRow)
-    );
+    const fresh = incoming
+      .filter((n) => noteRow(n, group) && chunkNote(n))
+      .map(publicRow);
+    const all = uniqueNotes(
+      indexed ? [...fresh, ...before] : [...before, ...fresh]
+    ).sort(order);
     const first = old?.file.chunks?.first ?? 0;
     const count = Math.ceil(all.length / CHUNK_SIZE);
     const start = Math.max(0, count - MAX_CHUNKS);
@@ -241,7 +294,10 @@ export function saveGroup(
     const file: GroupFile = {
       v: 1,
       create,
-      keyUpdates: merge(old?.file.keyUpdates ?? [], updates),
+      keyUpdates: retainedUpdates(
+        merge(old?.file.keyUpdates ?? [], updates),
+        notes
+      ),
       cursor: {
         id: greatest(previous.id, next.id),
         round: greatest(previous.round, next.round),
@@ -252,7 +308,11 @@ export function saveGroup(
     for (let i = count - 1; i >= start; i--) {
       const offset = i * CHUNK_SIZE;
       const part = all.slice(offset, offset + CHUNK_SIZE);
-      if (part.every((n, j) => before[offset + j] === n)) continue;
+      if (
+        part.length === Math.min(CHUNK_SIZE, before.length - offset) &&
+        part.every((n, j) => before[offset + j] === n)
+      )
+        continue;
       await write(chunkPath(group, first + i), part, epoch);
     }
     const asKey = (n: AcceptedKeyNote) => ({

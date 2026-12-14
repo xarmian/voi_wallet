@@ -28,6 +28,13 @@ function revoke(group: OpenGroup) {
   group.unknown = false;
 }
 
+export const joinId = (account: string, group: string) => account + '/' + group;
+export const pendingJoins = new Map<
+  string,
+  { txId: string; lastValid: bigint }
+>();
+registerWipeReset('pending-group-joins', () => pendingJoins.clear());
+
 const memberCaches = new Map<string, Map<string, MemberState>>();
 
 export function memberCache(account: string) {
@@ -49,6 +56,10 @@ export function clearGroupSession(account?: string) {
     for (const group of groups.values()) revoke(group);
     sessions.delete(address);
   }
+}
+export function clearOtherGroupSessions(active?: string) {
+  for (const account of new Set([...sessions.keys(), ...memberCaches.keys()]))
+    if (account !== active) clearGroupSession(account);
 }
 registerWipeReset('groups', clearGroupSession);
 

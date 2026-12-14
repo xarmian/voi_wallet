@@ -1,3 +1,5 @@
+import { clearOtherGroupSessions } from '@/services/messaging/groups/session';
+import { clearCachedKey } from '@/services/messaging/keyDerivation';
 import { forgetAccountGroups } from '@/services/messaging/groups/storage';
 import { networkWithCapability } from '@/services/network/config';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -1242,6 +1244,7 @@ export const useWalletStore = create<WalletState>()(
           !wallet.accounts.some((a) => a.address === expected.address)
         ) {
           try {
+            clearCachedKey(expected.address);
             await forgetAccountGroups(expected.address);
           } catch {
             console.warn('Failed to clear group data for deleted account');
@@ -3027,6 +3030,12 @@ export const useWalletStore = create<WalletState>()(
       }
     },
   }))
+);
+
+useWalletStore.subscribe(
+  ({ wallet }) =>
+    wallet?.accounts.find((a) => a.id === wallet.activeAccountId)?.address,
+  clearOtherGroupSessions
 );
 
 //

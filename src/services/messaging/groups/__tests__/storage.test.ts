@@ -14,6 +14,7 @@ import {
 import {
   a,
   b,
+  authMap,
   created,
   key,
   list,
@@ -22,6 +23,7 @@ import {
   auth,
   outsider,
 } from './fixtures';
+import { keyToSendUnder, sealMessage } from '../sendKey';
 import { acceptKeyUpdate, reopenKeyNote } from '../trust';
 import { redactKeyName } from '@/services/wipe/allowList';
 import type { GroupNote } from '../types';
@@ -120,16 +122,22 @@ async function fixture() {
     round: 24,
     txId: 'first',
   };
-  return { create, group, note };
+  const send = keyToSendUnder(create, authMap)!;
+  function distinct(i: number) {
+    const nonce = new Uint8Array(24);
+    new DataView(nonce.buffer).setUint32(0, i);
+    return sealMessage(send, a.addr, text, nonce);
+  }
+  return { create, group, note, distinct };
 }
 it('serializes concurrent appends and writes the chunk before its cursor', async () => {
-  const { create, group, note } = await fixture();
+  const { create, group, note, distinct } = await fixture();
   await Promise.all([
     storage.saveGroup(create.note, [], [note], cursor),
     storage.saveGroup(
       create.note,
       [],
-      [{ ...note, txId: 'second', round: 25 }],
+      [{ ...note, note: distinct(1), txId: 'second', round: 25 }],
       { id: 2, round: 25 }
     ),
   ]);
@@ -156,9 +164,10 @@ it('leaves the old cursor when a chunk write fails and retries', async () => {
   expect((await storage.readGroup(group))?.file.cursor).toEqual(cursor);
 });
 it('drops a whole oldest chunk on the 1,001st note', async () => {
-  const { create, group, note } = await fixture();
+  const { create, group, note, distinct } = await fixture();
   const batch = Array.from({ length: 1001 }, (_, i) => ({
     ...note,
+    note: distinct(i),
     round: i + 24,
     txId: String(i),
   }));
@@ -291,7 +300,7 @@ it('deduplicates the outage overlap and recovers a late MIMIR row', async () => 
   rows.push(row(first, 1));
   await GroupService.syncGroup(ring, group);
   const batch = Array.from({ length: 101 }, (_, i) => ({
-    ...row(first, i + 2),
+    ...row(message(create, 25 + i), i + 2),
     txid: 'm' + i,
     round: 25 + i,
   }));

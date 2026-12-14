@@ -49,6 +49,8 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 
 export const chain: Tx[] = [];
 export const noteText = (tx: Tx) => new TextDecoder().decode(tx.note);
+const mockLastRound = jest.fn<Promise<bigint>, []>();
+export const lastRound = mockLastRound;
 const mockSearch = jest.fn<
   Promise<{ transactions: Tx[]; nextToken?: string }>,
   [Query]
@@ -57,6 +59,7 @@ export const search = mockSearch;
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
+      getLastRound: mockLastRound,
       getAccountRekeyInfo: async () => ({ isRekeyed: false }),
       getIndexerClient: () => ({
         searchForTransactions() {
@@ -119,6 +122,7 @@ jest.mock('@/services/supabase', () => ({
   getSupabaseClient: () => mockClient(),
 }));
 beforeEach(() => {
+  mockLastRound.mockReset().mockResolvedValue(1000n);
   disk.clear();
   chain.length = 0;
   rows.length = 0;

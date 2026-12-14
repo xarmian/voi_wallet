@@ -208,3 +208,59 @@ it('does not reuse a cached proof for another signer', async () => {
   ]);
   await expect(read()).rejects.toBeInstanceOf(MessagingKeyUnavailableError);
 });
+
+it.each(['v1', 'v3'])(
+  'marks low-order %s chat keys out of date including alternate encodings',
+  async (version) => {
+    for (const u of [
+      0n,
+      1n,
+      (1n << 255n) - 20n,
+      (1n << 255n) - 19n,
+      (1n << 255n) - 18n,
+      1n << 255n,
+    ]) {
+      const weak = Uint8Array.from({ length: 32 }, (_, i) =>
+        Number((u >> BigInt(8 * i)) & 255n)
+      );
+      const tx = decodePayment(
+        signedPayment(contact.addr, contact, createKeyRegistrationNote(weak))
+      );
+      const proof =
+        KEY_REGISTRATION_PREFIX_V3 +
+        Buffer.from(
+          JSON.stringify({
+            m: 'ed25519',
+            pk: encodeBase64(weak),
+            auth: contact.addr,
+          })
+        ).toString('base64');
+      mockSearch.mockReturnValue(
+        version === 'v1'
+          ? [tx]
+          : [decodePayment(signedPayment(contact.addr, contact, proof, 2)), tx]
+      );
+      await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
+    }
+  }
+);
+
+it('checks the newer v1 payment only when the v3 signer is still current', async () => {
+  const current = decodePayment(signedPayment(contact.addr, contact, v3, 2));
+  const note = createKeyRegistrationNote(
+    nacl.box.keyPair.fromSecretKey(new Uint8Array(32).fill(33)).publicKey
+  );
+  const newer = decodePayment(signedPayment(contact.addr, signer, note, 3));
+  mockSearch.mockReturnValue([newer, current, theirs]);
+  await expect(read()).rejects.toBeInstanceOf(MessagingKeyUnavailableError);
+  mockAuth.mockResolvedValueOnce({ isRekeyed: true, authAddress: signer.addr });
+  await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
+  newer.signature = undefined;
+  await expect(read()).resolves.toEqual({ kind: 'unchecked' });
+  mockSearch.mockReturnValue([
+    decodePayment(signedPayment(contact.addr, contact, note, 3)),
+    current,
+    theirs,
+  ]);
+  await expect(read()).resolves.toEqual({ kind: 'out-of-date' });
+});

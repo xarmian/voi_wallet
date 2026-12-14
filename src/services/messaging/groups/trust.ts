@@ -168,9 +168,13 @@ function checkList(list: GroupList, row: GroupNote, account: string) {
   if (new Set(signers).size !== members.length)
     return reject('duplicate-signer');
   if (
-    signers.some((signer) =>
-      isSmallOrderPublicKey(algosdk.decodeAddress(signer).publicKey)
-    )
+    signers.some((signer) => {
+      const { publicKey } = algosdk.decodeAddress(signer);
+      return (
+        isSmallOrderPublicKey(publicKey) ||
+        !algosdk.couldBeCurvePoint(publicKey)
+      );
+    })
   )
     return reject('weak-signer');
   if (groupAddress(threshold, signers) !== row.receiver)
@@ -228,7 +232,9 @@ function openCreate(row: GroupNote, ring: GroupRing) {
     const { list } = body;
     const checked = checkList(list, row, ring.accountAddress);
     if (checked.kind === 'rejected') return checked;
-    list.name = Array.from(safeDappText(list.name)).slice(0, 32).join('');
+    list.name =
+      Array.from(safeDappText(list.name)).slice(0, 32).join('') ||
+      'Unnamed group';
     accepted = true;
     return {
       kind: 'create' as const,
@@ -406,10 +412,10 @@ export async function acceptNote(
   if (fields === 'unknown') return { kind: 'unknown', note: row };
   if ('wraps' in fields) return reject('key-note');
   if (fields.type === 3) return reject('shape');
-  const key = keys.find(
-    (k) =>
-      k.note.receiver === row.receiver && nacl.verify(k.keyId, fields.keyId)
-  );
+  const matches = (k: AcceptedKey) =>
+    k.note.receiver === row.receiver && nacl.verify(k.keyId, fields.keyId);
+  const key =
+    keys.find((k) => k.kind === 'opened' && matches(k)) ?? keys.find(matches);
   if (!key) return reject('unknown-key');
   if (key.kind === 'closed') return reject('closed');
   const body = open(fields, row.receiver, row.sender, key.groupKey);

@@ -22,9 +22,9 @@ import { withMessagingDeadline } from '../requestDeadline';
 import { GROUP_NOTE_PREFIX } from './codec';
 import { readGroupFile } from './groupFile';
 import { compareKeys, type MemberState } from './members';
-import { findNotes } from './notes';
+import { findKeyUpdates } from './notes';
 import { groupSession, memberCache, type OpenGroup } from './session';
-import { readAccountGroups, saveGroup } from './storage';
+import { readAccountGroups, saveGroup, trimUpdates } from './storage';
 import { newestKey, reopenKeyNote } from './trust';
 import {
   GroupKeyPendingError,
@@ -188,11 +188,22 @@ async function memberState(
 }
 
 export async function saveUpdates(live: OpenGroup) {
-  await saveGroup(
+  const saved = await saveGroup(
     live.create.note,
     live.keys.slice(1).map((k) => k.note),
     [],
     { id: null, round: null }
+  );
+  trimUpdates(live, saved.notes);
+}
+
+export function pastLastValid(lastValid: bigint) {
+  return withMessagingDeadline(
+    network().getIndexerClient().makeHealthCheck().do(),
+    'group indexer round'
+  ).then(
+    ({ round }) => round > lastValid,
+    () => false
   );
 }
 
@@ -200,22 +211,13 @@ async function refreshKeys(ctx: SendContext) {
   const { group, session, live, auth, check } = ctx;
   const pending = pendingKeyUpdates.get(group);
   // Only a search started after expiration can rule out a late confirmation.
-  const past =
-    pending &&
-    (await withMessagingDeadline(
-      network().getIndexerClient().makeHealthCheck().do(),
-      'group indexer round'
-    ).then(
-      ({ round }) => round > pending.lastValid,
-      () => false
-    ));
+  const past = pending && (await pastLastValid(pending.lastValid));
   check();
-  const txs = await findNotes({
-    address: group,
-    role: 'receiver',
-    type: 2,
-    minRound: newestKey(live.keys).note.round,
-  }).catch((error) => {
+  const txs = await findKeyUpdates(
+    group,
+    live.create.list.members,
+    newestKey(live.keys).note.round
+  ).catch((error) => {
     if (pending) throw new GroupKeyPendingError();
     throw error;
   });

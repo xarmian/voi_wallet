@@ -2,6 +2,7 @@ import {
   chain,
   disk,
   known,
+  lastRound,
   noteText,
   row,
   rows,
@@ -275,6 +276,7 @@ beforeEach(() => {
   }));
   const indexer = NetworkService.getInstance().getIndexerClient();
   jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    getLastRound: lastRound,
     getSuggestedParams: suggested,
     submitTransaction: submit,
     getAccountRekeyInfo: rekey,
@@ -1007,4 +1009,132 @@ describe.each(['join', 'message', 'update'])('%s payment', (action) => {
     expect(error.message).toMatch(/Nothing was sent/);
     expect(error).not.toBeInstanceOf(MessageFeeChangedError);
   });
+});
+
+it('sends under the member update even when the group search overflows', async () => {
+  await setup(16);
+  const next = update(create);
+  chain.push(next.txn());
+  const read = search.getMockImplementation()!;
+  const junk = payment('voi-grp:v1:AgAA', group, outsider.addr, outsider);
+  let active = 0,
+    peak = 0;
+  search.mockImplementation(async (q) => {
+    if (!q.prefix.endsWith('AgAA')) return read(q);
+    if (q.role === 'receiver')
+      return {
+        transactions: [junk],
+        nextToken: String(Number(q.next ?? 0) + 1),
+      };
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    return read(q);
+  });
+  await send();
+  expect(peak).toBe(8);
+  expectMessage(next.next);
+});
+
+it('leaves out a member with a low-order registration', async () => {
+  await setup();
+  const publicKey = bytes(0);
+  publicKey[0] = 1;
+  register(c, c, 23, {
+    ...derive(c),
+    publicKey,
+    pk: algosdk.bytesToBase64(publicKey),
+  });
+  await send(2000n);
+  expect(updated().keys[2]).toEqual(bytes(0));
+});
+
+it('signs only one join while the first call is running', async () => {
+  await setup(3, false);
+  const entered = deferred(),
+    release = deferred();
+  submit.mockImplementationOnce(async (blob: Uint8Array) => {
+    entered.resolve();
+    await release.promise;
+    return publish(blob);
+  });
+  const first = join();
+  await Promise.race([entered.promise, first]);
+  try {
+    await expect(join()).rejects.toMatchObject({
+      name: 'GroupJoinPendingError',
+    });
+    expect(sign).toHaveBeenCalledTimes(1);
+  } finally {
+    release.resolve();
+    await first;
+  }
+});
+
+it.each(['seen', 'expired', 'timeout'])(
+  'holds a submitted join until resolved (%s)',
+  async (end) => {
+    await setup(3, false);
+    submit.mockImplementationOnce((blob: Uint8Array) => {
+      if (end === 'timeout') throw Error('timeout');
+      return {
+        txId: algosdk.decodeSignedTransaction(blob).txn.txID(),
+        confirmed: false,
+      };
+    });
+    if (end === 'timeout') await refused(() => join(), 1);
+    else expect(await join()).toMatchObject({ confirmed: false });
+    round = 130;
+    await expect(join()).rejects.toMatchObject({
+      name: 'GroupJoinPendingError',
+    });
+    expect(sign).toHaveBeenCalledTimes(1);
+    if (end === 'seen') {
+      round = 31;
+      publish(submit.mock.calls[0][0]);
+      await GroupService.syncAccount(ownRing, known);
+      expect((await readAccountGroups(own)).groups[group].state).toBe('joined');
+      expect((await refused(() => join(), 1)).name).not.toBe(
+        'GroupJoinPendingError'
+      );
+    } else {
+      round++;
+      suggested.mockResolvedValue({
+        ...params,
+        firstValid: 131n,
+        lastValid: 231n,
+      });
+      expect(await join()).toMatchObject({ confirmed: true });
+      expect(sign).toHaveBeenCalledTimes(2);
+    }
+  }
+);
+
+it('recognizes an indexed join on retry without signing again', async () => {
+  await setup(3, false);
+  submit.mockImplementationOnce((blob: Uint8Array) => ({
+    ...publish(blob),
+    confirmed: false,
+  }));
+  const first = await join();
+  expect(first.confirmed).toBe(false);
+  expect(await join()).toMatchObject({ confirmed: true, txId: first.txId });
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect((await readAccountGroups(own)).groups[group].state).toBe('joined');
+});
+
+it('blocks another pending join when the signer read fails', async () => {
+  await setup(3, false);
+  submit.mockRejectedValueOnce(Error('timeout'));
+  await refused(() => join(), 1);
+  rekey.mockResolvedValue({ unavailable: true });
+  await expect(join()).rejects.toMatchObject({ name: 'GroupJoinPendingError' });
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+
+it('allows another join after a definitive refusal', async () => {
+  await setup(3, false);
+  submit.mockRejectedValueOnce(new TransactionRejectedError('', 'overspend'));
+  await refused(() => join(), 1);
+  expect(await join()).toMatchObject({ confirmed: true });
 });
