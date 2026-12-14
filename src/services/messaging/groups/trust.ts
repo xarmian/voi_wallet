@@ -1,0 +1,432 @@
+import algosdk from 'algosdk';
+import nacl from 'tweetnacl';
+import { decodeBase64 } from 'tweetnacl-util';
+import { safeDappText } from '@/utils/dappText';
+import { isSmallOrderPublicKey } from '@/utils/ed25519';
+import {
+  KEY_REGISTRATION_PREFIX_V3,
+  type ChatKeyRecords,
+  type V3Record,
+} from '../chatKeyRecords';
+import { isEarlier } from '../chatKeys';
+import { checkPaymentSignature } from '../txnProof';
+import { groupAddress } from './address';
+import { decodeNote } from './codec';
+import { commit, keyId, open, unwrap } from './groupKeys';
+import type { GroupList, GroupNote, GroupRing, KeyEnvelope } from './types';
+
+type Transaction = algosdk.indexerModels.Transaction;
+type ReadAuth = (address: string) => Promise<string>;
+
+declare const verified: unique symbol;
+export type AcceptedKeyNote = Readonly<GroupNote> & {
+  readonly signer: string;
+  readonly [verified]: true;
+};
+
+class Opened {
+  readonly kind = 'opened';
+  readonly #secret: Uint8Array;
+  constructor(
+    readonly note: AcceptedKeyNote,
+    readonly keyId: Uint8Array,
+    readonly keys: Uint8Array[],
+    secret: Uint8Array
+  ) {
+    this.#secret = secret;
+  }
+  get groupKey() {
+    return this.#secret;
+  }
+}
+export type OpenedKey = Opened;
+export function isOpenedKey(value: unknown): value is OpenedKey {
+  return value instanceof Opened;
+}
+export type AcceptedCreate = OpenedKey & { list: GroupList };
+export type AcceptedKey =
+  | OpenedKey
+  | { kind: 'closed'; note: AcceptedKeyNote; keyId: Uint8Array; count: number };
+
+type Reason =
+  | 'shape'
+  | 'invite'
+  | 'already-created'
+  | 'ring'
+  | 'wrap'
+  | 'commit'
+  | 'context'
+  | 'threshold'
+  | 'duplicate-account'
+  | 'duplicate-signer'
+  | 'weak-signer'
+  | 'address'
+  | 'creator'
+  | 'not-listed'
+  | 'signature'
+  | 'unsupported'
+  | 'count'
+  | 'list-id'
+  | 'non-member'
+  | 'key-note'
+  | 'unknown-key'
+  | 'closed'
+  | 'duplicate'
+  | 'creator-changed'
+  | 'own-changed'
+  | 'unproven'
+  | 'auth-unavailable';
+type Rejection = { kind: 'rejected'; reason: Reason; account?: string };
+function reject(reason: Reason, account?: string): Rejection {
+  return { kind: 'rejected', reason, account };
+}
+
+function payment(tx: Transaction): GroupNote | null {
+  const pay = tx.paymentTransaction;
+  const round = Number(tx.confirmedRound),
+    intra = Number(tx.intraRoundOffset);
+  if (
+    tx.txType !== 'pay' ||
+    !pay ||
+    pay.amount !== 0n ||
+    pay.closeRemainderTo !== undefined ||
+    tx.rekeyTo !== undefined ||
+    tx.lease !== undefined ||
+    !tx.note ||
+    !tx.id ||
+    !Number.isSafeInteger(round) ||
+    round < 0 ||
+    !Number.isSafeInteger(intra) ||
+    intra < 0
+  )
+    return null;
+  return {
+    txId: tx.id,
+    sender: tx.sender,
+    receiver: pay.receiver,
+    round,
+    intra,
+    time: Number(tx.roundTime ?? 0) * 1000,
+    note: new TextDecoder('utf-8', { ignoreBOM: true }).decode(tx.note),
+  };
+}
+
+function validInvite(
+  invite: Transaction | undefined,
+  create: GroupNote,
+  account: string
+) {
+  if (create.sender === account) return true;
+  const row = invite && payment(invite);
+  if (
+    !row ||
+    row.receiver !== account ||
+    row.sender !== create.sender ||
+    row.round !== create.round
+  )
+    return false;
+  const note = decodeNote(row.note);
+  return (
+    note &&
+    note !== 'unknown' &&
+    note.type === 3 &&
+    note.group === create.receiver
+  );
+}
+
+function recover(fields: KeyEnvelope, group: string, ring: GroupRing) {
+  if (!ring.complete || ring.revoked) return reject('ring');
+  for (const { secretKey } of [ring.current, ...ring.previous]) {
+    const key = unwrap(secretKey, fields.epk, fields.commit, fields.wraps);
+    if (!key) continue;
+    if (key.some(Boolean) && nacl.verify(commit(group, key), fields.commit))
+      return { kind: 'key' as const, key };
+    key.fill(0);
+    return reject('commit');
+  }
+  return { kind: 'closed' as const };
+}
+
+function checkList(list: GroupList, row: GroupNote, account: string) {
+  const { members, threshold } = list;
+  if (threshold < 1 || threshold > members.length) return reject('threshold');
+  if (new Set(members.map((m) => m.account)).size !== members.length)
+    return reject('duplicate-account');
+  const signers = members.map((m) => m.signer);
+  if (new Set(signers).size !== members.length)
+    return reject('duplicate-signer');
+  if (
+    signers.some((signer) =>
+      isSmallOrderPublicKey(algosdk.decodeAddress(signer).publicKey)
+    )
+  )
+    return reject('weak-signer');
+  if (groupAddress(threshold, signers) !== row.receiver)
+    return reject('address');
+  const creator = members.find((m) => m.account === row.sender);
+  if (!creator) return reject('creator');
+  if (!members.some((m) => m.account === account)) return reject('not-listed');
+  return { kind: 'listed' as const, signer: creator.signer };
+}
+
+interface CreateInput {
+  candidates: readonly Transaction[];
+  ring: GroupRing;
+  invite?: Transaction;
+  existing?: AcceptedKeyNote;
+}
+
+async function checkCreate(
+  tx: Transaction,
+  { ring, invite, existing }: CreateInput
+): Promise<AcceptedCreate | Rejection> {
+  const row = payment(tx);
+  if (!row) return reject('shape');
+  if (existing?.receiver === row.receiver) return reject('already-created');
+  if (!validInvite(invite, row, ring.accountAddress)) return reject('invite');
+  const fields = decodeNote(row.note);
+  if (!fields || fields === 'unknown' || fields.type !== 1)
+    return reject('shape');
+  const recovered = recover(fields, row.receiver, ring);
+  if (recovered.kind === 'rejected') return recovered;
+  if (recovered.kind === 'closed') return reject('wrap');
+  const { key } = recovered;
+  let accepted = false;
+  try {
+    const body = open(fields, row.receiver, row.sender, key);
+    if (body?.type !== 1) return reject('context');
+    const { list } = body;
+    const checked = checkList(list, row, ring.accountAddress);
+    if (checked.kind === 'rejected') return checked;
+    const { signer } = checked;
+    const proof = await checkPaymentSignature(tx, signer);
+    if (proof !== 'valid')
+      return reject(proof === 'unsupported' ? 'unsupported' : 'signature');
+    if (ring.revoked) return reject('ring');
+    list.name = Array.from(safeDappText(list.name)).slice(0, 32).join('');
+    const note = { ...row, signer } as AcceptedKeyNote;
+    const opened = new Opened(
+      note,
+      keyId(fields.commit),
+      list.members.map((m) => m.chatKey),
+      key
+    );
+    accepted = true;
+    return Object.assign(opened, { list });
+  } finally {
+    if (!accepted) key.fill(0);
+  }
+}
+
+export async function acceptCreate(
+  input: CreateInput
+): Promise<AcceptedCreate | Rejection> {
+  const candidates = input.candidates
+    .slice()
+    .sort(
+      (a, b) =>
+        Number(a.confirmedRound) - Number(b.confirmedRound) ||
+        Number(a.intraRoundOffset) - Number(b.intraRoundOffset)
+    );
+  let failure: Rejection | undefined;
+  for (const tx of candidates) {
+    const result = await checkCreate(tx, input);
+    if (result.kind === 'opened') return result;
+    failure ??= result;
+  }
+  return failure ?? reject('shape');
+}
+
+async function verifyMember(
+  tx: Transaction,
+  listed: string,
+  readAuth: ReadAuth
+) {
+  const result = await checkPaymentSignature(tx, listed);
+  if (result === 'valid') return { kind: 'verified' as const, signer: listed };
+  if (result === 'unsupported') return reject('unsupported');
+  let current: string;
+  try {
+    current = await readAuth(tx.sender);
+  } catch {
+    return reject('auth-unavailable');
+  }
+  if (current === listed) return reject('signature');
+  const proof = await checkPaymentSignature(tx, current);
+  if (proof !== 'valid')
+    return reject(proof === 'unsupported' ? 'unsupported' : 'signature');
+  return { kind: 'verified' as const, signer: current };
+}
+
+export async function acceptKeyUpdate(
+  tx: Transaction,
+  create: AcceptedCreate,
+  ring: GroupRing,
+  readAuth: ReadAuth
+): Promise<AcceptedKey | Rejection> {
+  const row = payment(tx);
+  if (!row || row.receiver !== create.note.receiver) return reject('shape');
+  const member = create.list.members.find((m) => m.account === row.sender);
+  if (!member) return reject('non-member');
+  const fields = decodeNote(row.note);
+  if (!fields || fields === 'unknown' || fields.type !== 2)
+    return reject('shape');
+  if (fields.wraps.length !== create.list.members.length)
+    return reject('count');
+  const verifiedBy = await verifyMember(tx, member.signer, readAuth);
+  if (verifiedBy.kind === 'rejected') return verifiedBy;
+  const note = { ...row, signer: verifiedBy.signer } as AcceptedKeyNote;
+  const recovered = recover(fields, row.receiver, ring);
+  if (recovered.kind === 'rejected' && recovered.reason !== 'commit')
+    return recovered;
+  const id = keyId(fields.commit);
+  // Sealed wrongly to this account only: others read under it, so it counts,
+  // and the next message from here replaces it.
+  if (recovered.kind !== 'key')
+    return { kind: 'closed', note, keyId: id, count: fields.wraps.length };
+  const { key } = recovered;
+  const body = open(fields, row.receiver, row.sender, key);
+  if (body?.type !== 2 || !nacl.verify(body.listId, create.keyId)) {
+    key.fill(0);
+    return reject(body?.type === 2 ? 'list-id' : 'context');
+  }
+  return new Opened(note, id, body.keys, key);
+}
+
+export function newestKey<T extends AcceptedKey>(keys: readonly T[]): T {
+  return keys.reduce((latest, key) =>
+    isEarlier(latest.note, key.note) ? key : latest
+  );
+}
+
+type NoteResult =
+  | Rejection
+  | { kind: 'unknown' | 'accept'; note: GroupNote }
+  | { kind: 'message'; note: GroupNote; text: string };
+
+export async function acceptNote(
+  input: GroupNote | Transaction,
+  create: AcceptedCreate,
+  keys: readonly AcceptedKey[],
+  account: string,
+  readAuth: ReadAuth,
+  seen?: ReadonlySet<string>
+): Promise<NoteResult> {
+  const row = 'txId' in input ? input : payment(input);
+  if (!row || row.receiver !== create.note.receiver) return reject('shape');
+  const member = create.list.members.find((m) => m.account === row.sender);
+  if (!member) return reject('non-member');
+  if (seen?.has(row.txId)) return reject('duplicate');
+  const fields = decodeNote(row.note);
+  if (!fields) return reject('shape');
+  if (fields === 'unknown') return { kind: 'unknown', note: row };
+  if ('wraps' in fields) return reject('key-note');
+  if (fields.type === 3) return reject('shape');
+  const key = keys.find(
+    (k) =>
+      k.note.receiver === row.receiver && nacl.verify(k.keyId, fields.keyId)
+  );
+  if (!key) return reject('unknown-key');
+  if (key.kind === 'closed') return reject('closed');
+  const body = open(fields, row.receiver, row.sender, key.groupKey);
+  if (body?.type === 5) return { kind: 'message', note: row, text: body.text };
+  if (body?.type !== 4) return reject('context');
+  if (row.sender === account) {
+    if ('txId' in input) return reject('signature');
+    const proof = await verifyMember(input, member.signer, readAuth);
+    if (proof.kind === 'rejected') return proof;
+  }
+  return { kind: 'accept', note: row };
+}
+
+interface JoinReads {
+  readAuth: ReadAuth;
+  readRecords: (address: string) => Promise<ChatKeyRecords>;
+  readTransaction: (id: string) => Promise<Transaction | undefined>;
+}
+
+type JoinResult =
+  | Rejection
+  | { kind: 'retry'; account: string }
+  | { kind: 'allowed'; changed: string[] };
+
+// The record reader keeps its payment private. An independent lookup must
+// prove the signed fields too, since an indexer supplies both transaction IDs.
+function matchesRecord(tx: Transaction, account: string, record: V3Record) {
+  if (
+    tx.id !== record.txId ||
+    tx.sender !== account ||
+    tx.paymentTransaction?.receiver !== account ||
+    Number(tx.confirmedRound) !== record.round ||
+    Number(tx.intraRoundOffset) !== record.intra ||
+    !tx.note
+  )
+    return false;
+  const text = new TextDecoder().decode(tx.note);
+  if (!text.startsWith(KEY_REGISTRATION_PREFIX_V3)) return false;
+  try {
+    const bytes = decodeBase64(text.slice(KEY_REGISTRATION_PREFIX_V3.length));
+    const content = JSON.parse(new TextDecoder().decode(bytes));
+    return (
+      content.auth === record.auth &&
+      content.m === record.m &&
+      content.pk === record.pk
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function priorRegistration(
+  account: string,
+  signer: string,
+  create: AcceptedKeyNote,
+  reads: JoinReads
+) {
+  const { v3 } = await reads.readRecords(account);
+  let retry = false;
+  for (const record of v3) {
+    if (record.auth !== signer || !isEarlier(record, create)) continue;
+    const tx = await reads.readTransaction(record.txId);
+    if (!tx) {
+      retry = true;
+      continue;
+    }
+    if (!matchesRecord(tx, account, record)) continue;
+    const proof = await checkPaymentSignature(tx, signer);
+    if (proof === 'valid') return 'valid';
+    if (proof === 'unsupported') retry = true;
+  }
+  return retry ? 'retry' : 'invalid';
+}
+
+export async function checkListForJoin(
+  create: AcceptedCreate,
+  account: string,
+  reads: JoinReads
+): Promise<JoinResult> {
+  const changed: string[] = [];
+  if (!create.list.members.some((m) => m.account === account))
+    return reject('not-listed', account);
+  for (const member of create.list.members) {
+    const { account: address, signer } = member;
+    try {
+      if ((await reads.readAuth(address)) === signer) continue;
+      if (address === create.note.sender)
+        return reject('creator-changed', address);
+      if (address === account) return reject('own-changed', address);
+      const proof = await priorRegistration(
+        address,
+        signer,
+        create.note,
+        reads
+      );
+      if (proof === 'retry') return { kind: 'retry', account: address };
+      if (proof === 'invalid') return reject('unproven', address);
+      changed.push(address);
+    } catch {
+      return { kind: 'retry', account: address };
+    }
+  }
+  return { kind: 'allowed', changed };
+}
