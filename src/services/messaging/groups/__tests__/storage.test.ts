@@ -456,3 +456,56 @@ it('does not reopen a copied MIMIR update as a saved key', async () => {
   const copy = { ...create.note, note: row(change, 1).note, txId: change.id! };
   expect(reopenKeyNote(copy, ring, create).kind).toBe('rejected');
 });
+
+it('announces saved joins, creations and mute changes only after persistence', async () => {
+  const saved: storage.AccountGroups[] = [];
+  const stopThrowing = storage.onJoinedGroupsChanged(() => {
+    throw Error('listener failed');
+  });
+  const stop = storage.onJoinedGroupsChanged(() => {
+    saved.push(JSON.parse(disk.get('@messages/groups/account/' + b.addr)!));
+  });
+  try {
+    const edit = (change: (groups: storage.AccountGroups['groups']) => void) =>
+      storage.updateAccountGroups(b.addr, ({ groups }) => change(groups));
+    await edit((g) => {
+      g[a.addr] = { ...invited };
+    });
+    await edit((g) => {
+      g[a.addr].state = 'ignored';
+    });
+    expect(saved).toHaveLength(0);
+    const joined = await edit((g) => {
+      g[a.addr].state = 'joined';
+    });
+    const createdGroup = await edit((g) => {
+      g[outsider.addr] = { ...invited, creator: b.addr, state: 'joined' };
+    });
+    await edit((g) => {
+      g[a.addr].readTo = { round: 22, intra: 1 };
+    });
+    await edit((g) => {
+      g[a.addr].hidden = true;
+    });
+    const muted = await edit((g) => {
+      g[a.addr].muted = true;
+    });
+    const unmuted = await edit((g) => {
+      delete g[a.addr].muted;
+    });
+    writes.mockRejectedValueOnce(Error('disk full'));
+    await expect(
+      edit((g) => {
+        g[a.addr].muted = true;
+      })
+    ).rejects.toThrow('disk full');
+    stop();
+    await edit((g) => {
+      delete g[a.addr];
+    });
+    expect(saved).toEqual([joined, createdGroup, muted, unmuted]);
+  } finally {
+    stopThrowing();
+    stop();
+  }
+});

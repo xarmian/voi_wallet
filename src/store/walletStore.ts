@@ -45,6 +45,7 @@ import {
   notificationService,
   DEFAULT_NOTIFICATION_PREFERENCES,
 } from '@/services/notifications';
+import { refreshGroupSubscriptions } from '@/services/notifications/groupSubscriptions';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
 import { realtimeService } from '@/services/realtime';
 import { redactError } from '@/utils/logRedaction';
@@ -1239,20 +1240,32 @@ export const useWalletStore = create<WalletState>()(
           return { wallet, accountStates: nextAccountStates };
         });
 
-        if (
-          wallet &&
-          !wallet.accounts.some((a) => a.address === expected.address)
-        ) {
+        const stillHeld = wallet?.accounts.some(
+          (a) => a.address === expected.address
+        );
+        if (wallet && !stillHeld) {
           try {
             clearCachedKey(expected.address);
             await forgetAccountGroups(expected.address);
           } catch {
             console.warn('Failed to clear group data for deleted account');
           }
+          if (wallet.accounts.length) void refreshGroupSubscriptions();
+          else {
+            // The refresh takes an empty wallet for an unreadable one, so the
+            // rows of this account's groups would stay.
+            notificationService
+              .requestDeviceRowsClear()
+              .catch(() => console.warn('Failed to clear subscriptions'));
+          }
         }
 
         // Unsubscribe deleted account from notifications
-        if (addressToUnsubscribe && notificationService.getDeviceId()) {
+        if (
+          !stillHeld &&
+          addressToUnsubscribe &&
+          notificationService.getDeviceId()
+        ) {
           notificationService
             .unsubscribeAccount(addressToUnsubscribe)
             .catch((err) =>

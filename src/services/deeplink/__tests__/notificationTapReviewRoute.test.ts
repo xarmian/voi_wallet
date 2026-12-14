@@ -243,6 +243,22 @@ describe('a notification tap while a review is open', () => {
     expect(nav.navigate).toHaveBeenCalledTimes(1);
   });
 
+  it('holds a group tap during WalletConnect review and respects a review in Friends', async () => {
+    const tap = tapHandler();
+    snapshot = { head: { ref: { id: 1 } }, result: null };
+    await tap({ type: 'group' }, 'group');
+    await flush();
+    expect(nav.navigate).not.toHaveBeenCalled();
+    expect(Toast.show).not.toHaveBeenCalled();
+    root = [
+      mainWith('Settings', { Friends: ['MessagesInbox', 'KeyregConfirm'] }),
+    ];
+    snapshot = { head: null, result: null };
+    emitQueue();
+    await flush();
+    expectDropped();
+  });
+
   it('while the review host is showing a tap waits, then goes home once the queue is idle', async () => {
     const tap = tapHandler();
     // The service's own listeners; the wait adds none.

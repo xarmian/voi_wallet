@@ -62,6 +62,7 @@ export const CLEAR_WAIT_MS = 15000;
 
 const LOGGABLE_NOTIFICATION_TYPES: readonly string[] = [
   'message',
+  'group',
   'payment',
   'arc200',
   'arc72',
@@ -703,6 +704,47 @@ class NotificationService {
     );
   }
 
+  async subscribeGroups(addresses: string[], token: number): Promise<void> {
+    const epoch = wipeEpoch();
+    try {
+      const deviceId = this.deviceId;
+      const supabase = getSupabaseClient();
+      if (!deviceId || !supabase || !addresses.length) return;
+
+      const rows = [];
+      for (const group of new Set(addresses)) {
+        const address = this.validateAddress(group, 'subscribeGroups');
+        if (!address) continue;
+        rows.push(
+          this.buildSubscriptionRow(deviceId, address, {
+            ...DEFAULT_NOTIFICATION_PREFERENCES,
+            messages: true,
+            voiPayments: false,
+            blockRewards: false,
+            arc200Transfers: false,
+            arc72Transfers: false,
+            outgoingConfirmations: false,
+            priceAlerts: false,
+          })
+        );
+      }
+      if (!rows.length || !(await this.ensureDeviceRowsCleared())) return;
+      if (!isAccountSubscribeTokenCurrent(token) || wipedSince(epoch)) return;
+      const { error } = await this.trackRowInsert(
+        supabase
+          .schema('voiwallet')
+          .from('account_subscriptions')
+          .upsert(rows, {
+            onConflict: 'device_id,account_address',
+            ignoreDuplicates: true,
+          })
+      );
+      if (error) throw error;
+    } catch {
+      console.warn('Failed to subscribe groups');
+    }
+  }
+
   /**
    * Unsubscribe an account from notifications
    * @param address - Algorand address to unsubscribe (58-char format)
@@ -750,7 +792,7 @@ class NotificationService {
    * either in the wallet read or has no row in the list, so its new row stays.
    * The exception is an address that had a stale row and is added back between
    * the wallet read and the delete: the next launch gives it the defaults.
-   * @param readWalletAddresses - Every address in the wallet. Null, an empty
+   * @param readWalletAddresses - Wallet and wanted group addresses. Null, an empty
    *   list or a rejection means "unknown" and deletes nothing.
    * @param subscribeToken - See `subscribeAllAccounts`; also re-checked before
    *   each delete.
@@ -1015,7 +1057,10 @@ class NotificationService {
       .maybeSingle();
 
     if (error) {
-      console.warn('Failed to read notification subscription:', error);
+      console.warn(
+        'Failed to read notification subscription:',
+        redactError(error)
+      );
       return { state: 'error' };
     }
     if (!data) return { state: 'absent' };
@@ -1058,18 +1103,18 @@ class NotificationService {
     return { status, canAskAgain };
   }
 
-  // Private methods
-
   /**
    * Record that this device's rows must go, then start deleting them. Resolves
    * once the marker is stored, without waiting for the server; rejects when it
    * could not be stored. Without a device id the marker alone has the next
    * launch do it.
    */
-  private async requestDeviceRowsClear(): Promise<void> {
+  async requestDeviceRowsClear(): Promise<void> {
     await markUnsubscribePending();
     if (this.deviceId) void this.clearDeviceRows();
   }
+
+  // Private methods
 
   /**
    * True when no clear of this device's rows is pending, finishing a pending

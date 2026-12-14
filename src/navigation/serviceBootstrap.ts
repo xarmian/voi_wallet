@@ -11,6 +11,8 @@ import { DeepLinkService } from '@/services/deeplink';
 import { extensionDeepLinkHandler } from '@/services/deeplink/extensionHandler';
 import { isWalletConnectUri } from '@/services/walletconnect/utils';
 import { redactError, redactSensitiveForLog } from '@/utils/logRedaction';
+import { refreshGroupSubscriptions } from '@/services/notifications/groupSubscriptions';
+import { onJoinedGroupsChanged } from '@/services/messaging/groups/storage';
 import { notificationService } from '@/services/notifications';
 import {
   takeAccountSubscribeToken,
@@ -451,23 +453,13 @@ export const initializeServices = async ({
         } catch (error) {
           console.warn('Failed to subscribe accounts to notifications:', error);
         }
-        try {
-          // Then drop the rows of accounts no longer in the wallet. The
-          // confirmed read throws when the wallet cannot be read, so a failed
-          // read is never taken for an empty wallet.
-          await notificationService.removeStaleSubscriptions(async () => {
-            const wallet =
-              await MultiAccountWalletService.getCurrentWalletConfirmed();
-            return wallet?.accounts.map((account) => account.address) ?? null;
-          }, subscribeToken);
-        } catch (error) {
-          console.warn(
-            'Failed to remove stale notification subscriptions:',
-            redactError(error)
-          );
-        }
+        await refreshGroupSubscriptions(subscribeToken);
       })();
     }
+
+    const stopGroupRefresh = isSignerMode
+      ? undefined
+      : onJoinedGroupsChanged(() => void refreshGroupSubscriptions());
 
     // Hand the teardown to the effect via cleanupRef so its synchronous
     // return can run it on unmount. Returning it from this async function
@@ -480,6 +472,7 @@ export const initializeServices = async ({
         // would otherwise still perform its batched write. Done ahead of the
         // unregister calls so a throw there cannot skip it.
         invalidateAccountSubscribePasses();
+        stopGroupRefresh?.();
         stopRekeyRefill?.();
         if (wcService && onProposal) {
           wcService.off?.('session_proposal', onProposal);

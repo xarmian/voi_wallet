@@ -119,6 +119,46 @@ export async function readAccountGroups(
     }
   );
 }
+function joinedGroups(data: AccountGroups) {
+  return Object.entries(data.groups)
+    .filter(([, local]) => local.state === 'joined')
+    .map(([address, local]) => ({ address, muted: !!local.muted }));
+}
+
+export async function readJoinedGroups(accounts: string[]) {
+  const joined = new Map<string, ReturnType<typeof joinedGroups>>();
+  try {
+    for (const account of new Set(accounts)) {
+      // A missing record is empty. A damaged one must never cause a deletion.
+      const raw = await AsyncStorage.getItem(ACCOUNT_PREFIX + account);
+      if (raw === null) {
+        joined.set(account, []);
+        continue;
+      }
+      const data = parseAccount(JSON.parse(raw));
+      if (!data) return null;
+      joined.set(account, joinedGroups(data));
+    }
+    return joined;
+  } catch {
+    return null;
+  }
+}
+
+const listeners = new Set<() => void>();
+export function onJoinedGroupsChanged(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function unmutedGroups(data: AccountGroups) {
+  return joinedGroups(data)
+    .filter((g) => !g.muted)
+    .map((g) => g.address)
+    .sort()
+    .join(',');
+}
+
 export function updateAccountGroups(
   account: string,
   change: (data: AccountGroups) => AccountGroups | void
@@ -127,9 +167,20 @@ export function updateAccountGroups(
   return serialize(path, async (epoch) => {
     const data = await readAccountGroups(account);
     const before = JSON.stringify(data);
+    const unmuted = unmutedGroups(data);
     const clean = parseAccount(change(data) ?? data);
     if (!clean) throw Error('Invalid group state');
-    if (JSON.stringify(clean) !== before) await write(path, clean, epoch);
+    if (JSON.stringify(clean) === before) return clean;
+    await write(path, clean, epoch);
+    if (!wipedSince(epoch) && unmutedGroups(clean) !== unmuted) {
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch {
+          // A listener cannot undo a saved change.
+        }
+      }
+    }
     return clean;
   });
 }

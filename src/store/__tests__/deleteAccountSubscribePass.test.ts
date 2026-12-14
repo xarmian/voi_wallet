@@ -60,6 +60,7 @@ jest.mock('@/services/notifications', () => ({
   notificationService: {
     getDeviceId: () => mockGetDeviceId(),
     unsubscribeAccount: (address: string) => mockUnsubscribeAccount(address),
+    requestDeviceRowsClear: async () => {},
   },
   DEFAULT_NOTIFICATION_PREFERENCES: {},
 }));

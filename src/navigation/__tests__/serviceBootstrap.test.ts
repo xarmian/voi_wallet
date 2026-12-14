@@ -46,6 +46,7 @@ const mockExtensionDeepLinkHandler = {
   cleanup: jest.fn(),
 };
 const mockNotificationService = {
+  getDeviceId: () => 'device',
   initialize: jest.fn(async () => {}),
   registerPushToken: jest.fn(async () => null as string | null),
   subscribeAllAccounts: jest.fn(

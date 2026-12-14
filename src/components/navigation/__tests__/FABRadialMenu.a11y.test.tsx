@@ -5,6 +5,10 @@ import { fireEvent, render } from '@testing-library/react-native';
 import { FABRadialMenu } from '../FABRadialMenu';
 
 let mockUnreadCount = 0;
+let mockGroups = 0;
+jest.mock('@/store/groupsStore', () => ({
+  useGroupBadgeCount: () => mockGroups,
+}));
 
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: jest.fn() }),
@@ -54,7 +58,29 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 describe('FABRadialMenu accessibility', () => {
   beforeEach(() => {
     mockUnreadCount = 0;
+    mockGroups = 0;
   });
+
+  it.each([
+    [3, 2, 5],
+    [0, 2, 2],
+    [0, 0, 0],
+  ])(
+    'combines %i direct and %i group notifications on the badge and label',
+    async (direct, groups, total) => {
+      mockUnreadCount = direct;
+      mockGroups = groups;
+      const { getByTestId, queryByText } = await render(<FABRadialMenu />);
+      const badge = queryByText(/^\d+$/, { includeHiddenElements: true });
+      if (total) expect(badge).toHaveTextContent(String(total));
+      else expect(badge).toBeNull();
+      expect(getByTestId('fab-button').props.accessibilityLabel).toBe(
+        total
+          ? `Open actions menu, ${total} unread messages`
+          : 'Open actions menu'
+      );
+    }
+  );
 
   it('identifies the closed actions menu button', async () => {
     const { getByTestId } = await render(<FABRadialMenu />);

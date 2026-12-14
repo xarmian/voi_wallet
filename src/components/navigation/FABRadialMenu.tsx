@@ -35,6 +35,7 @@ import { FIT_ONE_LINE, useEnlargedText } from '@/hooks/useEnlargedText';
 import { springConfigs } from '@/utils/animations';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useActiveAccount } from '@/store/walletStore';
+import { useGroupBadgeCount } from '@/store/groupsStore';
 import { useTotalUnreadCount } from '@/store/messagesStore';
 import { useCurrentNetworkConfig } from '@/store/networkStore';
 import { visibleFabItems, type FabItemId } from '@/navigation/tabVisibility';
@@ -213,7 +214,7 @@ export const FABRadialMenu: React.FC = () => {
   const bottomOffset = fabBottomOffset(insets.bottom);
   const navigation = useNavigation<any>();
   const activeAccount = useActiveAccount();
-  const unreadCount = useTotalUnreadCount();
+  const unreadCount = useTotalUnreadCount() + useGroupBadgeCount();
   const [menuOpen, setMenuOpen] = useState(false);
 
   // Experimental feature flags
