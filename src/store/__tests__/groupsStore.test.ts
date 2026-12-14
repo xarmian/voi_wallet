@@ -93,8 +93,11 @@ import {
   useGroupInfo,
   useGroupInvites,
   useUnknownInviteCount,
-  useGroupBadgeCount,
+  useGroupUnreadCount,
 } from '../groupsStore';
+
+const useGroupBadgeCount = () =>
+  useGroupUnreadCount() + useGroupInvites('known').length;
 
 jest.setTimeout(30000);
 const state = useGroupsStore.getState;
@@ -721,7 +724,9 @@ it('replaces unreadable notes with text once the missing update arrives, then dr
   expect(thread().unknown).toBe(true);
   expect(thread().unreadable).toHaveLength(0);
   expect(thread().messages.map((m) => m.text)).toEqual([text]);
-  expect(thread().keyChanges).toMatchObject([{ changed: [] }]);
+  expect(thread().keyChanges).toMatchObject([
+    { sender: a.addr, txId: change.id },
+  ]);
   const future = row(payment('voi-grp:v2:AAAA', group, a.addr, a, 30), 5);
   for (let i = 0; i < 1000; i++)
     rows.push({ ...future, txid: 'future' + i, id: i + 5 });
@@ -882,8 +887,8 @@ describe('sending', () => {
     await expect(work).rejects.toBeInstanceOf(MessageFeeChangedError);
     await expect(work).rejects.toThrow(/group key was updated/);
     await state().refresh();
-    expect(thread().leftOut).toEqual([c.addr]);
-    expect(thread().keyChanges).toMatchObject([{ changed: [c.addr] }]);
+    expect((await state().quote(group)).leftOut).toEqual([c.addr]);
+    expect(thread().keyChanges).toMatchObject([{ sender: b.addr }]);
     expect(thread().outgoing[0].status).toBe('failed');
   });
   it('passes through a pending key update without sending a message', async () => {

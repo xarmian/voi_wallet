@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getEnvoi } from '@/services/envoi';
 import { useFriendsStore } from '@/store/friendsStore';
 import { useWalletStore } from '@/store/walletStore';
+import { safeDappText } from '@/utils/dappText';
 import { formatAddress } from '@/utils/address';
 
 export function useMemberNames(addresses: string[]) {
@@ -9,8 +10,13 @@ export function useMemberNames(addresses: string[]) {
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const [remote, setRemote] = useState(new Map<string, string>());
   const names = new Map<string, string>();
-  for (const a of accounts ?? []) if (a.label) names.set(a.address, a.label);
-  for (const f of friends) if (f.envoiName) names.set(f.address, f.envoiName);
+  for (const { address, label } of [
+    ...(accounts ?? []),
+    ...friends.map((f) => ({ address: f.address, label: f.envoiName })),
+  ]) {
+    const saved = safeDappText(label);
+    if (saved) names.set(address, saved);
+  }
   const query = JSON.stringify(
     [...new Set(addresses)].filter((a) => !names.has(a)).sort()
   );
@@ -24,7 +30,7 @@ export function useMemberNames(addresses: string[]) {
         setRemote((old) => {
           const next = new Map(old);
           results.forEach((record, address) => {
-            if (record?.name) next.set(address, record.name);
+            next.set(address, safeDappText(record?.name));
           });
           return next;
         });
@@ -34,6 +40,13 @@ export function useMemberNames(addresses: string[]) {
       active = false;
     };
   }, [query]);
-  return (address: string) =>
-    names.get(address) ?? remote.get(address) ?? formatAddress(address);
+  // Only a name this wallet saved stands alone: others can look alike.
+  return (address: string, options?: { bare?: boolean; found?: string }) => {
+    const saved = names.get(address);
+    if (saved) return saved;
+    const short = formatAddress(address);
+    const other = safeDappText(options?.found) || remote.get(address);
+    if (!other) return short;
+    return options?.bare ? other : `${other} (${short})`;
+  };
 }

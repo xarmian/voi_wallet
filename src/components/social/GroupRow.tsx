@@ -7,6 +7,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Theme } from '@/constants/themes';
 import type { GroupRow as Row } from '@/store/groupsStore';
+import { safeDappText } from '@/utils/dappText';
 import { GroupAvatar } from './GroupAvatar';
 import { SwipeReveal } from './SwipeReveal';
 
@@ -29,9 +30,9 @@ export function GroupRow({
   const draft = row.outgoing.at(-1);
   const preview =
     draft && (!last || draft.attemptedAt >= last.time)
-      ? `You: ${draft.text}`
+      ? `You: ${safeDappText(draft.text)}`
       : last
-        ? `${last.direction === 'sent' ? 'You' : name(last.sender)}: ${last.text}`
+        ? `${last.direction === 'sent' ? 'You' : name(last.sender)}: ${safeDappText(last.text)}`
         : row.members
           ? 'No messages yet'
           : row.failed

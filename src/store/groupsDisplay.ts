@@ -37,10 +37,9 @@ export interface GroupRow extends Details {
   createRound: number;
   messages: (Line & { text: string; direction: 'sent' | 'received' })[];
   joins: Line[];
-  keyChanges: (Line & { changed: string[] })[];
+  keyChanges: Line[];
   unreadable: Line[];
   unknown: boolean;
-  leftOut: string[];
   olderDropped: boolean;
   latestActivity: number;
   newest?: ChatKeyPosition;
@@ -89,7 +88,6 @@ export function localRow(
     keyChanges: [],
     unreadable: [],
     unknown: false,
-    leftOut: [],
     olderDropped: false,
     latestActivity: 0,
     loading: true,
@@ -113,27 +111,6 @@ export function openedRow(
   row: GroupRow
 ): GroupRow {
   const { messages, accepts, unreadable, unknown, olderDropped, newest } = live;
-  const { members } = live.create.list;
-  const keys = live.keys.slice().sort((a, b) => order(a.note, b.note));
-  const latest = keys.at(-1)!;
-  const leftOut =
-    latest.kind === 'opened'
-      ? members
-          .filter((_, i) => !latest.keys[i].some(Boolean))
-          .map((m) => m.account)
-      : [];
-  const keyChanges = keys.slice(1).map((key, index) => {
-    const before = keys[index];
-    const changed =
-      key.kind === 'opened' && before.kind === 'opened'
-        ? members
-            .filter((_, i) =>
-              key.keys[i].some((byte, j) => byte !== before.keys[i][j])
-            )
-            .map((m) => m.account)
-        : [];
-    return { ...line(key.note), changed };
-  });
   const ids = new Set(messages.map((m) => m.note.txId));
   return {
     ...row,
@@ -150,9 +127,11 @@ export function openedRow(
       .sort(order),
     joins: accepts.map(line).sort(order),
     unreadable: unreadable.map(line).sort(order),
-    keyChanges,
+    keyChanges: live.keys
+      .slice(1)
+      .map((key) => line(key.note))
+      .sort(order),
     unknown,
-    leftOut,
     olderDropped: !!olderDropped,
     newest: newest && { round: newest.round, intra: newest.intra },
     latestActivity: newest?.time ?? live.create.note.time,

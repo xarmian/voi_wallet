@@ -7,7 +7,8 @@ import { FABRadialMenu } from '../FABRadialMenu';
 let mockUnreadCount = 0;
 let mockGroups = 0;
 jest.mock('@/store/groupsStore', () => ({
-  useGroupBadgeCount: () => mockGroups,
+  useGroupInvites: () => [],
+  useGroupUnreadCount: () => mockGroups,
 }));
 
 jest.mock('@react-navigation/native', () => ({

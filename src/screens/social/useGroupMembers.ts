@@ -86,7 +86,7 @@ export function useGroupMembers(address: string, ready: boolean) {
   const accounts = choices.map((c) => c.address);
   const resolve = useMemberNames(accounts);
   const name = (a: string) =>
-    choices.find((c) => c.address === a)?.name || resolve(a);
+    resolve(a, { found: choices.find((c) => c.address === a)?.name });
   const signers = new Map<string, string>();
   const people = choices.map((choice) => {
     let error = choice.error;

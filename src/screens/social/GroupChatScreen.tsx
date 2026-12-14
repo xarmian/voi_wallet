@@ -51,8 +51,16 @@ function GroupChat({ group, address, ready }: GroupProps) {
     ready ? (row?.members?.map((m) => m.account) ?? []) : []
   );
   const [showInfo, setShowInfo] = useState(false);
-  const { registration, sender, send, sending, fee, feeNote, refresh } =
-    useGroupComposer(row, ready, name);
+  const {
+    registration,
+    sender,
+    send,
+    sending,
+    fee,
+    feeNote,
+    refresh,
+    leftOut,
+  } = useGroupComposer(row, ready, name);
   const lines = useMemo(
     () => (row?.members ? groupTimeline(row, address) : []),
     [row, address]
@@ -82,19 +90,15 @@ function GroupChat({ group, address, ready }: GroupProps) {
       }
       case 'created':
         return (
-          <GroupSystemLine
-            singleLine
-          >{`${name(item.sender)} created the group`}</GroupSystemLine>
+          <GroupSystemLine>{`${name(item.sender)} created the group`}</GroupSystemLine>
         );
       case 'joined':
         return (
-          <GroupSystemLine
-            singleLine
-          >{`${name(item.sender)} joined`}</GroupSystemLine>
+          <GroupSystemLine>{`${name(item.sender)} joined`}</GroupSystemLine>
         );
-      case 'changed':
+      case 'updated':
         return (
-          <GroupSystemLine>{`${name(item.sender)} changed keys. New messages are sealed with a new key.`}</GroupSystemLine>
+          <GroupSystemLine>{`${name(item.sender)} updated the group's key.`}</GroupSystemLine>
         );
       case 'unknown':
         return <GroupSystemLine>Update the app to see this.</GroupSystemLine>;
@@ -155,12 +159,12 @@ function GroupChat({ group, address, ready }: GroupProps) {
               navigation.navigate('MessagesInbox', undefined, { pop: true })
             }
           />
-          {row.leftOut.length > 0 && (
+          {leftOut.length > 0 && (
             <ScrollView
               style={styles.warnings}
               contentContainerStyle={styles.warningContent}
             >
-              {row.leftOut.map((a) => (
+              {leftOut.map((a) => (
                 <Text key={a} style={styles.warning}>
                   {name(a)} changed keys and hasn&apos;t updated chat yet. They
                   can&apos;t read new messages until they do.

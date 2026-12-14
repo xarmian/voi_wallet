@@ -49,7 +49,7 @@ export function compareKeys(
   auth: ReadonlyMap<string, string>
 ):
   | Blocked
-  | { kind: 'send'; key: SendKey }
+  | { kind: 'send'; key: SendKey; keys: Uint8Array[] }
   | { kind: 'update'; keys: Uint8Array[] } {
   const count = latest.kind === 'opened' ? latest.keys.length : latest.count;
   if (states.length !== count)
@@ -65,7 +65,7 @@ export function compareKeys(
     needed.keys.every((key, i) => nacl.verify(key, latest.keys[i]))
   ) {
     const send = keyToSendUnder(latest, auth);
-    if (send) return { kind: 'send', key: send };
+    if (send) return { kind: 'send', key: send, keys: needed.keys };
   }
   return { kind: 'update', keys: needed.keys };
 }

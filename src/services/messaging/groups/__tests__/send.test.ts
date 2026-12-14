@@ -39,6 +39,7 @@ import { deriveChatKey } from '../../chatKeys';
 import { createKeyRegistrationNote } from '../../keyRegistry';
 import { messagingNetworkId } from '../../messagingNetwork';
 import * as proofs from '../../txnProof';
+import { checkSend } from '../sendReads';
 import * as sendKeys from '../sendKey';
 import { MessageFeeChangedError } from '../../types';
 import { GroupService } from '..';
@@ -311,7 +312,7 @@ it('signs one zero payment under the original key when nobody changed', async ()
   expect(await prepare()).toEqual({
     total: 1000n,
     needsUpdate: false,
-    changed: [],
+    leftOut: [],
   });
   expect(sign).not.toHaveBeenCalled();
   await send();
@@ -425,7 +426,7 @@ it.each(['create', 'update'])(
     register(a, outsider, 23, derive(a));
     expect(await prepare()).toEqual({
       total: 2000n,
-      changed: [],
+      leftOut: [],
       needsUpdate: true,
     });
     const keys = (await readGroup(group))!.file.keyUpdates;
@@ -472,12 +473,12 @@ it('never uses an update supplied by MIMIR or planted in a saved chunk after res
   await send();
   expectMessage(key, 1);
 });
-it('names the member and seals the update to the new key before sending', async () => {
+it('keeps a current member included and seals the update to the new key before sending', async () => {
   await setup();
   register(c, outsider, 25);
   expect(await prepare()).toEqual({
     total: 2000n,
-    changed: [c.addr],
+    leftOut: [],
     needsUpdate: true,
   });
   await send(2000n);
@@ -516,7 +517,7 @@ it('replaces a closed newest update even when an earlier key matches', async () 
   expect(await prepare()).toEqual({
     total: 2000n,
     needsUpdate: true,
-    changed: [],
+    leftOut: [],
   });
   await send(2000n);
   updated();
@@ -755,7 +756,7 @@ it('rechecks the total after preparation and signs neither payment on a rise', a
   expect(await prepare()).toEqual({
     total: 2006n,
     needsUpdate: true,
-    changed: [a.addr, c.addr],
+    leftOut: [a.addr, c.addr],
   });
 });
 it('checks the exact per-byte total before signing an update', async () => {
@@ -1068,7 +1069,7 @@ it.each([8, 16])(
     expect(await prepare()).toEqual({
       total: price + 3000n,
       needsUpdate: true,
-      changed: [own],
+      leftOut: [],
     });
     await send(price + 3000n);
     expect(signed().txn.fee).toBe(price);
@@ -1375,3 +1376,25 @@ it('sends without a rekeyed member whose new registration signature is refused',
   expect(updated().keys[2]).toEqual(bytes(0));
   expect(submit).toHaveBeenCalledTimes(2);
 });
+
+it.each(['current', 'out-of-date', 'unchecked'] as const)(
+  'quotes exclusions from the checked %s registration before and after an update',
+  async (kind) => {
+    await setup();
+    if (kind === 'current') register(c, outsider, 25);
+    else {
+      signers.set(c.addr, outsider.addr);
+      if (kind === 'unchecked') inventMultisig(outsider.addr);
+    }
+    const leftOut = kind === 'current' ? [] : [c.addr];
+    const before = await checkSend(own, group, 0);
+    expect(before.states[2].kind).toBe(kind);
+    expect(before.quote).toEqual({ total: 2000n, needsUpdate: true, leftOut });
+    await send(2000n);
+    expect((await checkSend(own, group, 0)).quote).toEqual({
+      total: 1000n,
+      needsUpdate: false,
+      leftOut,
+    });
+  }
+);

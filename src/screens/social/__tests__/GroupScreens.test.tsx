@@ -1,9 +1,13 @@
 import React from 'react';
+import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { formatAddress } from '@/utils/address';
+import ChatScreen from '../ChatScreen';
 import GroupChatScreen from '../GroupChatScreen';
 import GroupInviteScreen from '../GroupInviteScreen';
 import GroupInfoScreen from '../GroupInfoScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
-import { Alert } from 'react-native';
+import { Alert, Dimensions } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/contexts/ThemeContext';
@@ -45,12 +49,14 @@ const mockNav = {
   isFocused: () => true,
 };
 let mockAddress = 'G';
+let mockFocus = 0;
+let mockChat: object | undefined;
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
-  useRoute: () => ({ params: { groupAddress: mockAddress } }),
+  useRoute: () => ({ params: mockChat ?? { groupAddress: mockAddress } }),
   useNavigation: () => mockNav,
   useFocusEffect: (effect: () => void) =>
-    require('react').useEffect(effect, [effect]),
+    require('react').useEffect(effect, [effect, mockFocus]),
 }));
 jest.mock('@/services/secure/AccountSecureStorage', () => ({
   AccountSecureStorage: { probeSecretPresenceStrict: async () => true },
@@ -89,6 +95,8 @@ const mockOwn = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
+    getMessageFee: async () => 1000n,
+    fetchMessages: async () => ({ messages: [], confirmedIds: [] }),
     isKeyRegistered: async () => true,
     getKeyRing: async (accountAddress: string) => ({
       accountAddress,
@@ -107,6 +115,7 @@ jest.mock('@/services/messaging', () => ({
     }),
     clearKeyCache: () => {},
   },
+  readChatKeyState: async () => ({ kind: 'current' }),
   checkPendingRegistration: async () => 'none',
 }));
 let mockLocal: Record<string, LocalGroup>;
@@ -175,11 +184,12 @@ const screens = {
   chat: GroupChatScreen,
   info: GroupInfoScreen,
   inbox: MessagesInboxScreen,
+  fab: FABRadialMenu,
+  direct: ChatScreen,
 };
-async function mount(which: keyof typeof screens) {
-  mockAddress = which === 'invite' ? 'I' : 'G';
+function tree(which: keyof typeof screens) {
   const Screen = screens[which];
-  return render(
+  return (
     <SafeAreaProvider
       initialMetrics={{
         frame: { x: 0, y: 0, width: 375, height: 800 },
@@ -192,7 +202,12 @@ async function mount(which: keyof typeof screens) {
     </SafeAreaProvider>
   );
 }
+async function mount(which: keyof typeof screens) {
+  mockAddress = which === 'invite' ? 'I' : 'G';
+  return render(tree(which));
+}
 beforeEach(() => {
+  mockChat = undefined;
   mockOffline = false;
   mockFalcon = false;
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -236,7 +251,7 @@ beforeEach(() => {
     I: { creator: 'A', state: 'invited', createRound: 2 },
   };
   mockBlocked = [];
-  mockService.syncGroup.mockImplementation(async () => live('G'));
+  mockService.syncGroup.mockImplementation(async (_, id) => live(id));
   mockService.syncAccount.mockImplementation(async (_, options) => {
     for (const [id, entry] of Object.entries(mockLocal)) {
       if (entry.state === 'joined') options.onGroup(live(id), entry);
@@ -248,7 +263,7 @@ beforeEach(() => {
   mockService.prepareSend.mockResolvedValue({
     needsUpdate: false,
     total: 1000n,
-    changed: [],
+    leftOut: [],
   });
   mockService.openInvite.mockImplementation(async (_, id, onOpen) => {
     onOpen(live(id));
@@ -281,7 +296,7 @@ it.each([
   [{ kind: 'rejected', reason: 'own-changed' }, own],
   [
     { kind: 'rejected', reason: 'unproven', account: 'B' },
-    "This group lists a key for Bob that isn't theirs, so you can't join it.",
+    "This group lists a key for Bob (B) that isn't theirs, so you can't join it.",
   ],
   [{ kind: 'rejected', reason: 'wrap' }, cannot],
   [
@@ -306,11 +321,11 @@ it('warns about strangers and confirms before blocking', async () => {
   expect(
     v.getByText("You don't know this account. Check who it is before you join.")
   ).toBeTruthy();
-  await fireEvent.press(v.getByLabelText('Block Bob'));
+  await fireEvent.press(v.getByLabelText('Block Bob (B)'));
   expect(mockBlocked).toEqual([]);
   const [title, body, buttons] = jest.mocked(Alert.alert).mock.calls[0];
   expect([title, body].join(' ')).toBe(
-    "Block Bob? You won't see group invites from this account again. They aren't told, and you can still message each other."
+    "Block Bob (B)? You won't see group invites from this account again. They aren't told, and you can still message each other."
   );
   await act(async () => {
     buttons!.find((b) => b.style === 'destructive')!.onPress!();
@@ -329,7 +344,7 @@ it('shows the member list and price, joins once and waits without a second Join'
     'Alice invited you to Picnic',
     '2 of 3 people must approve',
     'Changed signing key',
-    'Bob',
+    'Bob (B)',
     "If you join, your account's key is one of the 3 that can approve for this group. Joining costs 0.001 VOI.",
   ])
     expect(v.getByText(text)).toBeTruthy();
@@ -376,11 +391,15 @@ it('requires another Join press at the higher price', async () => {
 });
 it.each([
   [false, [], 'Each message costs 0.002 VOI'],
-  [true, ['A'], 'This message costs 0.002 VOI, because Alice changed keys.'],
+  [
+    true,
+    ['A'],
+    "This message costs 0.002 VOI, because the group's key needs an update.",
+  ],
   [
     true,
     ['A', 'B'],
-    'This message costs 0.002 VOI, because 2 people changed keys.',
+    "This message costs 0.002 VOI, because the group's key needs an update.",
   ],
   [
     true,
@@ -388,11 +407,11 @@ it.each([
     "This message costs 0.002 VOI, because the group's key needs an update.",
   ],
 ] as const)(
-  'quotes once for %s %j, then again on key or exclusion changes',
-  async (needsUpdate, changed, copy) => {
+  'quotes once for %s %j, then again on a key update',
+  async (needsUpdate, leftOut, copy) => {
     mockService.prepareSend.mockResolvedValue({
       needsUpdate,
-      changed,
+      leftOut,
       total: 2000n,
     });
     const v = await mount('chat');
@@ -403,15 +422,11 @@ it.each([
       'hello'
     );
     expect(mockService.prepareSend).toHaveBeenCalledTimes(count);
-    await patch({ keyChanges: [{ ...note(6), changed: ['A'] }] });
+    await patch({ keyChanges: [note(6)] });
     expect(mockService.prepareSend).toHaveBeenCalledTimes(count + 1);
-    await patch({ leftOut: ['B'] });
-    expect(mockService.prepareSend).toHaveBeenCalledTimes(count + 2);
-    expect(
-      v.getByText(
-        "Bob changed keys and hasn't updated chat yet. They can't read new messages until they do."
-      )
-    ).toBeTruthy();
+    expect(v.queryAllByText(/changed keys and hasn't/)).toHaveLength(
+      leftOut.length
+    );
   }
 );
 it('keeps the failed text and retries only after another press at the changed fee', async () => {
@@ -454,14 +469,12 @@ it('sorts events, names senders, groups only adjacent misses and marks truncated
     unknown: true,
     unreadable: [note(2), note(4), note(5)],
     joins: [note(6, 'B')],
-    keyChanges: [{ ...note(7), changed: ['B'] }],
+    keyChanges: [note(7)],
   });
   expect(v.getByText('Alice')).toBeTruthy();
   expect(v.getByText('Alice created the group')).toBeTruthy();
-  expect(v.getByText('Bob joined')).toBeTruthy();
-  expect(
-    v.getByText('Bob changed keys. New messages are sealed with a new key.')
-  ).toBeTruthy();
+  expect(v.getByText('Bob (B) joined')).toBeTruthy();
+  expect(v.getByText("Alice updated the group's key.")).toBeTruthy();
   expect(v.getByText('Update the app to see this.')).toBeTruthy();
   expect(
     v.getByText("Older messages aren't kept on this device.")
@@ -500,7 +513,7 @@ it.each([
   ],
   [
     new GroupMemberUncheckedError('B'),
-    "Bob's chat key can't be checked on this device. Nothing was sent.",
+    "Bob (B)'s chat key can't be checked on this device. Nothing was sent.",
   ],
   [
     new Error('read failed'),
@@ -572,9 +585,9 @@ it('orders invites and mixed threads, expands unknown invites and searches by gr
   ).toEqual(['Alice invited you to Picnic', toggle, 'First', 'Garden', 'Last']);
   expect(v.getByLabelText(/Garden.*Alice: Welcome.*1 unread/)).toBeTruthy();
   expect(v.getByText("Older invites aren't shown.")).toBeTruthy();
-  expect(v.queryByText(/Bob invited/)).toBeNull();
+  expect(v.queryByText(/Bob \(B\) invited/)).toBeNull();
   await fireEvent.press(v.getByText(toggle));
-  expect(v.getByText(/Bob invited/)).toBeTruthy();
+  expect(v.getByText(/Bob \(B\) invited/)).toBeTruthy();
   const search = v.getByPlaceholderText('Search conversations');
   for (const query of ['gard', 'BOB', 'Main']) {
     await fireEvent.changeText(search, query);
@@ -599,9 +612,10 @@ it('hides and unhides groups and exposes ignored invites and blocked senders', a
   const v = await mount('inbox');
   const change = async (action: string) => {
     await fireEvent(v.getByText('Garden'), 'longPress');
-    const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)![2]!;
+    const [title, , buttons] = jest.mocked(Alert.alert).mock.calls.at(-1)!;
+    expect(title).toBe(`${action} group?`);
     await act(async () => {
-      buttons.find((b) => b.text?.startsWith(action))!.onPress!();
+      buttons!.find((b) => b.text?.startsWith(action))!.onPress!();
     });
   };
   await change('Hide');
@@ -609,7 +623,7 @@ it('hides and unhides groups and exposes ignored invites and blocked senders', a
   await fireEvent.press(v.getByLabelText('Show hidden conversations'));
   expect(v.getByText('Ignored')).toBeTruthy();
   expect(v.getByText('Blocked from inviting you')).toBeTruthy();
-  expect(v.getByText('Bob')).toBeTruthy();
+  expect(v.getByText('Bob (B)')).toBeTruthy();
   await fireEvent.press(v.getByText('Unblock'));
   expect(mockBlocked).toEqual([]);
   await change('Unhide');
@@ -700,7 +714,7 @@ it('keeps the draft through fee lookup failure and refuses a send before a price
   const v = await mount('chat');
   expect(
     v.getByText(
-      "Bob's chat key can't be checked on this device. Nothing was sent."
+      "Bob (B)'s chat key can't be checked on this device. Nothing was sent."
     )
   ).toBeTruthy();
   await fireEvent.changeText(
@@ -726,6 +740,8 @@ it('uses the own key banner for a previous version of the chat key', async () =>
   expect(v.getByLabelText('Send message')).toBeDisabled();
 });
 it('uses one line for late names, preserves the draft and shows the group disclosure', async () => {
+  const window = Dimensions.get('window');
+  Dimensions.set({ window: { ...window, width: 375, fontScale: 1 } });
   let resolve!: (names: Map<string, { name: string }>) => void;
   mockNames.mockReturnValueOnce(
     new Promise((done) => {
@@ -742,7 +758,13 @@ it('uses one line for late names, preserves the draft and shows the group disclo
   );
   const long = 'Bob'.repeat(32);
   await act(async () => resolve(new Map([['B', { name: long }]])));
-  expect(v.getByText(long).props.numberOfLines).toBe(1);
+  const sender = v.getByText(/^Bob.*\(B\)$/);
+  const lines = sender.props.numberOfLines;
+  await act(async () => Dimensions.set({ window }));
+  expect(v.getByText(/^Bob.*\(B\)$/).props.numberOfLines).toBeUndefined();
+  expect(lines).toBe(1);
+  expect(sender.props.ellipsizeMode).toBe('head');
+  expect(v.getByLabelText(/^Bob.*\(B\): <hello>/)).toBeTruthy();
   expect(v.getByText('<hello>')).toBeTruthy();
   expect(v.getByDisplayValue('draft')).toBeTruthy();
   await fireEvent.press(v.getByLabelText('Show messaging info'));
@@ -870,7 +892,319 @@ it('shows each received sender and merges events by round and position', async (
   });
   expect(
     v
-      .getAllByText(/^(first|second|Bob joined|Alice|Bob)$/)
+      .getAllByText(/^(first|second|Bob \(B\) joined|Alice|Bob \(B\))$/)
       .map((t) => t.props.children)
-  ).toEqual(['Bob', 'second', 'Bob joined', 'Alice', 'first']);
+  ).toEqual(['Bob (B)', 'second', 'Bob (B) joined', 'Alice', 'first']);
 });
+
+it('distinguishes a same-named inviter from a saved friend in the title and roster', async () => {
+  mockLocal.I.creator = 'B';
+  mockNames.mockResolvedValue(new Map([['B', { name: 'A\u200blice\u202e' }]]));
+  const v = await mount('invite');
+  expect(v.getByText('Alice (B) invited you to Picnic')).toBeTruthy();
+  expect(v.getByText('Alice')).toBeTruthy();
+  expect(v.getByText('Alice (B)')).toBeTruthy();
+});
+
+it('distinguishes same-named senders on bubbles and system lines', async () => {
+  mockNames.mockResolvedValue(new Map([['B', { name: 'Alice' }]]));
+  const v = await mount('chat');
+  await patch({
+    messages: [
+      ...group().messages,
+      { ...note(5, 'B'), direction: 'received', text: 'Hi' },
+    ],
+    joins: [note(4, 'B')],
+  });
+  expect(v.getByText('Alice created the group')).toBeTruthy();
+  expect(v.getByText('Alice (B) joined')).toBeTruthy();
+  expect(v.getByText('Alice')).toBeTruthy();
+  expect(v.getByText('Alice (B)')).toBeTruthy();
+});
+
+it.each([
+  ['Al\u202eice\u200b', 'Al ice (B)'],
+  ['W'.repeat(200), 'W'.repeat(60) + ' (B)'],
+  ['\u200b\u202e\u200d', 'B'],
+  [42, 'B'],
+] as const)(
+  'uses a safe name and address in the roster, and the bare name for the chat, case %#',
+  async (value, expected) => {
+    mockNames.mockResolvedValue(new Map([['B', { name: value }]]));
+    const v = await mount('info');
+    const member = v.getByLabelText(expected + ", Hasn't joined");
+    expect(
+      v.getAllByText(expected).some((t) => t.props.numberOfLines === undefined)
+    ).toBe(true);
+    await fireEvent.press(member);
+    expect(mockNav.navigate).toHaveBeenCalledWith('Chat', {
+      friendAddress: 'B',
+      friendEnvoiName: expected.replace(/ \(B\)$/, ''),
+    });
+  }
+);
+
+it('cleans saved labels and friend names without adding addresses', async () => {
+  const wallet = useWalletStore.getState().wallet!;
+  useWalletStore.setState({
+    wallet: {
+      ...wallet,
+      accounts: [{ ...wallet.accounts[0], label: 'M\u200bain' }],
+    },
+  });
+  useFriendsStore.setState({
+    friends: [
+      { ...useFriendsStore.getState().friends[0], envoiName: 'A\u202elice' },
+    ],
+  });
+  const v = await mount('info');
+  expect(v.getByText('Main')).toBeTruthy();
+  expect(v.getByText('A lice')).toBeTruthy();
+});
+
+it('uses the short address even after a long remote name in the thread', async () => {
+  const sender = makeAddress('sender');
+  const suffix = '(' + formatAddress(sender) + ')';
+  mockNames.mockResolvedValue(new Map([[sender, { name: 'W'.repeat(200) }]]));
+  const v = await mount('chat');
+  await patch({
+    members: [...members, { account: sender, signer: sender }],
+    joins: [note(4, sender)],
+    messages: [{ ...note(5, sender), direction: 'received', text: 'Hi' }],
+  });
+  const joined = v.getByText('W'.repeat(60) + ' ' + suffix + ' joined');
+  expect(joined.props.numberOfLines).toBeUndefined();
+  const bubble = v.getByText(/^W.*\)$/);
+  expect(bubble.props.children.endsWith(suffix)).toBe(true);
+  expect(bubble.props.ellipsizeMode).toBe('head');
+});
+
+it('cleans both incoming and outgoing group previews and omits only the preview address', async () => {
+  mockNames.mockResolvedValue(new Map([['B', { name: 'B\u200bob' }]]));
+  const v = await mount('inbox');
+  await patch({
+    messages: [
+      { ...note(5, 'B'), direction: 'received', text: 'Hi\u202eth\u200bere' },
+    ],
+  });
+  expect(v.getByLabelText(/Garden, Bob: Hi there,/)).toBeTruthy();
+  await fireEvent.changeText(
+    v.getByPlaceholderText('Search conversations'),
+    'bob'
+  );
+  expect(v.getByText('Bob: Hi there')).toBeTruthy();
+  await patch({
+    outgoing: [
+      {
+        id: 'draft',
+        text: '\u202eDr\u200baft',
+        attemptedAt: 6000,
+        status: 'pending',
+      },
+    ],
+  });
+  expect(v.getByText('You: Draft')).toBeTruthy();
+});
+
+const status = "Changed keys and hasn't updated chat yet";
+const warning =
+  "Bob (B) changed keys and hasn't updated chat yet. They can't read new messages until they do.";
+function posted(...entries: number[]) {
+  mockService.syncGroup.mockImplementation(async () => {
+    const data = live('G');
+    return {
+      ...data,
+      keys: [1, ...entries].map((value, i) => ({
+        ...data.create,
+        kind: 'opened',
+        note: note(i + 1),
+        keys: [1, 1, value].map((byte) => new Uint8Array(32).fill(byte)),
+      })),
+    };
+  });
+}
+it('credits the poster once per update even for zero, unrelated and unchanged entries', async () => {
+  posted(0, 79, 79);
+  const v = await mount('chat');
+  expect(v.queryByText(/changed keys/)).toBeNull();
+  expect(v.getAllByText("Alice updated the group's key.")).toHaveLength(3);
+});
+it.each([0, 79])(
+  'ignores a posted entry of %i for a current member',
+  async (value) => {
+    posted(value);
+    const v = await mount('chat');
+    expect(v.queryByText(/changed keys/)).toBeNull();
+    expect(v.getByText("Alice updated the group's key.")).toBeTruthy();
+    await v.unmount();
+    const info = await mount('info');
+    expect(info.queryByText(status)).toBeNull();
+    expect(info.getByLabelText("Bob (B), Hasn't joined")).toBeTruthy();
+  }
+);
+it.each([true, false])(
+  'shows the checked exclusion in both screens when already omitted is %s',
+  async (already) => {
+    posted(already ? 0 : 1);
+    mockService.prepareSend.mockResolvedValue({
+      total: 1000n,
+      needsUpdate: !already,
+      leftOut: ['B', 'ME'],
+    });
+    const v = await mount('chat');
+    expect(v.getByText(warning)).toBeTruthy();
+    expect(v.queryByText(/^Main changed/)).toBeNull();
+    await v.unmount();
+    mockService.prepareSend.mockResolvedValue({
+      total: 1000n,
+      needsUpdate: !already,
+      leftOut: ['B'],
+    });
+    const info = await mount('info');
+    expect(info.getByLabelText('Bob (B), ' + status)).toBeTruthy();
+    mockService.prepareSend.mockResolvedValue({
+      total: 1000n,
+      needsUpdate: true,
+      leftOut: [],
+    });
+    mockFocus++;
+    await info.rerender(tree('info'));
+    expect(info.queryByText(status)).toBeNull();
+    expect(info.getByText("Hasn't joined")).toBeTruthy();
+  }
+);
+it('drops a previous info status when the focus quote fails', async () => {
+  posted(0);
+  mockService.prepareSend.mockResolvedValue({
+    total: 1000n,
+    needsUpdate: false,
+    leftOut: ['B'],
+  });
+  const v = await mount('info');
+  expect(v.getByText(status)).toBeTruthy();
+  mockService.prepareSend.mockRejectedValue(Error());
+  mockFocus++;
+  await v.rerender(tree('info'));
+  expect(v.queryByText(status)).toBeNull();
+  expect(v.getByText("Hasn't joined")).toBeTruthy();
+});
+it('keeps the last exclusion through a pending and failed quote until a successful retry', async () => {
+  mockService.prepareSend.mockResolvedValue({
+    total: 1000n,
+    needsUpdate: false,
+    leftOut: ['B'],
+  });
+  const v = await mount('chat');
+  expect(v.getByText(warning)).toBeTruthy();
+  let reject!: () => void;
+  mockService.prepareSend.mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = () => fail(Error());
+    })
+  );
+  await patch({ keyChanges: [note(7)] });
+  expect(v.getByText('Checking the message fee...')).toBeTruthy();
+  expect(v.getByText(warning)).toBeTruthy();
+  await act(async () => reject());
+  expect(v.getByText(warning)).toBeTruthy();
+  mockService.prepareSend.mockResolvedValue({
+    total: 1000n,
+    needsUpdate: false,
+    leftOut: [],
+  });
+  await fireEvent.press(v.getByLabelText('Try again'));
+  expect(v.queryByText(warning)).toBeNull();
+});
+it.each(['group', 'account'])(
+  'does not carry a warning to another %s',
+  async (which) => {
+    mockService.prepareSend.mockResolvedValue({
+      total: 1000n,
+      needsUpdate: false,
+      leftOut: ['B'],
+    });
+    const v = await mount('chat');
+    expect(v.getByText(warning)).toBeTruthy();
+    mockService.prepareSend.mockRejectedValue(Error());
+    if (which === 'group') {
+      mockAddress = 'H';
+      mockLocal.H = { ...mockLocal.G };
+      await v.rerender(tree('chat'));
+    } else {
+      const wallet = useWalletStore.getState().wallet!;
+      await act(async () =>
+        useWalletStore.setState({
+          wallet: {
+            ...wallet,
+            accounts: [{ ...wallet.accounts[0], address: 'NEXT' }],
+          },
+        })
+      );
+    }
+    expect(v.getByLabelText('Try again')).toBeTruthy();
+    expect(v.queryByText(warning)).toBeNull();
+  }
+);
+it.each([
+  [2, 1, 0, '3 unread messages'],
+  [0, 0, 2, '2 group invites'],
+  [2, 1, 1, '3 unread messages, 1 group invite'],
+  [0, 1, 1, '1 unread message, 1 group invite'],
+] as const)(
+  'announces %s direct, %s group messages and %s invites separately',
+  async (direct, unreadCount, count, label) => {
+    await useGroupsStore.getState().startInbox('ME');
+    const state = useGroupsStore.getState();
+    useGroupsStore.setState({
+      groups: { G: { ...group(), unreadCount } },
+      invites: Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [
+          i,
+          { ...state.invites.I, group: String(i) },
+        ])
+      ),
+    });
+    useMessagesStore.setState({
+      threads: {
+        A: {
+          friendAddress: 'A',
+          lastMessageTimestamp: 1,
+          unreadCount: direct,
+          messages: [],
+        },
+      },
+    });
+    const v = await mount('fab');
+    expect(
+      v.getByText(String(direct + unreadCount + count), {
+        includeHiddenElements: true,
+      })
+    ).toBeTruthy();
+    expect(v.getByTestId('fab-button').props.accessibilityLabel).toBe(
+      'Open actions menu, ' + label
+    );
+  }
+);
+
+it.each(['W'.repeat(200), 42])(
+  'shows the address in a direct chat opened from group info, case %#',
+  async (value) => {
+    const address = makeAddress('chat');
+    mockNames.mockResolvedValue(new Map([[address, { name: value }]]));
+    const v = await mount('info');
+    await patch({
+      members: [...members, { account: address, signer: address }],
+    });
+    const short = formatAddress(address);
+    const named = typeof value === 'string';
+    const bare = named ? 'W'.repeat(60) : short;
+    await fireEvent.press(v.getByText(named ? `${bare} (${short})` : short));
+    mockChat = mockNav.navigate.mock.calls.at(-1)![1];
+    expect(mockChat).toEqual({ friendAddress: address, friendEnvoiName: bare });
+    await v.unmount();
+    const chat = await mount('direct');
+    expect(chat.getByRole('header')).toHaveTextContent(bare);
+    // Once: as the subtitle below a name, or as the title itself.
+    expect(chat.getAllByText(short)).toHaveLength(1);
+  }
+);

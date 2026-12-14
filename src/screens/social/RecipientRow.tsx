@@ -11,6 +11,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Theme } from '@/constants/themes';
+import { safeDappText } from '@/utils/dappText';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -78,7 +79,8 @@ export function RecipientRow({
 }) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
-  const name = recipient.name || formatAddress(recipient.address);
+  const label = group ? safeDappText(recipient.name) : recipient.name;
+  const name = label || formatAddress(recipient.address);
   return (
     <BlurredContainer
       style={styles.recipientItem}
@@ -90,8 +92,8 @@ export function RecipientRow({
         accessibilityRole="button"
         accessibilityLabel={[
           name,
-          recipient.name && formatAddress(recipient.address),
-          !group && recipient.isFriend && 'Friend',
+          label && formatAddress(recipient.address),
+          recipient.isFriend && 'Friend',
           reason ?? status,
         ]
           .filter(Boolean)
@@ -122,17 +124,23 @@ export function RecipientRow({
         </View>
 
         <View style={styles.recipientInfo}>
-          <Text style={styles.recipientName} numberOfLines={group ? 2 : 1}>
+          <Text
+            style={styles.recipientName}
+            numberOfLines={group ? undefined : 1}
+          >
             {name}
           </Text>
-          {recipient.name && (
-            <Text style={styles.recipientAddress} numberOfLines={1}>
+          {label && (
+            <Text
+              style={styles.recipientAddress}
+              numberOfLines={group ? undefined : 1}
+            >
               {formatAddress(recipient.address)}
             </Text>
           )}
         </View>
 
-        {!group && recipient.isFriend && (
+        {recipient.isFriend && (
           <View
             style={[
               styles.friendBadge,

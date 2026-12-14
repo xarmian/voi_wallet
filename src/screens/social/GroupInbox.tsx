@@ -128,7 +128,7 @@ function useGroupInbox(
       );
     if (!confirm) return apply();
     Alert.alert(
-      row.name ?? 'Group chat',
+      `${action} group?`,
       `Do you want to ${action.toLowerCase()} this conversation?`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -156,7 +156,7 @@ function useGroupInbox(
           <GroupRow
             row={item.row}
             time={activity(item.row) ? timestamp(activity(item.row)) : ''}
-            name={name}
+            name={(account) => name(account, { bare: true })}
             onOpen={() =>
               navigation.navigate('GroupChat', { groupAddress: item.row.group })
             }

@@ -1,5 +1,4 @@
 import algosdk from 'algosdk';
-import nacl from 'tweetnacl';
 import { NetworkService } from '@/services/network';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { AppLockSignal } from '@/services/secure/appLockState';
@@ -288,12 +287,9 @@ export async function checkSend(
     );
   }
   const needsUpdate = decision.kind === 'update';
-  const changed =
-    decision.kind === 'update' && latest.kind === 'opened'
-      ? members
-          .filter((_, i) => !nacl.verify(latest.keys[i], decision.keys[i]))
-          .map((m) => m.account)
-      : [];
+  const leftOut = members
+    .filter((_, i) => !decision.keys[i].some(Boolean))
+    .map((m) => m.account);
   const { message, total } = await fees(
     ctx,
     needsUpdate ? members.length : 0,
@@ -307,7 +303,7 @@ export async function checkSend(
     states,
     textBytes,
     message,
-    quote: { total, needsUpdate, changed },
+    quote: { total, needsUpdate, leftOut },
   };
 }
 

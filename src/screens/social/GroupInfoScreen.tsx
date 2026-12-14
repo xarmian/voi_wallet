@@ -29,12 +29,24 @@ function GroupInfo({ group, address, ready }: GroupProps) {
     ready ? (data?.members?.map((m) => m.account) ?? []) : []
   );
   const [changed, setChanged] = useState<string[]>([]);
+  const [leftOut, setLeftOut] = useState<string[]>([]);
   const roster = JSON.stringify(data?.members ?? []);
   useFocusEffect(
     useCallback(() => {
-      if (!ready) return;
+      if (!ready || roster === '[]') return;
       let active = true;
       const members: NonNullable<typeof data>['members'] = JSON.parse(roster);
+      void useGroupsStore
+        .getState()
+        .quote(group)
+        .then(
+          (quote) => {
+            if (active) setLeftOut(quote.leftOut);
+          },
+          () => {
+            if (active) setLeftOut([]);
+          }
+        );
       void Promise.all(
         (members ?? []).map(async ({ account, signer }) => {
           try {
@@ -51,7 +63,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
       return () => {
         active = false;
       };
-    }, [ready, roster])
+    }, [group, ready, roster])
   );
   return (
     <>
@@ -75,19 +87,19 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               address={address}
               name={name}
               status={(account) => {
-                if (data.leftOut.includes(account))
+                if (leftOut.includes(account))
                   return "Changed keys and hasn't updated chat yet";
                 if (changed.includes(account)) return 'Changed signing key';
                 return account === address ||
                   data.creator === account ||
                   data.joins.some((j) => j.sender === account)
                   ? 'Joined'
-                  : 'Invited';
+                  : "Hasn't joined";
               }}
               onPress={(account) =>
                 navigation.navigate('Chat', {
                   friendAddress: account,
-                  friendEnvoiName: name(account),
+                  friendEnvoiName: name(account, { bare: true }),
                 })
               }
             />

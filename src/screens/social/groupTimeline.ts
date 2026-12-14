@@ -3,7 +3,7 @@ import type { Message } from '@/services/messaging/types';
 
 type Item = { id: string } & (
   | { kind: 'message'; message: Message; sender: string }
-  | { kind: 'created' | 'joined' | 'changed'; sender: string }
+  | { kind: 'created' | 'joined' | 'updated'; sender: string }
   | { kind: 'unreadable'; count: number }
   | { kind: 'unknown' }
 );
@@ -34,13 +34,11 @@ export function groupTimeline(row: GroupRow, address: string) {
       ...join,
       item: { kind: 'joined', id: join.txId, sender: join.sender },
     });
-  for (const key of row.keyChanges) {
-    for (const sender of key.changed)
-      events.push({
-        ...key,
-        item: { kind: 'changed', id: key.txId + sender, sender },
-      });
-  }
+  for (const key of row.keyChanges)
+    events.push({
+      ...key,
+      item: { kind: 'updated', id: key.txId, sender: key.sender },
+    });
   for (const missed of row.unreadable)
     events.push({
       ...missed,

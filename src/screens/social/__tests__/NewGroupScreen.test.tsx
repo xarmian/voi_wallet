@@ -81,7 +81,9 @@ jest.mock('@/services/network', () => ({
 jest.mock('@/services/network/offline', () => ({
   shouldSkipForOffline: () => false,
 }));
+const mockSearchNames = jest.fn();
 jest.mock('@/services/envoi', () => ({
+  EnvoiService: { forNetwork: () => ({ searchNames: mockSearchNames }) },
   getEnvoi: () => ({
     getNames: async () => new Map(),
     getAvatarUrl: async () => null,
@@ -803,4 +805,47 @@ it('keeps an uncertain submission pending across an account switch', async () =>
   expect(pendingCreations.has(alice)).toBe(false);
   expect(screen.queryByDisplayValue('  Picnic  ')).toBeNull();
   expect(screen.queryByLabelText('Remove Alice')).toBeNull();
+});
+
+it('identifies a friend and a same-named search result in rows, chips and the shared signer reason', async () => {
+  const address = makeAddress('other');
+  const short = formatAddress(address);
+  mockSearchNames.mockResolvedValueOnce([
+    { address, name: 'Al\u200bice\u202e' },
+  ]);
+  mockCheck.mockResolvedValue(member(alice));
+  await mount();
+  expect(screen.getAllByText('Friend')).toHaveLength(3);
+  await press(`Alice, ${formatAddress(alice)}, Friend`);
+  await search('other');
+  const row = await screen.findByLabelText(`Alice, ${short}`);
+  await fireEvent.press(row);
+  expect(screen.getByLabelText('Remove Alice')).toBeTruthy();
+  const remote = `Alice (${short})`;
+  expect(screen.getByLabelText(`Remove ${remote}`)).toBeTruthy();
+  expect(screen.getByText(remote)).toBeTruthy();
+  await search('');
+  expect(
+    screen.getByText(
+      `${remote} and Alice are signed for by the same key, so only one of them can be in the group.`
+    )
+  ).toBeTruthy();
+});
+
+it('cleans a long search name and lets the address wrap in the chip and reason', async () => {
+  const address = makeAddress('long');
+  mockSearchNames.mockResolvedValueOnce([
+    { address, name: '\u202e' + 'W'.repeat(200) },
+  ]);
+  mockCheck.mockRejectedValueOnce(new GroupMemberError(address, 'none'));
+  await mount();
+  await search('long');
+  const clean = 'W'.repeat(60);
+  const who = `${clean} (${formatAddress(address)})`;
+  await fireEvent.press(await screen.findByText(clean));
+  expect(screen.getByText(who).props.numberOfLines).toBeUndefined();
+  await search('');
+  expect(
+    screen.getByText(`${who} hasn't enabled encrypted messaging yet.`)
+  ).toBeTruthy();
 });

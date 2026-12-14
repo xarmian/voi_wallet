@@ -503,7 +503,11 @@ function Chat() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
         title={displayName}
-        subtitle={friend?.envoiName ? formatAddress(friendAddress) : undefined}
+        subtitle={
+          displayName !== formatAddress(friendAddress)
+            ? formatAddress(friendAddress)
+            : undefined
+        }
         showBackButton
         onBackPress={handleBackPress}
         showAccountSelector={false}

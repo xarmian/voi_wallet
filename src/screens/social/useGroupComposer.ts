@@ -33,15 +33,9 @@ function failure(error: unknown, name: Names) {
     "Couldn't check everyone's chat keys. Check your connection and try again. Nothing was sent."
   );
 }
-function feeLine({ total, changed, needsUpdate }: Quote, name: Names) {
-  if (!needsUpdate) return;
-  const reason =
-    changed.length === 0
-      ? "the group's key needs an update"
-      : changed.length === 1
-        ? `${name(changed[0])} changed keys`
-        : `${changed.length} people changed keys`;
-  return `This message costs ${formatMessageFee(total)}, because ${reason}.`;
+function feeLine({ total, needsUpdate }: Quote) {
+  if (needsUpdate)
+    return `This message costs ${formatMessageFee(total)}, because the group's key needs an update.`;
 }
 async function checkOwn(address: string): Promise<KeyCheck> {
   const own = await messaging.getOwnChatKeyStatus(address);
@@ -62,7 +56,8 @@ export function useGroupComposer(
   const version = JSON.stringify([
     attempt,
     row?.keyChanges.at(-1)?.txId,
-    row?.leftOut,
+    address,
+    group,
   ]);
   const refresh = useCallback(() => setAttempt((n) => n + 1), []);
   const registration = useChatKeyRegistration(account, refresh);
@@ -71,6 +66,11 @@ export function useGroupComposer(
     version: string;
     quote?: Quote;
     error?: unknown;
+  }>();
+  const [exclusions, setExclusions] = useState<{
+    address: string;
+    group: string;
+    leftOut: string[];
   }>();
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
@@ -95,7 +95,13 @@ export function useGroupComposer(
         .quote(group)
         .then(
           (quote) => {
-            if (active) setPrice({ version, quote });
+            if (!active) return;
+            setPrice({ version, quote });
+            setExclusions({
+              address,
+              group,
+              leftOut: quote.leftOut.filter((a) => a !== address),
+            });
           },
           (error) => {
             if (active) setPrice({ version, error });
@@ -111,7 +117,7 @@ export function useGroupComposer(
   const quote = shown?.quote;
   const fee: MessageFee = quote?.total ?? (shown ? 'unavailable' : 'checking');
   const feeNote = quote
-    ? feeLine(quote, name)
+    ? feeLine(quote)
     : shown && sender === 'ready'
       ? failure(shown.error, name)
       : undefined;
@@ -155,5 +161,18 @@ export function useGroupComposer(
       setSending(false);
     }
   };
-  return { sender, registration, fee, feeNote, sending, send, refresh };
+  const leftOut =
+    exclusions && exclusions.address === address && exclusions.group === group
+      ? exclusions.leftOut
+      : [];
+  return {
+    sender,
+    registration,
+    fee,
+    feeNote,
+    sending,
+    send,
+    refresh,
+    leftOut,
+  };
 }

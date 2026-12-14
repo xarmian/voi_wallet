@@ -350,9 +350,7 @@ function Picker({
                     }
                   />
                 )}
-                <Text numberOfLines={1} style={styles.chipText}>
-                  {person.name}
-                </Text>
+                <Text style={styles.chipText}>{person.name}</Text>
                 <Ionicons name="close" size={18} color={theme.colors.text} />
               </TouchableOpacity>
             ))}

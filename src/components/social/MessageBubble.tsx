@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@/components/common/Ionicons';
+import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -39,6 +40,7 @@ export default function MessageBubble({
   const networkConfig = useCurrentNetworkConfig();
   const [showDetails, setShowDetails] = useState(false);
 
+  const enlarged = useEnlargedText();
   const group = senderName !== undefined;
   const isFailed = message.status === 'failed';
   const isPending = message.status === 'pending';
@@ -174,7 +176,11 @@ export default function MessageBubble({
 
       <View style={[styles.bubbleWrapper, group && !isOwn && styles.received]}>
         {group && !isOwn && (
-          <Text style={styles.sender} numberOfLines={1}>
+          <Text
+            style={styles.sender}
+            numberOfLines={enlarged ? undefined : 1}
+            ellipsizeMode="head"
+          >
             {senderName}
           </Text>
         )}

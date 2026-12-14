@@ -724,11 +724,10 @@ export function useBlockedGroupSenders() {
   const visible = useVisible();
   return useGroupsStore((s) => (visible ? s.blocked : noBlocked));
 }
-export function useGroupBadgeCount() {
-  const invites = useGroupInvites('known');
+export function useGroupUnreadCount() {
   const visible = useVisible();
   const groups = useGroupsStore((s) => s.groups);
   return visible
-    ? Object.values(groups).reduce((n, g) => n + g.unreadCount, invites.length)
+    ? Object.values(groups).reduce((n, g) => n + g.unreadCount, 0)
     : 0;
 }
