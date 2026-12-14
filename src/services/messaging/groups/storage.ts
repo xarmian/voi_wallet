@@ -21,6 +21,7 @@ const NOTES_PREFIX = '@messages/groups/notes/';
 const BLOCKED_KEY = '@messages/groups/blocked';
 const CHUNK_SIZE = 100;
 const MAX_UPDATES = 50;
+const MAX_OLDER_UPDATES = 100;
 
 export interface ReadCursor {
   id: number | null;
@@ -231,16 +232,17 @@ function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
     if (fields && fields !== 'unknown' && 'keyId' in fields)
       used.add(fields.keyId.join(','));
   }
-  return updates.filter((n, i) => {
-    if (i >= cutoff) return true;
+  // Any member can repeat a commitment, so only its first update is kept.
+  const older = updates.slice(0, cutoff).filter((n) => {
     const fields = decodeNote(n.note);
     return (
       fields &&
       fields !== 'unknown' &&
       fields.type === 2 &&
-      used.has(keyId(fields.commit).join(','))
+      used.delete(keyId(fields.commit).join(','))
     );
   });
+  return [...older.slice(-MAX_OLDER_UPDATES), ...updates.slice(cutoff)];
 }
 
 export function trimUpdates(live: OpenGroup, notes: GroupNote[]) {

@@ -84,19 +84,36 @@ class Reader {
       minRound
     );
     this.session.check(live);
-    await addKeyUpdates(this.session, live, transactions, auth, this.takeTurns);
+    const signers = new Map<string, Promise<string>>();
+    function signerOf(account: string) {
+      const signer = signers.get(account) ?? auth(account);
+      signers.set(account, signer);
+      return signer;
+    }
+    await addKeyUpdates(
+      this.session,
+      live,
+      transactions,
+      signerOf,
+      this.takeTurns
+    );
   }
 
   private async updates(live: OpenGroup, keyId?: Uint8Array) {
     const held = () =>
-      keyId && live.keys.some((k) => nacl.verify(k.keyId, keyId));
-    if (!this.searched.has(live)) {
-      if (held()) return;
+      keyId ? live.keys.filter((k) => nacl.verify(k.keyId, keyId)) : [];
+    if (!this.searched.has(live) && !held().length) {
       await this.loadUpdates(live, newestKey(live.keys).note.round);
       this.session.check(live);
       this.searched.add(live);
     }
-    if (!keyId || live.searchedHistory || this.triedHistory.has(live) || held())
+    // A closed key can repeat the commitment of one that opens here.
+    if (
+      !keyId ||
+      live.searchedHistory ||
+      this.triedHistory.has(live) ||
+      held().some((k) => k.kind === 'opened')
+    )
       return;
     this.triedHistory.add(live);
     try {
@@ -133,7 +150,11 @@ class Reader {
         create = await acceptCreate({
           candidates:
             local?.state === 'joined'
-              ? txs.filter((tx) => tx.sender === local.creator)
+              ? txs.filter(
+                  (tx) =>
+                    tx.sender === local.creator &&
+                    Number(tx.confirmedRound) === local.createRound
+                )
               : txs,
           invite,
           ring,

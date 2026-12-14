@@ -29,12 +29,13 @@ import {
   update,
 } from './fixtures';
 import { GroupService as service } from '..';
-import { encodeNote } from '../codec';
+import { decodeNote, encodeNote } from '../codec';
 import { seal } from '../groupKeys';
 import { clearGroupSession, groupSession } from '../session';
 import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
 import { addKeyUpdates } from '../updates';
 import { acceptKeyUpdate } from '../trust';
+import type { KeyEnvelope } from '../types';
 import { runWipeResets } from '@/services/wipe/gate';
 
 // Real signatures in JavaScript: over 5 s on a busy machine.
@@ -72,6 +73,19 @@ function addCreate(sender = a, round = 20, intra = 1, signer = sender) {
       )
     );
   return tx;
+}
+
+/** An update that repeats another one's commitment and opens for nobody. */
+function copyOf(update: ReturnType<typeof payment>, round: number) {
+  const fields = decodeNote(noteText(update)) as KeyEnvelope & { type: 2 };
+  const wraps = fields.wraps.map(() => bytes(99, 48));
+  return payment(
+    encodeNote({ ...fields, wraps }),
+    update.paymentTransaction!.receiver,
+    a.addr,
+    a,
+    round
+  );
 }
 
 it.each([a, b, c])(
@@ -222,6 +236,15 @@ describe('own create candidates', () => {
       }
     }
   );
+
+  it('refuses a create note from another round than the recorded one', async () => {
+    const own = addCreate(b, 30);
+    const group = own.paymentTransaction!.receiver;
+    await recordJoined(group, b.addr);
+    const result = await service.syncAccount(ring, known);
+    expect(result.failed).toEqual([group]);
+    expect(await readGroup(group)).toBeNull();
+  });
 
   it.each([true, false])(
     'uses only the recorded creator for a missing file (invite available: %s)',
@@ -380,6 +403,53 @@ it('retains the newest 50 updates and the older key used by a saved message', as
     search.mock.calls.find(([q]) => q.prefix.endsWith('AgAA'))?.[0].min
   ).toBe(75);
 }, 30000);
+
+it('keeps one of the older updates that share a commitment in use', async () => {
+  const { group, create, change, opened } = await history();
+  chain.push(change);
+  rows.push(row(message(opened), 1));
+  await service.syncAccount(ring, known);
+  const copies = [26, 27, 28].map((round) => copyOf(change, round));
+  const changes = Array.from({ length: 50 }, (_, i) =>
+    payment(encodeNote(update(create, i + 10).fields), group, a.addr, a, 30 + i)
+  );
+  chain.push(...copies, ...changes);
+  rows.push(row(changes[49], 2));
+  await service.syncGroup(ring, group);
+  expect((await readGroup(group))!.file.keyUpdates.map((n) => n.txId)).toEqual(
+    [change, ...changes].map((tx) => tx.id)
+  );
+  clearGroupSession();
+  const again = await service.syncGroup(ring, group);
+  expect(again.messages.map((m) => m.text)).toEqual([text]);
+}, 60_000);
+
+it('reads the signer of a member once for all their updates in a search', async () => {
+  const { group, create } = await history();
+  await service.syncAccount(ring, known);
+  const refused = [21, 22, 23].map((round) =>
+    payment(
+      encodeNote(update(create, round).fields),
+      group,
+      a.addr,
+      outsider,
+      round
+    )
+  );
+  chain.push(...refused);
+  rows.push(row(refused[0], 1));
+  readSigner.mockClear();
+  const live = await service.syncGroup(ring, group);
+  expect(live.keys).toHaveLength(1);
+  expect(readSigner.mock.calls.filter(([who]) => who === a.addr)).toHaveLength(
+    1
+  );
+  rows.push(row(refused[1], 2));
+  await service.syncGroup(ring, group);
+  expect(readSigner.mock.calls.filter(([who]) => who === a.addr)).toHaveLength(
+    2
+  );
+});
 
 it('keeps the first copy until the indexer supplies the real position and ID', async () => {
   const { group, create } = await history();
@@ -599,38 +669,46 @@ describe('older key updates', () => {
     ).toEqual([join.id]);
   });
 
-  it('keeps the first of 60 updates when its message arrives after opening the invite', async () => {
-    const { group, change, create, opened, accept } = await history();
-    chain.splice(chain.indexOf(accept), 1, change);
-    for (let i = 1; i < 60; i++)
-      chain.push(
-        payment(
-          encodeNote(update(create, 75 + i).fields),
-          group,
-          a.addr,
-          a,
-          21 + i
-        )
-      );
-    const invited = await service.discover(ring, known);
-    expect(invited.account.groups[group].state).toBe('invited');
-    expect(groupSession(ring).get(group)?.keys).toHaveLength(51);
-    expect((await readGroup(group))?.file.keyUpdates).toHaveLength(50);
-    chain.push(accept);
-    rows.push(row(message(opened), 1));
-    await service.syncAccount(ring, { ...known, refresh: true });
-    expect(
-      groupSession(ring)
-        .get(group)
-        ?.messages.map((m) => m.text)
-    ).toEqual([text]);
-    expect((await readGroup(group))?.file.keyUpdates[0].txId).toBe(change.id);
-    clearGroupSession();
-    chain.splice(chain.indexOf(change), 1);
-    expect(
-      (await service.syncGroup(ring, group)).messages.map((m) => m.text)
-    ).toEqual([text]);
-  }, 60_000);
+  it.each([
+    ['', false],
+    [' and a newer one repeats its commitment', true],
+  ])(
+    'keeps the first of 60 updates when its message arrives after opening the invite%s',
+    async (_, copied) => {
+      const { group, change, create, opened, accept } = await history();
+      chain.splice(chain.indexOf(accept), 1, change);
+      if (copied) chain.push(copyOf(change, 81));
+      for (let i = 1; i < (copied ? 59 : 60); i++)
+        chain.push(
+          payment(
+            encodeNote(update(create, 75 + i).fields),
+            group,
+            a.addr,
+            a,
+            21 + i
+          )
+        );
+      const invited = await service.discover(ring, known);
+      expect(invited.account.groups[group].state).toBe('invited');
+      expect(groupSession(ring).get(group)?.keys).toHaveLength(51);
+      expect((await readGroup(group))?.file.keyUpdates).toHaveLength(50);
+      chain.push(accept);
+      rows.push(row(message(opened), 1));
+      await service.syncAccount(ring, { ...known, refresh: true });
+      expect(
+        groupSession(ring)
+          .get(group)
+          ?.messages.map((m) => m.text)
+      ).toEqual([text]);
+      expect((await readGroup(group))?.file.keyUpdates[0].txId).toBe(change.id);
+      clearGroupSession();
+      chain.splice(chain.indexOf(change), 1);
+      expect(
+        (await service.syncGroup(ring, group)).messages.map((m) => m.text)
+      ).toEqual([text]);
+    },
+    60_000
+  );
 
   it.each(['complete', 'failed', 'cut'])(
     'saves both messages and limits retries when the full search is %s',

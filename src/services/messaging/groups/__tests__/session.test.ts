@@ -575,7 +575,7 @@ it('reads both messages and joins when a later key has the same label', async ()
   }
 }, 30_000);
 
-it('keeps every old update with a saved join label when trimming', async () => {
+it('keeps the first old update with a saved join label when trimming', async () => {
   const label = jest.spyOn(groupKeys, 'keyId').mockReturnValue(bytes(9, 16));
   try {
     const { create, opened, accept } = await history();
@@ -597,7 +597,9 @@ it('keeps every old update with a saved join label when trimming', async () => {
     live.keys.push(opened, second, ...Array(50).fill(latest));
     storage.trimUpdates(live, [{ ...create.note, note: noteText(accept) }]);
     expect(live.keys.includes(opened)).toBe(true);
-    expect(live.keys.includes(second)).toBe(true);
+    expect(live.keys.includes(second)).toBe(false);
+    expect(second.groupKey).toEqual(new Uint8Array(32));
+    expect(opened.groupKey).not.toEqual(new Uint8Array(32));
   } finally {
     label.mockRestore();
   }

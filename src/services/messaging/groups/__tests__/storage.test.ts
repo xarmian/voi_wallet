@@ -24,13 +24,18 @@ import {
   outsider,
 } from './fixtures';
 import { keyToSendUnder, sealMessage } from '../sendKey';
-import { decodeNote } from '../codec';
-import { acceptKeyUpdate, payment, reopenKeyNote } from '../trust';
+import { decodeNote, encodeNote } from '../codec';
+import {
+  acceptKeyUpdate,
+  payment,
+  reopenKeyNote,
+  type AcceptedKey,
+} from '../trust';
 import { redactKeyName } from '@/services/wipe/allowList';
-import type { GroupNote } from '../types';
+import { SEALED_OVERHEAD, type GroupNote } from '../types';
 
 import * as storage from '../storage';
-import { clearGroupSession } from '../session';
+import { clearGroupSession, groupSession } from '../session';
 import { GroupService } from '..';
 
 // Real signatures in JavaScript: over 5 s on a busy machine.
@@ -221,6 +226,38 @@ it('drops a whole oldest chunk on the 1,001st note', async () => {
   );
   expect(stored?.file.chunks).toEqual({ first: 1, last: 10 });
 });
+it('keeps the newest 50 updates and at most 100 older ones that are in use', async () => {
+  const create = await created();
+  const live = groupSession(ring).install(create);
+  const { fields } = update(create);
+  const notes: GroupNote[] = [];
+  for (let i = 0; i < 200; i++) {
+    const commit = new Uint8Array(32).fill(i + 1);
+    const keyId = commit.slice(0, 16);
+    const note = {
+      ...create.note,
+      txId: 'update' + i,
+      round: 21 + i,
+      note: encodeNote({ ...fields, commit }),
+    };
+    live.keys.push({ kind: 'closed', note, keyId, count: 3 } as AcceptedKey);
+    notes.push({
+      ...note,
+      txId: 'join' + i,
+      note: encodeNote({
+        type: 4,
+        keyId,
+        sealed: new Uint8Array(SEALED_OVERHEAD),
+      }),
+    });
+  }
+  storage.trimUpdates(live, notes);
+  expect(live.keys[0]).toBe(live.create);
+  expect(live.keys.slice(1).map((k) => k.note.txId)).toEqual(
+    Array.from({ length: 150 }, (_, i) => 'update' + (i + 50))
+  );
+});
+
 it('discards a broken chunk cursor and rejects malformed saved key notes', async () => {
   const { create, group, note } = await fixture();
   await storage.saveGroup(create.note, [], [note], cursor);
