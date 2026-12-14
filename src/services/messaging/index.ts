@@ -22,6 +22,7 @@ import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from './messagingNetwork';
+import { turnTaker } from './turnTaker';
 import { withMessagingDeadline } from './requestDeadline';
 import { withTimeout } from '@/utils/withTimeout';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
@@ -221,19 +222,6 @@ function indexerRows(txns: algosdk.indexerModels.Transaction[]): ChatRow[] {
       fee: txn.fee === undefined ? undefined : Number(txn.fee),
     };
   });
-}
-
-/** How long messages are opened before other work gets a turn. */
-const SLICE_MS = 30;
-
-/** Call between messages: it waits when they have taken a slice of time. */
-function turnTaker(): () => Promise<void> {
-  let sliceEnd = Date.now() + SLICE_MS;
-  return async () => {
-    if (Date.now() < sliceEnd) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    sliceEnd = Date.now() + SLICE_MS;
-  };
 }
 
 /**

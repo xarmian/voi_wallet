@@ -2,8 +2,7 @@
 //
 // This is the SINGLE teardown that AuthContext.lock() invokes on every lock path
 // (explicit / inactivity-timeout / background-grace). The test proves it fans
-// out to all THREE clears: the session vault, the legacy 60 s plaintext-key
-// cache, and the ~30 min messaging key cache — with each clear mocked/spied.
+// out to the session vault, private key cache, messaging keys and open groups.
 
 // Minimal platform mock so importing AccountSecureStorage resolves under jest
 // (clearPrivateKeyCache itself touches none of these).
@@ -21,6 +20,7 @@ jest.mock('../../messaging/keyDerivation', () => ({
   clearMessagingKeyCache: jest.fn(),
 }));
 
+import * as groups from '../../messaging/groups/session';
 import { clearSessionSecurity, enterLockedState } from '../sessionTeardown';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
@@ -35,6 +35,7 @@ afterEach(() => {
 
 describe('clearSessionSecurity', () => {
   it('clears the vault, the 60s key cache, and the messaging key cache', () => {
+    const groupsSpy = jest.spyOn(groups, 'clearGroupSession');
     const vaultSpy = jest.spyOn(SessionKeyVault, 'clear');
     const cacheSpy = jest
       .spyOn(AccountSecureStorage, 'clearPrivateKeyCache')
@@ -45,6 +46,7 @@ describe('clearSessionSecurity', () => {
     expect(vaultSpy).toHaveBeenCalledTimes(1);
     expect(cacheSpy).toHaveBeenCalledTimes(1);
     expect(clearMessagingKeyCache).toHaveBeenCalledTimes(1);
+    expect(groupsSpy).toHaveBeenCalledTimes(1);
 
     vaultSpy.mockRestore();
     cacheSpy.mockRestore();
@@ -53,6 +55,7 @@ describe('clearSessionSecurity', () => {
   it('still clears both caches when the vault clear throws, then rethrows', () => {
     (clearMessagingKeyCache as jest.Mock).mockClear();
     const failure = new Error('vault clear failed');
+    const groupsSpy = jest.spyOn(groups, 'clearGroupSession');
     const vaultSpy = jest
       .spyOn(SessionKeyVault, 'clear')
       .mockImplementation(() => {
@@ -66,6 +69,7 @@ describe('clearSessionSecurity', () => {
 
     expect(cacheSpy).toHaveBeenCalledTimes(1);
     expect(clearMessagingKeyCache).toHaveBeenCalledTimes(1);
+    expect(groupsSpy).toHaveBeenCalledTimes(1);
 
     vaultSpy.mockRestore();
     cacheSpy.mockRestore();
@@ -76,6 +80,7 @@ describe('enterLockedState (Codex P1-E: sync lock signal BEFORE teardown)', () =
   it('flips AppLockSignal to locked synchronously and BEFORE the cache teardown', () => {
     AppLockSignal.setUnlocked(true);
     const signalSpy = jest.spyOn(AppLockSignal, 'setUnlocked');
+    const groupsSpy = jest.spyOn(groups, 'clearGroupSession');
     const vaultSpy = jest.spyOn(SessionKeyVault, 'clear');
     const cacheSpy = jest
       .spyOn(AccountSecureStorage, 'clearPrivateKeyCache')
@@ -95,6 +100,7 @@ describe('enterLockedState (Codex P1-E: sync lock signal BEFORE teardown)', () =
       (clearMessagingKeyCache as jest.Mock).mock.invocationCallOrder[0]
     );
 
+    expect(groupsSpy).toHaveBeenCalledTimes(1);
     signalSpy.mockRestore();
     vaultSpy.mockRestore();
     cacheSpy.mockRestore();
@@ -111,6 +117,7 @@ describe('enterLockedState (Codex P1-E: sync lock signal BEFORE teardown)', () =
       realSetUnlocked(value);
       throw failure;
     });
+    const groupsSpy = jest.spyOn(groups, 'clearGroupSession');
     const vaultSpy = jest.spyOn(SessionKeyVault, 'clear');
     const cacheSpy = jest
       .spyOn(AccountSecureStorage, 'clearPrivateKeyCache')
@@ -122,6 +129,7 @@ describe('enterLockedState (Codex P1-E: sync lock signal BEFORE teardown)', () =
     expect(vaultSpy).toHaveBeenCalledTimes(1);
     expect(cacheSpy).toHaveBeenCalledTimes(1);
     expect(clearMessagingKeyCache).toHaveBeenCalledTimes(1);
+    expect(groupsSpy).toHaveBeenCalledTimes(1);
 
     vaultSpy.mockRestore();
     cacheSpy.mockRestore();

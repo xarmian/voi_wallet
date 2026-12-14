@@ -1,0 +1,142 @@
+import algosdk from 'algosdk';
+import type { ChatKeyPosition } from '../chatKeyRecords';
+import { decodeNote } from './codec';
+import type { AccountGroups, GroupFile, ReadCursor } from './storage';
+import type { AcceptedKeyNote } from './trust';
+import type { GroupNote } from './types';
+
+export const GROUP_PREFIX = '@messages/groups/group/';
+export const MAX_CHUNKS = 10;
+
+const natural = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+export const address = (s: unknown): s is string =>
+  typeof s === 'string' && algosdk.isValidAddress(s);
+const object = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === 'object' && !Array.isArray(x);
+function cursor(x: unknown): x is ReadCursor {
+  return (
+    object(x) &&
+    (x.id === null || natural(x.id)) &&
+    (x.round === null || natural(x.round))
+  );
+}
+function position(x: unknown): x is ChatKeyPosition {
+  return object(x) && natural(x.round) && natural(x.intra);
+}
+export function noteRow(x: unknown, group: string): x is GroupNote {
+  return (
+    object(x) &&
+    x.receiver === group &&
+    typeof x.txId === 'string' &&
+    !!x.txId &&
+    address(x.sender) &&
+    natural(x.time) &&
+    typeof x.note === 'string' &&
+    position(x)
+  );
+}
+function keyNote(x: unknown, group: string, type: 1 | 2): x is AcceptedKeyNote {
+  if (!noteRow(x, group) || !('signer' in x) || !address(x.signer))
+    return false;
+  const fields = decodeNote(x.note);
+  return !!fields && fields !== 'unknown' && fields.type === type;
+}
+const restored = new WeakSet<AcceptedKeyNote>();
+function restoredNote(note: AcceptedKeyNote) {
+  restored.add(note);
+  return Object.freeze(note);
+}
+export function wasRestored(note: AcceptedKeyNote) {
+  return restored.has(note);
+}
+export async function readGroupFile(group: string): Promise<GroupFile | null> {
+  if (!address(group)) return null;
+  const x = await read(GROUP_PREFIX + group);
+  if (
+    !object(x) ||
+    x.v !== 1 ||
+    !cursor(x.cursor) ||
+    !keyNote(x.create, group, 1) ||
+    !Array.isArray(x.keyUpdates) ||
+    !x.keyUpdates.every((n) => keyNote(n, group, 2))
+  )
+    return null;
+  let chunks: GroupFile['chunks'] = null;
+  const c = x.chunks;
+  if (c !== null) {
+    if (
+      !object(c) ||
+      !natural(c.first) ||
+      !natural(c.last) ||
+      c.last < c.first ||
+      c.last - c.first >= MAX_CHUNKS
+    )
+      return null;
+    chunks = { first: c.first, last: c.last };
+  }
+  return {
+    v: 1,
+    create: restoredNote(x.create),
+    keyUpdates: x.keyUpdates.map(restoredNote),
+    cursor: { id: x.cursor.id, round: x.cursor.round },
+    chunks,
+  };
+}
+
+export function parseAccount(x: unknown): AccountGroups | null {
+  if (
+    !object(x) ||
+    x.v !== 1 ||
+    typeof x.discovered !== 'boolean' ||
+    !cursor(x.invites) ||
+    !object(x.groups)
+  )
+    return null;
+  const groups: AccountGroups['groups'] = {};
+  for (const [group, g] of Object.entries(x.groups)) {
+    if (
+      !address(group) ||
+      !object(g) ||
+      !address(g.creator) ||
+      !natural(g.createRound) ||
+      (g.state !== 'invited' &&
+        g.state !== 'joined' &&
+        g.state !== 'ignored') ||
+      (g.readTo !== undefined && !position(g.readTo)) ||
+      (g.joinedAt !== undefined && !position(g.joinedAt)) ||
+      (g.hidden !== undefined && g.hidden !== true) ||
+      (g.muted !== undefined && g.muted !== true)
+    )
+      return null;
+    groups[group] = {
+      state: g.state,
+      creator: g.creator,
+      createRound: g.createRound,
+      readTo: g.readTo && { round: g.readTo.round, intra: g.readTo.intra },
+      joinedAt: g.joinedAt && {
+        round: g.joinedAt.round,
+        intra: g.joinedAt.intra,
+      },
+      hidden: g.hidden,
+      muted: g.muted,
+    };
+  }
+  return {
+    v: 1,
+    discovered: x.discovered,
+    invites: { id: x.invites.id, round: x.invites.round },
+    groups,
+  };
+}
+
+export async function read(path: string): Promise<unknown> {
+  const { default: AsyncStorage } =
+    await import('@react-native-async-storage/async-storage');
+  const raw = await AsyncStorage.getItem(path);
+  try {
+    return raw && JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}

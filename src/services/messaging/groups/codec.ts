@@ -9,7 +9,7 @@ import {
   type Envelope,
 } from './types';
 
-const PREFIX = 'voi-grp:v1:';
+export const GROUP_NOTE_PREFIX = 'voi-grp:v1:';
 const KEY_HEADER = 3 + 32 + 32 + 1;
 const WRAP_SIZE = 48;
 const ID_HEADER = 3 + 16;
@@ -65,15 +65,15 @@ export function encodeNote(note: Envelope): string {
   }
   if (!validSize(note.type, data.length, count))
     throw Error('Invalid group note size');
-  return PREFIX + encodeBase64(data);
+  return GROUP_NOTE_PREFIX + encodeBase64(data);
 }
 
 export function decodeNote(input: unknown): Envelope | 'unknown' | null {
   if (typeof input !== 'string' || input.length > 4096) return null;
-  if (!input.startsWith(PREFIX))
+  if (!input.startsWith(GROUP_NOTE_PREFIX))
     return /^voi-grp:v[0-9]+:/.test(input) ? 'unknown' : null;
   try {
-    const base64 = input.slice(PREFIX.length);
+    const base64 = input.slice(GROUP_NOTE_PREFIX.length);
     const data = decodeBase64(base64);
     if (
       data.length < 3 ||

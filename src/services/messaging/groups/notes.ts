@@ -1,0 +1,181 @@
+import type algosdk from 'algosdk';
+import { encodeBase64 } from 'tweetnacl-util';
+import { NetworkService } from '@/services/network';
+import { getSupabaseClient } from '@/services/supabase';
+import { messagingNetworkId } from '../messagingNetwork';
+import {
+  drainByCursor,
+  MAX_DRAIN_PAGES,
+  SYNC_CHUNK_PAGES,
+} from '../pagination';
+import { withMessagingDeadline } from '../requestDeadline';
+import { GROUP_NOTE_PREFIX } from './codec';
+import type { ReadCursor } from './storage';
+import { payment } from './trust';
+import type { GroupNote, GroupNoteType } from './types';
+
+const ANY_GROUP_PREFIX = 'voi-grp:';
+const PAGE_SIZE = 100;
+interface Search {
+  address: string;
+  role: 'sender' | 'receiver';
+  type: GroupNoteType;
+  minRound?: number;
+  maxRound?: number;
+}
+async function indexerSearch({
+  address,
+  role,
+  type,
+  minRound,
+  maxRound,
+}: Omit<Search, 'type'> & { type?: GroupNoteType }) {
+  const indexer =
+    NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
+  const prefix = type
+    ? GROUP_NOTE_PREFIX + encodeBase64(Uint8Array.of(type, 0, 0))
+    : ANY_GROUP_PREFIX;
+  const result: algosdk.indexerModels.Transaction[] = [];
+  const tokens = new Set<string>();
+  let next: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const request = indexer
+      .searchForTransactions()
+      .address(address)
+      .addressRole(role)
+      .notePrefix(new TextEncoder().encode(prefix))
+      .limit(200);
+    if (minRound !== undefined) request.minRound(minRound);
+    if (maxRound !== undefined) request.maxRound(maxRound);
+    if (next) request.nextToken(next);
+    const response = await withMessagingDeadline(
+      request.do(),
+      'group notes (indexer)'
+    );
+    for (const tx of response.transactions) {
+      if (
+        (role === 'receiver' ? tx.paymentTransaction?.receiver : tx.sender) !==
+        address
+      )
+        continue;
+      if (minRound !== undefined && Number(tx.confirmedRound) < minRound)
+        continue;
+      if (maxRound !== undefined && Number(tx.confirmedRound) > maxRound)
+        continue;
+      result.push(tx);
+    }
+    next = response.nextToken;
+    if (!next || !response.transactions.length) return result;
+    if (tokens.has(next)) throw Error('Group search stalled');
+    tokens.add(next);
+  }
+  throw Error('Too many group note pages');
+}
+
+export function findNotes(q: Search) {
+  return indexerSearch(q);
+}
+
+interface MimirNote {
+  id: number;
+  txid: string;
+  sender: string;
+  receiver: string;
+  round: number;
+  intra: number;
+  timestamp: number;
+  note: string;
+}
+function drain(receiver: string, id: number | null) {
+  const client = getSupabaseClient();
+  if (!client) throw Error('MIMIR unavailable');
+  return drainByCursor<MimirNote>(
+    PAGE_SIZE,
+    async (after) => {
+      const start = after ?? id ?? 0;
+      const { data, error } = await withMessagingDeadline(
+        client
+          .schema('voiwallet')
+          .from('group_notes')
+          .select('*')
+          .eq('receiver', receiver)
+          .gt('id', start)
+          .order('id', { ascending: true })
+          .limit(PAGE_SIZE),
+        'group notes (MIMIR)'
+      );
+      if (error || !data) throw Error('Group notes unavailable');
+      return data as MimirNote[];
+    },
+    (r) => r.id,
+    SYNC_CHUNK_PAGES
+  );
+}
+
+export async function readNewNotes(
+  receiver: string,
+  cursor: ReadCursor,
+  onPage: (notes: GroupNote[], cursor: ReadCursor) => Promise<void>
+): Promise<void> {
+  let { id, round } = cursor;
+  const held = new Set<string>();
+  async function save(rows: GroupNote[]) {
+    const notes: GroupNote[] = [];
+    for (const row of rows) {
+      if (
+        row.receiver !== receiver ||
+        !Number.isSafeInteger(row.round) ||
+        row.round < 0 ||
+        !Number.isSafeInteger(row.intra) ||
+        row.intra < 0 ||
+        !row.txId ||
+        typeof row.note !== 'string' ||
+        !row.note.startsWith(ANY_GROUP_PREFIX)
+      )
+        continue;
+      round = Math.max(round ?? 0, row.round);
+      if (held.has(row.txId)) continue;
+      held.add(row.txId);
+      notes.push(row);
+    }
+    notes.sort((a, b) => a.round - b.round || a.intra - b.intra);
+    await onPage(notes, { id, round });
+  }
+  for (let pages = 0; pages < MAX_DRAIN_PAGES; pages += SYNC_CHUNK_PAGES) {
+    let batch;
+    try {
+      batch = await drain(receiver, id);
+    } catch {
+      const txns = await indexerSearch({
+        address: receiver,
+        role: 'receiver',
+        minRound: Math.max(0, (round ?? 0) - 200),
+      });
+      const notes = txns.map(payment).filter((n): n is GroupNote => n !== null);
+      if (notes.length) await save(notes);
+      return;
+    }
+    if (batch.stop === 'stalled-cursor')
+      throw Error('Group note cursor stalled');
+    for (const row of batch.rows) {
+      if (!Number.isSafeInteger(row.id) || row.id <= (id ?? 0))
+        throw Error('Group note cursor stalled');
+      id = row.id;
+    }
+    if (batch.rows.length)
+      await save(
+        batch.rows.map(
+          ({ txid, sender, receiver, round, intra, timestamp, note }) => ({
+            txId: txid,
+            sender,
+            receiver,
+            round,
+            intra,
+            time: timestamp * 1000,
+            note,
+          })
+        )
+      );
+    if (batch.stop === 'complete') return;
+  }
+}

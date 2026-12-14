@@ -1,0 +1,375 @@
+import {
+  disk,
+  writes,
+  message,
+  history,
+  row,
+  rows,
+  known,
+  text,
+  chain,
+  page,
+  search,
+} from './reads';
+import {
+  a,
+  b,
+  created,
+  key,
+  list,
+  ring,
+  update,
+  auth,
+  outsider,
+} from './fixtures';
+import { acceptKeyUpdate, reopenKeyNote } from '../trust';
+import { redactKeyName } from '@/services/wipe/allowList';
+import type { GroupNote } from '../types';
+
+import * as storage from '../storage';
+import { clearGroupSession } from '../session';
+import { GroupService } from '..';
+
+afterEach(() => clearGroupSession());
+const cursor = { id: 1, round: 24 };
+const empty = { id: null, round: null };
+const invited = { state: 'invited', creator: a.addr, createRound: 20 } as const;
+const base: storage.AccountGroups = {
+  v: 1,
+  discovered: false,
+  invites: empty,
+  groups: {},
+};
+
+it('serializes account changes including callbacks that replace the record', async () => {
+  const [, result] = await Promise.all([
+    storage.updateAccountGroups(b.addr, (data) => {
+      data.groups[a.addr] = invited;
+    }),
+    storage.updateAccountGroups(b.addr, (data) => ({
+      ...data,
+      discovered: true,
+    })),
+  ]);
+  expect(result).toEqual({
+    ...base,
+    discovered: true,
+    groups: { [a.addr]: invited },
+  });
+  expect(await storage.readAccountGroups(b.addr)).toEqual(result);
+});
+
+it('merges only fields changed by sync and leaves the inputs intact', () => {
+  const readTo = { round: 21, intra: 0 };
+  const before = { ...base, groups: { g: { ...invited, readTo } } };
+  const synced: storage.AccountGroups = {
+    ...base,
+    discovered: true,
+    invites: cursor,
+    groups: {
+      g: {
+        ...invited,
+        state: 'joined',
+        joinedAt: readTo,
+        readTo: { ...readTo },
+      },
+    },
+  };
+  const current: storage.AccountGroups = {
+    ...base,
+    groups: {
+      g: {
+        ...invited,
+        state: 'ignored',
+        hidden: true,
+        readTo: { round: 25, intra: 1 },
+      },
+    },
+  };
+  const inputs = JSON.stringify([before, synced, current]);
+  expect(storage.mergeAccountGroups(before, synced, current)).toEqual({
+    ...synced,
+    groups: { g: { ...current.groups.g, state: 'joined', joinedAt: readTo } },
+  });
+  expect(JSON.stringify([before, synced, current])).toBe(inputs);
+});
+
+it('drops only unchanged groups and preserves additions on both sides', () => {
+  const before = { ...base, groups: { dropped: invited, edited: invited } };
+  const synced = { ...base, groups: { found: invited } };
+  const edited = { ...invited, muted: true } as const;
+  const current = {
+    ...base,
+    groups: { dropped: { ...invited }, edited, added: invited },
+  };
+  expect(storage.mergeAccountGroups(before, synced, current).groups).toEqual({
+    found: invited,
+    edited,
+    added: invited,
+  });
+});
+
+const chunk = (group: string, i = 0) =>
+  '@messages/groups/notes/' + group + '/' + i;
+async function fixture() {
+  const create = await created();
+  const group = create.note.receiver;
+  const note: GroupNote = {
+    ...create.note,
+    note: row(message(create), 1).note,
+    round: 24,
+    txId: 'first',
+  };
+  return { create, group, note };
+}
+it('serializes concurrent appends and writes the chunk before its cursor', async () => {
+  const { create, group, note } = await fixture();
+  await Promise.all([
+    storage.saveGroup(create.note, [], [note], cursor),
+    storage.saveGroup(
+      create.note,
+      [],
+      [{ ...note, txId: 'second', round: 25 }],
+      { id: 2, round: 25 }
+    ),
+  ]);
+  expect(writes.mock.calls.map(([k]) => k)).toEqual([
+    chunk(group),
+    '@messages/groups/group/' + group,
+    chunk(group),
+    '@messages/groups/group/' + group,
+  ]);
+  expect((await storage.readGroup(group))?.notes.map((n) => n.txId)).toEqual([
+    'first',
+    'second',
+  ]);
+});
+it('leaves the old cursor when a chunk write fails and retries', async () => {
+  const { create, group, note } = await fixture();
+  await storage.saveGroup(create.note, [], [], empty);
+  writes.mockRejectedValueOnce(Error('disk'));
+  await expect(
+    storage.saveGroup(create.note, [], [note], cursor)
+  ).rejects.toThrow('disk');
+  expect((await storage.readGroup(group))?.file.cursor).toEqual(empty);
+  await storage.saveGroup(create.note, [], [note], cursor);
+  expect((await storage.readGroup(group))?.file.cursor).toEqual(cursor);
+});
+it('drops a whole oldest chunk on the 1,001st note', async () => {
+  const { create, group, note } = await fixture();
+  const batch = Array.from({ length: 1001 }, (_, i) => ({
+    ...note,
+    round: i + 24,
+    txId: String(i),
+  }));
+  await storage.saveGroup(create.note, [], batch.slice(0, 1000), cursor);
+  expect(JSON.parse(disk.get(chunk(group))!)).toHaveLength(100);
+  await storage.saveGroup(create.note, [], batch.slice(-1), {
+    id: 1001,
+    round: 1024,
+  });
+  expect(disk.has(chunk(group))).toBe(false);
+  const stored = await storage.readGroup(group);
+  expect(stored?.notes.map((n) => n.txId)).toEqual(
+    batch.slice(100).map((n) => n.txId)
+  );
+  expect(stored?.file.chunks).toEqual({ first: 1, last: 10 });
+});
+it('discards a broken chunk cursor and rejects malformed saved key notes', async () => {
+  const { create, group, note } = await fixture();
+  await storage.saveGroup(create.note, [], [note], cursor);
+  const path = '@messages/groups/group/' + group;
+  const file = JSON.parse(disk.get(path)!);
+  disk.set(chunk(group), '[');
+  expect((await storage.readGroup(group))?.file.cursor ?? empty).toEqual(empty);
+  disk.set(chunk(group), JSON.stringify([note]));
+  for (const bad of [
+    { signer: 1 },
+    { sender: 'bad' },
+    { receiver: b.addr },
+    { note: note.note },
+    { round: -1 },
+  ]) {
+    disk.set(
+      path,
+      JSON.stringify({ ...file, create: { ...file.create, ...bad } })
+    );
+    expect(await storage.readGroup(group)).toBeNull();
+  }
+});
+it('rechecks the saved list, signer and update context when reopening', async () => {
+  const { create, group } = await fixture();
+  const result = await acceptKeyUpdate(
+    update(create).txn(),
+    create,
+    ring,
+    auth
+  );
+  if (result.kind === 'rejected') throw Error('fixture');
+  await storage.saveGroup(create.note, [result.note], [], empty);
+  const { file } = (await storage.readGroup(group))!;
+  expect(reopenKeyNote(file.create, ring)).toMatchObject({
+    kind: 'opened',
+    list,
+  });
+  disk.set(
+    '@messages/groups/group/' + group,
+    JSON.stringify({
+      ...file,
+      create: { ...file.create, signer: b.addr },
+      keyUpdates: [{ ...file.keyUpdates[0], sender: b.addr }],
+    })
+  );
+  const changed = (await storage.readGroup(group))!.file;
+  expect(reopenKeyNote(changed.create, ring)).toMatchObject({
+    kind: 'rejected',
+    reason: 'signature',
+  });
+  expect(reopenKeyNote(changed.keyUpdates[0], ring, create)).toMatchObject({
+    kind: 'rejected',
+    reason: 'context',
+  });
+  expect(reopenKeyNote(file.keyUpdates[0], ring, create)).toMatchObject({
+    kind: 'opened',
+  });
+});
+it('never writes a name, text or key during discovery, join recovery, sync and display', async () => {
+  const { group, change, opened } = await history();
+  chain.push(change);
+  rows.push(row(message(opened), 1));
+  await GroupService.discover(ring, known);
+  expect((await storage.readAccountGroups(b.addr)).groups[group].state).toBe(
+    'joined'
+  );
+  const live = await GroupService.syncGroup(ring, group);
+  expect(live.create.list.name).toBe(list.name);
+  expect(live.messages[0].text).toBe(text);
+  expect(writes.mock.calls.length).toBeGreaterThanOrEqual(3);
+  for (const call of writes.mock.calls) {
+    for (const secret of [
+      Buffer.from(list.name),
+      Buffer.from(text),
+      Buffer.from(key),
+      Buffer.from(opened.groupKey),
+    ]) {
+      for (const encoding of ['utf8', 'hex', 'base64'] as const) {
+        const value = secret.toString(encoding);
+        for (const field of call)
+          expect(
+            field.includes(value) ||
+              field.includes(JSON.stringify(value).slice(1, -1))
+          ).toBe(false);
+      }
+    }
+  }
+});
+it('rejects MIMIR creates and updates even after a planted chunk and a fresh registry', async () => {
+  const { group, create, change, opened } = await history();
+  rows.push(row(change, 1), row(message(opened), 2));
+  await GroupService.syncAccount(ring, known);
+  const planted = { ...create.note, note: rows[0].note, txId: change.id! };
+  await storage.saveGroup(create.note, [], [create.note, planted], cursor);
+  expect(disk.get(chunk(group))).not.toContain(planted.note);
+  expect(disk.get(chunk(group))).not.toContain(create.note.note);
+  const saved = JSON.parse(disk.get(chunk(group))!);
+  disk.set(chunk(group), JSON.stringify([...saved, create.note, planted]));
+  rows.length = 0;
+  await jest.isolateModulesAsync(async () => {
+    require('@/services/secure/appLockState').AppLockSignal.setUnlocked(true);
+    const restarted = await require('../storage').readGroup(group);
+    expect(restarted.notes).toHaveLength(1);
+    expect(restarted.file.keyUpdates).toEqual([]);
+    const live = await require('..').GroupService.syncGroup(ring, group);
+    expect(live.keys).toHaveLength(1);
+    expect(live.messages).toHaveLength(0);
+  });
+});
+it('deduplicates the outage overlap and recovers a late MIMIR row', async () => {
+  const { group, create } = await history();
+  await GroupService.discover(ring, known);
+  const first = message(create);
+  rows.push(row(first, 1));
+  await GroupService.syncGroup(ring, group);
+  const batch = Array.from({ length: 101 }, (_, i) => ({
+    ...row(first, i + 2),
+    txid: 'm' + i,
+    round: 25 + i,
+  }));
+  rows.push(...batch);
+  chain.push(first, message(create, 200));
+  page
+    .mockResolvedValueOnce({ data: batch.slice(0, 100) })
+    .mockRejectedValueOnce(Error('offline'));
+  await GroupService.syncGroup(ring, group);
+  expect(search.mock.calls.some(([q]) => q.prefix === 'voi-grp:')).toBe(true);
+  rows.push(row(chain[chain.length - 1], 103));
+  const live = await GroupService.syncGroup(ring, group);
+  expect(live.messages).toHaveLength(103);
+  const saved = (await storage.readGroup(group))!.notes;
+  expect(new Set(saved.map((n) => n.txId)).size).toBe(saved.length);
+  expect(saved.filter((n) => n.sender === a.addr)).toHaveLength(103);
+  expect(saved.filter((n) => n.sender === b.addr)).toHaveLength(1);
+});
+it('forgets shared history only after the last joined account leaves', async () => {
+  const { create, group, note } = await fixture();
+  await storage.saveGroup(create.note, [], [note], cursor);
+  for (const owner of [a, b, outsider]) {
+    await storage.updateAccountGroups(owner.addr, () => ({
+      v: 1,
+      discovered: true,
+      invites: empty,
+      groups: {
+        [group]: {
+          creator: a.addr,
+          createRound: 20,
+          state: owner === outsider ? 'invited' : 'joined',
+        },
+      },
+    }));
+  }
+  await storage.forgetAccountGroups(a.addr);
+  expect((await storage.readAccountGroups(a.addr)).groups).toEqual({});
+  expect((await storage.readGroup(group))?.notes).toHaveLength(1);
+  await storage.forgetAccountGroups(b.addr);
+  expect(await storage.readGroup(group)).toBeNull();
+  expect(disk.has(chunk(group))).toBe(false);
+});
+it.each(['account', 'group', 'notes'])(
+  'redacts the %s key after its own prefix',
+  (kind) => {
+    const prefix = '@messages/groups/' + kind + '/';
+    const name = redactKeyName(
+      prefix + a.addr + (kind === 'notes' ? '/1' : '')
+    );
+    expect(name.startsWith(prefix)).toBe(true);
+    expect(name).not.toContain(a.addr);
+  }
+);
+
+it('does not promote a copied note to a verified update', async () => {
+  const { create, change } = await history();
+  const copy = { ...create.note, note: row(change, 1).note, txId: change.id! };
+  await expect(
+    storage.saveGroup(create.note, [copy], [], empty)
+  ).rejects.toThrow();
+  expect(writes).not.toHaveBeenCalled();
+});
+it('checks for a wipe between writing a chunk and committing its cursor', async () => {
+  const { create, note } = await fixture();
+  const { runWipeResets } = require('@/services/wipe/gate');
+  writes.mockImplementationOnce(async () => {
+    runWipeResets();
+    disk.clear();
+  });
+  await expect(
+    storage.saveGroup(create.note, [], [note], cursor)
+  ).rejects.toThrow();
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(disk.size).toBe(0);
+});
+
+it('does not reopen a copied MIMIR update as a saved key', async () => {
+  const { create, change } = await history();
+  const copy = { ...create.note, note: row(change, 1).note, txId: change.id! };
+  expect(reopenKeyNote(copy, ring, create).kind).toBe('rejected');
+});

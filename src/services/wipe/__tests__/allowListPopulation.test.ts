@@ -92,6 +92,9 @@ const KNOWN_WIPED_KEYS = new Set([
   'voi_webauthn_challenge',
 ]);
 const KNOWN_WIPED_PREFIXES = [
+  '@messages/groups/account/',
+  '@messages/groups/group/',
+  '@messages/groups/notes/',
   '@messages/',
   '@claimable/hidden/',
   'voi_account_',
@@ -109,6 +112,8 @@ const NOT_STORAGE_KEYS = new Set([
   'KEY_REGISTRATION_PREFIX', // an on-chain note prefix
   'KEY_REGISTRATION_PREFIX_V3', // an on-chain note prefix
   'ANY_REGISTRATION_PREFIX', // an on-chain note prefix
+  'GROUP_NOTE_PREFIX', // an on-chain note prefix
+  'ANY_GROUP_PREFIX', // an on-chain note prefix
   'MESSAGE_NOTE_PREFIX', // an on-chain note prefix
   'MESSAGE_NOTE_PREFIX_V1', // an on-chain note prefix
   'MESSAGING_CHALLENGE_PREFIX', // a signed challenge prefix
@@ -251,6 +256,9 @@ test('the scan sees the population (guards against a scan that silently finds no
   const values = new Set(found.map((f) => f.value));
   for (const expected of [
     '@friends/list',
+    '@messages/groups/account/',
+    '@messages/groups/group/',
+    '@messages/groups/notes/',
     '@messages/',
     'voi_wallet_pin',
     'experimental-features',

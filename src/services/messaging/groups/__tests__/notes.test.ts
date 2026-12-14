@@ -1,0 +1,91 @@
+import { chain, client, noteText, page, row, rows, search } from './reads';
+import { a, b, payment } from './fixtures';
+import type { GroupNote } from '../types';
+import type { ReadCursor } from '../storage';
+
+import * as notes from '../notes';
+const initial = { id: null, round: null };
+const save = jest.fn<Promise<void>, [GroupNote[], ReadCursor]>(async () => {});
+const sample = payment('voi-grp:v2:hello', b.addr);
+beforeEach(() => {
+  for (let i = 0; i < 250; i++) {
+    const tx = Object.assign(Object.create(sample), {
+      id: String(i),
+      confirmedRound: BigInt(300 + i),
+      roundTime: 123,
+    });
+    chain.unshift(tx);
+    rows.push(row(tx, i + 1));
+  }
+});
+it('drains three MIMIR pages and obtains identical history without MIMIR', async () => {
+  await notes.readNewNotes(b.addr, initial, save);
+  expect(page.mock.calls).toEqual([0, 100, 200].map((n) => [b.addr, n, 100]));
+  expect(search).not.toHaveBeenCalled();
+  const [[held, cursor]] = save.mock.calls;
+  expect(cursor).toEqual({ id: 250, round: 549 });
+  expect(held.map((n) => n.round)).toEqual(rows.map((r) => r.round));
+  expect(held[0]).toMatchObject({
+    time: 123000,
+    sender: a.addr,
+    note: noteText(sample),
+  });
+  client.mockReturnValue(null);
+  search
+    .mockResolvedValueOnce({
+      transactions: chain.slice(0, 200),
+      nextToken: 'a',
+    })
+    .mockResolvedValueOnce({ transactions: chain.slice(200), nextToken: 'b' })
+    .mockResolvedValueOnce({ transactions: [] });
+  await notes.readNewNotes(b.addr, initial, save);
+  expect(search.mock.calls.map(([q]) => q.next)).toEqual([undefined, 'a', 'b']);
+  expect(search.mock.calls[0][0]).toMatchObject({
+    role: 'receiver',
+    address: b.addr,
+    min: 0,
+    prefix: 'voi-grp:',
+    size: 200,
+  });
+  expect(save).toHaveBeenLastCalledWith(held, { id: null, round: 549 });
+});
+it('keeps the ingestion id on fallback and covers a 200 round overlap', async () => {
+  page
+    .mockResolvedValueOnce({ data: rows.slice(20, 120) })
+    .mockRejectedValueOnce(Error('down'));
+  await notes.readNewNotes(b.addr, { id: 20, round: 320 }, save);
+  expect(search.mock.calls[0][0].min).toBe(120);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(save.mock.calls[0][1]).toEqual({ id: 20, round: 549 });
+});
+it('never saves a partial indexer search', async () => {
+  page.mockRejectedValueOnce(Error('down'));
+  search
+    .mockResolvedValueOnce({ transactions: [sample], nextToken: 'next' })
+    .mockRejectedValueOnce(Error('down'));
+  await expect(notes.readNewNotes(b.addr, initial, save)).rejects.toThrow();
+  expect(save).not.toHaveBeenCalled();
+});
+it('does not commit a stalled drain', async () => {
+  page.mockResolvedValue({ data: rows.slice(0, 100) });
+  await expect(notes.readNewNotes(b.addr, initial, save)).rejects.toThrow();
+  expect(save).not.toHaveBeenCalled();
+});
+it('never retries a failed save as a network failure', async () => {
+  save.mockRejectedValueOnce(Error('disk'));
+  await expect(notes.readNewNotes(b.addr, initial, save)).rejects.toThrow(
+    'disk'
+  );
+  expect(search).not.toHaveBeenCalled();
+});
+it('fails a runaway search at 50 pages', async () => {
+  let i = 0;
+  search.mockImplementation(async () => ({
+    transactions: [sample],
+    nextToken: String(++i),
+  }));
+  await expect(
+    notes.findNotes({ address: b.addr, role: 'sender', type: 4 })
+  ).rejects.toThrow();
+  expect(search).toHaveBeenCalledTimes(50);
+});

@@ -1,3 +1,4 @@
+import { forgetAccountGroups } from '@/services/messaging/groups/storage';
 import { networkWithCapability } from '@/services/network/config';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
@@ -1235,6 +1236,17 @@ export const useWalletStore = create<WalletState>()(
           delete nextAccountStates[accountId];
           return { wallet, accountStates: nextAccountStates };
         });
+
+        if (
+          wallet &&
+          !wallet.accounts.some((a) => a.address === expected.address)
+        ) {
+          try {
+            await forgetAccountGroups(expected.address);
+          } catch {
+            console.warn('Failed to clear group data for deleted account');
+          }
+        }
 
         // Unsubscribe deleted account from notifications
         if (addressToUnsubscribe && notificationService.getDeviceId()) {

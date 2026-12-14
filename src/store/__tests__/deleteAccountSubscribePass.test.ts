@@ -82,6 +82,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
 }));
 
 import { useWalletStore } from '../walletStore';
+import * as groups from '@/services/messaging/groups/storage';
 import { AccountType } from '@/types/wallet';
 import {
   isAccountSubscribeTokenCurrent,
@@ -134,6 +135,27 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
     expect(tokenLiveWhenDeletionStarted).toBe(false);
     // ...and still stale afterwards.
     expect(isAccountSubscribeTokenCurrent(inFlightToken)).toBe(false);
+  });
+
+  it('finishes deletion and notification cleanup when group cleanup fails', async () => {
+    const forget = jest
+      .spyOn(groups, 'forgetAccountGroups')
+      .mockRejectedValueOnce(Error(ADDRESS));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await useWalletStore.getState().deleteAccount('acct-1', EXPECTED);
+      expect(mockDeleteAccount).toHaveBeenCalledWith('acct-1', EXPECTED);
+      expect(useWalletStore.getState().wallet?.accounts).toEqual([]);
+      expect(useWalletStore.getState().lastError).toBeNull();
+      expect(forget).toHaveBeenCalledWith(ADDRESS);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/group/i));
+      expect(warn.mock.calls.flat().join(' ')).not.toContain(ADDRESS);
+      expect(mockUnsubscribeAccount).toHaveBeenCalledWith(ADDRESS);
+      expect(mockRemoveAddress).toHaveBeenCalledWith(ADDRESS);
+    } finally {
+      warn.mockRestore();
+      forget.mockRestore();
+    }
   });
 
   it('invalidates even when the deletion itself fails', async () => {
