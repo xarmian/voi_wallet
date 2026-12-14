@@ -76,7 +76,11 @@ function addCreate(sender = a, round = 20, intra = 1, signer = sender) {
 }
 
 /** An update that repeats another one's commitment and opens for nobody. */
-function copyOf(update: ReturnType<typeof payment>, round: number) {
+function copyOf(
+  update: ReturnType<typeof payment>,
+  round: number,
+  intra?: number
+) {
   const fields = decodeNote(noteText(update)) as KeyEnvelope & { type: 2 };
   const wraps = fields.wraps.map(() => bytes(99, 48));
   return payment(
@@ -84,7 +88,8 @@ function copyOf(update: ReturnType<typeof payment>, round: number) {
     update.paymentTransaction!.receiver,
     a.addr,
     a,
-    round
+    round,
+    intra
   );
 }
 
@@ -422,6 +427,26 @@ it('keeps one of the older updates that share a commitment in use', async () => 
   clearGroupSession();
   const again = await service.syncGroup(ring, group);
   expect(again.messages.map((m) => m.text)).toEqual([text]);
+}, 60_000);
+
+it('finds the update that opens again after a restart when an earlier copy was saved', async () => {
+  const { group, create, change, opened } = await history();
+  const copy = copyOf(change, 20, 3);
+  chain.push(copy, change);
+  rows.push(row(message(opened), 1));
+  await service.syncAccount(ring, known);
+  const changes = Array.from({ length: 50 }, (_, i) =>
+    payment(encodeNote(update(create, i + 10).fields), group, a.addr, a, 30 + i)
+  );
+  chain.push(...changes);
+  rows.push(row(changes[49], 2));
+  await service.syncGroup(ring, group);
+  for (let restart = 0; restart < 2; restart++) {
+    clearGroupSession();
+    expect((await readGroup(group))!.file.keyUpdates[0].txId).toBe(copy.id);
+    const live = await service.syncGroup(ring, group);
+    expect(live.messages.map((m) => m.text)).toEqual([text]);
+  }
 }, 60_000);
 
 it('reads the signer of a member once for all their updates in a search', async () => {
