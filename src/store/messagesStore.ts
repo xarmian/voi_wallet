@@ -1366,11 +1366,11 @@ async function adoptAccount(
     : new Set<string>();
 
   // Deduplicate messages for display. The durable sync cursor is loaded from
-  // its own key (falling back to the greatest saved ingestion id, which a
-  // dropped duplicate may hold) — NOT recomputed forward from these rows — so a
-  // persisted partial drain can't advance it past rows we never fetched.
+  // its own key (falling back to the greatest held ingestion id) — NOT
+  // recomputed forward from these rows — so a persisted partial drain can't
+  // advance it past rows we never fetched.
   const { threads: storedThreads } = deduplicateThreads(rawStoredThreads);
-  const syncState = await loadSyncState(userAddress, rawStoredThreads);
+  const syncState = await loadSyncState(userAddress, storedThreads);
 
   if (epoch !== accountEpoch || activeWalletAddress() !== userAddress)
     return false;
@@ -1426,12 +1426,13 @@ function deduplicateThreads(threads: Record<string, MessageThread>): {
     for (const msg of thread.messages) {
       const id = chainTxId(msg.id);
       const existing = byId.get(id);
-      if (
-        !existing ||
-        (existing.status !== 'confirmed' && msg.status === 'confirmed')
-      ) {
-        byId.set(id, id === msg.id ? msg : { ...msg, id });
-      }
+      const kept =
+        existing?.status === 'confirmed' || msg.status !== 'confirmed'
+          ? (existing ?? msg)
+          : msg;
+      // Only the copy from MIMIR has a sourceId, which the sync may start from.
+      const sourceId = existing?.sourceId ?? msg.sourceId;
+      byId.set(id, { ...kept, id, sourceId });
     }
 
     // Sort by timestamp
