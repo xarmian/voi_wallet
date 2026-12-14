@@ -963,6 +963,14 @@ describe('saved message IDs', () => {
     expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
   });
 
+  it('syncs on from a copy that was dropped when no cursor was saved', async () => {
+    const message = { ...pending, direction: 'received', status: 'confirmed' };
+    await save([message, { ...message, id: twice, sourceId: 5 }]);
+    await restart();
+    expect(shown()).toEqual([message]);
+    expect(store().syncState.cursor).toBe(5);
+  });
+
   it('keeps the confirmed copy when it follows a pending send', async () => {
     const confirmed = { ...pending, status: 'confirmed', confirmedRound: 11 };
     await save([pending, { ...confirmed, id: twice }]);

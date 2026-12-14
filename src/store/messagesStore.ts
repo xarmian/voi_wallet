@@ -1366,11 +1366,11 @@ async function adoptAccount(
     : new Set<string>();
 
   // Deduplicate messages for display. The durable sync cursor is loaded from
-  // its own key (falling back to the greatest held ingestion id) — NOT
-  // recomputed forward from these rows — so a persisted partial drain can't
-  // advance it past rows we never fetched.
+  // its own key (falling back to the greatest saved ingestion id, which a
+  // dropped duplicate may hold) — NOT recomputed forward from these rows — so a
+  // persisted partial drain can't advance it past rows we never fetched.
   const { threads: storedThreads } = deduplicateThreads(rawStoredThreads);
-  const syncState = await loadSyncState(userAddress, storedThreads);
+  const syncState = await loadSyncState(userAddress, rawStoredThreads);
 
   if (epoch !== accountEpoch || activeWalletAddress() !== userAddress)
     return false;
