@@ -39,11 +39,13 @@ import {
 } from '@/services/network/offline';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { TransactionTracker } from '@/services/security/transactionTracker';
 import { runWipeResets } from '@/services/wipe/gate';
 import { AccountType, type Wallet } from '@/types/wallet';
 import {
   TransactionMaybeSubmittedError,
   TransactionPendingError,
+  TransactionRejectedError,
 } from '@/types/network';
 import messaging from '@/services/messaging';
 import {
@@ -908,12 +910,15 @@ describe('sending', () => {
     await expect(send()).rejects.toBeInstanceOf(GroupMemberUncheckedError);
     expect(submit).not.toHaveBeenCalled();
   });
-  it('ages a possibly submitted transaction without an ID after ten minutes, with no retry', async () => {
+  it('ages a possibly submitted message after ten minutes, with no retry', async () => {
     jest.useFakeTimers();
     submit.mockRejectedValueOnce(new TransactionMaybeSubmittedError());
     await expect(send()).rejects.toThrow();
     const [draft] = thread().outgoing;
-    expect(draft.status).toBe('unsettled');
+    expect(draft).toMatchObject({
+      status: 'unsettled',
+      txId: expect.any(String),
+    });
     await expect(state().retry(group, draft.id, 1000n)).rejects.toThrow();
     state().stopInbox();
     jest.advanceTimersByTime(599999);
@@ -933,6 +938,27 @@ describe('sending', () => {
     await state().refresh();
     expect(thread().outgoing).toEqual([]);
     expect(thread().messages).toHaveLength(1);
+  });
+  it('offers no retry when the app fails after a message was submitted', async () => {
+    jest
+      .spyOn(TransactionTracker, 'recordTransaction')
+      .mockRejectedValueOnce(Error('disk full'));
+    await expect(send()).rejects.toThrow();
+    const [draft] = thread().outgoing;
+    expect(draft).toMatchObject({
+      status: 'unsettled',
+      txId: chain.at(-1)!.id,
+    });
+    await expect(state().retry(group, draft.id, 1000n)).rejects.toThrow();
+    await state().refresh();
+    expect(thread().outgoing).toEqual([]);
+    expect(thread().messages.map((m) => m.text)).toEqual([text]);
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+  it('offers a retry when the node refuses a message', async () => {
+    submit.mockRejectedValueOnce(new TransactionRejectedError('', 'refused'));
+    await expect(send()).rejects.toThrow();
+    expect(thread().outgoing).toMatchObject([{ text, status: 'failed' }]);
   });
   it('forgets pending and queued drafts on lock and recovers only what landed', async () => {
     const hold = pause();

@@ -86,12 +86,14 @@ async function sendGroupNote(
   const id = kind === 'join' ? joinId(from, group) : group;
   let fee = 0n;
   let payment!: { txId: string; lastValid: bigint };
+  let submitted = false;
   const result = await TransactionService.sendTransaction(
     params,
     account as unknown as WalletAccount,
     pin,
     {
       onNetworkSubmit: () => {
+        submitted = true;
         if (kind !== 'message') pending.set(id, payment);
         else onSubmit?.(payment.txId);
       },
@@ -117,6 +119,9 @@ async function sendGroupNote(
     }
   ).catch((error) => {
     if (cannotLand(error) && pending.get(id) === payment) pending.delete(id);
+    // Whatever went wrong, a submitted message may be on chain.
+    if (kind === 'message' && submitted && !cannotLand(error))
+      throw new TransactionPendingError(payment.txId);
     throw error;
   });
   // It is sent: from here, a lock must not report it as failed.

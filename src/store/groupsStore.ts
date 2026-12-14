@@ -558,16 +558,14 @@ async function send(
         if (toUnsettledTransactionAlert(error)) {
           const txId = unsettledId(error);
           changeDraft(o, group, id, { status: 'unsettled', txId, attemptedAt });
-          if (!txId) {
-            const timer = setTimeout(
-              () => {
-                o.expires.delete(timer);
-                changeDraft(o, group, id);
-              },
-              Math.max(0, attemptedAt + 600000 - Date.now())
-            );
-            o.expires.add(timer);
-          }
+          const timer = setTimeout(
+            () => {
+              o.expires.delete(timer);
+              changeDraft(o, group, id);
+            },
+            Math.max(0, attemptedAt + 600000 - Date.now())
+          );
+          o.expires.add(timer);
         } else changeDraft(o, group, id, { status: 'failed', txId: undefined });
       }
       throw error;
