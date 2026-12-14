@@ -742,7 +742,8 @@ describe('older key updates', () => {
       const { group, change, create, opened, later } = await withNewerUpdate();
       await service.discover(ring, known);
       const missing = message(opened);
-      rows.push(row(missing, 1), row(message(create, 25), 2));
+      const next = message(create, 25);
+      rows.push(row(missing, 1), row(next, 2));
       search.mockClear();
       const read = search.getMockImplementation()!;
       search.mockImplementation(async (q) => {
@@ -755,9 +756,10 @@ describe('older key updates', () => {
       const live = await service.syncGroup(ring, group);
       expect(live.unreadable.map((n) => n.txId)).toEqual([missing.id]);
       expect(live.messages.map((m) => m.text)).toEqual([text]);
-      expect((await readGroup(group))?.notes.map((n) => n.txId)).toEqual(
-        rows.map((r) => r.txid)
-      );
+      expect((await readGroup(group))?.notes.map((n) => n.txId)).toEqual([
+        missing.id,
+        next.id,
+      ]);
       expect(searches()).toEqual([23, 20]);
       search.mockImplementation(read);
       chain.push(change);

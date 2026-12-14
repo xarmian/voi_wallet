@@ -113,9 +113,21 @@ jest.mock('@/services/network', () => ({
     }),
   },
 }));
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+// As the production table holds it: base32 of the ID's own text, 84 characters.
+// IDs that a test made up stay as they are.
+function mimirTxId(txId: string) {
+  if (!/^[A-Z2-7]{52}$/.test(txId)) return txId;
+  let bits = '';
+  for (const c of txId) bits += c.charCodeAt(0).toString(2).padStart(8, '0');
+  return bits.replace(
+    /.{1,5}/g,
+    (b) => ALPHABET[parseInt(b.padEnd(5, '0'), 2)]
+  );
+}
 export const row = (tx: Tx, id: number) => ({
   id,
-  txid: tx.id!,
+  txid: mimirTxId(tx.id!),
   receiver: tx.paymentTransaction!.receiver,
   sender: tx.sender,
   round: Number(tx.confirmedRound),

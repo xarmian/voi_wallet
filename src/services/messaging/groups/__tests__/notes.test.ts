@@ -22,7 +22,10 @@ const sample = payment('voi-grp:v2:hello', b.addr);
 beforeEach(() => {
   for (let i = 0; i < 250; i++) {
     const tx = Object.assign(Object.create(sample), {
-      id: String(i),
+      // A transaction ID has 52 characters of base32.
+      id: String(i)
+        .replace(/\d/g, (d) => 'ABCDEFGHIJ'[+d])
+        .padStart(52, 'A'),
       confirmedRound: BigInt(300 + i),
       roundTime: 123,
     });
@@ -60,6 +63,23 @@ it('drains three MIMIR pages and obtains identical history without MIMIR', async
     size: 200,
   });
   expect(save).toHaveBeenLastCalledWith(held, { id: null, round: 549 });
+});
+it('gives a note the ID it has on chain, however MIMIR holds it', async () => {
+  const id = '5NKU6RDMVUZNGRMMILGTX47ODXOWJYMQOZU2LM4H2N2I4A25XIHA';
+  // What the production table returned for that payment.
+  const twice =
+    'GVHEWVJWKJCE2VSVLJHEOUSNJVEUYR2ULA2DOT2ELBHVOSSZJVIU6WSVGJGE2NCIGJHDESJUIEZDKWCJJBAQ';
+  const other = 'A'.repeat(84);
+  const txids = [twice, id, other, '1' + twice.slice(1)];
+  page.mockResolvedValueOnce({
+    data: txids.map((txid, i) => ({ ...rows[i], txid })),
+  });
+  await notes.readNewNotes(b.addr, initial, save);
+  expect(save.mock.calls[0][0].map((n) => n.txId)).toEqual([
+    id,
+    other,
+    '1' + twice.slice(1),
+  ]);
 });
 it('keeps the ingestion id on fallback and covers a 200 round overlap', async () => {
   page
