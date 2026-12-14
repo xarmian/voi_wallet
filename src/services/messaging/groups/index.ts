@@ -11,6 +11,7 @@ import {
   findInvites,
   findKeyUpdates,
   findNotes,
+  GroupSearchCut,
   readNewNotes,
 } from './notes';
 import { groupSession, joinId, pendingJoins, type OpenGroup } from './session';
@@ -59,7 +60,8 @@ const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
   b.round - a.round || b.intra - a.intra;
 
 class Reader {
-  private searched = new Set<string>();
+  private searched = new Set<OpenGroup>();
+  private triedHistory = new Set<OpenGroup>();
   private joins?: Transaction[];
   private deferredCreates = new Map<string, Candidate[]>();
   private takeTurns = turnTaker();
@@ -75,18 +77,36 @@ class Reader {
     private data: AccountGroups
   ) {}
 
-  private async updates(live: OpenGroup) {
-    const { check } = this.session;
-    const address = live.create.note.receiver;
-    if (this.searched.has(address)) return;
+  private async loadUpdates(live: OpenGroup, minRound: number) {
     const transactions = await findKeyUpdates(
-      address,
+      live.create.note.receiver,
       live.create.list.members,
-      newestKey(live.keys).note.round
+      minRound
     );
-    check(live);
-    this.searched.add(address);
+    this.session.check(live);
     await addKeyUpdates(this.session, live, transactions, auth, this.takeTurns);
+  }
+
+  private async updates(live: OpenGroup, keyId?: Uint8Array) {
+    const held = () =>
+      keyId && live.keys.some((k) => nacl.verify(k.keyId, keyId));
+    if (!this.searched.has(live)) {
+      if (held()) return;
+      await this.loadUpdates(live, newestKey(live.keys).note.round);
+      this.session.check(live);
+      this.searched.add(live);
+    }
+    if (!keyId || live.searchedHistory || this.triedHistory.has(live) || held())
+      return;
+    this.triedHistory.add(live);
+    try {
+      await this.loadUpdates(live, live.create.note.round);
+      this.session.check(live);
+      live.searchedHistory = true;
+    } catch (error) {
+      this.session.check(live);
+      live.searchedHistory = error instanceof GroupSearchCut;
+    }
   }
 
   private async open(
@@ -102,16 +122,22 @@ class Reader {
       if (saved) {
         create = reopenKeyNote(saved.file.create, ring);
       } else {
-        const round = Number(
-          invite?.confirmedRound ?? this.data.groups[address]?.createRound
-        );
+        const local = this.data.groups[address];
+        const round = Number(invite?.confirmedRound ?? local?.createRound);
         const txs =
           candidates ??
           (await findCreates(address, [
             { sender: invite?.sender ?? this.session.account, round },
           ]));
         check();
-        create = await acceptCreate({ candidates: txs, invite, ring });
+        create = await acceptCreate({
+          candidates:
+            local?.state === 'joined'
+              ? txs.filter((tx) => tx.sender === local.creator)
+              : txs,
+          invite,
+          ring,
+        });
       }
       if (create.kind === 'rejected') {
         check();
@@ -188,6 +214,11 @@ class Reader {
         tx.paymentTransaction?.receiver !== live.create.note.receiver
       )
         continue;
+      const row = payment(tx);
+      const fields = row && decodeNote(row.note);
+      if (!fields || fields === 'unknown' || fields.type !== 4) continue;
+      await this.updates(live, fields.keyId);
+      check(live);
       const result = await acceptNote(
         tx,
         live.create,
@@ -308,7 +339,10 @@ class Reader {
     }
     for (const tx of creates) {
       const row = payment(tx);
-      if (row?.sender === account) add(row.receiver, { row, tx, own: true });
+      if (row?.sender !== account) continue;
+      const local = this.data.groups[row.receiver];
+      if (local?.state === 'joined' && local.creator !== account) continue;
+      add(row.receiver, { row, tx, own: true });
     }
     const joinedGroups = new Set(
       joins.map((tx) => tx.paymentTransaction?.receiver)
@@ -361,7 +395,9 @@ class Reader {
         }
       }
       try {
-        if (invites?.cut || (!invites && !candidates.length)) {
+        const joined = this.data.groups[group]?.state === 'joined';
+        // The record of a joined group already names the creator that counts.
+        if (!joined && (!invites || invites.cut)) {
           const exact = await findInvites(account, group);
           check();
           if (exact.cut) {
@@ -376,7 +412,7 @@ class Reader {
           if (!candidates.length) continue;
           candidates.sort(oldest);
         }
-        if (!full && this.data.groups[group]?.state === 'joined') {
+        if (!full && joined) {
           this.deferredCreates.set(group, candidates);
           continue;
         }
@@ -427,12 +463,9 @@ class Reader {
       const fields = decodeNote(note.note);
       if (!fields) continue;
       if (fields !== 'unknown') {
-        if (
-          fields.type === 2 ||
-          ('keyId' in fields &&
-            !live.keys.some((k) => nacl.verify(k.keyId, fields.keyId)))
-        ) {
-          await this.updates(live);
+        const keyId = 'keyId' in fields ? fields.keyId : undefined;
+        if (fields.type === 2 || keyId) {
+          await this.updates(live, keyId);
           check(live);
         }
         if ('wraps' in fields || fields.type === 3) continue;

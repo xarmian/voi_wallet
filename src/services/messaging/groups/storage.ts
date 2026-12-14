@@ -57,7 +57,11 @@ export interface GroupSnapshot {
 const emptyCursor = (): ReadCursor => ({ id: null, round: null });
 function chunkNote(n: GroupNote) {
   const fields = decodeNote(n.note);
-  return fields === 'unknown' || fields?.type === 4 || fields?.type === 5;
+  if (fields !== 'unknown' && fields?.type !== 4 && fields?.type !== 5)
+    return [];
+  const row = publicRow(n);
+  if (fields === 'unknown') row.note = row.note.slice(0, 15);
+  return row;
 }
 function publicRow({
   txId,
@@ -188,7 +192,7 @@ async function load(group: string): Promise<GroupSnapshot | null> {
           notes: [],
         };
       }
-      notes.push(...data.filter(chunkNote).map(publicRow));
+      notes.push(...data.flatMap(chunkNote));
     }
   }
   return { file, notes: uniqueNotes(notes) };
@@ -279,9 +283,7 @@ export function saveGroup(
     if (old && old.file.create.txId !== create.txId)
       throw Error('Group already created');
     const before = old?.notes ?? [];
-    const fresh = incoming
-      .filter((n) => noteRow(n, group) && chunkNote(n))
-      .map(publicRow);
+    const fresh = incoming.filter((n) => noteRow(n, group)).flatMap(chunkNote);
     const all = uniqueNotes(
       indexed ? [...fresh, ...before] : [...before, ...fresh]
     ).sort(order);

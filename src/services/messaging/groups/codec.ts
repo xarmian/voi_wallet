@@ -75,7 +75,7 @@ export function encodeNote(note: Envelope): string {
 export function decodeNote(input: unknown): Envelope | 'unknown' | null {
   if (typeof input !== 'string' || input.length > 4096) return null;
   if (!input.startsWith(GROUP_NOTE_PREFIX))
-    return /^voi-grp:v[0-9]+:/.test(input) ? 'unknown' : null;
+    return /^voi-grp:v[0-9]{1,4}:/.test(input) ? 'unknown' : null;
   try {
     const base64 = input.slice(GROUP_NOTE_PREFIX.length);
     const data = decodeBase64(base64);

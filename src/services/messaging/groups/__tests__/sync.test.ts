@@ -22,6 +22,7 @@ import {
   created,
   creation,
   list,
+  nonce,
   outsider,
   payment,
   ring,
@@ -29,8 +30,9 @@ import {
 } from './fixtures';
 import { GroupService as service } from '..';
 import { encodeNote } from '../codec';
+import { seal } from '../groupKeys';
 import { clearGroupSession, groupSession } from '../session';
-import { readAccountGroups, readGroup } from '../storage';
+import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
 import { addKeyUpdates } from '../updates';
 import { acceptKeyUpdate } from '../trust';
 import { runWipeResets } from '@/services/wipe/gate';
@@ -169,6 +171,72 @@ it('recovers own creates and joins on a new phone through a failed invite search
       },
     },
   });
+});
+
+describe('own create candidates', () => {
+  function recordJoined(group: string, creator: string) {
+    return updateAccountGroups(b.addr, (data) => {
+      data.groups[group] = { state: 'joined', creator, createRound: 20 };
+    });
+  }
+
+  function failInvites(exact: boolean) {
+    const read = search.getMockImplementation()!;
+    search.mockImplementation(async (q) => {
+      if (
+        q.prefix.endsWith('AwAA') ||
+        (exact && q.prefix.startsWith('voi-grp:v1:Aw'))
+      )
+        throw Error('offline');
+      return read(q);
+    });
+  }
+
+  it('syncs a joined group while every invite search fails', async () => {
+    const own = addCreate(b);
+    const group = own.paymentTransaction!.receiver;
+    await recordJoined(group, b.addr);
+    failInvites(true);
+    const result = await service.syncAccount(ring, known);
+    expect(result).toMatchObject({ failed: [], discoveryFailed: true });
+    expect((await readGroup(group))?.file.create.txId).toBe(own.id);
+  });
+
+  it.each(['complete', 'failed'])(
+    'checks for an older invite after discovery fails and the exact search is %s',
+    async (outcome) => {
+      const first = addCreate();
+      const group = first.paymentTransaction!.receiver;
+      addCreate(b, 30);
+      failInvites(outcome === 'failed');
+      const result = await service.syncAccount(ring, known);
+      expect(result.discoveryFailed).toBe(true);
+      if (outcome === 'failed') {
+        expect(result.failed).toEqual([group]);
+        expect(result.account.groups[group]).toBeUndefined();
+        expect(await readGroup(group)).toBeNull();
+      } else {
+        expect(result.failed).toEqual([]);
+        expect((await readGroup(group))?.file.create.txId).toBe(first.id);
+        expect(result.account.groups[group].state).toBe('invited');
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'uses only the recorded creator for a missing file (invite available: %s)',
+    async (available) => {
+      const own = addCreate(b, 20);
+      const group = own.paymentTransaction!.receiver;
+      const first = available && addCreate(a, 20, 2);
+      await recordJoined(group, a.addr);
+      const result = await service.syncAccount(ring, known);
+      expect(result.failed).toEqual(available ? [] : [group]);
+      const saved = await readGroup(group);
+      if (first) expect(saved?.file.create.txId).toBe(first.id);
+      else expect(saved).toBeNull();
+    }
+  );
 });
 
 it('searches one range for 50 invites and takes the oldest matching valid create', async () => {
@@ -463,6 +531,171 @@ it('recovers a joined group once the node catches up to the indexer', async () =
 function partial(tx: ReturnType<typeof payment>, next?: string) {
   return { transactions: [tx], nextToken: String(Number(next ?? 0) + 1) };
 }
+
+describe('older key updates', () => {
+  async function withNewerUpdate() {
+    const data = await history();
+    const later = payment(
+      encodeNote(update(data.create, 76).fields),
+      data.group,
+      a.addr,
+      a,
+      23
+    );
+    chain.push(later);
+    return { ...data, later };
+  }
+
+  const searches = () =>
+    search.mock.calls
+      .filter(
+        ([q]) => q.prefix.endsWith('AgAA') && q.role === 'receiver' && !q.next
+      )
+      .map(([q]) => q.min);
+
+  it('opens a message once the older signature can be checked', async () => {
+    const { group, change, opened, later } = await withNewerUpdate();
+    const signature = change.signature;
+    change.signature = undefined;
+    chain.push(change);
+    await service.discover(ring, known);
+    expect(
+      (await readGroup(group))?.file.keyUpdates.map((n) => n.txId)
+    ).toEqual([later.id]);
+    change.signature = signature;
+    search.mockClear();
+    rows.push(row(message(opened), 1));
+    const live = await service.syncGroup(ring, group);
+    expect(live.messages.map((m) => m.text)).toEqual([text]);
+    expect(searches()).toEqual([23, 20]);
+  });
+
+  it('recovers an omitted key for a signed join during discovery', async () => {
+    const { group, change, opened, create, accept } = await withNewerUpdate();
+    chain.splice(chain.indexOf(accept), 1);
+    await service.discover(ring, known);
+    const sealed = seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      b.addr,
+      opened.groupKey,
+      nonce
+    );
+    const join = payment(
+      encodeNote({ type: 4, keyId: opened.keyId, sealed }),
+      group,
+      b.addr,
+      b,
+      24
+    );
+    chain.push(change, join);
+    rows.push(row(join, 1));
+    const result = await service.syncAccount(ring, { ...known, refresh: true });
+    expect(result.account.groups[group].state).toBe('joined');
+    expect(
+      groupSession(ring)
+        .get(group)
+        ?.accepts.map((n) => n.txId)
+    ).toEqual([join.id]);
+  });
+
+  it('keeps the first of 60 updates when its message arrives after opening the invite', async () => {
+    const { group, change, create, opened, accept } = await history();
+    chain.splice(chain.indexOf(accept), 1, change);
+    for (let i = 1; i < 60; i++)
+      chain.push(
+        payment(
+          encodeNote(update(create, 75 + i).fields),
+          group,
+          a.addr,
+          a,
+          21 + i
+        )
+      );
+    const invited = await service.discover(ring, known);
+    expect(invited.account.groups[group].state).toBe('invited');
+    expect(groupSession(ring).get(group)?.keys).toHaveLength(51);
+    expect((await readGroup(group))?.file.keyUpdates).toHaveLength(50);
+    chain.push(accept);
+    rows.push(row(message(opened), 1));
+    await service.syncAccount(ring, { ...known, refresh: true });
+    expect(
+      groupSession(ring)
+        .get(group)
+        ?.messages.map((m) => m.text)
+    ).toEqual([text]);
+    expect((await readGroup(group))?.file.keyUpdates[0].txId).toBe(change.id);
+    clearGroupSession();
+    chain.splice(chain.indexOf(change), 1);
+    expect(
+      (await service.syncGroup(ring, group)).messages.map((m) => m.text)
+    ).toEqual([text]);
+  }, 60_000);
+
+  it.each(['complete', 'failed', 'cut'])(
+    'saves both messages and limits retries when the full search is %s',
+    async (outcome) => {
+      const { group, change, create, opened, later } = await withNewerUpdate();
+      await service.discover(ring, known);
+      const missing = message(opened);
+      rows.push(row(missing, 1), row(message(create, 25), 2));
+      search.mockClear();
+      const read = search.getMockImplementation()!;
+      search.mockImplementation(async (q) => {
+        if (q.prefix.endsWith('AgAA') && q.min === 20) {
+          if (outcome === 'failed') throw Error('offline');
+          if (outcome === 'cut') return partial(later, q.next);
+        }
+        return read(q);
+      });
+      const live = await service.syncGroup(ring, group);
+      expect(live.unreadable.map((n) => n.txId)).toEqual([missing.id]);
+      expect(live.messages.map((m) => m.text)).toEqual([text]);
+      expect((await readGroup(group))?.notes.map((n) => n.txId)).toEqual(
+        rows.map((r) => r.txid)
+      );
+      expect(searches()).toEqual([23, 20]);
+      search.mockImplementation(read);
+      chain.push(change);
+      await service.syncGroup(ring, group);
+      if (outcome === 'failed') {
+        expect(searches()).toEqual([23, 20, 23, 20]);
+        expect(live.messages).toHaveLength(2);
+        expect((await readGroup(group))?.file.keyUpdates[0].txId).toBe(
+          change.id
+        );
+      } else {
+        expect(searches()).toEqual([23, 20, 23]);
+        expect(live.unreadable).toHaveLength(1);
+        clearGroupSession();
+        expect((await service.syncGroup(ring, group)).messages).toHaveLength(2);
+        expect(searches()).toEqual([23, 20, 23, 23, 20]);
+      }
+    }
+  );
+
+  it.each(['lock', 'wipe'])(
+    'ends the sync on %s during the full search',
+    async (action) => {
+      const { group, opened } = await withNewerUpdate();
+      await service.discover(ring, known);
+      rows.push(row(message(opened), 1));
+      const read = search.getMockImplementation()!;
+      search.mockImplementation(async (q) => {
+        if (q.min === 20 && q.prefix.endsWith('AgAA')) {
+          if (action === 'lock') clearGroupSession();
+          else runWipeResets();
+          throw Error('offline');
+        }
+        return read(q);
+      });
+      await expect(service.syncGroup(ring, group)).rejects.toThrow(
+        'session unavailable'
+      );
+      expect((await readGroup(group))?.notes).toEqual([]);
+    }
+  );
+});
 
 it('recovers a joined group hidden beyond the invite limit', async () => {
   const { group } = await history();

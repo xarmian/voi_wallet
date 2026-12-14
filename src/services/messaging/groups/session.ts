@@ -13,6 +13,7 @@ export interface OpenGroup {
   unknown: boolean;
   revoked: boolean;
   checkedUpdates: boolean;
+  searchedHistory: boolean;
   refusedUpdates: Set<string>;
   ringKeys: string;
 }
@@ -120,6 +121,7 @@ export function groupSession(source: GroupRing) {
       unknown: false,
       revoked: false,
       checkedUpdates: false,
+      searchedHistory: false,
       refusedUpdates: new Set(),
       ringKeys,
     };

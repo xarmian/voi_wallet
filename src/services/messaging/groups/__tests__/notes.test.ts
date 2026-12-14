@@ -14,6 +14,7 @@ import type { ReadCursor } from '../storage';
 
 import { runWipeResets } from '@/services/wipe/gate';
 import { lookupPayment } from '../joinReads';
+import { checkGroupRound } from '../round';
 import * as notes from '../notes';
 const initial = { id: null, round: null };
 const save = jest.fn<Promise<void>, [GroupNote[], ReadCursor]>(async () => {});
@@ -99,6 +100,23 @@ it('fails a runaway search at 50 pages', async () => {
     notes.findNotes({ address: b.addr, role: 'sender', type: 4 })
   ).rejects.toThrow();
   expect(search).toHaveBeenCalledTimes(50);
+});
+
+it('shares a fresh round read only among callers ahead of a read they joined', async () => {
+  runWipeResets();
+  lastRound.mockResolvedValueOnce(20n).mockResolvedValueOnce(22n);
+  const results = await Promise.allSettled(
+    [21, 20, 21, 22, 23].map(checkGroupRound)
+  );
+  expect(results).toEqual([
+    { status: 'rejected', reason: Error('Group note ahead of node') },
+    { status: 'fulfilled', value: undefined },
+    { status: 'fulfilled', value: undefined },
+    { status: 'fulfilled', value: undefined },
+    { status: 'rejected', reason: Error('Group note ahead of node') },
+  ]);
+  await checkGroupRound(22);
+  expect(lastRound).toHaveBeenCalledTimes(2);
 });
 
 it('checks the indexer fallback and direct join lookup against the node across a wipe', async () => {

@@ -24,7 +24,8 @@ import {
   outsider,
 } from './fixtures';
 import { keyToSendUnder, sealMessage } from '../sendKey';
-import { acceptKeyUpdate, reopenKeyNote } from '../trust';
+import { decodeNote } from '../codec';
+import { acceptKeyUpdate, payment, reopenKeyNote } from '../trust';
 import { redactKeyName } from '@/services/wipe/allowList';
 import type { GroupNote } from '../types';
 
@@ -133,6 +134,39 @@ async function fixture() {
   }
   return { create, group, note, distinct };
 }
+it('stores only unknown headers and preserves known notes and row metadata', async () => {
+  const { create, group } = await history();
+  const note = payment(message(create))!;
+  const unknown = [
+    'voi-grp:v1:BQEA',
+    'voi-grp:v1:BQAB',
+    'voi-grp:v1:BgAA',
+    'voi-grp:v9999:',
+  ].map((prefix, i) => ({ ...note, txId: String(i), note: prefix + 'AAAA' }));
+  await storage.saveGroup(create.note, [], [...unknown, note], cursor);
+  const saved = (await storage.readGroup(group))!.notes;
+  expect(saved.slice(0, -1).map((n) => decodeNote(n.note))).toEqual(
+    unknown.map(() => 'unknown')
+  );
+  expect(saved).toEqual([
+    ...unknown.map((n) => ({ ...n, note: n.note.slice(0, 15) })),
+    note,
+  ]);
+});
+
+it('keeps 1,000 unknown notes of 4,096 bytes under 400 KB and shows the line after restart', async () => {
+  const { group, tx } = await history();
+  const sample = { ...row(tx, 1), note: 'voi-grp:v9999:'.padEnd(4096, 'x') };
+  for (let id = 1; id <= 1000; id++)
+    rows.push({ ...sample, id, txid: String(id).padStart(52, 'A') });
+  await GroupService.syncAccount(ring, known);
+  expect((await storage.readGroup(group))?.notes).toHaveLength(1000);
+  expect([...disk.values()].join('').length).toBeLessThan(400_000);
+  clearGroupSession();
+  rows.length = 0;
+  expect((await GroupService.syncGroup(ring, group)).unknown).toBe(true);
+});
+
 it('serializes concurrent appends and writes the chunk before its cursor', async () => {
   const { create, group, note, distinct } = await fixture();
   await Promise.all([

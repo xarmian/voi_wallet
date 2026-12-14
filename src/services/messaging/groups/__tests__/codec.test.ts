@@ -80,6 +80,11 @@ it.each([1, 2])(
   }
 );
 
+it('limits unknown note versions to four digits', () => {
+  expect(decodeNote('voi-grp:v9999:body')).toBe('unknown');
+  expect(decodeNote('voi-grp:v10000:body')).toBeNull();
+});
+
 it('refuses truncated, extended and miscounted envelopes', () => {
   for (const fields of sized(2)) {
     const data = decodeBase64(encodeNote(fields).slice(prefix.length));

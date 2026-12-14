@@ -77,9 +77,11 @@ async function indexerSearch(
   return { transactions: result, cut: true };
 }
 
+export class GroupSearchCut extends Error {}
+
 export async function findNotes(q: Search) {
   const { transactions, cut } = await indexerSearch(q);
-  if (cut) throw Error('Too many group note pages');
+  if (cut) throw new GroupSearchCut('Too many group note pages');
   return transactions;
 }
 
