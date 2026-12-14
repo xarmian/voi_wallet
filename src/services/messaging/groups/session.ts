@@ -11,6 +11,8 @@ export interface OpenGroup {
   accepts: GroupNote[];
   unreadable: GroupNote[];
   unknown: boolean;
+  newest?: GroupNote;
+  olderDropped?: boolean;
   revoked: boolean;
   checkedUpdates: boolean;
   searchedHistory: boolean;
@@ -29,6 +31,7 @@ function revoke(group: OpenGroup) {
   group.accepts.length = 0;
   group.unreadable.length = 0;
   group.unknown = false;
+  group.newest = undefined;
 }
 
 export const joinId = (account: string, group: string) => account + '/' + group;
@@ -50,14 +53,33 @@ export function memberCache(account: string) {
 }
 
 const sessions = new Map<string, Map<string, OpenGroup>>();
+const listeners = new Set<(account?: string) => void>();
+
+export function onGroupSessionCleared(listener: (account?: string) => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
 export function clearGroupSession(account?: string) {
   if (account) memberCaches.delete(account);
   else memberCaches.clear();
   for (const [address, groups] of sessions) {
     if (account && account !== address) continue;
-    for (const group of groups.values()) revoke(group);
     sessions.delete(address);
+    for (const group of groups.values()) {
+      try {
+        revoke(group);
+      } catch {
+        // Keep revoking the other groups even if one could not be cleared.
+      }
+    }
+  }
+  for (const listener of [...listeners]) {
+    try {
+      listener(account);
+    } catch {
+      // A failed subscriber must not interrupt teardown.
+    }
   }
 }
 export function clearOtherGroupSessions(active?: string) {

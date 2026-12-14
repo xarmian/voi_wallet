@@ -163,8 +163,21 @@ export function mergeAccountGroups(
     const changes = changedFields(before.groups[group], local);
     if (!changes.length) continue;
     const merged = { ...(groups[group] ?? local) };
-    for (const field of changes)
+    for (const field of changes) {
+      if (
+        field === 'readTo' &&
+        merged.readTo &&
+        (!local.readTo || order(merged.readTo, local.readTo) >= 0)
+      )
+        continue;
+      if (
+        field === 'state' &&
+        merged.state !== before.groups[group]?.state &&
+        local.state !== 'joined'
+      )
+        continue;
       Object.assign(merged, { [field]: local[field] });
+    }
     groups[group] = merged;
   }
   // A reset during the sync asks for another full search.

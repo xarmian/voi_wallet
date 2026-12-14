@@ -5,6 +5,8 @@ import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
 import { turnTaker } from '../turnTaker';
 import { decodeNote } from './codec';
+import { readGroupFile } from './groupFile';
+import { joinReads, lookupPayment } from './joinReads';
 import { addKeyUpdates, restoreUpdates } from './updates';
 import {
   findCreates,
@@ -26,10 +28,12 @@ import {
   updateAccountGroups,
   type AccountGroups,
   type GroupSnapshot,
+  type LocalGroup,
 } from './storage';
 import {
   acceptCreate,
   acceptNote,
+  checkListForJoin,
   newestKey,
   oldestFirst,
   payment,
@@ -44,6 +48,10 @@ interface Options {
   known?: ReadonlySet<string>;
   includeUnknown?: boolean;
   refresh?: boolean;
+  deferDiscovery?: boolean;
+  focusedGroup?: () => string | undefined;
+  onGroup?: (live: OpenGroup, local: LocalGroup) => void;
+  onInvite?: (live: OpenGroup) => void;
 }
 interface Candidate {
   own: boolean;
@@ -577,6 +585,7 @@ class Reader {
     if (!live || 'cannotOpen' in live) throw Error('Cannot open group');
     check(live);
     let notes = saved?.notes ?? [];
+    let olderDropped = !!saved?.file.chunks?.first;
     const held = new Set(notes.map((n) => n.txId));
     const save = async (
       batch: GroupNote[],
@@ -596,6 +605,7 @@ class Reader {
       );
       check(live);
       notes = snapshot.notes;
+      olderDropped = !!snapshot.file.chunks?.first;
       this.histories.set(live, notes);
       for (const n of notes) held.add(n.txId);
     };
@@ -623,10 +633,15 @@ class Reader {
     live.accepts = result.accepts;
     live.unreadable = result.unreadable;
     live.unknown = result.unknown;
+    live.olderDropped = olderDropped;
+    live.newest = newestKey(live.keys).note;
+    for (const n of result.accepted)
+      if (isEarlier(live.newest, n)) live.newest = n;
     if (!local.readTo) {
-      let last = local.joinedAt ?? live.create.note;
-      for (const n of [...result.accepted, newestKey(live.keys).note])
-        if (isEarlier(last, n)) last = n;
+      const last =
+        local.joinedAt && isEarlier(live.newest, local.joinedAt)
+          ? local.joinedAt
+          : live.newest;
       this.data.groups[group] = { ...local, readTo: position(last) };
     }
     return live;
@@ -687,18 +702,89 @@ function inbox(data: AccountGroups, options: Options, blocked: Set<string>) {
   return { known, unknown, account: data };
 }
 
+async function savedInvite(session: Session, group: string, local: LocalGroup) {
+  let live = session.get(group);
+  if (!live) {
+    const file = await readGroupFile(group);
+    session.check();
+    if (
+      !file ||
+      file.create.sender !== local.creator ||
+      file.create.round !== local.createRound
+    )
+      return;
+    const create = reopenKeyNote(file.create, session.ring);
+    if (create.kind !== 'opened') return;
+    live = session.install(create);
+  }
+  return live;
+}
+
+// Discovery skips ignored invitations. A join sent from there still needs
+// its own signed accept, even after an earlier poll found nothing.
+async function settleJoins(session: Session, data: AccountGroups) {
+  const { account, check } = session;
+  for (const [group, local] of Object.entries(data.groups)) {
+    const id = joinId(account, group);
+    const pending = pendingJoins.get(id);
+    if (!pending || local.state === 'joined') continue;
+    try {
+      const { pastLastValid } = await import('./sendReads');
+      check();
+      const expired = await pastLastValid(pending.lastValid);
+      check();
+      const tx = await lookupPayment(pending.txId);
+      check();
+      if (!tx) {
+        if (expired && pendingJoins.get(id) === pending)
+          pendingJoins.delete(id);
+        continue;
+      }
+      if (tx.sender !== account) continue;
+      const live = await savedInvite(session, group, local);
+      check(live);
+      if (!live) continue;
+      const result = await acceptNote(
+        tx,
+        live.create,
+        [live.create],
+        account,
+        auth
+      );
+      check(live);
+      if (result.kind === 'accept') {
+        const joinedAt = position(result.note);
+        data.groups[group] = {
+          ...local,
+          state: 'joined',
+          joinedAt,
+          readTo: joinedAt,
+        };
+      }
+    } catch {
+      // An unavailable lookup cannot rule out a payment.
+      check();
+    }
+  }
+}
+
 async function sync(ring: GroupRing, options: Options, full: boolean) {
   const failed: string[] = [];
   let discoveryFailed = false;
   const { result: blocked, merged } = await run(
     ring,
-    async (reader, data, { account, check }) => {
+    async (reader, data, session) => {
+      const { account, check } = session;
       const blocked = new Set(await readBlocked());
       check();
       try {
         let discover =
           full || options.refresh || options.includeUnknown || !data.discovered;
-        if (!discover) {
+        if (!full && options.deferDiscovery) {
+          // Reading new invites would commit their cursor without examining them.
+          data.discovered = false;
+          discover = false;
+        } else if (!discover) {
           await readNewNotes(account, data.invites, async (notes, cursor) => {
             check();
             data.invites = cursor;
@@ -729,12 +815,47 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
         data.discovered = false;
       }
       if (!full) {
+        if (pendingJoins.size) {
+          await settleJoins(session, data);
+          check();
+        }
+        if (options.onInvite) {
+          const { known, unknown } = inbox(data, options, blocked);
+          for (const g of options.includeUnknown
+            ? [...known, ...unknown]
+            : known) {
+            if (data.groups[g].cannotOpen || failed.includes(g)) continue;
+            try {
+              const live = await savedInvite(session, g, data.groups[g]);
+              check(live);
+              if (live) options.onInvite(live);
+            } catch {
+              check();
+              failed.push(g);
+            }
+          }
+        }
         const joined = Object.keys(data.groups).filter(
           (g) => data.groups[g].state === 'joined'
         );
         for (let i = 0; i < joined.length; i += 4) {
+          const focus = options.focusedGroup?.();
+          const priority = focus ? joined.indexOf(focus, i) : -1;
+          if (priority > i) joined.splice(i, 0, ...joined.splice(priority, 1));
           const results = await Promise.allSettled(
-            joined.slice(i, i + 4).map((g) => reader.syncGroup(g))
+            joined.slice(i, i + 4).map(async (g) => {
+              const live = await reader.syncGroup(g);
+              check(live);
+              const local = data.groups[g];
+              if (
+                options.focusedGroup?.() === g &&
+                live.newest &&
+                (!local.readTo || isEarlier(local.readTo, live.newest))
+              ) {
+                data.groups[g] = { ...local, readTo: position(live.newest) };
+              }
+              options.onGroup?.(live, data.groups[g]);
+            })
           );
           check();
           results.forEach((result, offset) => {
@@ -749,6 +870,41 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
 }
 
 export const GroupService = {
+  openInvite: async (
+    ring: GroupRing,
+    group: string,
+    onOpen?: (live: OpenGroup) => void
+  ) => {
+    const session = groupSession(ring);
+    const { account, check } = session;
+    const local = (await readAccountGroups(account)).groups[group];
+    check();
+    if (
+      !local ||
+      local.state === 'joined' ||
+      (await readBlocked()).includes(local.creator)
+    )
+      throw Error('Invite unavailable');
+    check();
+    if (local.cannotOpen) return { kind: 'cannotOpen' } as const;
+    const live = await savedInvite(session, group, local);
+    check(live);
+    if (!live) return { kind: 'retry' } as const;
+    onOpen?.(live);
+    check(live);
+    const result = await checkListForJoin(
+      live.create,
+      account,
+      joinReads(auth)
+    );
+    check(live);
+    if (result.kind !== 'allowed') return result;
+    const { fees } = await import('./sendReads');
+    check(live);
+    const { total } = await fees({ account, group, check }, 0, 0);
+    check(live);
+    return { ...result, fee: total };
+  },
   prepareSend: async (
     ...args: Parameters<typeof import('./sendReads').prepareSend>
   ) => (await import('./sendReads')).prepareSend(...args),

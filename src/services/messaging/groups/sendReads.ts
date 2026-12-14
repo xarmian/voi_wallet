@@ -236,7 +236,7 @@ async function refreshKeys(ctx: SendContext) {
 }
 
 export async function fees(
-  { account, group, check }: SendContext,
+  { account, group, check }: Pick<SendContext, 'account' | 'group' | 'check'>,
   updateCount: number,
   textBytes: number
 ) {

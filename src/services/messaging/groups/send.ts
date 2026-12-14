@@ -6,6 +6,7 @@ import { TransactionService } from '@/services/transactions';
 import { MultiAccountWalletService } from '@/services/wallet';
 import {
   TransactionExpiredError,
+  TransactionPendingError,
   TransactionRejectedError,
 } from '@/types/network';
 import type { WalletAccount } from '@/types/wallet';
@@ -64,7 +65,8 @@ async function sendGroupNote(
   note: string,
   maxFee: bigint,
   pin?: string,
-  kind: 'message' | 'join' | 'update' = 'message'
+  kind: 'message' | 'join' | 'update' = 'message',
+  onSubmit?: (txId: string) => void
 ) {
   const { account: from, group, check } = ctx;
   const wallet = await MultiAccountWalletService.getCurrentWallet();
@@ -91,6 +93,7 @@ async function sendGroupNote(
     {
       onNetworkSubmit: () => {
         if (kind !== 'message') pending.set(id, payment);
+        else onSubmit?.(payment.txId);
       },
     },
     {
@@ -117,7 +120,8 @@ async function sendGroupNote(
     throw error;
   });
   // It is sent: from here, a lock must not report it as failed.
-  if (result.txId !== payment.txId) throw Error('Unexpected transaction ID');
+  if (result.txId !== payment.txId)
+    throw new TransactionPendingError(payment.txId);
   return { ...result, fee };
 }
 
@@ -225,7 +229,8 @@ export async function sendGroupMessage(
   group: string,
   text: string,
   maxFee: bigint,
-  pin?: string
+  pin?: string,
+  onSubmit?: (txId: string) => void
 ) {
   if (posting.has(group)) throw new GroupKeyPendingError();
   const length = new TextEncoder().encode(text).length;
@@ -253,7 +258,9 @@ export async function sendGroupMessage(
     latest,
     note,
     maxFee - fee,
-    pin
+    pin,
+    'message',
+    onSubmit
   ).catch((error) => {
     if (fee && error instanceof MessageFeeChangedError) {
       const changed = new MessageFeeChangedError(fee + error.fee);
