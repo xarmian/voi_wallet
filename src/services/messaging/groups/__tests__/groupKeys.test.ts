@@ -1,4 +1,5 @@
 import algosdk from 'algosdk';
+import nacl from 'tweetnacl';
 import { sha512_256 } from '@noble/hashes/sha512';
 import { bytesToHex, concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { chooseAddress, groupAddress } from '../address';
@@ -8,6 +9,7 @@ import {
   context,
   keyId,
   listHash,
+  open,
   seal,
   unwrap,
   wrap,
@@ -45,14 +47,18 @@ it('matches all the published bytes', async () => {
   const create = await created(roster);
   const digest = create.listHash;
   expect(bytesToHex(digest)).toBe(publishedListHash);
-  expect(bytesToHex(context(2, group, a.addr, id, digest))).toBe(
-    '289a9ac0bd3676c9dc9e7e02e8b29894a5f1bddaf8de3de82a97a85d94b835d4'
+  expect(create.commit).toEqual(hash);
+  expect(bytesToHex(context(1, group, a.addr, hash))).toBe(
+    '66f7cfb56531666bb11edfce5c1c92b589206e36312b0203fb640d2f0cf31a21'
   );
-  expect(bytesToHex(context(4, group, a.addr, id, digest))).toBe(
-    '520b11b5ab5f0ac5c77eda840bc9364b7a8f5abbf4cef2e4e72e6556fe16eb95'
+  expect(bytesToHex(context(2, group, a.addr, hash, digest))).toBe(
+    '204fce464ee71067fe8b9a068705d35ddc408ea94e5bf831bd1b6b2e0371f368'
   );
-  expect(bytesToHex(context(5, group, a.addr, id, digest))).toBe(
-    '9bc48554af872fde38542db58db7df9d77e067e9d211bee50de38724e6e6ce7f'
+  expect(bytesToHex(context(4, group, a.addr, hash, digest))).toBe(
+    'a33044efe910abc3c47b16fba83e3ab0391ff76c56b9599094bdc5493ab73aa5'
+  );
+  expect(bytesToHex(context(5, group, a.addr, hash, digest))).toBe(
+    '0defc3e9ec561c29ff94113ed611d3648ad1f7e4fd951e4635251d42347d9668'
   );
   expect(fields.wraps.map((w) => bytesToHex(w))).toEqual([
     'f7362ea7447159c0ec51eac3e92c7f374b42d3203cc8e441bac1bd6b7c3b5903ea103e8b519e7d1fdef179b47341a28e',
@@ -68,17 +74,65 @@ it('matches all the published bytes', async () => {
       sealed: seal({ type: 4, listHash: digest }, group, a.addr, key, nonce),
     })
   ).toBe(
-    'voi-grp:v1:BAAAhz3IyR/FsrJBZw+t9OV7uQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB7yAIwJBRngEbZW7HN9DH5G1wIturJks+tKztw8wYdn2onAsKOAXv8alwVlo8Fzmkg=='
+    'voi-grp:v1:BAAAhz3IyR/FsrJBZw+t9OV7uQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwBu39QXS7GEoFepyBhVjJ1E+9407taN/NG2e3CTltUN4eCB/0JgFLLWUvl3NP03og=='
   );
   const note = encodeNote(fields);
   expect(note).toHaveLength(599);
   expect(bytesToHex(sha512_256(utf8ToBytes(note)))).toBe(
-    'fc4aad0f33c5f9bfb986d64ce4d0fa656118d288b5d5f6a946947a893c0f9f62'
+    'cee621366732e293b2a3f9d4c9abf1f68d325231e2352c641cbd59d40b0871a2'
   );
   const send = keyToSendUnder(create, authMap)!;
   expect(sealMessage(send, a.addr, 'hello', nonce)).toBe(
-    'voi-grp:v1:BQAAhz3IyR/FsrJBZw+t9OV7uQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBzsGLSPDVjTCwhGZsvmneeh8Dx+PqEEJ4S2ZQD62HzAgrx8ResbI88dPDLsa6KzDeA/IOGKDaw=='
+    'voi-grp:v1:BQAAhz3IyR/FsrJBZw+t9OV7uQcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB0fDFPQ6O24C8qHJc0HuN+DqJFky65A6FupZfLXtuTzZUi6Bd+lMU2R3yiF8Ojebbw/IOGKDaw=='
   );
+});
+
+it('matches the published key update', async () => {
+  const roster = { ...list, members: pair };
+  const { group, fields } = creation(roster);
+  const { listHash } = await created(roster);
+  const note = encodeNote({
+    ...fields,
+    type: 2,
+    sealed: seal(
+      {
+        type: 2,
+        listHash,
+        listId: listHash.slice(0, 16),
+        keys: pair.map((m) => m.chatKey),
+      },
+      group,
+      a.addr,
+      key,
+      nonce
+    ),
+  });
+  expect(note).toHaveLength(435);
+  expect(bytesToHex(sha512_256(utf8ToBytes(note)))).toBe(
+    '368834b1eb1a7599aa233050acad9b4e47c469a08efa66a446ef8be909b8ea35'
+  );
+});
+
+it.each([1, 2])('binds the sealed bytes to reserved byte %i', (offset) => {
+  const { group, fields } = creation();
+  const header = Uint8Array.of(1, 0, 0);
+  const digest = () =>
+    sha512_256(
+      concatBytes(
+        utf8ToBytes('voi-grp-v1-context'),
+        header,
+        algosdk.decodeAddress(group).publicKey,
+        a.pk,
+        fields.commit
+      )
+    );
+  const plain = nacl.secretbox.open(fields.sealed.subarray(24), nonce, key)!;
+  expect(plain.slice(0, 32)).toEqual(digest());
+  header[offset] = 1;
+  expect(plain.slice(0, 32)).not.toEqual(digest());
+  plain.set(digest());
+  fields.sealed = concatBytes(nonce, nacl.secretbox(plain, nonce, key));
+  expect(open(fields, group, a.addr, key, null)).toBeNull();
 });
 
 it('binds each list field and the group address to the list hash', () => {

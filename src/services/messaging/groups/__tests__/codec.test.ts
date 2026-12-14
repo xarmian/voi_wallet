@@ -58,14 +58,31 @@ it('rejects noncanonical base64 including nonzero pad bits', () => {
   ])
     expect(decodeNote(bad)).toBeNull();
 });
-it('refuses truncated, extended, reserved and miscounted envelopes', () => {
+it.each([1, 2])(
+  'recognizes reserved byte %i before checking type, size or count',
+  (offset) => {
+    for (const fields of sized(2)) {
+      const data = decodeBase64(encodeNote(fields).slice(prefix.length));
+      data[offset] = 1;
+      expect(decodeNote(raw(data))).toBe('unknown');
+      expect(decodeNote(raw(data.slice(0, 3)))).toBe('unknown');
+      if ('wraps' in fields) {
+        data[67] = 0;
+        expect(decodeNote(raw(data))).toBe('unknown');
+      }
+    }
+    const data = bytes(0, 3000);
+    data[offset] = 255;
+    expect(decodeNote(raw(data))).toBe('unknown');
+    expect(decodeNote(raw(data) + '=')).toBeNull();
+    expect(decodeNote(raw(data) + raw(data).slice(prefix.length))).toBeNull();
+    expect(decodeNote(raw(data.slice(0, 2)))).toBeNull();
+  }
+);
+
+it('refuses truncated, extended and miscounted envelopes', () => {
   for (const fields of sized(2)) {
     const data = decodeBase64(encodeNote(fields).slice(prefix.length));
-    for (const i of [1, 2]) {
-      const bad = data.slice();
-      bad[i] = 1;
-      expect(decodeNote(raw(bad))).toBeNull();
-    }
     if (fields.type === 1 || fields.type === 2) {
       for (const n of [0, 1, 3, 17]) {
         const bad = data.slice();

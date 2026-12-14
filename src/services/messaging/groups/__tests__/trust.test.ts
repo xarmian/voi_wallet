@@ -509,10 +509,25 @@ describe('messages and accepts', () => {
       rejected('duplicate')
     );
   });
+  it('drops an authenticated message with a truncated reply', async () => {
+    const create = await created();
+    const plain = concatBytes(
+      context(5, create.note.receiver, a.addr, create.commit, create.listHash),
+      Uint8Array.of(1)
+    );
+    const note = encodeNote({
+      type: 5,
+      keyId: create.keyId,
+      sealed: concatBytes(nonce, nacl.secretbox(plain, nonce, key)),
+    });
+    expect(
+      await acceptNote(row(create, note), create, [create], b.addr, auth)
+    ).toMatchObject(rejected('context'));
+  });
   it('skips reply bytes and ignores future flags', async () => {
     const create = await created();
     const plain = concatBytes(
-      context(5, create.note.receiver, a.addr, create.keyId, create.listHash),
+      context(5, create.note.receiver, a.addr, create.commit, create.listHash),
       Uint8Array.of(129),
       bytes(77),
       utf8ToBytes('reply')

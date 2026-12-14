@@ -415,7 +415,11 @@ class Reader {
         continue;
       }
       const accept = cachedAccepts.get(note.txId);
-      if (accept) {
+      if (
+        accept &&
+        accept.sender === note.sender &&
+        accept.note === note.note
+      ) {
         accepted.push(accept);
         accepts.push(accept);
         continue;
@@ -462,7 +466,6 @@ class Reader {
       if (result.kind === 'rejected') {
         if (
           (result.reason !== 'unknown-key' &&
-            result.reason !== 'closed' &&
             result.reason !== 'message-context') ||
           fields === 'unknown' ||
           fields.type !== 5

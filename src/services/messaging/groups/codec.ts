@@ -37,8 +37,12 @@ function validSize(type: number, length: number, n = 0) {
   }
 }
 
+export function noteHeader(type: Envelope['type']) {
+  return Uint8Array.of(type, 0, 0);
+}
+
 export function encodeNote(note: Envelope): string {
-  const header = Uint8Array.of(note.type, 0, 0);
+  const header = noteHeader(note.type);
   let data: Uint8Array;
   let count = 0;
   if ('wraps' in note) {
@@ -75,13 +79,8 @@ export function decodeNote(input: unknown): Envelope | 'unknown' | null {
   try {
     const base64 = input.slice(GROUP_NOTE_PREFIX.length);
     const data = decodeBase64(base64);
-    if (
-      data.length < 3 ||
-      encodeBase64(data) !== base64 ||
-      data[1] !== 0 ||
-      data[2] !== 0
-    )
-      return null;
+    if (data.length < 3 || encodeBase64(data) !== base64) return null;
+    if (data[1] !== 0 || data[2] !== 0) return 'unknown';
     const type = data[0];
     if (type < 1 || type > 5) return 'unknown';
     const count = data[KEY_HEADER - 1];

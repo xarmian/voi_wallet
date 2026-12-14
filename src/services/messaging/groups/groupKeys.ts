@@ -4,6 +4,8 @@ import { sha512, sha512_256 } from '@noble/hashes/sha2';
 import { concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import nacl from 'tweetnacl';
 import { assertUsableSecret } from '../chatKeys';
+import { noteHeader } from './codec';
+import type { OpenedKey } from './trust';
 import {
   MAX_GROUP_TEXT_BYTES,
   MAX_NAME_BYTES,
@@ -40,22 +42,22 @@ export function listHash(group: string, list: Uint8Array) {
     .digest();
 }
 
-type ContextFields = [group: string, sender: string, id: Uint8Array];
+type ContextFields = [group: string, sender: string, commitment: Uint8Array];
 
 export function context(
-  ...[type, group, sender, id, hash]:
+  ...[type, group, sender, commitment, hash]:
     | [type: 1, ...ContextFields]
     | [type: 2 | 4 | 5, ...ContextFields, listHash: Uint8Array]
 ) {
-  if (id.length !== 16) throw Error('Invalid key ID');
+  if (commitment.length !== 32) throw Error('Invalid commitment');
   if (type !== 1 && hash.length !== 32) throw Error('Invalid list hash');
   return sha512_256(
     concatBytes(
       utf8ToBytes('voi-grp-v1-context'),
-      Uint8Array.of(type),
+      noteHeader(type),
       publicKey(group),
       publicKey(sender),
-      id,
+      commitment,
       ...(type === 1 ? [] : [hash])
     )
   );
@@ -176,11 +178,11 @@ export function seal(
   groupKey: Uint8Array,
   nonce: Uint8Array
 ) {
-  const id = keyId(commit(group, groupKey));
+  const commitment = commit(group, groupKey);
   const digest =
     body.type === 1
-      ? context(1, group, sender, id)
-      : context(body.type, group, sender, id, body.listHash);
+      ? context(1, group, sender, commitment)
+      : context(body.type, group, sender, commitment, body.listHash);
   const plain = concatBytes(digest, controlBytes(body));
   return concatBytes(nonce, nacl.secretbox(plain, nonce, groupKey));
 }
@@ -238,31 +240,33 @@ export function open(
   note: Exclude<Envelope, { type: 3 }>,
   group: string,
   sender: string,
-  groupKey: Uint8Array,
+  key: Uint8Array | OpenedKey,
   listDigest: Uint8Array | null
 ): Plaintext | { type: 'message-context' } | null {
   let plain: Uint8Array | null = null;
   try {
-    const hash = commit(group, groupKey);
-    const id = keyId(hash);
-    if (
-      'commit' in note
-        ? !nacl.verify(hash, note.commit)
-        : !nacl.verify(id, note.keyId)
-    )
+    const raw = key instanceof Uint8Array;
+    const groupKey = raw ? key : key.groupKey;
+    assertUsableSecret(groupKey);
+    const hash = raw ? commit(group, groupKey) : key.commit;
+    if ('commit' in note) {
+      if (!nacl.verify(hash, note.commit)) return null;
+    } else if (!nacl.verify(raw ? keyId(hash) : key.keyId, note.keyId)) {
       return null;
+    }
+    const commitment = 'commit' in note ? note.commit : hash;
     plain = nacl.secretbox.open(
       note.sealed.subarray(24),
       note.sealed.subarray(0, 24),
       groupKey
     );
-    if (!plain) return null;
     const expected =
       note.type === 1
-        ? context(1, group, sender, id)
-        : listDigest && context(note.type, group, sender, id, listDigest);
+        ? context(1, group, sender, commitment)
+        : listDigest &&
+          context(note.type, group, sender, commitment, listDigest);
     if (!expected) return null;
-    if (!nacl.verify(plain.subarray(0, 32), expected))
+    if (!plain || !nacl.verify(plain.subarray(0, 32), expected))
       return note.type === 5 ? { type: 'message-context' } : null;
     return readBody(note, plain.subarray(32), group);
   } catch {

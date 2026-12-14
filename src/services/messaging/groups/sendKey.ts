@@ -29,12 +29,12 @@ export class SendKey {
     text: string,
     nonce: Uint8Array
   ): string {
-    const { groupKey, keyId, listHash, note } = sendKey.#opened;
+    const { groupKey, keyId, commit, listHash, note } = sendKey.#opened;
     assertUsableSecret(groupKey);
     const bytes = utf8ToBytes(text);
     if (bytes.length > MAX_GROUP_TEXT_BYTES)
       throw Error('Group message is too long');
-    const digest = context(5, note.receiver, sender, keyId, listHash);
+    const digest = context(5, note.receiver, sender, commit, listHash);
     const plain = concatBytes(digest, Uint8Array.of(0), bytes);
     return encodeNote({
       type: 5,

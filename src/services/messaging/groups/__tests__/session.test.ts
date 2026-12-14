@@ -16,6 +16,7 @@ import {
   text,
 } from './reads';
 import algosdk from 'algosdk';
+import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { runWipeResets } from '@/services/wipe/gate';
 import {
@@ -36,7 +37,8 @@ import {
   auth,
   authMap,
 } from './fixtures';
-import { decodeNote, encodeNote } from '../codec';
+import { decodeNote, encodeNote, GROUP_NOTE_PREFIX } from '../codec';
+import * as groupKeys from '../groupKeys';
 import { keyToSendUnder, sealMessage } from '../sendKey';
 import { acceptCreate, acceptKeyUpdate, acceptNote } from '../trust';
 import { wrap, seal } from '../groupKeys';
@@ -480,7 +482,7 @@ it('opens at most the newest 20 invitations per section', async () => {
   expect(reads).toHaveLength(40);
   expect(reads.every(([q]) => q.min! > 30)).toBe(true);
 });
-it('keeps only the member copy as unreadable and drops a damaged message', async () => {
+it('keeps the member copy and damaged message as unreadable', async () => {
   const { group, create } = await history();
   const original = noteText(message(create));
   const copy = payment(original, group, c.addr, c, 25);
@@ -488,19 +490,117 @@ it('keeps only the member copy as unreadable and drops a damaged message', async
   if (!fields || fields === 'unknown' || fields.type !== 5)
     throw Error('Expected message');
   fields.sealed[24] ^= 1;
+  const damaged = payment(encodeNote(fields), group, a.addr, a, 27);
   rows.push(
     row(copy, 1),
     row(payment(original, group, outsider.addr, outsider, 26), 2),
-    row(payment(encodeNote(fields), group, a.addr, a, 27), 3)
+    row(damaged, 3)
   );
   await service.syncAccount(ring, known);
   session.clearGroupSession();
   const live = await service.syncGroup(ring, group);
   expect(live.messages).toHaveLength(0);
-  expect(live.unreadable.map((n) => n.txId)).toEqual([copy.id]);
+  expect(live.unreadable.map((n) => n.txId)).toEqual([copy.id, damaged.id]);
   expect((await storage.readGroup(group))?.notes.map((n) => n.txId)).toEqual([
     copy.id,
+    damaged.id,
   ]);
+}, 30_000);
+
+it('does not look for key updates again because of an unreadable message', async () => {
+  const { group, create } = await history();
+  const note = encodeNote({
+    type: 5,
+    keyId: create.keyId,
+    sealed: bytes(1, 80),
+  });
+  rows.push(row(payment(note, group, a.addr, a, 27), 1));
+  await service.syncAccount(ring, known);
+  search.mockClear();
+  const live = await service.syncGroup(ring, group);
+  expect(live.unreadable).toHaveLength(1);
+  expect(search).not.toHaveBeenCalled();
+}, 30_000);
+
+it('reads both messages and joins when a later key has the same label', async () => {
+  const id = groupKeys.keyId(creation().fields.commit);
+  const label = jest.spyOn(groupKeys, 'keyId').mockReturnValue(id);
+  try {
+    const { group, create, opened, change, accept } = await history();
+    expect(create.keyId).toEqual(opened.keyId);
+    expect(create.commit).not.toEqual(opened.commit);
+    await service.syncAccount(ring, known);
+    const joinUnder = (secret: Uint8Array, round: number) => {
+      const sealed = seal(
+        { type: 4, listHash: create.listHash },
+        group,
+        c.addr,
+        secret,
+        nonce
+      );
+      return payment(
+        encodeNote({ type: 4, keyId: id, sealed }),
+        group,
+        c.addr,
+        c,
+        round
+      );
+    };
+    const join = joinUnder(opened.groupKey, 23);
+    const first = message(create);
+    const second = message(opened, 25);
+    const damaged = encodeNote({ type: 5, keyId: id, sealed: bytes(1, 80) });
+    const bad = payment(damaged, group, c.addr, c, 26);
+    const badJoin = joinUnder(bytes(95), 27);
+    chain.push(change);
+    rows.push(
+      row(accept, 1),
+      row(change, 2),
+      row(join, 3),
+      row(first, 4),
+      row(second, 5),
+      row(bad, 6),
+      row(badJoin, 7)
+    );
+    const live = await service.syncGroup(ring, group);
+    expect(live.keys).toHaveLength(2);
+    expect(live.accepts.map((n) => n.txId)).toEqual([accept.id, join.id]);
+    expect(live.messages.map((m) => [m.note.txId, m.text])).toEqual([
+      [first.id, text],
+      [second.id, text],
+    ]);
+    expect(live.unreadable.map((n) => n.txId)).toEqual([bad.id]);
+  } finally {
+    label.mockRestore();
+  }
+}, 30_000);
+
+it('keeps every old update with a saved join label when trimming', async () => {
+  const label = jest.spyOn(groupKeys, 'keyId').mockReturnValue(bytes(9, 16));
+  try {
+    const { create, opened, accept } = await history();
+    const live = session.groupSession(ring).install(create);
+    const second = await acceptKeyUpdate(
+      update(create, 76).txn(a, 2),
+      create,
+      ring,
+      auth
+    );
+    const latest = await acceptKeyUpdate(
+      update(create, 77).txn(a, 3),
+      create,
+      ring,
+      auth
+    );
+    if (second.kind !== 'opened' || latest.kind !== 'opened')
+      throw Error('Expected updates');
+    live.keys.push(opened, second, ...Array(50).fill(latest));
+    storage.trimUpdates(live, [{ ...create.note, note: noteText(accept) }]);
+    expect(live.keys.includes(opened)).toBe(true);
+    expect(live.keys.includes(second)).toBe(true);
+  } finally {
+    label.mockRestore();
+  }
 }, 30_000);
 
 it('keeps notes from two same-round lists separate even with the same group key', async () => {
@@ -609,6 +709,88 @@ it('shows one unknown line and saves nothing from non-members', async () => {
     a.addr,
   ]);
 });
+function reservedNotes(note: string) {
+  const data = decodeBase64(note.slice(GROUP_NOTE_PREFIX.length));
+  return [1, 2].flatMap((offset) => {
+    const changed = data.slice();
+    changed[offset] = 1;
+    return [changed, changed.slice(0, 3)].map(
+      (bytes) => GROUP_NOTE_PREFIX + encodeBase64(bytes)
+    );
+  });
+}
+
+it.each(['MIMIR', 'indexer'])(
+  'treats reserved headers from %s as unknown only for members',
+  async (source) => {
+    const { group, tx, change, accept, create } = await history();
+    await service.syncAccount(ring, known);
+    const notes = [tx, change, chain[0], accept, message(create)].flatMap((t) =>
+      reservedNotes(noteText(t))
+    );
+    const from = (sender: string) =>
+      notes.map(
+        (note, i) =>
+          new algosdk.indexerModels.Transaction({
+            ...tx,
+            sender,
+            id: sender + i,
+            note: new TextEncoder().encode(note),
+          })
+      );
+    const members = from(a.addr);
+    const outsiders = from(outsider.addr);
+    if (source === 'indexer') {
+      chain.length = 0;
+      chain.push(...outsiders, ...members);
+      page.mockRejectedValueOnce(Error('offline'));
+    } else {
+      rows.push(...[...outsiders, ...members].map((t, i) => row(t, i + 1)));
+    }
+    const live = await service.syncGroup(ring, group);
+    expect(live.unknown).toBe(true);
+    expect(live.keys).toEqual([live.create]);
+    expect(live.accepts).toHaveLength(0);
+    expect(live.messages).toHaveLength(0);
+    expect(live.unreadable).toHaveLength(0);
+    const saved = await storage.readGroup(group);
+    expect(saved?.notes.map((n) => n.txId)).toEqual(members.map((t) => t.id));
+    expect(saved?.file.create.txId).toBe(tx.id);
+    expect(saved?.file.keyUpdates).toEqual([]);
+  },
+  30_000
+);
+
+it('checks the header before reusing a cached accept by transaction ID', async () => {
+  const { group, accept } = await history();
+  rows.push(row(accept, 1));
+  await service.syncAccount(ring, known);
+  expect((await service.syncGroup(ring, group)).accepts).toHaveLength(1);
+  accept.note = new TextEncoder().encode(reservedNotes(noteText(accept))[0]);
+  page.mockRejectedValueOnce(Error('offline'));
+  const live = await service.syncGroup(ring, group);
+  expect(live.unknown).toBe(true);
+  expect(live.accepts).toHaveLength(0);
+  expect((await storage.readAccountGroups(b.addr)).groups[group].state).toBe(
+    'joined'
+  );
+}, 30_000);
+
+it('drops reserved invites even when the indexer returns them for a type search', async () => {
+  const { invite, candidate, group } = creation();
+  const invites = reservedNotes(noteText(invite)).map((note) =>
+    payment(note, b.addr)
+  );
+  chain.push(candidate());
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    q.prefix.endsWith('AwAA') ? { transactions: invites } : read(q)
+  );
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group]).toBeUndefined();
+  expect(await storage.readGroup(group)).toBeNull();
+}, 30_000);
+
 it('searches once for many messages naming an unknown key and verifies the indexer copy', async () => {
   const { group, opened, change, create } = await history();
   await service.syncAccount(ring, known);

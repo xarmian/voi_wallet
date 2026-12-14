@@ -38,12 +38,15 @@ class Opened {
   readonly #secret: Uint8Array;
   constructor(
     readonly note: AcceptedKeyNote,
-    readonly keyId: Uint8Array,
+    readonly commit: Uint8Array,
     readonly listHash: Uint8Array,
     readonly keys: Uint8Array[],
     secret: Uint8Array
   ) {
     this.#secret = secret;
+  }
+  get keyId() {
+    return keyId(this.commit);
   }
   get groupKey() {
     return this.#secret;
@@ -82,7 +85,6 @@ type Reason =
   | 'non-member'
   | 'key-note'
   | 'unknown-key'
-  | 'closed'
   | 'duplicate'
   | 'creator-changed'
   | 'own-changed'
@@ -249,7 +251,7 @@ function openCreate(row: GroupNote, ring: GroupRing) {
       listHash: body.listHash,
       list,
       key,
-      id: keyId(fields.commit),
+      commit: fields.commit,
     };
   } finally {
     if (!accepted) key.fill(0);
@@ -258,11 +260,16 @@ function openCreate(row: GroupNote, ring: GroupRing) {
 
 function openedCreate(
   note: AcceptedKeyNote,
-  { list, key, id, listHash }: Exclude<ReturnType<typeof openCreate>, Rejection>
+  {
+    list,
+    key,
+    commit,
+    listHash,
+  }: Exclude<ReturnType<typeof openCreate>, Rejection>
 ): AcceptedCreate {
   const opened = new Opened(
     note,
-    id,
+    commit,
     listHash,
     list.members.map((m) => m.chatKey),
     key
@@ -350,11 +357,15 @@ function openUpdate(
   const recovered = recover(fields, row.receiver, ring);
   if (recovered.kind === 'rejected' && recovered.reason !== 'commit')
     return recovered;
-  const id = keyId(fields.commit);
   // Sealed wrongly to this account only: others read under it, so it counts,
   // and the next message from here replaces it.
   if (recovered.kind !== 'key')
-    return { kind: 'closed', note, keyId: id, count: fields.wraps.length };
+    return {
+      kind: 'closed',
+      note,
+      keyId: keyId(fields.commit),
+      count: fields.wraps.length,
+    };
   const { key } = recovered;
   const body = open(fields, row.receiver, row.sender, key, create.listHash);
   if (
@@ -364,7 +375,7 @@ function openUpdate(
     key.fill(0);
     return reject(body?.type === 2 ? 'list-id' : 'context');
   }
-  return new Opened(note, id, create.listHash, body.keys, key);
+  return new Opened(note, fields.commit, create.listHash, body.keys, key);
 }
 
 export function reopenKeyNote(
@@ -425,28 +436,29 @@ export async function acceptNote(
   if (fields === 'unknown') return { kind: 'unknown', note: row };
   if ('wraps' in fields) return reject('key-note');
   if (fields.type === 3) return reject('shape');
-  const matches = (k: AcceptedKey) =>
-    k.note.receiver === row.receiver && nacl.verify(k.keyId, fields.keyId);
-  const key =
-    keys.find((k) => k.kind === 'opened' && matches(k)) ?? keys.find(matches);
-  if (!key) return reject('unknown-key');
-  if (key.kind === 'closed') return reject('closed');
-  const body = open(
-    fields,
-    row.receiver,
-    row.sender,
-    key.groupKey,
-    create.listHash
-  );
-  if (body?.type === 'message-context') return reject(body.type);
-  if (body?.type === 5) return { kind: 'message', note: row, text: body.text };
-  if (body?.type !== 4) return reject('context');
-  if (row.sender === account) {
-    if ('txId' in input) return reject('signature');
-    const proof = await verifyOwnMembership(input, create, account, readAuth);
-    if (proof.kind === 'rejected') return proof;
+  let reason: Reason = 'unknown-key';
+  for (const key of keys) {
+    if (
+      key.kind === 'closed' ||
+      key.note.receiver !== row.receiver ||
+      !nacl.verify(key.keyId, fields.keyId)
+    )
+      continue;
+    const body = open(fields, row.receiver, row.sender, key, create.listHash);
+    if (body?.type === 5)
+      return { kind: 'message', note: row, text: body.text };
+    if (body?.type !== 4) {
+      reason = body?.type === 'message-context' ? body.type : 'context';
+      continue;
+    }
+    if (row.sender === account) {
+      if ('txId' in input) return reject('signature');
+      const proof = await verifyOwnMembership(input, create, account, readAuth);
+      if (proof.kind === 'rejected') return proof;
+    }
+    return { kind: 'accept', note: row };
   }
-  return { kind: 'accept', note: row };
+  return reject(reason);
 }
 
 interface JoinReads {

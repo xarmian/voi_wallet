@@ -11,6 +11,7 @@ import {
 import { wipedSince, wipeEpoch } from '@/services/wipe/gate';
 import type { ChatKeyPosition } from '../chatKeyRecords';
 import { decodeNote, GROUP_NOTE_PREFIX } from './codec';
+import { keyId } from './groupKeys';
 import { clearGroupSession, type OpenGroup } from './session';
 import type { AcceptedKeyNote } from './trust';
 import type { GroupNote } from './types';
@@ -223,7 +224,7 @@ function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
   const used = new Set<string>();
   for (const note of notes) {
     const fields = decodeNote(note.note);
-    if (fields && fields !== 'unknown' && fields.type === 5)
+    if (fields && fields !== 'unknown' && 'keyId' in fields)
       used.add(fields.keyId.join(','));
   }
   return updates.filter((n, i) => {
@@ -233,7 +234,7 @@ function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
       fields &&
       fields !== 'unknown' &&
       fields.type === 2 &&
-      used.has(fields.commit.subarray(0, 16).join(','))
+      used.has(keyId(fields.commit).join(','))
     );
   });
 }
