@@ -22,8 +22,9 @@ Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. 
 | Unlock with a PIN or biometrics | ✓ | ✓ |
 | Show a combined fiat total across networks (optional) | ✓ | ✓ |
 | Create and restore encrypted backups | ✓ | ✓ |
+| Post-quantum (Falcon) accounts | ✓ | ✓ |
 | Swaps (experimental) | Snowball | Deflex |
-| Réti staking pools (experimental, opt in under **Settings**) | — | ✓ |
+| Réti staking pools (experimental) | — | ✓ |
 | WalletConnect v1 for legacy dApps | — | ✓ |
 | ARC-200 tokens, including claimable tokens | ✓ | — |
 | ARC-72 NFTs and NFT-based themes | ✓ | — |
@@ -32,7 +33,15 @@ Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. 
 | Discover | ✓ | — |
 
 - With **air-gapped signing**, an offline device signs the transaction.
-- On either network, you can **rekey** an account to another account you own, a Ledger, or an air-gapped signer.
+- On either network, you can **rekey** an account to another account you own, a Ledger, an air-gapped signer, or its post-quantum key.
+- A **post-quantum account** signs with a Falcon key made from the same recovery phrase. Each send costs 3x the network fee, and swaps, claims and the air-gapped signer don't work for it yet. Many dApps don't support post-quantum accounts yet, and wallets without post-quantum support show the account as rekeyed.
+- **Experimental** features (swaps, encrypted messaging and Réti staking) are off by default. Turn them on in **Settings > Experimental Features**.
+
+## 🔒 Security
+
+- Private keys and recovery phrases stay on your device in secure storage (Expo SecureStore) and are never transmitted.
+- The app unlocks with a PIN or passphrase, with optional biometrics (Face ID, Touch ID or fingerprint).
+- Signing a transaction requires authentication.
 
 ## 🚀 Getting Started
 
@@ -51,7 +60,7 @@ npm install
 
 ### Environment Variables
 
-Before running or building the app, set the React Native fetch flag required by Metro and supply your WalletConnect v2 project ID.
+Before running or building the app, set the React Native fetch flag required by Metro and supply your WalletConnect v2 project ID, either exported in your shell or in a `.env` file (see `.env.example`).
 
 ```bash
 export EXPO_PUBLIC_USE_RN_FETCH=1
@@ -76,7 +85,7 @@ Once the development app is installed, run `npm start` to restart the developmen
 
 ## 🏗️ Building
 
-Use the EAS CLI with the profiles in `eas.json`. For Android builds, set `GOOGLE_SERVICES_DEV_JSON_BASE64` for development or `GOOGLE_SERVICES_JSON_BASE64` for preview and production in the EAS environment.
+Use the EAS CLI with the profiles in `eas.json`. It is not a project dependency: install it with `npm install -g eas-cli`, or run each command as `npx eas-cli ...`. For Android builds, set `GOOGLE_SERVICES_DEV_JSON_BASE64` for development or `GOOGLE_SERVICES_JSON_BASE64` for preview and production in the EAS environment.
 
 ### Development Builds
 
@@ -178,7 +187,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
 **Voi MainNet** and **Algorand MainNet** are both available by default.
 
 - To use **Algorand TestNet**, turn on **Show test networks**.
-- You can add up to **five custom networks**. Token and NFT features are unavailable on custom networks.
+- You can add up to **five custom networks**. They offer basic accounts and transfers only: none of the network-specific features above (ARC-200, NFTs, names, swaps, staking, messaging, Discover, pricing), and no WalletConnect.
 
 ## 📖 Documentation
 
