@@ -81,9 +81,25 @@ const CHAT_REGISTRATION_REFUSED =
  */
 function publishesChatKey(params: TransactionParams): boolean {
   return (
-    params.from === params.to &&
-    params.note?.startsWith(CHAT_KEY_NOTE_PREFIX) === true
+    params.note?.startsWith(CHAT_KEY_NOTE_PREFIX) === true &&
+    sameAccount(params.from, params.to)
   );
+}
+
+/**
+ * Whether two address strings name one account. The last base32 character
+ * carries 2 bits no decoder reads, so one account has up to four valid
+ * spellings: compare the decoded keys, not the strings.
+ */
+function sameAccount(a: string, b: string): boolean {
+  try {
+    return (
+      algosdk.encodeAddress(algosdk.decodeAddress(a).publicKey) ===
+      algosdk.encodeAddress(algosdk.decodeAddress(b).publicKey)
+    );
+  } catch {
+    return a === b;
+  }
 }
 
 /**

@@ -368,6 +368,41 @@ describe('chat key notes in a send', () => {
     ).rejects.toThrow('This note would change your chat key');
   });
 
+  // The last base32 character carries 2 bits no decoder reads, so one account
+  // has up to four valid spellings: compare the keys, not the strings.
+  const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const otherSpelling = (address: string) =>
+    address.slice(0, -1) + BASE32[BASE32.indexOf(address.slice(-1)) + 1];
+
+  it('refuses self under another spelling of the same address', async () => {
+    const alias = otherSpelling(SENDER);
+    expect(alias).not.toBe(SENDER);
+    expect(algosdk.isValidAddress(alias)).toBe(true);
+    await expect(
+      TransactionService.buildTransaction({
+        from: SENDER,
+        to: alias,
+        amount: 1,
+        assetType: 'voi',
+        note: chatKeyNote,
+      })
+    ).rejects.toThrow('This note would change your chat key');
+    mockGetAccountBalance.mockResolvedValue({ amount: 10_000_000n });
+    const errors = await TransactionService.validateTransaction(
+      {
+        from: SENDER,
+        to: alias,
+        amount: 1,
+        assetType: 'voi',
+        note: chatKeyNote,
+      },
+      { address: SENDER, type: AccountType.STANDARD }
+    );
+    expect(
+      errors.some((e) => e.startsWith('This note would change your chat key'))
+    ).toBe(true);
+  });
+
   it('builds a payment to another account with the same note', async () => {
     const result = await TransactionService.buildTransaction({
       from: SENDER,
