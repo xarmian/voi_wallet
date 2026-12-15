@@ -27,6 +27,7 @@ import {
   chat,
   created,
   creation,
+  laterCreation,
   list,
   key,
   nonce,
@@ -883,6 +884,121 @@ it('saves a late signed update even when only saved messages trigger the search'
   expect(
     (await storage.readGroup(group))?.file.keyUpdates.map((n) => n.txId)
   ).toEqual([change.id]);
+});
+
+const cRing = { ...ring, accountAddress: c.addr, current: chat(9) };
+
+it('lists a conflicting first invite as failed and completes discovery', async () => {
+  const { group, create } = await history();
+  await storage.saveGroup(create.note, [], [], empty);
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.known).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    creator: a.addr,
+    createRound: 30,
+  });
+  expect(result.account.groups[group].cannotOpen).toBeUndefined();
+  expect(result.account.discovered).toBe(true);
+  expect(result.discoveryFailed).toBe(false);
+});
+
+it('restores the joined list after another account discovers a later invite first', async () => {
+  const { group } = await history();
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(30);
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.round).toBe(20);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    creator: a.addr,
+    createRound: 30,
+  });
+  expect(result.account.groups[group].cannotOpen).toBeUndefined();
+  expect(result.account.discovered).toBe(true);
+  expect(result.discoveryFailed).toBe(false);
+});
+
+it('recovers a later joined list from a signed accept on a new phone', async () => {
+  const { group, candidate } = creation();
+  const { create, tx, invite } = await laterCreation();
+  const accept = encodeNote({
+    type: 4,
+    keyId: create.keyId,
+    sealed: seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      b.addr,
+      key,
+      nonce
+    ),
+  });
+  chain.push(
+    candidate(),
+    payment(encodeNote({ type: 3, group }), c.addr),
+    tx,
+    invite,
+    payment(accept, group, b.addr, b, 32)
+  );
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group]).toMatchObject({
+    ...joined,
+    createRound: 30,
+  });
+  expect((await storage.readGroup(group))?.file.create.round).toBe(30);
+  expect((await service.discover(cRing, known)).failed).toContain(group);
+});
+
+it('rejects sync for the other joined list and keeps the saved joined list readable', async () => {
+  const { create, group } = await history();
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+  await storage.saveGroup(create.note, [], [], empty);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  await storage.updateAccountGroups(c.addr, ({ groups }) => {
+    groups[group] = { ...joined, createRound: 30 };
+  });
+  const before = await storage.readGroup(group);
+  await expect(
+    service.syncGroup(cRing, group).then((live) => live.create.note.round)
+  ).rejects.toThrow('Group already created');
+  expect(await storage.readGroup(group)).toEqual(before);
+  expect((await service.syncGroup(ring, group)).create.note.round).toBe(20);
+});
+
+it('reopens the joined list after a restart with a mismatched unjoined file', async () => {
+  const { group, create } = await history();
+  const later = await laterCreation(cRing);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  await storage.saveGroup(later.create.note, [], [], { id: 10, round: 40 });
+  rows.push(row(message(create), 1));
+  session.clearGroupSession();
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.round).toBe(20);
+  expect(live.messages.map((m) => m.text)).toEqual([text]);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
 });
 
 it('ignores a later create for the same group during rediscovery', async () => {

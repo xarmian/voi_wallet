@@ -327,12 +327,39 @@ function greatest(a: number | null, b: number | null) {
   return a === null ? b : b === null ? a : Math.max(a, b);
 }
 
+export class GroupListConflict extends Error {
+  constructor(
+    readonly creator: string,
+    readonly createRound: number
+  ) {
+    super('Group already created');
+  }
+}
+
+async function joinedHere(group: string, create: AcceptedKeyNote) {
+  for (const key of await AsyncStorage.getAllKeys()) {
+    if (!key.startsWith(ACCOUNT_PREFIX)) continue;
+    const data = parseAccount(await read(key));
+    // A damaged record may be the only evidence of a join.
+    if (!data) return true;
+    const local = data.groups[group];
+    if (
+      local?.state === 'joined' &&
+      local.creator === create.sender &&
+      local.createRound === create.round
+    )
+      return true;
+  }
+  return false;
+}
+
 export function saveGroup(
   create: AcceptedKeyNote,
   updates: AcceptedKeyNote[],
   incoming: GroupNote[],
   next: ReadCursor,
-  indexed = false
+  indexed = false,
+  claim?: 'joined' | 'invited'
 ): Promise<GroupSnapshot> {
   const group = create.receiver;
   const path = GROUP_PREFIX + group;
@@ -345,9 +372,21 @@ export function saveGroup(
     };
     if (!trusted(create, 1) || !updates.every((n) => trusted(n, 2)))
       throw Error('Unverified group key note');
-    const old = await load(group);
-    if (old && old.file.create.txId !== create.txId)
-      throw Error('Group already created');
+    let old = await load(group);
+    if (old && old.file.create.txId !== create.txId) {
+      const { create: saved, chunks } = old.file;
+      if (
+        !claim ||
+        (claim !== 'joined' && order(create, saved) >= 0) ||
+        (await joinedHere(group, saved))
+      )
+        throw new GroupListConflict(create.sender, create.round);
+      if (chunks) {
+        for (let i = chunks.first; i <= chunks.last; i++)
+          await write(chunkPath(group, i), null, epoch);
+      }
+      old = null;
+    }
     const before = old?.notes ?? [];
     const fresh = incoming.filter((n) => noteRow(n, group)).flatMap(chunkNote);
     const all = uniqueNotes(

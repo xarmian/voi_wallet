@@ -16,6 +16,7 @@ import {
   b,
   authMap,
   created,
+  laterCreation,
   key,
   list,
   ring,
@@ -139,6 +140,133 @@ async function fixture() {
   }
   return { create, group, note, distinct };
 }
+
+async function expectConflict(
+  save: Promise<storage.GroupSnapshot>,
+  createRound: number,
+  before: Map<string, string>
+) {
+  await expect(save).rejects.toMatchObject({
+    message: 'Group already created',
+    creator: a.addr,
+    createRound,
+  });
+  await expect(save).rejects.toBeInstanceOf(storage.GroupListConflict);
+  expect(disk).toEqual(before);
+}
+
+it('rejects a different create without a claim and preserves the file and chunks', async () => {
+  const { create, note } = await fixture();
+  const later = await laterCreation();
+  await storage.saveGroup(later.create.note, [], [note], cursor);
+  const before = new Map(disk);
+  const save = storage.saveGroup(create.note, [], [], empty);
+  await expectConflict(save, 20, before);
+});
+
+it.each([
+  [30, 2],
+  [20, 3],
+])(
+  'replaces an unjoined file at round %i offset %i and clears its chunks and cursor for an older invite',
+  async (round, intra) => {
+    const { create, group, note } = await fixture();
+    const later = await laterCreation(ring, round, intra);
+    const notes = Array.from({ length: 101 }, (_, i) => ({
+      ...note,
+      txId: String(i),
+      note: 'voi-grp:v2:x',
+    }));
+    await storage.saveGroup(later.create.note, [], notes, {
+      id: 101,
+      round: 40,
+    });
+    expect(disk.has(chunk(group, 1))).toBe(true);
+    await storage.saveGroup(create.note, [], [], cursor, false, 'invited');
+    expect(await storage.readGroup(group)).toMatchObject({
+      file: { create: create.note, chunks: null, cursor },
+      notes: [],
+    });
+    expect(disk.has(chunk(group))).toBe(false);
+    expect(disk.has(chunk(group, 1))).toBe(false);
+  }
+);
+
+it('rejects a newer invite when the older list is unjoined', async () => {
+  const create = await created();
+  const later = await laterCreation();
+  await storage.saveGroup(create.note, [], [], cursor);
+  const before = new Map(disk);
+  const save = storage.saveGroup(
+    later.create.note,
+    [],
+    [],
+    empty,
+    false,
+    'invited'
+  );
+  await expectConflict(save, 30, before);
+});
+
+it('replaces an unjoined create for a later joined list', async () => {
+  const create = await created();
+  const later = await laterCreation();
+  await storage.saveGroup(create.note, [], [], cursor);
+  await storage.saveGroup(later.create.note, [], [], empty, false, 'joined');
+  expect((await storage.readGroup(create.note.receiver))?.file.create).toEqual(
+    later.create.note
+  );
+});
+
+it.each(['invited', 'joined'] as const)(
+  'protects a joined list against an older %s claim',
+  async (claim) => {
+    const create = await created();
+    const later = await laterCreation();
+    await storage.saveGroup(later.create.note, [], [], cursor);
+    await storage.updateAccountGroups(b.addr, ({ groups }) => {
+      groups[create.note.receiver] = {
+        ...invited,
+        state: 'joined',
+        createRound: 30,
+      };
+    });
+    const before = new Map(disk);
+    const save = storage.saveGroup(create.note, [], [], empty, false, claim);
+    await expectConflict(save, 20, before);
+  }
+);
+
+it('allows replacement when the account joined a different round', async () => {
+  const create = await created();
+  const later = await laterCreation();
+  await storage.saveGroup(later.create.note, [], [], cursor);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[create.note.receiver] = { ...invited, state: 'joined' };
+  });
+  await storage.saveGroup(create.note, [], [], empty, false, 'joined');
+  expect((await storage.readGroup(create.note.receiver))?.file.create).toEqual(
+    create.note
+  );
+});
+
+it('blocks replacement when an account record is damaged', async () => {
+  const create = await created();
+  const later = await laterCreation();
+  await storage.saveGroup(create.note, [], [], cursor);
+  disk.set('@messages/groups/account/' + b.addr, '{');
+  const before = new Map(disk);
+  const save = storage.saveGroup(
+    later.create.note,
+    [],
+    [],
+    empty,
+    false,
+    'joined'
+  );
+  await expectConflict(save, 30, before);
+});
+
 it('stores only unknown headers and preserves known notes and row metadata', async () => {
   const { create, group } = await history();
   const note = payment(message(create))!;

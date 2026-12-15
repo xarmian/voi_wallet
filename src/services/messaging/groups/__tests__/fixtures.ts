@@ -135,6 +135,25 @@ export async function created(roster = list) {
   return result;
 }
 
+export async function laterCreation(recipient = ring, round = 30, intra = 2) {
+  const { group, fields } = creation({ ...list, name: 'Second trip' });
+  const tx = payment(encodeNote(fields), group, a.addr, a, round, intra);
+  const invite = payment(
+    encodeNote({ type: 3, group }),
+    recipient.accountAddress,
+    a.addr,
+    a,
+    round
+  );
+  const create = await acceptCreate({
+    candidates: [tx],
+    invite,
+    ring: recipient,
+  });
+  if (create.kind !== 'opened') throw Error('Later create rejected');
+  return { create, tx, invite };
+}
+
 export function update(create: Awaited<ReturnType<typeof created>>, seed = 11) {
   const {
     note: { receiver: group },
