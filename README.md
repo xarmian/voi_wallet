@@ -34,7 +34,7 @@ Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. 
 
 - With **air-gapped signing**, an offline device signs the transaction.
 - On either network, you can **rekey** an account to another account you own, a Ledger, an air-gapped signer, or its post-quantum key.
-- A **post-quantum account** signs with a Falcon key made from the same recovery phrase. Each send costs 3x the network fee, and swaps, claims and the air-gapped signer don't work for it yet. Many dApps don't support post-quantum accounts yet, and wallets without post-quantum support show the account as rekeyed.
+- A **post-quantum account** signs with a Falcon key made from the same recovery phrase. Each transaction costs at least 3x the network minimum fee, and swaps, claims and the air-gapped signer don't work for it yet. Many dApps don't support post-quantum accounts yet, and wallets without post-quantum support show the account as rekeyed.
 - **Experimental** features (swaps, encrypted messaging and Réti staking) are off by default. Turn them on in **Settings > Experimental Features**.
 
 ## 🔒 Security
