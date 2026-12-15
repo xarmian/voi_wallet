@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
+import { Alert } from 'react-native';
+import algosdk from 'algosdk';
+import { NetworkService } from '@/services/network';
+import { getNetworkConfig } from '@/services/network/config';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { readAuthAddress } from '@/services/messaging/chatKeyRecords';
+import { blockTime } from '@/services/messaging/groups/blockTime';
+import { onGroupSessionCleared } from '@/services/messaging/groups/session';
+import { checkSend } from '@/services/messaging/groups/sendReads';
+import { proposalBytes } from '@/services/messaging/groups/groupKeys';
+import {
+  classifyProposal,
+  type ProposalView,
+} from '@/services/messaging/groups/proposalShape';
+import type { ProposalBody } from '@/services/messaging/groups/types';
+import { MessageFeeChangedError } from '@/services/messaging/types';
+import { FreshAuthError } from '@/services/secure/freshAuth';
+import { isPostQuantumRecord } from '@/services/secure/falcon/postQuantum';
+import {
+  AccountType,
+  type AccountBalance,
+  type AssetBalance,
+  type AssetParams,
+} from '@/types/wallet';
+import { useWalletStore } from '@/store/walletStore';
+import type { GroupRow } from '@/store/groupsStore';
+import { formatBaseUnitsToAmount } from '@/utils/bigint';
+import { safeDappText } from '@/utils/dappText';
+import { toUnsettledTransactionAlert } from '@/utils/errorMapping';
+
+export const groupNetwork = () =>
+  NetworkService.getInstance(messagingNetworkId());
+export const voi = (amount: number | bigint) =>
+  formatBaseUnitsToAmount(amount, 6) + ' VOI';
+export const byteCount = (text: string) =>
+  new TextEncoder().encode(text).length;
+
+export interface ProposalDraft {
+  account: string;
+  group: string;
+  txns: readonly algosdk.Transaction[];
+  description: string;
+  window: 1 | 2;
+}
+const drafts = new Map<string, ProposalDraft>();
+onGroupSessionCleared((account) => {
+  for (const [id, draft] of drafts)
+    if (!account || account === draft.account) drafts.delete(id);
+});
+export function holdDraft(draft: ProposalDraft) {
+  const id = draft.txns[0].txID();
+  drafts.set(id, draft);
+  return () => {
+    if (drafts.get(id) === draft) drafts.delete(id);
+  };
+}
+export function readDraft(id: string, group: string, account: string) {
+  const draft = drafts.get(id);
+  if (draft?.group === group && draft.account === account) return draft;
+}
+export function decodePayment(
+  group: string,
+  txns: readonly (algosdk.Transaction | Uint8Array)[],
+  minFee: bigint
+) {
+  const config = getNetworkConfig(messagingNetworkId());
+  return classifyProposal(txns, {
+    group,
+    genesisID: config.genesisId,
+    genesisHash: algosdk.base64ToBytes(config.genesisHash),
+    minFee,
+  });
+}
+
+export function useGroupBalance(row: GroupRow | null, ready: boolean) {
+  const group = ready && row?.members ? row.group : undefined;
+  const sent = row?.proposals
+    .filter((p) => p.status === 'sent')
+    .map((p) => p.view.id)
+    .join(',');
+  const [balance, setBalance] = useState<AccountBalance>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(
+    () => ({ group, sent, attempt }),
+    [group, sent, attempt]
+  );
+  useFocusEffect(
+    useCallback(() => {
+      const { group } = request;
+      if (!group) return;
+      let active = true;
+      setFailed(false);
+      void groupNetwork()
+        .getAccountBalance(group)
+        .then(
+          (value) => {
+            if (active) setBalance(value);
+          },
+          () => {
+            if (active) setFailed(true);
+          }
+        );
+      return () => {
+        active = false;
+      };
+    }, [request])
+  );
+  return {
+    balance: balance?.address === group ? balance : undefined,
+    failed,
+    retry: () => setAttempt((t) => t + 1),
+  };
+}
+
+export const approvalCopy = {
+  changed:
+    "Your signing key has changed, so you can't approve for this group yet.",
+  unsupported: "This account can't approve for groups yet.",
+  approved: 'You approved.',
+  unknown:
+    "This proposal can't be shown in this version. Update the app to see it.",
+  checking: 'Checking your signing key...',
+  unavailable: "Couldn't check your signing key.",
+};
+export type ApprovalReason = keyof typeof approvalCopy;
+export function useApprovalReason(
+  row: GroupRow | null,
+  address: string,
+  ready: boolean
+): ApprovalReason | undefined {
+  const signer = ready
+    ? row?.members?.find((m) => m.account === address)?.signer
+    : undefined;
+  const accounts = useWalletStore((s) => s.wallet?.accounts);
+  const record = accounts?.find((a) => a.address === signer);
+  const [auth, setAuth] = useState<string | null>();
+  const round = row?.proposalRound;
+  const request = useMemo(
+    () => ({ signer, round, address }),
+    [signer, round, address]
+  );
+  useFocusEffect(
+    useCallback(() => {
+      if (!request.signer) return;
+      let active = true;
+      void readAuthAddress(request.address, { fresh: true }).then(
+        (a) => {
+          if (active) setAuth(a);
+        },
+        () => {
+          if (active) setAuth(null);
+        }
+      );
+      return () => {
+        active = false;
+      };
+    }, [request])
+  );
+  if (!signer || auth === undefined) return 'checking';
+  if (!auth) return 'unavailable';
+  if (auth !== signer) return 'changed';
+  if (
+    !record ||
+    record.type !== AccountType.STANDARD ||
+    isPostQuantumRecord(record)
+  )
+    return 'unsupported';
+}
+
+export function usePaymentSignal() {
+  const current = useRef<AbortSignal | undefined>(undefined);
+  useFocusEffect(
+    useCallback(() => {
+      const controller = new AbortController();
+      current.current = controller.signal;
+      return () => controller.abort();
+    }, [])
+  );
+  return current;
+}
+
+export async function noteFee(
+  account: string,
+  group: string,
+  body: ProposalBody
+) {
+  const { quote } = await checkSend(
+    account,
+    group,
+    proposalBytes(body).length - 1
+  );
+  return quote.total;
+}
+export function paymentError(
+  error: unknown,
+  feeChanged?: (fee: bigint) => void
+) {
+  if (error instanceof MessageFeeChangedError) {
+    feeChanged?.(error.fee);
+    Alert.alert(
+      'Fee Changed',
+      `The new total is ${voi(error.fee)}. Check the fee and try again.`
+    );
+    return;
+  }
+  const pending = toUnsettledTransactionAlert(error);
+  if (pending) {
+    Alert.alert(pending.title, pending.message);
+    return;
+  }
+  if (error instanceof FreshAuthError && error.code === 'cancelled') return;
+  const message = error instanceof Error ? error.message : '';
+  Alert.alert(
+    'Group payment',
+    /locked|session unavailable/i.test(message)
+      ? 'Your wallet is locked. Unlock it and try again.'
+      : /signing key|software key/i.test(message)
+        ? approvalCopy.changed
+        : /no longer available|already|Group changed|not joined/i.test(message)
+          ? 'This proposal is no longer available.'
+          : /waiting for confirmation/i.test(message)
+            ? 'Waiting for confirmation.'
+            : 'Check your connection and try again.'
+  );
+}
+
+export function useProposalWindow(
+  view: ProposalView,
+  round: number | undefined,
+  at: number | undefined,
+  tick: boolean
+) {
+  const [seconds, setSeconds] = useState(2.74);
+  const [now, setNow] = useState(Date.now);
+  const [origin] = useState(Date.now);
+  useEffect(() => {
+    let active = true;
+    void blockTime().then((value) => {
+      if (active) setSeconds(value);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!tick) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [tick]);
+  const when = (target: bigint) =>
+    (at ?? origin) +
+    (Number(target) - (round ?? Number(view.firstValid))) * seconds * 1000;
+  const date = (target: bigint) =>
+    new Date(when(target)).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  const left = Math.max(0, Math.ceil((when(view.lastValid) - now) / 1000));
+  const end = date(view.lastValid);
+  return {
+    end,
+    range: `Sends between about ${date(view.firstValid)} and ${end}`,
+    countdown: `Expires in about ${Math.floor(left / 60)} min ${left % 60} sec`,
+  };
+}
+
+export function assetName(asset: AssetParams & Partial<AssetBalance>) {
+  return (
+    safeDappText(asset.name) ||
+    safeDappText(asset.unitName) ||
+    safeDappText(asset.symbol)
+  );
+}
+export function paymentAmount(
+  view: ProposalView,
+  balance?: AccountBalance,
+  optIn?: AssetParams
+) {
+  if (view.kind === 'pay') return voi(view.amount);
+  const asset = balance?.assets.find((a) =>
+    view.kind === 'arc200'
+      ? a.assetType === 'arc200' &&
+        (a.contractId ?? a.assetId) === view.contractId
+      : a.assetType !== 'arc200' && a.assetId === view.assetId
+  );
+  const label =
+    view.kind === 'arc200'
+      ? 'ARC-200 #' + view.contractId
+      : 'ASA #' + view.assetId;
+  if (view.kind === 'optIn')
+    return 'Add ' + (optIn ? assetName(optIn) + ' ' : '') + label;
+  if (!asset) return view.amount.toString() + ' base units · ' + label;
+  return `${formatBaseUnitsToAmount(view.amount, asset.decimals)} ${assetName(asset)} · ${label}`;
+}

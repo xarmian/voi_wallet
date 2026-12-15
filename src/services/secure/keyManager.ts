@@ -16,7 +16,13 @@ import type { LedgerDeviceInfo } from '@/services/ledger/transport';
 import algosdk, { Transaction } from 'algosdk';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import { NetworkService } from '@/services/network';
-import { findNetworkConfig } from '@/services/network/config';
+import nacl from 'tweetnacl';
+import { AppLockSignal } from './appLockState';
+import type { GroupPaymentReason } from './freshAuth';
+import { classifyProposal } from '@/services/messaging/groups/proposalShape';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { sameBytes } from '@/services/transactions/groupAssembly';
+import { findNetworkConfig, getNetworkConfig } from '@/services/network/config';
 import {
   findFalconSigner,
   findOwnKeySigner,
@@ -140,6 +146,93 @@ function rethrowIfSigningAborted(error: unknown, signal?: AbortSignal): void {
 }
 
 export class SecureKeyManager {
+  static async signGroupApproval(
+    {
+      txns,
+      threshold,
+      signers,
+      signer,
+      networkId,
+      reason,
+      signal,
+    }: {
+      txns: readonly Transaction[];
+      threshold: number;
+      signers: readonly string[];
+      signer: string;
+      networkId: NetworkId;
+      reason: GroupPaymentReason;
+      signal?: AbortSignal;
+    },
+    cap: FreshAuthCapability,
+    pin?: string
+  ): Promise<Uint8Array[]> {
+    if (
+      reason !== 'approve_group_payment' &&
+      reason !== 'propose_group_payment'
+    )
+      throw Error('Invalid authentication reason');
+    consumeFreshAuth(cap, reason);
+    if (networkId !== messagingNetworkId()) throw Error('Wrong network');
+    const config = getNetworkConfig(networkId);
+    const genesisHash = algosdk.base64ToBytes(config.genesisHash);
+    // Keep a private copy across the fee, wallet and key reads.
+    const bytes = txns.map((tx) => Uint8Array.from(tx.toByte()));
+    const copies = bytes.map((raw) => algosdk.decodeUnsignedTransaction(raw));
+    if (copies.some((tx) => !sameBytes(tx.genesisHash, genesisHash)))
+      throw Error('Wrong network genesis');
+    if (!signers.includes(signer) || new Set(signers).size !== signers.length)
+      throw Error('Invalid group signer');
+    const group = algosdk
+      .multisigAddress({ version: 1, threshold, addrs: [...signers] })
+      .toString();
+    if (copies.some((tx) => tx.sender.toString() !== group))
+      throw Error('Invalid group sender');
+    const { minFee } =
+      await NetworkService.getInstance(networkId).getSuggestedParams();
+    const view = classifyProposal(bytes, {
+      group,
+      genesisID: config.genesisId,
+      genesisHash,
+      minFee: BigInt(minFee),
+    });
+    if (view.kind === 'unsupported') throw Error('Unsupported group payment');
+    const wallet = await MultiAccountWalletService.getCurrentWallet();
+    const record = wallet?.accounts.find((a) => a.address === signer);
+    if (
+      !record ||
+      record.type !== AccountType.STANDARD ||
+      isPostQuantumRecord(record)
+    )
+      throw Error('A standard software key is required');
+    function check() {
+      if (!AppLockSignal.isUnlocked()) throw Error('Wallet locked');
+      throwIfSigningAborted(signal);
+    }
+    check();
+    const sk = await this.getPrivateKey(
+      { address: signer, purpose: 'transaction' },
+      pin
+    );
+    try {
+      check();
+      if (sk.length !== 64) throw Error('Invalid signing key');
+      const derived = nacl.sign.keyPair.fromSeed(sk.subarray(0, 32));
+      try {
+        if (
+          !nacl.verify(derived.secretKey, sk) ||
+          algosdk.encodeAddress(derived.publicKey) !== signer
+        )
+          throw Error('Signing key mismatch');
+      } finally {
+        derived.secretKey.fill(0);
+      }
+      return view.txns.map((txn) => nacl.sign.detached(txn.bytesToSign(), sk));
+    } finally {
+      sk.fill(0);
+    }
+  }
+
   /**
    * Get private key for specific address using biometric/PIN authentication
    * Uses our new AccountSecureStorage system

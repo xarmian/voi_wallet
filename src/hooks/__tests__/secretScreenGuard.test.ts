@@ -24,7 +24,7 @@ const NOT_SECRET: Record<string, string> = {
     'QR carries an unsigned transaction signing request, no key',
   'components/rekey/AirgapVerificationFlow.tsx':
     'QR carries an unsigned rekey verification request, no key',
-  'screens/wallet/ReceiveScreen.tsx': 'QR of the public address',
+  'components/common/PublicAddressQR.tsx': 'QR of the public address',
   'components/remoteSigner/AnimatedQRCode.tsx':
     'rendering primitive; every host that feeds it a payload is checked here',
 };

@@ -1,3 +1,5 @@
+import { randomBytes } from 'crypto';
+import { vector, vectors } from './proposalVectors';
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
 import { sha512_256 } from '@noble/hashes/sha512';
@@ -232,3 +234,112 @@ it('keeps signer order and threshold in the address', () => {
     ).size
   ).toBe(4);
 });
+
+for (const { body, data } of vectors) {
+  it(`seals and opens type ${body.type} with its group, list and sender`, async () => {
+    const create = await created({ ...list, members: pair });
+    const {
+      listHash,
+      keyId,
+      note: { receiver: group },
+    } = create;
+    const expected = vector(body.type, data);
+    const sealed = seal({ ...body, listHash }, group, a.addr, key, nonce);
+    const envelope = { type: body.type, keyId, sealed };
+    expect(encodeNote(envelope)).toEqual(expected.note);
+    expect(open(envelope, group, a.addr, key, listHash)).toEqual(body);
+    expect(open(envelope, group, b.addr, key, listHash)).toBeNull();
+    expect(open(envelope, b.addr, a.addr, key, listHash)).toBeNull();
+    expect(open(envelope, group, a.addr, key, bytes(9))).toBeNull();
+  });
+}
+it('checks each transaction length, count, window, signature and description boundary', async () => {
+  const create = await created({ ...list, members: pair });
+  const {
+    listHash,
+    keyId,
+    note: { receiver: group },
+  } = create;
+  function read(data: Uint8Array, type: 6 | 7 | 8 | 9 = 6) {
+    return open(
+      { type, keyId, sealed: vector(type, data).sealed },
+      group,
+      a.addr,
+      key,
+      listHash
+    );
+  }
+  const {
+    data,
+    body: { proposal },
+  } = vectors[0];
+  const second = data.slice(2, 4 + proposal.txns[0].length);
+  const two = concatBytes(
+    Uint8Array.of(2, 2),
+    second,
+    second,
+    proposal.signatures[0],
+    proposal.signatures[0],
+    Uint8Array.of(0)
+  );
+  expect(read(two)).toMatchObject({
+    type: 6,
+    proposal: { description: '', window: 2 },
+  });
+  for (const offset of [
+    0,
+    1,
+    2,
+    3,
+    2 + second.length,
+    3 + second.length,
+    two.length - 1,
+  ]) {
+    const bad = two.slice();
+    bad[offset] = 255;
+    expect(read(bad)).toBeNull();
+  }
+  for (const bad of [
+    data.slice(0, -1),
+    concatBytes(data, Uint8Array.of(0)),
+    concatBytes(data.slice(0, -5), Uint8Array.of(141), bytes(65, 141)),
+    concatBytes(data.slice(0, -5), Uint8Array.of(1, 255)),
+  ])
+    expect(read(bad)).toBeNull();
+  for (const [type, size] of [
+    [7, 95],
+    [7, 97],
+    [7, 161],
+    [8, 31],
+    [8, 173],
+    [9, 31],
+    [9, 33],
+  ] as const)
+    expect(read(bytes(65, size), type)).toBeNull();
+});
+it('rejects 10,000 malformed proposal bodies without throwing', async () => {
+  const {
+    listHash,
+    keyId,
+    note: { receiver: group },
+  } = await created({ ...list, members: pair });
+  function read(data: Uint8Array) {
+    return open(
+      { type: 6, keyId, sealed: vector(6, data).sealed },
+      group,
+      a.addr,
+      key,
+      listHash
+    );
+  }
+  expect(read(vectors[0].data)?.type).toBe(6);
+  for (let i = 0; i < 10000; i++) {
+    const noise = new Uint8Array(randomBytes(i % 300));
+    if (noise.length > 3) {
+      noise[0] = 1;
+      noise[1] = 1;
+      noise[2] = 255;
+    }
+    if (read(noise) !== null) throw Error('Accepted invalid proposal');
+  }
+}, 30000);

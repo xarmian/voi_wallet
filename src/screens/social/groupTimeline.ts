@@ -2,6 +2,7 @@ import type { GroupRow } from '@/store/groupsStore';
 import type { Message } from '@/services/messaging/types';
 
 type Item = { id: string } & (
+  | { kind: 'proposal'; state: GroupRow['proposals'][number] }
   | { kind: 'message'; message: Message; sender: string }
   | { kind: 'created' | 'joined' | 'updated'; sender: string }
   | { kind: 'unreadable'; count: number }
@@ -11,6 +12,12 @@ type Event = { round: number; intra: number; item: Item };
 
 export function groupTimeline(row: GroupRow, address: string) {
   const events: Event[] = [];
+  for (const state of row.proposals)
+    events.push({
+      round: state.note.round,
+      intra: state.note.intra,
+      item: { kind: 'proposal', id: state.note.txId, state },
+    });
   for (const m of row.messages)
     events.push({
       ...m,

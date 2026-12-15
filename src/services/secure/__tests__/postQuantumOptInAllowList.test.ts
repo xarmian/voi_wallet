@@ -211,6 +211,7 @@ describe('post-quantum opt-in allow-list', () => {
     expect(exported.map(nameOf).sort()).toEqual([
       'joinGroup',
       'sendGroupMessage',
+      'sendProposalNote',
     ]);
   });
 

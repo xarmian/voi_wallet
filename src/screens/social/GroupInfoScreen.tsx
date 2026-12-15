@@ -1,9 +1,16 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView, View, Text, Switch } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import { useGroupBalance, voi } from './useGroupProposals';
+import { Alert, ScrollView, View, Text, Switch } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassButton } from '@/components/common/GlassButton';
-import { GroupDetails, groupStyles } from '@/components/social/GroupDetails';
+import {
+  GroupAddress,
+  GroupDetails,
+  groupStyles,
+} from '@/components/social/GroupDetails';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useGroupInfo, useGroupsStore } from '@/store/groupsStore';
 import { readAuthAddress } from '@/services/messaging/chatKeyRecords';
@@ -23,6 +30,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
   const styles = useThemedStyles(groupStyles);
   const navigation = useNavigation<GroupNavigation>();
   const data = useGroupInfo(group);
+  const { balance, failed, retry: retryBalance } = useGroupBalance(data, ready);
   const { finished, retry } = useGroupRead(group, ready);
   const run = useGroupAction(address);
   const name = useMemberNames(
@@ -102,7 +110,58 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                   friendEnvoiName: name(account, { bare: true }),
                 })
               }
-            />
+            >
+              <GroupAddress
+                group={group}
+                balance={balance ? voi(balance.amount) : undefined}
+              />
+              {failed && (
+                <GlassButton
+                  label="Retry balance"
+                  variant="secondary"
+                  onPress={retryBalance}
+                />
+              )}
+            </GroupDetails>
+            {data.record && (
+              <GlassButton
+                label="Export group record"
+                variant="secondary"
+                onPress={() => {
+                  const record = data.record!;
+                  Alert.alert(
+                    'Export group record',
+                    "With this file and enough members' keys, the group's funds can be moved with any wallet that supports multisig.",
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Export',
+                        onPress: () =>
+                          void run(async () => {
+                            if (!(await Sharing.isAvailableAsync())) {
+                              Alert.alert(
+                                'Sharing is unavailable on this device.'
+                              );
+                              return;
+                            }
+                            const file = new File(Paths.cache, record.fileName);
+                            file.write(JSON.stringify(record.record, null, 2));
+                            try {
+                              await Sharing.shareAsync(file.uri, {
+                                mimeType: 'application/json',
+                                dialogTitle: 'Export group record',
+                                UTI: 'public.json',
+                              });
+                            } finally {
+                              if (file.exists) file.delete();
+                            }
+                          }),
+                      },
+                    ]
+                  );
+                }}
+              />
+            )}
             <View style={styles.row}>
               <Text style={[styles.name, styles.expand]}>Notifications</Text>
               <Switch
@@ -133,9 +192,8 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               }
             />
             <Text style={styles.warning}>
-              Invited people can read this chat before they join. Don&apos;t
-              send funds to this group yet. The app can&apos;t move them out
-              until a later update.
+              Approvals can&apos;t be taken back. Anyone in the group can see
+              proposals and who approved.
             </Text>
           </>
         ) : finished ? (

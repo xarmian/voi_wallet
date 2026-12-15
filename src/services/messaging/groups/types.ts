@@ -39,14 +39,32 @@ export type KeyEnvelope = {
   wraps: readonly Uint8Array[];
   sealed: Uint8Array;
 };
+export interface Proposal {
+  window: 1 | 2;
+  txns: readonly Uint8Array[];
+  signatures: readonly Uint8Array[];
+  description: string;
+}
+export type ProposalBody =
+  | { type: 6; proposal: Proposal }
+  | { type: 7; proposalId: Uint8Array; signatures: readonly Uint8Array[] }
+  | { type: 8; proposalId: Uint8Array; reason: string }
+  | { type: 9; proposalId: Uint8Array };
+
 export type Envelope =
   | KeyEnvelope
   | { type: 3; group: string }
-  | { type: 4 | 5; keyId: Uint8Array; sealed: Uint8Array };
+  | {
+      type: 4 | 5 | ProposalBody['type'];
+      keyId: Uint8Array;
+      sealed: Uint8Array;
+    };
 export type GroupNoteType = Envelope['type'];
 type CreateBody = { type: 1; list: GroupList };
 type MemberControl =
-  { type: 2; listId: Uint8Array; keys: Uint8Array[] } | { type: 4 };
+  | ProposalBody
+  | { type: 2; listId: Uint8Array; keys: Uint8Array[] }
+  | { type: 4 };
 export type ControlBody =
   CreateBody | (MemberControl & { listHash: Uint8Array });
 export type Plaintext =

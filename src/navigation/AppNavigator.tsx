@@ -103,6 +103,8 @@ import NewGroupScreen from '@/screens/social/NewGroupScreen';
 import NewMessageScreen from '@/screens/social/NewMessageScreen';
 import GroupInviteScreen from '@/screens/social/GroupInviteScreen';
 import GroupChatScreen from '@/screens/social/GroupChatScreen';
+import GroupProposeScreen from '@/screens/social/GroupProposeScreen';
+import GroupProposalReviewScreen from '@/screens/social/GroupProposalReviewScreen';
 import GroupInfoScreen from '@/screens/social/GroupInfoScreen';
 import ChatScreen from '@/screens/social/ChatScreen';
 
@@ -631,6 +633,12 @@ export type FriendsStackParamList = {
   GroupInvite: { groupAddress: string };
   GroupChat: { groupAddress: string };
   GroupInfo: { groupAddress: string };
+  GroupPropose: { groupAddress: string };
+  GroupProposalReview: {
+    groupAddress: string;
+    proposalId: string;
+    mode: 'propose' | 'approve';
+  };
   NewMessage: undefined;
   NewGroup: undefined;
   Chat: {
@@ -907,6 +915,14 @@ function FriendsStackNavigator() {
         <FriendsStack.Screen name="NewMessage" component={NewMessageScreen} />
         <FriendsStack.Screen name="GroupInvite" component={GroupInviteScreen} />
         <FriendsStack.Screen name="GroupChat" component={GroupChatScreen} />
+        <FriendsStack.Screen
+          name="GroupPropose"
+          component={GroupProposeScreen}
+        />
+        <FriendsStack.Screen
+          name="GroupProposalReview"
+          component={GroupProposalReviewScreen}
+        />
         <FriendsStack.Screen name="GroupInfo" component={GroupInfoScreen} />
         <FriendsStack.Screen name="Chat" component={ChatScreen} />
       </FriendsStack.Navigator>

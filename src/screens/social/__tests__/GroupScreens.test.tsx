@@ -81,6 +81,12 @@ jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
       getAccountRekeyInfo: (address: string) => mockRekey(address),
+      getAccountBalance: async (address: string) => ({
+        address,
+        amount: 0n,
+        minBalance: 100000n,
+        assets: [],
+      }),
     }),
   },
 }));
@@ -662,7 +668,7 @@ it('shows membership and safety details, opens chat and saves preferences', asyn
   expect(v.getByText('2 of 3 people must approve')).toBeTruthy();
   expect(
     v.getByText(
-      "Invited people can read this chat before they join. Don't send funds to this group yet. The app can't move them out until a later update."
+      "Approvals can't be taken back. Anyone in the group can see proposals and who approved."
     )
   ).toBeTruthy();
   await fireEvent.press(v.getByText('Alice'));
@@ -1227,3 +1233,21 @@ it.each(['W'.repeat(200), 42])(
     expect(chat.getAllByText(short)).toHaveLength(1);
   }
 );
+
+it('shows funding instructions, proposal navigation and group record controls', async () => {
+  const chat = await mount('chat');
+  expect(chat.getByText('3 people · 0 VOI')).toBeTruthy();
+  expect(
+    chat.getByText(
+      'Add funds to this group to send from it. Every member can see its address in Group info.'
+    )
+  ).toBeTruthy();
+  await fireEvent.press(chat.getByLabelText('Propose'));
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupPropose', {
+    groupAddress: 'G',
+  });
+  await chat.unmount();
+  const info = await mount('info');
+  for (const label of ['Copy', 'Show QR', 'Export group record'])
+    expect(info.getByLabelText(label)).toBeTruthy();
+});

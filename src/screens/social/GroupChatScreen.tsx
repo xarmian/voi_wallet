@@ -31,6 +31,8 @@ import {
   type GroupProps,
 } from './GroupRoute';
 import { useMemberNames } from './useMemberNames';
+import { ProposalCard } from '@/components/social/ProposalCard';
+import { useGroupBalance, useApprovalReason, voi } from './useGroupProposals';
 import { groupTimeline } from './groupTimeline';
 import { useGroupComposer } from './useGroupComposer';
 
@@ -49,8 +51,15 @@ function GroupChat({ group, address, ready }: GroupProps) {
   const navigation = useNavigation<GroupNavigation>();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
+  const { balance } = useGroupBalance(row, ready);
+  const approvalReason = useApprovalReason(row, address, ready);
   const name = useMemberNames(
-    ready ? (row?.members?.map((m) => m.account) ?? []) : []
+    ready && row?.members
+      ? [
+          ...row.members.map((m) => m.account),
+          ...row.proposals.map((p) => p.view.receiver),
+        ]
+      : []
   );
   const [showInfo, setShowInfo] = useState(false);
   const {
@@ -69,6 +78,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
   );
   const empty =
     row &&
+    !row.proposals.length &&
     !row.messages.length &&
     !row.outgoing.length &&
     !row.unreadable.length;
@@ -78,6 +88,19 @@ function GroupChat({ group, address, ready }: GroupProps) {
     item: ReturnType<typeof groupTimeline>[number];
   }) => {
     switch (item.kind) {
+      case 'proposal':
+        return (
+          row && (
+            <ProposalCard
+              row={row}
+              state={item.state}
+              address={address}
+              name={name}
+              approvalReason={approvalReason}
+              balance={balance}
+            />
+          )
+        );
       case 'message': {
         const own = item.message.direction === 'sent';
         return (
@@ -114,7 +137,11 @@ function GroupChat({ group, address, ready }: GroupProps) {
     <>
       <UniversalHeader
         title={row?.name ?? 'Group chat'}
-        subtitle={row?.members ? `${row.members.length} people` : undefined}
+        subtitle={
+          row?.members
+            ? `${row.members.length} people${balance ? ' · ' + voi(balance.amount) : ''}`
+            : undefined
+        }
         showBackButton
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
@@ -150,6 +177,12 @@ function GroupChat({ group, address, ready }: GroupProps) {
         )
       ) : (
         <>
+          {balance && BigInt(balance.amount) === 0n && (
+            <Text style={styles.warning}>
+              Add funds to this group to send from it. Every member can see its
+              address in Group info.
+            </Text>
+          )}
           <ChatKeyBanner
             sender={sender}
             recipient="ready"
@@ -211,6 +244,14 @@ function GroupChat({ group, address, ready }: GroupProps) {
               }
             />
             <MessageInput
+              onPropose={
+                !approvalReason
+                  ? () =>
+                      navigation.navigate('GroupPropose', {
+                        groupAddress: group,
+                      })
+                  : undefined
+              }
               limit={limit}
               fee={fee}
               feeNote={feeNote}

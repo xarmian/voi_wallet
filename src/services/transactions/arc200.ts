@@ -61,6 +61,7 @@ const ARC200_TRANSFER_FROM_ABI = {
 const ARC200_MBR_AMOUNT = 28500;
 
 export interface Arc200TransferParams {
+  groupSender?: boolean;
   from: string;
   to: string;
   amount: number | bigint;
@@ -74,6 +75,23 @@ export interface Arc200TransactionGroup {
   transactions: algosdk.Transaction[];
   txnBytes: Uint8Array[];
   needsMbrPayment: boolean;
+}
+
+// Keep the simulated resources and storage payment while changing the signed window.
+export function rewindowArc200Transfer(
+  group: Arc200TransactionGroup,
+  firstValid: bigint,
+  lastValid: bigint
+) {
+  const transactions = group.transactions.map((txn) => {
+    const fields = txn.toEncodingData();
+    fields.set('fv', firstValid);
+    fields.set('lv', lastValid);
+    fields.delete('grp');
+    return algosdk.Transaction.fromEncodingData(fields);
+  });
+  if (transactions.length > 1) algosdk.assignGroupID(transactions);
+  return transactions;
 }
 
 export interface Arc200TransferFromParams {
@@ -108,9 +126,11 @@ export class Arc200TransactionService {
     sender: string,
     simulated: boolean,
     force: boolean | undefined,
-    networkId: string | undefined
+    networkId: string | undefined,
+    groupSender = false
   ) {
     if (force || !simulated) return true;
+    if (groupSender) return false;
     try {
       const accounts = await MultiAccountWalletService.getAllAccounts();
       const info = await SecureKeyManager.getSigningInfo(
@@ -201,20 +221,25 @@ export class Arc200TransactionService {
    * 2. Application call transaction for arc200_transfer
    */
   static async buildArc200TransferGroup(
-    params: Arc200TransferParams
+    params: Arc200TransferParams,
+    groupParams?: algosdk.SuggestedParams
   ): Promise<Arc200TransactionGroup> {
     try {
       // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
         : NetworkService.getInstance();
-      // Both members are signed by `from`: each pays its signer's fee.
-      const fee = await senderFeeParams(
-        networkService,
-        params.from,
-        params.networkId as NetworkId | undefined
-      );
-      const suggestedParams = fee.params;
+      const fee = params.groupSender
+        ? undefined
+        : await senderFeeParams(
+            networkService,
+            params.from,
+            params.networkId as NetworkId | undefined
+          );
+      const suggestedParams =
+        fee?.params ??
+        groupParams ??
+        (await networkService.getSuggestedParams());
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid sender address: ${params.from}`);
@@ -244,7 +269,8 @@ export class Arc200TransactionService {
         params.from,
         simulated,
         params.forceMbrPayment,
-        params.networkId
+        params.networkId,
+        params.groupSender
       );
 
       // 1. Add MBR payment transaction if needed
@@ -259,9 +285,11 @@ export class Arc200TransactionService {
             sender: params.from,
             receiver: appEscrowAddress,
             amount: ARC200_MBR_AMOUNT,
-            note: params.note
-              ? new Uint8Array(Buffer.from(`MBR for ARC-200: ${params.note}`))
-              : new Uint8Array(Buffer.from('MBR for ARC-200 transfer')),
+            note: params.groupSender
+              ? undefined
+              : params.note
+                ? new Uint8Array(Buffer.from(`MBR for ARC-200: ${params.note}`))
+                : new Uint8Array(Buffer.from('MBR for ARC-200 transfer')),
             suggestedParams,
           });
         transactions.push(mbrPaymentTxn);
@@ -269,7 +297,7 @@ export class Arc200TransactionService {
 
       // 2. Build ARC-200 transfer application call
       transactions.push(arc200TransferTxn);
-      transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
+      if (fee) transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
       // 3. Create atomic transaction group if multiple transactions
       if (transactions.length > 1) {

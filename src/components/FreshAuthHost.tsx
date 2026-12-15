@@ -8,6 +8,14 @@ import {
 } from '@/services/secure/freshAuth';
 
 const copy: Record<FreshAuthReason, { title: string; message: string }> = {
+  approve_group_payment: {
+    title: 'Approve Payment',
+    message: 'Authenticate to approve this payment from the group.',
+  },
+  propose_group_payment: {
+    title: 'Propose Payment',
+    message: 'Authenticate to propose this payment from the group.',
+  },
   reveal_recovery_phrase: {
     title: 'Show Recovery Phrase',
     message: 'Authenticate to view your recovery phrase.',

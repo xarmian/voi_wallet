@@ -29,7 +29,7 @@ export interface ReadCursor {
   round: number | null;
 }
 export interface GroupFile {
-  v: 1;
+  v: 2;
   create: AcceptedKeyNote;
   keyUpdates: AcceptedKeyNote[];
   cursor: ReadCursor;
@@ -60,8 +60,7 @@ export interface GroupSnapshot {
 const emptyCursor = (): ReadCursor => ({ id: null, round: null });
 function chunkNote(n: GroupNote) {
   const fields = decodeNote(n.note);
-  if (fields !== 'unknown' && fields?.type !== 4 && fields?.type !== 5)
-    return [];
+  if (!fields || (fields !== 'unknown' && !('keyId' in fields))) return [];
   const row = publicRow(n);
   if (fields === 'unknown') row.note = row.note.slice(0, 15);
   return row;
@@ -281,7 +280,11 @@ export function uniqueNotes(notes: GroupNote[]) {
   return notes.filter(({ txId, sender, note }) => {
     if (ids.has(txId)) return false;
     ids.add(txId);
-    if (!note.startsWith(GROUP_NOTE_PREFIX + 'BQAA')) return true;
+    if (
+      !note.startsWith(GROUP_NOTE_PREFIX) ||
+      !/^(BQ|Bg|Bw|CA|CQ)AA/.test(note.slice(GROUP_NOTE_PREFIX.length))
+    )
+      return true;
     const key = sender + note;
     if (messages.has(key)) return false;
     messages.add(key);
@@ -399,7 +402,7 @@ export function saveGroup(
     const notes = all.slice(start * CHUNK_SIZE);
     const previous = old?.file.cursor ?? emptyCursor();
     const file: GroupFile = {
-      v: 1,
+      v: 2,
       create,
       keyUpdates: retainedUpdates(
         merge(old?.file.keyUpdates ?? [], updates),

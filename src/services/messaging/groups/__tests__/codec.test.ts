@@ -1,3 +1,4 @@
+import { vector, vectors } from './proposalVectors';
 import { randomBytes } from 'crypto';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { decodeNote, encodeNote } from '../codec';
@@ -115,4 +116,28 @@ it('handles 10,000 random chain inputs without throwing', () => {
     if (result !== null && result !== 'unknown')
       throw Error('Unexpected envelope');
   }
+});
+
+it('recognizes types six through nine and leaves type ten unknown', () => {
+  for (const { body, data } of vectors) {
+    const { note } = vector(body.type, data);
+    const decoded = decodeNote(note);
+    expect(decoded).toMatchObject({ type: body.type });
+    if (decoded && decoded !== 'unknown')
+      expect(encodeNote(decoded)).toBe(note);
+  }
+  expect(decodeNote(vector(10, bytes(4)).note)).toBe('unknown');
+});
+it('rejects impossible sealed lengths for proposals and responses', () => {
+  for (const [type, size] of [
+    [6, 69],
+    [7, 95],
+    [7, 97],
+    [7, 161],
+    [8, 31],
+    [8, 173],
+    [9, 31],
+    [9, 33],
+  ])
+    expect(decodeNote(vector(type, bytes(1, size)).note)).toBeNull();
 });
