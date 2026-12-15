@@ -38,7 +38,7 @@ Voi Wallet is an open-source, non-custodial mobile wallet for Algorand and Voi. 
 
 ### Prerequisites
 
-- Node.js and npm (Node.js 22.x starting at 22.13.0 is recommended)
+- Node.js 22 and npm (CI builds with Node.js 22)
 - Xcode and the iOS Simulator on macOS, or Android Studio and the Android Emulator
 
 ### Installation
