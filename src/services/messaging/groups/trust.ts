@@ -489,21 +489,16 @@ export async function acceptNote(
     if (body?.type === 7) return { kind: 'proposal', note: row, ...body };
     if (body?.type === 8 || body?.type === 9) {
       if (!reads) return reject('signature');
+      const unconfirmed = {
+        kind: 'unconfirmedWithdraw' as const,
+        note: row,
+        proposalId: body.proposalId,
+      };
       let tx;
       try {
         tx = await reads.readPayment(row.txId);
-      } catch (error) {
-        if (
-          body.type === 9 &&
-          (error as { response?: { status?: number } })?.response?.status !==
-            404
-        )
-          return {
-            kind: 'unconfirmedWithdraw',
-            note: row,
-            proposalId: body.proposalId,
-          };
-        return reject('signature');
+      } catch {
+        return body.type === 9 ? unconfirmed : reject('signature');
       }
       const indexed = tx && payment(tx);
       if (
@@ -516,7 +511,15 @@ export async function acceptNote(
       )
         return reject('signature');
       const proof = await verifyMember(tx, member.signer, readAuth);
-      if (proof.kind === 'rejected') return proof;
+      if (proof.kind === 'rejected') {
+        if (
+          body.type === 9 &&
+          (proof.reason === 'auth-unavailable' ||
+            proof.reason === 'unsupported')
+        )
+          return unconfirmed;
+        return proof;
+      }
       return { kind: 'proposal', note: indexed, ...body };
     }
     if (body?.type !== 4) {

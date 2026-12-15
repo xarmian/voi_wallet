@@ -126,6 +126,64 @@ it('rereads a withdrawal before signing', async () => {
   expect(sign).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
 });
+it.each(['404', 'auth-unavailable', 'unsupported'])(
+  'holds approval and submission until a proposer withdrawal verifies after %s',
+  async (failure) => {
+    const [, approval, , withdraw] = bodies();
+    const tx = carried(
+      setup.create,
+      withdraw,
+      a,
+      failure === 'auth-unavailable' ? c : a
+    );
+    rows.push(row(tx, 2));
+    let pending = true;
+    lookupTransaction.mockImplementation(async () => {
+      if (pending && failure === '404') throw { response: { status: 404 } };
+      return {
+        transaction:
+          pending && failure === 'unsupported'
+            ? { ...tx, signature: undefined }
+            : tx,
+      };
+    });
+    readSigner.mockImplementation(async (address) => {
+      if (address !== a.addr || failure !== 'auth-unavailable')
+        return { isRekeyed: false };
+      if (pending) return { unavailable: true };
+      return { isRekeyed: true, authAddress: c.addr };
+    });
+    await expect(approve()).rejects.toThrow('Proposal no longer available');
+    expect(sign).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+
+    rows.push(row(carried(setup.create, approval, b), 3));
+    const sync = () => GroupService.syncGroup(ring, group);
+    const held = (await sync()).proposals[0];
+    expect(held.approvals.size).toBe(2);
+    expect(held.unconfirmedWithdraw).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+
+    pending = false;
+    expect((await sync()).proposals[0].status).toBe('withdrawn');
+    expect(submit).not.toHaveBeenCalled();
+  }
+);
+it('allows approval and submission when a missing withdrawal turns up with a bad signature', async () => {
+  const tx = carried(setup.create, bodies()[3], a, b);
+  rows.push(row(tx, 2));
+  chain.push(tx);
+  lookupTransaction.mockRejectedValueOnce({ response: { status: 404 } });
+  readSigner.mockImplementation(async (address) =>
+    address === a.addr
+      ? { isRekeyed: true, authAddress: c.addr }
+      : { isRekeyed: false }
+  );
+  await expect(approve()).rejects.toThrow('Proposal no longer available');
+  await approve();
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
 it('submits a threshold approval once when the note confirms', async () => {
   await approve();
   expect(post).toHaveBeenCalledWith(

@@ -5,6 +5,7 @@ import { messagingNetworkId } from '../messagingNetwork';
 import {
   proposalStates,
   withProposalFacts,
+  withWithdrawalCheck,
   type ProposalEvent,
 } from './proposals';
 import { submissionStatus, startSubmission } from './submit';
@@ -668,12 +669,10 @@ class Reader {
         now > state.view.lastValid
       )
         live.pendingApprovals.delete(id);
-      if (
-        unconfirmed.has(
-          withdrawalKey(state.view.txns[0].rawTxID(), state.proposer)
-        )
-      )
-        state.unconfirmedWithdraw = true;
+      const held = unconfirmed.has(
+        withdrawalKey(state.view.txns[0].rawTxID(), state.proposer)
+      );
+      if (held) state = withWithdrawalCheck(state, true, now);
       const result = results[i];
       if (result.status === 'fulfilled') {
         const next = result.value
@@ -690,7 +689,7 @@ class Reader {
       }
       const prior = previous.get(id);
       if (!prior || state.withdrawn) return state;
-      return { ...prior, unconfirmedWithdraw: state.unconfirmedWithdraw };
+      return withWithdrawalCheck(prior, state.unconfirmedWithdraw, now);
     });
     live.proposalRound = now;
     live.proposalTime = time;

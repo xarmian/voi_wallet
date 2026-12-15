@@ -291,12 +291,31 @@ it('pauses only the named payment until a timed out withdrawal is verified', asy
   expect(sent.txn.txID()).toBe(pay({ amount: 2 }).txID());
   expect(live.proposalReadFailed).toBe(false);
   expect(live.proposals[0]).toMatchObject({
-    status: 'sending',
+    status: 'checking',
     unconfirmedWithdraw: true,
   });
   expect((await sync()).proposals[0].status).toBe('withdrawn');
   expect(submitTransaction).toHaveBeenCalledTimes(1);
   expect(lookupTransaction).toHaveBeenCalledTimes(2);
+});
+
+it('shows a scheduled payment as checking until the withdrawal is verified', async () => {
+  const { sync, create, submitTransaction } = await setup(0);
+  const [proposal, approval, , withdraw] = bodies([
+    pay({ suggestedParams: { ...params, firstValid: 1010n } }),
+  ]);
+  proposal.proposal.window = 2;
+  const tx = carried(create, withdraw);
+  rows.push(
+    row(carried(create, proposal), 1),
+    row(carried(create, approval, b), 2),
+    row(tx, 3)
+  );
+  chain.push(tx);
+  lookupTransaction.mockRejectedValueOnce(Error('timeout'));
+  expect((await sync()).proposals[0].status).toBe('checking');
+  expect((await sync()).proposals[0].status).toBe('withdrawn');
+  expect(submitTransaction).not.toHaveBeenCalled();
 });
 
 it('ignores an unverified withdrawal from a different member', async () => {

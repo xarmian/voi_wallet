@@ -71,6 +71,7 @@ export function ProposalCard({
   const [rejecting, setRejecting] = useState(false);
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
+  const quotedFee = quote?.text === text ? quote.fee : undefined;
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const signal = usePaymentSignal();
@@ -111,12 +112,12 @@ export function ProposalCard({
 
   async function respond(withdrawFee?: bigint) {
     const active = signal.current;
-    if (!active || active.aborted || lock.current) return;
+    const maxFee = withdrawFee ?? quotedFee;
+    if (!active || active.aborted || lock.current || maxFee === undefined)
+      return;
     setBusy(true);
     lock.current = true;
     try {
-      const maxFee = withdrawFee ?? (await rejectionFee());
-      if (active.aborted) return;
       const input = {
         account: address,
         group,
@@ -180,6 +181,8 @@ export function ProposalCard({
   const copy = {
     waiting: `${(row.threshold ?? 0) - approvals.size} more needed`,
     scheduled: `Approved. ${clock.range} if someone in the group has the app open.`,
+    checking:
+      "Checking a withdrawal. This payment won't be sent until that's done.",
     sending: 'Sending...',
     sent: 'Sent',
     notSent: 'Not sent: ' + state.reason,
@@ -328,7 +331,7 @@ export function ProposalCard({
               <GlassButton
                 label="Send rejection"
                 loading={busy}
-                disabled={busy}
+                disabled={busy || quotedFee === undefined}
                 onPress={() => void respond()}
               />
               <GlassButton

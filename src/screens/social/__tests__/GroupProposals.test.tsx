@@ -1,4 +1,5 @@
 import React from 'react';
+import { Alert } from 'react-native';
 import type algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
@@ -160,6 +161,7 @@ const mockRow = {
 beforeEach(() => {
   mockRow.proposals = [proposal()];
   mockNav.navigate.mockClear();
+  mockReject.mockReset();
   mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
   mockApprove.mockResolvedValue({ confirmed: true });
 });
@@ -191,6 +193,10 @@ function card(reason?: string) {
 it.each([
   ['waiting', /1 more needed/],
   ['sending', /^Sending\.\.\.$/],
+  [
+    'checking',
+    "Checking a withdrawal. This payment won't be sent until that's done.",
+  ],
   ['sent', /^Sent$/],
   [
     'scheduled',
@@ -420,60 +426,104 @@ it.each([false, true])(
   }
 );
 
-it('quotes the full 140-byte rejection and refreshes the Falcon fee before sending', async () => {
-  const { fees } = jest.requireActual<
-    typeof import('@/services/messaging/groups/sendReads')
-  >('@/services/messaging/groups/sendReads');
-  const { voi } =
-    require('../useGroupProposals') as typeof import('../useGroupProposals');
-  const reason = 'é'.repeat(70);
-  const signer = jest.spyOn(pqFees, 'senderFeeParams');
-  let perByte = 2n;
-  signer.mockImplementation(async () => ({
-    params: { ...params, fee: params.minFee * FALCON_FEE_MULTIPLIER },
-    scheme: 'falcon',
-    quote: { minFee: params.minFee, perByte },
-  }));
-  const quote = (length: number) =>
-    fees({ account: mockAccount, group, check: () => {} }, 0, length);
-  mockCheckSend.mockImplementation(async (_account, _group, length) => ({
-    quote: await quote(length),
-  }));
-  const rejectionQuote = (text: string) =>
-    quote(
-      proposalBytes({ type: 8, proposalId: pay().rawTxID(), reason: text })
-        .length - 1
-    );
-  const sent = jest.fn();
-  mockReject.mockImplementation(async (input) => {
-    const { total } = await rejectionQuote(input.reason);
-    if (input.maxFee < total) throw new MessageFeeChangedError(total);
-    sent(input.reason, input.maxFee);
-    return { confirmed: true };
-  });
+it('disables sending a rejection while the edited reason awaits its quote', async () => {
   jest.useFakeTimers();
   try {
     const v = await card();
     await fireEvent.press(v.getByLabelText('Reject'));
-    const field = v.getByLabelText('Reason (optional)');
-    await fireEvent.changeText(field, 'é');
-    await act(async () => jest.advanceTimersByTimeAsync(200));
-    await fireEvent.changeText(field, reason);
-    await act(async () => jest.advanceTimersByTimeAsync(200));
-    expect(mockCheckSend).toHaveBeenCalledTimes(1);
-    await act(async () => jest.advanceTimersByTimeAsync(110));
-    const display = await rejectionQuote(reason);
-    const displayed = v.queryByText('Note fee: ' + voi(display.total));
-    perByte = 3n;
-    await fireEvent.press(v.getByLabelText('Send rejection'));
-    expect(sent).toHaveBeenCalledWith(
-      reason,
-      (await rejectionQuote(reason)).total
-    );
-    expect(displayed).toBeTruthy();
-    expect(mockCheckSend).toHaveBeenCalledTimes(3);
+    const send = () => v.getByLabelText('Send rejection');
+    expect(send()).toBeEnabled();
+    mockCheckSend.mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return { quote: { total: 2000n } };
+    });
+    await fireEvent.changeText(v.getByLabelText('Reason (optional)'), 'Later');
+    expect(send()).toBeDisabled();
+    await act(async () => jest.advanceTimersByTimeAsync(300));
+    expect(mockCheckSend).toHaveBeenCalledTimes(2);
+    expect(send()).toBeDisabled();
+    await act(async () => jest.advanceTimersByTimeAsync(100));
+    expect(v.getByText('Note fee: 0.002 VOI')).toBeTruthy();
+    expect(send()).toBeEnabled();
   } finally {
-    signer.mockRestore();
     jest.useRealTimers();
   }
 });
+
+it.each(['key update', 'Falcon fee increase'])(
+  'requires confirmation when a %s raises the cost of a 140-byte rejection',
+  async (change) => {
+    const { fees } = jest.requireActual<
+      typeof import('@/services/messaging/groups/sendReads')
+    >('@/services/messaging/groups/sendReads');
+    const { voi } =
+      require('../useGroupProposals') as typeof import('../useGroupProposals');
+    const reason = 'é'.repeat(70);
+    const signer = jest.spyOn(pqFees, 'senderFeeParams');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    let perByte = 2n;
+    let updateCount = 0;
+    signer.mockImplementation(async () => ({
+      params: { ...params, fee: params.minFee * FALCON_FEE_MULTIPLIER },
+      scheme: 'falcon',
+      quote: { minFee: params.minFee, perByte },
+    }));
+    const quote = (length: number) =>
+      fees(
+        { account: mockAccount, group, check: () => {} },
+        updateCount,
+        length
+      );
+    mockCheckSend.mockImplementation(async (_account, _group, length) => ({
+      quote: await quote(length),
+    }));
+    const rejectionQuote = (text: string) =>
+      quote(
+        proposalBytes({ type: 8, proposalId: pay().rawTxID(), reason: text })
+          .length - 1
+      );
+    const sent = jest.fn();
+    mockReject.mockImplementation(async (input) => {
+      const { total } = await rejectionQuote(input.reason);
+      if (input.maxFee < total) throw new MessageFeeChangedError(total);
+      sent(input.reason, input.maxFee);
+      return { confirmed: true };
+    });
+    jest.useFakeTimers();
+    try {
+      const v = await card();
+      await fireEvent.press(v.getByLabelText('Reject'));
+      const field = v.getByLabelText('Reason (optional)');
+      await fireEvent.changeText(field, 'é');
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      await fireEvent.changeText(field, reason);
+      await act(async () => jest.advanceTimersByTimeAsync(200));
+      expect(mockCheckSend).toHaveBeenCalledTimes(1);
+      await act(async () => jest.advanceTimersByTimeAsync(110));
+      const display = await rejectionQuote(reason);
+      expect(v.getByText('Note fee: ' + voi(display.total))).toBeTruthy();
+      if (change === 'key update') updateCount = list.members.length;
+      else perByte = 3n;
+      const increased = await rejectionQuote(reason);
+      await fireEvent.press(v.getByLabelText('Send rejection'));
+      expect(sent).not.toHaveBeenCalled();
+      expect(mockReject).toHaveBeenCalledWith(
+        expect.objectContaining({ reason, maxFee: display.total })
+      );
+      expect(alert).toHaveBeenCalledWith(
+        'Fee Changed',
+        'The new total is ' +
+          voi(increased.total) +
+          '. Check the fee and try again.'
+      );
+      expect(v.getByText('Note fee: ' + voi(increased.total))).toBeTruthy();
+      await fireEvent.press(v.getByLabelText('Send rejection'));
+      expect(sent).toHaveBeenCalledWith(reason, increased.total);
+      expect(mockCheckSend).toHaveBeenCalledTimes(2);
+    } finally {
+      alert.mockRestore();
+      signer.mockRestore();
+      jest.useRealTimers();
+    }
+  }
+);

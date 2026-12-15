@@ -33,6 +33,7 @@ export interface ProposalState {
   status:
     | 'waiting'
     | 'scheduled'
+    | 'checking'
     | 'sending'
     | 'sent'
     | 'notSent'
@@ -67,6 +68,11 @@ export function verifiesApproval(
   );
 }
 
+function readyStatus(firstValid: bigint, now: number, held?: boolean) {
+  if (held) return 'checking';
+  return now < firstValid ? 'scheduled' : 'sending';
+}
+
 function status(
   state: ProposalState,
   list: GroupList,
@@ -84,9 +90,8 @@ function status(
     return list.members.length - state.rejects.size < list.threshold
       ? 'declined'
       : 'waiting';
-  if (now < firstValid) return 'scheduled';
-  if (result?.status === 'rejected') return 'notSent';
-  return 'sending';
+  if (now >= firstValid && result?.status === 'rejected') return 'notSent';
+  return readyStatus(firstValid, now, state.unconfirmedWithdraw);
 }
 
 export function proposalStates(
@@ -154,6 +159,17 @@ export function proposalStates(
   return [...states.values()].map((state) =>
     withProposalFacts(state, list, now, facts)
   );
+}
+
+export function withWithdrawalCheck(
+  state: ProposalState,
+  unconfirmedWithdraw: boolean | undefined,
+  now: number
+): ProposalState {
+  let { status } = state;
+  if (status === 'sending' || status === 'scheduled' || status === 'checking')
+    status = readyStatus(state.view.firstValid, now, unconfirmedWithdraw);
+  return { ...state, unconfirmedWithdraw, status };
 }
 
 export function withProposalFacts(

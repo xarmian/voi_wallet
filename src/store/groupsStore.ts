@@ -307,7 +307,9 @@ function changeBlock(sender: string, block: boolean) {
 function pollThread(o: Owner) {
   const row = o.focus ? get().groups[o.focus] : undefined;
   const interval = row?.proposals.some((p) =>
-    ['waiting', 'scheduled', 'sending', 'notSent'].includes(p.status)
+    ['waiting', 'scheduled', 'checking', 'sending', 'notSent'].includes(
+      p.status
+    )
   )
     ? 4000
     : 10000;
