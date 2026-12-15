@@ -307,6 +307,41 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
+it('refuses to prepare a send under another create in the same round', async () => {
+  await setup();
+  await updateAccountGroups(own, ({ groups }) => {
+    groups[group].createIntra = 3;
+  });
+  await expect(prepare()).rejects.toThrow('Group unavailable');
+});
+
+it.each(['cached', 'saved'])(
+  'skips the list check for a %s invite at another create position',
+  async (source) => {
+    await setup(3, false);
+    await updateAccountGroups(own, ({ groups }) => {
+      groups[group].createIntra = 3;
+    });
+    if (source === 'saved') clearGroupSession();
+
+    const result = await GroupService.openInvite(ownRing, group);
+    expect(rekey).not.toHaveBeenCalled();
+    expect(result).toEqual({ kind: 'retry' });
+  }
+);
+
+it('records the create position when a signed accept confirms a join', async () => {
+  await setup(3, false);
+  await updateAccountGroups(own, ({ groups }) => {
+    delete groups[group].createIntra;
+  });
+  expect(await join()).toMatchObject({ confirmed: true });
+  expect((await readAccountGroups(own)).groups[group]).toMatchObject({
+    state: 'joined',
+    createIntra: create.note.intra,
+  });
+});
+
 it('signs one zero payment under the original key when nobody changed', async () => {
   await setup();
   expect(await prepare()).toEqual({

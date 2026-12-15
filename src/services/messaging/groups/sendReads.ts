@@ -19,7 +19,7 @@ import { messagingNetworkId } from '../messagingNetwork';
 import { awaitedRegistration } from '../registration';
 import { withMessagingDeadline } from '../requestDeadline';
 import { GROUP_NOTE_PREFIX } from './codec';
-import { readGroupFile } from './groupFile';
+import { readGroupFile, sameCreate } from './groupFile';
 import { compareKeys, type MemberState } from './members';
 import { findKeyUpdates } from './notes';
 import { groupSession, memberCache, type OpenGroup } from './session';
@@ -90,11 +90,7 @@ export async function openForSend(
   if (!local || (joining ? local.state === 'joined' : local.state !== 'joined'))
     throw Error('Group unavailable');
   const saved = await readGroupFile(group);
-  if (
-    !saved ||
-    saved.create.sender !== local.creator ||
-    saved.create.round !== local.createRound
-  )
+  if (!saved || !sameCreate(local, saved.create))
     throw Error('Group unavailable');
 
   checkSession();

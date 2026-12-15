@@ -25,6 +25,7 @@ import {
   outsider,
 } from './fixtures';
 import { keyToSendUnder, sealMessage } from '../sendKey';
+import { parseAccount } from '../groupFile';
 import { decodeNote, encodeNote } from '../codec';
 import {
   acceptKeyUpdate,
@@ -52,6 +53,22 @@ const base: storage.AccountGroups = {
   invites: empty,
   groups: {},
 };
+
+it('parses an optional natural create position and rejects invalid offsets', () => {
+  const parse = (createIntra?: number) =>
+    parseAccount({
+      ...base,
+      groups: {
+        [a.addr]:
+          createIntra === undefined ? invited : { ...invited, createIntra },
+      },
+    });
+  expect(parse()?.groups[a.addr]).toEqual(invited);
+  expect(parse(0)?.groups[a.addr].createIntra).toBe(0);
+  expect(parse(3)?.groups[a.addr].createIntra).toBe(3);
+  expect(parse(-1)).toBeNull();
+  expect(parse(1.5)).toBeNull();
+});
 
 it('serializes account changes including callbacks that replace the record', async () => {
   const [, result] = await Promise.all([
@@ -247,6 +264,26 @@ it('allows replacement when the account joined a different round', async () => {
   await storage.saveGroup(create.note, [], [], empty, false, 'joined');
   expect((await storage.readGroup(create.note.receiver))?.file.create).toEqual(
     create.note
+  );
+});
+
+it('protects a same-round file until the joined record identifies a different create position', async () => {
+  const create = await created();
+  const group = create.note.receiver;
+  const later = await laterCreation(ring, 20, 3);
+  await storage.saveGroup(create.note, [], [], cursor);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = { ...invited, state: 'joined' };
+  });
+  const replace = () =>
+    storage.saveGroup(later.create.note, [], [], empty, false, 'joined');
+  await expect(replace()).rejects.toBeInstanceOf(storage.GroupListConflict);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group].createIntra = 3;
+  });
+  await replace();
+  expect((await storage.readGroup(group))?.file.create).toEqual(
+    later.create.note
   );
 });
 

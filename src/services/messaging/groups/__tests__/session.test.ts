@@ -888,6 +888,85 @@ it('saves a late signed update even when only saved messages trigger the search'
 
 const cRing = { ...ring, accountAddress: c.addr, current: chat(9) };
 
+function sameRoundCreates(closedMember: 1 | 2) {
+  const first = creation({ ...list, name: 'First trip' });
+  first.fields.wraps[closedMember] = bytes(0, 48);
+  const { group, invite, candidate } = creation();
+  const earlier = first.candidate(a, 2);
+  const later = candidate(a, 3);
+  chain.push(
+    later,
+    earlier,
+    invite,
+    payment(encodeNote({ type: 3, group }), c.addr)
+  );
+  return { group, earlier, later };
+}
+
+it('recovers a joined create after another account saves an earlier create in the same round', async () => {
+  const { group, earlier, later } = sameRoundCreates(1);
+  const create = await created();
+  const accept = encodeNote({
+    type: 4,
+    keyId: create.keyId,
+    sealed: seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      b.addr,
+      key,
+      nonce
+    ),
+  });
+  chain.push(payment(accept, group, b.addr, b, 22));
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(earlier.id);
+
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group]).toMatchObject({
+    ...joined,
+    createIntra: 3,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(later.id);
+  expect((await service.syncGroup(ring, group)).create.note.txId).toBe(
+    later.id
+  );
+  const other = await service.discover(cRing, known);
+  expect(other.failed).toContain(group);
+  expect(other.account.groups[group].createIntra).toBe(2);
+});
+
+it('opens the earlier of two readable creates when the later one is saved', async () => {
+  const { group, earlier, later } = sameRoundCreates(2);
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(later.id);
+
+  const result = await service.discover(ring, known);
+  expect(session.groupSession(ring).get(group)?.create.note.txId).toBe(
+    earlier.id
+  );
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    createRound: 20,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(earlier.id);
+});
+
+it('syncs the joined create position after a restart with an earlier same-round file', async () => {
+  const { group, candidate, invite } = creation();
+  const later = await laterCreation(ring, 20, 3);
+  chain.push(invite, candidate(a, 2), later.tx);
+  await storage.saveGroup((await created()).note, [], [], empty);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = { ...joined, createIntra: 3 };
+  });
+  session.clearGroupSession();
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.intra).toBe(3);
+  expect((await storage.readGroup(group))?.file.create.intra).toBe(3);
+});
+
 it('lists a conflicting first invite as failed and completes discovery', async () => {
   const { group, create } = await history();
   await storage.saveGroup(create.note, [], [], empty);

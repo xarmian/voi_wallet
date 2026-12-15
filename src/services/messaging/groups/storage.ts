@@ -6,6 +6,7 @@ import {
   MAX_CHUNKS,
   address,
   parseAccount,
+  sameCreate,
   noteRow,
 } from './groupFile';
 import { wipedSince, wipeEpoch } from '@/services/wipe/gate';
@@ -37,6 +38,7 @@ export interface GroupFile {
 export interface LocalGroup {
   state: 'invited' | 'joined' | 'ignored';
   createRound: number;
+  createIntra?: number;
   creator: string;
   cannotOpen?: true;
   joinedAt?: ChatKeyPosition;
@@ -330,7 +332,8 @@ function greatest(a: number | null, b: number | null) {
 export class GroupListConflict extends Error {
   constructor(
     readonly creator: string,
-    readonly createRound: number
+    readonly createRound: number,
+    readonly createIntra: number
   ) {
     super('Group already created');
   }
@@ -343,12 +346,7 @@ async function joinedHere(group: string, create: AcceptedKeyNote) {
     // A damaged record may be the only evidence of a join.
     if (!data) return true;
     const local = data.groups[group];
-    if (
-      local?.state === 'joined' &&
-      local.creator === create.sender &&
-      local.createRound === create.round
-    )
-      return true;
+    if (local?.state === 'joined' && sameCreate(local, create)) return true;
   }
   return false;
 }
@@ -380,7 +378,7 @@ export function saveGroup(
         (claim !== 'joined' && order(create, saved) >= 0) ||
         (await joinedHere(group, saved))
       )
-        throw new GroupListConflict(create.sender, create.round);
+        throw new GroupListConflict(create.sender, create.round, create.intra);
       if (chunks) {
         for (let i = chunks.first; i <= chunks.last; i++)
           await write(chunkPath(group, i), null, epoch);

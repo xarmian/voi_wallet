@@ -5,7 +5,7 @@ import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
 import { turnTaker } from '../turnTaker';
 import { decodeNote } from './codec';
-import { readGroupFile } from './groupFile';
+import { readGroupFile, sameCreate } from './groupFile';
 import { joinReads, lookupPayment } from './joinReads';
 import { addKeyUpdates, restoreUpdates } from './updates';
 import {
@@ -73,8 +73,7 @@ const position = ({ round, intra }: ChatKeyPosition) => ({ round, intra });
 const member = (live: OpenGroup, sender: string) =>
   live.create.list.members.some((m) => m.account === sender);
 const matches = (live: OpenGroup, local: LocalGroup) =>
-  live.create.note.sender === local.creator &&
-  live.create.note.round === local.createRound;
+  sameCreate(local, live.create.note);
 const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
   b.round - a.round || b.intra - a.intra;
 
@@ -171,10 +170,12 @@ class Reader {
         create = await acceptCreate({
           candidates:
             local?.state === 'joined'
-              ? txs.filter(
-                  (tx) =>
-                    tx.sender === local.creator &&
-                    Number(tx.confirmedRound) === local.createRound
+              ? txs.filter((tx) =>
+                  sameCreate(local, {
+                    sender: tx.sender,
+                    round: Number(tx.confirmedRound),
+                    intra: Number(tx.intraRoundOffset),
+                  })
                 )
               : txs,
           invite,
@@ -294,20 +295,8 @@ class Reader {
     return !!(await this.verifyJoin(live, candidates));
   }
 
-  private async openCandidates(
-    group: string,
-    saved: GroupSnapshot | null,
-    candidates: Candidate[]
-  ) {
+  private async openCandidates(group: string, candidates: Candidate[]) {
     const { account, check } = this.session;
-    if (saved) {
-      const { sender, round } = saved.file.create;
-      const match = candidates.find(
-        ({ row }) => row.sender === sender && row.round === round
-      );
-      if (match)
-        return this.open(group, saved, match.own ? undefined : match.tx);
-    }
     const inviteKey = (tx: Transaction) => tx.sender + '/' + tx.confirmedRound;
     const invites = candidates.filter((c) => !c.own);
     const bySenderAndRound = new Map(
@@ -352,7 +341,7 @@ class Reader {
     check();
     let live;
     try {
-      live = await this.openCandidates(group, saved, candidates);
+      live = await this.openCandidates(group, candidates);
     } catch (error) {
       if (error instanceof GroupListConflict && local?.state !== 'joined') {
         this.data.groups[group] = {
@@ -361,6 +350,7 @@ class Reader {
           state: 'invited',
           creator: error.creator,
           createRound: error.createRound,
+          createIntra: error.createIntra,
         };
       }
       throw error;
@@ -368,7 +358,12 @@ class Reader {
     if (live && 'cannotOpen' in live) {
       check();
       if (local?.state !== 'joined')
-        this.data.groups[group] = { ...local, ...live, state: 'invited' };
+        this.data.groups[group] = {
+          ...local,
+          ...live,
+          createIntra: undefined,
+          state: 'invited',
+        };
       return;
     }
     check(live);
@@ -385,6 +380,7 @@ class Reader {
       cannotOpen: undefined,
       creator: note.sender,
       createRound: note.round,
+      createIntra: note.intra,
       state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
     };
@@ -470,6 +466,7 @@ class Reader {
             state: 'invited',
             creator: row.sender,
             createRound: row.round,
+            createIntra: undefined,
           };
           continue;
         }
@@ -622,12 +619,7 @@ class Reader {
     if (local?.state !== 'joined') throw Error('Group not joined');
     let saved = await readGroup(group);
     check();
-    if (
-      saved &&
-      (saved.file.create.sender !== local.creator ||
-        saved.file.create.round !== local.createRound)
-    )
-      saved = null;
+    if (saved && !sameCreate(local, saved.file.create)) saved = null;
     let invite: Transaction | undefined;
     if (!saved && local.creator !== account) {
       const invites = await findNotes({
@@ -796,17 +788,12 @@ async function savedInvite(session: Session, group: string, local: LocalGroup) {
   if (!live) {
     const file = await readGroupFile(group);
     session.check();
-    if (
-      !file ||
-      file.create.sender !== local.creator ||
-      file.create.round !== local.createRound
-    )
-      return;
+    if (!file || !sameCreate(local, file.create)) return;
     const create = reopenKeyNote(file.create, session.ring);
     if (create.kind !== 'opened') return;
     live = session.install(create);
   }
-  return live;
+  return matches(live, local) ? live : undefined;
 }
 
 // Discovery skips ignored invitations. A join sent from there still needs
@@ -846,6 +833,7 @@ async function settleJoins(session: Session, data: AccountGroups) {
         data.groups[group] = {
           ...local,
           state: 'joined',
+          createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
         };
