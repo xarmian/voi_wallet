@@ -197,6 +197,9 @@ export const MESSAGE_NOTE_PREFIX_V1 = 'voi-msg:v1:';
 /** Message note prefix for v2 signature-derived encryption */
 export const MESSAGE_NOTE_PREFIX = 'voi-msg:v2:';
 
+/** Every version of a registration note starts with this. */
+export const CHAT_KEY_NOTE_PREFIX = 'voi-msg-key:';
+
 /** Key registration note prefix */
 export const KEY_REGISTRATION_PREFIX = 'voi-msg-key:v1:';
 

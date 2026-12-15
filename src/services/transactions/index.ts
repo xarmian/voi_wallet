@@ -67,6 +67,40 @@ import {
   signerSchemeFor,
   type SignerScheme,
 } from './pqFees';
+import { CHAT_KEY_NOTE_PREFIX } from '@/services/messaging/types';
+
+/** Why a send that would publish a chat key is refused. */
+const CHAT_REGISTRATION_REFUSED =
+  'This note would change your chat key, the key others use to send you messages. Chat keys can only be changed from Messages.';
+
+/**
+ * A payment to the sender's own address whose note starts like a chat key
+ * registration publishes that key. A payment link or QR code can fill in both
+ * the receiver and the note, so the send flow never builds one; the wallet's
+ * own registration uses its own builder and signing review.
+ */
+function publishesChatKey(params: TransactionParams): boolean {
+  return (
+    params.note?.startsWith(CHAT_KEY_NOTE_PREFIX) === true &&
+    sameAccount(params.from, params.to)
+  );
+}
+
+/**
+ * Whether two address strings name one account. The last base32 character
+ * carries 2 bits no decoder reads, so one account has up to four valid
+ * spellings: compare the decoded keys, not the strings.
+ */
+function sameAccount(a: string, b: string): boolean {
+  try {
+    return (
+      algosdk.encodeAddress(algosdk.decodeAddress(a).publicKey) ===
+      algosdk.encodeAddress(algosdk.decodeAddress(b).publicKey)
+    );
+  } catch {
+    return a === b;
+  }
+}
 
 /**
  * A post-quantum refusal from the signer: a path without the opt-in, a fee
@@ -344,6 +378,9 @@ export class TransactionService {
   static async buildTransaction(
     params: TransactionParams
   ): Promise<UnsignedTransaction | UnsignedTransactionGroup> {
+    if (publishesChatKey(params)) {
+      throw new Error(CHAT_REGISTRATION_REFUSED);
+    }
     const epoch = wipeEpoch();
     if (TransactionService.determineAssetType(params) === 'arc200') {
       return TransactionService.buildArc200Transaction(params);
@@ -1015,6 +1052,10 @@ export class TransactionService {
 
     if (!algosdk.isValidAddress(params.to)) {
       errors.push('Invalid recipient address');
+    }
+
+    if (publishesChatKey(params)) {
+      errors.push(CHAT_REGISTRATION_REFUSED);
     }
 
     // Skip amount validation for ARC-72 NFT transfers and allow 0-amount VOI transactions

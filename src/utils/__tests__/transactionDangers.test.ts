@@ -242,6 +242,47 @@ describe('describeTransactionDangers', () => {
     ]);
   });
 
+  describe('chat key notes', () => {
+    const note = Buffer.from('voi-msg-key:v1:key');
+
+    it.each([
+      ['v1', 0],
+      ['v3', 0],
+      ['v1', 1],
+    ])('flags a %s self-payment of %i', (version, amount) => {
+      const txn = makePayment(SENDER, {
+        amount,
+        note: Buffer.from(`voi-msg-key:${version}:key`),
+      });
+      expect(describeTransactionDangers(roundTrip(txn))).toEqual([
+        { sender: SENDER, kind: 'chatKey' },
+      ]);
+    });
+
+    it('ignores a payment to another account', () => {
+      const txn = makePayment(SENDER, { receiver: A, note });
+      expect(describeTransactionDangers(roundTrip(txn))).toEqual([]);
+    });
+
+    it('ignores a prefix later in the note', () => {
+      const txn = makePayment(SENDER, { note: Buffer.from(`later ${note}`) });
+      expect(describeTransactionDangers(roundTrip(txn))).toEqual([]);
+    });
+
+    it('ignores an asset transfer to self', () => {
+      const txn = makeAssetTransfer(SENDER, { note });
+      expect(describeTransactionDangers(roundTrip(txn))).toEqual([]);
+    });
+
+    it('lists a rekey before the chat key change', () => {
+      const txn = makePayment(SENDER, { note, rekeyTo: A });
+      expect(describeTransactionDangers(roundTrip(txn))).toEqual([
+        { sender: SENDER, kind: 'rekey', target: A },
+        { sender: SENDER, kind: 'chatKey' },
+      ]);
+    });
+  });
+
   it('lists each authority a reconfiguration hands over or removes', () => {
     expect(
       describeTransactionDangers(acfg({ manager: A, clawback: B }))
