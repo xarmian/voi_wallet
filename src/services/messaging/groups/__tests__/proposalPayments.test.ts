@@ -11,6 +11,8 @@ import { keyToSendUnder } from '../sendKey';
 import { sendProposalNote } from '../send';
 import { decodeNote } from '../codec';
 import { open } from '../groupKeys';
+import { SecureKeyManager } from '@/services/secure/keyManager';
+import { NetworkService } from '@/services/network';
 
 jest.setTimeout(30_000);
 
@@ -102,3 +104,26 @@ for (const body of payloads) {
     expect(signed).toHaveBeenCalledTimes(1);
   });
 }
+
+it('charges for the encoded ARC-200 proposal note including its storage payment', async () => {
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    getSuggestedParams: async () => params,
+  } as NetworkService);
+  jest
+    .spyOn(SecureKeyManager, 'resolveSigningRoute')
+    .mockResolvedValue({ kind: 'software', signingAddress: a.addr });
+  let length = 0;
+  jest
+    .spyOn(TransactionService, 'sendTransaction')
+    .mockImplementation(async (p, _account, _pin, callbacks, options) => {
+      expect(p.payForNoteSize).toBe(true);
+      const { txn } = await TransactionService.buildVoiTransaction(p);
+      length = txn.note.length;
+      options!.beforeSign!([txn]);
+      callbacks?.onNetworkSubmit?.();
+      return { txId: txn.txID(), confirmed: true };
+    });
+  const { fee } = await sendProposalNote(a.addr, group, payloads[0], 2000n);
+  expect(length).toBeGreaterThan(1024);
+  expect(fee).toBe(1000n + BigInt(Math.ceil((length - 1024) / 10)));
+});

@@ -1,5 +1,8 @@
-import React from 'react';
-import { Text, View, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { PublicAddressQR } from '@/components/common/PublicAddressQR';
+import * as Clipboard from 'expo-clipboard';
+import { Alert, Text, View, TouchableOpacity, StyleSheet } from 'react-native';
+import { GlassButton } from '@/components/common/GlassButton';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { Ionicons } from '@/components/common/Ionicons';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
@@ -105,6 +108,16 @@ export const groupStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xxl,
       gap: theme.spacing.md,
     },
+    recipients: { maxHeight: 240 },
+    input: {
+      ...theme.typography.body,
+      color: theme.colors.text,
+      borderRadius: theme.borderRadius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      padding: theme.spacing.md,
+      minHeight: 48,
+    },
     heading: {
       alignItems: 'center',
       gap: theme.spacing.sm,
@@ -176,3 +189,41 @@ export const groupStyles = (theme: Theme) =>
       textAlign: 'center',
     },
   });
+
+export function GroupAddress({
+  group,
+  balance,
+}: {
+  group: string;
+  balance?: string;
+}) {
+  const styles = useThemedStyles(groupStyles);
+  const [show, setShow] = useState(false);
+  const [copied, setCopied] = useState(false);
+  return (
+    <View style={styles.heading}>
+      <Text style={styles.title}>{balance ?? 'Balance unavailable'}</Text>
+      <Text style={styles.muted}>Group address</Text>
+      <Text selectable style={styles.center}>
+        {group}
+      </Text>
+      <View style={styles.actions}>
+        <GlassButton
+          label={copied ? 'Copied' : 'Copy'}
+          variant="secondary"
+          onPress={() =>
+            void Clipboard.setStringAsync(group).then(setCopied, () =>
+              Alert.alert("Couldn't copy the address.")
+            )
+          }
+        />
+        <GlassButton
+          label={show ? 'Hide QR' : 'Show QR'}
+          variant="secondary"
+          onPress={() => setShow(!show)}
+        />
+      </View>
+      {show && <PublicAddressQR address={group} />}
+    </View>
+  );
+}

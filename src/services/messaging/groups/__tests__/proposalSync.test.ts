@@ -8,14 +8,31 @@ import {
   writes,
   disk,
   lookupTransaction,
+  lastRound,
+  health,
+  message,
+  text,
 } from './reads';
 import { NetworkService } from '@/services/network';
 import { GroupService } from '..';
-import { a, b, ring } from './fixtures';
-import { bodies, carried, params, group } from './proposalFixtures';
+import {
+  a,
+  b,
+  ring,
+  list,
+  creation,
+  key,
+  nonce,
+  payment,
+  created,
+} from './fixtures';
+import { bodies, carried, params, group, pay } from './proposalFixtures';
 import { clearGroupSession } from '../session';
 import { GROUP_PREFIX } from '../groupFile';
 import { readGroup } from '../storage';
+import { runWipeResets } from '@/services/wipe/gate';
+import { encodeNote } from '../codec';
+import { seal } from '../groupKeys';
 
 jest.setTimeout(30_000);
 
@@ -80,4 +97,141 @@ it('stores only distinct ciphertext, retries missing proofs and clears proposal 
   expect(live.proposals).toHaveLength(0);
   expect(state.proposal.description).toBe('');
   expect(state.rejects.size).toBe(0);
+});
+
+async function setup(count = 1, approved = true) {
+  runWipeResets();
+  const { create } = await history();
+  await GroupService.discover(ring, known);
+  for (let i = 0; i < count; i++) {
+    const [p, s] = bodies([pay({ amount: i + 1 })]);
+    rows.push(row(carried(create, p), rows.length + 1));
+    if (approved) rows.push(row(carried(create, s, b), rows.length + 1));
+  }
+  const submitTransaction = jest.fn().mockRejectedValue(Error('offline'));
+  const getSuggestedParams = jest.fn().mockResolvedValue(params);
+  jest.mocked(NetworkService.getInstance).mockReturnValue({
+    ...NetworkService.getInstance(),
+    submitTransaction,
+    getSuggestedParams,
+  } as unknown as NetworkService);
+  return {
+    create,
+    submitTransaction,
+    getSuggestedParams,
+    sync: () => GroupService.syncGroup(ring, group),
+  };
+}
+it('keeps a transport failure pending until a missing transaction is checked past the last round and caches expiration', async () => {
+  const { sync } = await setup();
+  await sync();
+  lastRound.mockResolvedValue(1021n);
+  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  let time = Date.now();
+  jest.spyOn(Date, 'now').mockImplementation(() => time);
+  expect((await sync()).proposals[0].status).toBe('sending');
+  health.mockResolvedValue({ round: 1021n });
+  time += 29999;
+  expect((await sync()).proposals[0].status).toBe('sending');
+  expect(lookupTransaction).toHaveBeenCalledTimes(1);
+  time++;
+  expect((await sync()).proposals[0].status).toBe('expired');
+  time += 31000;
+  await sync();
+  expect(lookupTransaction).toHaveBeenCalledTimes(2);
+});
+it('skips lookups for a stored expiration even after the lookup cooldown', async () => {
+  const { sync } = await setup();
+  lastRound.mockResolvedValue(1021n);
+  health.mockResolvedValue({ round: 1022n });
+  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  expect((await sync()).proposals[0].status).toBe('expired');
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+  await sync();
+  expect(lookupTransaction).toHaveBeenCalledTimes(1);
+});
+it('expires fifty proposals below the threshold without transaction lookups', async () => {
+  const { sync } = await setup(50, false);
+  lastRound.mockResolvedValue(1021n);
+  const { proposals } = await sync();
+  expect(proposals.map((p) => p.status)).toEqual(Array(50).fill('expired'));
+  expect(lookupTransaction).not.toHaveBeenCalled();
+});
+it('limits simultaneous lookups and keeps remote payments pending until the indexer confirms them', async () => {
+  const { sync } = await setup(9);
+  lastRound.mockResolvedValue(1021n);
+  let active = 0,
+    peak = 0;
+  lookupTransaction.mockImplementation(async () => {
+    peak = Math.max(peak, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    active--;
+    throw { response: { status: 404 } };
+  });
+  const first = await sync();
+  expect(peak).toBeLessThanOrEqual(4);
+  expect(first.proposals.map((p) => p.status)).toEqual(
+    Array(9).fill('sending')
+  );
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+  lookupTransaction.mockImplementation(async (id) => ({
+    transaction: { id, confirmedRound: 1020n },
+  }));
+  expect((await sync()).proposals.map((p) => p.status)).toEqual(
+    Array(9).fill('sent')
+  );
+});
+it.each(['params', 'round'])(
+  'keeps new messages and earlier proposals after a failed %s read',
+  async (field) => {
+    const { create, sync, getSuggestedParams } = await setup(1, false);
+    const previous = (await sync()).proposals;
+    rows.push(row(message(create, 32), 3));
+    (field === 'params' ? getSuggestedParams : lastRound).mockRejectedValue(
+      Error('offline')
+    );
+    const live = await sync();
+    expect(live.messages[0].text).toBe(text);
+    expect(live.proposals).toBe(previous);
+    expect((await GroupService.syncAccount(ring, known)).failed).toContain(
+      group
+    );
+  }
+);
+it('finishes the thread and another group while a payment submit never resolves', async () => {
+  const { sync, submitTransaction } = await setup();
+  const other = creation({ ...list, threshold: 3 });
+  const opened = await created({ ...list, threshold: 3 });
+  chain.push(other.invite, other.candidate());
+  chain.push(
+    payment(
+      encodeNote({
+        type: 4,
+        keyId: opened.keyId,
+        sealed: seal(
+          { type: 4, listHash: opened.listHash },
+          other.group,
+          b.addr,
+          key,
+          nonce
+        ),
+      }),
+      other.group,
+      b.addr,
+      b,
+      22
+    )
+  );
+  await GroupService.discover(ring, known);
+  submitTransaction.mockReturnValue(new Promise(() => {}));
+  await sync();
+  expect(submitTransaction).toHaveBeenCalledTimes(1);
+  await expect(
+    GroupService.syncGroup(ring, other.group)
+  ).resolves.toBeDefined();
+}, 5000);
+it('shows an opened proposal with an unsupported transaction as unknown', async () => {
+  const { create, sync } = await setup(0);
+  rows.push(row(carried(create, bodies([pay({ amount: 0 })])[0]), 1));
+  expect((await sync()).unknown).toBe(true);
 });

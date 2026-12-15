@@ -39,6 +39,16 @@ export interface ProposalState {
     | 'withdrawn';
 }
 
+const groupOrder = (1n << 252n) + 27742317777372353535851937790883648493n;
+
+// A second encoding of the same approval would invalidate the whole payment.
+export function canonicalSignature(signature: Uint8Array) {
+  if (signature.length !== 64) return false;
+  let scalar = 0n;
+  for (let i = 63; i >= 32; i--) scalar = (scalar << 8n) + BigInt(signature[i]);
+  return scalar < groupOrder;
+}
+
 export function verifiesApproval(
   view: ProposalView,
   signatures: readonly Uint8Array[],
@@ -47,8 +57,10 @@ export function verifiesApproval(
   const { publicKey } = algosdk.decodeAddress(signer);
   return (
     view.txns.length === signatures.length &&
-    view.txns.every((t, i) =>
-      verifyEd25519(t.bytesToSign(), signatures[i], publicKey)
+    view.txns.every(
+      (t, i) =>
+        canonicalSignature(signatures[i]) &&
+        verifyEd25519(t.bytesToSign(), signatures[i], publicKey)
     )
   );
 }
@@ -64,7 +76,8 @@ function status(
   if (facts.confirmed?.has(id) || result?.status === 'confirmed') return 'sent';
   if (state.withdrawn) return 'withdrawn';
   if (result?.status === 'uncertain') return 'sent';
-  if (now > lastValid || result?.status === 'expired') return 'expired';
+  if (result?.status === 'expired') return 'expired';
+  if (now > lastValid && !result) return 'expired';
   if (state.approvals.size < list.threshold)
     return list.members.length - state.rejects.size < list.threshold
       ? 'declined'

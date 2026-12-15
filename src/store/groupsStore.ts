@@ -109,6 +109,7 @@ interface Owner {
   account: string;
   inbox?: Timer;
   thread?: Timer;
+  interval?: number;
   focus?: string;
   running?: { request: Request; group?: string; done: Promise<void> };
   retryAt: number;
@@ -303,6 +304,19 @@ function changeBlock(sender: string, block: boolean) {
   return result;
 }
 
+function pollThread(o: Owner) {
+  const row = o.focus ? get().groups[o.focus] : undefined;
+  const interval = row?.proposals.some((p) =>
+    ['waiting', 'scheduled', 'sending', 'notSent'].includes(p.status)
+  )
+    ? 4000
+    : 10000;
+  if (o.thread && o.interval === interval) return;
+  clearInterval(o.thread);
+  o.interval = interval;
+  o.thread = setInterval(() => void requestSync(o, 'thread'), interval);
+}
+
 function show(o: Owner, live: OpenGroup, local: LocalGroup) {
   check(o);
   const group = live.create.note.receiver;
@@ -327,6 +341,7 @@ function show(o: Owner, live: OpenGroup, local: LocalGroup) {
       row
     )
   );
+  if (o.focus === group) pollThread(o);
 }
 
 async function sync(o: Owner, request: Request, group?: string) {
@@ -600,9 +615,8 @@ export const useGroupsStore = create<GroupsState>(() => ({
     const o = adopt();
     if (!o) return;
     if (o.focus === group) return o.running?.done;
-    clearInterval(o.thread);
     o.focus = group;
-    o.thread = setInterval(() => void requestSync(o, 'thread'), 10000);
+    pollThread(o);
     return requestSync(o, 'thread');
   },
   closeGroup(group) {

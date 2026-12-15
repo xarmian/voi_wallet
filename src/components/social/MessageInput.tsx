@@ -223,6 +223,7 @@ interface MessageInputProps {
   /** Not given while another retry on the screen covers the fee. */
   onRetryFee?: () => void;
   disabled?: boolean;
+  onPropose?: () => void;
   onInfoPress?: () => void;
   placeholder?: string;
   limit?: { max: number; measure: (text: string) => number };
@@ -235,6 +236,7 @@ export default function MessageInput({
   fee,
   onRetryFee,
   disabled = false,
+  onPropose,
   onInfoPress,
   placeholder,
   limit,
@@ -328,7 +330,20 @@ export default function MessageInput({
 
       {/* Input row */}
       <View style={styles.inputRow}>
-        {/* Emoji button */}
+        {onPropose && (
+          <TouchableOpacity
+            style={[styles.emojiButton, styles.target]}
+            accessibilityRole="button"
+            accessibilityLabel="Propose"
+            onPress={onPropose}
+          >
+            <Ionicons
+              name="send-outline"
+              size={23}
+              color={theme.colors.primary}
+            />
+          </TouchableOpacity>
+        )}
         <TouchableOpacity
           style={[styles.emojiButton, limit && styles.target]}
           onPress={toggleEmojiPicker}

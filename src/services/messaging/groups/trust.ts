@@ -474,7 +474,7 @@ export async function acceptNote(
         genesisHash: algosdk.base64ToBytes(config.genesisHash),
         minFee: reads.minFee,
       });
-      if (view.kind === 'unsupported') return reject('unsupported');
+      if (view.kind === 'unsupported') return { kind: 'unknown', note: row };
       if (
         proposal.window === 1
           ? row.round < view.firstValid || row.round > view.lastValid

@@ -95,6 +95,11 @@ import {
   useUnknownInviteCount,
   useGroupUnreadCount,
 } from '../groupsStore';
+import {
+  bodies,
+  carried,
+  pay,
+} from '@/services/messaging/groups/__tests__/proposalFixtures';
 
 const useGroupBadgeCount = () =>
   useGroupUnreadCount() + useGroupInvites('known').length;
@@ -1202,4 +1207,33 @@ it('restores a blocked invite on unblock without another network poll', async ()
   expect(state().invites[group]).toBeUndefined();
   await state().unblock(a.addr);
   expect(state().invites[group]?.section).toBe('known');
+});
+
+it('counts only incoming proposals and polls faster until the last open window ends', async () => {
+  jest.useFakeTimers();
+  const create = await joined();
+  await start();
+  state().stopInbox();
+  const [proposal, , , withdraw] = bodies();
+  const other = bodies([pay({ amount: 4 })], b)[0];
+  const tx = carried(create, withdraw);
+  chain.push(tx);
+  rows.push(
+    row(carried(create, proposal), 2),
+    row(carried(create, other, b), 3),
+    row(tx, 4)
+  );
+  await state().refresh();
+  expect(thread().unreadCount).toBe(1);
+  expect(thread().proposals).toHaveLength(2);
+  await state().openGroup(group);
+  expect(thread().unreadCount).toBe(0);
+  page.mockClear();
+  lastRound.mockResolvedValue(1021n);
+  await jest.advanceTimersByTimeAsync(4000);
+  expect(page).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(9999);
+  expect(page).toHaveBeenCalledTimes(1);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(page).toHaveBeenCalledTimes(2);
 });

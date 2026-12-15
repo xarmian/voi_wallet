@@ -204,7 +204,8 @@ export class Arc200TransactionService {
    * 2. Application call transaction for arc200_transfer
    */
   static async buildArc200TransferGroup(
-    params: Arc200TransferParams
+    params: Arc200TransferParams,
+    groupParams?: algosdk.SuggestedParams
   ): Promise<Arc200TransactionGroup> {
     try {
       // Use the networkId from params, or default to NetworkService.getInstance() for backwards compatibility
@@ -219,7 +220,9 @@ export class Arc200TransactionService {
             params.networkId as NetworkId | undefined
           );
       const suggestedParams =
-        fee?.params ?? (await networkService.getSuggestedParams());
+        fee?.params ??
+        groupParams ??
+        (await networkService.getSuggestedParams());
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid sender address: ${params.from}`);

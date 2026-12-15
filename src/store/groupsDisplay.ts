@@ -1,5 +1,6 @@
 import type { ChatKeyPosition } from '@/services/messaging/chatKeyRecords';
 import { isEarlier } from '@/services/messaging/chatKeys';
+import { exportRecord } from '@/services/messaging/groups/exportRecord';
 import type { OpenGroup } from '@/services/messaging/groups/session';
 import type { LocalGroup } from '@/services/messaging/groups/storage';
 import type { GroupNote } from '@/services/messaging/groups/types';
@@ -32,6 +33,12 @@ export interface OutgoingMessage {
 }
 
 export interface GroupRow extends Details {
+  account?: string;
+  record?: ReturnType<typeof exportRecord>;
+  proposals: OpenGroup['proposals'];
+  pendingApprovals: string[];
+  proposalRound?: number;
+  proposalTime?: number;
   group: string;
   creator: string;
   createRound: number;
@@ -84,6 +91,8 @@ export function localRow(
     creator: local.creator,
     createRound: local.createRound,
     messages,
+    proposals: [],
+    pendingApprovals: [],
     joins: [],
     keyChanges: [],
     unreadable: [],
@@ -100,7 +109,10 @@ export function localRow(
     unreadCount: readTo
       ? messages.filter(
           (m) => m.direction === 'received' && isEarlier(readTo, m)
-        ).length
+        ).length +
+        (previous?.proposals.filter(
+          (p) => p.proposer !== previous.account && isEarlier(readTo, p.note)
+        ).length ?? 0)
       : 0,
   };
 }
@@ -116,7 +128,13 @@ export function openedRow(
     ...row,
     ...details(live),
     loading: false,
-    failed: false,
+    failed: !!live.proposalReadFailed,
+    account,
+    record: exportRecord(live.create),
+    proposals: live.proposals ?? [],
+    pendingApprovals: [...(live.pendingApprovals?.keys() ?? [])],
+    proposalRound: live.proposalRound,
+    proposalTime: live.proposalTime,
     messages: messages
       .map(({ note, text }) => ({
         ...line(note),

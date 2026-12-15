@@ -7,7 +7,7 @@ import {
   withProposalFacts,
   type ProposalEvent,
 } from './proposals';
-import { submissionStatus, submitProposal } from './submit';
+import { submissionStatus, startSubmission } from './submit';
 import { readAuthAddress, type ChatKeyPosition } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
@@ -533,12 +533,10 @@ class Reader {
   private paymentReads = new Map<string, Promise<Transaction | undefined>>();
   // A single account sync can process multiple groups at the same time.
   private proofSlots = Array.from({ length: 4 }, () => Promise.resolve());
-  private readPayment = (id: string) => {
-    const existing = this.paymentReads.get(id);
-    if (existing) return existing;
+  private limited<T>(task: () => Promise<T>) {
     const read = this.proofSlots.shift()!.then(() => {
       this.session.check();
-      return lookupPayment(id);
+      return task();
     });
     this.proofSlots.push(
       read.then(
@@ -546,11 +544,21 @@ class Reader {
         () => {}
       )
     );
+    return read;
+  }
+  private readPayment = (id: string) => {
+    const existing = this.paymentReads.get(id);
+    if (existing) return existing;
+    const read = this.limited(() => lookupPayment(id));
     this.paymentReads.set(id, read);
     return read;
   };
 
-  private async proposals(live: OpenGroup, rows: GroupNote[]) {
+  private async proposals(
+    live: OpenGroup,
+    rows: GroupNote[],
+    onUnknown: () => void
+  ) {
     const { check, account } = this.session;
     const { list } = live.create;
     if (!rows.length) return [];
@@ -559,9 +567,14 @@ class Reader {
       network.getSuggestedParams(),
       'group minimum fee'
     );
+    let failedProof = false;
     const reads = {
       minFee: BigInt(params.minFee),
-      readPayment: this.readPayment,
+      readPayment: (id: string) =>
+        this.readPayment(id).catch((error) => {
+          if (error?.response?.status !== 404) failedProof = true;
+          return undefined;
+        }),
     };
     const events: ProposalEvent[] = [];
     const signers = new Map<string, Promise<string>>();
@@ -594,6 +607,7 @@ class Reader {
       check(live);
       const batch = await Promise.all(rows.slice(i, i + 4).map(readEvent));
       for (const event of batch) {
+        if (event.kind === 'unknown') onUnknown();
         if (event.kind !== 'proposal') continue;
         events.push(event);
         if (event.type === 8 || event.type === 9)
@@ -602,6 +616,7 @@ class Reader {
       await this.takeTurns();
     }
     check(live);
+    if (failedProof) throw Error('Group response lookup failed');
     live.verifiedResponses = responses;
     // The stored history can roll over between an approval and its proposal.
     const proposed = new Set<string>();
@@ -635,33 +650,36 @@ class Reader {
     );
     check(live);
     const states = proposalStates(events, list, now, { auth: current });
-    return Promise.all(
-      states.map(async (state) => {
-        const id = state.view.id;
-        if (
-          state.approvals.has(account) ||
-          state.withdrawn ||
-          now > state.view.lastValid
-        )
-          live.pendingApprovals.delete(id);
-        let result = await submissionStatus(state, now);
-        check(live);
-        if (
-          !state.withdrawn &&
-          state.approvals.size >= list.threshold &&
-          now >= state.view.firstValid &&
-          now <= state.view.lastValid
-        ) {
-          result = await submitProposal(state, list, now);
+    const time = Date.now();
+    const results = await Promise.all(
+      states.map((state) =>
+        this.limited(() => {
           check(live);
-        }
-        return result
-          ? withProposalFacts(state, list, now, {
-              submitted: new Map([[id, result]]),
-            })
-          : state;
-      })
+          return submissionStatus(state, now, list.threshold);
+        })
+      )
     );
+    check(live);
+    const updated = states.map((state, i) => {
+      const id = state.view.id;
+      if (
+        state.approvals.has(account) ||
+        state.withdrawn ||
+        now > state.view.lastValid
+      )
+        live.pendingApprovals.delete(id);
+      const result = results[i];
+      const next = result
+        ? withProposalFacts(state, list, now, {
+            submitted: new Map([[id, result]]),
+          })
+        : state;
+      void startSubmission(next, list, now);
+      return next;
+    });
+    live.proposalRound = now;
+    live.proposalTime = time;
+    return updated;
   }
 
   private async process(live: OpenGroup, notes: GroupNote[], saving = false) {
@@ -760,7 +778,20 @@ class Reader {
       await this.takeTurns();
       check(live);
     }
-    const proposals = await this.proposals(live, proposalRows);
+    let proposals = live.proposals;
+    if (!saving) {
+      try {
+        proposals = await this.proposals(live, proposalRows, () => {
+          unknown = true;
+        });
+        check(live);
+        live.proposalReadFailed = false;
+      } catch {
+        check(live);
+        live.proposalReadFailed = true;
+      }
+    } else proposals = [];
+
     for (const proposal of proposals) accepted.push(proposal.note);
     return { accepted, messages, accepts, unreadable, unknown, proposals };
   }
@@ -1099,6 +1130,7 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
               ) {
                 data.groups[g] = { ...local, readTo: position(live.newest) };
               }
+              if (live.proposalReadFailed) failed.push(g);
               options.onGroup?.(live, data.groups[g]);
             })
           );

@@ -10,6 +10,9 @@ export interface OpenGroup {
   keys: AcceptedKey[];
   messages: { note: GroupNote; text: string }[];
   proposals: ProposalState[];
+  proposalReadFailed?: boolean;
+  proposalRound?: number;
+  proposalTime?: number;
   verifiedResponses: Map<string, Extract<ProposalEvent, { type: 8 | 9 }>>;
   earlyApprovals: Map<string, Extract<ProposalEvent, { type: 7 }>>;
   pendingApprovals: Map<string, readonly Uint8Array[]>;

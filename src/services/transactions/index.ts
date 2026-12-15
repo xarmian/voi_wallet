@@ -446,18 +446,28 @@ export class TransactionService {
     return 'voi';
   }
 
+  private static async transferFee(
+    params: TransactionParams,
+    groupParams?: algosdk.SuggestedParams
+  ) {
+    if (groupParams)
+      return {
+        params: { ...groupParams, flatFee: true, fee: groupParams.minFee },
+        scheme: 'ed25519' as const,
+        quote: { minFee: BigInt(groupParams.minFee), perByte: 0n },
+      };
+    const service = params.networkId
+      ? NetworkService.getInstance(params.networkId)
+      : NetworkService.getInstance();
+    return senderFeeParams(service, params.from, params.networkId);
+  }
+
   static async buildVoiTransaction(
-    params: TransactionParams
+    params: TransactionParams,
+    groupParams?: algosdk.SuggestedParams
   ): Promise<UnsignedTransaction> {
     try {
-      const networkService = params.networkId
-        ? NetworkService.getInstance(params.networkId)
-        : NetworkService.getInstance();
-      const fee = await senderFeeParams(
-        networkService,
-        params.from,
-        params.networkId
-      );
+      const fee = await TransactionService.transferFee(params, groupParams);
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error('Invalid sender address');
@@ -500,17 +510,11 @@ export class TransactionService {
   }
 
   static async buildAsaTransaction(
-    params: TransactionParams
+    params: TransactionParams,
+    groupParams?: algosdk.SuggestedParams
   ): Promise<UnsignedTransaction> {
     try {
-      const networkService = params.networkId
-        ? NetworkService.getInstance(params.networkId)
-        : NetworkService.getInstance();
-      const fee = await senderFeeParams(
-        networkService,
-        params.from,
-        params.networkId
-      );
+      const fee = await TransactionService.transferFee(params, groupParams);
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error('Invalid sender address');
@@ -520,7 +524,14 @@ export class TransactionService {
         throw new Error('Invalid recipient address');
       }
 
-      if (BigInt(params.amount) <= 0n) {
+      if (
+        BigInt(params.amount) <= 0n &&
+        !(
+          groupParams &&
+          params.from === params.to &&
+          BigInt(params.amount) === 0n
+        )
+      ) {
         throw new Error('Amount must be greater than 0');
       }
 

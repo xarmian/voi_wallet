@@ -16,7 +16,7 @@ import { GroupService } from './index';
 import { readGroupFile, sameCreate } from './groupFile';
 import { readAccountGroups } from './storage';
 import { sendProposalNote } from './send';
-import { submitProposal } from './submit';
+import { startSubmission } from './submit';
 import { verifiesApproval, withProposalFacts } from './proposals';
 import type { ProposalBody } from './types';
 
@@ -50,6 +50,7 @@ async function prepare(
   const networkId = messagingNetworkId();
   const ring = await messaging.getKeyRing(account, { pin });
   const live = await GroupService.syncGroup(ring, group);
+  if (live.proposalReadFailed) throw Error('Proposal no longer available');
   if (live.create.note.txId !== file.create.txId) throw Error('Group changed');
   const { list } = live.create;
   const member = list.members.find((m) => m.account === account);
@@ -100,6 +101,7 @@ async function prepare(
     check();
     const updated = await GroupService.syncGroup(ring, group);
     check();
+    if (updated.proposalReadFailed) return;
     const state = updated.proposals.find((p) => p.view.id === id);
     if (
       !state ||
@@ -116,14 +118,8 @@ async function prepare(
     );
     check();
     state.approvals.set(account, { signatures, oldKey: false });
-    const result = await submitProposal(state, list, Number(now));
-    check();
-    Object.assign(
-      state,
-      withProposalFacts(state, list, Number(now), {
-        submitted: result ? new Map([[id, result]]) : undefined,
-      })
-    );
+    void startSubmission(state, list, Number(now));
+    Object.assign(state, withProposalFacts(state, list, Number(now), {}));
   }
   return { live, sign, post, check, refresh };
 }
@@ -215,7 +211,14 @@ export async function rejectProposal(input: Reply & { reason: string }) {
 
 export async function withdrawProposal(input: Reply) {
   const action = await prepare(input);
-  const state = available(action, input.id);
+  const state = action.live.proposals.find((p) => p.view.id === input.id);
+  if (
+    !state ||
+    state.withdrawn ||
+    state.status === 'sent' ||
+    state.status === 'expired'
+  )
+    throw Error('Proposal no longer available');
   if (state.proposer !== input.account)
     throw Error('Only the proposer can withdraw');
   return action.post({ type: 9, proposalId: state.view.txns[0].rawTxID() });

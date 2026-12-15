@@ -138,3 +138,14 @@ export function carried(
     round
   );
 }
+
+export function raisedScalar(signature: Uint8Array) {
+  const copy = signature.slice();
+  let carry = (1n << 252n) + 27742317777372353535851937790883648493n;
+  for (let i = 32; i < 64; i++) {
+    carry += BigInt(copy[i]);
+    copy[i] = Number(carry & 255n);
+    carry >>= 8n;
+  }
+  return copy;
+}

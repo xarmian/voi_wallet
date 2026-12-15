@@ -23,7 +23,7 @@ import type {
   MainTabParamList,
   RootStackParamList,
 } from '@/navigation/AppNavigator';
-import QRCode from 'react-native-qrcode-svg';
+import { PublicAddressQR } from '@/components/common/PublicAddressQR';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
@@ -226,13 +226,7 @@ export default function ReceiveScreen() {
           {activeAccount && addressShown && (
             <>
               <GlassCard variant="medium" style={styles.qrContainer} borderGlow>
-                <QRCode
-                  value={activeAccount.address}
-                  size={180}
-                  backgroundColor="white"
-                  // QR modules must stay pure black on white to scan
-                  color="#000000"
-                />
+                <PublicAddressQR address={activeAccount.address} />
               </GlassCard>
 
               <View style={styles.addressContainer}>

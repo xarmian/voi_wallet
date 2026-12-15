@@ -1,5 +1,5 @@
 import { a, auth, b, c, created, outsider } from './fixtures';
-import { bodies, carried, params, pay } from './proposalFixtures';
+import { bodies, carried, params, pay, raisedScalar } from './proposalFixtures';
 import { acceptNote, payment, type AcceptedCreate } from '../trust';
 jest.setTimeout(30_000);
 
@@ -77,3 +77,12 @@ it.each([reject, withdraw])(
     ).toMatchObject({ kind: 'proposal' });
   }
 );
+
+it('rejects a proposer signature with the group order added to S', async () => {
+  const [body] = bodies();
+  body.proposal.signatures[0] = raisedScalar(body.proposal.signatures[0]);
+  expect(await read(carried(create, body), undefined).result).toMatchObject({
+    kind: 'rejected',
+    reason: 'signature',
+  });
+});

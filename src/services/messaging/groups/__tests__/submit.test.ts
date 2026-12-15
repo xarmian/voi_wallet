@@ -8,7 +8,14 @@ import {
   TransactionMaybeSubmittedError,
 } from '@/types/network';
 import { a, b, c, list } from './fixtures';
-import { pay, funded, signatures, params, bodies } from './proposalFixtures';
+import {
+  pay,
+  funded,
+  signatures,
+  params,
+  bodies,
+  raisedScalar,
+} from './proposalFixtures';
 import { event } from './proposalEvents';
 import { messagingNetworkId } from '../../messagingNetwork';
 jest.setTimeout(30_000);
@@ -93,4 +100,27 @@ it('submits a scheduled proposal only inside its window', async () => {
   expect(submit).not.toHaveBeenCalled();
   await run(55);
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('credits and assembles the canonical approval after a noncanonical copy', async () => {
+  const [p, s] = bodies([pay({ amount: 991 })]);
+  const bad = { ...s, signatures: s.signatures.map(raisedScalar) };
+  const state = proposalStates(
+    [await event(p), await event(bad, b, 25), await event(s, b, 26)],
+    list,
+    30
+  )[0];
+  expect(state.approvals.get(b.addr)?.signatures).toEqual(s.signatures);
+  await submitProposal(state, list, 30);
+  expect(
+    algosdk.decodeSignedTransaction(submit.mock.calls[0][0][0]).msig!.subsig[1]
+      .s
+  ).toEqual(s.signatures[0]);
+});
+it('refuses to assemble a noncanonical signature', async () => {
+  const { state, run } = await ready(992);
+  const approval = state.approvals.get(b.addr)!;
+  approval.signatures = approval.signatures.map(raisedScalar);
+  await expect(run()).rejects.toThrow('Invalid group approval');
+  expect(submit).not.toHaveBeenCalled();
 });

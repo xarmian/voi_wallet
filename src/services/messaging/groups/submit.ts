@@ -9,13 +9,19 @@ import {
 import { messagingNetworkId } from '../messagingNetwork';
 import { withMessagingDeadline } from '../requestDeadline';
 import type { GroupList } from './types';
-import type { ProposalState, Submission } from './proposals';
+import {
+  canonicalSignature,
+  type ProposalState,
+  type Submission,
+} from './proposals';
 
 const results = new Map<string, Submission>();
+const lookupAt = new Map<string, number>();
 const retryAt = new Map<string, number>();
 const running = new Map<string, Promise<Submission>>();
 registerWipeReset('group-submissions', () => {
   results.clear();
+  lookupAt.clear();
   retryAt.clear();
   running.clear();
 });
@@ -34,6 +40,7 @@ function assemble(state: ProposalState, { members, threshold }: GroupList) {
     let blob = algosdk.createMultisigTransaction(txn, metadata);
     for (const { account, signer } of approved) {
       const signature = state.approvals.get(account)!.signatures[i];
+      if (!canonicalSignature(signature)) throw Error('Invalid group approval');
       blob = algosdk.appendSignRawMultisigSignature(
         blob,
         metadata,
@@ -72,7 +79,9 @@ async function send(blobs: Uint8Array[], id: string): Promise<Submission> {
   }
 }
 
-export async function submitProposal(
+// Assembly runs synchronously so a bad approval can fail the proposal read.
+// Only the network request outlives the sync that started it.
+export function startSubmission(
   state: ProposalState,
   list: GroupList,
   now: number
@@ -92,71 +101,91 @@ export async function submitProposal(
     (previous && previous.status !== 'rejected') ||
     Date.now() < (retryAt.get(id) ?? 0)
   )
-    return previous;
+    return Promise.resolve(previous);
   const blobs = assemble(state, list);
-  const job = send(blobs, id);
-  running.set(id, job);
-  try {
-    const result = await job;
+  const job = send(blobs, id).then((result) => {
     if (running.get(id) === job) {
+      running.delete(id);
+      const settled = results.get(id);
+      if (settled?.status === 'confirmed' || settled?.status === 'expired')
+        return settled;
       results.set(id, result);
       if (result.status === 'rejected') retryAt.set(id, Date.now() + 30000);
       else retryAt.delete(id);
     }
     return result;
-  } finally {
-    if (running.get(id) === job) running.delete(id);
-  }
+  });
+  running.set(id, job);
+  return job;
 }
 
-export async function submissionStatus(state: ProposalState, now: number) {
+export async function submitProposal(
+  ...args: Parameters<typeof startSubmission>
+) {
+  return startSubmission(...args);
+}
+
+export async function submissionStatus(
+  state: ProposalState,
+  now: number,
+  threshold: number
+) {
   const { id, lastValid } = state.view;
   const previous = results.get(id);
-  if (running.has(id)) return { status: 'sending' } as const;
-  if (previous?.status === 'confirmed') return previous;
-  const network = NetworkService.getInstance(messagingNetworkId());
-  let confirmed = false;
-  if (previous?.status === 'sending' || previous?.status === 'uncertain') {
-    try {
-      const info = await withMessagingDeadline(
-        network.getAlgodClient().pendingTransactionInformation(id).do(),
-        'group confirmation'
-      );
-      confirmed = !!info.confirmedRound && info.confirmedRound > 0n;
-    } catch {
-      // A different node might have accepted the payment.
+  if (previous?.status === 'confirmed' || previous?.status === 'expired')
+    return previous;
+  function settle(status: 'expired' | 'confirmed'): Submission {
+    const result = { status };
+    if (results.get(id) === previous) {
+      results.set(id, result);
+      lookupAt.delete(id);
+      retryAt.delete(id);
     }
+    return results.get(id) ?? result;
   }
-  if (!confirmed && now > lastValid) {
-    const indexer = network.getIndexerClient();
-    try {
-      const { transaction } = await withMessagingDeadline(
-        indexer.lookupTransactionByID(id).do(),
-        'group transaction'
-      );
-      confirmed =
-        transaction?.id === id &&
-        !!transaction.confirmedRound &&
-        transaction.confirmedRound <= lastValid;
-      if (!confirmed && previous?.status === 'uncertain') return previous;
-    } catch (error) {
-      if (
-        (error as { response?: { status?: number } })?.response?.status !== 404
-      )
-        return previous;
-    }
-    if (!confirmed && previous?.status === 'uncertain') {
-      const health = await withMessagingDeadline(
-        indexer.makeHealthCheck().do(),
-        'group indexer round'
-      ).catch(() => undefined);
-      if (!health || health.round <= lastValid) return previous;
-    }
+  const sending = { status: 'sending' } as const;
+  if (now <= lastValid) {
+    if (running.has(id)) return sending;
+    if (previous?.status !== 'sending' && previous?.status !== 'uncertain')
+      return previous;
+    const network = NetworkService.getInstance(messagingNetworkId());
+    const info = await withMessagingDeadline(
+      network.getAlgodClient().pendingTransactionInformation(id).do(),
+      'group confirmation'
+    );
+    return info.confirmedRound &&
+      info.confirmedRound > 0n &&
+      info.confirmedRound <= lastValid
+      ? settle('confirmed')
+      : previous;
   }
-  if (confirmed || now > lastValid) {
-    const result: Submission = { status: confirmed ? 'confirmed' : 'expired' };
-    if (results.get(id) === previous) results.set(id, result);
-    return result;
+  // More signatures may arrive later, even for a window that has closed.
+  if (state.approvals.size < threshold) return { status: 'expired' } as const;
+  const pending = previous ?? sending;
+  if (Date.now() < (lookupAt.get(id) ?? 0)) return pending;
+  lookupAt.set(id, Date.now() + 30000);
+  const indexer =
+    NetworkService.getInstance(messagingNetworkId()).getIndexerClient();
+  try {
+    const { transaction } = await withMessagingDeadline(
+      indexer.lookupTransactionByID(id).do(),
+      'group transaction'
+    );
+    if (
+      transaction?.id === id &&
+      transaction.confirmedRound &&
+      transaction.confirmedRound > 0n &&
+      transaction.confirmedRound <= lastValid
+    )
+      return settle('confirmed');
+    return pending;
+  } catch (error) {
+    if ((error as { response?: { status?: number } })?.response?.status !== 404)
+      throw error;
   }
-  return previous;
+  const health = await withMessagingDeadline(
+    indexer.makeHealthCheck().do(),
+    'group indexer round'
+  );
+  return health.round > lastValid ? settle('expired') : pending;
 }

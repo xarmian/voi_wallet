@@ -1,0 +1,331 @@
+import { stripDappText } from '@/utils/dappText';
+import React, {
+  useCallback,
+  useRef,
+  useState,
+  useMemo,
+  useLayoutEffect,
+} from 'react';
+import { Alert, ScrollView, Text } from 'react-native';
+import {
+  useFocusEffect,
+  useRoute,
+  useNavigation,
+  type RouteProp,
+} from '@react-navigation/native';
+import UniversalHeader from '@/components/common/UniversalHeader';
+import NetworkBadge from '@/components/network/NetworkBadge';
+import { GlassButton } from '@/components/common/GlassButton';
+import { groupStyles } from '@/components/social/GroupDetails';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import type { FriendsStackParamList } from '@/navigation/AppNavigator';
+import { useGroupsStore, useGroupThread } from '@/store/groupsStore';
+import {
+  approveProposal,
+  proposeToGroup,
+} from '@/services/messaging/groups/approve';
+import { withFreshAuth } from '@/services/secure/freshAuth';
+import type { ProposalView } from '@/services/messaging/groups/proposalShape';
+import type { AssetParams } from '@/types/wallet';
+import {
+  GroupRoute,
+  useGroupRead,
+  type GroupNavigation,
+  type GroupProps,
+} from './GroupRoute';
+import { useMemberNames } from './useMemberNames';
+import {
+  approvalCopy,
+  decodePayment,
+  groupNetwork,
+  noteFee,
+  paymentAmount,
+  paymentError,
+  readDraft,
+  useApprovalReason,
+  useGroupBalance,
+  usePaymentSignal,
+  useProposalWindow,
+  voi,
+} from './useGroupProposals';
+
+export default function GroupProposalReviewScreen() {
+  return <GroupRoute title="Review payment" screen={Review} />;
+}
+interface Details {
+  view: ProposalView;
+  round: number;
+  time: number;
+  fee: bigint;
+  optIn?: AssetParams;
+}
+
+function Review({ group, address, ready }: GroupProps) {
+  const {
+    params: { proposalId: id, mode },
+  } = useRoute<RouteProp<FriendsStackParamList, 'GroupProposalReview'>>();
+  const navigation = useNavigation<GroupNavigation>();
+  const styles = useThemedStyles(groupStyles);
+  const row = useGroupThread(group);
+  const { finished, retry } = useGroupRead(group, ready);
+  const proposing = mode === 'propose';
+  const draft = proposing ? readDraft(id, group, address) : undefined;
+  const state = proposing
+    ? undefined
+    : row?.proposals.find((p) => p.view.id === id);
+  const source = draft ?? state?.proposal;
+  const canReview =
+    !!source &&
+    (proposing ||
+      (!!state &&
+        ['waiting', 'scheduled'].includes(state.status) &&
+        !state.approvals.has(address) &&
+        !row?.failed));
+  const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
+  const reason = useApprovalReason(row, address, ready);
+  const signal = usePaymentSignal();
+  const [details, setDetails] = useState<Details>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+
+  const proposer = state?.proposer ?? address;
+  const name = useMemberNames(details ? [details.view.receiver, proposer] : []);
+  // Polls replace the state object even when the accepted note is identical.
+  const sourceRef = useRef(source);
+  useLayoutEffect(() => {
+    sourceRef.current = source;
+  }, [source]);
+  const noteId = state?.note.txId;
+  const request = useMemo(
+    () => ({ noteId, attempt, id }),
+    [noteId, attempt, id]
+  );
+  useFocusEffect(
+    useCallback(() => {
+      if (!ready || !canReview) return;
+      const input = sourceRef.current;
+      if (!input) return;
+      let active = true;
+      setDetails(undefined);
+      setError(undefined);
+      async function load() {
+        if (!input) return;
+        const network = groupNetwork();
+        const [params, round] = await Promise.all([
+          network.getSuggestedParams(),
+          network.getLastRound(),
+        ]);
+        const time = Date.now();
+        const view = decodePayment(group, input.txns, BigInt(params.minFee));
+        if (view.kind === 'unsupported' || view.id !== request.id) {
+          if (active) setError(approvalCopy.unknown);
+          return;
+        }
+        if (round > view.lastValid) {
+          if (active) setError('This proposal is no longer available.');
+          return;
+        }
+        const signatures = view.txns.map(() => new Uint8Array(64));
+        const fee = await noteFee(
+          address,
+          group,
+          proposing
+            ? {
+                type: 6,
+                proposal: {
+                  window: input.window,
+                  description: input.description,
+                  txns: view.txns.map((t) => t.toByte()),
+                  signatures,
+                },
+              }
+            : { type: 7, proposalId: view.txns[0].rawTxID(), signatures }
+        );
+        const optIn =
+          view.kind === 'optIn'
+            ? await network.getCachedAssetParams(view.assetId!)
+            : undefined;
+        if (active)
+          setDetails({
+            view,
+            round: Number(round),
+            time,
+            fee,
+            optIn: optIn ?? undefined,
+          });
+      }
+      void load().catch(() => {
+        if (active) setError('Check your connection and try again.');
+      });
+      return () => {
+        active = false;
+      };
+    }, [ready, canReview, group, address, proposing, request])
+  );
+  async function confirm() {
+    const active = signal.current;
+    if (
+      !details ||
+      !source ||
+      !canReview ||
+      reason ||
+      sending.current ||
+      !active ||
+      active.aborted
+    )
+      return;
+    sending.current = true;
+    setBusy(true);
+    const input = {
+      account: address,
+      group,
+      maxFee: details.fee,
+      signal: active,
+    };
+    try {
+      const result = proposing
+        ? await withFreshAuth(
+            'propose_group_payment',
+            (cap) =>
+              proposeToGroup(
+                {
+                  ...input,
+                  txns: details.view.txns,
+                  window: source.window,
+                  description: source.description,
+                },
+                cap
+              ),
+            { signal: active }
+          )
+        : await withFreshAuth(
+            'approve_group_payment',
+            (cap) => approveProposal({ ...input, id }, cap),
+            { signal: active }
+          );
+      if (active.aborted) return;
+      if (!result.confirmed)
+        Alert.alert('Group payment', 'Waiting for confirmation.');
+      if (proposing) navigation.pop(2);
+      else navigation.goBack();
+    } catch (e) {
+      if (active.aborted) return;
+      paymentError(e, (fee) => setDetails({ ...details, fee }));
+      if (!proposing) void useGroupsStore.getState().refresh();
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  const amount = details?.view;
+  const unavailable = finished && !canReview;
+  return (
+    <>
+      <UniversalHeader
+        title="Review payment"
+        showBackButton
+        showAccountSelector={false}
+        onBackPress={() => navigation.goBack()}
+        rightAction={<NetworkBadge compact />}
+      />
+      <ScrollView contentContainerStyle={styles.content}>
+        {unavailable ? (
+          <Text style={styles.warning}>
+            This proposal is no longer available.
+          </Text>
+        ) : error || failed ? (
+          <>
+            <Text style={styles.warning}>
+              {error ?? "Couldn't read the group balance."}
+            </Text>
+            <GlassButton
+              label="Retry"
+              onPress={() => {
+                retry();
+                retryBalance();
+                setAttempt((n) => n + 1);
+              }}
+            />
+          </>
+        ) : canReview && source && details && amount && balance ? (
+          <>
+            <Text style={styles.title}>
+              {paymentAmount(amount, balance, details.optIn)}
+            </Text>
+            <Text style={styles.center}>
+              To {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}
+            </Text>
+            <Text selectable style={styles.muted}>
+              {amount.receiver}
+            </Text>
+            <Text style={styles.name}>Group fee: {voi(amount.fees)}</Text>
+            <Text style={styles.name}>Note fee: {voi(details.fee)}</Text>
+            <WindowLine details={details} scheduled={source.window === 2} />
+            {amount.kind === 'arc200' && amount.txns.length === 2 && (
+              <Text style={styles.name}>
+                Includes 0.0285 VOI for the token&apos;s storage.
+              </Text>
+            )}
+            {amount.kind === 'optIn' && (
+              <Text style={styles.name}>Locks 0.1 VOI in the group.</Text>
+            )}
+            <Text style={styles.name}>
+              Group balance after:{' '}
+              {voi(
+                BigInt(balance.amount) -
+                  amount.fees -
+                  (amount.kind === 'pay'
+                    ? amount.amount
+                    : amount.txns.length === 2
+                      ? 28500n
+                      : 0n)
+              )}
+            </Text>
+            {!!source.description && (
+              <>
+                <Text style={styles.muted}>{name(proposer)} wrote:</Text>
+                <Text style={styles.name}>
+                  “{stripDappText(source.description)}”
+                </Text>
+              </>
+            )}
+            <Text style={styles.warning}>
+              Approvals can&apos;t be taken back. If enough people approve, this
+              is sent.
+            </Text>
+            {reason && <Text style={styles.muted}>{approvalCopy[reason]}</Text>}
+            <GlassButton
+              label={
+                proposing
+                  ? 'Propose'
+                  : row?.pendingApprovals.includes(id)
+                    ? 'Send approval again'
+                    : 'Approve'
+              }
+              disabled={!finished || !!reason || busy}
+              loading={busy}
+              onPress={() => void confirm()}
+            />
+          </>
+        ) : (
+          <Text style={styles.muted}>Loading...</Text>
+        )}
+      </ScrollView>
+    </>
+  );
+}
+function WindowLine({
+  details: { view, round, time },
+  scheduled,
+}: {
+  details: Details;
+  scheduled: boolean;
+}) {
+  const styles = useThemedStyles(groupStyles);
+  const clock = useProposalWindow(view, round, time, !scheduled);
+  return (
+    <Text style={styles.name}>{scheduled ? clock.range : clock.countdown}</Text>
+  );
+}

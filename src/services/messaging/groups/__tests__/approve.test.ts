@@ -27,6 +27,7 @@ import {
   pay,
   signatures,
 } from './proposalFixtures';
+import { TransactionRejectedError } from '@/types/network';
 
 jest.setTimeout(30_000);
 
@@ -158,3 +159,45 @@ it('refuses to withdraw another account’s proposal', async () => {
   await expect(withdrawProposal(input)).rejects.toThrow('proposer');
   expect(post).not.toHaveBeenCalled();
 });
+
+it('withdraws a refused payment before a retry can send it', async () => {
+  const txns = [pay({ amount: 56 })];
+  const [proposal, , , withdraw] = bodies(txns, b);
+  const id = txns[0].txID();
+  rows.push(
+    row(carried(setup.create, proposal, b), 2),
+    row(
+      carried(
+        setup.create,
+        {
+          type: 7,
+          proposalId: txns[0].rawTxID(),
+          signatures: signatures(txns, a),
+        },
+        a
+      ),
+      3
+    )
+  );
+  submit.mockRejectedValue(new TransactionRejectedError(id, 'balance'));
+  const sync = () => GroupService.syncGroup(ring, group);
+  await sync();
+  expect((await sync()).proposals.find((p) => p.view.id === id)?.status).toBe(
+    'notSent'
+  );
+  await withdrawProposal({ ...input, id });
+  expect(post.mock.calls[0][2]).toEqual(withdraw);
+  const tx = carried(setup.create, withdraw, b);
+  chain.push(tx);
+  rows.push(row(tx, 4));
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+  expect((await sync()).proposals.find((p) => p.view.id === id)?.status).toBe(
+    'withdrawn'
+  );
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+it('returns a confirmed approval while the group payment is still submitting', async () => {
+  submit.mockReturnValue(new Promise(() => {}));
+  await expect(approve()).resolves.toMatchObject({ confirmed: true });
+  expect(submit).toHaveBeenCalledTimes(1);
+}, 4000);
