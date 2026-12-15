@@ -27,6 +27,7 @@ import {
   chat,
   created,
   creation,
+  laterCreation,
   list,
   key,
   nonce,
@@ -883,6 +884,279 @@ it('saves a late signed update even when only saved messages trigger the search'
   expect(
     (await storage.readGroup(group))?.file.keyUpdates.map((n) => n.txId)
   ).toEqual([change.id]);
+});
+
+const cRing = { ...ring, accountAddress: c.addr, current: chat(9) };
+
+async function discoverConflictingInvite() {
+  const { group } = await history();
+  const first = await service.discover(ring, known);
+  expect(first.account.groups[group]).toMatchObject({
+    ...joined,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    createRound: 30,
+  });
+  return group;
+}
+
+it('skips a cached invite that lost a list conflict without checking signers', async () => {
+  const group = await discoverConflictingInvite();
+  const onInvite = jest.fn();
+  await service.syncAccount(cRing, { ...known, onInvite });
+  expect(onInvite).not.toHaveBeenCalled();
+
+  const reads = readSigner.mock.calls.length;
+  await expect(service.openInvite(cRing, group)).resolves.toEqual({
+    kind: 'retry',
+  });
+  expect(readSigner).toHaveBeenCalledTimes(reads);
+});
+
+it('keeps an invite that lost a list conflict unavailable across restart and rediscovery', async () => {
+  const group = await discoverConflictingInvite();
+  session.clearGroupSession();
+  await expect(service.openInvite(cRing, group)).resolves.toEqual({
+    kind: 'retry',
+  });
+
+  expect((await service.discover(cRing, known)).failed).toContain(group);
+  readSigner.mockRejectedValueOnce(Error('offline'));
+  const reads = readSigner.mock.calls.length;
+  const result = await service.openInvite(cRing, group);
+  expect(readSigner).toHaveBeenCalledTimes(reads);
+  expect(result).toEqual({ kind: 'retry' });
+});
+
+it('reopens a joined group from its own saved create without searching or rewriting it', async () => {
+  const { group, candidate } = creation(list, undefined, b.addr);
+  const tx = candidate(b);
+  chain.push(tx);
+  const first = await service.discover(ring, known);
+  expect(first.account.groups[group]).toMatchObject({
+    ...joined,
+    creator: b.addr,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(tx.id);
+  session.clearGroupSession();
+  search.mockClear();
+  writes.mockClear();
+
+  const result = await service.discover(ring, known);
+  expect(result.failed).toEqual([]);
+  expect(session.groupSession(ring).get(group)?.create.note.txId).toBe(tx.id);
+  expect(search).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      address: group,
+      role: 'receiver',
+      prefix: GROUP_NOTE_PREFIX + 'AQAA',
+    })
+  );
+  expect(writes).not.toHaveBeenCalledWith(
+    '@messages/groups/group/' + group,
+    expect.any(String)
+  );
+});
+
+function sameRoundCreates(closedMember: 1 | 2) {
+  const first = creation({ ...list, name: 'First trip' });
+  first.fields.wraps[closedMember] = bytes(0, 48);
+  const { group, invite, candidate } = creation();
+  const earlier = first.candidate(a, 2);
+  const later = candidate(a, 3);
+  chain.push(
+    later,
+    earlier,
+    invite,
+    payment(encodeNote({ type: 3, group }), c.addr)
+  );
+  return { group, earlier, later };
+}
+
+it('recovers a joined create after another account saves an earlier create in the same round', async () => {
+  const { group, earlier, later } = sameRoundCreates(1);
+  const create = await created();
+  const accept = encodeNote({
+    type: 4,
+    keyId: create.keyId,
+    sealed: seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      b.addr,
+      key,
+      nonce
+    ),
+  });
+  chain.push(payment(accept, group, b.addr, b, 22));
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(earlier.id);
+
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group]).toMatchObject({
+    ...joined,
+    createIntra: 3,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(later.id);
+  expect((await service.syncGroup(ring, group)).create.note.txId).toBe(
+    later.id
+  );
+  const other = await service.discover(cRing, known);
+  expect(other.failed).toContain(group);
+  expect(other.account.groups[group].createIntra).toBe(2);
+});
+
+it('opens the earlier of two readable creates when the later one is saved', async () => {
+  const { group, earlier, later } = sameRoundCreates(2);
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(later.id);
+
+  const result = await service.discover(ring, known);
+  expect(session.groupSession(ring).get(group)?.create.note.txId).toBe(
+    earlier.id
+  );
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    createRound: 20,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(earlier.id);
+});
+
+it('syncs the joined create position after a restart with an earlier same-round file', async () => {
+  const { group, candidate, invite } = creation();
+  const later = await laterCreation(ring, 20, 3);
+  chain.push(invite, candidate(a, 2), later.tx);
+  await storage.saveGroup((await created()).note, [], [], empty);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = { ...joined, createIntra: 3 };
+  });
+  session.clearGroupSession();
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.intra).toBe(3);
+  expect((await storage.readGroup(group))?.file.create.intra).toBe(3);
+});
+
+it('lists a conflicting first invite as failed and completes discovery', async () => {
+  const { group, create } = await history();
+  await storage.saveGroup(create.note, [], [], empty);
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.known).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    creator: a.addr,
+    createRound: 30,
+  });
+  expect(result.account.groups[group].cannotOpen).toBeUndefined();
+  expect(result.account.discovered).toBe(true);
+  expect(result.discoveryFailed).toBe(false);
+});
+
+it('restores the joined list after another account discovers a later invite first', async () => {
+  const { group } = await history();
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(30);
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.round).toBe(20);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    creator: a.addr,
+    createRound: 30,
+  });
+  expect(result.account.groups[group].cannotOpen).toBeUndefined();
+  expect(result.account.discovered).toBe(true);
+  expect(result.discoveryFailed).toBe(false);
+});
+
+it('recovers a later joined list from a signed accept on a new phone', async () => {
+  const { group, candidate } = creation();
+  const { create, tx, invite } = await laterCreation();
+  const accept = encodeNote({
+    type: 4,
+    keyId: create.keyId,
+    sealed: seal(
+      { type: 4, listHash: create.listHash },
+      group,
+      b.addr,
+      key,
+      nonce
+    ),
+  });
+  chain.push(
+    candidate(),
+    payment(encodeNote({ type: 3, group }), c.addr),
+    tx,
+    invite,
+    payment(accept, group, b.addr, b, 32)
+  );
+  await service.discover(cRing, known);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+
+  const result = await service.discover(ring, known);
+  expect(result.account.groups[group]).toMatchObject({
+    ...joined,
+    createRound: 30,
+  });
+  expect((await storage.readGroup(group))?.file.create.round).toBe(30);
+  expect((await service.discover(cRing, known)).failed).toContain(group);
+});
+
+it('rejects sync for the other joined list and keeps the saved joined list readable', async () => {
+  const { create, group } = await history();
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+  await storage.saveGroup(create.note, [], [], empty);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  await storage.updateAccountGroups(c.addr, ({ groups }) => {
+    groups[group] = { ...joined, createRound: 30 };
+  });
+  const before = await storage.readGroup(group);
+  await expect(
+    service.syncGroup(cRing, group).then((live) => live.create.note.round)
+  ).rejects.toThrow('Group already created');
+  expect(await storage.readGroup(group)).toEqual(before);
+  expect((await service.syncGroup(ring, group)).create.note.round).toBe(20);
+});
+
+it('reopens the joined list after a restart with a mismatched unjoined file', async () => {
+  const { group, create } = await history();
+  const later = await laterCreation(cRing);
+  await storage.updateAccountGroups(b.addr, ({ groups }) => {
+    groups[group] = joined;
+  });
+  await storage.saveGroup(later.create.note, [], [], { id: 10, round: 40 });
+  rows.push(row(message(create), 1));
+  session.clearGroupSession();
+
+  const live = await service.syncGroup(ring, group);
+  expect(live.create.note.round).toBe(20);
+  expect(live.messages.map((m) => m.text)).toEqual([text]);
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
 });
 
 it('ignores a later create for the same group during rediscovery', async () => {

@@ -15,6 +15,7 @@ import { messagingNetworkId } from '../messagingNetwork';
 import { assertMessagePayment } from '../notePayment';
 import { MessageFeeChangedError } from '../types';
 import { encodeNote } from './codec';
+import { sameCreate } from './groupFile';
 import { commit, seal, wrap } from './groupKeys';
 import { joinReads, lookupPayment } from './joinReads';
 import { compareKeys } from './members';
@@ -316,13 +317,10 @@ async function submitJoin(
     await updateAccountGroups(account, (data) => {
       check();
       const local = data.groups[group];
-      if (
-        !local ||
-        local.creator !== create.note.sender ||
-        local.createRound !== create.note.round
-      )
+      if (!local || !sameCreate(local, create.note))
         throw Error('Group changed');
       local.state = 'joined';
+      local.createIntra = create.note.intra;
       local.joinedAt = local.readTo = { round, intra };
     });
     pendingJoins.delete(id);

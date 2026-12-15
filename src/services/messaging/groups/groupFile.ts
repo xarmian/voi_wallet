@@ -1,7 +1,12 @@
 import algosdk from 'algosdk';
 import type { ChatKeyPosition } from '../chatKeyRecords';
 import { decodeNote } from './codec';
-import type { AccountGroups, GroupFile, ReadCursor } from './storage';
+import type {
+  AccountGroups,
+  GroupFile,
+  LocalGroup,
+  ReadCursor,
+} from './storage';
 import type { AcceptedKeyNote } from './trust';
 import type { GroupNote } from './types';
 
@@ -84,6 +89,17 @@ export async function readGroupFile(group: string): Promise<GroupFile | null> {
   };
 }
 
+export function sameCreate(
+  local: Pick<LocalGroup, 'creator' | 'createRound' | 'createIntra'>,
+  note: { sender: string; round: number; intra: number }
+) {
+  return (
+    local.creator === note.sender &&
+    local.createRound === note.round &&
+    (local.createIntra === undefined || local.createIntra === note.intra)
+  );
+}
+
 export function parseAccount(x: unknown): AccountGroups | null {
   if (
     !object(x) ||
@@ -100,6 +116,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       !object(g) ||
       !address(g.creator) ||
       !natural(g.createRound) ||
+      (g.createIntra !== undefined && !natural(g.createIntra)) ||
       (g.state !== 'invited' &&
         g.state !== 'joined' &&
         g.state !== 'ignored') ||
@@ -114,6 +131,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       state: g.state,
       creator: g.creator,
       createRound: g.createRound,
+      createIntra: g.createIntra,
       readTo: g.readTo && { round: g.readTo.round, intra: g.readTo.intra },
       joinedAt: g.joinedAt && {
         round: g.joinedAt.round,
