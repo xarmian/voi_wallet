@@ -7,7 +7,7 @@ let setup: ReturnType<typeof created> | undefined;
 export async function event(
   body: ProposalBody,
   owner = a,
-  round = 24
+  round?: number
 ): Promise<ProposalEvent> {
   const create = await (setup ??= created());
   const tx = carried(create, body, owner, owner, round);

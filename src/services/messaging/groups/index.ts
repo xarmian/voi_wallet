@@ -567,15 +567,13 @@ class Reader {
       network.getSuggestedParams(),
       'group minimum fee'
     );
-    let failedProof = false;
     const reads = {
       minFee: BigInt(params.minFee),
-      readPayment: (id: string) =>
-        this.readPayment(id).catch((error) => {
-          if (error?.response?.status !== 404) failedProof = true;
-          return undefined;
-        }),
+      readPayment: this.readPayment,
     };
+    const unconfirmed = new Set<string>();
+    const withdrawalKey = (id: Uint8Array, sender: string) =>
+      algosdk.bytesToBase64(id) + '/' + sender;
     const events: ProposalEvent[] = [];
     const signers = new Map<string, Promise<string>>();
     function signer(address: string) {
@@ -608,6 +606,8 @@ class Reader {
       const batch = await Promise.all(rows.slice(i, i + 4).map(readEvent));
       for (const event of batch) {
         if (event.kind === 'unknown') onUnknown();
+        if (event.kind === 'unconfirmedWithdraw')
+          unconfirmed.add(withdrawalKey(event.proposalId, event.note.sender));
         if (event.kind !== 'proposal') continue;
         events.push(event);
         if (event.type === 8 || event.type === 9)
@@ -616,7 +616,6 @@ class Reader {
       await this.takeTurns();
     }
     check(live);
-    if (failedProof) throw Error('Group response lookup failed');
     live.verifiedResponses = responses;
     // The stored history can roll over between an approval and its proposal.
     const proposed = new Set<string>();
@@ -651,7 +650,7 @@ class Reader {
     check(live);
     const states = proposalStates(events, list, now, { auth: current });
     const time = Date.now();
-    const results = await Promise.all(
+    const results = await Promise.allSettled(
       states.map((state) =>
         this.limited(() => {
           check(live);
@@ -660,6 +659,7 @@ class Reader {
       )
     );
     check(live);
+    const previous = new Map(live.proposals.map((p) => [p.view.id, p]));
     const updated = states.map((state, i) => {
       const id = state.view.id;
       if (
@@ -668,14 +668,29 @@ class Reader {
         now > state.view.lastValid
       )
         live.pendingApprovals.delete(id);
+      if (
+        unconfirmed.has(
+          withdrawalKey(state.view.txns[0].rawTxID(), state.proposer)
+        )
+      )
+        state.unconfirmedWithdraw = true;
       const result = results[i];
-      const next = result
-        ? withProposalFacts(state, list, now, {
-            submitted: new Map([[id, result]]),
-          })
-        : state;
-      void startSubmission(next, list, now);
-      return next;
+      if (result.status === 'fulfilled') {
+        const next = result.value
+          ? withProposalFacts(state, list, now, {
+              submitted: new Map([[id, result.value]]),
+            })
+          : state;
+        try {
+          void startSubmission(next, list, now);
+          return next;
+        } catch {
+          // A failed assembly affects only this payment.
+        }
+      }
+      const prior = previous.get(id);
+      if (!prior || state.withdrawn) return state;
+      return { ...prior, unconfirmedWithdraw: state.unconfirmedWithdraw };
     });
     live.proposalRound = now;
     live.proposalTime = time;

@@ -77,6 +77,23 @@ export interface Arc200TransactionGroup {
   needsMbrPayment: boolean;
 }
 
+// Keep the simulated resources and storage payment while changing the signed window.
+export function rewindowArc200Transfer(
+  group: Arc200TransactionGroup,
+  firstValid: bigint,
+  lastValid: bigint
+) {
+  const transactions = group.transactions.map((txn) => {
+    const fields = txn.toEncodingData();
+    fields.set('fv', firstValid);
+    fields.set('lv', lastValid);
+    fields.delete('grp');
+    return algosdk.Transaction.fromEncodingData(fields);
+  });
+  if (transactions.length > 1) algosdk.assignGroupID(transactions);
+  return transactions;
+}
+
 export interface Arc200TransferFromParams {
   /** ARC-200 contract ID */
   contractId: number;

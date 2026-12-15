@@ -1,5 +1,5 @@
 import { stripDappText } from '@/utils/dappText';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -70,7 +70,7 @@ export function ProposalCard({
   const reason = approvals.has(address) ? 'approved' : approvalReason;
   const [rejecting, setRejecting] = useState(false);
   const [text, setText] = useState('');
-  const [fee, setFee] = useState<bigint>();
+  const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const signal = usePaymentSignal();
@@ -80,12 +80,43 @@ export function ProposalCard({
   const canWithdraw =
     address === proposer && !['withdrawn', 'expired', 'sent'].includes(status);
 
-  async function respond(withdraw: boolean, maxFee: bigint) {
+  const first = view.txns[0];
+  const rejectionFee = useCallback(
+    () =>
+      noteFee(address, group, {
+        type: 8,
+        proposalId: first.rawTxID(),
+        reason: text,
+      }),
+    [address, group, first, text]
+  );
+  useEffect(() => {
+    const active = signal.current;
+    if (!rejecting || !open || busy || !active || quote?.text === text) return;
+    let canceled = false;
+    const timer = setTimeout(async () => {
+      if (active.aborted) return;
+      try {
+        const fee = await rejectionFee();
+        if (!canceled && !active.aborted) setQuote({ text, fee });
+      } catch (error) {
+        if (!canceled && !active.aborted) paymentError(error);
+      }
+    }, 300);
+    return () => {
+      canceled = true;
+      clearTimeout(timer);
+    };
+  }, [rejecting, open, busy, signal, quote?.text, text, rejectionFee]);
+
+  async function respond(withdrawFee?: bigint) {
     const active = signal.current;
     if (!active || active.aborted || lock.current) return;
     setBusy(true);
     lock.current = true;
     try {
+      const maxFee = withdrawFee ?? (await rejectionFee());
+      if (active.aborted) return;
       const input = {
         account: address,
         group,
@@ -93,7 +124,7 @@ export function ProposalCard({
         signal: active,
         maxFee,
       };
-      const result = await (withdraw
+      const result = await (withdrawFee !== undefined
         ? withdrawProposal(input)
         : rejectProposal({ ...input, reason: text }));
       if (active.aborted) return;
@@ -103,7 +134,8 @@ export function ProposalCard({
         Alert.alert('Group payment', 'Waiting for confirmation.');
       void useGroupsStore.getState().refresh();
     } catch (error) {
-      if (!active.aborted) paymentError(error, setFee);
+      if (!active.aborted)
+        paymentError(error, (fee) => setQuote({ text, fee }));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -115,14 +147,10 @@ export function ProposalCard({
     lock.current = true;
     setBusy(true);
     try {
-      const proposalId = view.txns[0].rawTxID();
-      const price = await noteFee(
-        address,
-        group,
-        withdraw ? { type: 9, proposalId } : { type: 8, proposalId, reason: '' }
-      );
+      const price = await (withdraw
+        ? noteFee(address, group, { type: 9, proposalId: first.rawTxID() })
+        : rejectionFee());
       if (active.aborted) return;
-      setFee(price);
       if (withdraw)
         Alert.alert(
           'Withdraw this proposal?',
@@ -133,12 +161,15 @@ export function ProposalCard({
               text: 'Withdraw',
               style: 'destructive',
               onPress: () => {
-                if (!active.aborted) void respond(true, price);
+                if (!active.aborted) void respond(price);
               },
             },
           ]
         );
-      else setRejecting(true);
+      else {
+        setQuote({ text, fee: price });
+        setRejecting(true);
+      }
     } catch (error) {
       if (!active.aborted) paymentError(error);
     } finally {
@@ -210,7 +241,7 @@ export function ProposalCard({
           {open && !reason && (
             <GlassButton
               label={pending ? 'Send approval again' : 'Approve'}
-              disabled={busy}
+              disabled={busy || state.unconfirmedWithdraw}
               onPress={() =>
                 navigation.navigate('GroupProposalReview', {
                   groupAddress: group,
@@ -284,22 +315,21 @@ export function ProposalCard({
                 accessibilityLabel="Reason (optional)"
                 style={styles.input}
                 multiline
+                editable={!busy}
                 value={text}
                 onChangeText={(value) => {
                   if (byteCount(value) <= 140) setText(value);
                 }}
               />
               <Text style={styles.muted}>{count}/140 bytes</Text>
-              {fee !== undefined && (
-                <Text style={styles.body}>Note fee: {voi(fee)}</Text>
+              {quote && (
+                <Text style={styles.body}>Note fee: {voi(quote.fee)}</Text>
               )}
               <GlassButton
                 label="Send rejection"
                 loading={busy}
-                disabled={busy || fee === undefined}
-                onPress={() => {
-                  if (fee !== undefined) void respond(false, fee);
-                }}
+                disabled={busy}
+                onPress={() => void respond()}
               />
               <GlassButton
                 label="Cancel"

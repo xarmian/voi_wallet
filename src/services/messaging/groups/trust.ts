@@ -429,6 +429,7 @@ interface ProposalReads {
 }
 
 type NoteResult =
+  | { kind: 'unconfirmedWithdraw'; note: GroupNote; proposalId: Uint8Array }
   | ProposalEvent
   | Rejection
   | { kind: 'unknown' | 'accept'; note: GroupNote }
@@ -488,7 +489,22 @@ export async function acceptNote(
     if (body?.type === 7) return { kind: 'proposal', note: row, ...body };
     if (body?.type === 8 || body?.type === 9) {
       if (!reads) return reject('signature');
-      const tx = await reads.readPayment(row.txId).catch(() => undefined);
+      let tx;
+      try {
+        tx = await reads.readPayment(row.txId);
+      } catch (error) {
+        if (
+          body.type === 9 &&
+          (error as { response?: { status?: number } })?.response?.status !==
+            404
+        )
+          return {
+            kind: 'unconfirmedWithdraw',
+            note: row,
+            proposalId: body.proposalId,
+          };
+        return reject('signature');
+      }
       const indexed = tx && payment(tx);
       if (
         !tx ||

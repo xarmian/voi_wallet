@@ -89,7 +89,7 @@ export function carried(
   body: ProposalBody,
   owner = a,
   signer = owner,
-  round = 24
+  round = body.type >= 8 ? 25 : 24
 ) {
   const header = Uint8Array.of(body.type, 0, 0);
   const context = sha512_256(

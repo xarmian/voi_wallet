@@ -1,5 +1,6 @@
 import algosdk from 'algosdk';
 import { verifyEd25519 } from '@/utils/ed25519';
+import { isEarlier } from '../chatKeys';
 import type { ProposalView } from './proposalShape';
 import type { GroupList, GroupNote, Proposal, ProposalBody } from './types';
 
@@ -26,6 +27,7 @@ export interface ProposalState {
   >;
   rejects: Map<string, string>;
   withdrawn: boolean;
+  unconfirmedWithdraw?: boolean;
   submittedId?: string;
   reason?: string;
   status:
@@ -132,6 +134,8 @@ export function proposalStates(
     if (event.type === 6) continue;
     const state = states.get(algosdk.bytesToBase64(event.proposalId));
     if (!state) continue;
+    // Only an approval signs the transaction itself and can predate the proposal.
+    if (event.type !== 7 && !isEarlier(state.note, event.note)) continue;
     const { sender } = event.note;
     if (event.type === 7) {
       for (const { account, signer } of list.members) {

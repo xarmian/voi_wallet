@@ -181,6 +181,7 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
   const { id, account } = input;
   const action = await prepare(input, 'approve_group_payment');
   const state = available(action, id);
+  if (state.unconfirmedWithdraw) throw Error('Proposal no longer available');
   if (state.approvals.has(account)) throw Error('Already approved');
   const pending = action.live.pendingApprovals;
   const held = pending.get(id);

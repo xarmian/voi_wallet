@@ -15,6 +15,7 @@ import {
   type Submission,
 } from './proposals';
 
+const RETRY_DELAY_MS = 30_000;
 const results = new Map<string, Submission>();
 const lookupAt = new Map<string, number>();
 const retryAt = new Map<string, number>();
@@ -79,7 +80,7 @@ async function send(blobs: Uint8Array[], id: string): Promise<Submission> {
   }
 }
 
-// Assembly runs synchronously so a bad approval can fail the proposal read.
+// Assembly runs synchronously so the reader can isolate a bad approval.
 // Only the network request outlives the sync that started it.
 export function startSubmission(
   state: ProposalState,
@@ -94,6 +95,7 @@ export function startSubmission(
   const previous = results.get(id);
   if (
     state.withdrawn ||
+    state.unconfirmedWithdraw ||
     state.status === 'sent' ||
     state.approvals.size < list.threshold ||
     now < firstValid ||
@@ -103,6 +105,9 @@ export function startSubmission(
   )
     return Promise.resolve(previous);
   const blobs = assemble(state, list);
+  // Start the cooldown when the retry actually leaves, even if another
+  // proposal's lookup delayed submission after a 404.
+  if (retryAt.has(id)) retryAt.set(id, Date.now() + RETRY_DELAY_MS);
   const job = send(blobs, id).then((result) => {
     if (running.get(id) === job) {
       running.delete(id);
@@ -110,8 +115,10 @@ export function startSubmission(
       if (settled?.status === 'confirmed' || settled?.status === 'expired')
         return settled;
       results.set(id, result);
-      if (result.status === 'rejected') retryAt.set(id, Date.now() + 30000);
-      else retryAt.delete(id);
+      if (result.status === 'rejected')
+        retryAt.set(id, Date.now() + RETRY_DELAY_MS);
+      else if (result.status === 'confirmed' || result.status === 'expired')
+        retryAt.delete(id);
     }
     return result;
   });
@@ -148,16 +155,30 @@ export async function submissionStatus(
     if (running.has(id)) return sending;
     if (previous?.status !== 'sending' && previous?.status !== 'uncertain')
       return previous;
-    const network = NetworkService.getInstance(messagingNetworkId());
-    const info = await withMessagingDeadline(
-      network.getAlgodClient().pendingTransactionInformation(id).do(),
-      'group confirmation'
-    );
-    return info.confirmedRound &&
-      info.confirmedRound > 0n &&
-      info.confirmedRound <= lastValid
-      ? settle('confirmed')
-      : previous;
+    try {
+      const network = NetworkService.getInstance(messagingNetworkId());
+      const info = await withMessagingDeadline(
+        network.getAlgodClient().pendingTransactionInformation(id).do(),
+        'group confirmation'
+      );
+      return info.confirmedRound &&
+        info.confirmedRound > 0n &&
+        info.confirmedRound <= lastValid
+        ? settle('confirmed')
+        : previous;
+    } catch (error) {
+      if (results.get(id) !== previous) return results.get(id);
+      if (
+        (error as { response?: { status?: number } })?.response?.status ===
+          404 &&
+        Date.now() >= (retryAt.get(id) ?? 0)
+      ) {
+        results.delete(id);
+        retryAt.set(id, Date.now());
+        return undefined;
+      }
+      return previous;
+    }
   }
   // More signatures may arrive later, even for a window that has closed.
   if (state.approvals.size < threshold) return { status: 'expired' } as const;

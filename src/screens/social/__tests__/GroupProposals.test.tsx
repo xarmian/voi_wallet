@@ -1,4 +1,9 @@
 import React from 'react';
+import type algosdk from 'algosdk';
+import * as pqFees from '@/services/transactions/pqFees';
+import { proposalBytes } from '@/services/messaging/groups/groupKeys';
+import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
+import { MessageFeeChangedError } from '@/services/messaging/types';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -31,11 +36,15 @@ const mockNav = {
   isFocused: () => true,
 };
 const mockApprove = jest.fn();
+const mockReject = jest.fn();
+const mockCheckSend = jest.fn();
+const mockSimulate = jest.fn();
 jest.mock('@/services/messaging/groups/approve', () => ({
+  rejectProposal: (...args: unknown[]) => mockReject(...args),
   approveProposal: (...args: unknown[]) => mockApprove(...args),
 }));
 jest.mock('@/services/messaging/groups/sendReads', () => ({
-  checkSend: async () => ({ quote: { total: 1000n } }),
+  checkSend: (...args: unknown[]) => mockCheckSend(...args),
 }));
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
@@ -70,6 +79,11 @@ jest.mock('@/services/network', () => ({
     getInstance: () => ({
       getSuggestedParams: async () => mockParams,
       getLastRound: async () => 20n,
+      getAlgodClient: () => ({
+        simulateTransactions: (request: algosdk.modelsv2.SimulateRequest) => ({
+          do: () => mockSimulate(request),
+        }),
+      }),
       getAccountBalance: async () => mockBalance,
       getAccountRekeyInfo: async () => ({ isRekeyed: false }),
     }),
@@ -145,6 +159,8 @@ const mockRow = {
 };
 beforeEach(() => {
   mockRow.proposals = [proposal()];
+  mockNav.navigate.mockClear();
+  mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
   mockApprove.mockResolvedValue({ confirmed: true });
 });
 function mount(child: React.ReactNode) {
@@ -333,4 +349,131 @@ it('builds a payment against spendable funds and routes only its ID to review', 
     mode: 'propose',
     proposalId: pay({ amount: 1000000n, receiver: c.addr }).txID(),
   });
+});
+
+it('keeps the waiting card visible but disables approval during a withdrawal lookup failure', async () => {
+  Object.assign(mockRow.proposals[0], { unconfirmedWithdraw: true });
+  const v = await card();
+  expect(v.getByText(/1 more needed/)).toBeTruthy();
+  expect(v.getByLabelText('Approve').props.accessibilityState.disabled).toBe(
+    true
+  );
+});
+
+it.each([false, true])(
+  'keeps simulated boxes for a scheduled ARC-200 transfer with storage payment %s',
+  async (funding) => {
+    const Screen = require('../GroupProposeScreen').default;
+    const { readDraft } =
+      require('../useGroupProposals') as typeof import('../useGroupProposals');
+    const box = Uint8Array.of(8, 12, 42);
+    mockSimulate
+      .mockReset()
+      .mockImplementation(async (request: algosdk.modelsv2.SimulateRequest) => {
+        const { txns } = request.txnGroups[0];
+        if (txns.some(({ txn }) => txn.firstValid > 20n || txn.lastValid < 20n))
+          throw Error('Transaction outside its validity window');
+        if (funding && txns.length === 1)
+          return { txnGroups: [{ failureMessage: 'Insufficient storage' }] };
+        return {
+          txnGroups: [
+            {
+              txnResults: txns.map(() => ({ txnResult: {} })),
+              unnamedResourcesAccessed: { boxes: [{ app: 42n, name: box }] },
+            },
+          ],
+        };
+      });
+    const v = await mount(<Screen />);
+    await fireEvent.press(v.getByText(/ARC-200 #42/));
+    await fireEvent.changeText(
+      v.getByLabelText('Address or Envoi name'),
+      c.addr
+    );
+    await fireEvent.press(v.getByText(formatAddress(c.addr)));
+    await fireEvent.changeText(v.getByLabelText('Amount'), '1');
+    await fireEvent.press(v.getByLabelText('Open until...'));
+    await fireEvent.press(v.getByLabelText('Review'));
+    expect(mockNav.navigate).toHaveBeenCalledTimes(1);
+    const { proposalId } = mockNav.navigate.mock.calls[0][1];
+    const draft = readDraft(proposalId, group, mockAccount)!;
+    expect(draft.window).toBe(2);
+    expect(
+      draft.txns.at(-1)?.applicationCall?.boxes.map((b) => b.name)
+    ).toEqual([box]);
+    expect(draft.txns).toHaveLength(funding ? 2 : 1);
+    const first = draft.txns[0].firstValid;
+    expect(first).toBeGreaterThan(20n);
+    for (const txn of draft.txns)
+      expect(txn).toMatchObject({
+        firstValid: first,
+        lastValid: first + 1000n,
+        fee: 1000n,
+      });
+    expect(classifyProposal(draft.txns, ctx)).toMatchObject({
+      kind: 'arc200',
+      amount: 1000000n,
+      receiver: c.addr,
+      contractId: 42,
+      id: proposalId,
+    });
+  }
+);
+
+it('quotes the full 140-byte rejection and refreshes the Falcon fee before sending', async () => {
+  const { fees } = jest.requireActual<
+    typeof import('@/services/messaging/groups/sendReads')
+  >('@/services/messaging/groups/sendReads');
+  const { voi } =
+    require('../useGroupProposals') as typeof import('../useGroupProposals');
+  const reason = 'é'.repeat(70);
+  const signer = jest.spyOn(pqFees, 'senderFeeParams');
+  let perByte = 2n;
+  signer.mockImplementation(async () => ({
+    params: { ...params, fee: params.minFee * FALCON_FEE_MULTIPLIER },
+    scheme: 'falcon',
+    quote: { minFee: params.minFee, perByte },
+  }));
+  const quote = (length: number) =>
+    fees({ account: mockAccount, group, check: () => {} }, 0, length);
+  mockCheckSend.mockImplementation(async (_account, _group, length) => ({
+    quote: await quote(length),
+  }));
+  const rejectionQuote = (text: string) =>
+    quote(
+      proposalBytes({ type: 8, proposalId: pay().rawTxID(), reason: text })
+        .length - 1
+    );
+  const sent = jest.fn();
+  mockReject.mockImplementation(async (input) => {
+    const { total } = await rejectionQuote(input.reason);
+    if (input.maxFee < total) throw new MessageFeeChangedError(total);
+    sent(input.reason, input.maxFee);
+    return { confirmed: true };
+  });
+  jest.useFakeTimers();
+  try {
+    const v = await card();
+    await fireEvent.press(v.getByLabelText('Reject'));
+    const field = v.getByLabelText('Reason (optional)');
+    await fireEvent.changeText(field, 'é');
+    await act(async () => jest.advanceTimersByTimeAsync(200));
+    await fireEvent.changeText(field, reason);
+    await act(async () => jest.advanceTimersByTimeAsync(200));
+    expect(mockCheckSend).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTimeAsync(110));
+    const display = await rejectionQuote(reason);
+    const displayed = v.queryByText('Note fee: ' + voi(display.total));
+    perByte = 3n;
+    await fireEvent.press(v.getByLabelText('Send rejection'));
+    expect(sent).toHaveBeenCalledWith(
+      reason,
+      (await rejectionQuote(reason)).total
+    );
+    expect(displayed).toBeTruthy();
+    expect(mockCheckSend).toHaveBeenCalledTimes(3);
+  } finally {
+    signer.mockRestore();
+    jest.useRealTimers();
+  }
 });

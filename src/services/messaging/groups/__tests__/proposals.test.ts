@@ -93,3 +93,14 @@ it('schedules a future window until its first round', async () => {
   expect((await fold(notes)).status).toBe('scheduled');
   expect((await fold(notes, 50)).status).toBe('sending');
 });
+
+it('counts a withdrawal only after the proposal in round and intra-round order', async () => {
+  const first = await event(propose);
+  const reply = await event(withdraw, a, first.note.round);
+  for (const offset of [-1, 0, 1]) {
+    reply.note.intra = first.note.intra + offset;
+    expect((await fold([reply, first])).status).toBe(
+      offset > 0 ? 'withdrawn' : 'waiting'
+    );
+  }
+});

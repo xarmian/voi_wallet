@@ -1,3 +1,4 @@
+import type algosdk from 'algosdk';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -20,7 +21,10 @@ import {
 } from '@/services/messaging/groups/blockTime';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { TransactionService } from '@/services/transactions';
-import { Arc200TransactionService } from '@/services/transactions/arc200';
+import {
+  Arc200TransactionService,
+  rewindowArc200Transfer,
+} from '@/services/transactions/arc200';
 import { useGroupThread } from '@/store/groupsStore';
 import type { AssetBalance, AssetParams } from '@/types/wallet';
 import {
@@ -179,13 +183,8 @@ function Propose({ group, address, ready }: GroupProps) {
         Date.now(),
         until
       );
-      const suggested = {
-        ...params,
-        firstValid,
-        lastValid,
-        fee: params.minFee,
-        flatFee: true,
-      };
+      const current = { ...params, fee: params.minFee, flatFee: true };
+      const suggested = { ...current, firstValid, lastValid };
       setFee(BigInt(params.minFee));
       const input = {
         from: group,
@@ -193,27 +192,32 @@ function Propose({ group, address, ready }: GroupProps) {
         amount: units,
         networkId: messagingNetworkId(),
       };
-      const txns = native
-        ? [(await TransactionService.buildVoiTransaction(input, suggested)).txn]
-        : asset?.assetType === 'arc200'
-          ? (
-              await Arc200TransactionService.buildArc200TransferGroup(
-                {
-                  ...input,
-                  contractId: asset.contractId ?? asset.assetId,
-                  groupSender: true,
-                },
-                suggested
-              )
-            ).transactions
-          : [
-              (
-                await TransactionService.buildAsaTransaction(
-                  { ...input, assetId: optIn ? id : asset!.assetId },
-                  suggested
-                )
-              ).txn,
-            ];
+      let txns: algosdk.Transaction[];
+      if (native) {
+        txns = [
+          (await TransactionService.buildVoiTransaction(input, suggested)).txn,
+        ];
+      } else if (asset?.assetType === 'arc200') {
+        const transfer =
+          await Arc200TransactionService.buildArc200TransferGroup(
+            {
+              ...input,
+              contractId: asset.contractId ?? asset.assetId,
+              groupSender: true,
+            },
+            window === 2 ? current : suggested
+          );
+        txns =
+          window === 2
+            ? rewindowArc200Transfer(transfer, firstValid, lastValid)
+            : transfer.transactions;
+      } else {
+        const { txn } = await TransactionService.buildAsaTransaction(
+          { ...input, assetId: optIn ? id : asset!.assetId },
+          suggested
+        );
+        txns = [txn];
+      }
       if (active.aborted) return;
       const view = decodePayment(group, txns, BigInt(params.minFee));
       if (view.kind === 'unsupported') {

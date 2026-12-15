@@ -13,6 +13,8 @@ import {
   message,
   text,
 } from './reads';
+import algosdk from 'algosdk';
+import { TransactionMaybeSubmittedError } from '@/types/network';
 import { NetworkService } from '@/services/network';
 import { GroupService } from '..';
 import {
@@ -109,9 +111,15 @@ async function setup(count = 1, approved = true) {
     if (approved) rows.push(row(carried(create, s, b), rows.length + 1));
   }
   const submitTransaction = jest.fn().mockRejectedValue(Error('offline'));
+  const pending = jest.fn();
   const getSuggestedParams = jest.fn().mockResolvedValue(params);
   jest.mocked(NetworkService.getInstance).mockReturnValue({
     ...NetworkService.getInstance(),
+    getAlgodClient: () => ({
+      pendingTransactionInformation: (id: string) => ({
+        do: () => pending(id),
+      }),
+    }),
     submitTransaction,
     getSuggestedParams,
   } as unknown as NetworkService);
@@ -119,6 +127,7 @@ async function setup(count = 1, approved = true) {
     create,
     submitTransaction,
     getSuggestedParams,
+    pending,
     sync: () => GroupService.syncGroup(ring, group),
   };
 }
@@ -234,4 +243,66 @@ it('shows an opened proposal with an unsupported transaction as unknown', async 
   const { create, sync } = await setup(0);
   rows.push(row(carried(create, bodies([pay({ amount: 0 })])[0]), 1));
   expect((await sync()).unknown).toBe(true);
+});
+
+it.each(['transport', 'uncertain'])(
+  'retries a missing %s submission on the next sync and at most once every 30 seconds',
+  async (failure) => {
+    const { sync, submitTransaction, pending } = await setup();
+    if (failure === 'uncertain')
+      submitTransaction.mockRejectedValue(new TransactionMaybeSubmittedError());
+    let time = Date.now();
+    jest.spyOn(Date, 'now').mockImplementation(() => time);
+    pending.mockRejectedValue({ response: { status: 404 } });
+    await sync();
+    expect(submitTransaction).toHaveBeenCalledTimes(1);
+    await sync();
+    expect(submitTransaction).toHaveBeenCalledTimes(2);
+    expect(submitTransaction.mock.calls[1]).toEqual(
+      submitTransaction.mock.calls[0]
+    );
+    time += 29999;
+    await sync();
+    expect(submitTransaction).toHaveBeenCalledTimes(2);
+    time++;
+    pending.mockRejectedValueOnce(Error('timeout'));
+    const live = await sync();
+    expect(live.proposalReadFailed).toBe(false);
+    expect(live.proposals[0].status).toBe(
+      failure === 'uncertain' ? 'sent' : 'sending'
+    );
+    expect(submitTransaction).toHaveBeenCalledTimes(2);
+    await sync();
+    expect(submitTransaction).toHaveBeenCalledTimes(3);
+  }
+);
+
+it('pauses only the named payment until a timed out withdrawal is verified', async () => {
+  const { sync, create, submitTransaction } = await setup(2);
+  const tx = carried(create, bodies([pay({ amount: 1 })])[3]);
+  rows.push(row(tx, 5));
+  chain.push(tx);
+  lookupTransaction.mockRejectedValueOnce(Error('timeout'));
+  const live = await sync();
+  expect(submitTransaction).toHaveBeenCalledTimes(1);
+  const sent = algosdk.decodeSignedTransaction(
+    submitTransaction.mock.calls[0][0][0]
+  );
+  expect(sent.txn.txID()).toBe(pay({ amount: 2 }).txID());
+  expect(live.proposalReadFailed).toBe(false);
+  expect(live.proposals[0]).toMatchObject({
+    status: 'sending',
+    unconfirmedWithdraw: true,
+  });
+  expect((await sync()).proposals[0].status).toBe('withdrawn');
+  expect(submitTransaction).toHaveBeenCalledTimes(1);
+  expect(lookupTransaction).toHaveBeenCalledTimes(2);
+});
+
+it('ignores an unverified withdrawal from a different member', async () => {
+  const { sync, create, submitTransaction } = await setup();
+  rows.push(row(carried(create, bodies([pay({ amount: 1 })])[3], b), 3));
+  lookupTransaction.mockRejectedValue(Error('timeout'));
+  await sync();
+  expect(submitTransaction).toHaveBeenCalledTimes(1);
 });

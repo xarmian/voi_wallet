@@ -1,4 +1,13 @@
-import { history, known, rows, row, chain, readSigner, disk } from './reads';
+import {
+  history,
+  known,
+  rows,
+  row,
+  chain,
+  readSigner,
+  disk,
+  lookupTransaction,
+} from './reads';
 import {
   approveProposal,
   withdrawProposal,
@@ -16,6 +25,7 @@ import {
 } from '@/services/secure/freshAuth';
 import messaging from '../../index';
 import * as send from '../send';
+import * as submissions from '../submit';
 import { clearGroupSession } from '../session';
 import { updateAccountGroups } from '../storage';
 import { a, b, c, ring } from './fixtures';
@@ -201,3 +211,91 @@ it('returns a confirmed approval while the group payment is still submitting', a
   await expect(approve()).resolves.toMatchObject({ confirmed: true });
   expect(submit).toHaveBeenCalledTimes(1);
 }, 4000);
+
+it('allows approval after two early rejects and counts both later rejects', async () => {
+  const reject = bodies()[2];
+  function addRejects(round: number) {
+    for (const member of [b, c]) {
+      const tx = carried(
+        setup.create,
+        { ...reject, reason: 'Declined at ' + round },
+        member,
+        member,
+        round
+      );
+      chain.push(tx);
+      rows.push(row(tx, rows.length + 1));
+    }
+  }
+  addRejects(23);
+  const sync = () => GroupService.syncGroup(ring, group);
+  expect((await sync()).proposals[0].status).toBe('waiting');
+  post.mockResolvedValueOnce({ confirmed: false });
+  await approve();
+  expect(post).toHaveBeenCalledTimes(1);
+  addRejects(25);
+  expect((await sync()).proposals[0].status).toBe('declined');
+});
+
+it.each(['submissionStatus', 'startSubmission'] as const)(
+  'keeps the previous proposal and allows another approval and submit when %s throws',
+  async (method) => {
+    const other = pay({ amount: 2 });
+    const [proposal, approval] = bodies([other]);
+    rows.push(row(carried(setup.create, proposal), 2));
+    const sync = () => GroupService.syncGroup(ring, group);
+    const previous = (await sync()).proposals.find(
+      (p) => p.view.id === other.txID()
+    );
+    rows.push(row(carried(setup.create, approval, b), 3));
+    const { submissionStatus, startSubmission } = submissions;
+    if (method === 'submissionStatus') {
+      jest.spyOn(submissions, method).mockImplementation(async (...args) => {
+        if (args[0].view.id === other.txID()) throw Error('unavailable');
+        return submissionStatus(...args);
+      });
+    } else {
+      jest.spyOn(submissions, method).mockImplementation((...args) => {
+        if (args[0].view.id === other.txID()) throw Error('unavailable');
+        return startSubmission(...args);
+      });
+    }
+    const live = await sync();
+    expect(live.proposalReadFailed).toBe(false);
+    expect(live.proposals.find((p) => p.view.id === other.txID())).toEqual(
+      previous
+    );
+    await approve();
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('allows approval and submission while a reject lookup times out', async () => {
+  const tx = carried(setup.create, bodies()[2], c);
+  rows.push(row(tx, 2));
+  lookupTransaction.mockRejectedValue(Error('timeout'));
+  await approve();
+  expect(submit).toHaveBeenCalledTimes(1);
+  const live = await GroupService.syncGroup(ring, group);
+  expect(live.proposalReadFailed).toBe(false);
+  expect(live.proposals[0].rejects.size).toBe(0);
+});
+
+it('pauses approval for an unverified proposer withdrawal until its proof fails', async () => {
+  const tx = carried(setup.create, bodies()[3], a, c);
+  rows.push(row(tx, 2));
+  chain.push(tx);
+  lookupTransaction
+    .mockRejectedValueOnce(Error('timeout'))
+    .mockRejectedValueOnce(Error('timeout'));
+  const live = await GroupService.syncGroup(ring, group);
+  expect(live.proposals[0]).toMatchObject({
+    status: 'waiting',
+    unconfirmedWithdraw: true,
+  });
+  await expect(approve()).rejects.toThrow(/available/);
+  expect(sign).not.toHaveBeenCalled();
+  await approve();
+  expect(submit).toHaveBeenCalledTimes(1);
+});

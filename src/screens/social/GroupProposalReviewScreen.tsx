@@ -79,6 +79,7 @@ function Review({ group, address, ready }: GroupProps) {
     (proposing ||
       (!!state &&
         ['waiting', 'scheduled'].includes(state.status) &&
+        !state.unconfirmedWithdraw &&
         !state.approvals.has(address) &&
         !row?.failed));
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
