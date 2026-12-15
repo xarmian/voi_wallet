@@ -341,7 +341,12 @@ class Reader {
     check();
     let live;
     try {
-      live = await this.openCandidates(group, candidates);
+      live =
+        local?.state === 'joined' &&
+        saved &&
+        sameCreate(local, saved.file.create)
+          ? await this.open(group, saved)
+          : await this.openCandidates(group, candidates);
     } catch (error) {
       if (error instanceof GroupListConflict && local?.state !== 'joined') {
         this.data.groups[group] = {
@@ -784,16 +789,16 @@ function inbox(data: AccountGroups, options: Options, blocked: Set<string>) {
 }
 
 async function savedInvite(session: Session, group: string, local: LocalGroup) {
+  const file = await readGroupFile(group);
+  session.check();
+  if (!file || !sameCreate(local, file.create)) return;
   let live = session.get(group);
   if (!live) {
-    const file = await readGroupFile(group);
-    session.check();
-    if (!file || !sameCreate(local, file.create)) return;
     const create = reopenKeyNote(file.create, session.ring);
     if (create.kind !== 'opened') return;
     live = session.install(create);
   }
-  return matches(live, local) ? live : undefined;
+  return live.create.note.txId === file.create.txId ? live : undefined;
 }
 
 // Discovery skips ignored invitations. A join sent from there still needs

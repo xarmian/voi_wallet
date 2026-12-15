@@ -888,6 +888,85 @@ it('saves a late signed update even when only saved messages trigger the search'
 
 const cRing = { ...ring, accountAddress: c.addr, current: chat(9) };
 
+async function discoverConflictingInvite() {
+  const { group } = await history();
+  const first = await service.discover(ring, known);
+  expect(first.account.groups[group]).toMatchObject({
+    ...joined,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.round).toBe(20);
+  const { tx, invite } = await laterCreation(cRing);
+  chain.push(tx, invite);
+
+  const result = await service.discover(cRing, known);
+  expect(result.failed).toContain(group);
+  expect(result.account.groups[group]).toMatchObject({
+    state: 'invited',
+    createRound: 30,
+  });
+  return group;
+}
+
+it('skips a cached invite that lost a list conflict without checking signers', async () => {
+  const group = await discoverConflictingInvite();
+  const onInvite = jest.fn();
+  await service.syncAccount(cRing, { ...known, onInvite });
+  expect(onInvite).not.toHaveBeenCalled();
+
+  const reads = readSigner.mock.calls.length;
+  await expect(service.openInvite(cRing, group)).resolves.toEqual({
+    kind: 'retry',
+  });
+  expect(readSigner).toHaveBeenCalledTimes(reads);
+});
+
+it('keeps an invite that lost a list conflict unavailable across restart and rediscovery', async () => {
+  const group = await discoverConflictingInvite();
+  session.clearGroupSession();
+  await expect(service.openInvite(cRing, group)).resolves.toEqual({
+    kind: 'retry',
+  });
+
+  expect((await service.discover(cRing, known)).failed).toContain(group);
+  readSigner.mockRejectedValueOnce(Error('offline'));
+  const reads = readSigner.mock.calls.length;
+  const result = await service.openInvite(cRing, group);
+  expect(readSigner).toHaveBeenCalledTimes(reads);
+  expect(result).toEqual({ kind: 'retry' });
+});
+
+it('reopens a joined group from its own saved create without searching or rewriting it', async () => {
+  const { group, candidate } = creation(list, undefined, b.addr);
+  const tx = candidate(b);
+  chain.push(tx);
+  const first = await service.discover(ring, known);
+  expect(first.account.groups[group]).toMatchObject({
+    ...joined,
+    creator: b.addr,
+    createIntra: 2,
+  });
+  expect((await storage.readGroup(group))?.file.create.txId).toBe(tx.id);
+  session.clearGroupSession();
+  search.mockClear();
+  writes.mockClear();
+
+  const result = await service.discover(ring, known);
+  expect(result.failed).toEqual([]);
+  expect(session.groupSession(ring).get(group)?.create.note.txId).toBe(tx.id);
+  expect(search).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      address: group,
+      role: 'receiver',
+      prefix: GROUP_NOTE_PREFIX + 'AQAA',
+    })
+  );
+  expect(writes).not.toHaveBeenCalledWith(
+    '@messages/groups/group/' + group,
+    expect.any(String)
+  );
+});
+
 function sameRoundCreates(closedMember: 1 | 2) {
   const first = creation({ ...list, name: 'First trip' });
   first.fields.wraps[closedMember] = bytes(0, 48);
