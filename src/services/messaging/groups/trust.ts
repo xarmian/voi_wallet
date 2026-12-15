@@ -1,5 +1,9 @@
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import { getNetworkConfig } from '@/services/network/config';
+import { messagingNetworkId } from '../messagingNetwork';
+import { classifyProposal } from './proposalShape';
+import { verifiesApproval, type ProposalEvent } from './proposals';
 import { safeDappText } from '@/utils/dappText';
 import { isSmallOrderPublicKey } from '@/utils/ed25519';
 import { wipeEpoch } from '@/services/wipe/gate';
@@ -419,7 +423,13 @@ export function newestKey<T extends AcceptedKey>(keys: readonly T[]): T {
   );
 }
 
+interface ProposalReads {
+  minFee: bigint;
+  readPayment: (id: string) => Promise<Transaction | undefined>;
+}
+
 type NoteResult =
+  | ProposalEvent
   | Rejection
   | { kind: 'unknown' | 'accept'; note: GroupNote }
   | { kind: 'message'; note: GroupNote; text: string };
@@ -430,7 +440,8 @@ export async function acceptNote(
   keys: readonly AcceptedKey[],
   account: string,
   readAuth: ReadAuth,
-  seen?: ReadonlySet<string>
+  seen?: ReadonlySet<string>,
+  reads?: ProposalReads
 ): Promise<NoteResult> {
   const row = 'txId' in input ? input : payment(input);
   if (!row || row.receiver !== create.note.receiver) return reject('shape');
@@ -453,6 +464,45 @@ export async function acceptNote(
     const body = open(fields, row.receiver, row.sender, key, create.listHash);
     if (body?.type === 5)
       return { kind: 'message', note: row, text: body.text };
+    if (body?.type === 6) {
+      if (!reads) return reject('unsupported');
+      const config = getNetworkConfig(messagingNetworkId());
+      const { proposal } = body;
+      const view = classifyProposal(proposal.txns, {
+        group: row.receiver,
+        genesisID: config.genesisId,
+        genesisHash: algosdk.base64ToBytes(config.genesisHash),
+        minFee: reads.minFee,
+      });
+      if (view.kind === 'unsupported') return reject('unsupported');
+      if (
+        proposal.window === 1
+          ? row.round < view.firstValid || row.round > view.lastValid
+          : row.round >= view.lastValid
+      )
+        return reject('shape');
+      if (!verifiesApproval(view, proposal.signatures, member.signer))
+        return reject('signature');
+      return { kind: 'proposal', note: row, ...body, view };
+    }
+    if (body?.type === 7) return { kind: 'proposal', note: row, ...body };
+    if (body?.type === 8 || body?.type === 9) {
+      if (!reads) return reject('signature');
+      const tx = await reads.readPayment(row.txId).catch(() => undefined);
+      const indexed = tx && payment(tx);
+      if (
+        !tx ||
+        !indexed ||
+        indexed.txId !== row.txId ||
+        indexed.note !== row.note ||
+        indexed.sender !== row.sender ||
+        indexed.receiver !== row.receiver
+      )
+        return reject('signature');
+      const proof = await verifyMember(tx, member.signer, readAuth);
+      if (proof.kind === 'rejected') return proof;
+      return { kind: 'proposal', note: indexed, ...body };
+    }
     if (body?.type !== 4) {
       reason = body?.type === 'message-context' ? body.type : 'context';
       continue;

@@ -61,6 +61,7 @@ const ARC200_TRANSFER_FROM_ABI = {
 const ARC200_MBR_AMOUNT = 28500;
 
 export interface Arc200TransferParams {
+  groupSender?: boolean;
   from: string;
   to: string;
   amount: number | bigint;
@@ -108,9 +109,11 @@ export class Arc200TransactionService {
     sender: string,
     simulated: boolean,
     force: boolean | undefined,
-    networkId: string | undefined
+    networkId: string | undefined,
+    groupSender = false
   ) {
     if (force || !simulated) return true;
+    if (groupSender) return false;
     try {
       const accounts = await MultiAccountWalletService.getAllAccounts();
       const info = await SecureKeyManager.getSigningInfo(
@@ -208,13 +211,15 @@ export class Arc200TransactionService {
       const networkService = params.networkId
         ? NetworkService.getInstance(params.networkId as any)
         : NetworkService.getInstance();
-      // Both members are signed by `from`: each pays its signer's fee.
-      const fee = await senderFeeParams(
-        networkService,
-        params.from,
-        params.networkId as NetworkId | undefined
-      );
-      const suggestedParams = fee.params;
+      const fee = params.groupSender
+        ? undefined
+        : await senderFeeParams(
+            networkService,
+            params.from,
+            params.networkId as NetworkId | undefined
+          );
+      const suggestedParams =
+        fee?.params ?? (await networkService.getSuggestedParams());
 
       if (!algosdk.isValidAddress(params.from)) {
         throw new Error(`Invalid sender address: ${params.from}`);
@@ -244,7 +249,8 @@ export class Arc200TransactionService {
         params.from,
         simulated,
         params.forceMbrPayment,
-        params.networkId
+        params.networkId,
+        params.groupSender
       );
 
       // 1. Add MBR payment transaction if needed
@@ -259,9 +265,11 @@ export class Arc200TransactionService {
             sender: params.from,
             receiver: appEscrowAddress,
             amount: ARC200_MBR_AMOUNT,
-            note: params.note
-              ? new Uint8Array(Buffer.from(`MBR for ARC-200: ${params.note}`))
-              : new Uint8Array(Buffer.from('MBR for ARC-200 transfer')),
+            note: params.groupSender
+              ? undefined
+              : params.note
+                ? new Uint8Array(Buffer.from(`MBR for ARC-200: ${params.note}`))
+                : new Uint8Array(Buffer.from('MBR for ARC-200 transfer')),
             suggestedParams,
           });
         transactions.push(mbrPaymentTxn);
@@ -269,7 +277,7 @@ export class Arc200TransactionService {
 
       // 2. Build ARC-200 transfer application call
       transactions.push(arc200TransferTxn);
-      transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
+      if (fee) transactions.forEach((txn) => applyFalconPerByteFee(txn, fee));
 
       // 3. Create atomic transaction group if multiple transactions
       if (transactions.length > 1) {

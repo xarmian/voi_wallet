@@ -1,0 +1,160 @@
+import { history, known, rows, row, chain, readSigner, disk } from './reads';
+import {
+  approveProposal,
+  withdrawProposal,
+  proposeToGroup,
+  rejectProposal,
+} from '../approve';
+import { runWipeResets } from '@/services/wipe/gate';
+import { GroupService } from '..';
+import { NetworkService } from '@/services/network';
+import { AppLockSignal } from '@/services/secure/appLockState';
+import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  registerFreshAuthPrompter,
+  withFreshAuth,
+} from '@/services/secure/freshAuth';
+import messaging from '../../index';
+import * as send from '../send';
+import { clearGroupSession } from '../session';
+import { updateAccountGroups } from '../storage';
+import { a, b, c, ring } from './fixtures';
+import {
+  bodies,
+  carried,
+  group,
+  params,
+  pay,
+  signatures,
+} from './proposalFixtures';
+
+jest.setTimeout(30_000);
+
+const input = { account: b.addr, group, id: pay().txID(), maxFee: 1000n };
+const post = jest.fn();
+const sign = jest.fn();
+const submit = jest.fn();
+let unregister: () => void;
+let setup: Awaited<ReturnType<typeof history>>;
+beforeEach(async () => {
+  runWipeResets();
+  setup = await history();
+  const service = NetworkService.getInstance();
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    ...service,
+    getSuggestedParams: async () => params,
+    submitTransaction: submit,
+  } as unknown as NetworkService);
+  await GroupService.discover(ring, known);
+  rows.push(row(carried(setup.create, bodies()[0]), 1));
+  jest.spyOn(messaging, 'getKeyRing').mockResolvedValue(ring as never);
+  unregister = registerFreshAuthPrompter(async () => true);
+  post.mockReset().mockResolvedValue({ confirmed: true, txId: 'note' });
+  sign.mockReset().mockResolvedValue(signatures([pay()], b));
+  submit.mockReset().mockResolvedValue({ confirmed: true, txId: input.id });
+  jest.spyOn(send, 'sendProposalNote').mockImplementation(post);
+  jest.spyOn(SecureKeyManager, 'signGroupApproval').mockImplementation(sign);
+});
+afterEach(() => {
+  unregister();
+  clearGroupSession();
+  jest.restoreAllMocks();
+});
+async function approve() {
+  return withFreshAuth('approve_group_payment', (cap) =>
+    approveProposal(input, cap)
+  );
+}
+it.each([false, true])(
+  'refuses a changed signer after rediscovery %s',
+  async (rebuild) => {
+    if (rebuild) {
+      clearGroupSession();
+      disk.clear();
+      await GroupService.discover(ring, known);
+    }
+    readSigner.mockResolvedValue({ isRekeyed: true, authAddress: c.addr });
+    await expect(approve()).rejects.toThrow('signing key');
+    expect(readSigner).toHaveBeenCalledWith(b.addr, true, true);
+    expect(sign).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  }
+);
+it.each(['joined', 'position', 'create'])(
+  'requires a matching joined record for %s',
+  async (field) => {
+    await updateAccountGroups(b.addr, ({ groups }) => {
+      if (field === 'joined') groups[group].state = 'invited';
+      else groups[group].createIntra = field === 'position' ? undefined : 7;
+    });
+    await expect(approve()).rejects.toThrow('Group');
+    expect(sign).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  }
+);
+it('refuses an approval when locked before signing', async () => {
+  AppLockSignal.setUnlocked(false);
+  await expect(approve()).rejects.toThrow(/locked|session/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+it('stops before the note if the wallet locks during signing', async () => {
+  sign.mockImplementationOnce(async () => {
+    AppLockSignal.setUnlocked(false);
+    return signatures([pay()], b);
+  });
+  await expect(approve()).rejects.toThrow(/locked|session/);
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(post).not.toHaveBeenCalled();
+});
+it('rereads a withdrawal before signing', async () => {
+  const tx = carried(setup.create, bodies()[3], a);
+  chain.push(tx);
+  rows.push(row(tx, 2));
+  await expect(approve()).rejects.toThrow(/available/);
+  expect(sign).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+it('submits a threshold approval once when the note confirms', async () => {
+  await approve();
+  expect(post).toHaveBeenCalledWith(
+    b.addr,
+    group,
+    bodies()[1],
+    1000n,
+    undefined
+  );
+  expect(submit).toHaveBeenCalledTimes(1);
+  rows.push(row(carried(setup.create, bodies()[1], b), 2));
+  await GroupService.syncGroup(ring, group);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+it('sends a new proposal with its own approval and allows a rejection without signing a transaction for the group', async () => {
+  const txns = [pay({ amount: 9 })];
+  sign.mockResolvedValue(signatures(txns, b));
+  await withFreshAuth('propose_group_payment', (cap) =>
+    proposeToGroup({ ...input, txns, description: 'Trip', window: 1 }, cap)
+  );
+  expect(post.mock.calls[0][2]).toMatchObject({
+    type: 6,
+    proposal: { description: 'Trip', signatures: signatures(txns, b) },
+  });
+  await rejectProposal({ ...input, reason: 'Later' });
+  expect(post.mock.calls[1][2]).toMatchObject({ type: 8, reason: 'Later' });
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+it('retains a failed approval only until it is resent or the session ends', async () => {
+  post.mockRejectedValueOnce(Error('offline'));
+  await expect(approve()).rejects.toThrow('offline');
+  const live = await GroupService.syncGroup(ring, group);
+  expect(live.pendingApprovals.has(input.id)).toBe(true);
+  await withFreshAuth('approve_group_payment', (cap) =>
+    approveProposal(input, cap)
+  );
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(live.pendingApprovals.size).toBe(0);
+});
+it('refuses to withdraw another account’s proposal', async () => {
+  await expect(withdrawProposal(input)).rejects.toThrow('proposer');
+  expect(post).not.toHaveBeenCalled();
+});

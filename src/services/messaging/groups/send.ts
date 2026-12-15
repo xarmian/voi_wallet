@@ -16,11 +16,11 @@ import { assertMessagePayment } from '../notePayment';
 import { MessageFeeChangedError } from '../types';
 import { encodeNote } from './codec';
 import { sameCreate } from './groupFile';
-import { commit, seal, wrap } from './groupKeys';
+import { commit, seal, wrap, proposalBytes } from './groupKeys';
 import { joinReads, lookupPayment } from './joinReads';
 import { compareKeys } from './members';
 import { findKeyUpdates, findNotes } from './notes';
-import { sealMessage } from './sendKey';
+import { sealMessage, sealProposal } from './sendKey';
 import {
   checkSend,
   authAddresses,
@@ -44,6 +44,7 @@ import {
   GroupJoinPendingError,
   GroupKeyPendingError,
   MAX_GROUP_TEXT_BYTES,
+  type ProposalBody,
 } from './types';
 import { addKeyUpdates } from './updates';
 
@@ -66,8 +67,16 @@ async function sendGroupNote(
   note: string,
   maxFee: bigint,
   pin?: string,
-  kind: 'message' | 'join' | 'update' = 'message',
-  onSubmit?: (txId: string) => void
+  kind:
+    | 'message'
+    | 'join'
+    | 'update'
+    | 'propose'
+    | 'sign'
+    | 'reject'
+    | 'withdraw' = 'message',
+  onSubmit?: (txId: string) => void,
+  signal?: AbortSignal
 ) {
   const { account: from, group, check } = ctx;
   const wallet = await MultiAccountWalletService.getCurrentWallet();
@@ -81,8 +90,11 @@ async function sendGroupNote(
     note,
     assetType: 'voi' as const,
     networkId: messagingNetworkId(),
-    ...(kind === 'update' ? { payForNoteSize: true as const } : {}),
+    ...(kind === 'update' || kind === 'propose'
+      ? { payForNoteSize: true as const }
+      : {}),
   };
+  const tracked = kind === 'join' || kind === 'update';
   const pending = kind === 'join' ? pendingJoins : pendingKeyUpdates;
   const id = kind === 'join' ? joinId(from, group) : group;
   let fee = 0n;
@@ -95,11 +107,12 @@ async function sendGroupNote(
     {
       onNetworkSubmit: () => {
         submitted = true;
-        if (kind !== 'message') pending.set(id, payment);
+        if (tracked) pending.set(id, payment);
         else onSubmit?.(payment.txId);
       },
     },
     {
+      signal,
       allowPostQuantum: true,
       beforeSign: (txns) => {
         if (!AppLockSignal.isUnlocked())
@@ -108,6 +121,7 @@ async function sendGroupNote(
           );
         fee = assertMessagePayment(txns, params, maxFee).fee;
         check();
+        if (signal?.aborted) throw Error('Send canceled');
         if (newestKey(ctx.live.keys) !== latest)
           throw Error('Group key changed. Try again.');
         if (
@@ -121,7 +135,7 @@ async function sendGroupNote(
   ).catch((error) => {
     if (cannotLand(error) && pending.get(id) === payment) pending.delete(id);
     // Whatever went wrong, a submitted message may be on chain.
-    if (kind === 'message' && submitted && !cannotLand(error))
+    if (!tracked && submitted && !cannotLand(error))
       throw new TransactionPendingError(payment.txId);
     throw error;
   });
@@ -161,7 +175,8 @@ async function postGroupKey(
   plan: Plan,
   keys: Uint8Array[],
   maxFee: bigint,
-  pin?: string
+  pin?: string,
+  signal?: AbortSignal
 ) {
   const { ctx, latest: previous, message, states } = plan;
   const { group, check, auth, live, session } = ctx;
@@ -183,7 +198,9 @@ async function postGroupKey(
       note,
       maxFee - message,
       pin,
-      'update'
+      'update',
+      undefined,
+      signal
     ).catch(async (error) => {
       if (error instanceof MessageFeeChangedError) {
         const current = await fees(ctx, keys.length, plan.textBytes);
@@ -241,6 +258,56 @@ export async function sendGroupMessage(
   if (posting.has(group)) throw new GroupKeyPendingError();
   const length = new TextEncoder().encode(text).length;
   if (length > MAX_GROUP_TEXT_BYTES) throw Error('Group message is too long');
+  return sendContent(account, group, text, length, maxFee, pin, onSubmit);
+}
+
+export async function sendProposalNote(
+  account: string,
+  group: string,
+  body: ProposalBody,
+  maxFee: bigint,
+  pin?: string,
+  signal?: AbortSignal
+) {
+  if (body.type !== 6 && body.type !== 7 && body.type !== 8 && body.type !== 9)
+    throw Error('Invalid proposal note');
+  // The message fee estimator includes a one-byte reply flag.
+  const length = proposalBytes(body).length - 1;
+  if (signal?.aborted) throw Error('Send canceled');
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const unsubscribe = AppLockSignal.subscribe(() => {
+    if (!AppLockSignal.isUnlocked()) cancel();
+  });
+  signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    return await sendContent(
+      account,
+      group,
+      body,
+      length,
+      maxFee,
+      pin,
+      undefined,
+      controller.signal
+    );
+  } finally {
+    unsubscribe();
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+async function sendContent(
+  account: string,
+  group: string,
+  body: string | ProposalBody,
+  length: number,
+  maxFee: bigint,
+  pin?: string,
+  onSubmit?: (id: string) => void,
+  signal?: AbortSignal
+) {
+  if (posting.has(group)) throw new GroupKeyPendingError();
   const plan = await checkSend(account, group, length, pin);
   const { ctx, decision, quote } = plan;
   ctx.check();
@@ -254,19 +321,29 @@ export async function sendGroupMessage(
   const { key, latest, fee } =
     decision.kind === 'send'
       ? { key: decision.key, latest: plan.latest, fee: 0n }
-      : await postGroupKey(plan, decision.keys, maxFee, pin);
+      : await postGroupKey(plan, decision.keys, maxFee, pin, signal);
   ctx.check();
   const nonce = await generateNonce();
   ctx.check();
-  const note = sealMessage(key, account, text, nonce);
+  const note =
+    typeof body === 'string'
+      ? sealMessage(key, account, body, nonce)
+      : sealProposal(key, account, body, nonce);
+  const kinds = {
+    6: 'propose',
+    7: 'sign',
+    8: 'reject',
+    9: 'withdraw',
+  } as const;
   const result = await sendGroupNote(
     ctx,
     latest,
     note,
     maxFee - fee,
     pin,
-    'message',
-    onSubmit
+    typeof body === 'string' ? 'message' : kinds[body.type],
+    onSubmit,
+    signal
   ).catch((error) => {
     if (fee && error instanceof MessageFeeChangedError) {
       const changed = new MessageFeeChangedError(fee + error.fee);

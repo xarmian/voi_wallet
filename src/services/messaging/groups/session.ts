@@ -1,5 +1,6 @@
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
+import type { ProposalEvent, ProposalState } from './proposals';
 import type { MemberState } from './members';
 import type { AcceptedCreate, AcceptedKey } from './trust';
 import type { GroupNote, GroupRing } from './types';
@@ -8,6 +9,10 @@ export interface OpenGroup {
   create: AcceptedCreate;
   keys: AcceptedKey[];
   messages: { note: GroupNote; text: string }[];
+  proposals: ProposalState[];
+  verifiedResponses: Map<string, Extract<ProposalEvent, { type: 8 | 9 }>>;
+  earlyApprovals: Map<string, Extract<ProposalEvent, { type: 7 }>>;
+  pendingApprovals: Map<string, readonly Uint8Array[]>;
   accepts: GroupNote[];
   unreadable: GroupNote[];
   unknown: boolean;
@@ -26,6 +31,18 @@ function revoke(group: OpenGroup) {
   group.create.list.name = '';
   for (const message of group.messages) message.text = '';
   group.messages.length = 0;
+  for (const state of group.proposals) {
+    state.proposal.description = '';
+    state.rejects.clear();
+    state.approvals.clear();
+    state.reason = undefined;
+  }
+  group.proposals.length = 0;
+  for (const event of group.verifiedResponses.values())
+    if (event.type === 8) event.reason = '';
+  group.verifiedResponses.clear();
+  group.earlyApprovals.clear();
+  group.pendingApprovals.clear();
   group.keys.length = 0;
   group.refusedUpdates.clear();
   group.accepts.length = 0;
@@ -146,6 +163,10 @@ export function groupSession(source: GroupRing) {
       create,
       keys: [create],
       messages: [],
+      proposals: [],
+      verifiedResponses: new Map(),
+      earlyApprovals: new Map(),
+      pendingApprovals: new Map(),
       accepts: [],
       unreadable: [],
       unknown: false,

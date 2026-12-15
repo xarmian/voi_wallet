@@ -30,6 +30,7 @@ export function creationNoteSize(count: number, nameBytes: number) {
 }
 
 function validSize(type: number, length: number, n = 0) {
+  const payloadSize = length - ID_HEADER - SEALED_OVERHEAD;
   switch (type) {
     case 1:
     case 2: {
@@ -47,6 +48,14 @@ function validSize(type: number, length: number, n = 0) {
       const textAndReply = length - ID_HEADER - SEALED_OVERHEAD - 1;
       return textAndReply >= 0 && textAndReply <= MAX_GROUP_TEXT_BYTES + 32;
     }
+    case 6:
+      return payloadSize >= 2 + 2 + 1 + 64 + 1 && encodedSize(length) <= 4096;
+    case 7:
+      return payloadSize === 96 || payloadSize === 160;
+    case 8:
+      return payloadSize >= 32 && payloadSize <= 172;
+    case 9:
+      return payloadSize === 32;
     default:
       return false;
   }
@@ -97,7 +106,9 @@ export function decodeNote(input: unknown): Envelope | 'unknown' | null {
     if (data.length < 3 || encodeBase64(data) !== base64) return null;
     if (data[1] !== 0 || data[2] !== 0) return 'unknown';
     const type = data[0];
-    if (type < 1 || type > 5) return 'unknown';
+    // Older readers retained only the header of an unknown proposal.
+    if (type === 6 && data.length < ID_HEADER) return 'unknown';
+    if (type < 1 || type > 9) return 'unknown';
     const count = data[KEY_HEADER - 1];
     if (!validSize(type, data.length, count)) return null;
     switch (type) {
@@ -121,6 +132,10 @@ export function decodeNote(input: unknown): Envelope | 'unknown' | null {
         return { type, group: algosdk.encodeAddress(data.slice(3)) };
       case 4:
       case 5:
+      case 6:
+      case 7:
+      case 8:
+      case 9:
         return {
           type,
           keyId: data.slice(3, ID_HEADER),

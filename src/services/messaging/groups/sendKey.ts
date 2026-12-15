@@ -2,9 +2,9 @@ import { concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import nacl from 'tweetnacl';
 import { assertUsableSecret } from '../chatKeys';
 import { encodeNote } from './codec';
-import { context } from './groupKeys';
+import { context, seal } from './groupKeys';
 import { isOpenedKey, type OpenedKey } from './trust';
-import { MAX_GROUP_TEXT_BYTES } from './types';
+import { MAX_GROUP_TEXT_BYTES, type ProposalBody } from './types';
 
 // TypeScript's private constructor is erased at runtime.
 const authorized = Symbol('authorized');
@@ -22,6 +22,25 @@ export class SendKey {
     return isOpenedKey(key) && auth.get(key.note.sender) === key.note.signer
       ? new SendKey(key, authorized)
       : null;
+  }
+  static sealProposal(
+    sendKey: SendKey,
+    sender: string,
+    body: ProposalBody,
+    nonce: Uint8Array
+  ) {
+    const { groupKey, keyId, listHash, note } = sendKey.#opened;
+    return encodeNote({
+      type: body.type,
+      keyId,
+      sealed: seal(
+        { ...body, listHash },
+        note.receiver,
+        sender,
+        groupKey,
+        nonce
+      ),
+    });
   }
   static sealMessage(
     sendKey: SendKey,
@@ -43,4 +62,4 @@ export class SendKey {
     });
   }
 }
-export const { keyToSendUnder, sealMessage } = SendKey;
+export const { keyToSendUnder, sealMessage, sealProposal } = SendKey;

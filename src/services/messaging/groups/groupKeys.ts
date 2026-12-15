@@ -12,6 +12,7 @@ import {
   type ControlBody,
   type Envelope,
   type Plaintext,
+  type ProposalBody,
 } from './types';
 
 const publicKey = (address: string) => algosdk.decodeAddress(address).publicKey;
@@ -47,7 +48,11 @@ type ContextFields = [group: string, sender: string, commitment: Uint8Array];
 export function context(
   ...[type, group, sender, commitment, hash]:
     | [type: 1, ...ContextFields]
-    | [type: 2 | 4 | 5, ...ContextFields, listHash: Uint8Array]
+    | [
+        type: 2 | 4 | 5 | ProposalBody['type'],
+        ...ContextFields,
+        listHash: Uint8Array,
+      ]
 ) {
   if (commitment.length !== 32) throw Error('Invalid commitment');
   if (type !== 1 && hash.length !== 32) throw Error('Invalid list hash');
@@ -138,6 +143,51 @@ export function unwrap(
   }
 }
 
+function shortText(text: string) {
+  const bytes = utf8ToBytes(text);
+  if (bytes.length > 140) throw Error('Text exceeds 140 bytes');
+  return bytes;
+}
+
+export function proposalBytes(body: ProposalBody) {
+  if (body.type !== 6 && body.proposalId.length !== 32)
+    throw Error('Invalid proposal ID');
+  switch (body.type) {
+    case 6: {
+      const { window, txns, signatures, description } = body.proposal;
+      if (
+        (window !== 1 && window !== 2) ||
+        (txns.length !== 1 && txns.length !== 2) ||
+        signatures.length !== txns.length ||
+        signatures.some((sig) => sig.length !== 64) ||
+        txns.some((t) => !t.length || t.length > 65535)
+      )
+        throw Error('Invalid proposal');
+      const text = shortText(description);
+      return concatBytes(
+        Uint8Array.of(window, txns.length),
+        ...txns.flatMap((tx) => [Uint8Array.of(tx.length >> 8, tx.length), tx]),
+        ...signatures,
+        Uint8Array.of(text.length),
+        text
+      );
+    }
+    case 7:
+      if (
+        (body.signatures.length !== 1 && body.signatures.length !== 2) ||
+        body.signatures.some((sig) => sig.length !== 64)
+      )
+        throw Error('Invalid approval');
+      return concatBytes(body.proposalId, ...body.signatures);
+    case 8:
+      return concatBytes(body.proposalId, shortText(body.reason));
+    case 9:
+      return body.proposalId;
+    default:
+      throw Error('Invalid proposal note');
+  }
+}
+
 function controlBytes(body: ControlBody) {
   switch (body.type) {
     case 1: {
@@ -167,7 +217,7 @@ function controlBytes(body: ControlBody) {
     case 4:
       return new Uint8Array();
     default:
-      throw Error('Invalid control note');
+      return proposalBytes(body);
   }
 }
 
@@ -227,6 +277,60 @@ function readBody(
       };
     case 4:
       return data.length === 0 ? { type: 4 } : null;
+    case 6: {
+      const window = data[0],
+        count = data[1];
+      if ((window !== 1 && window !== 2) || (count !== 1 && count !== 2))
+        return null;
+      const txns: Uint8Array[] = [];
+      let offset = 2;
+      for (let i = 0; i < count; i++) {
+        if (offset + 2 > data.length) return null;
+        const length = data[offset] * 256 + data[offset + 1];
+        offset += 2;
+        if (!length || offset + length > data.length) return null;
+        txns.push(data.slice(offset, offset + length));
+        offset += length;
+      }
+      const end = offset + count * 64;
+      if (
+        end >= data.length ||
+        data[end] > 140 ||
+        end + 1 + data[end] !== data.length
+      )
+        return null;
+      const signatures = txns.map((_, i) =>
+        data.slice(offset + i * 64, offset + (i + 1) * 64)
+      );
+      return {
+        type: 6,
+        proposal: {
+          window,
+          txns,
+          signatures,
+          description: decode(data.subarray(end + 1)),
+        },
+      };
+    }
+    case 7:
+      if (data.length !== 96 && data.length !== 160) return null;
+      return {
+        type: 7,
+        proposalId: data.slice(0, 32),
+        signatures:
+          data.length === 96
+            ? [data.slice(32)]
+            : [data.slice(32, 96), data.slice(96)],
+      };
+    case 8:
+      if (data.length < 32 || data.length > 172) return null;
+      return {
+        type: 8,
+        proposalId: data.slice(0, 32),
+        reason: decode(data.subarray(32)),
+      };
+    case 9:
+      return data.length === 32 ? { type: 9, proposalId: data.slice() } : null;
     case 5: {
       const start = data[0] & 1 ? 33 : 1;
       if (data.length < start || data.length > start + MAX_GROUP_TEXT_BYTES)

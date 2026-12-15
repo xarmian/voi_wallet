@@ -1,5 +1,13 @@
-import type algosdk from 'algosdk';
+import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
+import { NetworkService } from '@/services/network';
+import { messagingNetworkId } from '../messagingNetwork';
+import {
+  proposalStates,
+  withProposalFacts,
+  type ProposalEvent,
+} from './proposals';
+import { submissionStatus, submitProposal } from './submit';
 import { readAuthAddress, type ChatKeyPosition } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
 import { withMessagingDeadline } from '../requestDeadline';
@@ -522,7 +530,142 @@ class Reader {
     }
   }
 
-  private async process(live: OpenGroup, notes: GroupNote[]) {
+  private paymentReads = new Map<string, Promise<Transaction | undefined>>();
+  // A single account sync can process multiple groups at the same time.
+  private proofSlots = Array.from({ length: 4 }, () => Promise.resolve());
+  private readPayment = (id: string) => {
+    const existing = this.paymentReads.get(id);
+    if (existing) return existing;
+    const read = this.proofSlots.shift()!.then(() => {
+      this.session.check();
+      return lookupPayment(id);
+    });
+    this.proofSlots.push(
+      read.then(
+        () => {},
+        () => {}
+      )
+    );
+    this.paymentReads.set(id, read);
+    return read;
+  };
+
+  private async proposals(live: OpenGroup, rows: GroupNote[]) {
+    const { check, account } = this.session;
+    const { list } = live.create;
+    if (!rows.length) return [];
+    const network = NetworkService.getInstance(messagingNetworkId());
+    const params = await withMessagingDeadline(
+      network.getSuggestedParams(),
+      'group minimum fee'
+    );
+    const reads = {
+      minFee: BigInt(params.minFee),
+      readPayment: this.readPayment,
+    };
+    const events: ProposalEvent[] = [];
+    const signers = new Map<string, Promise<string>>();
+    function signer(address: string) {
+      const result = signers.get(address) ?? auth(address);
+      signers.set(address, result);
+      return result;
+    }
+    const responses: OpenGroup['verifiedResponses'] = new Map();
+    const readEvent = (row: GroupNote) => {
+      // A later indexer outage must not undo a verified withdrawal.
+      const cached = live.verifiedResponses.get(row.txId);
+      if (
+        cached &&
+        cached.note.sender === row.sender &&
+        cached.note.note === row.note
+      )
+        return cached;
+      return acceptNote(
+        row,
+        live.create,
+        live.keys,
+        account,
+        signer,
+        undefined,
+        reads
+      );
+    };
+    for (let i = 0; i < rows.length; i += 4) {
+      check(live);
+      const batch = await Promise.all(rows.slice(i, i + 4).map(readEvent));
+      for (const event of batch) {
+        if (event.kind !== 'proposal') continue;
+        events.push(event);
+        if (event.type === 8 || event.type === 9)
+          responses.set(event.note.txId, event);
+      }
+      await this.takeTurns();
+    }
+    check(live);
+    live.verifiedResponses = responses;
+    // The stored history can roll over between an approval and its proposal.
+    const proposed = new Set<string>();
+    const seen = new Set<string>();
+    for (const event of events) {
+      if (event.type === 6)
+        proposed.add(algosdk.bytesToBase64(event.view.txns[0].rawTxID()));
+      if (event.type === 7) {
+        seen.add(event.note.txId);
+        live.earlyApprovals.set(event.note.txId, event);
+      }
+    }
+    for (const [id, event] of live.earlyApprovals) {
+      if (!proposed.has(algosdk.bytesToBase64(event.proposalId))) continue;
+      if (!seen.has(id)) events.push(event);
+      else live.earlyApprovals.delete(id);
+    }
+    while (live.earlyApprovals.size > 1000)
+      live.earlyApprovals.delete(live.earlyApprovals.keys().next().value!);
+    if (!proposed.size) return [];
+    const current = new Map<string, string>();
+    await Promise.all(
+      list.members.map(async (m) => {
+        const address = await signer(m.account).catch(() => undefined);
+        if (address) current.set(m.account, address);
+      })
+    );
+    check(live);
+    const now = Number(
+      await withMessagingDeadline(network.getLastRound(), 'group round')
+    );
+    check(live);
+    const states = proposalStates(events, list, now, { auth: current });
+    return Promise.all(
+      states.map(async (state) => {
+        const id = state.view.id;
+        if (
+          state.approvals.has(account) ||
+          state.withdrawn ||
+          now > state.view.lastValid
+        )
+          live.pendingApprovals.delete(id);
+        let result = await submissionStatus(state, now);
+        check(live);
+        if (
+          !state.withdrawn &&
+          state.approvals.size >= list.threshold &&
+          now >= state.view.firstValid &&
+          now <= state.view.lastValid
+        ) {
+          result = await submitProposal(state, list, now);
+          check(live);
+        }
+        return result
+          ? withProposalFacts(state, list, now, {
+              submitted: new Map([[id, result]]),
+            })
+          : state;
+      })
+    );
+  }
+
+  private async process(live: OpenGroup, notes: GroupNote[], saving = false) {
+    const proposalRows: GroupNote[] = [];
     const { account, check } = this.session;
     const accepted: GroupNote[] = [];
     const seen = new Set<string>();
@@ -564,6 +707,13 @@ class Reader {
           check(live);
         }
         if ('wraps' in fields || fields.type === 3) continue;
+        if (fields.type >= 6) {
+          // Keep ciphertext even if a proof is unavailable. Only the final
+          // pass over all pages can decide whether a withdrawal exists.
+          if (saving) accepted.push(note);
+          else proposalRows.push(note);
+          continue;
+        }
       }
       let input: GroupNote | Transaction = note;
       if (
@@ -610,7 +760,9 @@ class Reader {
       await this.takeTurns();
       check(live);
     }
-    return { accepted, messages, accepts, unreadable, unknown };
+    const proposals = await this.proposals(live, proposalRows);
+    for (const proposal of proposals) accepted.push(proposal.note);
+    return { accepted, messages, accepts, unreadable, unknown, proposals };
   }
 
   async syncGroup(group: string) {
@@ -668,7 +820,7 @@ class Reader {
     ) => {
       check(live);
       const fresh = indexed ? batch : batch.filter((n) => !held.has(n.txId));
-      const { accepted } = await this.process(live, fresh);
+      const { accepted } = await this.process(live, fresh, true);
       check(live);
       const snapshot = await saveGroup(
         live.create.note,
@@ -703,6 +855,7 @@ class Reader {
       this.histories.set(live, snapshot.notes);
       check(live);
     }
+    live.proposals = result.proposals;
     live.messages = result.messages;
     live.accepts = result.accepts;
     live.unreadable = result.unreadable;

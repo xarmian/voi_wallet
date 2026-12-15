@@ -60,7 +60,7 @@ export async function readGroupFile(group: string): Promise<GroupFile | null> {
   const x = await read(GROUP_PREFIX + group);
   if (
     !object(x) ||
-    x.v !== 1 ||
+    x.v !== 2 ||
     !cursor(x.cursor) ||
     !keyNote(x.create, group, 1) ||
     !Array.isArray(x.keyUpdates) ||
@@ -81,7 +81,7 @@ export async function readGroupFile(group: string): Promise<GroupFile | null> {
     chunks = { first: c.first, last: c.last };
   }
   return {
-    v: 1,
+    v: 2,
     create: restoredNote(x.create),
     keyUpdates: x.keyUpdates.map(restoredNote),
     cursor: { id: x.cursor.id, round: x.cursor.round },
