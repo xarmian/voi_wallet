@@ -1,6 +1,6 @@
 import React from 'react';
 import algosdk from 'algosdk';
-import { Alert } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import Toast from 'react-native-toast-message';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -208,12 +208,12 @@ afterEach(async () => {
   clearAllNavigationCallbacks();
   jest.restoreAllMocks();
 });
-function tree(Screen: React.ComponentType) {
+function tree(Screen: React.ComponentType, top = 0) {
   return (
     <SafeAreaProvider
       initialMetrics={{
         frame: { width: 375, height: 800, x: 0, y: 0 },
-        insets: { left: 0, right: 0, top: 0, bottom: 0 },
+        insets: { left: 0, right: 0, top, bottom: 0 },
       }}
     >
       <ThemeProvider>
@@ -269,6 +269,17 @@ function kept() {
   expect(create()).toBeEnabled();
   expect(pendingCreations.has(account)).toBe(false);
 }
+it.each([
+  ['android', 'height'],
+  ['ios', 'padding'],
+] as const)('New group keyboard avoidance on %s', async (os, behavior) => {
+  jest.replaceProperty(Platform, 'OS', os);
+  const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+  await render(tree(NewGroupScreen, 40));
+  expect(view.mock.contexts.at(-1)).toMatchObject({
+    props: { behavior, keyboardVerticalOffset: 40 },
+  });
+});
 it('opens New group only from an empty search and checks pending again on focus', async () => {
   const v = await render(tree(NewMessageScreen));
   await press('New group');

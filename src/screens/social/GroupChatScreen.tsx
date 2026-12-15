@@ -10,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { Ionicons } from '@/components/common/Ionicons';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -44,6 +45,7 @@ export default function GroupChatScreen() {
 function GroupChat({ group, address, ready }: GroupProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const { top: safeTop } = useSafeAreaInsets();
   const navigation = useNavigation<GroupNavigation>();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
@@ -175,7 +177,9 @@ function GroupChat({ group, address, ready }: GroupProps) {
           <KeyboardAvoidingView
             style={styles.fill}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+            // Measured from its parent, which starts below the top inset; the
+            // keyboard is measured from the top of the screen.
+            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : safeTop}
           >
             <FlatList
               inverted

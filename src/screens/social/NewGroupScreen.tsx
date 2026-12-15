@@ -97,7 +97,7 @@ function Draft({
       />
       <KeyboardAvoidingView
         style={styles.expand}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={safeTop}
       >
         {details ? (
