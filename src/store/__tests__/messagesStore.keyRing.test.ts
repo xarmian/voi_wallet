@@ -922,6 +922,97 @@ describe('older messages', () => {
   );
 });
 
+describe('saved message IDs', () => {
+  const id = '5NKU6RDMVUZNGRMMILGTX47ODXOWJYMQOZU2LM4H2N2I4A25XIHA';
+  const twice =
+    'GVHEWVJWKJCE2VSVLJHEOUSNJVEUYR2ULA2DOT2ELBHVOSSZJVIU6WSVGJGE2NCIGJHDESJUIEZDKWCJJBAQ';
+  const pending = {
+    id,
+    threadId: FRIEND.addr,
+    direction: 'sent',
+    content: 'hello',
+    timestamp: 1_001_000,
+    status: 'pending',
+  };
+  const save = (messages: unknown[]) =>
+    AsyncStorage.setItem(
+      `@messages/${ME.addr}`,
+      JSON.stringify({
+        [FRIEND.addr]: {
+          friendAddress: FRIEND.addr,
+          messages,
+          lastMessage: messages[messages.length - 1],
+          lastMessageTimestamp: pending.timestamp,
+          unreadCount: 0,
+        },
+      })
+    );
+
+  it('loads both copies of a received message as one and saves it once', async () => {
+    const message = { ...pending, direction: 'received', status: 'confirmed' };
+    await save([{ ...message, id: twice }, message]);
+    jest.mocked(AsyncStorage.setItem).mockClear();
+    await restart();
+    expect(shown()).toEqual([message]);
+    expect(JSON.parse((await savedThreads())!)[FRIEND.addr].messages).toEqual([
+      message,
+    ]);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+    await restart();
+    expect(shown()).toEqual([message]);
+    expect(AsyncStorage.setItem).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['first', 'last'])(
+    'syncs on from the position of the %s copy, also after a second start',
+    async (holder) => {
+      const message = {
+        ...pending,
+        direction: 'received',
+        status: 'confirmed',
+      };
+      const copies = [message, { ...message, id: twice, sourceId: 5 }];
+      await save(holder === 'first' ? copies.reverse() : copies);
+      for (let start = 0; start < 2; start++) {
+        await restart();
+        expect(shown()).toEqual([{ ...message, sourceId: 5 }]);
+        expect(store().syncState.cursor).toBe(5);
+      }
+    }
+  );
+
+  it('keeps the confirmed copy when it follows a pending send', async () => {
+    const confirmed = { ...pending, status: 'confirmed', confirmedRound: 11 };
+    await save([pending, { ...confirmed, id: twice }]);
+    await restart();
+    expect(shown()).toEqual([confirmed]);
+  });
+
+  it.each([
+    [id, twice],
+    [twice, id],
+  ])('confirms a saved send with ID %s on fetch', async (saved, txid) => {
+    await save([{ ...pending, id: saved }]);
+    await restart();
+    mockRows = [
+      { ...rowOf(1, ME, FRIEND, await noteTo(carriedKey, 'hello', ME)), txid },
+    ];
+    await store().fetchThreadMessages(ME.addr, FRIEND.addr);
+    expect(shown()).toEqual([{ ...pending, status: 'confirmed' }]);
+  });
+
+  it('leaves placeholder IDs and other strings alone', async () => {
+    const messages = [
+      { ...pending, id: 'pending-1', status: 'failed' },
+      { ...pending, id: 'TX1' },
+      { ...pending, id: 'A'.repeat(84) },
+    ];
+    await save(messages);
+    await restart();
+    expect(shown()).toEqual(messages);
+  });
+});
+
 describe('a sent message that was not confirmed in time', () => {
   const reads: [string, () => Promise<unknown>][] = [
     ['a sync', sync],

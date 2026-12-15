@@ -19,6 +19,7 @@ import {
   MessageStatus,
 } from '@/services/messaging/types';
 import MessagingService from '@/services/messaging';
+import { chainTxId } from '@/services/messaging/chainTxId';
 import {
   MAX_DRAIN_PAGES,
   SYNC_CHUNK_PAGES,
@@ -1421,16 +1422,21 @@ function deduplicateThreads(threads: Record<string, MessageThread>): {
     withoutMemoryOnlyPlaceholders(threads)
   )) {
     // Deduplicate messages by ID
-    const seen = new Set<string>();
-    const uniqueMessages: Message[] = [];
+    const byId = new Map<string, Message>();
     for (const msg of thread.messages) {
-      if (!seen.has(msg.id)) {
-        seen.add(msg.id);
-        uniqueMessages.push(msg);
-      }
+      const id = chainTxId(msg.id);
+      const existing = byId.get(id);
+      const kept =
+        existing?.status === 'confirmed' || msg.status !== 'confirmed'
+          ? (existing ?? msg)
+          : msg;
+      // Only the copy from MIMIR has a sourceId, which the sync may start from.
+      const sourceId = existing?.sourceId ?? msg.sourceId;
+      byId.set(id, { ...kept, id, sourceId });
     }
 
     // Sort by timestamp
+    const uniqueMessages = [...byId.values()];
     uniqueMessages.sort((a, b) => a.timestamp - b.timestamp);
     const lastMsg = uniqueMessages[uniqueMessages.length - 1];
 
