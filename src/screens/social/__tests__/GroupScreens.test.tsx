@@ -7,7 +7,12 @@ import GroupChatScreen from '../GroupChatScreen';
 import GroupInviteScreen from '../GroupInviteScreen';
 import GroupInfoScreen from '../GroupInfoScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
-import { Alert, Dimensions } from 'react-native';
+import {
+  Alert,
+  Dimensions,
+  KeyboardAvoidingView,
+  Platform,
+} from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '@/contexts/ThemeContext';
@@ -187,13 +192,13 @@ const screens = {
   fab: FABRadialMenu,
   direct: ChatScreen,
 };
-function tree(which: keyof typeof screens) {
+function tree(which: keyof typeof screens, top = 0) {
   const Screen = screens[which];
   return (
     <SafeAreaProvider
       initialMetrics={{
         frame: { x: 0, y: 0, width: 375, height: 800 },
-        insets: { top: 0, bottom: 0, left: 0, right: 0 },
+        insets: { top, bottom: 0, left: 0, right: 0 },
       }}
     >
       <ThemeProvider>
@@ -202,9 +207,9 @@ function tree(which: keyof typeof screens) {
     </SafeAreaProvider>
   );
 }
-async function mount(which: keyof typeof screens) {
+async function mount(which: keyof typeof screens, top = 0) {
   mockAddress = which === 'invite' ? 'I' : 'G';
-  return render(tree(which));
+  return render(tree(which, top));
 }
 beforeEach(() => {
   mockChat = undefined;
@@ -389,6 +394,20 @@ it('requires another Join press at the higher price', async () => {
     groupAddress: 'I',
   });
 });
+it.each([
+  ['android', 'height', 40],
+  ['ios', 'padding', 90],
+] as const)(
+  'group chat keyboard avoidance on %s',
+  async (os, behavior, offset) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    await mount('chat', 40);
+    expect(view.mock.contexts.at(-1)).toMatchObject({
+      props: { behavior, keyboardVerticalOffset: offset },
+    });
+  }
+);
 it.each([
   [false, [], 'Each message costs 0.002 VOI'],
   [
