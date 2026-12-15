@@ -1,4 +1,8 @@
-import { proposalStates } from '../proposals';
+import {
+  proposalStates,
+  withProposalFacts,
+  withWithdrawalCheck,
+} from '../proposals';
 import { a, b, c, list, outsider } from './fixtures';
 import { bodies, funded, pay, signatures, params } from './proposalFixtures';
 import { event } from './proposalEvents';
@@ -103,4 +107,24 @@ it('counts a withdrawal only after the proposal in round and intra-round order',
       offset > 0 ? 'withdrawn' : 'waiting'
     );
   }
+});
+
+it('keeps a submitted payment as sending while a withdrawal is being checked', async () => {
+  const ready = [await event(propose), await event(approve, b)];
+  const id = pay().txID();
+  expect((await fold(ready)).status).toBe('sending');
+  const held = { ...(await fold(ready)), unconfirmedWithdraw: true };
+  expect(withProposalFacts(held, list, 30, {}).status).toBe('checking');
+  const submitted = withProposalFacts(held, list, 30, {
+    submitted: new Map([[id, { status: 'sending' }]]),
+  });
+  expect(submitted.status).toBe('sending');
+  expect(withWithdrawalCheck(submitted, true, 30).status).toBe('sending');
+  const unsent = withProposalFacts(
+    { ...held, unconfirmedWithdraw: undefined },
+    list,
+    30,
+    {}
+  );
+  expect(withWithdrawalCheck(unsent, true, 30).status).toBe('checking');
 });

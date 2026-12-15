@@ -70,6 +70,15 @@ it('skips withdrawn and expired proposals', async () => {
   await run();
   expect(submit).not.toHaveBeenCalled();
 });
+it('submits nothing while a proposer withdrawal is unverified, then submits once it clears', async () => {
+  const { state, run } = await ready(6);
+  state.unconfirmedWithdraw = true;
+  await run();
+  expect(submit).not.toHaveBeenCalled();
+  state.unconfirmedWithdraw = undefined;
+  await run();
+  expect(submit).toHaveBeenCalledTimes(1);
+});
 it('waits 30 seconds after a refusal', async () => {
   const { state, run } = await ready(3);
   let now = 50000;

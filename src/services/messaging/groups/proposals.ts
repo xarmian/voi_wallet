@@ -91,7 +91,12 @@ function status(
       ? 'declined'
       : 'waiting';
   if (now >= firstValid && result?.status === 'rejected') return 'notSent';
-  return readyStatus(firstValid, now, state.unconfirmedWithdraw);
+  // A submission already in flight can still land, so it is not shown as held.
+  return readyStatus(
+    firstValid,
+    now,
+    state.unconfirmedWithdraw && result?.status !== 'sending'
+  );
 }
 
 export function proposalStates(
@@ -167,7 +172,11 @@ export function withWithdrawalCheck(
   now: number
 ): ProposalState {
   let { status } = state;
-  if (status === 'sending' || status === 'scheduled' || status === 'checking')
+  const inFlight = status === 'sending' && state.submittedId !== undefined;
+  if (
+    !inFlight &&
+    (status === 'sending' || status === 'scheduled' || status === 'checking')
+  )
     status = readyStatus(state.view.firstValid, now, unconfirmedWithdraw);
   return { ...state, unconfirmedWithdraw, status };
 }
