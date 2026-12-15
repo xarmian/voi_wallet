@@ -90,7 +90,11 @@ export async function openForSend(
   if (!local || (joining ? local.state === 'joined' : local.state !== 'joined'))
     throw Error('Group unavailable');
   const saved = await readGroupFile(group);
-  if (!saved || !sameCreate(local, saved.create))
+  if (
+    !saved ||
+    (joining && local.createIntra === undefined) ||
+    !sameCreate(local, saved.create)
+  )
     throw Error('Group unavailable');
 
   checkSession();

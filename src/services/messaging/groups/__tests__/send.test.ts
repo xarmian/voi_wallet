@@ -330,11 +330,32 @@ it.each(['cached', 'saved'])(
   }
 );
 
-it('records the create position when a signed accept confirms a join', async () => {
+it.each(['cached', 'saved'])(
+  'skips the list check for a %s invite whose record names no create position',
+  async (source) => {
+    await setup(3, false);
+    await updateAccountGroups(own, ({ groups }) => {
+      delete groups[group].createIntra;
+    });
+    if (source === 'saved') clearGroupSession();
+
+    const result = await GroupService.openInvite(ownRing, group);
+    expect(rekey).not.toHaveBeenCalled();
+    expect(result).toEqual({ kind: 'retry' });
+  }
+);
+
+it('refuses to join from an invite record that names no create position', async () => {
   await setup(3, false);
   await updateAccountGroups(own, ({ groups }) => {
     delete groups[group].createIntra;
   });
+  await expect(join()).rejects.toThrow('Group unavailable');
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('keeps the create position when a signed accept confirms a join', async () => {
+  await setup(3, false);
   expect(await join()).toMatchObject({ confirmed: true });
   expect((await readAccountGroups(own)).groups[group]).toMatchObject({
     state: 'joined',

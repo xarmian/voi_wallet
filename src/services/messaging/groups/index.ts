@@ -791,7 +791,13 @@ function inbox(data: AccountGroups, options: Options, blocked: Set<string>) {
 async function savedInvite(session: Session, group: string, local: LocalGroup) {
   const file = await readGroupFile(group);
   session.check();
-  if (!file || !sameCreate(local, file.create)) return;
+  // A record made from an invite alone can't tell same-round creates apart.
+  if (
+    !file ||
+    local.createIntra === undefined ||
+    !sameCreate(local, file.create)
+  )
+    return;
   let live = session.get(group);
   if (!live) {
     const create = reopenKeyNote(file.create, session.ring);
