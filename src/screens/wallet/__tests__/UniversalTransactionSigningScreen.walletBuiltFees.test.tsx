@@ -293,10 +293,15 @@ describe('wallet-built fees on the review', () => {
     expect(view.getAllByText(/Post-quantum key/)).toHaveLength(2);
     expect(view.getByText(/voi-msg-key:v1:/)).toBeTruthy();
     expect(view.getByText(/voi-msg-key:v3:/)).toBeTruthy();
+    expect(view.queryByText(/Dangerous operation/)).toBeNull();
+    expect(
+      view.getByText('This changes the key others use to send you messages.')
+    ).toBeTruthy();
     expect(view.queryByTestId('pq-fee-adjusted-banner')).toBeNull();
     expect(view.queryByTestId('pq-fee-blocked-banner')).toBeNull();
 
     await pressSign(view);
+    expect(mockModalProps.visible).toBe(true);
     const params = mockModalProps.request.walletConnectParams;
     expect(params.walletBuiltFees).toBe(true);
     expect(params.transactions.map((e: { txn: string }) => e.txn)).toEqual(

@@ -39,6 +39,8 @@ export function describeDanger(item: DangerItem): string {
       return `${account} permanently REMOVES the ${item.role} authority of asset #${item.assetId}.${item.unverified ? UNVERIFIED : ''}`;
     case 'assetDestroy':
       return `${account} DESTROYS asset #${item.assetId}.`;
+    case 'chatKey':
+      return `CHANGES THE CHAT KEY of ${account}: the key others use to send you messages. If this key is not yours, someone else can read messages sent to you, and you cannot.`;
   }
 }
 

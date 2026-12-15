@@ -86,6 +86,7 @@ import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
 import { makeAccount } from '@/__tests__/fixtures/algorand';
+import { describeDanger } from '@/components/transaction/TransactionDangerBanner';
 import { NetworkId } from '@/types/network';
 import {
   NETWORK_CONFIGURATIONS,
@@ -182,6 +183,30 @@ it('marks authority changes unverified when the signer is offline', async () => 
   expect(
     await view.findByText(
       /gives the reserve authority of asset #4242 .*unverified/
+    )
+  ).toBeTruthy();
+});
+
+it('names the full account and explains the chat key change', () => {
+  const line = describeDanger({ kind: 'chatKey', sender: manager });
+  expect(line).toContain(manager);
+  expect(line).toContain('the key others use to send you messages');
+});
+
+it('warns about a chat key self-payment', async () => {
+  const txn = algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+    sender: manager,
+    receiver: manager,
+    amount: 0,
+    note: Buffer.from('voi-msg-key:v3:e30='),
+    suggestedParams: PARAMS,
+  });
+  mockRequest = { txns: [{ b: b64(txn) }] };
+  const view = await render(<TransactionReviewScreen />);
+
+  expect(
+    view.getByText(
+      new RegExp(`Transaction 1: CHANGES THE CHAT KEY of ${manager}`)
     )
   ).toBeTruthy();
 });

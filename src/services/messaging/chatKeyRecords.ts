@@ -19,10 +19,7 @@ import { MessagingKeyUnavailableError } from './keyRegistry';
 import { messagingNetworkId } from './messagingNetwork';
 import { withMessagingDeadline } from './requestDeadline';
 import { checkPaymentSignature, unsupportedReason } from './txnProof';
-import { KEY_REGISTRATION_PREFIX } from './types';
-
-/** Every version of a registration note starts with this. */
-const ANY_REGISTRATION_PREFIX = 'voi-msg-key:';
+import { CHAT_KEY_NOTE_PREFIX, KEY_REGISTRATION_PREFIX } from './types';
 
 /** Version 3 registration note prefix */
 export const KEY_REGISTRATION_PREFIX_V3 = 'voi-msg-key:v3:';
@@ -206,7 +203,7 @@ export async function readChatKeyRecordsAt(
         .searchForTransactions()
         .address(address)
         .addressRole('sender')
-        .notePrefix(new TextEncoder().encode(ANY_REGISTRATION_PREFIX))
+        .notePrefix(new TextEncoder().encode(CHAT_KEY_NOTE_PREFIX))
         .limit(PAGE_SIZE);
       if (next) search.nextToken(next);
       const page = await withMessagingDeadline(

@@ -1424,7 +1424,11 @@ export function TransactionReview({
       })),
     [parsedTransactions, boundNetworkId]
   );
-  const dangerList = useTransactionDangers(dangerEntries);
+  const signedDangers = useTransactionDangers(dangerEntries);
+  const dangerList = walletBuilt
+    ? signedDangers.filter((item) => item.kind !== 'chatKey')
+    : signedDangers;
+  const showChatKeyChange = dangerList.length < signedDangers.length;
   const hasDanger = dangerList.length > 0;
 
   const canSign =
@@ -1835,6 +1839,11 @@ export function TransactionReview({
           {renderEntrySigner(entrySigners[index] ?? { kind: 'pending' })}
         </View>
       ))}
+      {showChatKeyChange && (
+        <Text style={styles.networkCurrency}>
+          This changes the key others use to send you messages.
+        </Text>
+      )}
     </View>
   );
 

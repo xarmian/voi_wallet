@@ -1235,6 +1235,36 @@ it('lists every rekey in a batch, each with its transaction and full target', as
   ).toBeTruthy();
 });
 
+it.each([true, false])(
+  'requires acknowledgment for a chat key self-payment (WalletConnect %s)',
+  async (walletConnect) => {
+    AppLockSignal.setUnlocked(true);
+    const sender = makeAccount('chat-key').addr;
+    mockAccounts = [walletAccount('Main', sender)];
+    mockRoutes[sender] = { kind: 'software', signingAddress: sender };
+    const view = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, sender, 0, 'voi-msg-key:v3:e30=')) }],
+      approved: [sender],
+      reviewedAccount: { address: sender, label: 'Main' },
+      walletConnect,
+    });
+
+    expect(
+      view.getByText(
+        new RegExp(`Transaction 1: CHANGES THE CHAT KEY of ${sender}`)
+      )
+    ).toBeTruthy();
+    await fireEvent.press(view.getByText('Sign with PIN'));
+    expect(mockModalProps.visible).toBe(false);
+    await fireEvent.press(
+      view.getByLabelText('Acknowledge dangerous transaction warning')
+    );
+    await fireEvent.press(view.getByText('Sign with PIN'));
+    expect(mockModalProps.visible).toBe(true);
+  }
+);
+
 // TASK-440 Luna r1 #3/#4: a reconfiguration restates every authority, so only
 // the roles that differ from the asset's current holders (read on the bound
 // network) are listed, each naming the full affected account. Negative

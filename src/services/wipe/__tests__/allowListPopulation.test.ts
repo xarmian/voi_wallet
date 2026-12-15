@@ -111,7 +111,7 @@ const NOT_STORAGE_KEYS = new Set([
   'KDF_DOMAIN_DECRYPTION_KEY', // a KDF domain string
   'KEY_REGISTRATION_PREFIX', // an on-chain note prefix
   'KEY_REGISTRATION_PREFIX_V3', // an on-chain note prefix
-  'ANY_REGISTRATION_PREFIX', // an on-chain note prefix
+  'CHAT_KEY_NOTE_PREFIX', // an on-chain note prefix
   'GROUP_NOTE_PREFIX', // an on-chain note prefix
   'ANY_GROUP_PREFIX', // an on-chain note prefix
   'MESSAGE_NOTE_PREFIX', // an on-chain note prefix

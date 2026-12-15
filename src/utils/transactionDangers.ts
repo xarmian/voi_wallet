@@ -1,4 +1,7 @@
 import algosdk from 'algosdk';
+import { CHAT_KEY_NOTE_PREFIX } from '@/services/messaging/types';
+
+const CHAT_KEY_PREFIX_BYTES = new TextEncoder().encode(CHAT_KEY_NOTE_PREFIX);
 
 export interface TransactionDangers {
   /** Account's signing authority is transferred to this address (takeover). */
@@ -88,6 +91,7 @@ export type DangerItem = {
       unverified?: boolean;
     }
   | { kind: 'assetDestroy'; assetId: bigint }
+  | { kind: 'chatKey' }
 );
 
 /** An asset's current authority holders, as algod reports them. */
@@ -157,6 +161,14 @@ export const describeTransactionDangers = (txn: any): DangerItem[] => {
         );
       }
     }
+  }
+  if (
+    txn.payment &&
+    sender &&
+    encodeMaybeAddress(txn.payment.receiver) === sender &&
+    CHAT_KEY_PREFIX_BYTES.every((byte, i) => txn.note?.[i] === byte)
+  ) {
+    items.push({ sender, kind: 'chatKey' });
   }
   return items;
 };
