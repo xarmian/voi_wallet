@@ -126,6 +126,14 @@ function revoke(group: OpenGroup) {
 }
 
 export const joinId = (account: string, group: string) => account + '/' + group;
+
+// The accounts of the list in force, once history says whether this account
+// is in it. A join sets the saved push mark and the in-memory set from them.
+export function inForceAccounts(live: OpenGroup) {
+  const current = live.lists.current;
+  if (live.membership === 'unknown' || !current) return undefined;
+  return current.list.members.map((m) => m.account);
+}
 export const pendingJoins = new Map<
   string,
   { txId: string; lastValid: bigint }

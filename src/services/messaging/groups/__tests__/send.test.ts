@@ -1078,6 +1078,21 @@ it('finds a join on the next sync if the wallet locked after it was submitted', 
     joinedAt: { round: 31, intra: 7 },
   });
 });
+it('starts push for a join found after a lock, replacing a membership set read earlier', async () => {
+  await setup(3, false);
+  submit.mockImplementationOnce((blob: Uint8Array) => {
+    AppLockSignal.setUnlocked(false);
+    return publish(blob);
+  });
+  expect(await join()).toMatchObject({ confirmed: false });
+  AppLockSignal.setUnlocked(true);
+  updateMembership(group, [a.addr, c.addr]);
+  await GroupService.syncAccount(ownRing, known);
+  expect((await readAccountGroups(own)).groups[group].member).toBe(true);
+  expect((await readJoinedGroups([own], true))?.get(own)).toEqual([
+    { address: group, muted: false },
+  ]);
+});
 it('holds each key once when a sync and a send read together', async () => {
   await setup();
   chain.push(update(create, 13).txn());

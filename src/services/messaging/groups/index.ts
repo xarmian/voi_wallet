@@ -35,6 +35,7 @@ import {
 } from './notes';
 import {
   groupSession,
+  inForceAccounts,
   joinId,
   pendingJoins,
   pendingCreations,
@@ -464,7 +465,7 @@ class Reader {
   }
 
   private async discoverGroup(group: string, candidates: Candidate[]) {
-    const { check } = this.session;
+    const { account, check } = this.session;
     const local = this.data.groups[group];
     if (local?.state === 'ignored') return;
     const saved = await readGroup(group);
@@ -521,6 +522,7 @@ class Reader {
       return;
     }
     check(live);
+    const inForce = joinedAt ? inForceAccounts(live) : undefined;
     this.data.groups[group] = {
       ...local,
       cannotOpen: undefined,
@@ -529,7 +531,10 @@ class Reader {
       createIntra: note.intra,
       state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
+      ...(inForce && { member: inForce.includes(account) || undefined }),
     };
+    // A join found here starts push now; a set read before a change may be stale.
+    if (inForce) updateMembership(group, inForce);
   }
 
   async discover(
@@ -1332,21 +1337,17 @@ async function settleJoins(session: Session, data: AccountGroups) {
       check(live);
       if (result.kind === 'accept') {
         const joinedAt = position(result.note);
+        const inForce = inForceAccounts(live);
         data.groups[group] = {
           ...local,
           state: 'joined',
           createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
-          ...(live.membership === 'member' && { member: true }),
+          ...(inForce && { member: inForce.includes(account) || undefined }),
         };
-        // A set read for another account before a change may lack this one.
-        const inForce = live.lists.current;
-        if (live.membership === 'member' && inForce)
-          updateMembership(
-            group,
-            inForce.list.members.map((m) => m.account)
-          );
+        // A set read for another account before a change may be stale.
+        if (inForce) updateMembership(group, inForce);
       }
     } catch {
       // An unavailable lookup cannot rule out a payment.

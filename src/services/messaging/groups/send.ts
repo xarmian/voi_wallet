@@ -35,6 +35,7 @@ import {
 } from './sendReads';
 import {
   groupRevision,
+  inForceAccounts,
   joinId,
   memberCache,
   pendingJoins,
@@ -474,6 +475,7 @@ async function submitJoin(
     check();
     if (verified.kind !== 'accept') return false;
     const { round, intra } = verified.note;
+    const inForce = inForceAccounts(live);
     await updateAccountGroups(account, (data) => {
       check();
       const local = data.groups[group];
@@ -482,17 +484,12 @@ async function submitJoin(
       local.state = 'joined';
       local.createIntra = create.note.intra;
       local.joinedAt = local.readTo = { round, intra };
-      // The accept was verified against the list in force, so push starts now.
-      if (live.membership === 'member') local.member = true;
+      // Push follows the list in force from now, not after the next sync.
+      if (inForce) local.member = inForce.includes(account) || undefined;
     });
-    // A set read for another account before a change may lack this one.
-    // After a lock, the next session reads the saved mark instead.
-    const inForce = live.lists.current;
-    if (live.membership === 'member' && inForce && current(ctx))
-      updateMembership(
-        group,
-        inForce.list.members.map((m) => m.account)
-      );
+    // A set read for another account before a change may be stale. After a
+    // lock, the next session reads the saved mark instead.
+    if (inForce && current(ctx)) updateMembership(group, inForce);
     pendingJoins.delete(id);
     return true;
   }
