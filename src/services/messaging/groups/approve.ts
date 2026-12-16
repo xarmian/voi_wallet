@@ -228,8 +228,9 @@ function postLocal(
         NetworkService.getInstance(messagingNetworkId()).getLastRound(),
         'group round'
       );
-      // An expired note can never land, so a retry signs a new one.
-      if (now > signed.lastValid) {
+      // The node checks the next round, so a note whose last valid round has
+      // been reached can never land, and a retry signs a new one.
+      if (now >= signed.lastValid) {
         local.signed = undefined;
         signed = undefined;
       }
@@ -276,7 +277,11 @@ function postLocal(
         return result;
       } catch (error) {
         const lost = refused(error);
-        if (current() && (local.submittedAt === undefined || lost)) {
+        if (
+          current() &&
+          local.status === 'posting' &&
+          (local.submittedAt === undefined || lost)
+        ) {
           local.status = 'failed';
           if (lost) local.signed = undefined;
           if (error instanceof MessageFeeChangedError) local.maxFee = error.fee;
@@ -344,11 +349,21 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
   action.check();
   pending.set(id, signatures);
   let handedOff = false;
+  // This attempt's own entry: a late result from an earlier attempt that
+  // reused the same held signatures must not clear it.
+  let attempt:
+    | {
+        txId: string;
+        lastValid?: bigint;
+        signatures: typeof signatures;
+      }
+    | undefined;
   function markApproved(txId: string, lastValid?: bigint) {
     handedOff = true;
     if (pending.get(id) !== signatures) return;
     pending.delete(id);
-    live.localApprovals.set(id, { txId, lastValid, signatures });
+    attempt = { txId, lastValid, signatures };
+    live.localApprovals.set(id, attempt);
     publishProposals(account, live);
   }
   return atHandoff(async (submitted) => {
@@ -372,7 +387,8 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
       if (!handedOff) publishProposals(account, live);
       else if (
         refused(error) &&
-        live.localApprovals.get(id)?.signatures === signatures
+        attempt &&
+        live.localApprovals.get(id) === attempt
       ) {
         live.localApprovals.delete(id);
         pending.set(id, signatures);

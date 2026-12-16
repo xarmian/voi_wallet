@@ -53,6 +53,7 @@ import { TransactionTracker } from '@/services/security/transactionTracker';
 import { runWipeResets } from '@/services/wipe/gate';
 import { AccountType, type Wallet } from '@/types/wallet';
 import {
+  TransactionExpiredError,
   TransactionMaybeSubmittedError,
   TransactionPendingError,
   TransactionRejectedError,
@@ -1364,7 +1365,7 @@ it('signs a new proposal note on retry after the unconfirmed note expires', asyn
   }
 });
 
-it('signs a new proposal note on retry when the note expired after a pool error', async () => {
+it('signs a new proposal note on retry once the next round is past the note after a pool error', async () => {
   jest.useFakeTimers();
   lastRound.mockResolvedValue(40n);
   const lookup = jest.fn(() => ({
@@ -1402,7 +1403,8 @@ it('signs a new proposal note on retry when the note expired after a pool error'
     await state().refresh();
     expect(thread().localProposals[0]?.status).toBe('failed');
     const note = algosdk.decodeSignedTransaction(submit.mock.calls[0][0]).txn;
-    lastRound.mockResolvedValue(note.lastValid + 1n);
+    // The node checks the next round, so the note is dead at its last valid round.
+    lastRound.mockResolvedValue(note.lastValid);
     await retryProposal(input);
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[1][0]).not.toEqual(submit.mock.calls[0][0]);
@@ -1521,6 +1523,52 @@ it('offers Send approval again at once when the network refuses a handed-off app
     expect(thread().pendingApprovals).toEqual([id]);
     expect(thread().proposals[0].approvals.size).toBe(1);
     expect(sign).toHaveBeenCalledTimes(1);
+  } finally {
+    unregister();
+  }
+});
+
+it('keeps a resent approval when the earlier attempt is refused late', async () => {
+  jest.useFakeTimers();
+  lastRound.mockResolvedValue(40n);
+  const create = await joined();
+  rows.push(row(carried(create, bodies()[0]), 2));
+  await start();
+  const id = pay().txID();
+  jest
+    .spyOn(SecureKeyManager, 'signGroupApproval')
+    .mockResolvedValue(signatures([pay()], b));
+  const unregister = registerFreshAuthPrompter(async () => true);
+  let refuseFirst!: (error: Error) => void;
+  submit.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        refuseFirst = reject;
+      })
+  );
+  const approve = () =>
+    withFreshAuth('approve_group_payment', (cap) =>
+      approveProposal({ account: b.addr, group, maxFee: 10000n, id }, cap)
+    );
+  try {
+    await approve();
+    await jest.advanceTimersByTimeAsync(0);
+    const note = algosdk.decodeSignedTransaction(submit.mock.calls[0][0]).txn;
+    lastRound.mockResolvedValue(note.lastValid + 1n);
+    await state().refresh();
+    expect(thread().pendingApprovals).toEqual([id]);
+    submit.mockImplementationOnce((blob: Uint8Array) => ({
+      txId: algosdk.decodeSignedTransaction(blob).txn.txID(),
+      confirmed: false,
+    }));
+    await approve();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(thread().localApprovals).toEqual([id]);
+    refuseFirst(new TransactionExpiredError('', note.lastValid));
+    await jest.advanceTimersByTimeAsync(0);
+    expect(thread().localApprovals).toEqual([id]);
+    expect(thread().pendingApprovals).toEqual([]);
   } finally {
     unregister();
   }
