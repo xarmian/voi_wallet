@@ -251,6 +251,57 @@ it('keeps only earlier messages from removed senders and rejects old keys and ol
     notes[3].id,
   ]);
 });
+
+async function setupRemoval() {
+  await setup();
+  const local = (await readAccountGroups(b.addr)).groups[group];
+  await updateAccountGroups(c.addr, (data) => {
+    data.groups[group] = { ...local };
+  });
+  install();
+  const removed = { ...ring, accountAddress: c.addr, current: chat(9) };
+  return () => GroupService.syncGroup(removed, group);
+}
+
+it('keeps a later message for a current member when a removed account syncs first', async () => {
+  const syncRemoved = await setupRemoval();
+  const message = sealedNote(5, Uint8Array.of(0, 65), 32, smaller, bytes(17));
+  rows.push(row(message, 1));
+
+  const removed = await syncRemoved();
+  expect(removed.membership).toBe('removed');
+  expect(removed.messages).toEqual([]);
+  expect((await sync()).messages.map((m) => m.text)).toEqual(['A']);
+});
+
+it('keeps a waiting threshold proposal for a current member when a removed account syncs first', async () => {
+  const syncRemoved = await setupRemoval();
+  const change = proposal({ ...smaller, threshold: 1 }, smaller, 32, bytes(17));
+  rows.push(row(change, 1));
+
+  expect((await syncRemoved()).changeProposals).toEqual([]);
+  const current = await sync();
+  expect(current.changeProposals.map((p) => p.status)).toEqual(['waiting']);
+  expect(current.changeProposals[0].note.txId).toBe(change.id);
+});
+
+it('stores only member notes when removed and current accounts sync the same group', async () => {
+  const syncRemoved = await setupRemoval();
+  const body = Uint8Array.of(0, 65);
+  const message = sealedNote(5, body, 32, smaller, bytes(17));
+  rows.push(
+    row(message, 1),
+    row(sealedNote(5, body, 33, smaller, bytes(17), outsider), 2)
+  );
+  await syncRemoved();
+  const stored = async () => (await readGroup(group))?.notes.map((n) => n.txId);
+  expect(await stored()).toEqual([message.id]);
+
+  rows.push(row(sealedNote(5, body, 34, smaller, bytes(17), outsider), 3));
+  await sync();
+  expect(await stored()).toEqual([message.id]);
+});
+
 it('accepts only signed members notes in force from the indexer and sends under the newest', async () => {
   await setup();
   install();

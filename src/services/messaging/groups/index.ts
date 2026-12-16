@@ -93,13 +93,6 @@ const initial = { id: null, round: null };
 const auth = (a: string) =>
   withMessagingDeadline(readAuthAddress(a, { fresh: true }), 'group signer');
 const position = ({ round, intra }: ChatKeyPosition) => ({ round, intra });
-function member(live: OpenGroup, n: GroupNote, account: string) {
-  const members = live.lists.at(n)?.list.members;
-  return (
-    members?.some((m) => m.account === n.sender) &&
-    members.some((m) => m.account === account)
-  );
-}
 function readBound(
   live: OpenGroup,
   input: Transaction | GroupNote,
@@ -867,8 +860,15 @@ class Reader {
     const accepts: GroupNote[] = [];
     let unknown = false;
     for (const note of notes) {
-      if (!member(live, note, account) || seen.has(note.txId)) continue;
+      if (seen.has(note.txId)) continue;
+      const members = live.lists.at(note)?.list.members;
+      if (!members?.some((m) => m.account === note.sender)) continue;
       seen.add(note.txId);
+      if (!members.some((m) => m.account === account)) {
+        // The shared cursor advances for every account on this device.
+        if (saving) accepted.push(note);
+        continue;
+      }
       const previous = cached.get(note.txId);
       if (
         previous &&
