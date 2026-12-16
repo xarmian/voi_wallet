@@ -147,9 +147,16 @@ jest.mock('@/utils/address', () => ({
 }));
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => () => null);
 jest.mock('@/services/envoi', () => ({}));
+let mockLocked = true;
+const mockUnlock = jest.fn(async (_address: string) => {
+  mockLocked = false;
+});
+jest.mock('@/components/ledger/LedgerPromptHost', () => () => null);
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
+    isLedgerChatKeyLocked: async () => mockLocked,
+    unlockLedgerChatKey: (address: string) => mockUnlock(address),
     getMessageFee: async () => 1000n,
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
@@ -199,7 +206,7 @@ const explanation =
   "Encrypted messaging needs the key that signs for this account on Voi, and that key isn't in this wallet.";
 const falconUnavailable = "This device can't use post-quantum accounts.";
 const ledgerText =
-  'Encrypted messaging is not available for Ledger accounts. Please switch to a standard account.';
+  'Your chat key comes from your Ledger. Approve one request on the device to read and send messages on this phone. Approve a chat key request only when Voi Wallet asks for it.';
 const errorText = 'Unable to verify messaging signer. Please try again.';
 beforeEach(() => {
   jest.clearAllMocks();
@@ -311,27 +318,28 @@ describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
       expect(view.getByText(explanation)).toBeTruthy();
     });
 
-    // Nothing after the screen stops a Ledger from being asked to sign.
     it.each<[string, AccountType, AccountType | undefined]>([
       ['the account', L, undefined],
       ['the signer of a STANDARD account', S, L],
       ['the signer of a WATCH account', W, L],
       ['the signer of another LEDGER', L, L],
-    ])('refuses a Ledger as %s', async (_name, type, authType) => {
-      hold(type, authType);
-      const view = await render(<Screen />);
-      assertCapability(view, Screen, false);
-      expect(view.queryByText(explanation)).toBeNull();
-      if (Screen === MessagesInboxScreen)
-        expect(view.getByText('Ledger Not Supported')).toBeTruthy();
-      else expect(view.getByText(ledgerText)).toBeTruthy();
-      if (Screen === NewMessageScreen)
-        expect(Alert.alert).toHaveBeenCalledWith(
-          'Ledger Not Supported',
-          expect.any(String),
-          expect.any(Array)
-        );
-    });
+    ])(
+      'unlocks a Ledger as %s only after a tap',
+      async (_name, type, authType) => {
+        hold(type, authType);
+        mockLocked = true;
+        const view = await render(<Screen />);
+        assertCapability(view, Screen, false);
+        expect(view.getByText(ledgerText)).toBeTruthy();
+        expect(mockUnlock).not.toHaveBeenCalled();
+        expect(view.queryByText('Ledger Not Supported')).toBeNull();
+        await fireEvent.press(view.getByText('Unlock with Ledger:false'));
+        expect(mockUnlock).toHaveBeenCalledWith('SOURCE');
+        assertCapability(view, Screen, true);
+        expect(view.queryByText(ledgerText)).toBeNull();
+        expect(Alert.alert).not.toHaveBeenCalled();
+      }
+    );
 
     it.each<[string, AccountType, AccountType | undefined]>([
       ['the account', S, undefined],

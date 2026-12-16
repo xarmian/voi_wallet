@@ -34,6 +34,7 @@ import {
   assertUsableSecret,
   sealPrevious,
   type ChatKeyScheme,
+  type ChatKeyMethod,
   type RingKey,
 } from './chatKeys';
 import {
@@ -136,12 +137,14 @@ export async function buildRegistrationGroup({
   auth,
   next,
   scheme,
+  method,
   prev,
 }: {
   account: string;
   auth: string;
   next: RingKey;
   scheme: ChatKeyScheme;
+  method?: ChatKeyMethod;
   prev?: RingKey;
 }): Promise<BuiltRegistration> {
   const networkId = messagingNetworkId();
@@ -156,7 +159,7 @@ export async function buildRegistrationGroup({
   assertActiveNetwork(networkId);
   assertUsableSecret(next.secretKey);
 
-  const content = { m: scheme, pk: next.pk, auth, prev: sealed };
+  const content = { m: method ?? scheme, pk: next.pk, auth, prev: sealed };
   const notes = [
     createKeyRegistrationNote(next.publicKey),
     KEY_REGISTRATION_PREFIX_V3 +

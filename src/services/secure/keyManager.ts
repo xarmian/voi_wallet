@@ -10,6 +10,8 @@ import {
 } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
 import { getRekeyStateStrict } from '@/store/walletStore';
+import { withLedgerActivity } from '@/services/ledger/activity';
+import type { LedgerAuthRequest } from '@/services/ledger/authRequest';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import type { LedgerDeviceInfo } from '@/services/ledger/transport';
@@ -151,6 +153,20 @@ function rethrowIfSigningAborted(error: unknown, signal?: AbortSignal): void {
 }
 
 export class SecureKeyManager {
+  static async signLedgerChatAuth(
+    ledger: LedgerAccountMetadata,
+    request: LedgerAuthRequest,
+    signal?: AbortSignal
+  ): Promise<Uint8Array> {
+    throwIfSigningAborted(signal);
+    return withLedgerActivity('chat-key', ledger.deviceId, async () => {
+      await this.ensureLedgerDeviceReady(ledger, signal);
+      throwIfSigningAborted(signal);
+      if (!AppLockSignal.isUnlocked()) throw Error('Your wallet is locked');
+      return ledgerAlgorandService.signAuthRequest(request);
+    });
+  }
+
   static async signGroupApproval(
     {
       txns,
@@ -536,20 +552,26 @@ export class SecureKeyManager {
       if (route.kind === 'ledger' && route.viaRekey) {
         try {
           throwIfSigningAborted(signal);
-          await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
+          return await withLedgerActivity(
+            'sign',
+            route.ledgerAccount.deviceId,
+            async () => {
+              await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
 
-          if (!transaction) {
-            throw new Error('Transaction is null or undefined');
-          }
+              if (!transaction) {
+                throw new Error('Transaction is null or undefined');
+              }
 
-          // No await between this check and the device request.
-          throwIfSigningAborted(signal);
-          const result = await ledgerAlgorandService.signTransaction({
-            transaction: transaction as Transaction | Uint8Array,
-            derivationIndex: route.ledgerAccount.derivationIndex,
-            signerAddress: route.signerAddress,
-          });
-          return result.signedTransaction;
+              // No await between this check and the device request.
+              throwIfSigningAborted(signal);
+              const result = await ledgerAlgorandService.signTransaction({
+                transaction: transaction as Transaction | Uint8Array,
+                derivationIndex: route.ledgerAccount.derivationIndex,
+                signerAddress: route.signerAddress,
+              });
+              return result.signedTransaction;
+            }
+          );
         } catch (error) {
           rethrowIfSigningAborted(error, signal);
           throw error;
@@ -561,21 +583,27 @@ export class SecureKeyManager {
         try {
           throwIfSigningAborted(signal);
           // Attempt to ensure the device is ready; if not connected, this will try to discover and connect.
-          await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
+          return await withLedgerActivity(
+            'sign',
+            route.ledgerAccount.deviceId,
+            async () => {
+              await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
 
-          if (!transaction) {
-            throw new Error('Transaction is null or undefined');
-          }
+              if (!transaction) {
+                throw new Error('Transaction is null or undefined');
+              }
 
-          // No await between this check and the device request.
-          throwIfSigningAborted(signal);
-          const result = await ledgerAlgorandService.signTransaction({
-            transaction: transaction as Transaction | Uint8Array,
-            derivationIndex: route.ledgerAccount.derivationIndex,
-            signerAddress: route.signerAddress,
-          });
+              // No await between this check and the device request.
+              throwIfSigningAborted(signal);
+              const result = await ledgerAlgorandService.signTransaction({
+                transaction: transaction as Transaction | Uint8Array,
+                derivationIndex: route.ledgerAccount.derivationIndex,
+                signerAddress: route.signerAddress,
+              });
 
-          return result.signedTransaction;
+              return result.signedTransaction;
+            }
+          );
         } catch (error) {
           console.error('Ledger Signing Error:', redactError(error));
 

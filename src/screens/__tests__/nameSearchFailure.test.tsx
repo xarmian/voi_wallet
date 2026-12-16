@@ -59,6 +59,7 @@ jest.mock('../social/useMessagingSigner', () => ({
 jest.mock('../social/MessagingSignerNotice', () => ({
   MessagingSignerNotice: () => null,
 }));
+jest.mock('@/components/ledger/LedgerPromptHost', () => () => null);
 let mockRouteParams: { initialQuery?: string } | undefined;
 jest.mock('@react-navigation/native', () => {
   const navigation = { navigate: () => {}, goBack: () => {} };

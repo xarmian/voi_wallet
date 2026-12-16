@@ -333,6 +333,21 @@ async function checkRegistration(
   return result;
 }
 
+/** A claimed signer only counts when its transaction proves it. */
+export async function newestValidRegistration(
+  { v3 }: ChatKeyRecords,
+  signer: string,
+  method: string,
+  epoch: number
+): Promise<V3Record | undefined> {
+  for (const record of v3) {
+    if (record.auth !== signer || record.m !== method) continue;
+    const txn = transactions.get(record);
+    if (txn && (await checkRegistration(txn, signer, epoch)) === 'valid')
+      return record;
+  }
+}
+
 /**
  * Whether an account can be encrypted to, and with which key.
  *

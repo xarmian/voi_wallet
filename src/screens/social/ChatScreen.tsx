@@ -32,6 +32,7 @@ import { ChatKeyBanner, type KeyCheck } from './ChatKeyBanner';
 import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
 import { useOlderMessages } from './useOlderMessages';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import {
   ChatKeyOutOfDateError,
@@ -501,6 +502,7 @@ function Chat() {
 
   const chatContent = (
     <SafeAreaView style={styles.container} edges={['top']}>
+      <LedgerPromptHost />
       <UniversalHeader
         title={displayName}
         subtitle={

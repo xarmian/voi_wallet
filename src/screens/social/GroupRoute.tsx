@@ -24,6 +24,7 @@ import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { useMessagingSigner } from './useMessagingSigner';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import { useMessagingSession } from './useMessagingSession';
 
@@ -91,6 +92,7 @@ function SignedGroup({
   return (
     <NFTBackground>
       <SafeAreaView style={styles.fill} edges={['top']}>
+        <LedgerPromptHost />
         {!ready && (
           <>
             <UniversalHeader

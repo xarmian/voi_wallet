@@ -83,6 +83,18 @@ export async function findOwnKeySigner(
   return undefined;
 }
 
+export function findLedgerSigner(
+  address: string,
+  accounts: readonly AccountMetadata[]
+): LedgerAccountMetadata | undefined {
+  const target = address.toUpperCase();
+  return accounts.find(
+    (account): account is LedgerAccountMetadata =>
+      account.type === AccountType.LEDGER &&
+      account.address.toUpperCase() === target
+  );
+}
+
 /**
  * The post-quantum record that signs AS `address`: a FALCON record at that
  * address (a positive type check, case-insensitive). No key is probed: a

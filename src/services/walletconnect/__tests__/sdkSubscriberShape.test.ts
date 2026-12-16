@@ -248,14 +248,12 @@ describe('installed WalletConnect SDK, the fields the wipe purge writes', () => 
         expect(store).toMatch(
           new RegExp(`public ${name}: IAuth\\["${name}"\\];`)
         );
-      for (const [file, cls] of [
-        ['controllers/authKey.ts', 'AuthKey'],
-        ['controllers/authPairingTopic.ts', 'AuthPairingTopic'],
-        ['controllers/authRequest.ts', 'AuthRequest'],
-      ])
+      for (const cls of ['AuthKey', 'AuthPairingTopic', 'AuthRequest']) {
+        const file = `controllers/${cls[0].toLowerCase()}${cls.slice(1)}.ts`;
         expect(sdkSource(SIGN, file)).toMatch(
           new RegExp(`export class ${cls} extends Store<`)
         );
+      }
     });
   });
 });
