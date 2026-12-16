@@ -27,8 +27,9 @@ const LIMIT = 12;
 const RECORD_BYTES = 64;
 const hash = (value: string) => sha256(utf8ToBytes(value)).subarray(0, 16);
 const generations = new Map<string, number>();
+let globalGeneration = 0;
 export function ledgerChatKeyGeneration(account: string): number {
-  return generations.get(bytesToHex(hash(account))) ?? 0;
+  return globalGeneration + (generations.get(bytesToHex(hash(account))) ?? 0);
 }
 
 const identity = (account: string, auth: string) =>
@@ -204,4 +205,12 @@ export function forgetLedgerChatKeys(account: string): Promise<void> {
   const id = bytesToHex(hash(account));
   generations.set(id, (generations.get(id) ?? 0) + 1);
   return update(account);
+}
+
+export function forgetAllLedgerChatKeys(): Promise<void> {
+  // Invalidate outstanding approvals even for accounts with no cached key yet.
+  globalGeneration++;
+  return serialize(() =>
+    bounded(secureStorage.deleteItem(LEDGER_CHAT_STORAGE_KEY))
+  );
 }

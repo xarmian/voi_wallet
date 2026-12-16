@@ -8,6 +8,8 @@ import {
 } from '../../ledger/authRequest';
 import { requestLedgerChatKey } from '../ledgerChatKey';
 import { secureStorage } from '@/platform';
+import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
+import type { createTask478Platform } from '../../secure/__tests__/fixtures/task478Platform';
 import { SessionKeyVault } from '@/services/secure/SessionKeyVault';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { SECURE_LEFTOVER_KEYS } from '@/services/wipe/allowList';
@@ -28,30 +30,29 @@ jest.mock('@/services/secure/keyManager', () => ({
 }));
 jest.mock('../registration', () => ({ awaitedRegistration: () => undefined }));
 
-const mockItems = new Map<string, string>();
-jest.mock('@/platform', () => ({
-  crypto: {
-    getRandomBytes: async (n: number) =>
-      Uint8Array.from(require('crypto').randomBytes(n)),
-  },
-  secureStorage: {
-    getItem: jest.fn(async (k: string) => mockItems.get(k) ?? null),
-    setItem: async (k: string, v: string) => {
-      mockItems.set(k, v);
-    },
-    deleteItem: async (k: string) => {
-      mockItems.delete(k);
-    },
-  },
-}));
+jest.mock('@/platform', () => {
+  const platform =
+    require('../../secure/__tests__/fixtures/task478Platform').createTask478Platform();
+  platform.secureStorage.getItem = jest.fn(platform.secureStorage.getItem);
+  return platform;
+});
+jest.mock('react-native-quick-crypto', () => {
+  const { pbkdf2, scrypt } = require('crypto');
+  return { pbkdf2, scrypt };
+});
+const platform =
+  jest.requireMock<ReturnType<typeof createTask478Platform>>('@/platform');
+const mockItems = platform.__secure;
 const name = 'voi_ledger_chat_keys';
+const pin = '123456';
+const nextPin = '654321';
 const secret = Uint8Array.from({ length: 32 }, (_, i) => i + 3);
 const write = (account = 'a', auth = 'b') =>
   writeLedgerChatKey(account, auth, secret, ledgerChatKeyGeneration(account));
 beforeEach(() => {
-  mockItems.clear();
+  platform.__reset();
   AppLockSignal.setUnlocked(true);
-  SessionKeyVault.set('1234', 'pin');
+  SessionKeyVault.set(pin, 'pin');
 });
 afterEach(() => SessionKeyVault.clear());
 it('uses a single wrapped item on the secure wipe list', async () => {
@@ -105,8 +106,7 @@ it('does not write across a wipe', async () => {
   expect(mockItems.size).toBe(0);
 });
 
-it('keeps a late device reply from restoring a forgotten account', async () => {
-  await write(b.addr, a.addr);
+async function pendingUnlock() {
   const started = deferred();
   const reply = deferred();
   mockSign.mockImplementation(async (_, request: LedgerAuthRequest) => {
@@ -127,6 +127,12 @@ it('keeps a late device reply from restoring a forgotten account', async () => {
     ledger,
   });
   await started.promise;
+  return { reply, unlock };
+}
+
+it('keeps a late device reply from restoring a forgotten account', async () => {
+  await write(b.addr, a.addr);
+  const { reply, unlock } = await pendingUnlock();
   await forgetLedgerChatKeys(a.addr);
   const before = mockItems.get(name);
   reply.resolve();
@@ -134,6 +140,77 @@ it('keeps a late device reply from restoring a forgotten account', async () => {
   expect(await hasLedgerChatKey(a.addr, a.addr)).toBe(false);
   expect(await hasLedgerChatKey(b.addr, a.addr)).toBe(true);
   expect(mockItems.get(name) === before).toBe(true);
+});
+
+it('removes a leftover cache when setup commits with the vault locked', async () => {
+  await write();
+  SessionKeyVault.clear();
+  expect(mockItems.has(name)).toBe(true);
+  await AccountSecureStorage.setupPin(nextPin);
+  expect(mockItems.has(name)).toBe(false);
+});
+
+describe('Ledger cache across credential changes', () => {
+  beforeEach(async () => {
+    await AccountSecureStorage.setupPin(pin);
+    await write();
+    expect(mockItems.has(name)).toBe(true);
+  });
+
+  it.each([
+    ['pin', nextPin],
+    ['passphrase', 'a test passphrase'],
+  ] as const)(
+    'deletes the cache after changing to a %s',
+    async (source, next) => {
+      await AccountSecureStorage.changePin(pin, next, source);
+      expect(mockItems.has(name)).toBe(false);
+    }
+  );
+
+  it('retains the cache when the credential write fails', async () => {
+    const before = mockItems.get(name);
+    platform.__state.fault = (op, key) =>
+      op === 'secure.set' && key === 'voi_wallet_pin' ? 'reject' : undefined;
+    await expect(
+      AccountSecureStorage.changePin(pin, nextPin)
+    ).rejects.toThrow();
+    expect(mockItems.get(name) === before).toBe(true);
+  });
+
+  it('retains the cache across a lock and unlock', async () => {
+    const before = mockItems.get(name);
+    SessionKeyVault.clear();
+    expect(mockItems.get(name) === before).toBe(true);
+    SessionKeyVault.set(pin, 'pin');
+    expect(await hasLedgerChatKey('a', 'b')).toBe(true);
+  });
+
+  it('discards a device reply pending across a PIN change', async () => {
+    const { reply, unlock } = await pendingUnlock();
+    await AccountSecureStorage.changePin(pin, nextPin);
+    platform.__state.writes.length = 0;
+    reply.resolve();
+    (await unlock).secretKey.fill(0);
+    expect(platform.__state.writes.some(({ key }) => key === name)).toBe(false);
+    expect(mockItems.has(name)).toBe(false);
+  });
+
+  it('logs only the error kind and keeps the new PIN if deletion fails', async () => {
+    platform.__state.fault = (op, key) =>
+      op === 'secure.delete' && key === name ? 'reject' : undefined;
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await AccountSecureStorage.changePin(pin, nextPin);
+      expect(await AccountSecureStorage.verifyPin(nextPin)).toBe(true);
+      expect(warn).toHaveBeenCalledWith(
+        'Ledger chat key cache deletion failed',
+        'Error'
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
 it('invalidates queued writes immediately for only the forgotten account', async () => {

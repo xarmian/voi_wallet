@@ -33,6 +33,13 @@ it.each([
     'unlockLedgerChatKey',
     ['screens/social/useMessagingSigner.ts', 'services/messaging/index.ts'],
   ],
+  [
+    'forgetAllLedgerChatKeys',
+    [
+      'services/messaging/ledgerChatKeyCache.ts',
+      'services/secure/AccountSecureStorage.ts',
+    ],
+  ],
   ['voi-wallet:chat-key', ['services/messaging/ledgerChatKey.ts']],
   ['Ledger Not Supported', []],
   ['Encrypted messaging is not available for Ledger accounts', []],
