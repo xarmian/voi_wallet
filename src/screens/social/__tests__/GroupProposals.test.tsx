@@ -1001,3 +1001,13 @@ it('allows a Ledger member to approve and shows a rejection from the device', as
     unregister();
   }
 });
+
+it('dismisses a canceled Ledger approval without an alert', () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    require('../useGroupProposals').paymentError(Error('Signing cancelled'));
+    expect(alert).not.toHaveBeenCalled();
+  } finally {
+    alert.mockRestore();
+  }
+});

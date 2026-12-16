@@ -137,7 +137,11 @@ async function succeeds(count: number) {
   expect(key.secretKey.some(Boolean)).toBe(true);
   key.secretKey.fill(0);
 }
-it('checks determinism before saving the first key', async () => succeeds(2));
+it('requests a repeat approval only for the determinism check', async () => {
+  await succeeds(2);
+  expect(mockSign.mock.calls[0][3] ?? 'first').toBe('first');
+  expect(mockSign.mock.calls[1][3]).toBe('repeat');
+});
 it('accepts a valid registration with one approval', async () => {
   register(pk);
   await succeeds(1);

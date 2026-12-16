@@ -1,6 +1,13 @@
 import { errorKind } from '@/utils/logRedaction';
+import { ledgerTransportService } from './transport';
 
-type Activity = Readonly<{ kind: 'chat-key' | 'sign'; deviceId: string }>;
+export type LedgerActivityStep = 'first' | 'repeat';
+type Activity = Readonly<{
+  kind: 'chat-key' | 'sign';
+  deviceId: string;
+  step: LedgerActivityStep;
+  cancel: () => void;
+}>;
 let current: Activity | null = null;
 const listeners = new Set<() => void>();
 export const getLedgerActivity = () => current;
@@ -24,13 +31,28 @@ function publish(activity: Activity | null) {
 export async function withLedgerActivity<T>(
   kind: Activity['kind'],
   deviceId: string,
-  fn: () => Promise<T>
+  fn: (signal: AbortSignal) => Promise<T>,
+  outerSignal?: AbortSignal,
+  step: LedgerActivityStep = 'first'
 ): Promise<T> {
-  const activity = Object.freeze({ kind, deviceId });
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const activity = Object.freeze({ kind, deviceId, step, cancel });
+  const disconnect = () => {
+    if (current !== activity) return;
+    void ledgerTransportService.disconnect().catch((error) => {
+      console.warn('Ledger disconnect failed', errorKind(error));
+    });
+  };
+  controller.signal.addEventListener('abort', disconnect, { once: true });
+  outerSignal?.addEventListener('abort', cancel);
   try {
     publish(activity);
-    return await fn();
+    if (outerSignal?.aborted) cancel();
+    return await fn(controller.signal);
   } finally {
+    outerSignal?.removeEventListener('abort', cancel);
+    controller.signal.removeEventListener('abort', disconnect);
     if (current === activity) publish(null);
   }
 }

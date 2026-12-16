@@ -5,7 +5,7 @@ import NewMessageScreen from '../NewMessageScreen';
 import ChatScreen from '../ChatScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
 import { getRekeyStateStrict } from '@/store/walletStore';
-import { AccountType } from '@/types/wallet';
+import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { useNetworkStore } from '@/store/networkStore';
@@ -148,7 +148,7 @@ jest.mock('@/utils/address', () => ({
 jest.mock('react-native-gesture-handler/ReanimatedSwipeable', () => () => null);
 jest.mock('@/services/envoi', () => ({}));
 let mockLocked = true;
-const mockUnlock = jest.fn(async (_address: string) => {
+const mockUnlock = jest.fn(async (_address: string, _signal?: AbortSignal) => {
   mockLocked = false;
 });
 jest.mock('@/components/ledger/LedgerPromptHost', () => () => null);
@@ -156,7 +156,8 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     isLedgerChatKeyLocked: async () => mockLocked,
-    unlockLedgerChatKey: (address: string) => mockUnlock(address),
+    unlockLedgerChatKey: (address: string, signal?: AbortSignal) =>
+      mockUnlock(address, signal),
     getMessageFee: async () => 1000n,
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
@@ -206,7 +207,7 @@ const explanation =
   "Encrypted messaging needs the key that signs for this account on Voi, and that key isn't in this wallet.";
 const falconUnavailable = "This device can't use post-quantum accounts.";
 const ledgerText =
-  'Your chat key comes from your Ledger. Approve one request on the device to read and send messages on this phone. Approve a chat key request only when Voi Wallet asks for it.';
+  'Your chat key comes from your Ledger. Approve its request on the device to read and send messages on this phone. The first time, your Ledger asks twice for the same request. Approve a chat key request only when Voi Wallet asks for it.';
 const errorText = 'Unable to verify messaging signer. Please try again.';
 beforeEach(() => {
   jest.clearAllMocks();
@@ -334,7 +335,10 @@ describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
         expect(mockUnlock).not.toHaveBeenCalled();
         expect(view.queryByText('Ledger Not Supported')).toBeNull();
         await fireEvent.press(view.getByText('Unlock with Ledger:false'));
-        expect(mockUnlock).toHaveBeenCalledWith('SOURCE');
+        expect(mockUnlock).toHaveBeenCalledWith(
+          'SOURCE',
+          expect.any(AbortSignal)
+        );
         assertCapability(view, Screen, true);
         expect(view.queryByText(ledgerText)).toBeNull();
         expect(Alert.alert).not.toHaveBeenCalled();
@@ -520,4 +524,32 @@ describe.each([
     );
     view.unmount();
   });
+});
+
+it('silently cancels an unlock and allows another attempt', async () => {
+  hold(L);
+  mockLocked = true;
+  mockUnlock.mockRejectedValueOnce(Error('Signing cancelled'));
+  const v = await render(<ChatScreen />);
+  await fireEvent.press(v.getByText('Unlock with Ledger:false'));
+  expect(Alert.alert).not.toHaveBeenCalled();
+  const rejection = new LedgerUserRejectedError('Rejected on Ledger');
+  mockUnlock.mockRejectedValueOnce(rejection);
+  await fireEvent.press(v.getByText('Unlock with Ledger:false'));
+  expect(Alert.alert).toHaveBeenCalledWith('Ledger', rejection.message);
+});
+
+it('aborts the pending unlock when the notice unmounts', async () => {
+  hold(L);
+  mockLocked = true;
+  mockUnlock.mockImplementationOnce(() => new Promise(() => {}));
+  const v = await render(<ChatScreen />);
+  await act(async () => {
+    void v.getByText('Unlock with Ledger:false').props.onPress();
+  });
+  const signal = mockUnlock.mock.calls[0][1]!;
+  expect(signal.aborted).toBe(false);
+  await v.unmount();
+  expect(signal.aborted).toBe(true);
+  expect(Alert.alert).not.toHaveBeenCalled();
 });

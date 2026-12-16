@@ -1,5 +1,11 @@
 import { LedgerUserRejectedError } from '@/types/wallet';
 
+export const SIGNING_CANCELED = 'Signing cancelled';
+
+export function isSigningCanceled(error: unknown): boolean {
+  return error instanceof Error && error.message === SIGNING_CANCELED;
+}
+
 const LEDGER_USER_REJECTED = 'LEDGER_USER_REJECTED';
 
 /**
@@ -17,7 +23,7 @@ const USER_REJECTION_MESSAGES: ReadonlySet<string> = new Set([
   'transaction rejected on ledger device',
   'action rejected on ledger device',
   'ledger device rejected the request',
-  'signing cancelled',
+  SIGNING_CANCELED.toLowerCase(),
 ]);
 
 function messageOf(error: unknown): string | null {

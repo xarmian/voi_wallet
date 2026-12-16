@@ -42,19 +42,29 @@ function ActivePrompt({
   }, []);
   if (!focused) return null;
   const chat = activity.kind === 'chat-key';
+  const repeat = chat && activity.step === 'repeat';
   return (
     <>
       <SigningPrompt
         visible={!connecting}
+        onCancel={activity.cancel}
         device={device}
         isAwaitingConfirmation={!!device?.connected}
         showConnectDeviceButton={!device?.connected}
         onConnectDevice={() => setConnecting(true)}
-        title={chat ? 'Confirm chat key on Ledger' : 'Confirm on Ledger'}
+        title={
+          repeat
+            ? 'Approve again on Ledger'
+            : chat
+              ? 'Confirm chat key on Ledger'
+              : 'Confirm on Ledger'
+        }
         message={
-          chat
-            ? `Your Ledger shows a request from ${LEDGER_CHAT_DOMAIN} for this account. Approve it only if the account on the device matches.`
-            : 'Review the transaction on your Ledger and approve it to continue.'
+          repeat
+            ? 'Approve the same request a second time. This checks that your Ledger gives the same chat key every time.'
+            : chat
+              ? `Your Ledger shows a request from ${LEDGER_CHAT_DOMAIN} for this account. Approve it only if the account on the device matches.`
+              : 'Review the transaction on your Ledger and approve it to continue.'
         }
       />
       <LedgerConnectionModal

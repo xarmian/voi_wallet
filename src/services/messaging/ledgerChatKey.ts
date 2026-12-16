@@ -7,6 +7,7 @@ import {
   WRONG_ACCOUNT_COPY,
   type LedgerAuthRequest,
 } from '@/services/ledger/authRequest';
+import { SIGNING_CANCELED } from '@/services/auth/userRejection';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 import { LedgerAccountError, type LedgerAccountMetadata } from '@/types/wallet';
@@ -108,7 +109,7 @@ export async function requestLedgerChatKey({
   let locked = !AppLockSignal.isUnlocked();
   const check = () => {
     if (locked || wipedSince(epoch)) throw Error('Your wallet is locked');
-    if (signal?.aborted) throw Error('Signing canceled');
+    if (signal?.aborted) throw Error(SIGNING_CANCELED);
   };
   check();
   if (ledger.address !== auth)
@@ -124,10 +125,8 @@ export async function requestLedgerChatKey({
     // Keep the signing manager out of cache-only reads.
     const { SecureKeyManager } = await import('@/services/secure/keyManager');
     check();
-    const sign = () =>
-      SecureKeyManager.signLedgerChatAuth(ledger, request, signal);
     try {
-      sig1 = await sign();
+      sig1 = await SecureKeyManager.signLedgerChatAuth(ledger, request, signal);
       check();
       if (
         !verifyEd25519(
@@ -146,7 +145,12 @@ export async function requestLedgerChatKey({
       if (registered !== undefined) {
         if (registered !== key.pk) throw new LedgerChatKeyMismatchError();
       } else {
-        sig2 = await sign();
+        sig2 = await SecureKeyManager.signLedgerChatAuth(
+          ledger,
+          request,
+          signal,
+          'repeat'
+        );
         check();
         if (!nacl.verify(sig1, sig2)) throw new LedgerNotDeterministicError();
       }

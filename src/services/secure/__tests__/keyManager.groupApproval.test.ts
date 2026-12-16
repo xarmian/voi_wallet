@@ -1,4 +1,4 @@
-import '../../messaging/groups/__tests__/reads';
+import { deferred } from '../../messaging/groups/__tests__/reads';
 import algosdk from 'algosdk';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { ledgerTransportService } from '@/services/ledger/transport';
@@ -291,7 +291,11 @@ describe('Ledger approvals', () => {
     device = jest
       .spyOn(ledgerAlgorandService, 'signTransaction')
       .mockImplementation(async ({ transaction }) => {
-        expect(getLedgerActivity()).toEqual({ kind: 'sign', deviceId: 'dev' });
+        expect(getLedgerActivity()).toMatchObject({
+          kind: 'sign',
+          deviceId: 'dev',
+          step: 'first',
+        });
         if (lock) AppLockSignal.setUnlocked(false);
         return {
           signature: nacl.sign.detached(
@@ -336,6 +340,23 @@ describe('Ledger approvals', () => {
     lock = true;
     await expect(sign({ ...input, txns: funded() })).rejects.toThrow(/locked/);
     expect(device).toHaveBeenCalledTimes(1);
+  });
+  it('cancels a stalled approval without returning partial signatures', async () => {
+    const started = deferred();
+    const txns = funded();
+    device
+      .mockImplementationOnce(async () => ({
+        signature: nacl.sign.detached(txns[0].bytesToSign(), a.sk),
+      }))
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return new Promise(() => {});
+      });
+    const result = sign({ ...input, txns });
+    await started.promise;
+    getLedgerActivity()!.cancel();
+    await expect(result).rejects.toThrow(/^Signing cancelled$/);
+    expect(device).toHaveBeenCalledTimes(2);
   });
   it('never asks the device after an abort', async () => {
     const controller = new AbortController();

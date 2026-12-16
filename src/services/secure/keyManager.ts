@@ -10,7 +10,10 @@ import {
 } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
 import { getRekeyStateStrict } from '@/store/walletStore';
-import { withLedgerActivity } from '@/services/ledger/activity';
+import {
+  withLedgerActivity,
+  type LedgerActivityStep,
+} from '@/services/ledger/activity';
 import {
   WRONG_ACCOUNT_COPY,
   type LedgerAuthRequest,
@@ -39,7 +42,10 @@ import {
   findOwnKeySigner,
 } from '@/services/wallet/ownKeyCustody';
 import { redactError } from '@/utils/logRedaction';
-import { isUserRejection } from '@/services/auth/userRejection';
+import {
+  isUserRejection,
+  SIGNING_CANCELED,
+} from '@/services/auth/userRejection';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import {
   consumeFreshAuth,
@@ -136,39 +142,68 @@ function genesisHashOf(networkId: NetworkId): string | undefined {
   return findNetworkConfig(networkId)?.genesisHash;
 }
 
-/**
- * Throw the cancel error once `signal` is aborted. The message is the one
- * isUserRejection recognises, so a cancelled signing reads as a user cancel.
- */
 function throwIfSigningAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new Error('Signing cancelled');
+  if (signal?.aborted) throw new Error(SIGNING_CANCELED);
 }
 
-/**
- * Once `signal` is aborted, rethrow a failure as the cancel (a cancelled
- * connect rejects with 'Connection cancelled'). A rejection on the device, or
- * the cancel itself, is rethrown unchanged, so a device reject still reads as
- * the user's own reject.
- */
 function rethrowIfSigningAborted(error: unknown, signal?: AbortSignal): void {
   if (!signal?.aborted) return;
   if (isUserRejection(error)) throw error;
-  throw new Error('Signing cancelled');
+  throw new Error(SIGNING_CANCELED);
+}
+
+// The transport can stay pending after disconnect. Discard any late secret.
+async function awaitLedger<T>(
+  signal: AbortSignal,
+  start: () => Promise<T>,
+  discard?: (value: T) => void
+): Promise<T> {
+  throwIfSigningAborted(signal);
+  const pending = start();
+  let abort!: () => void;
+  const canceled = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error(SIGNING_CANCELED));
+  });
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort);
+  try {
+    const result = await Promise.race([pending, canceled]);
+    throwIfSigningAborted(signal);
+    return result;
+  } catch (error) {
+    if (signal.aborted && discard) void pending.then(discard, () => {});
+    rethrowIfSigningAborted(error, signal);
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 export class SecureKeyManager {
   static async signLedgerChatAuth(
     ledger: LedgerAccountMetadata,
     request: LedgerAuthRequest,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    step?: LedgerActivityStep
   ): Promise<Uint8Array> {
     throwIfSigningAborted(signal);
-    return withLedgerActivity('chat-key', ledger.deviceId, async () => {
-      await this.ensureLedgerDeviceReady(ledger, signal);
-      throwIfSigningAborted(signal);
-      if (!AppLockSignal.isUnlocked()) throw Error('Your wallet is locked');
-      return ledgerAlgorandService.signAuthRequest(request);
-    });
+    return withLedgerActivity(
+      'chat-key',
+      ledger.deviceId,
+      async (active) => {
+        await awaitLedger(active, () =>
+          this.ensureLedgerDeviceReady(ledger, active)
+        );
+        if (!AppLockSignal.isUnlocked()) throw Error('Your wallet is locked');
+        return awaitLedger(
+          active,
+          () => ledgerAlgorandService.signAuthRequest(request),
+          (signature) => signature.fill(0)
+        );
+      },
+      signal,
+      step
+    );
   }
 
   static async signGroupApproval(
@@ -310,31 +345,40 @@ export class SecureKeyManager {
     ledger: LedgerAccountMetadata,
     signal?: AbortSignal
   ): Promise<Uint8Array[]> {
-    const check = () => {
+    const check = (current?: AbortSignal) => {
+      throwIfSigningAborted(current);
       if (!AppLockSignal.isUnlocked()) throw Error('Wallet locked');
-      throwIfSigningAborted(signal);
     };
-    check();
+    check(signal);
     const pk = algosdk.decodeAddress(ledger.address).publicKey;
-    return withLedgerActivity('sign', ledger.deviceId, async () => {
-      await this.ensureLedgerDeviceReady(ledger, signal);
-      const signatures: Uint8Array[] = [];
-      for (const transaction of txns) {
-        check();
-        const { signature } = await ledgerAlgorandService.signTransaction({
-          transaction,
-          derivationIndex: ledger.derivationIndex,
-        });
-        if (!verifyEd25519(transaction.bytesToSign(), signature, pk))
-          throw new LedgerAccountError(
-            WRONG_ACCOUNT_COPY,
-            'LEDGER_WRONG_ACCOUNT'
+    return withLedgerActivity(
+      'sign',
+      ledger.deviceId,
+      async (active) => {
+        await awaitLedger(active, () =>
+          this.ensureLedgerDeviceReady(ledger, active)
+        );
+        const signatures: Uint8Array[] = [];
+        for (const transaction of txns) {
+          check(active);
+          const { signature } = await awaitLedger(active, () =>
+            ledgerAlgorandService.signTransaction({
+              transaction,
+              derivationIndex: ledger.derivationIndex,
+            })
           );
-        signatures.push(signature);
-      }
-      check();
-      return signatures;
-    });
+          if (!verifyEd25519(transaction.bytesToSign(), signature, pk))
+            throw new LedgerAccountError(
+              WRONG_ACCOUNT_COPY,
+              'LEDGER_WRONG_ACCOUNT'
+            );
+          signatures.push(signature);
+        }
+        check(active);
+        return signatures;
+      },
+      signal
+    );
   }
 
   /**
@@ -543,11 +587,8 @@ export class SecureKeyManager {
    * Sign transaction with secure key access
    * Handles rekeyed accounts by using the auth address's private key
    * @param networkId - Optional network ID to check network-specific rekey status
-   * @param signal - Optional cancel signal. On a Ledger route, once it is
-   *   aborted no device connect and no device signature is started, a device
-   *   connect this call is awaiting is cancelled, and the call rejects with
-   *   'Signing cancelled'. A device signature already under way is not
-   *   stopped here.
+   * @param signal - Aborting a Ledger operation ends the wait and disconnects
+   *   the device if this signing is still current.
    * @param opts - A falcon route signs only with the post-quantum opt-in, which
    *   only the supported paths pass. Without it, or for a fee below
    *   FALCON_FEE_MULTIPLIER x the network minimum fee, the call refuses before
@@ -580,85 +621,48 @@ export class SecureKeyManager {
         throw new Error(route.reason);
       }
 
-      // Before both Ledger branches: a Falcon signer's entropy never reaches
-      // ed25519 or Ledger code.
+      // A Falcon signer's entropy never reaches ed25519 or Ledger code.
       if (route.kind === 'falcon') {
         return await this.signFalcon(transaction, route, pin, networkId, opts);
       }
 
-      // Rekeyed to a Ledger auth account.
-      if (route.kind === 'ledger' && route.viaRekey) {
-        try {
-          throwIfSigningAborted(signal);
-          return await withLedgerActivity(
-            'sign',
-            route.ledgerAccount.deviceId,
-            async () => {
-              await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
-
-              if (!transaction) {
-                throw new Error('Transaction is null or undefined');
-              }
-
-              // No await between this check and the device request.
-              throwIfSigningAborted(signal);
-              const result = await ledgerAlgorandService.signTransaction({
-                transaction: transaction as Transaction | Uint8Array,
-                derivationIndex: route.ledgerAccount.derivationIndex,
-                signerAddress: route.signerAddress,
-              });
-              return result.signedTransaction;
-            }
-          );
-        } catch (error) {
-          rethrowIfSigningAborted(error, signal);
-          throw error;
-        }
-      }
-
-      // Handle Ledger accounts
       if (route.kind === 'ledger') {
-        try {
-          throwIfSigningAborted(signal);
-          // Attempt to ensure the device is ready; if not connected, this will try to discover and connect.
-          return await withLedgerActivity(
-            'sign',
-            route.ledgerAccount.deviceId,
-            async () => {
-              await this.ensureLedgerDeviceReady(route.ledgerAccount, signal);
-
-              if (!transaction) {
+        throwIfSigningAborted(signal);
+        const ledger = route.ledgerAccount;
+        return await withLedgerActivity(
+          'sign',
+          ledger.deviceId,
+          async (active) => {
+            try {
+              await awaitLedger(active, () =>
+                this.ensureLedgerDeviceReady(ledger, active)
+              );
+              if (!transaction)
                 throw new Error('Transaction is null or undefined');
-              }
-
-              // No await between this check and the device request.
-              throwIfSigningAborted(signal);
-              const result = await ledgerAlgorandService.signTransaction({
-                transaction: transaction as Transaction | Uint8Array,
-                derivationIndex: route.ledgerAccount.derivationIndex,
-                signerAddress: route.signerAddress,
-              });
-
+              const result = await awaitLedger(active, () =>
+                ledgerAlgorandService.signTransaction({
+                  transaction: transaction as Transaction | Uint8Array,
+                  derivationIndex: ledger.derivationIndex,
+                  signerAddress: route.signerAddress,
+                })
+              );
               return result.signedTransaction;
+            } catch (error) {
+              rethrowIfSigningAborted(error, active);
+              if (route.viaRekey) throw error;
+              console.error('Ledger Signing Error:', redactError(error));
+              if (
+                error instanceof LedgerDeviceNotConnectedError ||
+                error instanceof LedgerAccountError
+              )
+                throw error;
+              throw new LedgerAccountError(
+                `Failed to sign transaction with Ledger device: ${error instanceof Error ? error.message : 'Unknown error'}`
+              );
             }
-          );
-        } catch (error) {
-          console.error('Ledger Signing Error:', redactError(error));
-
-          // A cancelled signing surfaces as the cancel, never as a device
-          // failure.
-          rethrowIfSigningAborted(error, signal);
-          // Normalize to LedgerAccountError for unexpected issues; known types propagate
-          if (error instanceof LedgerDeviceNotConnectedError) {
-            throw error;
-          }
-          if (error instanceof LedgerAccountError) {
-            throw error;
-          }
-          throw new LedgerAccountError(
-            `Failed to sign transaction with Ledger device: ${error instanceof Error ? error.message : 'Unknown error'}`
-          );
-        }
+          },
+          signal
+        );
       }
 
       // Get the private key for the signing address

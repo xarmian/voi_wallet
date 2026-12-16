@@ -16,6 +16,7 @@ import {
 } from '@/services/messaging/groups/proposalShape';
 import type { ProposalNote } from '@/services/messaging/groups/types';
 import { MessageFeeChangedError } from '@/services/messaging/types';
+import { isSigningCanceled } from '@/services/auth/userRejection';
 import { FreshAuthError } from '@/services/secure/freshAuth';
 import { isPostQuantumRecord } from '@/services/secure/falcon/postQuantum';
 import {
@@ -263,7 +264,11 @@ export function paymentError(
     Alert.alert(pending.title, pending.message);
     return;
   }
-  if (error instanceof FreshAuthError && error.code === 'cancelled') return;
+  if (
+    isSigningCanceled(error) ||
+    (error instanceof FreshAuthError && error.code === 'cancelled')
+  )
+    return;
   if (error instanceof LedgerAccountError) {
     Alert.alert('Group payment', error.message);
     return;
