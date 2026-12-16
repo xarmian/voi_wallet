@@ -6185,6 +6185,10 @@ export class AccountSecureStorage {
       // TASK-574: an unknown outcome is not a plain failure; it passes through
       // unwrapped so the caller can tell the two apart.
       if (error instanceof PinChangeOutcomeUnknownError) {
+        // The NEW secret may be live, so the Ledger cache may sit under the old
+        // one. Drop it (the device can re-derive it). Not awaited: a failing
+        // secure store must not keep the caller from locking.
+        void this.clearLedgerChatKeysAfterSecretChange();
         throw error;
       }
       throw new AccountStorageError(

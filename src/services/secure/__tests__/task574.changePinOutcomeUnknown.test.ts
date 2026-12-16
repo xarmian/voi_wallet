@@ -113,6 +113,7 @@ import {
   AccountStorageError,
   PinChangeOutcomeUnknownError,
 } from '@/types/wallet';
+import * as ledgerChatKeyCache from '@/services/messaging/ledgerChatKeyCache';
 import { AccountSecureStorage } from '../AccountSecureStorage';
 import { SessionKeyVault } from '../SessionKeyVault';
 import { markPinSetupPending } from '../pinSetupPending';
@@ -376,6 +377,39 @@ describe('TASK-574: a PIN change whose credential outcome is unknown', () => {
     });
     mockPlatform.__ctl.credWrite = null;
     expect(await AccountSecureStorage.verifyPin(OLD_PIN)).toBe(true);
+  });
+
+  it('(k) an unknown outcome drops the Ledger chat key cache (the new PIN may be live)', async () => {
+    const forget = jest
+      .spyOn(ledgerChatKeyCache, 'forgetAllLedgerChatKeys')
+      .mockResolvedValue(undefined);
+    try {
+      await withOldPin();
+      forget.mockClear(); // setupPin clears the cache too
+      mockPlatform.__ctl.credWrite = 'land-then-throw';
+      mockPlatform.__ctl.pinReadThrowsAfterCred = true;
+      expect(await rejection()).toBeInstanceOf(PinChangeOutcomeUnknownError);
+      expect(forget).toHaveBeenCalledTimes(1);
+    } finally {
+      forget.mockRestore();
+    }
+  });
+
+  it('(l) a plain failure keeps the Ledger chat key cache', async () => {
+    const forget = jest
+      .spyOn(ledgerChatKeyCache, 'forgetAllLedgerChatKeys')
+      .mockResolvedValue(undefined);
+    try {
+      await withOldPin();
+      forget.mockClear(); // setupPin clears the cache too
+      mockPlatform.__ctl.credWrite = 'throw';
+      const error = await rejection();
+      expect(error).toBeInstanceOf(AccountStorageError);
+      expect(error).not.toBeInstanceOf(PinChangeOutcomeUnknownError);
+      expect(forget).not.toHaveBeenCalled();
+    } finally {
+      forget.mockRestore();
+    }
   });
 
   it('(f) the write throws and the read-back finds no credential: the plain failure, biometrics untouched', async () => {
