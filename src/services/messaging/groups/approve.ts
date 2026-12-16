@@ -177,6 +177,8 @@ export async function proposeToGroup(input: Draft, cap: FreshAuthCapability) {
   return postLocal(input, live, local);
 }
 
+export const PROPOSAL_DELAY_MS = 60_000;
+
 type NoteResult = { txId: string; confirmed: boolean };
 
 // Release the screen and its authentication capability at network handoff.
@@ -189,8 +191,8 @@ function atHandoff(
   const handedOff = new Promise<NoteResult>((resolve) => {
     release = resolve;
   });
-  const settled = send((txId, signed) => {
-    onSubmit(txId, signed);
+  const settled = send((txId, lastValid, signed) => {
+    onSubmit(txId, lastValid, signed);
     release({ txId, confirmed: false });
   });
   return Promise.race([handedOff, settled]);
@@ -230,14 +232,15 @@ function postLocal(
       plan.latest.note.txId !== signed.key
     )
       throw Error('Group changed');
+    submitted(signed.txId, signed.lastValid, signed);
     return signed.resubmit();
   }
   return atHandoff(
     async (submitted) => {
       try {
         const result = await send(submitted);
-        if (current()) {
-          local.txId = result.txId;
+        if (current() && local.status === 'posting') {
+          local.txId ??= result.txId;
           if (result.confirmed) {
             local.status = 'waiting';
             local.confirmedAt = Date.now();
@@ -247,7 +250,7 @@ function postLocal(
         }
         return result;
       } catch (error) {
-        if (current()) {
+        if (current() && local.submittedAt === undefined) {
           local.status = 'failed';
           if (error instanceof MessageFeeChangedError) local.maxFee = error.fee;
           publishProposals(account, live);
@@ -255,9 +258,12 @@ function postLocal(
         return { confirmed: false, txId: local.txId ?? '' };
       }
     },
-    (_, signed) => {
+    (txId, lastValid, signed) => {
       if (!current()) return;
-      local.signed = signed;
+      local.txId = txId;
+      local.lastValid = lastValid;
+      local.submittedAt = Date.now();
+      local.signed = signed && { txId, lastValid, ...signed };
       publishProposals(account, live);
     }
   );
@@ -270,15 +276,28 @@ export async function retryProposal(input: LocalAction) {
   const local = live?.localProposals.get(id);
   if (!live || local?.status !== 'failed' || !AppLockSignal.isUnlocked())
     return;
-  local.status = 'posting';
-  local.txId = undefined;
+  // A late response from the previous attempt cannot change this one.
+  const retry: LocalProposal = {
+    view: local.view,
+    proposal: local.proposal,
+    maxFee: local.maxFee,
+    signed: local.signed,
+    status: 'posting',
+  };
+  live.localProposals.set(id, retry);
   publishProposals(account, live);
-  return postLocal(input, live, local);
+  return postLocal(input, live, retry);
 }
 
 export function discardProposal({ account, group, id }: LocalAction) {
   const live = openGroupSession(account, group);
-  if (live?.localProposals.get(id)?.status !== 'failed') return;
+  const local = live?.localProposals.get(id);
+  if (!live || !local) return;
+  const delayed =
+    local.status === 'posting' &&
+    local.submittedAt !== undefined &&
+    Date.now() - local.submittedAt >= PROPOSAL_DELAY_MS;
+  if (local.status !== 'failed' && !delayed) return;
   live.localProposals.delete(id);
   publishProposals(account, live);
 }
@@ -297,9 +316,12 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
   const signatures = held ?? (await action.sign(state.view.txns, cap));
   action.check();
   pending.set(id, signatures);
-  function markApproved() {
+  let handedOff = false;
+  function markApproved(txId: string, lastValid?: bigint) {
+    handedOff = true;
     if (pending.get(id) !== signatures) return;
-    live.localApprovals.add(id);
+    pending.delete(id);
+    live.localApprovals.set(id, { txId, lastValid, signatures });
     publishProposals(account, live);
   }
   return atHandoff(async (submitted) => {
@@ -317,15 +339,10 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
         signal,
         submitted
       );
-      if (pending.get(id) === signatures) {
-        pending.delete(id);
-        live.localApprovals.add(id);
-        publishProposals(account, live);
-      }
+      if (!handedOff) markApproved(result.txId);
       return result;
     } catch (error) {
-      live.localApprovals.delete(id);
-      publishProposals(account, live);
+      if (!handedOff) publishProposals(account, live);
       throw error;
     }
   }, markApproved);

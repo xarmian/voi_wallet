@@ -108,7 +108,8 @@ async function sendGroupNote(
       onNetworkSubmit: () => {
         submitted = true;
         if (tracked) pending.set(id, payment);
-        else if (kind !== 'propose') onSubmit?.(payment.txId);
+        else if (kind !== 'propose')
+          onSubmit?.(payment.txId, payment.lastValid);
       },
     },
     {
@@ -116,7 +117,10 @@ async function sendGroupNote(
       onSignedSubmit:
         kind === 'propose'
           ? (resubmit) => {
-              onSubmit?.(payment.txId, { resubmit, key: latest.note.txId });
+              onSubmit?.(payment.txId, payment.lastValid, {
+                resubmit,
+                key: latest.note.txId,
+              });
             }
           : undefined,
       allowPostQuantum: true,

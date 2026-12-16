@@ -822,7 +822,7 @@ class Reader {
       )
         live.localApprovals.delete(id);
     }
-    if (!live.localProposals.size) return;
+    if (!live.localProposals.size && !live.localApprovals.size) return;
     const network = NetworkService.getInstance(messagingNetworkId());
     // An empty history skips the round read used for synced proposals.
     if (!live.proposals.length || live.proposalReadFailed) {
@@ -836,39 +836,54 @@ class Reader {
         live.proposalTime = Date.now();
       }
     }
-    await Promise.all(
-      [...live.localProposals].map(async ([id, local]) => {
-        if (
-          live.proposalRound !== undefined &&
-          live.proposalRound > local.view.lastValid
-        ) {
+    const round = live.proposalRound;
+    async function lookup(txId: string) {
+      try {
+        return await withMessagingDeadline(
+          network.getAlgodClient().pendingTransactionInformation(txId).do(),
+          'proposal note confirmation'
+        );
+      } catch {
+        // Algod can forget a confirmed note. A missing result alone proves nothing.
+        return undefined;
+      }
+    }
+    await Promise.all([
+      ...Array.from(live.localProposals, async ([id, local]) => {
+        if (round !== undefined && round > local.view.lastValid) {
           live.localProposals.delete(id);
           return;
         }
         if (local.status !== 'posting' || !local.txId) return;
-        try {
-          const info = await withMessagingDeadline(
-            network
-              .getAlgodClient()
-              .pendingTransactionInformation(local.txId)
-              .do(),
-            'proposal note confirmation'
-          );
-          if (
-            live.localProposals.get(id) !== local ||
-            local.status !== 'posting'
-          )
-            return;
-          if (info.confirmedRound && info.confirmedRound > 0n) {
-            local.status = 'waiting';
-            local.confirmedAt = Date.now();
-            local.signed = undefined;
-          }
-        } catch {
-          // An unavailable node cannot tell us whether the note landed.
+        const info = await lookup(local.txId);
+        if (live.localProposals.get(id) !== local || local.status !== 'posting')
+          return;
+        if (info?.confirmedRound && info.confirmedRound > 0n) {
+          local.status = 'waiting';
+          local.confirmedAt = Date.now();
+          local.signed = undefined;
+        } else {
+          const expired =
+            round !== undefined &&
+            local.lastValid !== undefined &&
+            round > local.lastValid;
+          if (!expired && !info?.poolError) return;
+          local.status = 'failed';
+          // An expired note can never land, so a retry signs a new one.
+          if (expired) local.signed = undefined;
         }
-      })
-    );
+      }),
+      ...Array.from(live.localApprovals, async ([id, approval]) => {
+        const expired =
+          round !== undefined &&
+          approval.lastValid !== undefined &&
+          round > approval.lastValid;
+        if (!expired && !(await lookup(approval.txId))?.poolError) return;
+        if (live.localApprovals.get(id) !== approval) return;
+        live.localApprovals.delete(id);
+        live.pendingApprovals.set(id, approval.signatures);
+      }),
+    ]);
   }
 
   async syncGroup(group: string) {

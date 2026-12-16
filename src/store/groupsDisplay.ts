@@ -37,7 +37,7 @@ export interface OutgoingMessage {
 
 export type LocalCard = Pick<
   LocalProposal,
-  'view' | 'proposal' | 'status' | 'confirmedAt' | 'maxFee'
+  'view' | 'proposal' | 'status' | 'submittedAt' | 'confirmedAt' | 'maxFee'
 >;
 
 export function proposalDisplay(live: OpenGroup) {
@@ -45,15 +45,16 @@ export function proposalDisplay(live: OpenGroup) {
     proposals: live.proposals ?? [],
     localProposals: Array.from(
       live.localProposals?.values() ?? [],
-      ({ view, proposal, status, confirmedAt, maxFee }) => ({
+      ({ view, proposal, status, submittedAt, confirmedAt, maxFee }) => ({
         view,
         proposal,
         status,
+        submittedAt,
         confirmedAt,
         maxFee,
       })
     ),
-    localApprovals: [...(live.localApprovals ?? [])],
+    localApprovals: [...(live.localApprovals?.keys() ?? [])],
     pendingApprovals: [...(live.pendingApprovals?.keys() ?? [])],
     proposalRound: live.proposalRound,
     proposalTime: live.proposalTime,

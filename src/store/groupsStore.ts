@@ -312,7 +312,7 @@ function pollThread(o: Owner) {
   const row = o.focus ? get().groups[o.focus] : undefined;
   const settingUp = !row?.members && Date.now() < (o.setupUntil ?? 0);
   const hasActiveProposal =
-    row?.localProposals.length ||
+    row?.localProposals.some((p) => p.status !== 'failed') ||
     row?.proposals.some((p) =>
       ['waiting', 'scheduled', 'checking', 'sending', 'notSent'].includes(
         p.status

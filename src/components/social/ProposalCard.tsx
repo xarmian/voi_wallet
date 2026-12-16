@@ -30,6 +30,7 @@ import {
   type ApprovalReason,
 } from '@/screens/social/useGroupProposals';
 import {
+  PROPOSAL_DELAY_MS,
   discardProposal,
   retryProposal,
   rejectProposal,
@@ -67,14 +68,19 @@ export function ProposalCard({
   const approved = synced
     ? synced.approvals.has(address) || row.localApprovals?.includes(view.id)
     : status === 'waiting';
-  const confirmedAt = local?.confirmedAt;
-  const [delayed, setDelayed] = useState(false);
+  const waitingSince =
+    local?.status === 'posting' ? local.submittedAt : local?.confirmedAt;
+  const [delayedSince, setDelayedSince] = useState<number>();
+  const delayed = waitingSince !== undefined && delayedSince === waitingSince;
   useEffect(() => {
-    if (confirmedAt === undefined) return;
-    const remaining = confirmedAt + 60000 - Date.now();
-    const timer = setTimeout(() => setDelayed(true), Math.max(0, remaining));
+    if (waitingSince === undefined) return;
+    const remaining = waitingSince + PROPOSAL_DELAY_MS - Date.now();
+    const timer = setTimeout(
+      () => setDelayedSince(waitingSince),
+      Math.max(0, remaining)
+    );
     return () => clearTimeout(timer);
-  }, [confirmedAt]);
+  }, [waitingSince]);
   const { group } = row;
   const open = status === 'waiting' || status === 'scheduled';
   const clock = useProposalWindow(
@@ -273,26 +279,27 @@ export function ProposalCard({
         )}
         <View style={styles.row}>
           {local?.status === 'failed' && (
-            <>
-              <GlassButton
-                label="Try again"
-                onPress={() =>
-                  void retryProposal({
-                    account: address,
-                    group,
-                    id: view.id,
-                    signal: signal.current,
-                  })
-                }
-              />
-              <GlassButton
-                label="Discard"
-                variant="secondary"
-                onPress={() =>
-                  discardProposal({ account: address, group, id: view.id })
-                }
-              />
-            </>
+            <GlassButton
+              label="Try again"
+              onPress={() =>
+                void retryProposal({
+                  account: address,
+                  group,
+                  id: view.id,
+                  signal: signal.current,
+                })
+              }
+            />
+          )}
+          {(local?.status === 'failed' ||
+            (local?.status === 'posting' && delayed)) && (
+            <GlassButton
+              label="Discard"
+              variant="secondary"
+              onPress={() =>
+                discardProposal({ account: address, group, id: view.id })
+              }
+            />
           )}
           {synced && open && !reason && (
             <GlassButton

@@ -10,7 +10,17 @@ interface SignedNote {
   key: string;
   resubmit: () => Promise<{ txId: string; confirmed: boolean }>;
 }
-export type NoteSubmit = (txId: string, signed?: SignedNote) => void;
+export type NoteSubmit = (
+  txId: string,
+  lastValid: bigint,
+  signed?: SignedNote
+) => void;
+
+interface LocalApproval {
+  txId: string;
+  lastValid?: bigint;
+  signatures: readonly Uint8Array[];
+}
 
 // A local card is display only. It never feeds proposalStates or the submitter.
 export interface LocalProposal {
@@ -18,9 +28,11 @@ export interface LocalProposal {
   proposal: Proposal;
   status: 'posting' | 'waiting' | 'failed';
   confirmedAt?: number;
+  submittedAt?: number;
   txId?: string;
+  lastValid?: bigint;
   maxFee: bigint;
-  signed?: SignedNote;
+  signed?: SignedNote & { txId: string; lastValid: bigint };
 }
 
 export interface OpenGroup {
@@ -34,7 +46,7 @@ export interface OpenGroup {
   verifiedResponses: Map<string, Extract<ProposalEvent, { type: 8 | 9 }>>;
   earlyApprovals: Map<string, Extract<ProposalEvent, { type: 7 }>>;
   localProposals: Map<string, LocalProposal>;
-  localApprovals: Set<string>;
+  localApprovals: Map<string, LocalApproval>;
   pendingApprovals: Map<string, readonly Uint8Array[]>;
   accepts: GroupNote[];
   unreadable: GroupNote[];
@@ -212,7 +224,7 @@ export function groupSession(source: GroupRing) {
       verifiedResponses: new Map(),
       earlyApprovals: new Map(),
       localProposals: new Map(),
-      localApprovals: new Set(),
+      localApprovals: new Map(),
       pendingApprovals: new Map(),
       accepts: [],
       unreadable: [],
