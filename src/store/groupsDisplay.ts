@@ -1,7 +1,10 @@
 import type { ChatKeyPosition } from '@/services/messaging/chatKeyRecords';
 import { isEarlier } from '@/services/messaging/chatKeys';
 import { exportRecord } from '@/services/messaging/groups/exportRecord';
-import type { OpenGroup } from '@/services/messaging/groups/session';
+import type {
+  LocalProposal,
+  OpenGroup,
+} from '@/services/messaging/groups/session';
 import type { LocalGroup } from '@/services/messaging/groups/storage';
 import type { GroupNote } from '@/services/messaging/groups/types';
 
@@ -32,10 +35,38 @@ export interface OutgoingMessage {
   status: 'pending' | 'confirmed' | 'failed' | 'unsettled';
 }
 
+export type LocalCard = Pick<
+  LocalProposal,
+  'view' | 'proposal' | 'status' | 'submittedAt' | 'confirmedAt' | 'maxFee'
+>;
+
+export function proposalDisplay(live: OpenGroup) {
+  return {
+    proposals: live.proposals ?? [],
+    localProposals: Array.from(
+      live.localProposals?.values() ?? [],
+      ({ view, proposal, status, submittedAt, confirmedAt, maxFee }) => ({
+        view,
+        proposal,
+        status,
+        submittedAt,
+        confirmedAt,
+        maxFee,
+      })
+    ),
+    localApprovals: [...(live.localApprovals?.keys() ?? [])],
+    pendingApprovals: [...(live.pendingApprovals?.keys() ?? [])],
+    proposalRound: live.proposalRound,
+    proposalTime: live.proposalTime,
+  };
+}
+
 export interface GroupRow extends Details {
   account?: string;
   record?: ReturnType<typeof exportRecord>;
   proposals: OpenGroup['proposals'];
+  localProposals: LocalCard[];
+  localApprovals: string[];
   pendingApprovals: string[];
   proposalRound?: number;
   proposalTime?: number;
@@ -93,6 +124,8 @@ export function localRow(
     messages,
     proposals: [],
     pendingApprovals: [],
+    localProposals: [],
+    localApprovals: [],
     joins: [],
     keyChanges: [],
     unreadable: [],
@@ -131,10 +164,7 @@ export function openedRow(
     failed: !!live.proposalReadFailed,
     account,
     record: exportRecord(live.create),
-    proposals: live.proposals ?? [],
-    pendingApprovals: [...(live.pendingApprovals?.keys() ?? [])],
-    proposalRound: live.proposalRound,
-    proposalTime: live.proposalTime,
+    ...proposalDisplay(live),
     messages: messages
       .map(({ note, text }) => ({
         ...line(note),

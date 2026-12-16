@@ -933,6 +933,9 @@ export class TransactionService {
       signal?: AbortSignal;
       allowPostQuantum?: true;
       beforeSign?: (txns: algosdk.Transaction[]) => void;
+      onSignedSubmit?: (
+        resubmit: () => Promise<{ txId: string; confirmed: boolean }>
+      ) => void;
     }
   ): Promise<{ txId: string; confirmed: boolean }> {
     // TASK-492: a send that straddles a wipe is not recorded after it.
@@ -978,40 +981,46 @@ export class TransactionService {
       submitted = true;
       // Submit to network with basic retry
       callbacks?.onNetworkSubmit?.();
-      // submitWithRetries returns { txId, confirmed }; propagate `confirmed` so
-      // callers (and ultimately the UI) can distinguish a confirmed send from a
-      // submitted-but-still-pending one.
-      const { txId, confirmed } = await TransactionService.submitWithRetries(
-        signedTxnBlob,
-        sendNetworkId
-      );
-      // The transaction has been sent; a failing callback must not report it as failed.
-      try {
-        callbacks?.onNetworkConfirmed?.(txId, confirmed);
-      } catch (error) {
-        console.warn(
-          '[TransactionService] onNetworkConfirmed callback failed',
-          errorKind(error)
+      // A retry sends the identical signed bytes and keeps the original transaction ID.
+      const submit = async () => {
+        assertActiveNetwork(sendNetworkId);
+        // submitWithRetries returns { txId, confirmed }; propagate `confirmed` so
+        // callers (and ultimately the UI) can distinguish a confirmed send from a
+        // submitted-but-still-pending one.
+        const { txId, confirmed } = await TransactionService.submitWithRetries(
+          signedTxnBlob,
+          sendNetworkId
         );
-      }
+        // The transaction has been sent; a failing callback must not report it as failed.
+        try {
+          callbacks?.onNetworkConfirmed?.(txId, confirmed);
+        } catch (error) {
+          console.warn(
+            '[TransactionService] onNetworkConfirmed callback failed',
+            errorKind(error)
+          );
+        }
 
-      // Record successful transaction for replay protection.
-      // Pass the exact amount as a string so the tracker's identical-transaction
-      // dedup stays precise for high-decimal amounts above Number.MAX_SAFE_INTEGER.
-      await TransactionTracker.recordTransaction(
-        txId,
-        params.from,
-        params.to,
-        params.amount.toString(),
-        wipeEpochAtStart
-      );
+        // Record successful transaction for replay protection.
+        // Pass the exact amount as a string so the tracker's identical-transaction
+        // dedup stays precise for high-decimal amounts above Number.MAX_SAFE_INTEGER.
+        await TransactionTracker.recordTransaction(
+          txId,
+          params.from,
+          params.to,
+          params.amount.toString(),
+          wipeEpochAtStart
+        );
 
-      // Trigger balance refresh for affected accounts after successful transaction
-      TransactionService.notifyTransactionSuccess(params.from, params.to);
+        // Trigger balance refresh for affected accounts after successful transaction
+        TransactionService.notifyTransactionSuccess(params.from, params.to);
 
-      TransactionService.clearCachedTransaction(cacheKey);
+        TransactionService.clearCachedTransaction(cacheKey);
 
-      return { txId, confirmed };
+        return { txId, confirmed };
+      };
+      options?.onSignedSubmit?.(submit);
+      return await submit();
     } catch (error) {
       // The caller's own refusal goes back to it.
       if (refusedBeforeSign) throw error;

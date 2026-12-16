@@ -32,7 +32,7 @@ import {
   untilSeen,
   type SendContext,
 } from './sendReads';
-import { joinId, pendingJoins } from './session';
+import { joinId, pendingJoins, type NoteSubmit } from './session';
 import { updateAccountGroups } from './storage';
 import {
   acceptNote,
@@ -75,7 +75,7 @@ async function sendGroupNote(
     | 'sign'
     | 'reject'
     | 'withdraw' = 'message',
-  onSubmit?: (txId: string) => void,
+  onSubmit?: NoteSubmit,
   signal?: AbortSignal
 ) {
   const { account: from, group, check } = ctx;
@@ -108,11 +108,21 @@ async function sendGroupNote(
       onNetworkSubmit: () => {
         submitted = true;
         if (tracked) pending.set(id, payment);
-        else onSubmit?.(payment.txId);
+        else if (kind !== 'propose')
+          onSubmit?.(payment.txId, payment.lastValid);
       },
     },
     {
       signal,
+      onSignedSubmit:
+        kind === 'propose'
+          ? (resubmit) => {
+              onSubmit?.(payment.txId, payment.lastValid, {
+                resubmit,
+                key: latest.note.txId,
+              });
+            }
+          : undefined,
       allowPostQuantum: true,
       beforeSign: (txns) => {
         if (!AppLockSignal.isUnlocked())
@@ -267,7 +277,8 @@ export async function sendProposalNote(
   body: ProposalBody,
   maxFee: bigint,
   pin?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onSubmit?: NoteSubmit
 ) {
   if (body.type !== 6 && body.type !== 7 && body.type !== 8 && body.type !== 9)
     throw Error('Invalid proposal note');
@@ -288,7 +299,7 @@ export async function sendProposalNote(
       length,
       maxFee,
       pin,
-      undefined,
+      onSubmit,
       controller.signal
     );
   } finally {
@@ -304,7 +315,7 @@ async function sendContent(
   length: number,
   maxFee: bigint,
   pin?: string,
-  onSubmit?: (id: string) => void,
+  onSubmit?: NoteSubmit,
   signal?: AbortSignal
 ) {
   if (posting.has(group)) throw new GroupKeyPendingError();

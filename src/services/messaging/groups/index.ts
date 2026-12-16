@@ -810,6 +810,82 @@ class Reader {
     return { accepted, messages, accepts, unreadable, unknown, proposals };
   }
 
+  private async reconcileLocal(live: OpenGroup) {
+    const { account, check } = this.session;
+    for (const state of live.proposals) {
+      const id = state.view.id;
+      live.localProposals.delete(id);
+      if (
+        state.approvals.has(account) ||
+        state.withdrawn ||
+        state.status === 'expired'
+      )
+        live.localApprovals.delete(id);
+    }
+    if (!live.localProposals.size && !live.localApprovals.size) return;
+    const network = NetworkService.getInstance(messagingNetworkId());
+    // An empty history skips the round read used for synced proposals.
+    if (!live.proposals.length || live.proposalReadFailed) {
+      const round = await withMessagingDeadline(
+        network.getLastRound(),
+        'group round'
+      ).catch(() => undefined);
+      check(live);
+      if (round !== undefined) {
+        live.proposalRound = Number(round);
+        live.proposalTime = Date.now();
+      }
+    }
+    const round = live.proposalRound;
+    async function lookup(txId: string) {
+      try {
+        return await withMessagingDeadline(
+          network.getAlgodClient().pendingTransactionInformation(txId).do(),
+          'proposal note confirmation'
+        );
+      } catch {
+        // Algod can forget a confirmed note. A missing result alone proves nothing.
+        return undefined;
+      }
+    }
+    await Promise.all([
+      ...Array.from(live.localProposals, async ([id, local]) => {
+        if (round !== undefined && round > local.view.lastValid) {
+          live.localProposals.delete(id);
+          return;
+        }
+        if (local.status !== 'posting' || !local.txId) return;
+        const info = await lookup(local.txId);
+        if (live.localProposals.get(id) !== local || local.status !== 'posting')
+          return;
+        if (info?.confirmedRound && info.confirmedRound > 0n) {
+          local.status = 'waiting';
+          local.confirmedAt = Date.now();
+          local.signed = undefined;
+        } else {
+          const expired =
+            round !== undefined &&
+            local.lastValid !== undefined &&
+            round > local.lastValid;
+          if (!expired && !info?.poolError) return;
+          local.status = 'failed';
+          // An expired note can never land, so a retry signs a new one.
+          if (expired) local.signed = undefined;
+        }
+      }),
+      ...Array.from(live.localApprovals, async ([id, approval]) => {
+        const expired =
+          round !== undefined &&
+          approval.lastValid !== undefined &&
+          round > approval.lastValid;
+        if (!expired && !(await lookup(approval.txId))?.poolError) return;
+        if (live.localApprovals.get(id) !== approval) return;
+        live.localApprovals.delete(id);
+        live.pendingApprovals.set(id, approval.signatures);
+      }),
+    ]);
+  }
+
   async syncGroup(group: string) {
     const { account, check } = this.session;
     const creates = this.deferredCreates.get(group);
@@ -901,6 +977,10 @@ class Reader {
       check(live);
     }
     live.proposals = result.proposals;
+    if (live.localProposals.size || live.localApprovals.size) {
+      await this.reconcileLocal(live);
+      check(live);
+    }
     live.messages = result.messages;
     live.accepts = result.accepts;
     live.unreadable = result.unreadable;
