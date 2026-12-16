@@ -21,6 +21,15 @@ import {
   LedgerUserRejectedError,
 } from '@/types/wallet';
 
+import { getDerivationPath, MAX_DERIVATION_INDEX } from './derivationPath';
+import {
+  type LedgerAuthRequest,
+  buildAuthApdus,
+  CLA,
+  INS_SIGN_ARBITRARY_DATA,
+  P1_LAST,
+  authStatusError,
+} from './authRequest';
 import { ledgerTransportService } from './transport';
 import {
   isLedgerSigningInProgress,
@@ -69,11 +78,7 @@ interface VerifyAppOptions {
  */
 class LedgerAlgorandService {
   private static instance: LedgerAlgorandService;
-  // Ledger Algorand app derives accounts using the third path segment (account index).
-  // We therefore vary the account index and keep the change/address components static (0/0).
-  private static readonly DERIVATION_BASE_PATH = "m/44'/283'";
   private static readonly DEFAULT_MIN_VERSION = '1.0.0';
-  private static readonly MAX_DERIVATION_INDEX = 2147483647; // Int32 max
 
   static getInstance(): LedgerAlgorandService {
     if (!LedgerAlgorandService.instance) {
@@ -89,19 +94,7 @@ class LedgerAlgorandService {
   private constructor() {}
 
   getDerivationPath(index: number): string {
-    if (!Number.isInteger(index) || index < 0) {
-      throw new LedgerAccountError(
-        'Derivation index must be a non-negative integer',
-        'LEDGER_INVALID_DERIVATION_INDEX'
-      );
-    }
-    if (index > LedgerAlgorandService.MAX_DERIVATION_INDEX) {
-      throw new LedgerAccountError(
-        `Derivation index exceeds maximum of ${LedgerAlgorandService.MAX_DERIVATION_INDEX}`,
-        'LEDGER_INVALID_DERIVATION_INDEX'
-      );
-    }
-    return `${LedgerAlgorandService.DERIVATION_BASE_PATH}/${index}'/0/0`;
+    return getDerivationPath(index);
   }
 
   async deriveAccount(
@@ -146,9 +139,9 @@ class LedgerAlgorandService {
       );
     }
     const endIndex = startIndex + count - 1;
-    if (endIndex > LedgerAlgorandService.MAX_DERIVATION_INDEX) {
+    if (endIndex > MAX_DERIVATION_INDEX) {
       throw new LedgerAccountError(
-        `Derivation range exceeds maximum of ${LedgerAlgorandService.MAX_DERIVATION_INDEX}`,
+        `Derivation range exceeds maximum of ${MAX_DERIVATION_INDEX}`,
         'LEDGER_INVALID_DERIVATION_INDEX'
       );
     }
@@ -197,6 +190,47 @@ class LedgerAlgorandService {
       result.matches = address === expectedAddress;
     }
     return result;
+  }
+
+  async signAuthRequest(request: LedgerAuthRequest): Promise<Uint8Array> {
+    try {
+      const transport = await this.getActiveTransport();
+      await this.verifyApp({ requireAppOpen: true });
+      setLedgerSigningInProgress(true);
+      try {
+        for (const { p1, data } of buildAuthApdus(request)) {
+          const response = await transport.send(
+            CLA,
+            INS_SIGN_ARBITRARY_DATA,
+            p1,
+            0,
+            Buffer.from(data)
+          );
+          try {
+            if (p1 !== P1_LAST) continue;
+            if (
+              response.length === 66 &&
+              response[64] === 0x90 &&
+              response[65] === 0
+            )
+              return new Uint8Array(response.subarray(0, 64));
+            break;
+          } finally {
+            response.fill(0);
+          }
+        }
+        throw new LedgerAccountError(
+          'Invalid signature length from Ledger',
+          'LEDGER_INVALID_SIGNATURE_LENGTH'
+        );
+      } finally {
+        setLedgerSigningInProgress(false);
+      }
+    } catch (error) {
+      if (error instanceof TransportStatusError)
+        throw authStatusError(error.statusCode);
+      throw this.normalizeLedgerError(error);
+    }
   }
 
   async signTransaction(
@@ -455,8 +489,6 @@ class LedgerAlgorandService {
     try {
       response = await transport.send(0xb0, 0x01, 0x00, 0x00);
     } catch (error) {
-      console.log('Ledger APDU Error:', error);
-
       const message = error instanceof Error ? error.message : String(error);
 
       if (
@@ -478,16 +510,6 @@ class LedgerAlgorandService {
       );
     }
 
-    // Debug logging for device builds
-    console.log('Ledger APDU Response:', {
-      length: response?.length || 0,
-      raw: response
-        ? Array.from(response)
-            .map((b) => `0x${b.toString(16).padStart(2, '0')}`)
-            .join(' ')
-        : 'null',
-    });
-
     // Remove status bytes (0x90 0x00) from the end if present
     let dataLength = response.length;
     if (
@@ -496,11 +518,9 @@ class LedgerAlgorandService {
       response[dataLength - 1] === 0x00
     ) {
       dataLength -= 2;
-      console.log('Ledger Removed status bytes, new length:', dataLength);
     }
 
     if (dataLength < 3) {
-      console.log('Ledger Response Too Short:', dataLength);
       throw new LedgerAccountError(
         `Unable to read Ledger app information (response length: ${dataLength})`,
         'LEDGER_INVALID_APP_INFO'
@@ -510,13 +530,11 @@ class LedgerAlgorandService {
     // The first byte appears to be a format indicator, skip it
     // The actual app name length is at index 1
     const appNameLength = response[1];
-    console.log('Ledger App Name Length:', appNameLength);
 
     const nameStart = 2; // Skip format byte and length byte
     const nameEnd = nameStart + appNameLength;
 
     if (nameEnd > dataLength) {
-      console.log('Ledger Name End Exceeds Response:', { nameEnd, dataLength });
       throw new LedgerAccountError(
         `Malformed Ledger app information payload (name end: ${nameEnd}, data length: ${dataLength})`,
         'LEDGER_INVALID_APP_INFO'
@@ -524,7 +542,6 @@ class LedgerAlgorandService {
     }
 
     const appName = response.slice(nameStart, nameEnd).toString('ascii');
-    console.log('Ledger App Name:', appName);
 
     // Handle case where version info might be missing or truncated
     let version = '1.0.0'; // Default fallback version
@@ -532,14 +549,12 @@ class LedgerAlgorandService {
 
     if (nameEnd < dataLength) {
       const versionLength = response[nameEnd];
-      console.log('Ledger Version Length:', versionLength);
 
       const versionStart = nameEnd + 1;
       const versionEnd = versionStart + versionLength;
 
       if (versionEnd <= dataLength && versionLength > 0) {
         version = response.slice(versionStart, versionEnd).toString('ascii');
-        console.log('Ledger App Version:', version);
 
         // Try to get flags if available
         if (versionEnd < dataLength) {
@@ -547,39 +562,18 @@ class LedgerAlgorandService {
           const remainingBytes = dataLength - versionEnd;
           if (remainingBytes >= 2) {
             flags = (response[versionEnd] << 8) | response[versionEnd + 1];
-            console.log(
-              'Ledger App Flags (2 bytes):',
-              `0x${flags.toString(16)}`
-            );
           } else if (remainingBytes >= 1) {
             flags = response[versionEnd];
-            console.log(
-              'Ledger App Flags (1 byte):',
-              `0x${flags.toString(16)}`
-            );
           }
         }
-      } else {
-        console.log('Ledger Version Info Incomplete or Missing:', {
-          versionLength,
-          versionStart,
-          versionEnd,
-          dataLength,
-        });
-        // Use fallback version but continue
       }
-    } else {
-      console.log('Ledger No Version Info Available, Using Fallback');
     }
 
-    const result = {
+    return {
       name: appName,
       version,
       flags,
     };
-
-    console.log('Ledger App Info Result:', result);
-    return result;
   }
 
   private compareVersions(version: string, otherVersion: string): number {
