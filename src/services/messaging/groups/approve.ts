@@ -1,5 +1,6 @@
 import algosdk from 'algosdk';
 import { NetworkService } from '@/services/network';
+import { getNetworkConfig } from '@/services/network/config';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import {
@@ -16,8 +17,17 @@ import { GroupService } from './index';
 import { readGroupFile, sameCreate } from './groupFile';
 import { readAccountGroups } from './storage';
 import { sendProposalNote } from './send';
-import { startSubmission } from './submit';
-import { verifiesApproval, withProposalFacts } from './proposals';
+import { classifyProposal } from './proposalShape';
+import {
+  openGroupSession,
+  publishProposals,
+  type LocalProposal,
+  type OpenGroup,
+  type NoteSubmit,
+} from './session';
+import { checkSend } from './sendReads';
+import { proposalBytes } from './groupKeys';
+import { MessageFeeChangedError } from '../types';
 import type { ProposalBody } from './types';
 
 interface Action {
@@ -97,31 +107,7 @@ async function prepare(
       ? sendProposalNote(account, group, body, maxFee, pin, signal)
       : sendProposalNote(account, group, body, maxFee, pin);
   }
-  async function refresh(id: string, signatures: readonly Uint8Array[]) {
-    check();
-    const updated = await GroupService.syncGroup(ring, group);
-    check();
-    if (updated.proposalReadFailed) return;
-    const state = updated.proposals.find((p) => p.view.id === id);
-    if (
-      !state ||
-      state.withdrawn ||
-      state.status === 'sent' ||
-      state.approvals.has(account)
-    )
-      return;
-    // The node can confirm the note before the message source lists it.
-    if (!verifiesApproval(state.view, signatures, signer)) return;
-    const now = await withMessagingDeadline(
-      NetworkService.getInstance(networkId).getLastRound(),
-      'group round'
-    );
-    check();
-    state.approvals.set(account, { signatures, oldKey: false });
-    void startSubmission(state, list, Number(now));
-    Object.assign(state, withProposalFacts(state, list, Number(now), {}));
-  }
-  return { live, sign, post, check, refresh };
+  return { live, sign, post, check };
 }
 
 function available({ live }: Awaited<ReturnType<typeof prepare>>, id: string) {
@@ -148,56 +134,201 @@ export async function proposeToGroup(input: Draft, cap: FreshAuthCapability) {
   )
     throw Error('Invalid proposal');
   const action = await prepare(input, 'propose_group_payment');
-  if (action.live.proposals.some((p) => p.view.id === id))
-    throw Error('Proposal already exists');
-  const now = await withMessagingDeadline(
-    NetworkService.getInstance(messagingNetworkId()).getLastRound(),
-    'group round'
-  );
+  const { live } = action;
   if (
-    txns.some((t) =>
-      window === 1
-        ? now < t.firstValid || now > t.lastValid
-        : now >= t.lastValid
-    )
+    live.localProposals.has(id) ||
+    live.proposals.some((p) => p.view.id === id)
+  )
+    throw Error('Proposal already exists');
+  const networkId = messagingNetworkId();
+  const network = NetworkService.getInstance(networkId);
+  const config = getNetworkConfig(networkId);
+  const [now, params] = await Promise.all([
+    withMessagingDeadline(network.getLastRound(), 'group round'),
+    withMessagingDeadline(network.getSuggestedParams(), 'group minimum fee'),
+  ]);
+  const view = classifyProposal(txns, {
+    group: input.group,
+    genesisID: config.genesisId,
+    genesisHash: algosdk.base64ToBytes(config.genesisHash),
+    minFee: BigInt(params.minFee),
+  });
+  if (
+    view.kind === 'unsupported' ||
+    (window === 1
+      ? now < view.firstValid || now > view.lastValid
+      : now >= view.lastValid)
   )
     throw Error('Proposal no longer available');
   const signatures = await action.sign(txns, cap);
-  const result = await action.post({
-    type: 6,
+  action.check();
+  const local: LocalProposal = {
+    view,
     proposal: {
       window,
       description,
       txns: txns.map((t) => t.toByte()),
       signatures,
     },
+    status: 'posting',
+    maxFee: input.maxFee,
+  };
+  live.localProposals.set(id, local);
+  return postLocal(input, live, local);
+}
+
+type NoteResult = { txId: string; confirmed: boolean };
+
+// Release the screen and its authentication capability at network handoff.
+// Confirmation can finish after the screen's focus signal has been canceled.
+function atHandoff(
+  send: (submitted: NoteSubmit) => Promise<NoteResult>,
+  onSubmit: NoteSubmit
+) {
+  let release!: (result: NoteResult) => void;
+  const handedOff = new Promise<NoteResult>((resolve) => {
+    release = resolve;
   });
-  if (result.confirmed)
-    await action.refresh(id, signatures).catch(() => undefined);
-  return result;
+  const settled = send((txId, signed) => {
+    onSubmit(txId, signed);
+    release({ txId, confirmed: false });
+  });
+  return Promise.race([handedOff, settled]);
+}
+
+function postLocal(
+  { account, group, signal, pin }: Omit<Action, 'maxFee'>,
+  live: OpenGroup,
+  local: LocalProposal
+) {
+  const { id } = local.view;
+  const current = () => live.localProposals.get(id) === local;
+  const body = { type: 6, proposal: local.proposal } as const;
+  async function send(submitted: NoteSubmit) {
+    const signed = local.signed;
+    if (!signed)
+      return sendProposalNote(
+        account,
+        group,
+        body,
+        local.maxFee,
+        pin,
+        signal,
+        submitted
+      );
+    const plan = await checkSend(
+      account,
+      group,
+      proposalBytes(body).length - 1
+    );
+    plan.ctx.check();
+    if (
+      !current() ||
+      signal?.aborted ||
+      plan.ctx.live !== live ||
+      plan.decision.kind !== 'send' ||
+      plan.latest.note.txId !== signed.key
+    )
+      throw Error('Group changed');
+    return signed.resubmit();
+  }
+  return atHandoff(
+    async (submitted) => {
+      try {
+        const result = await send(submitted);
+        if (current()) {
+          local.txId = result.txId;
+          if (result.confirmed) {
+            local.status = 'waiting';
+            local.confirmedAt = Date.now();
+            local.signed = undefined;
+          }
+          publishProposals(account, live);
+        }
+        return result;
+      } catch (error) {
+        if (current()) {
+          local.status = 'failed';
+          if (error instanceof MessageFeeChangedError) local.maxFee = error.fee;
+          publishProposals(account, live);
+        }
+        return { confirmed: false, txId: local.txId ?? '' };
+      }
+    },
+    (_, signed) => {
+      if (!current()) return;
+      local.signed = signed;
+      publishProposals(account, live);
+    }
+  );
+}
+
+type LocalAction = Pick<Reply, 'account' | 'group' | 'id' | 'signal'>;
+export async function retryProposal(input: LocalAction) {
+  const { account, group, id } = input;
+  const live = openGroupSession(account, group);
+  const local = live?.localProposals.get(id);
+  if (!live || local?.status !== 'failed' || !AppLockSignal.isUnlocked())
+    return;
+  local.status = 'posting';
+  local.txId = undefined;
+  publishProposals(account, live);
+  return postLocal(input, live, local);
+}
+
+export function discardProposal({ account, group, id }: LocalAction) {
+  const live = openGroupSession(account, group);
+  if (live?.localProposals.get(id)?.status !== 'failed') return;
+  live.localProposals.delete(id);
+  publishProposals(account, live);
 }
 
 export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
-  const { id, account } = input;
+  const { id, account, group, maxFee, pin, signal } = input;
   const action = await prepare(input, 'approve_group_payment');
+  const { live } = action;
   const state = available(action, id);
   if (state.unconfirmedWithdraw) throw Error('Proposal no longer available');
-  if (state.approvals.has(account)) throw Error('Already approved');
-  const pending = action.live.pendingApprovals;
+  if (state.approvals.has(account) || live.localApprovals.has(id))
+    throw Error('Already approved');
+  const pending = live.pendingApprovals;
   const held = pending.get(id);
   if (held) consumeFreshAuth(cap, 'approve_group_payment');
   const signatures = held ?? (await action.sign(state.view.txns, cap));
   action.check();
   pending.set(id, signatures);
-  const result = await action.post({
-    type: 7,
-    proposalId: state.view.txns[0].rawTxID(),
-    signatures,
-  });
-  pending.delete(id);
-  if (result.confirmed)
-    await action.refresh(id, signatures).catch(() => undefined);
-  return result;
+  function markApproved() {
+    if (pending.get(id) !== signatures) return;
+    live.localApprovals.add(id);
+    publishProposals(account, live);
+  }
+  return atHandoff(async (submitted) => {
+    try {
+      const result = await sendProposalNote(
+        account,
+        group,
+        {
+          type: 7,
+          proposalId: state.view.txns[0].rawTxID(),
+          signatures,
+        },
+        maxFee,
+        pin,
+        signal,
+        submitted
+      );
+      if (pending.get(id) === signatures) {
+        pending.delete(id);
+        live.localApprovals.add(id);
+        publishProposals(account, live);
+      }
+      return result;
+    } catch (error) {
+      live.localApprovals.delete(id);
+      publishProposals(account, live);
+      throw error;
+    }
+  }, markApproved);
 }
 
 export async function rejectProposal(input: Reply & { reason: string }) {

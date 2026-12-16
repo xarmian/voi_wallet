@@ -39,6 +39,15 @@ import {
 } from '@/services/network/offline';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { AppLockSignal } from '@/services/secure/appLockState';
+import { SecureKeyManager } from '@/services/secure/keyManager';
+import {
+  registerFreshAuthPrompter,
+  withFreshAuth,
+} from '@/services/secure/freshAuth';
+import {
+  proposeToGroup,
+  retryProposal,
+} from '@/services/messaging/groups/approve';
 import { TransactionTracker } from '@/services/security/transactionTracker';
 import { runWipeResets } from '@/services/wipe/gate';
 import { AccountType, type Wallet } from '@/types/wallet';
@@ -99,6 +108,7 @@ import {
   bodies,
   carried,
   pay,
+  signatures,
 } from '@/services/messaging/groups/__tests__/proposalFixtures';
 
 const useGroupBadgeCount = () =>
@@ -1236,4 +1246,43 @@ it('counts only incoming proposals and polls faster until the last open window e
   expect(page).toHaveBeenCalledTimes(1);
   await jest.advanceTimersByTimeAsync(1);
   expect(page).toHaveBeenCalledTimes(2);
+});
+
+it('resubmits the identical signed proposal note after a refusal without signing again', async () => {
+  await joined();
+  await start();
+  const txns = [pay()];
+  const input = { account: b.addr, group, maxFee: 10000n, id: txns[0].txID() };
+  const sign = jest
+    .spyOn(SecureKeyManager, 'signGroupApproval')
+    .mockResolvedValue(signatures(txns, b));
+  const carrier = jest.spyOn(SecureKeyManager, 'signTransaction');
+  const unregister = registerFreshAuthPrompter(async () => true);
+  submit.mockRejectedValueOnce(new TransactionRejectedError('', 'refused'));
+  try {
+    await withFreshAuth('propose_group_payment', (cap) =>
+      proposeToGroup(
+        {
+          ...input,
+          txns,
+          window: 1,
+          description: 'Trip fare',
+        },
+        cap
+      )
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(thread().localProposals[0]?.status).toBe('failed');
+    jest.useFakeTimers();
+    await retryProposal(input);
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1][0]).toEqual(submit.mock.calls[0][0]);
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(carrier).toHaveBeenCalledTimes(1);
+    await state().refresh();
+    expect(thread().proposals[0].view.id).toBe(input.id);
+  } finally {
+    unregister();
+  }
 });

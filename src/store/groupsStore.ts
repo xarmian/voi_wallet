@@ -7,6 +7,7 @@ import {
   clearGroupSession,
   joinId,
   onGroupSessionCleared,
+  onProposalChange,
   pendingCreations,
   pendingJoins,
   type OpenGroup,
@@ -30,6 +31,7 @@ import {
   details,
   localRow,
   openedRow,
+  proposalDisplay,
   type GroupRow,
   type GroupInvite,
   type OutgoingMessage,
@@ -309,11 +311,13 @@ function changeBlock(sender: string, block: boolean) {
 function pollThread(o: Owner) {
   const row = o.focus ? get().groups[o.focus] : undefined;
   const settingUp = !row?.members && Date.now() < (o.setupUntil ?? 0);
-  const hasActiveProposal = row?.proposals.some((p) =>
-    ['waiting', 'scheduled', 'checking', 'sending', 'notSent'].includes(
-      p.status
-    )
-  );
+  const hasActiveProposal =
+    row?.localProposals.length ||
+    row?.proposals.some((p) =>
+      ['waiting', 'scheduled', 'checking', 'sending', 'notSent'].includes(
+        p.status
+      )
+    );
   const interval = settingUp ? 2000 : hasActiveProposal ? 4000 : 10000;
   if (o.thread && o.interval === interval) return;
   clearInterval(o.thread);
@@ -683,6 +687,15 @@ export const useGroupsStore = create<GroupsState>(() => ({
   unblock: (sender) => changeBlock(sender, false),
   markRead,
 }));
+
+onProposalChange((account, live) => {
+  if (!owner || owner.account !== account || !current(owner)) return;
+  const group = live.create.note.receiver;
+  const row = get().groups[group];
+  if (!row) return;
+  setGroup(group, { ...row, ...proposalDisplay(live) });
+  if (owner.focus === group) pollThread(owner);
+});
 
 onGroupSessionCleared((account) => {
   if (!owner || (account && account !== owner.account)) return;

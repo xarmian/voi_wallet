@@ -810,6 +810,67 @@ class Reader {
     return { accepted, messages, accepts, unreadable, unknown, proposals };
   }
 
+  private async reconcileLocal(live: OpenGroup) {
+    const { account, check } = this.session;
+    for (const state of live.proposals) {
+      const id = state.view.id;
+      live.localProposals.delete(id);
+      if (
+        state.approvals.has(account) ||
+        state.withdrawn ||
+        state.status === 'expired'
+      )
+        live.localApprovals.delete(id);
+    }
+    if (!live.localProposals.size) return;
+    const network = NetworkService.getInstance(messagingNetworkId());
+    // An empty history skips the round read used for synced proposals.
+    if (!live.proposals.length || live.proposalReadFailed) {
+      const round = await withMessagingDeadline(
+        network.getLastRound(),
+        'group round'
+      ).catch(() => undefined);
+      check(live);
+      if (round !== undefined) {
+        live.proposalRound = Number(round);
+        live.proposalTime = Date.now();
+      }
+    }
+    await Promise.all(
+      [...live.localProposals].map(async ([id, local]) => {
+        if (
+          live.proposalRound !== undefined &&
+          live.proposalRound > local.view.lastValid
+        ) {
+          live.localProposals.delete(id);
+          return;
+        }
+        if (local.status !== 'posting' || !local.txId) return;
+        try {
+          const info = await withMessagingDeadline(
+            network
+              .getAlgodClient()
+              .pendingTransactionInformation(local.txId)
+              .do(),
+            'proposal note confirmation'
+          );
+          if (
+            live.localProposals.get(id) !== local ||
+            local.status !== 'posting'
+          )
+            return;
+          if (info.confirmedRound && info.confirmedRound > 0n) {
+            local.status = 'waiting';
+            local.confirmedAt = Date.now();
+            local.signed = undefined;
+          }
+        } catch {
+          // An unavailable node cannot tell us whether the note landed.
+        }
+      })
+    );
+  }
+
   async syncGroup(group: string) {
     const { account, check } = this.session;
     const creates = this.deferredCreates.get(group);
@@ -901,6 +962,10 @@ class Reader {
       check(live);
     }
     live.proposals = result.proposals;
+    if (live.localProposals.size || live.localApprovals.size) {
+      await this.reconcileLocal(live);
+      check(live);
+    }
     live.messages = result.messages;
     live.accepts = result.accepts;
     live.unreadable = result.unreadable;

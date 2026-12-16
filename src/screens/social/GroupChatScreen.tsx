@@ -59,6 +59,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
       ? [
           ...row.members.map((m) => m.account),
           ...row.proposals.map((p) => p.view.receiver),
+          ...row.localProposals.map((p) => p.view.receiver),
         ]
       : []
   );
@@ -81,6 +82,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
   const empty =
     row &&
     !row.proposals.length &&
+    !row.localProposals.length &&
     !row.messages.length &&
     !row.outgoing.length &&
     !row.unreadable.length;
