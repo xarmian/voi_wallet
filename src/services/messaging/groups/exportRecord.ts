@@ -9,7 +9,8 @@ export function exportRecord({
   history,
 }: AcceptedCreate) {
   const list = history?.current?.list ?? original;
-  const signer = list.members.length ? listSigner(list) : undefined;
+  // The group's address is its first list's multisig; only a change moves it.
+  const signer = history?.changes.length ? listSigner(list) : undefined;
   const { genesisId, genesisHash } = getNetworkConfig(messagingNetworkId());
   const members = list.members.map(({ account, signer }) => ({
     account,
