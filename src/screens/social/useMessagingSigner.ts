@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { getRekeyStateStrict, useAccounts } from '@/store/walletStore';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -103,22 +103,27 @@ export function useMessagingSigner(
   );
   const current = result?.identity === identity ? result : undefined;
   const signer = current?.signer;
-  return {
-    status: !current
-      ? ('loading' as const)
-      : signer
-        ? ('loaded' as const)
-        : ('error' as const),
-    ready: !!signer,
-    retry,
-    unlock: async (signal?: AbortSignal) => {
-      if (!address || signer !== 'ledger-locked') return;
-      await MessagingService.unlockLedgerChatKey(address, signal);
-      retry();
-    },
-    isLedgerLocked: signer === 'ledger-locked',
-    isLedgerBacked: signer === 'ledger' || signer === 'ledger-locked',
-    isPostQuantumUnavailable: signer === 'post-quantum-unavailable',
-    canUseMessaging: signer === 'held' || signer === 'ledger',
-  };
+  const status: 'loading' | 'loaded' | 'error' = !current
+    ? 'loading'
+    : signer
+      ? 'loaded'
+      : 'error';
+  const unlock = useCallback(async () => {
+    if (!address || signer !== 'ledger-locked') return;
+    await MessagingService.unlockLedgerChatKey(address);
+    retry();
+  }, [address, signer, retry]);
+  return useMemo(
+    () => ({
+      status,
+      ready: !!signer,
+      retry,
+      unlock,
+      isLedgerLocked: signer === 'ledger-locked',
+      isLedgerBacked: signer === 'ledger' || signer === 'ledger-locked',
+      isPostQuantumUnavailable: signer === 'post-quantum-unavailable',
+      canUseMessaging: signer === 'held' || signer === 'ledger',
+    }),
+    [status, signer, retry, unlock]
+  );
 }

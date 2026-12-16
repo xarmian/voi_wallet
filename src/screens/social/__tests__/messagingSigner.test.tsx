@@ -1,10 +1,17 @@
 import React from 'react';
 import { Alert, Text as MockText, View as MockView } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+} from '@testing-library/react-native';
 import NewMessageScreen from '../NewMessageScreen';
 import ChatScreen from '../ChatScreen';
 import MessagesInboxScreen from '../MessagesInboxScreen';
-import { getRekeyStateStrict } from '@/store/walletStore';
+import { MessagingSignerNotice } from '../MessagingSignerNotice';
+import { useMessagingSigner } from '../useMessagingSigner';
+import { getRekeyStateStrict, useActiveAccount } from '@/store/walletStore';
 import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
 import { NetworkId } from '@/types/network';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
@@ -335,10 +342,7 @@ describe.each([NewMessageScreen, ChatScreen, MessagesInboxScreen])(
         expect(mockUnlock).not.toHaveBeenCalled();
         expect(view.queryByText('Ledger Not Supported')).toBeNull();
         await fireEvent.press(view.getByText('Unlock with Ledger:false'));
-        expect(mockUnlock).toHaveBeenCalledWith(
-          'SOURCE',
-          expect.any(AbortSignal)
-        );
+        expect(mockUnlock).toHaveBeenCalledWith('SOURCE', undefined);
         assertCapability(view, Screen, true);
         expect(view.queryByText(ledgerText)).toBeNull();
         expect(Alert.alert).not.toHaveBeenCalled();
@@ -539,17 +543,46 @@ it('silently cancels an unlock and allows another attempt', async () => {
   expect(Alert.alert).toHaveBeenCalledWith('Ledger', rejection.message);
 });
 
-it('aborts the pending unlock when the notice unmounts', async () => {
+it('keeps the signer and unlock stable across unchanged renders', async () => {
   hold(L);
   mockLocked = true;
-  mockUnlock.mockImplementationOnce(() => new Promise(() => {}));
-  const v = await render(<ChatScreen />);
+  const { result, rerender } = await renderHook(() =>
+    useMessagingSigner(useActiveAccount())
+  );
+  const signer = result.current;
+  expect(signer.isLedgerLocked).toBe(true);
+  await rerender({});
+  expect(result.current.unlock).toBe(signer.unlock);
+  expect(result.current).toBe(signer);
+});
+
+it('finishes a pending Ledger unlock across a notice remount', async () => {
+  hold(L);
+  mockLocked = true;
+  let approve!: () => void;
+  const canceled = jest.fn();
+  mockUnlock.mockImplementationOnce(async (_, signal) => {
+    signal?.addEventListener('abort', canceled);
+    await new Promise<void>((resolve) => {
+      approve = resolve;
+    });
+    if (!signal?.aborted) mockLocked = false;
+  });
+  function EmptyState({ version }: { version: number }) {
+    const signer = useMessagingSigner(useActiveAccount());
+    return <MessagingSignerNotice key={version} signer={signer} />;
+  }
+  const v = await render(<EmptyState version={1} />);
   await act(async () => {
     void v.getByText('Unlock with Ledger:false').props.onPress();
   });
-  const signal = mockUnlock.mock.calls[0][1]!;
-  expect(signal.aborted).toBe(false);
-  await v.unmount();
-  expect(signal.aborted).toBe(true);
+  expect(v.getByText('Unlock with Ledger:true')).toBeTruthy();
+  await v.rerender(<EmptyState version={2} />);
+  expect(v.getByText('Unlock with Ledger:false')).toBeTruthy();
+  expect(mockUnlock.mock.calls[0][1]?.aborted).not.toBe(true);
+  expect(canceled).not.toHaveBeenCalled();
+  await act(async () => approve());
+  expect(v.queryByText(ledgerText)).toBeNull();
+  expect(mockUnlock).toHaveBeenCalledTimes(1);
   expect(Alert.alert).not.toHaveBeenCalled();
 });

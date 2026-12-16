@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -33,21 +33,15 @@ export function MessagingSignerNotice({
 }) {
   const { theme } = useTheme();
   const [busy, setBusy] = useState(false);
-  const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
   async function unlock() {
-    if (pending.current) return;
-    const controller = new AbortController();
-    pending.current = controller;
     setBusy(true);
     try {
-      await signer.unlock(controller.signal);
+      await signer.unlock();
     } catch (error) {
-      if (!controller.signal.aborted && !isSigningCanceled(error))
+      if (!isSigningCanceled(error))
         Alert.alert('Ledger', unlockMessage(error));
     } finally {
-      pending.current = null;
-      if (!controller.signal.aborted) setBusy(false);
+      setBusy(false);
     }
   }
   if (signer.status === 'loading' || signer.canUseMessaging) return null;
