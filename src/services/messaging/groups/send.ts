@@ -40,7 +40,7 @@ import {
   pendingJoins,
   type NoteSubmit,
 } from './session';
-import { updateAccountGroups } from './storage';
+import { updateAccountGroups, updateMembership } from './storage';
 import {
   acceptNote,
   checkListForJoin,
@@ -442,6 +442,16 @@ export async function joinGroup(
   }
 }
 
+// True while the session that read the group is still the one in force.
+function current(ctx: SendContext) {
+  try {
+    ctx.check();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function submitJoin(
   ctx: SendContext,
   id: string,
@@ -475,6 +485,14 @@ async function submitJoin(
       // The accept was verified against the list in force, so push starts now.
       if (live.membership === 'member') local.member = true;
     });
+    // A set read for another account before a change may lack this one.
+    // After a lock, the next session reads the saved mark instead.
+    const inForce = live.lists.current;
+    if (live.membership === 'member' && inForce && current(ctx))
+      updateMembership(
+        group,
+        inForce.list.members.map((m) => m.account)
+      );
     pendingJoins.delete(id);
     return true;
   }

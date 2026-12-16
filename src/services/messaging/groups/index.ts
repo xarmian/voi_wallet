@@ -1340,6 +1340,13 @@ async function settleJoins(session: Session, data: AccountGroups) {
           readTo: joinedAt,
           ...(live.membership === 'member' && { member: true }),
         };
+        // A set read for another account before a change may lack this one.
+        const inForce = live.lists.current;
+        if (live.membership === 'member' && inForce)
+          updateMembership(
+            group,
+            inForce.list.members.map((m) => m.account)
+          );
       }
     } catch {
       // An unavailable lookup cannot rule out a payment.

@@ -51,6 +51,7 @@ import {
   readGroup,
   readJoinedGroups,
   updateAccountGroups,
+  updateMembership,
 } from '../storage';
 import {
   acceptKeyUpdate,
@@ -376,6 +377,14 @@ it('includes a group in push right after a confirmed join, before another sync',
   expect(await join()).toMatchObject({ confirmed: true });
   expect((await readAccountGroups(own)).groups[group].member).toBe(true);
   clearGroupSession();
+  expect((await readJoinedGroups([own], true))?.get(own)).toEqual([
+    { address: group, muted: false },
+  ]);
+});
+it('replaces a membership set read before this account was added once its join is confirmed', async () => {
+  await setup(3, false);
+  updateMembership(group, [a.addr, c.addr]);
+  expect(await join()).toMatchObject({ confirmed: true });
   expect((await readJoinedGroups([own], true))?.get(own)).toEqual([
     { address: group, muted: false },
   ]);
