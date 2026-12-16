@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import algosdk from 'algosdk';
 import {
   useNavigation,
   useRoute,
@@ -16,7 +17,7 @@ import {
   type GroupList,
   type Member,
 } from '@/services/messaging/groups/types';
-import { groupRestriction } from '@/store/groupsDisplay';
+import { groupRestriction, type GroupRow } from '@/store/groupsDisplay';
 import { useGroupThread } from '@/store/groupsStore';
 import {
   useGroupRead,
@@ -83,19 +84,46 @@ async function draftChange(
   return { draft, fee };
 }
 
+function useDraftInputs(row: GroupRow | null) {
+  const list = row?.list;
+  const raw = row?.rawList;
+  const listKey = list && algosdk.bytesToBase64(raw ?? listBytes(list));
+  const alerts = row?.alerts.filter((a) => a.kind === 'changed');
+  const alertKey = alerts
+    ?.map(({ account, signer, chatKey }) =>
+      [account, signer, chatKey && algosdk.bytesToBase64(chatKey)].join(':')
+    )
+    .join(',');
+  // Polls replace the row, including unchanged keys and list bytes.
+  const [inputs, setInputs] = useState({
+    listKey,
+    alertKey,
+    list,
+    raw,
+    alerts,
+  });
+  if (inputs.listKey !== listKey || inputs.alertKey !== alertKey) {
+    const next = { listKey, alertKey, list, raw, alerts };
+    setInputs(next);
+    return next;
+  }
+  return inputs;
+}
+
 export function useGroupChange({ group, address, ready }: GroupProps) {
   const navigation = useNavigation<GroupNavigation>();
   const { params } =
     useRoute<RouteProp<FriendsStackParamList, 'GroupChange'>>();
   const row = useGroupThread(group);
   const read = useGroupRead(group, ready);
-  const current = row?.list;
-  const raw = row?.rawList;
+  const { list: current, raw, alerts } = useDraftInputs(row);
   const signingList = useMemo(
     () => (raw ? parseList(raw) : current),
     [raw, current]
   );
-  const reason = useApprovalReason(row, address, ready);
+  const reason = useApprovalReason(row, address, ready, {
+    backgroundRefresh: true,
+  });
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
   const { fee, retryFee } = useChangeFee(ready);
   const signal = usePaymentSignal();
@@ -120,15 +148,12 @@ export function useGroupChange({ group, address, ready }: GroupProps) {
     choices.length;
   const k = Math.max(1, Math.min(edited ?? current?.threshold ?? 1, n));
   const full = n >= MAX_GROUP_MEMBERS;
-  const alerts = row?.alerts;
   const next = useMemo(() => {
     if (!current || n < 2 || n > MAX_GROUP_MEMBERS) return;
     const members: Member[] = [];
     for (const m of current.members) {
       if (removed.includes(m.account)) continue;
-      const alert = alerts?.find(
-        (a) => a.account === m.account && a.kind === 'changed'
-      );
+      const alert = alerts?.find((a) => a.account === m.account);
       members.push(
         updates.includes(m.account) && alert?.signer && alert.chatKey
           ? { account: m.account, signer: alert.signer, chatKey: alert.chatKey }
@@ -264,7 +289,7 @@ export function useGroupChange({ group, address, ready }: GroupProps) {
   );
   return {
     current,
-    alerts,
+    alerts: row?.alerts,
     name,
     additions,
     removed,

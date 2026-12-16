@@ -169,7 +169,8 @@ export type ApprovalReason = keyof typeof approvalCopy;
 export function useApprovalReason(
   row: GroupRow | null,
   address: string,
-  ready: boolean
+  ready: boolean,
+  { backgroundRefresh = false } = {}
 ): ApprovalReason | undefined {
   const signer =
     ready && row?.membership === 'member' && row.historyStatus === 'ok'
@@ -177,7 +178,11 @@ export function useApprovalReason(
       : undefined;
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const record = accounts?.find((a) => a.address === signer);
-  const [auth, setAuth] = useState<string | null>();
+  const [checked, setChecked] = useState<{
+    address: string;
+    signer: string;
+    auth: string | null;
+  }>();
   const round = row?.proposalRound;
   const request = useMemo(
     () => ({ signer, round, address }),
@@ -185,22 +190,24 @@ export function useApprovalReason(
   );
   useFocusEffect(
     useCallback(() => {
-      setAuth(undefined);
-      if (!request.signer) return;
+      const { address, signer } = request;
+      if (!backgroundRefresh || !signer) setChecked(undefined);
+      if (!signer) return;
       let active = true;
-      void readAuthAddress(request.address, { fresh: true }).then(
-        (a) => {
-          if (active) setAuth(a);
-        },
-        () => {
-          if (active) setAuth(null);
-        }
-      );
+      void readAuthAddress(address, { fresh: true })
+        .catch(() => null)
+        .then((auth) => {
+          if (active) setChecked({ address, signer, auth });
+        });
       return () => {
         active = false;
       };
-    }, [request])
+    }, [request, backgroundRefresh])
   );
+  const auth =
+    checked?.address === address && checked.signer === signer
+      ? checked.auth
+      : undefined;
   if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
   if (!signer || auth === undefined) return 'checking';
   if (!auth) return 'unavailable';

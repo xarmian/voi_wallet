@@ -2,6 +2,7 @@ import {
   chain,
   history,
   lastRound,
+  lookupTransaction,
   known,
   rows,
   row,
@@ -26,7 +27,7 @@ import {
   ring,
   update,
 } from './fixtures';
-import { bodies, carried, group, params } from './proposalFixtures';
+import { bodies, carried, group, params, pay } from './proposalFixtures';
 import {
   addressOf,
   changeTx,
@@ -41,7 +42,14 @@ import {
 import { GroupService } from '..';
 import { refreshHistory } from '../history';
 import { clearGroupSession, groupSession } from '../session';
-import { readGroup, saveGroup, readJoinedGroups } from '../storage';
+import {
+  readAccountGroups,
+  readGroup,
+  saveGroup,
+  readJoinedGroups,
+  updateAccountGroups,
+} from '../storage';
+import * as submissions from '../submit';
 import { GROUP_PREFIX } from '../groupFile';
 import { encodeNote } from '../codec';
 import { exportRecord } from '../exportRecord';
@@ -270,6 +278,67 @@ it('stops a waiting payment when the list changes', async () => {
   expect((await sync()).allProposals[0].status).toBe('membersChanged');
   expect(submit).not.toHaveBeenCalled();
 });
+it.each([1000, 1021])(
+  'shows a payment confirmed before a member change as sent at round %i',
+  async (round) => {
+    const { create } = await setup();
+    const tx = pay({ amount: round });
+    const [p, approval] = bodies([tx]);
+    rows.push(row(carried(create, p), 1), row(carried(create, approval, b), 2));
+    install();
+    lastRound.mockResolvedValue(BigInt(round));
+    lookupTransaction.mockImplementation(async (id) => ({
+      transaction:
+        id === tx.txID()
+          ? { id, confirmedRound: 28n }
+          : chain.find((t) => t.id === id),
+    }));
+    const start = jest.spyOn(submissions, 'startSubmission');
+    const live = await sync();
+    expect(live.allProposals[0]).toMatchObject({
+      status: 'sent',
+      submittedId: tx.txID(),
+    });
+    expect(lookupTransaction).toHaveBeenCalledWith(tx.txID());
+    expect(start).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  }
+);
+it.each(['withdrawn', 'declined', 'expired'])(
+  'keeps the %s status of a payment after a member change',
+  async (status) => {
+    const { create } = await setup();
+    const [p, , reject, withdraw] = bodies();
+    const notes = [carried(create, p)];
+    if (status === 'withdrawn') notes.push(carried(create, withdraw));
+    if (status === 'declined')
+      notes.push(carried(create, reject, b), carried(create, reject, c));
+    if (status === 'expired') lastRound.mockResolvedValue(1021n);
+    chain.push(...notes);
+    rows.push(...notes.map((tx, i) => row(tx, i + 1)));
+    install(threshold);
+    const start = jest.spyOn(submissions, 'startSubmission');
+    expect((await sync()).allProposals[0].status).toBe(status);
+    expect(start).not.toHaveBeenCalled();
+  }
+);
+it('checks a ready payment without submitting it when the original signer returns', async () => {
+  const { create } = await setup();
+  const tx = pay({ amount: 42 });
+  const [p, approval] = bodies([tx]);
+  rows.push(row(carried(create, p), 1), row(carried(create, approval, b), 2));
+  install();
+  chain.push(rekey(smaller, list, 40), firstKey(list, 41, bytes(18)));
+  signer(list);
+  const start = jest.spyOn(submissions, 'startSubmission');
+  lookupTransaction.mockRejectedValue({ response: { status: 404 } });
+  expect((await sync()).allProposals[0].status).toBe('membersChanged');
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+  expect((await sync()).allProposals[0].status).toBe('membersChanged');
+  expect(lookupTransaction).toHaveBeenCalledWith(tx.txID());
+  expect(start).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
 it('credits competing changes to their original list and marks only the confirmed one changed', async () => {
   await setup();
   install();
@@ -353,6 +422,40 @@ it('exports the current signer and change IDs', async () => {
     algosdk.multisigAddress({ version, threshold, addrs: signers }).toString()
   ).toBe(record.authAddress);
   expect(record.changes).toEqual([{ round: 30, txId: rekey().id }]);
+});
+it('keeps only current members subscribed to a changed group after lock', async () => {
+  await setup();
+  install();
+  await sync();
+  const local = (await readAccountGroups(b.addr)).groups[group];
+  await updateAccountGroups(c.addr, (data) => {
+    data.groups[group] = { ...local, removed: true };
+  });
+  clearGroupSession();
+  const joined = await readJoinedGroups([b.addr, c.addr], true);
+  expect(joined?.get(b.addr)).toEqual([{ address: group, muted: false }]);
+  expect(joined?.get(c.addr)).toEqual([]);
+  expect((await readJoinedGroups([c.addr]))?.get(c.addr)).toHaveLength(1);
+});
+it('records removal on sync and clears it when the account rejoins', async () => {
+  await setup();
+  const next = {
+    ...list,
+    members: [list.members[0], list.members[2]],
+    threshold: 1,
+  };
+  install(next);
+  expect((await sync()).membership).toBe('removed');
+  const local = async () => (await readAccountGroups(b.addr)).groups[group];
+  expect((await local()).removed).toBe(true);
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+  chain.push(rekey(next, list, 40), firstKey(list, 41, bytes(18)));
+  signer(list);
+  expect((await sync()).membership).toBe('member');
+  expect((await local()).removed).toBeUndefined();
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toHaveLength(1);
 });
 it('excludes a removed account from push and treats a subsequent closed list as read-only', async () => {
   await setup();

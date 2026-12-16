@@ -782,9 +782,13 @@ class Reader {
       states.map((state) =>
         this.limited(() => {
           check(live);
-          if (state.status === 'changed' || state.status === 'membersChanged')
+          if (
+            state.view.kind === 'change' &&
+            (state.status === 'changed' || state.status === 'membersChanged')
+          )
             return Promise.resolve(undefined);
-          return submissionStatus(state, now, list.threshold);
+          const original = live.lists.at(state.note)!.list;
+          return submissionStatus(state, now, original.threshold);
         })
       )
     );
@@ -805,6 +809,18 @@ class Reader {
       );
       if (held) state = withWithdrawalCheck(state, true, now);
       const result = results[i];
+      // Only confirmation can change an earlier payment, even if the
+      // group's signer has since returned to the same address.
+      if (state.fromEarlierList) {
+        if (
+          result.status !== 'fulfilled' ||
+          result.value?.status !== 'confirmed'
+        )
+          return state;
+        return withProposalFacts(state, live.lists.at(state.note)!.list, now, {
+          confirmed: new Set([id]),
+        });
+      }
       if (result.status === 'fulfilled') {
         const next = result.value
           ? withProposalFacts(state, list, now, {
@@ -1147,6 +1163,11 @@ class Reader {
     }
     const current = live.lists.current;
     if (current && live.historyStatus === 'ok') {
+      if (live.membership !== 'unknown')
+        this.data.groups[group] = {
+          ...local,
+          removed: live.membership === 'removed' ? true : undefined,
+        };
       if (live.lists.changes.length)
         updateMembership(
           group,
@@ -1175,7 +1196,10 @@ class Reader {
         local.joinedAt && isEarlier(live.newest, local.joinedAt)
           ? local.joinedAt
           : live.newest;
-      this.data.groups[group] = { ...local, readTo: position(last) };
+      this.data.groups[group] = {
+        ...this.data.groups[group],
+        readTo: position(last),
+      };
     }
     return live;
   }

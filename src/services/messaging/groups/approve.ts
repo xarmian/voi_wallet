@@ -492,6 +492,7 @@ export async function withdrawProposal(input: Reply) {
   const state = action.live.allProposals.find((p) => p.view.id === input.id);
   if (
     !state ||
+    state.fromEarlierList ||
     state.withdrawn ||
     state.status === 'sent' ||
     state.status === 'changed' ||

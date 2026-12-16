@@ -52,6 +52,7 @@ export interface LocalGroup {
   readTo?: ChatKeyPosition;
   hidden?: true;
   muted?: true;
+  removed?: true;
 }
 export interface AccountGroups {
   v: 1;
@@ -153,16 +154,10 @@ export async function readJoinedGroups(
         joined.set(account, groups);
         continue;
       }
-      const wanted = [];
-      for (const item of groups) {
-        const members = membership.get(item.address);
-        if (
-          members
-            ? members.has(account)
-            : !(await readGroupFile(item.address))?.changes.length
-        )
-          wanted.push(item);
-      }
+      const wanted = groups.filter(
+        ({ address }) =>
+          membership.get(address)?.has(account) ?? !data.groups[address].removed
+      );
       joined.set(account, wanted);
     }
     return joined;

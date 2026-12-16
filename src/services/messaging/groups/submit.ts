@@ -92,6 +92,7 @@ export function startSubmission(state: AnyState, list: GroupList, now: number) {
   if (active) return active;
   const previous = results.get(id);
   if (
+    state.fromEarlierList ||
     state.status === 'changed' ||
     state.status === 'membersChanged' ||
     state.withdrawn ||
@@ -167,7 +168,9 @@ export async function submissionStatus(
     return results.get(id) ?? result;
   }
   const sending = { status: 'sending' } as const;
-  if (now <= lastValid) {
+  // Earlier payments may have landed on another device. Check the indexer
+  // even during the window, without scheduling a retry on a missing ID.
+  if (!state.fromEarlierList && now <= lastValid) {
     if (running.has(id)) return sending;
     if (previous?.status !== 'sending' && previous?.status !== 'uncertain')
       return previous;

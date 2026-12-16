@@ -45,6 +45,7 @@ export interface GroupProposalState<
   >;
   rejects: Map<string, string>;
   withdrawn: boolean;
+  fromEarlierList?: true;
   unconfirmedWithdraw?: boolean;
   submittedId?: string;
   reason?: string;
@@ -100,10 +101,15 @@ function status(
   facts: ProposalFacts
 ): AnyState['status'] {
   const { id, firstValid, lastValid } = state.view;
-  if (state.status === 'changed' || state.status === 'membersChanged')
+  if (
+    state.status === 'changed' ||
+    (state.status === 'membersChanged' && state.view.kind === 'change')
+  )
     return state.status;
   const result = facts.submitted?.get(id);
   if (facts.confirmed?.has(id) || result?.status === 'confirmed') return 'sent';
+  if (state.fromEarlierList || state.status === 'membersChanged')
+    return state.status;
   if (state.withdrawn) return 'withdrawn';
   if (result?.status === 'uncertain') return 'sent';
   if (result?.status === 'expired') return 'expired';
@@ -199,11 +205,17 @@ export function proposalStates(
         lists.changes.some((c) => c.txId === state.view.id)
       )
         folded.status = 'changed';
-      else if (
-        lists.current?.list !== list &&
-        (state.view.kind === 'change' || folded.status !== 'sent')
-      )
-        folded.status = 'membersChanged';
+      else if (lists.current?.list !== list) {
+        folded.fromEarlierList = true;
+        if (
+          state.view.kind === 'change' ||
+          folded.status === 'waiting' ||
+          folded.status === 'scheduled' ||
+          folded.status === 'checking' ||
+          folded.status === 'sending'
+        )
+          folded.status = 'membersChanged';
+      }
     }
     return folded;
   });

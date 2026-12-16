@@ -22,6 +22,8 @@ import {
   a,
   b,
   c,
+  chat,
+  created,
   list,
   outsider,
 } from '@/services/messaging/groups/__tests__/fixtures';
@@ -34,10 +36,14 @@ import {
   funded,
 } from '@/services/messaging/groups/__tests__/proposalFixtures';
 import { classifyProposal } from '@/services/messaging/groups/proposalShape';
-import type {
-  AnyState,
-  ProposalState,
+import {
+  type AnyState,
+  type ProposalState,
+  proposalStates,
+  withProposalFacts,
 } from '@/services/messaging/groups/proposals';
+import { event } from '@/services/messaging/groups/__tests__/proposalEvents';
+import { GroupHistory } from '@/services/messaging/groups/session';
 import { registerFreshAuthPrompter } from '@/services/secure/freshAuth';
 import { formatAddress } from '@/utils/address';
 
@@ -249,6 +255,48 @@ function card(reason?: string) {
     />
   );
 }
+async function changedHistory() {
+  const history = new GroupHistory(await created());
+  const tx = changeTx();
+  history.changes.push({
+    txId: tx.txID(),
+    round: 30,
+    intra: 2,
+    rekeyTo: tx.rekeyTo!.toString(),
+    lease: algosdk.bytesToBase64(tx.lease!),
+  });
+  history.lists.push(await created(smaller));
+  mockRow.list = smaller;
+  mockRow.members = smaller.members;
+  return history;
+}
+it('shows Sent and View in explorer for a confirmed payment after members change', async () => {
+  const history = await changedHistory();
+  const [p, approval] = bodies();
+  const [state] = proposalStates(
+    [await event(p), await event(approval, b)],
+    history,
+    31
+  );
+  mockRow.proposals = [
+    withProposalFacts(state, list, 31, { confirmed: new Set([pay().txID()]) }),
+  ];
+  const v = await card();
+  expect(v.getByText('Sent')).toBeTruthy();
+  expect(v.getByLabelText('View in explorer')).toBeEnabled();
+});
+it('keeps a declined payment from an earlier list closed to withdrawal', async () => {
+  const history = await changedHistory();
+  const [p, , reject] = bodies([pay()], b);
+  mockRow.proposals = proposalStates(
+    [await event(p, b), await event(reject, a), await event(reject, c)],
+    history,
+    31
+  );
+  const v = await card();
+  expect(v.getByText('Declined')).toBeTruthy();
+  expect(v.queryByLabelText('Withdraw')).toBeNull();
+});
 it.each([
   ['waiting', /1 more needed/],
   ['sending', /^Sending\.\.\.$/],
@@ -606,6 +654,45 @@ function editMembers() {
   const Screen = require('../GroupChangeScreen').default;
   return mount(<Screen />);
 }
+it('keeps Review enabled through three unchanged polls and quotes a new alert chat key', async () => {
+  jest.useFakeTimers();
+  const Screen = require('../GroupChangeScreen').default;
+  mockRoute = { update: c.addr };
+  const updated = rotated.members[2];
+  function PollingScreen() {
+    const [poll, setPoll] = React.useState(0);
+    React.useEffect(() => {
+      const timer = setInterval(() => setPoll((n) => n + 1), 4000);
+      return () => clearInterval(timer);
+    }, []);
+    mockRow.proposalRound = 20 + poll;
+    mockRow.list = { ...list, members: list.members.map((m) => ({ ...m })) };
+    mockRow.rawList = rawList(mockRow.list);
+    mockRow.alerts = [
+      {
+        ...updated,
+        kind: 'changed',
+        chatKey: poll < 4 ? updated.chatKey.slice() : chat(14).publicKey,
+      },
+    ];
+    return <Screen />;
+  }
+  try {
+    const v = await mount(<PollingScreen />);
+    expect(v.getByLabelText('Review')).toBeEnabled();
+    for (let i = 0; i < 3; i++) {
+      await act(async () => jest.advanceTimersByTimeAsync(4000));
+      expect(v.getByLabelText('Review')).toBeEnabled();
+    }
+    expect(mockCheckSend).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTimeAsync(4000));
+    expect(mockCheckSend).toHaveBeenCalledTimes(2);
+    expect(v.getByLabelText('Review')).toBeEnabled();
+  } finally {
+    mockRow.proposalRound = 20;
+    jest.useRealTimers();
+  }
+});
 const forbidden = /\b(multisig|rekey|epoch|lease|auth address)\b/i;
 const everyone =
   'Everyone must approve. If one person loses their key, the funds are stuck for good.';

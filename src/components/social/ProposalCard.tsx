@@ -109,6 +109,7 @@ export function ProposalCard({
   const pending = row.pendingApprovals.includes(view.id);
   const canWithdraw =
     !!synced &&
+    !synced.fromEarlierList &&
     status !== 'changed' &&
     address === proposer &&
     !['withdrawn', 'expired', 'sent'].includes(status);
