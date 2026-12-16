@@ -45,7 +45,7 @@ import { MessageFeeChangedError } from '../../types';
 import { GroupService } from '..';
 import { decodeNote, encodeNote } from '../codec';
 import { open, seal, unwrap } from '../groupKeys';
-import { clearGroupSession, groupSession } from '../session';
+import { clearGroupSession, groupSession, openGroupSession } from '../session';
 import {
   readAccountGroups,
   readGroup,
@@ -59,7 +59,11 @@ import {
   payment as toRow,
   type AcceptedCreate,
 } from '../trust';
-import { GroupKeyPendingError, GroupMemberUncheckedError } from '../types';
+import {
+  GroupKeyPendingError,
+  GroupMemberUncheckedError,
+  type GroupList,
+} from '../types';
 import {
   a,
   b,
@@ -74,7 +78,12 @@ import {
   update,
 } from './fixtures';
 
-import { proposal, rekey as groupRekey, addressOf } from './changeFixtures';
+import {
+  proposal,
+  rekey as groupRekey,
+  addressOf,
+  hash,
+} from './changeFixtures';
 import { sendGroupInvites } from '../send';
 
 // Real signatures in JavaScript: over 5 s on a busy machine.
@@ -1497,29 +1506,176 @@ it.each(['current', 'out-of-date', 'unchecked'] as const)(
   }
 );
 
+function confirmChange(next: GroupList) {
+  chain.push(
+    proposal(next, create.list, 26, key, group),
+    groupRekey(create.list, next, 29, group)
+  );
+  signers.set(group, addressOf(next));
+}
+
+function addAccounts(...accounts: TestAccount[]) {
+  for (const account of accounts) register(account);
+  const next = {
+    ...create.list,
+    members: [
+      ...create.list.members,
+      ...accounts.map((x) => ({
+        account: x.addr,
+        signer: x.addr,
+        chatKey: derive(x).publicKey,
+      })),
+    ],
+  };
+  confirmChange(next);
+  return next;
+}
+
+it('refuses to sign or submit a message when a signer mismatch makes the group read-only', async () => {
+  await setup();
+  signers.set(group, outsider.addr);
+  expect((await refused(send)).message).toBe('Group unavailable');
+  expect(openGroupSession(own, group)?.historyStatus).toBe('readOnly');
+});
+
+it('refuses to sign or submit a message after a confirmed change removes the sender', async () => {
+  await setup();
+  confirmChange({
+    ...create.list,
+    members: create.list.members.filter((m) => m.account !== own),
+  });
+  expect((await refused(send)).message).toBe('Group unavailable');
+  expect(openGroupSession(own, group)?.membership).toBe('removed');
+});
+
+it('joins an added account under the new list key and shows its accept to an existing member', async () => {
+  await setup();
+  const added = makeAccount('added');
+  const next = addAccounts(added);
+  await sendGroupInvites(own, group, 2000n);
+  const members = fieldsAt();
+  if (members.type !== 11) throw Error('Expected a members note');
+  const secret = unwrap(
+    derive(added).secretKey,
+    members.epk,
+    members.commit,
+    members.wraps
+  );
+  if (!secret) throw Error('Missing wrap for the added account');
+  expect(signed(1).txn.payment?.receiver.toString()).toBe(added.addr);
+  expect(decodeNote(noteText(chain.at(-1)!))).toEqual({ type: 3, group });
+
+  const wallet = JSON.parse(disk.get('voi_wallet_metadata')!);
+  wallet.accounts.push({
+    id: 'added',
+    address: added.addr,
+    type: AccountType.STANDARD,
+    backupVerified: true,
+  });
+  disk.set('voi_wallet_metadata', JSON.stringify(wallet));
+  AccountSecureStorage['privateKeyCache'].set('added-biometric', {
+    key: added.sk.slice(),
+    timestamp: Date.now(),
+  });
+  const ring = await messaging.getKeyRing(added.addr);
+  const discovery = await GroupService.discover(ring, {
+    known: new Set([own]),
+  });
+  expect(discovery.account.groups[group].state).toBe('invited');
+  sign.mockClear();
+  submit.mockClear();
+  const result = await GroupService.joinGroup(added.addr, group, 1000n);
+  expect(sign).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledTimes(1);
+  const accept = chain.at(-1)!;
+  expect(accept.sender).toBe(added.addr);
+  expect(accept.paymentTransaction?.receiver).toBe(group);
+  expect(await proofs.checkPaymentSignature(accept, added.addr)).toBe('valid');
+  expect(fieldsAt().type).toBe(4);
+  rows.push(row(accept, 1));
+  const live = await GroupService.syncGroup(ownRing, group);
+  expect(live.accepts).toContainEqual(
+    expect.objectContaining({ sender: added.addr, txId: accept.id })
+  );
+  expect(
+    open(fieldsAt(), group, added.addr, secret, hash(next, group))
+  ).toEqual({
+    type: 4,
+  });
+  expect(result.confirmed).toBe(true);
+});
+
+it('wraps a key update for every member after an addition and rejects the old wrap count', async () => {
+  await setup();
+  const added = makeAccount('added');
+  const next = addAccounts(added);
+  await sendGroupInvites(own, group, 2000n);
+  const live = openGroupSession(own, group)!;
+  const binding = live.lists.current!;
+  expect(fieldsAt().type).toBe(11);
+  expect(live.lists.keysFor(live.keys)[0]).toMatchObject({
+    kind: 'opened',
+    note: { txId: signed().txn.txID() },
+  });
+
+  register(c, outsider, ++round);
+  await send(2000n);
+  const fields = fieldsAt(2);
+  if (fields.type !== 2) throw Error('Expected a key update');
+  expect(fields.wraps).toHaveLength(next.members.length);
+  const listHash = hash(next, group);
+  const keys = [derive(a), derive(b), derive(c, outsider), derive(added)];
+  const updateId = signed(2).txn.txID();
+  const tx = chain.find((t) => t.id === updateId)!;
+  for (const [i, member] of next.members.entries()) {
+    const secret = unwrap(
+      keys[i].secretKey,
+      fields.epk,
+      fields.commit,
+      fields.wraps[i]
+    );
+    if (!secret) throw Error('Missing member wrap');
+    expect(open(fields, group, own, secret, listHash)).toEqual({
+      type: 2,
+      listId: listHash.slice(0, 16),
+      keys: keys.map((k) => k.publicKey),
+    });
+    const ring = {
+      ...ownRing,
+      accountAddress: member.account,
+      current: keys[i],
+    };
+    const accepted = await acceptKeyUpdate(tx, binding, ring, auth);
+    expect(accepted.kind).toBe('opened');
+  }
+
+  // Keep the new context and list ID so that only the wrap count is stale.
+  const old = update(live.create);
+  old.fields.sealed = seal(
+    {
+      type: 2,
+      listHash,
+      listId: listHash.slice(0, 16),
+      keys: live.create.keys,
+    },
+    group,
+    a.addr,
+    old.next,
+    nonce
+  );
+  const stale = payment(encodeNote(old.fields), group, a.addr, a, ++round);
+  expect(await acceptKeyUpdate(stale, binding, ownRing, auth)).toEqual({
+    kind: 'rejected',
+    reason: 'count',
+  });
+});
+
 it.each([true, false])(
   'confirms the new key before inviting added accounts with a following message %s',
   async (withMessage) => {
     await setup();
     const extra = makeAccount('added');
-    register(extra);
-    register(outsider);
-    const next = {
-      ...create.list,
-      members: [
-        ...create.list.members,
-        ...[extra, outsider].map((x) => ({
-          account: x.addr,
-          signer: x.addr,
-          chatKey: derive(x).publicKey,
-        })),
-      ],
-    };
-    chain.push(
-      proposal(next, create.list, 26, key, group),
-      groupRekey(create.list, next, 29, group)
-    );
-    signers.set(group, addressOf(next));
+    addAccounts(extra, outsider);
     const started = deferred(),
       release = deferred();
     submit.mockImplementationOnce(async (blob: Uint8Array) => {

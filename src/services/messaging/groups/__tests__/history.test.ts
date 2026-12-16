@@ -30,8 +30,10 @@ import {
 import { bodies, carried, group, params, pay } from './proposalFixtures';
 import {
   addressOf,
+  bigger,
   changeTx,
   firstKey,
+  hash,
   proposal,
   rawList,
   rekey,
@@ -64,9 +66,9 @@ import { memberAlerts } from '../members';
 
 jest.setTimeout(30000);
 const submit = jest.fn();
-function signer(next: GroupList) {
-  readSigner.mockImplementation(async (address) =>
-    address === group
+function signer(next: GroupList, address = group) {
+  readSigner.mockImplementation(async (account) =>
+    account === address
       ? { isRekeyed: true, authAddress: addressOf(next) }
       : { isRekeyed: false }
   );
@@ -362,6 +364,62 @@ it('checks a ready payment without submitting it when the original signer return
   expect(lookupTransaction).toHaveBeenCalledWith(tx.txID());
   expect(start).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
+});
+it('submits a change once with the current multisig after the second approval', async () => {
+  // A prior rekey makes the 2-of-3 signer distinct from the group address.
+  const { group: address } = await history(b, threshold);
+  await GroupService.discover(ring, known);
+  const currentKey = bytes(17);
+  chain.push(
+    rekey(threshold, list, 23, address),
+    firstKey(list, 24, currentKey, address)
+  );
+  signer(list, address);
+  const syncChange = () => GroupService.syncGroup(ring, address);
+  const tx = changeTx(bigger, {}, address);
+  rows.push(row(proposal(bigger, list, 26, currentKey, address), 1));
+  const [pending] = (await syncChange()).changeProposals;
+  expect(pending.approvals.size).toBe(1);
+  expect(submit).not.toHaveBeenCalled();
+
+  const approval = bodies([tx])[1];
+  rows.push(
+    row(
+      sealedNote(
+        7,
+        Uint8Array.of(...approval.proposalId, ...approval.signatures[0]),
+        27,
+        list,
+        currentKey,
+        b,
+        address
+      ),
+      2
+    )
+  );
+  submit.mockResolvedValueOnce({ confirmed: true, txId: tx.txID() });
+  await syncChange();
+  expect(submit).toHaveBeenCalledTimes(1);
+  const [blobs] = submit.mock.calls[0];
+  expect(blobs).toHaveLength(1);
+  const { txn, sgnr, msig } = algosdk.decodeSignedTransaction(blobs[0]);
+  expect(txn.sender.toString()).toBe(address);
+  expect(txn.payment?.receiver.toString()).toBe(address);
+  expect(txn.payment?.amount).toBe(0n);
+  expect(txn.rekeyTo?.toString()).toBe(addressOf(bigger));
+  expect(txn.lease).toEqual(hash(bigger, address));
+  expect(txn.toByte()).toEqual(pending.proposal.txns[0]);
+  expect(sgnr?.toString()).toBe(addressOf(list));
+  expect(msig!.subsig.map((s) => s.s && algosdk.encodeAddress(s.pk))).toEqual([
+    a.addr,
+    b.addr,
+    undefined,
+  ]);
+  expect(
+    algosdk.verifyMultisig(txn.bytesToSign(), msig!, sgnr!.publicKey)
+  ).toBe(true);
+  await syncChange();
+  expect(submit).toHaveBeenCalledTimes(1);
 });
 it('credits competing changes to their original list and marks only the confirmed one changed', async () => {
   await setup();
