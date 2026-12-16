@@ -534,7 +534,8 @@ function Chat() {
       <KeyboardAvoidingView
         style={styles.content}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        // The parent includes the top inset and header in the child's layout.
+        keyboardVerticalOffset={0}
       >
         {/* Messages List */}
         <FlatList
@@ -648,7 +649,8 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     messagesContent: {
-      paddingVertical: theme.spacing.md,
+      paddingTop: theme.spacing.xs,
+      paddingBottom: theme.spacing.md,
     },
     emptyListContent: {
       flexGrow: 1,

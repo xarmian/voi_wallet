@@ -23,7 +23,13 @@ import { useExperimentalStore } from '@/store/experimentalStore';
 import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
 import { useMessagesStore } from '@/store/messagesStore';
 import { AccountType, type Wallet } from '@/types/wallet';
-import { pendingJoins, joinId } from '@/services/messaging/groups/session';
+import * as chatKeys from '@/services/messaging/chatKeyRecords';
+import { approvalCopy } from '../useGroupProposals';
+import {
+  pendingCreations,
+  pendingJoins,
+  joinId,
+} from '@/services/messaging/groups/session';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import {
@@ -47,7 +53,9 @@ jest.mock(
   () => require('react-native').View
 );
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+const mockTabs = { navigate: jest.fn() };
 const mockNav = {
+  getParent: () => mockTabs,
   navigate: jest.fn(),
   replace: jest.fn(),
   goBack: jest.fn(),
@@ -76,6 +84,7 @@ jest.mock('@/services/secure/keyManager', () => ({
     }),
   },
 }));
+let mockBalance = 0n;
 const mockRekey = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
@@ -83,7 +92,7 @@ jest.mock('@/services/network', () => ({
       getAccountRekeyInfo: (address: string) => mockRekey(address),
       getAccountBalance: async (address: string) => ({
         address,
-        amount: 0n,
+        amount: mockBalance,
         minBalance: 100000n,
         assets: [],
       }),
@@ -218,6 +227,7 @@ async function mount(which: keyof typeof screens, top = 0) {
   return render(tree(which, top));
 }
 beforeEach(() => {
+  mockBalance = 0n;
   mockChat = undefined;
   mockOffline = false;
   mockFalcon = false;
@@ -402,7 +412,7 @@ it('requires another Join press at the higher price', async () => {
 });
 it.each([
   ['android', 'height', 40],
-  ['ios', 'padding', 90],
+  ['ios', 'padding', 40],
 ] as const)(
   'group chat keyboard avoidance on %s',
   async (os, behavior, offset) => {
@@ -1234,7 +1244,7 @@ it.each(['W'.repeat(200), 42])(
   }
 );
 
-it('shows funding instructions, proposal navigation and group record controls', async () => {
+it('shows funding instructions and group record controls', async () => {
   const chat = await mount('chat');
   expect(chat.getByText('3 people · 0 VOI')).toBeTruthy();
   expect(
@@ -1242,12 +1252,168 @@ it('shows funding instructions, proposal navigation and group record controls', 
       'Add funds to this group to send from it. Every member can see its address in Group info.'
     )
   ).toBeTruthy();
-  await fireEvent.press(chat.getByLabelText('Propose'));
-  expect(mockNav.navigate).toHaveBeenCalledWith('GroupPropose', {
-    groupAddress: 'G',
-  });
   await chat.unmount();
   const info = await mount('info');
   for (const label of ['Copy', 'Show QR', 'Export group record'])
     expect(info.getByLabelText(label)).toBeTruthy();
+});
+
+it('opens a payment proposal from Group info for a joined member', async () => {
+  const info = await mount('info');
+  const propose = info.getByLabelText('Propose payment');
+  expect(propose).toBeEnabled();
+  expect(info.getByLabelText('Add funds')).toBeEnabled();
+  await fireEvent.press(propose);
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupPropose', {
+    groupAddress: 'G',
+  });
+});
+
+it.each(['checking', 'unavailable', 'changed', 'unsupported'] as const)(
+  'explains why Propose payment is disabled for %s',
+  async (reason) => {
+    const read = jest.spyOn(chatKeys, 'readAuthAddress');
+    if (reason === 'checking') read.mockReturnValue(new Promise(() => {}));
+    if (reason === 'unavailable') read.mockRejectedValue(Error());
+    if (reason === 'changed') read.mockResolvedValue('NEW');
+    if (reason === 'unsupported') {
+      const data = live('G');
+      data.create.list.members = [
+        { account: 'ME', signer: 'OTHER' },
+        ...members.slice(1),
+      ];
+      mockService.syncGroup.mockResolvedValueOnce(data);
+      read.mockImplementation(async (a) => (a === 'ME' ? 'OTHER' : a));
+    }
+    const info = await mount('info');
+    expect(info.getByLabelText('Propose payment')).toBeDisabled();
+    expect(info.getByText(approvalCopy[reason])).toBeTruthy();
+    expect(info.getByLabelText('Add funds')).toBeEnabled();
+  }
+);
+
+it.each(['info', 'chat'] as const)(
+  'opens Send with the group as recipient from %s',
+  async (which) => {
+    const v = await mount(which);
+    await fireEvent.press(v.getByLabelText('Add funds'));
+    expect(mockTabs.navigate).toHaveBeenCalledWith('Home', {
+      screen: 'Send',
+      params: { recipient: 'G' },
+      initial: false,
+    });
+  }
+);
+
+it('keeps payment actions out of a funded thread and opens Group info from the header', async () => {
+  mockBalance = 4000000n;
+  const v = await mount('chat');
+  expect(v.queryByLabelText(/^Propose( payment)?$/)).toBeNull();
+  expect(v.queryByLabelText('Add funds')).toBeNull();
+  expect(v.getByLabelText('Send message')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Group info'));
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupInfo', {
+    groupAddress: 'G',
+  });
+});
+
+it('shows setup until account discovery finds the group and then polls the thread', async () => {
+  jest.useFakeTimers();
+  try {
+    const created = mockLocal.G;
+    delete mockLocal.G;
+    const v = await mount('chat');
+    expect(v.getByText('Setting up the group...')).toBeTruthy();
+    expect(v.queryByLabelText('Retry')).toBeNull();
+    expect(mockService.syncAccount).toHaveBeenCalledTimes(1);
+    mockService.syncAccount.mockImplementationOnce(async (_, options) => {
+      mockLocal.G = created;
+      options.onGroup(live('G'), created);
+      return { account: { groups: mockLocal }, failed: [] };
+    });
+    await act(async () => jest.advanceTimersByTimeAsync(2000));
+    expect(v.queryByText('Setting up the group...')).toBeNull();
+    expect(v.getByText('Welcome')).toBeTruthy();
+    expect(mockService.syncGroup).not.toHaveBeenCalled();
+    await act(async () => jest.advanceTimersByTimeAsync(10000));
+    expect(mockService.syncGroup).toHaveBeenCalledTimes(1);
+    expect(mockService.syncAccount).toHaveBeenCalledTimes(2);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('discovers a new group on inbox focus during a discovery retry delay', async () => {
+  const created = { ...mockLocal.G, creator: 'ME' };
+  delete mockLocal.G;
+  mockService.syncAccount.mockResolvedValueOnce({
+    account: { groups: mockLocal },
+    failed: [],
+    discoveryFailed: true,
+  });
+  const v = await mount('inbox');
+  expect(v.queryByText('Garden')).toBeNull();
+  pendingCreations.set('ME', { group: 'G', lastValid: 200n });
+  try {
+    mockService.syncAccount.mockImplementationOnce(async (_, options) => {
+      if (!options.deferDiscovery) {
+        mockLocal.G = created;
+        options.onGroup(live('G'), created);
+      }
+      return { account: { groups: mockLocal }, failed: [] };
+    });
+    mockFocus++;
+    await v.rerender(tree('inbox'));
+    expect(v.getByText('Garden')).toBeTruthy();
+  } finally {
+    pendingCreations.delete('ME');
+  }
+});
+
+it('accounts for the top inset once in a direct chat on iOS', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
+  mockChat = { friendAddress: 'A' };
+  const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+  await mount('direct', 40);
+  expect(view.mock.contexts.at(-1)).toMatchObject({
+    props: { behavior: 'padding', keyboardVerticalOffset: 0 },
+  });
+});
+
+it('slows discovery after a minute and stops when the thread closes', async () => {
+  jest.useFakeTimers();
+  try {
+    delete mockLocal.G;
+    const v = await mount('chat');
+    await act(async () => jest.advanceTimersByTimeAsync(60000));
+    expect(mockService.syncAccount).toHaveBeenCalledTimes(31);
+    await act(async () => jest.advanceTimersByTimeAsync(10000));
+    expect(mockService.syncAccount).toHaveBeenCalledTimes(32);
+    expect(v.getByText('Setting up the group...')).toBeTruthy();
+    await v.unmount();
+    await act(async () => jest.advanceTimersByTimeAsync(10000));
+    expect(mockService.syncAccount).toHaveBeenCalledTimes(32);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('explains group record export in plain language', async () => {
+  const v = await mount('info');
+  await fireEvent.press(v.getByLabelText('Export group record'));
+  const message = jest.mocked(Alert.alert).mock.calls.at(-1)![1];
+  expect(message).toContain("members' keys");
+  expect(message).not.toMatch(/multisig|epoch|auth address/i);
+});
+
+it('disables proposing while Group info rechecks the signing key on focus', async () => {
+  const v = await mount('info');
+  expect(v.getByLabelText('Propose payment')).toBeEnabled();
+  jest
+    .spyOn(chatKeys, 'readAuthAddress')
+    .mockReturnValue(new Promise(() => {}));
+  mockFocus++;
+  await v.rerender(tree('info'));
+  expect(v.getByLabelText('Propose payment')).toBeDisabled();
+  expect(v.getByText(approvalCopy.checking)).toBeTruthy();
 });

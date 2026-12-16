@@ -1,7 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { useGroupBalance, voi } from './useGroupProposals';
+import { GroupAddFundsButton } from './GroupAddFundsButton';
+import {
+  approvalCopy,
+  useApprovalReason,
+  useGroupBalance,
+  voi,
+} from './useGroupProposals';
 import { Alert, ScrollView, View, Text, Switch } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -30,6 +36,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
   const styles = useThemedStyles(groupStyles);
   const navigation = useNavigation<GroupNavigation>();
   const data = useGroupInfo(group);
+  const reason = useApprovalReason(data, address, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(data, ready);
   const { finished, retry } = useGroupRead(group, ready);
   const run = useGroupAction(address);
@@ -57,6 +64,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
         );
       void Promise.all(
         (members ?? []).map(async ({ account, signer }) => {
+          if (account === address) return [];
           try {
             return (await readAuthAddress(account, { fresh: true })) !== signer
               ? [account]
@@ -71,7 +79,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
       return () => {
         active = false;
       };
-    }, [group, ready, roster])
+    }, [address, group, ready, roster])
   );
   return (
     <>
@@ -87,6 +95,35 @@ function GroupInfo({ group, address, ready }: GroupProps) {
             <GroupDetails
               data={data}
               title={data.name}
+              actions={
+                <>
+                  <Text style={styles.title}>
+                    {balance ? voi(balance.amount) : 'Balance unavailable'}
+                  </Text>
+                  <View style={reason ? styles.stackedActions : styles.actions}>
+                    <GlassButton
+                      label="Propose payment"
+                      disabled={!!reason}
+                      onPress={() =>
+                        navigation.navigate('GroupPropose', {
+                          groupAddress: group,
+                        })
+                      }
+                    />
+                    {reason && (
+                      <Text style={styles.muted}>{approvalCopy[reason]}</Text>
+                    )}
+                    <GroupAddFundsButton group={group} />
+                  </View>
+                  {failed && (
+                    <GlassButton
+                      label="Retry balance"
+                      variant="secondary"
+                      onPress={retryBalance}
+                    />
+                  )}
+                </>
+              }
               subtitle={
                 data.createdAt !== undefined
                   ? `Created by ${name(data.creator)} on ${new Date(data.createdAt).toLocaleDateString()}`
@@ -97,7 +134,12 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               status={(account) => {
                 if (leftOut.includes(account))
                   return "Changed keys and hasn't updated chat yet";
-                if (changed.includes(account)) return 'Changed signing key';
+                if (
+                  account === address
+                    ? reason === 'changed'
+                    : changed.includes(account)
+                )
+                  return 'Changed signing key';
                 return account === address ||
                   data.creator === account ||
                   data.joins.some((j) => j.sender === account)
@@ -111,17 +153,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                 })
               }
             >
-              <GroupAddress
-                group={group}
-                balance={balance ? voi(balance.amount) : undefined}
-              />
-              {failed && (
-                <GlassButton
-                  label="Retry balance"
-                  variant="secondary"
-                  onPress={retryBalance}
-                />
-              )}
+              <GroupAddress group={group} />
             </GroupDetails>
             {data.record && (
               <GlassButton
@@ -131,7 +163,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                   const record = data.record!;
                   Alert.alert(
                     'Export group record',
-                    "With this file and enough members' keys, the group's funds can be moved with any wallet that supports multisig.",
+                    "Anyone with this file and enough members' keys can move the group's funds using a compatible wallet.",
                     [
                       { text: 'Cancel', style: 'cancel' },
                       {

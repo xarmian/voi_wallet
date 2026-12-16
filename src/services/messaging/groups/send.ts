@@ -33,7 +33,13 @@ import {
   untilSeen,
   type SendContext,
 } from './sendReads';
-import { groupRevision, joinId, memberCache, pendingJoins } from './session';
+import {
+  groupRevision,
+  joinId,
+  memberCache,
+  pendingJoins,
+  type NoteSubmit,
+} from './session';
 import { updateAccountGroups } from './storage';
 import {
   acceptNote,
@@ -89,7 +95,7 @@ async function sendGroupNote(
     | 'sign'
     | 'reject'
     | 'withdraw' = 'message',
-  onSubmit?: (txId: string) => void,
+  onSubmit?: NoteSubmit,
   signal?: AbortSignal,
   receiver?: string
 ) {
@@ -130,11 +136,23 @@ async function sendGroupNote(
       onNetworkSubmit: () => {
         submitted = true;
         if (tracked) pending.set(id, payment);
-        else onSubmit?.(payment.txId);
+        else if (kind !== 'propose')
+          onSubmit?.(payment.txId, payment.lastValid);
       },
     },
     {
       signal,
+      // A held note is tied to the key it was sealed under; with none, a
+      // retry signs a new note.
+      onSignedSubmit:
+        kind === 'propose' && latest
+          ? (resubmit) => {
+              onSubmit?.(payment.txId, payment.lastValid, {
+                resubmit,
+                key: latest.note.txId,
+              });
+            }
+          : undefined,
       allowPostQuantum: true,
       beforeSign: (txns) => {
         if (!AppLockSignal.isUnlocked())
@@ -301,7 +319,8 @@ export async function sendProposalNote(
   body: ProposalNote,
   maxFee: bigint,
   pin?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onSubmit?: NoteSubmit
 ) {
   if (
     body.type !== 10 &&
@@ -328,7 +347,7 @@ export async function sendProposalNote(
       length,
       maxFee,
       pin,
-      undefined,
+      onSubmit,
       controller.signal
     );
   } finally {
@@ -344,7 +363,7 @@ async function sendContent(
   length: number,
   maxFee: bigint,
   pin?: string,
-  onSubmit?: (id: string) => void,
+  onSubmit?: NoteSubmit,
   signal?: AbortSignal
 ) {
   const revision = groupRevision(account, group);

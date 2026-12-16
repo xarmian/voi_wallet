@@ -81,6 +81,10 @@ async function approve() {
     approveProposal(input, cap)
   );
 }
+async function syncApproval() {
+  rows.push(row(carried(setup.create, bodies()[1], b), rows.length + 1));
+  return GroupService.syncGroup(ring, group);
+}
 it.each([false, true])(
   'refuses a changed signer after rediscovery %s',
   async (rebuild) => {
@@ -186,20 +190,24 @@ it('allows approval and submission when a missing withdrawal turns up with a bad
   );
   await expect(approve()).rejects.toThrow('Proposal no longer available');
   await approve();
+  await syncApproval();
   expect(sign).toHaveBeenCalledTimes(1);
   expect(submit).toHaveBeenCalledTimes(1);
 });
-it('submits a threshold approval once when the note confirms', async () => {
+it('submits once when sync verifies the threshold approval', async () => {
   await approve();
   expect(post).toHaveBeenCalledWith(
     b.addr,
     group,
     bodies()[1],
     1000n,
-    undefined
+    undefined,
+    undefined,
+    expect.any(Function)
   );
+  expect(submit).not.toHaveBeenCalled();
+  await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
-  rows.push(row(carried(setup.create, bodies()[1], b), 2));
   await GroupService.syncGroup(ring, group);
   expect(submit).toHaveBeenCalledTimes(1);
 });
@@ -269,9 +277,10 @@ it('withdraws a refused payment before a retry can send it', async () => {
   );
   expect(submit).toHaveBeenCalledTimes(1);
 });
-it('returns a confirmed approval while the group payment is still submitting', async () => {
+it('finishes syncing a confirmed approval while the group payment is still submitting', async () => {
   submit.mockReturnValue(new Promise(() => {}));
   await expect(approve()).resolves.toMatchObject({ confirmed: true });
+  await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
 }, 4000);
 
@@ -329,6 +338,7 @@ it.each(['submissionStatus', 'startSubmission'] as const)(
       previous
     );
     await approve();
+    await syncApproval();
     expect(post).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
   }
@@ -339,6 +349,7 @@ it('allows approval and submission while a reject lookup times out', async () =>
   rows.push(row(tx, 2));
   lookupTransaction.mockRejectedValue(Error('timeout'));
   await approve();
+  await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
   const live = await GroupService.syncGroup(ring, group);
   expect(live.proposalReadFailed).toBe(false);
@@ -360,6 +371,7 @@ it('pauses approval for an unverified proposer withdrawal until its proof fails'
   await expect(approve()).rejects.toThrow(/available/);
   expect(sign).not.toHaveBeenCalled();
   await approve();
+  await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
 });
 

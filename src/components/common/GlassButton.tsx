@@ -269,7 +269,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   // Animated styles
   const animatedContainerStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
-    opacity: pressOpacity.value,
+    opacity: disabled && !loading ? 0.5 : pressOpacity.value,
   }));
 
   const animatedGlowStyle = useAnimatedStyle(() => ({
@@ -293,7 +293,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
           borderColor: variantConfig.borderColor,
           borderWidth:
             variant === 'ghost' ? 1.5 : variant === 'secondary' ? 1 : 0,
-          opacity: disabled ? 0.5 : 1,
         },
         fullWidth && styles.fullWidth,
         style as ViewStyle,
@@ -302,7 +301,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       sizeConfig,
       variantConfig,
       variant,
-      disabled,
       fullWidth,
       style,
       grown,

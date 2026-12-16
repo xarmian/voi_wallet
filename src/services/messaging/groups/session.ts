@@ -11,7 +11,37 @@ import type {
   GroupProposalState,
   AnyState,
 } from './proposals';
-import type { GroupNote, GroupRing } from './types';
+import type { GroupNote, GroupRing, Proposal } from './types';
+import type { ProposalView } from './proposalShape';
+
+interface SignedNote {
+  key: string;
+  resubmit: () => Promise<{ txId: string; confirmed: boolean }>;
+}
+export type NoteSubmit = (
+  txId: string,
+  lastValid: bigint,
+  signed?: SignedNote
+) => void;
+
+interface LocalApproval {
+  txId: string;
+  lastValid?: bigint;
+  signatures: readonly Uint8Array[];
+}
+
+// A local card is display only. It never feeds proposalStates or the submitter.
+export interface LocalProposal {
+  view: ProposalView;
+  proposal: Proposal;
+  status: 'posting' | 'waiting' | 'failed';
+  confirmedAt?: number;
+  submittedAt?: number;
+  txId?: string;
+  lastValid?: bigint;
+  maxFee: bigint;
+  signed?: SignedNote & { txId: string; lastValid: bigint };
+}
 
 export interface OpenGroup {
   create: AcceptedCreate;
@@ -31,6 +61,8 @@ export interface OpenGroup {
   proposalTime?: number;
   verifiedResponses: Map<string, Extract<ProposalEvent, { type: 8 | 9 }>>;
   earlyApprovals: Map<string, Extract<ProposalEvent, { type: 7 }>>;
+  localProposals: Map<string, LocalProposal>;
+  localApprovals: Map<string, LocalApproval>;
   pendingApprovals: Map<string, readonly Uint8Array[]>;
   accepts: GroupNote[];
   unreadable: GroupNote[];
@@ -73,6 +105,12 @@ function revoke(group: OpenGroup) {
     if (event.type === 8) event.reason = '';
   group.verifiedResponses.clear();
   group.earlyApprovals.clear();
+  for (const local of group.localProposals.values()) {
+    local.proposal.description = '';
+    local.signed = undefined;
+  }
+  group.localProposals.clear();
+  group.localApprovals.clear();
   group.pendingApprovals.clear();
   group.keys.length = 0;
   group.refusedUpdates.clear();
@@ -110,6 +148,22 @@ export function memberCache(account: string) {
 
 const sessions = new Map<string, Map<string, OpenGroup>>();
 const listeners = new Set<(account?: string) => void>();
+
+export function openGroupSession(account: string, group: string) {
+  return sessions.get(account)?.get(group);
+}
+
+type ProposalListener = (account: string, live: OpenGroup) => void;
+const proposalListeners = new Set<ProposalListener>();
+export function onProposalChange(listener: ProposalListener) {
+  proposalListeners.add(listener);
+  return () => proposalListeners.delete(listener);
+}
+
+export function publishProposals(account: string, live: OpenGroup) {
+  if (live.revoked) return;
+  for (const listener of proposalListeners) listener(account, live);
+}
 
 export function onGroupSessionCleared(listener: (account?: string) => void) {
   listeners.add(listener);
@@ -212,6 +266,8 @@ export function groupSession(source: GroupRing) {
       proposals: [],
       verifiedResponses: new Map(),
       earlyApprovals: new Map(),
+      localProposals: new Map(),
+      localApprovals: new Map(),
       pendingApprovals: new Map(),
       accepts: [],
       unreadable: [],

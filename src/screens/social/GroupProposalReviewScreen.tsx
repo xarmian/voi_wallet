@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useLayoutEffect,
 } from 'react';
-import { Alert, ScrollView, Text } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import {
   useFocusEffect,
   useRoute,
@@ -81,6 +81,7 @@ function Review({ group, address, ready }: GroupProps) {
         ['waiting', 'scheduled'].includes(state.status) &&
         !state.unconfirmedWithdraw &&
         !state.approvals.has(address) &&
+        !row?.localApprovals?.includes(id) &&
         !row?.failed));
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
   const reason = useApprovalReason(row, address, ready);
@@ -186,29 +187,28 @@ function Review({ group, address, ready }: GroupProps) {
       signal: active,
     };
     try {
-      const result = proposing
-        ? await withFreshAuth(
-            'propose_group_payment',
-            (cap) =>
-              proposeToGroup(
-                {
-                  ...input,
-                  txns: details.view.txns,
-                  window: source.window,
-                  description: source.description,
-                },
-                cap
-              ),
-            { signal: active }
-          )
-        : await withFreshAuth(
-            'approve_group_payment',
-            (cap) => approveProposal({ ...input, id }, cap),
-            { signal: active }
-          );
+      if (proposing)
+        await withFreshAuth(
+          'propose_group_payment',
+          (cap) =>
+            proposeToGroup(
+              {
+                ...input,
+                txns: details.view.txns,
+                window: source.window,
+                description: source.description,
+              },
+              cap
+            ),
+          { signal: active }
+        );
+      else
+        await withFreshAuth(
+          'approve_group_payment',
+          (cap) => approveProposal({ ...input, id }, cap),
+          { signal: active }
+        );
       if (active.aborted) return;
-      if (!result.confirmed)
-        Alert.alert('Group payment', 'Waiting for confirmation.');
       if (proposing) navigation.pop(2);
       else navigation.goBack();
     } catch (e) {

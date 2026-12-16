@@ -30,6 +30,9 @@ import {
   type ApprovalReason,
 } from '@/screens/social/useGroupProposals';
 import {
+  PROPOSAL_DELAY_MS,
+  discardProposal,
+  retryProposal,
   rejectProposal,
   withdrawProposal,
 } from '@/services/messaging/groups/approve';
@@ -40,7 +43,7 @@ import type { AccountBalance } from '@/types/wallet';
 import { getTransactionUrl } from '@/utils/blockExplorer';
 
 interface Props {
-  state: ProposalState;
+  state: ProposalState | GroupRow['localProposals'][number];
   row: GroupRow;
   address: string;
   name: (address: string) => string;
@@ -58,7 +61,26 @@ export function ProposalCard({
 }: Props) {
   const navigation = useNavigation<GroupNavigation>();
   const styles = useThemedStyles(createStyles);
-  const { view, proposal, approvals, rejects, status, proposer } = state;
+  const { view, proposal, status } = state;
+  const synced = 'note' in state ? state : undefined;
+  const local = 'note' in state ? undefined : state;
+  const proposer = synced?.proposer ?? address;
+  const approved = synced
+    ? synced.approvals.has(address) || row.localApprovals?.includes(view.id)
+    : status === 'waiting';
+  const waitingSince =
+    local?.status === 'posting' ? local.submittedAt : local?.confirmedAt;
+  const [delayedSince, setDelayedSince] = useState<number>();
+  const delayed = waitingSince !== undefined && delayedSince === waitingSince;
+  useEffect(() => {
+    if (waitingSince === undefined) return;
+    const remaining = waitingSince + PROPOSAL_DELAY_MS - Date.now();
+    const timer = setTimeout(
+      () => setDelayedSince(waitingSince),
+      Math.max(0, remaining)
+    );
+    return () => clearTimeout(timer);
+  }, [waitingSince]);
   const { group } = row;
   const open = status === 'waiting' || status === 'scheduled';
   const clock = useProposalWindow(
@@ -67,7 +89,7 @@ export function ProposalCard({
     row.proposalTime,
     status === 'waiting' && proposal.window === 1
   );
-  const reason = approvals.has(address) ? 'approved' : approvalReason;
+  const reason = approved ? 'approved' : approvalReason;
   const [rejecting, setRejecting] = useState(false);
   const [text, setText] = useState('');
   const [quote, setQuote] = useState<{ text: string; fee: bigint }>();
@@ -79,7 +101,9 @@ export function ProposalCard({
   const again = status === 'expired' || status === 'declined';
   const pending = row.pendingApprovals.includes(view.id);
   const canWithdraw =
-    address === proposer && !['withdrawn', 'expired', 'sent'].includes(status);
+    !!synced &&
+    address === proposer &&
+    !['withdrawn', 'expired', 'sent'].includes(status);
 
   const first = view.txns[0];
   const rejectionFee = useCallback(
@@ -179,13 +203,15 @@ export function ProposalCard({
     }
   }
   const copy = {
-    waiting: `${(row.threshold ?? 0) - approvals.size} more needed`,
+    posting: 'Posting proposal...',
+    failed: "Couldn't post this proposal.",
+    waiting: `${(row.threshold ?? 0) - (synced?.approvals.size ?? 1)} more needed`,
     scheduled: `Approved. ${clock.range} if someone in the group has the app open.`,
     checking:
       "Checking a withdrawal. This payment won't be sent until that's done.",
     sending: 'Sending...',
     sent: 'Sent',
-    notSent: 'Not sent: ' + state.reason,
+    notSent: 'Not sent: ' + synced?.reason,
     declined: 'Declined',
     expired: 'Expired',
     withdrawn: `Withdrawn. Approvals already given could still be used until ${clock.end}.`,
@@ -205,7 +231,8 @@ export function ProposalCard({
         )}
         <View style={styles.row}>
           {row.members?.map(({ account }) => {
-            const credit = approvals.get(account);
+            const credit = synced?.approvals.get(account);
+            const checked = !!credit || (account === address && approved);
             const label = name(account) + (credit?.oldKey ? ' (old key)' : '');
             return (
               <View
@@ -213,10 +240,10 @@ export function ProposalCard({
                 style={styles.member}
                 accessible
                 accessibilityLabel={
-                  label + (credit ? ', approved' : ', no approval')
+                  label + (checked ? ', approved' : ', no approval')
                 }
               >
-                <View style={!credit && styles.empty}>
+                <View style={!checked && styles.empty}>
                   <AccountAvatar
                     address={account}
                     size={30}
@@ -226,25 +253,58 @@ export function ProposalCard({
                   />
                 </View>
                 <Text style={styles.muted}>{label}</Text>
-                {credit && <Text style={styles.check}>✓</Text>}
+                {checked && <Text style={styles.check}>✓</Text>}
               </View>
             );
           })}
         </View>
         <Text style={styles.status}>{copy}</Text>
+        {local && delayed && (
+          <Text style={styles.muted}>Still waiting for the network...</Text>
+        )}
+        {local?.status === 'failed' && (
+          <Text style={styles.muted}>Note fee: {voi(local.maxFee)}</Text>
+        )}
         {status === 'waiting' && (
           <Text style={styles.muted}>
             {proposal.window === 1 ? clock.countdown : clock.range}
           </Text>
         )}
-        {open && reason && (
+        {(open || status === 'sending' || status === 'sent') &&
+          reason === 'approved' && (
+            <Text style={styles.body}>{approvalCopy.approved}</Text>
+          )}
+        {open && reason && reason !== 'approved' && (
           <Text style={styles.body}>{approvalCopy[reason]}</Text>
         )}
         <View style={styles.row}>
-          {open && !reason && (
+          {local?.status === 'failed' && (
+            <GlassButton
+              label="Try again"
+              onPress={() =>
+                void retryProposal({
+                  account: address,
+                  group,
+                  id: view.id,
+                  signal: signal.current,
+                })
+              }
+            />
+          )}
+          {(local?.status === 'failed' ||
+            (local?.status === 'posting' && delayed)) && (
+            <GlassButton
+              label="Discard"
+              variant="secondary"
+              onPress={() =>
+                discardProposal({ account: address, group, id: view.id })
+              }
+            />
+          )}
+          {synced && open && !reason && (
             <GlassButton
               label={pending ? 'Send approval again' : 'Approve'}
-              disabled={busy || state.unconfirmedWithdraw}
+              disabled={busy || synced.unconfirmedWithdraw}
               onPress={() =>
                 navigation.navigate('GroupProposalReview', {
                   groupAddress: group,
@@ -254,7 +314,7 @@ export function ProposalCard({
               }
             />
           )}
-          {open && !rejects.has(address) && (
+          {synced && open && !synced.rejects.has(address) && (
             <GlassButton
               label="Reject"
               variant="secondary"
@@ -291,12 +351,13 @@ export function ProposalCard({
           )}
         </View>
       </View>
-      {[...rejects].map(([member, reply]) => (
-        <Text style={styles.reply} key={member}>
-          {name(member)} declined
-          {stripDappText(reply) ? ': ' + stripDappText(reply) : ''}
-        </Text>
-      ))}
+      {synced &&
+        [...synced.rejects].map(([member, reply]) => (
+          <Text style={styles.reply} key={member}>
+            {name(member)} declined
+            {stripDappText(reply) ? ': ' + stripDappText(reply) : ''}
+          </Text>
+        ))}
       {rejecting && open && (
         <Modal
           transparent

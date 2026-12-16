@@ -170,14 +170,7 @@ export function useGroupCreation(
     await waitForCreation(built, txId);
     if (here()) {
       await useGroupsStore.getState().refresh();
-      if (here()) {
-        const store = useGroupsStore.getState();
-        setDestination(
-          store.account === address && store.groups[built.group]
-            ? { group: built.group }
-            : {}
-        );
-      }
+      if (here()) setDestination({ group: built.group });
     }
     if (mounted.current) setOpening(false);
   }
