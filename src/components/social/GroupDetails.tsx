@@ -16,6 +16,7 @@ interface Props {
   data: GroupRow | GroupInvite;
   title: string;
   subtitle?: string;
+  actions?: React.ReactNode;
   address: string;
   name: (a: string) => string;
   status: (a: string) => string | undefined;
@@ -26,6 +27,7 @@ export function GroupDetails({
   data,
   title,
   subtitle,
+  actions,
   address,
   name,
   status,
@@ -41,6 +43,7 @@ export function GroupDetails({
         <Text style={styles.title} accessibilityRole="header">
           {title}
         </Text>
+        {actions}
         {data.members && (
           <Text style={styles.center}>
             {data.threshold} of {data.members.length} people must approve
@@ -174,6 +177,7 @@ export const groupStyles = (theme: Theme) =>
       flexGrow: 1,
       flexBasis: 190,
     },
+    stackedActions: { alignSelf: 'stretch', gap: theme.spacing.sm },
     actions: {
       gap: theme.spacing.md,
       flexDirection: 'row',
@@ -190,19 +194,12 @@ export const groupStyles = (theme: Theme) =>
     },
   });
 
-export function GroupAddress({
-  group,
-  balance,
-}: {
-  group: string;
-  balance?: string;
-}) {
+export function GroupAddress({ group }: { group: string }) {
   const styles = useThemedStyles(groupStyles);
   const [show, setShow] = useState(false);
   const [copied, setCopied] = useState(false);
   return (
     <View style={styles.heading}>
-      <Text style={styles.title}>{balance ?? 'Balance unavailable'}</Text>
       <Text style={styles.muted}>Group address</Text>
       <Text selectable style={styles.center}>
         {group}

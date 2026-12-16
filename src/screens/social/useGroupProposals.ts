@@ -144,6 +144,7 @@ export function useApprovalReason(
   );
   useFocusEffect(
     useCallback(() => {
+      setAuth(undefined);
       if (!request.signer) return;
       let active = true;
       void readAuthAddress(request.address, { fresh: true }).then(

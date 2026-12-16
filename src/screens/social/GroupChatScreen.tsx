@@ -23,6 +23,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Theme } from '@/constants/themes';
 import { useGroupThread } from '@/store/groupsStore';
 import { MAX_GROUP_TEXT_BYTES } from '@/services/messaging/groups/types';
+import { GroupAddFundsButton } from './GroupAddFundsButton';
 import { ChatKeyBanner } from './ChatKeyBanner';
 import {
   GroupRoute,
@@ -76,6 +77,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
     () => (row?.members ? groupTimeline(row, address) : []),
     [row, address]
   );
+  const needsFunds = balance && BigInt(balance.amount) === 0n;
   const empty =
     row &&
     !row.proposals.length &&
@@ -164,7 +166,9 @@ function GroupChat({ group, address, ready }: GroupProps) {
           )
         }
       />
-      {!row?.members ? (
+      {!row ? (
+        <GroupSystemLine>Setting up the group...</GroupSystemLine>
+      ) : !row.members ? (
         finished ? (
           <View style={styles.empty}>
             <GroupSystemLine>
@@ -177,11 +181,17 @@ function GroupChat({ group, address, ready }: GroupProps) {
         )
       ) : (
         <>
-          {balance && BigInt(balance.amount) === 0n && (
-            <Text style={styles.warning}>
-              Add funds to this group to send from it. Every member can see its
-              address in Group info.
-            </Text>
+          {needsFunds && (
+            <ScrollView
+              style={styles.funding}
+              contentContainerStyle={styles.fundingContent}
+            >
+              <Text style={[styles.warning, styles.fundingText]}>
+                Add funds to this group to send from it. Every member can see
+                its address in Group info.
+              </Text>
+              <GroupAddFundsButton group={group} />
+            </ScrollView>
           )}
           <ChatKeyBanner
             sender={sender}
@@ -212,7 +222,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             // Measured from its parent, which starts below the top inset; the
             // keyboard is measured from the top of the screen.
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : safeTop}
+            keyboardVerticalOffset={safeTop}
           >
             <FlatList
               inverted
@@ -244,14 +254,6 @@ function GroupChat({ group, address, ready }: GroupProps) {
               }
             />
             <MessageInput
-              onPropose={
-                !approvalReason
-                  ? () =>
-                      navigation.navigate('GroupPropose', {
-                        groupAddress: group,
-                      })
-                  : undefined
-              }
               limit={limit}
               fee={fee}
               feeNote={feeNote}
@@ -275,13 +277,23 @@ function GroupChat({ group, address, ready }: GroupProps) {
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    content: { paddingVertical: theme.spacing.md },
+    content: { paddingTop: theme.spacing.xs, paddingBottom: theme.spacing.md },
     info: {
       minWidth: 44,
       minHeight: 44,
       alignItems: 'center',
       justifyContent: 'center',
     },
+    funding: { flexGrow: 0, maxHeight: '28%' },
+    fundingContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
+    },
+    fundingText: { flexBasis: 180, flexGrow: 1 },
     warnings: {
       backgroundColor: theme.colors.warningLight,
       maxHeight: '22%',
