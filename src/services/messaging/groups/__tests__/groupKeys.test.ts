@@ -1,11 +1,16 @@
 import { randomBytes } from 'crypto';
-import { vector, vectors } from './proposalVectors';
+import {
+  vector,
+  vectors,
+  changeVector,
+  membersVector,
+} from './proposalVectors';
 import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
 import { sha512_256 } from '@noble/hashes/sha512';
 import { bytesToHex, concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { chooseAddress, groupAddress } from '../address';
-import { encodeNote } from '../codec';
+import { encodeNote, decodeNote } from '../codec';
 import {
   commit,
   context,
@@ -30,6 +35,7 @@ import {
   list,
   nonce,
   pair,
+  envelope,
 } from './fixtures';
 
 const publishedListHash =
@@ -341,5 +347,80 @@ it('rejects 10,000 malformed proposal bodies without throwing', async () => {
       noise[2] = 255;
     }
     if (read(noise) !== null) throw Error('Accepted invalid proposal');
+  }
+}, 30000);
+
+it('binds the change vector to the old list and the members vector to the new key', async () => {
+  const create = await created({ ...list, members: pair });
+  const {
+    listHash,
+    keyId,
+    note: { receiver: group },
+  } = create;
+  const { body, data } = changeVector;
+  const fields = {
+    type: 10 as const,
+    keyId,
+    sealed: seal({ ...body, listHash }, group, a.addr, key, nonce),
+  };
+  expect(encodeNote(fields)).toBe(vector(10, data).note);
+  expect(open(fields, group, a.addr, key, listHash)).toEqual(body);
+  expect(open(fields, group, a.addr, key, bytes(8))).toBeNull();
+  const members = {
+    type: 11 as const,
+    ...envelope(group, list.members, bytes(10)),
+    sealed: seal({ type: 11, list }, group, a.addr, bytes(10), nonce),
+  };
+  expect(encodeNote(members)).toBe(membersVector());
+  expect(open(members, group, a.addr, bytes(10), null)).toMatchObject({
+    type: 11,
+    list,
+  });
+});
+it('refuses broken change lengths, invalid text and 10,000 malformed bodies', async () => {
+  const {
+    listHash,
+    keyId,
+    note: { receiver: group },
+  } = await created({ ...list, members: pair });
+  const { body, data } = changeVector;
+  const read = (raw: Uint8Array) =>
+    open(
+      { type: 10, keyId, sealed: vector(10, raw).sealed },
+      group,
+      a.addr,
+      key,
+      listHash
+    );
+  expect(read(data)).toEqual(body);
+  const offset = 3 + body.proposal.txns[0].length + 64;
+  for (const i of [
+    0,
+    1,
+    2,
+    offset,
+    offset + 1,
+    offset + 2,
+    data.length - 5,
+    data.length - 1,
+  ]) {
+    const bad = data.slice();
+    bad[i] = 255;
+    expect(read(bad)).toBeNull();
+  }
+  expect(
+    read(concatBytes(data.slice(0, -5), Uint8Array.of(141), bytes(65, 141)))
+  ).toBeNull();
+  const bad = body.change.slice();
+  bad[0] = 1;
+  const fields = decodeNote(membersVector(bad));
+  if (!fields || fields === 'unknown' || fields.type !== 11)
+    throw Error('Missing envelope');
+  expect(open(fields, group, a.addr, bytes(10), null)).toBeNull();
+  for (let i = 0; i < 10000; i++) {
+    const noise = new Uint8Array(randomBytes(i % 400));
+    noise[0] = 1;
+    noise[1] = 255;
+    if (read(noise) !== null) throw Error('Accepted malformed change');
   }
 }, 30000);

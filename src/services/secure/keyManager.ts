@@ -18,7 +18,12 @@ import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import { NetworkService } from '@/services/network';
 import nacl from 'tweetnacl';
 import { AppLockSignal } from './appLockState';
-import type { GroupPaymentReason } from './freshAuth';
+import type { GroupApprovalReason } from './freshAuth';
+import {
+  classifyChange,
+  listSigner,
+} from '@/services/messaging/groups/changeShape';
+import { parseList } from '@/services/messaging/groups/groupKeys';
 import { classifyProposal } from '@/services/messaging/groups/proposalShape';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { sameBytes } from '@/services/transactions/groupAssembly';
@@ -149,6 +154,10 @@ export class SecureKeyManager {
   static async signGroupApproval(
     {
       txns,
+      group,
+      groupSigner,
+      change,
+      current,
       threshold,
       signers,
       signer,
@@ -157,46 +166,87 @@ export class SecureKeyManager {
       signal,
     }: {
       txns: readonly Transaction[];
+      group: string;
+      groupSigner: string;
+      change?: Uint8Array;
+      current?: Uint8Array;
       threshold: number;
       signers: readonly string[];
       signer: string;
       networkId: NetworkId;
-      reason: GroupPaymentReason;
+      reason: GroupApprovalReason;
       signal?: AbortSignal;
     },
     cap: FreshAuthCapability,
     pin?: string
   ): Promise<Uint8Array[]> {
-    if (
-      reason !== 'approve_group_payment' &&
-      reason !== 'propose_group_payment'
-    )
-      throw Error('Invalid authentication reason');
     consumeFreshAuth(cap, reason);
+    const changing = change !== undefined;
+    if (
+      changing
+        ? reason !== 'approve_group_change' && reason !== 'propose_group_change'
+        : reason !== 'approve_group_payment' &&
+          reason !== 'propose_group_payment'
+    )
+      throw Error(
+        changing
+          ? 'Invalid reason for a change'
+          : 'Invalid reason for a payment'
+      );
+    const next = changing ? Uint8Array.from(change) : undefined;
+    const prior = current && Uint8Array.from(current);
     if (networkId !== messagingNetworkId()) throw Error('Wrong network');
     const config = getNetworkConfig(networkId);
     const genesisHash = algosdk.base64ToBytes(config.genesisHash);
     // Keep a private copy across the fee, wallet and key reads.
     const bytes = txns.map((tx) => Uint8Array.from(tx.toByte()));
     const copies = bytes.map((raw) => algosdk.decodeUnsignedTransaction(raw));
-    if (copies.some((tx) => !sameBytes(tx.genesisHash, genesisHash)))
+    if (
+      copies.some(
+        (tx) =>
+          tx.genesisID !== config.genesisId ||
+          !sameBytes(tx.genesisHash, genesisHash)
+      )
+    )
       throw Error('Wrong network genesis');
     if (!signers.includes(signer) || new Set(signers).size !== signers.length)
       throw Error('Invalid group signer');
-    const group = algosdk
-      .multisigAddress({ version: 1, threshold, addrs: [...signers] })
-      .toString();
     if (copies.some((tx) => tx.sender.toString() !== group))
       throw Error('Invalid group sender');
+    if (
+      algosdk
+        .multisigAddress({ version: 1, threshold, addrs: [...signers] })
+        .toString() !== groupSigner
+    )
+      throw Error('Invalid group signer');
+    if (next) {
+      const list = prior && parseList(prior);
+      if (
+        !list ||
+        list.threshold !== threshold ||
+        list.members.length !== signers.length ||
+        list.members.some((m, i) => m.signer !== signers[i]) ||
+        listSigner(list) !== groupSigner
+      )
+        throw Error('Invalid current list');
+      if (bytes.length !== 1) throw Error('Unsupported group change');
+    } else if (copies.some((tx) => tx.rekeyTo))
+      throw Error('Payment cannot rekey');
     const { minFee } =
       await NetworkService.getInstance(networkId).getSuggestedParams();
-    const view = classifyProposal(bytes, {
+    const ctx = {
       group,
       genesisID: config.genesisId,
       genesisHash,
       minFee: BigInt(minFee),
-    });
-    if (view.kind === 'unsupported') throw Error('Unsupported group payment');
+    };
+    const view = next
+      ? classifyChange(bytes[0], next, { ...ctx, groupSigner, current: prior! })
+      : classifyProposal(bytes, ctx);
+    if (view.kind === 'unsupported')
+      throw Error(
+        next ? 'Unsupported group change' : 'Unsupported group payment'
+      );
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     const record = wallet?.accounts.find((a) => a.address === signer);
     if (

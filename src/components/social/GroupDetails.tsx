@@ -21,6 +21,7 @@ interface Props {
   name: (a: string) => string;
   status: (a: string) => string | undefined;
   onPress?: (a: string) => void;
+  notice?: (account: string) => React.ReactNode;
   children?: React.ReactNode;
 }
 export function GroupDetails({
@@ -32,6 +33,7 @@ export function GroupDetails({
   name,
   status,
   onPress,
+  notice,
   children,
 }: Props) {
   const styles = useThemedStyles(groupStyles);
@@ -76,26 +78,32 @@ export function GroupDetails({
                 </View>
               </>
             );
-            return onPress && !own ? (
-              <TouchableOpacity
-                key={account}
-                style={styles.row}
-                accessibilityRole="button"
-                accessibilityLabel={[name(account), own ? 'You' : '', detail]
-                  .filter(Boolean)
-                  .join(', ')}
-                onPress={() => onPress(account)}
-              >
-                {row}
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={theme.colors.textMuted}
-                />
-              </TouchableOpacity>
-            ) : (
-              <View key={account} style={styles.row}>
-                {row}
+            return (
+              <View key={account}>
+                {onPress && !own ? (
+                  <TouchableOpacity
+                    style={styles.row}
+                    accessibilityRole="button"
+                    accessibilityLabel={[
+                      name(account),
+                      own ? 'You' : '',
+                      detail,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                    onPress={() => onPress(account)}
+                  >
+                    {row}
+                    <Ionicons
+                      name="chevron-forward"
+                      size={20}
+                      color={theme.colors.textMuted}
+                    />
+                  </TouchableOpacity>
+                ) : (
+                  <View style={styles.row}>{row}</View>
+                )}
+                {notice?.(account)}
               </View>
             );
           })}

@@ -204,8 +204,9 @@ it('reuses verified accepts on an unchanged poll', async () => {
         .get(group)
         ?.accepts.map((n) => n.txId)
     ).toEqual([accept.id]);
-    expect([signature.mock.calls.length, search.mock.calls.length]).toEqual([
-      0, 0,
+    expect(signature).not.toHaveBeenCalled();
+    expect(search.mock.calls).toEqual([
+      [expect.objectContaining({ address: group, rekey: true, min: 20 })],
     ]);
   } finally {
     signature.mockRestore();
@@ -280,7 +281,7 @@ it.each(['accept', 'create'])(
     outer.innerTxns = [change];
     let offline = true;
     search.mockImplementation(async (q) => {
-      if (!q.rekey) return read(q);
+      if (!q.rekey || q.address !== b.addr) return read(q);
       if (!q.next)
         return { transactions: [], nextToken: 'more', currentRound: 30n };
       if (offline) throw Error('offline');
@@ -320,7 +321,7 @@ it.each(['missing round', 'behind', 'stalled', 'too many pages'])(
     const read = search.getMockImplementation()!;
     let pages = 0;
     search.mockImplementation(async (q) => {
-      if (!q.rekey) return read(q);
+      if (!q.rekey || q.address !== b.addr) return read(q);
       pages++;
       return {
         transactions: [change],
@@ -480,8 +481,14 @@ it('opens at most the newest 20 invitations per section', async () => {
   }
   await service.discover(ring, { ...known, includeUnknown: true });
   const reads = search.mock.calls.filter(([q]) => q.address !== b.addr);
-  expect(reads).toHaveLength(40);
-  expect(reads.every(([q]) => q.min! > 30)).toBe(true);
+  const creates = reads.filter(([q]) => q.prefix === 'voi-grp:v1:AQAA');
+  const members = reads.filter(([q]) => q.prefix === 'voi-grp:v1:CwAA');
+  expect(reads).toHaveLength(80);
+  expect(creates).toHaveLength(40);
+  expect(creates.every(([q]) => q.min! > 30)).toBe(true);
+  expect(members.map(([q]) => q.address)).toEqual(
+    creates.map(([q]) => q.address)
+  );
 });
 it('keeps the member copy and damaged message as unreadable', async () => {
   const { group, create } = await history();
@@ -520,7 +527,9 @@ it('does not look for key updates again because of an unreadable message', async
   search.mockClear();
   const live = await service.syncGroup(ring, group);
   expect(live.unreadable).toHaveLength(1);
-  expect(search).not.toHaveBeenCalled();
+  expect(search.mock.calls).toEqual([
+    [expect.objectContaining({ address: group, rekey: true, min: 20 })],
+  ]);
 }, 30_000);
 
 it('reads both messages and joins when a later key has the same label', async () => {

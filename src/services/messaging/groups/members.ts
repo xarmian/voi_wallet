@@ -3,6 +3,8 @@ import type { ChatKeyState } from '../chatKeyRecords';
 import { keyToSendUnder, type SendKey } from './sendKey';
 import type { AcceptedKey } from './trust';
 
+import type { GroupList } from './types';
+
 export type MemberState =
   | Exclude<ChatKeyState, { kind: 'unchecked' }>
   | { kind: 'failed' }
@@ -45,12 +47,18 @@ export function neededKeys(
 
 export function compareKeys(
   states: readonly MemberState[],
-  latest: AcceptedKey,
+  latest: AcceptedKey | undefined,
   auth: ReadonlyMap<string, string>
 ):
   | Blocked
   | { kind: 'send'; key: SendKey; keys: Uint8Array[] }
   | { kind: 'update'; keys: Uint8Array[] } {
+  if (!latest) {
+    const needed = neededKeys(states);
+    return needed.kind === 'blocked'
+      ? needed
+      : { kind: 'update', keys: needed.keys };
+  }
   const count = latest.kind === 'opened' ? latest.keys.length : latest.count;
   if (states.length !== count)
     return {
@@ -68,4 +76,42 @@ export function compareKeys(
     if (send) return { kind: 'send', key: send, keys: needed.keys };
   }
   return { kind: 'update', keys: needed.keys };
+}
+
+interface MemberCheck {
+  authAddress: string;
+  canApprove: boolean;
+  chatKey?: Uint8Array;
+}
+export interface MemberAlert {
+  account: string;
+  kind: 'ok' | 'self' | 'changed' | 'cantApprove' | 'noChatKey';
+  signer?: string;
+  chatKey?: Uint8Array;
+  proposalId?: string;
+}
+export function memberAlerts(
+  list: GroupList,
+  own: string,
+  checks: ReadonlyMap<string, MemberCheck>,
+  waiting: ReadonlyMap<string, string> = new Map()
+): MemberAlert[] {
+  return list.members.map(({ account, signer }) => {
+    const state = checks.get(account);
+    if (!state || state.authAddress === signer) return { account, kind: 'ok' };
+    return {
+      account,
+      kind:
+        account === own
+          ? 'self'
+          : !state.canApprove
+            ? 'cantApprove'
+            : !state.chatKey
+              ? 'noChatKey'
+              : 'changed',
+      signer: state.authAddress,
+      chatKey: state.chatKey,
+      proposalId: waiting.get(account),
+    };
+  });
 }

@@ -13,6 +13,9 @@ import {
   withdrawProposal,
   proposeToGroup,
   rejectProposal,
+  proposeChange,
+  retryProposal,
+  approveChange,
 } from '../approve';
 import { runWipeResets } from '@/services/wipe/gate';
 import { GroupService } from '..';
@@ -26,9 +29,9 @@ import {
 import messaging from '../../index';
 import * as send from '../send';
 import * as submissions from '../submit';
-import { clearGroupSession } from '../session';
+import { clearGroupSession, groupSession } from '../session';
 import { updateAccountGroups } from '../storage';
-import { a, b, c, ring } from './fixtures';
+import { a, b, c, list, ring } from './fixtures';
 import {
   bodies,
   carried,
@@ -38,6 +41,16 @@ import {
   signatures,
 } from './proposalFixtures';
 import { TransactionRejectedError } from '@/types/network';
+
+import {
+  proposal,
+  changeTx,
+  bigger,
+  rotated,
+  smaller,
+  rawList,
+} from './changeFixtures';
+import * as records from '../../chatKeyRecords';
 
 jest.setTimeout(30_000);
 
@@ -368,4 +381,158 @@ it('pauses approval for an unverified proposer withdrawal until its proof fails'
   await approve();
   await syncApproval();
   expect(submit).toHaveBeenCalledTimes(1);
+});
+
+describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
+  it.each([
+    'added signer',
+    'added chat key',
+    'updated signer',
+    'updated chat key',
+    'valid',
+  ])('checks the %s before signing', async (field) => {
+    const next = field.startsWith('updated') ? rotated : bigger;
+    const target = next.members.at(-1)!;
+    const read = jest.spyOn(records, 'readChatKeyState').mockResolvedValue({
+      kind: 'current',
+      signerKind: 'ed25519',
+      authAddress: field.endsWith('signer') ? a.addr : target.signer,
+      publicKey: field.endsWith('chat key')
+        ? ring.current.publicKey
+        : target.chatKey,
+    });
+    const tx = changeTx(next);
+    if (action === 'approve') rows.push(row(proposal(next), 2));
+    sign.mockResolvedValue(signatures([tx], b));
+    post.mockResolvedValue({ confirmed: false });
+    const job =
+      action === 'approve'
+        ? withFreshAuth('approve_group_change', (cap) =>
+            approveChange({ ...input, id: tx.txID() }, cap)
+          )
+        : withFreshAuth('propose_group_change', (cap) =>
+            proposeChange(
+              {
+                ...input,
+                newList: next,
+                params,
+                window: {
+                  window: 1,
+                  firstValid: params.firstValid,
+                  lastValid: params.lastValid,
+                },
+                description: 'Trip',
+              },
+              cap
+            )
+          );
+    if (field === 'valid') {
+      await job;
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][2].type).toBe(action === 'approve' ? 7 : 10);
+    } else {
+      await expect(job).rejects.toThrow(/key changed/);
+      expect(sign).not.toHaveBeenCalled();
+    }
+    expect(read).toHaveBeenCalledWith(target.account, { fresh: true });
+  });
+});
+it.each([true, false])(
+  'blocks payment approval when group history is unavailable or mismatched %s',
+  async (failed) => {
+    readSigner.mockImplementation(async (x) =>
+      x === group
+        ? failed
+          ? { unavailable: true }
+          : { isRekeyed: true, authAddress: c.addr }
+        : { isRekeyed: false }
+    );
+    await expect(approve()).rejects.toThrow(/Group/);
+    expect(sign).not.toHaveBeenCalled();
+  }
+);
+
+it('holds a posted change approval outside the fold and prevents duplicate approvals', async () => {
+  const tx = changeTx();
+  rows.push(row(proposal(), 2));
+  sign.mockResolvedValue(signatures([tx], b));
+  const approveMembers = () =>
+    withFreshAuth('approve_group_change', (cap) =>
+      approveChange({ ...input, id: tx.txID() }, cap)
+    );
+  await approveMembers();
+  expect(submit).not.toHaveBeenCalled();
+  await expect(approveMembers()).rejects.toThrow('Already approved');
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+function proposeMembers(
+  newList = smaller,
+  reviewedId?: string,
+  current?: Uint8Array
+) {
+  return withFreshAuth('propose_group_change', (cap) =>
+    proposeChange(
+      {
+        ...input,
+        newList,
+        reviewedId,
+        current,
+        params,
+        window: {
+          window: 1,
+          firstValid: params.firstValid,
+          lastValid: params.lastValid,
+        },
+        description: 'Trip',
+      },
+      cap
+    )
+  );
+}
+it('proposes the raw create name when the displayed name was cleaned', async () => {
+  clearGroupSession();
+  disk.clear();
+  chain.length = rows.length = 0;
+  const original = { ...list, name: ' \u200b\u202e ' };
+  await history(b, original);
+  await GroupService.discover(ring, known);
+  const displayed = groupSession(ring).get(group)!.lists.current!.list;
+  expect(displayed.name).toBe('Unnamed group');
+  const next = { ...smaller, name: original.name };
+  const tx = changeTx(next);
+  sign.mockResolvedValue(signatures([tx], b));
+  await proposeMembers(
+    { ...smaller, name: displayed.name },
+    tx.txID(),
+    rawList(original)
+  );
+  expect(sign.mock.calls[0][0].change).toEqual(rawList(next));
+  expect(post.mock.calls[0][2]).toMatchObject({
+    type: 10,
+    change: rawList(next),
+  });
+});
+it('retries the exact change bytes after the local card name changes and clears them on lock', async () => {
+  const tx = changeTx();
+  const id = tx.txID();
+  sign.mockResolvedValue(signatures([tx], b));
+  post.mockRejectedValueOnce(Error('offline'));
+  await proposeMembers();
+  const live = groupSession(ring).get(group)!;
+  const { view } = live.localProposals.get(id)!;
+  if (view.kind !== 'change') throw Error('Expected a change');
+  view.list.name = 'Changed display name';
+  await retryProposal({ ...input, id });
+  const body = post.mock.calls[1][2];
+  expect(body).toMatchObject({ type: 10, change: rawList(smaller) });
+  expect(sign).toHaveBeenCalledTimes(1);
+  clearGroupSession();
+  expect(body.change).toEqual(new Uint8Array(rawList(smaller).length));
+});
+it('holds a local change until discovery and rejects duplicate proposals', async () => {
+  const tx = changeTx();
+  sign.mockResolvedValue(signatures([tx], b));
+  await proposeMembers();
+  await expect(proposeMembers()).rejects.toThrow('Proposal already exists');
+  expect(sign).toHaveBeenCalledTimes(1);
 });

@@ -33,7 +33,7 @@ export type GroupRing = Pick<
 >;
 
 export type KeyEnvelope = {
-  type: 1 | 2;
+  type: 1 | 2 | 11;
   commit: Uint8Array;
   epk: Uint8Array;
   wraps: readonly Uint8Array[];
@@ -51,24 +51,28 @@ export type ProposalBody =
   | { type: 8; proposalId: Uint8Array; reason: string }
   | { type: 9; proposalId: Uint8Array };
 
+export type ChangeBody = { type: 10; proposal: Proposal; change: Uint8Array };
+export type ProposalNote = ProposalBody | ChangeBody;
 export type Envelope =
   | KeyEnvelope
   | { type: 3; group: string }
   | {
-      type: 4 | 5 | ProposalBody['type'];
+      type: 4 | 5 | ProposalNote['type'];
       keyId: Uint8Array;
       sealed: Uint8Array;
     };
 export type GroupNoteType = Envelope['type'];
-type CreateBody = { type: 1; list: GroupList };
+type CreateBody =
+  | { type: 1; list: GroupList }
+  | { type: 11; list: GroupList; raw?: Uint8Array };
 type MemberControl =
-  | ProposalBody
+  | ProposalNote
   | { type: 2; listId: Uint8Array; keys: Uint8Array[] }
   | { type: 4 };
 export type ControlBody =
   CreateBody | (MemberControl & { listHash: Uint8Array });
 export type Plaintext =
-  | (CreateBody & { listHash: Uint8Array })
+  | (CreateBody & { listHash: Uint8Array; raw: Uint8Array })
   | MemberControl
   | { type: 5; text: string };
 

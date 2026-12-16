@@ -13,6 +13,7 @@ import {
   created,
   creation,
   key,
+  list,
   nonce,
   payment,
   ring,
@@ -72,7 +73,7 @@ jest.mock('@/services/network', () => ({
         makeHealthCheck: () => ({ do: mockHealth }),
         lookupTransactionByID: (id: string) => ({ do: () => mockLookup(id) }),
         searchForTransactions() {
-          const q = {} as Query;
+          const q = { prefix: '' } as Query;
           return {
             address(x: string) {
               q.address = x;
@@ -206,9 +207,9 @@ export function message(open: OpenedKey, round = 24) {
   );
   return payment(note, open.note.receiver, a.addr, a, round);
 }
-export async function history(signer = b) {
-  const create = await created();
-  const { group, invite, candidate } = creation();
+export async function history(signer = b, roster = list) {
+  const create = await created(roster);
+  const { group, invite, candidate } = creation(roster);
   const accept = payment(
     encodeNote({
       type: 4,

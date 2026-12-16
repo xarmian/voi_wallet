@@ -8,6 +8,12 @@ import {
   row,
   rows,
 } from '@/services/messaging/groups/__tests__/reads';
+import {
+  changeTx,
+  smaller,
+  proposal as changeNote,
+  rawList,
+} from '@/services/messaging/groups/__tests__/changeFixtures';
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -32,6 +38,8 @@ import * as send from '@/services/messaging/groups/send';
 import * as proposals from '@/services/messaging/groups/proposals';
 import {
   approveProposal,
+  approveChange,
+  proposeChange,
   proposeToGroup,
 } from '@/services/messaging/groups/approve';
 import { NetworkService } from '@/services/network';
@@ -65,11 +73,17 @@ jest.mock('../useGroupComposer', () => ({
 jest.mock('../useMemberNames', () => ({
   useMemberNames: () => (address: string) => address,
 }));
-const mockPop = jest.fn();
+
+const mockPopTo = jest.fn();
+
 const mockInput = { account: b.addr, group, id: pay().txID(), maxFee: 1000n };
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
-  useNavigation: () => ({ pop: mockPop, isFocused: () => true }),
+  useNavigation: () => ({
+    popTo: mockPopTo,
+    setParams: jest.fn(),
+    isFocused: () => true,
+  }),
   useRoute: () => ({ params: { proposalId: mockInput.id, mode: 'propose' } }),
   useFocusEffect: (effect: () => void) =>
     require('react').useEffect(effect, [effect]),
@@ -277,12 +291,15 @@ it('returns to the thread without an alert for an unconfirmed proposal', async (
   post.mockResolvedValueOnce({ ...confirmed, confirmed: false });
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const release = holdDraft(draft);
-  mockPop.mockClear();
+  mockPopTo.mockClear();
   try {
     const v = await mount(<GroupProposalReviewScreen />);
     await fireEvent.press(v.getByLabelText('Propose'));
     await act(async () => {});
-    expect(mockPop).toHaveBeenCalledWith(2);
+    expect(mockPopTo).toHaveBeenCalledWith('GroupChat', {
+      proposalId: mockInput.id,
+      groupAddress: group,
+    });
     expect(alert).not.toHaveBeenCalledWith(
       'Group payment',
       'Waiting for confirmation.'
@@ -482,4 +499,112 @@ it('offers resend before handoff and holds an ambiguous approval outside the thr
   expect(post.mock.calls[2][2].signatures).toBe(
     post.mock.calls[0][2].signatures
   );
+});
+
+const proposeMembers = () =>
+  withFreshAuth('propose_group_change', (cap) =>
+    proposeChange(
+      {
+        ...mockInput,
+        newList: smaller,
+        params,
+        window: {
+          window: 1,
+          firstValid: params.firstValid,
+          lastValid: params.lastValid,
+        },
+        description: 'Travelers',
+      },
+      cap
+    )
+  );
+it('shows a change at handoff and replaces the waiting card with its verified copy', async () => {
+  sign.mockResolvedValue(signatures([changeTx()], b));
+  handOff();
+  await proposeMembers();
+  const v = await mount();
+  expect(v.getByText('Posting proposal...')).toBeTruthy();
+  expect(post.mock.calls[0][2].change).toEqual(rawList(smaller));
+  pendingInfo.mockResolvedValue({ confirmedRound: 30n });
+  await act(async () => store().refresh());
+  expect(v.getByText('You approved.')).toBeTruthy();
+  expect(v.getByText('1 more needed')).toBeTruthy();
+  rows.push(row(changeNote(), 1));
+  await act(async () => store().refresh());
+  expect(cards()).toHaveLength(1);
+  expect(thread().proposals[0].view.kind).toBe('change');
+  expect(thread().localProposals).toHaveLength(0);
+});
+it('retries the same change note and discards it after a second failure', async () => {
+  sign.mockResolvedValue(signatures([changeTx()], b));
+  post.mockRejectedValue(Error('offline'));
+  await proposeMembers();
+  const v = await mount();
+  expect(v.getByText("Couldn't post this proposal.")).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Try again'));
+  expect(post.mock.calls[1][2]).toEqual(post.mock.calls[0][2]);
+  expect(sign).toHaveBeenCalledTimes(1);
+  await fireEvent.press(v.getByLabelText('Discard'));
+  expect(cards()).toHaveLength(0);
+});
+
+it('shows an immediate change approval without counting it and enables resend after refusal', async () => {
+  const tx = changeTx();
+  rows.push(row(changeNote(), 1));
+  await store().refresh();
+  sign.mockResolvedValue(signatures([tx], b));
+  post.mockResolvedValueOnce({ ...confirmed, confirmed: false });
+  await withFreshAuth('approve_group_change', (cap) =>
+    approveChange({ ...mockInput, id: tx.txID() }, cap)
+  );
+  const v = await mount();
+  expect(v.getByText('You approved.')).toBeTruthy();
+  expect(thread().proposals[0].approvals.size).toBe(1);
+  expect(submit).not.toHaveBeenCalled();
+  pendingInfo.mockResolvedValue({ poolError: 'refused' });
+  await act(async () => store().refresh());
+  expect(v.getByLabelText('Send approval again')).toBeTruthy();
+});
+
+it('returns from a payment started in Group info to its thread', async () => {
+  const release = holdDraft(draft);
+
+  try {
+    const v = await mount(<GroupProposalReviewScreen />);
+    await fireEvent.press(v.getByLabelText('Propose'));
+    expect(mockPopTo).toHaveBeenCalledWith('GroupChat', {
+      proposalId: mockInput.id,
+      groupAddress: group,
+    });
+  } finally {
+    release();
+  }
+});
+
+it('scrolls to the waiting change from its pinned alert', async () => {
+  const { FlatList } = require('react-native');
+  const scroll = jest
+    .spyOn(FlatList.prototype, 'scrollToIndex')
+    .mockImplementation(() => {});
+  rows.push(row(changeNote(), 1));
+  await store().refresh();
+  const data = thread();
+  const member = data.members![0];
+  useGroupsStore.setState({
+    groups: {
+      [group]: {
+        ...data,
+        alerts: [
+          {
+            account: member.account,
+            kind: 'changed',
+            proposalId: changeTx().txID(),
+          },
+        ],
+      },
+    },
+  });
+  const v = await mount();
+  await fireEvent.press(v.getByLabelText('View change'));
+  expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ index: 0 }));
 });

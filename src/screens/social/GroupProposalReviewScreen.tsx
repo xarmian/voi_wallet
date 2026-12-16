@@ -1,3 +1,15 @@
+import algosdk from 'algosdk';
+import { ChangeLines, ChangeWarnings } from '@/components/social/ChangeLines';
+import {
+  classifyChange,
+  listSigner,
+  type ChangeView,
+} from '@/services/messaging/groups/changeShape';
+import { listBytes } from '@/services/messaging/groups/groupKeys';
+import { getNetworkConfig } from '@/services/network/config';
+import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
+import { sameBytes } from '@/services/transactions/groupAssembly';
+import { groupRestriction } from '@/store/groupsDisplay';
 import { stripDappText } from '@/utils/dappText';
 import React, {
   useCallback,
@@ -22,6 +34,10 @@ import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { useGroupsStore, useGroupThread } from '@/store/groupsStore';
 import {
   approveProposal,
+  approveChange,
+  proposeChange,
+  checkEntries,
+  MemberKeyChangedError,
   proposeToGroup,
 } from '@/services/messaging/groups/approve';
 import { withFreshAuth } from '@/services/secure/freshAuth';
@@ -36,6 +52,7 @@ import {
 import { useMemberNames } from './useMemberNames';
 import {
   approvalCopy,
+  balanceReason,
   decodePayment,
   groupNetwork,
   noteFee,
@@ -50,10 +67,13 @@ import {
 } from './useGroupProposals';
 
 export default function GroupProposalReviewScreen() {
-  return <GroupRoute title="Review payment" screen={Review} />;
+  return <GroupRoute title="Review proposal" screen={Review} />;
 }
 interface Details {
-  view: ProposalView;
+  view: ProposalView | ChangeView;
+  params: algosdk.SuggestedParams;
+  current?: Uint8Array;
+  changedKey?: string;
   round: number;
   time: number;
   fee: bigint;
@@ -74,8 +94,17 @@ function Review({ group, address, ready }: GroupProps) {
     ? undefined
     : row?.proposals.find((p) => p.view.id === id);
   const source = draft ?? state?.proposal;
+  const change = draft?.change ?? state?.change;
+  const current =
+    change && row?.list ? (row.rawList ?? listBytes(row.list)) : undefined;
+  const revision = current && algosdk.bytesToBase64(current);
+  const restriction = groupRestriction(row);
   const canReview =
     !!source &&
+    !restriction &&
+    row?.membership === 'member' &&
+    (!change ||
+      (!!current && (!draft?.current || sameBytes(draft.current, current)))) &&
     (proposing ||
       (!!state &&
         ['waiting', 'scheduled'].includes(state.status) &&
@@ -93,21 +122,31 @@ function Review({ group, address, ready }: GroupProps) {
   const [attempt, setAttempt] = useState(0);
 
   const proposer = state?.proposer ?? address;
-  const name = useMemberNames(details ? [details.view.receiver, proposer] : []);
+  const view = details?.view;
+  const name = useMemberNames(
+    !view
+      ? []
+      : [
+          proposer,
+          ...(view.kind === 'change'
+            ? [...view.list.members, ...view.removed].map((m) => m.account)
+            : [view.receiver]),
+        ]
+  );
   // Polls replace the state object even when the accepted note is identical.
-  const sourceRef = useRef(source);
+  const sourceRef = useRef({ source, change, current, list: row?.list });
   useLayoutEffect(() => {
-    sourceRef.current = source;
-  }, [source]);
+    sourceRef.current = { source, change, current, list: row?.list };
+  }, [source, change, current, row]);
   const noteId = state?.note.txId;
   const request = useMemo(
-    () => ({ noteId, attempt, id }),
-    [noteId, attempt, id]
+    () => ({ noteId, attempt, id, revision }),
+    [noteId, attempt, id, revision]
   );
   useFocusEffect(
     useCallback(() => {
       if (!ready || !canReview) return;
-      const input = sourceRef.current;
+      const { source: input, change, current, list } = sourceRef.current;
       if (!input) return;
       let active = true;
       setDetails(undefined);
@@ -120,8 +159,28 @@ function Review({ group, address, ready }: GroupProps) {
           network.getLastRound(),
         ]);
         const time = Date.now();
-        const view = decodePayment(group, input.txns, BigInt(params.minFee));
-        if (view.kind === 'unsupported' || view.id !== request.id) {
+        const config = getNetworkConfig(messagingNetworkId());
+        const txn = input.txns[0];
+        const view =
+          change && current && list && input.txns.length === 1
+            ? classifyChange(
+                txn instanceof Uint8Array ? txn : txn.toByte(),
+                change,
+                {
+                  group,
+                  current,
+                  groupSigner: listSigner(list),
+                  genesisID: config.genesisId,
+                  genesisHash: algosdk.base64ToBytes(config.genesisHash),
+                  minFee: BigInt(params.minFee),
+                }
+              )
+            : decodePayment(group, input.txns, BigInt(params.minFee));
+        if (
+          view.kind === 'unsupported' ||
+          view.id !== request.id ||
+          !!change !== (view.kind === 'change')
+        ) {
           if (active) setError(approvalCopy.unknown);
           return;
         }
@@ -129,13 +188,24 @@ function Review({ group, address, ready }: GroupProps) {
           if (active) setError('This proposal is no longer available.');
           return;
         }
+        let changedKey: string | undefined;
+        if (view.kind === 'change' && !proposing) {
+          try {
+            await checkEntries(view);
+          } catch (error) {
+            if (!(error instanceof MemberKeyChangedError)) throw error;
+            changedKey = error.account;
+          }
+        }
         const signatures = view.txns.map(() => new Uint8Array(64));
         const fee = await noteFee(
           address,
           group,
           proposing
             ? {
-                type: 6,
+                ...(change
+                  ? { type: 10 as const, change }
+                  : { type: 6 as const }),
                 proposal: {
                   window: input.window,
                   description: input.description,
@@ -152,6 +222,9 @@ function Review({ group, address, ready }: GroupProps) {
         if (active)
           setDetails({
             view,
+            params,
+            current,
+            changedKey,
             round: Number(round),
             time,
             fee,
@@ -166,10 +239,16 @@ function Review({ group, address, ready }: GroupProps) {
       };
     }, [ready, canReview, group, address, proposing, request])
   );
+  const funding =
+    details?.view.kind === 'change'
+      ? balanceReason(balance, details.view.fee)
+      : undefined;
   async function confirm() {
     const active = signal.current;
     if (
       !details ||
+      details.changedKey ||
+      funding ||
       !source ||
       !canReview ||
       reason ||
@@ -187,7 +266,37 @@ function Review({ group, address, ready }: GroupProps) {
       signal: active,
     };
     try {
-      if (proposing)
+      const { view } = details;
+      if (view.kind === 'change') {
+        if (proposing) {
+          await withFreshAuth(
+            'propose_group_change',
+            (cap) =>
+              proposeChange(
+                {
+                  ...input,
+                  newList: view.list,
+                  current: details.current,
+                  reviewedId: view.id,
+                  params: { ...details.params, flatFee: true, fee: view.fee },
+                  window: {
+                    window: source.window,
+                    firstValid: view.firstValid,
+                    lastValid: view.lastValid,
+                  },
+                  description: source.description,
+                },
+                cap
+              ),
+            { signal: active }
+          );
+        } else
+          await withFreshAuth(
+            'approve_group_change',
+            (cap) => approveChange({ ...input, id }, cap),
+            { signal: active }
+          );
+      } else if (proposing)
         await withFreshAuth(
           'propose_group_payment',
           (cap) =>
@@ -209,10 +318,18 @@ function Review({ group, address, ready }: GroupProps) {
           { signal: active }
         );
       if (active.aborted) return;
-      if (proposing) navigation.pop(2);
+      if (proposing)
+        navigation.popTo('GroupChat', { groupAddress: group, proposalId: id });
       else navigation.goBack();
     } catch (e) {
       if (active.aborted) return;
+      if (
+        details.view.kind === 'change' &&
+        e instanceof MemberKeyChangedError
+      ) {
+        setDetails({ ...details, changedKey: e.account });
+        return;
+      }
       paymentError(e, (fee) => setDetails({ ...details, fee }));
       if (!proposing) void useGroupsStore.getState().refresh();
     } finally {
@@ -225,7 +342,7 @@ function Review({ group, address, ready }: GroupProps) {
   return (
     <>
       <UniversalHeader
-        title="Review payment"
+        title={change ? 'Review change' : 'Review payment'}
         showBackButton
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
@@ -234,7 +351,7 @@ function Review({ group, address, ready }: GroupProps) {
       <ScrollView contentContainerStyle={styles.content}>
         {unavailable ? (
           <Text style={styles.warning}>
-            This proposal is no longer available.
+            {restriction ?? 'This proposal is no longer available.'}
           </Text>
         ) : error || failed ? (
           <>
@@ -252,16 +369,26 @@ function Review({ group, address, ready }: GroupProps) {
           </>
         ) : canReview && source && details && amount && balance ? (
           <>
-            <Text style={styles.title}>
-              {paymentAmount(amount, balance, details.optIn)}
+            {amount.kind === 'change' ? (
+              <ChangeLines view={amount} name={name} />
+            ) : (
+              <>
+                <Text style={styles.title}>
+                  {paymentAmount(amount, balance, details.optIn)}
+                </Text>
+                <Text style={styles.center}>
+                  To{' '}
+                  {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}
+                </Text>
+                <Text selectable style={styles.muted}>
+                  {amount.receiver}
+                </Text>
+              </>
+            )}
+            <Text style={styles.name}>
+              Group fee:{' '}
+              {voi(amount.kind === 'change' ? amount.fee : amount.fees)}
             </Text>
-            <Text style={styles.center}>
-              To {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}
-            </Text>
-            <Text selectable style={styles.muted}>
-              {amount.receiver}
-            </Text>
-            <Text style={styles.name}>Group fee: {voi(amount.fees)}</Text>
             <Text style={styles.name}>Note fee: {voi(details.fee)}</Text>
             <WindowLine details={details} scheduled={source.window === 2} />
             {amount.kind === 'arc200' && amount.txns.length === 2 && (
@@ -272,18 +399,20 @@ function Review({ group, address, ready }: GroupProps) {
             {amount.kind === 'optIn' && (
               <Text style={styles.name}>Locks 0.1 VOI in the group.</Text>
             )}
-            <Text style={styles.name}>
-              Group balance after:{' '}
-              {voi(
-                BigInt(balance.amount) -
-                  amount.fees -
-                  (amount.kind === 'pay'
-                    ? amount.amount
-                    : amount.txns.length === 2
-                      ? 28500n
-                      : 0n)
-              )}
-            </Text>
+            {amount.kind !== 'change' && (
+              <Text style={styles.name}>
+                Group balance after:{' '}
+                {voi(
+                  BigInt(balance.amount) -
+                    amount.fees -
+                    (amount.kind === 'pay'
+                      ? amount.amount
+                      : amount.txns.length === 2
+                        ? 28500n
+                        : 0n)
+                )}
+              </Text>
+            )}
             {!!source.description && (
               <>
                 <Text style={styles.muted}>{name(proposer)} wrote:</Text>
@@ -292,10 +421,21 @@ function Review({ group, address, ready }: GroupProps) {
                 </Text>
               </>
             )}
-            <Text style={styles.warning}>
-              Approvals can&apos;t be taken back. If enough people approve, this
-              is sent.
-            </Text>
+            {amount.kind === 'change' ? (
+              <ChangeWarnings view={amount} address={address} />
+            ) : (
+              <Text style={styles.warning}>
+                Approvals can&apos;t be taken back. If enough people approve,
+                this is sent.
+              </Text>
+            )}
+            {details.changedKey && (
+              <Text style={styles.warning}>
+                {name(details.changedKey)}&apos;s key changed since this was
+                proposed. Propose again.
+              </Text>
+            )}
+            {funding && <Text style={styles.warning}>{funding}</Text>}
             {reason && <Text style={styles.muted}>{approvalCopy[reason]}</Text>}
             <GlassButton
               label={
@@ -305,7 +445,13 @@ function Review({ group, address, ready }: GroupProps) {
                     ? 'Send approval again'
                     : 'Approve'
               }
-              disabled={!finished || !!reason || busy}
+              disabled={
+                !finished ||
+                !!reason ||
+                !!details.changedKey ||
+                !!funding ||
+                busy
+              }
               loading={busy}
               onPress={() => void confirm()}
             />

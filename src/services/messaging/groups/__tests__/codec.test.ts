@@ -1,4 +1,9 @@
-import { vector, vectors } from './proposalVectors';
+import {
+  vector,
+  vectors,
+  changeVector,
+  membersVector,
+} from './proposalVectors';
 import { randomBytes } from 'crypto';
 import { decodeBase64, encodeBase64 } from 'tweetnacl-util';
 import { decodeNote, encodeNote } from '../codec';
@@ -118,15 +123,21 @@ it('handles 10,000 random chain inputs without throwing', () => {
   }
 });
 
-it('recognizes types six through nine and leaves type ten unknown', () => {
-  for (const { body, data } of vectors) {
+it('recognizes types six through eleven and leaves type twelve unknown', () => {
+  for (const { body, data } of [...vectors, changeVector]) {
     const { note } = vector(body.type, data);
     const decoded = decodeNote(note);
     expect(decoded).toMatchObject({ type: body.type });
     if (decoded && decoded !== 'unknown')
       expect(encodeNote(decoded)).toBe(note);
   }
-  expect(decodeNote(vector(10, bytes(4)).note)).toBe('unknown');
+  expect(decodeNote(membersVector())).toMatchObject({ type: 11 });
+  expect(decodeNote(vector(12, bytes(4)).note)).toBe('unknown');
+  expect(decodeNote(vector(10, bytes(4)).note.slice(0, 15))).toBe('unknown');
+  expect(decodeNote(vector(10, bytes(4)).note)).toBeNull();
+  const bad = decodeBase64(membersVector().slice(prefix.length));
+  bad[67] = 2;
+  expect(decodeNote(raw(bad))).toBeNull();
 });
 it('rejects impossible sealed lengths for proposals and responses', () => {
   for (const [type, size] of [

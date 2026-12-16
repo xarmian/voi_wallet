@@ -60,7 +60,7 @@ it('rereads a version one group from the chain and keeps the account version', a
   expect(search.mock.calls.some(([q]) => q.prefix === 'voi-grp:v1:AQAA')).toBe(
     true
   );
-  expect((await readGroup(group))?.file.v).toBe(2);
+  expect((await readGroup(group))?.file.v).toBe(3);
   expect(JSON.parse(disk.get('@messages/groups/account/' + b.addr)!).v).toBe(1);
 });
 it('stores only distinct ciphertext, retries missing proofs and clears proposal text on lock', async () => {

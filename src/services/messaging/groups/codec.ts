@@ -33,6 +33,7 @@ function validSize(type: number, length: number, n = 0) {
   const payloadSize = length - ID_HEADER - SEALED_OVERHEAD;
   switch (type) {
     case 1:
+    case 11:
     case 2: {
       if (n < 2 || n > MAX_GROUP_MEMBERS) return false;
       const payload = length - KEY_HEADER - n * WRAP_SIZE - SEALED_OVERHEAD;
@@ -48,6 +49,11 @@ function validSize(type: number, length: number, n = 0) {
       const textAndReply = length - ID_HEADER - SEALED_OVERHEAD - 1;
       return textAndReply >= 0 && textAndReply <= MAX_GROUP_TEXT_BYTES + 32;
     }
+    case 10:
+      return (
+        payloadSize >= 1 + 2 + 1 + 64 + 2 + 195 + 1 &&
+        encodedSize(length) <= 4096
+      );
     case 6:
       return payloadSize >= 2 + 2 + 1 + 64 + 1 && encodedSize(length) <= 4096;
     case 7:
@@ -107,12 +113,14 @@ export function decodeNote(input: unknown): Envelope | 'unknown' | null {
     if (data[1] !== 0 || data[2] !== 0) return 'unknown';
     const type = data[0];
     // Older readers retained only the header of an unknown proposal.
-    if (type === 6 && data.length < ID_HEADER) return 'unknown';
-    if (type < 1 || type > 9) return 'unknown';
+    if ((type === 6 || type === 10) && data.length < ID_HEADER)
+      return 'unknown';
+    if (type < 1 || type > 11) return 'unknown';
     const count = data[KEY_HEADER - 1];
     if (!validSize(type, data.length, count)) return null;
     switch (type) {
       case 1:
+      case 11:
       case 2: {
         const wraps = Array.from({ length: count }, (_, i) =>
           data.slice(
@@ -136,6 +144,7 @@ export function decodeNote(input: unknown): Envelope | 'unknown' | null {
       case 7:
       case 8:
       case 9:
+      case 10:
         return {
           type,
           keyId: data.slice(3, ID_HEADER),

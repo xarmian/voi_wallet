@@ -1,7 +1,9 @@
 export type GroupPaymentReason =
   'approve_group_payment' | 'propose_group_payment';
+export type GroupApprovalReason =
+  GroupPaymentReason | 'approve_group_change' | 'propose_group_change';
 export type FreshAuthReason =
-  | GroupPaymentReason
+  | GroupApprovalReason
   | 'reveal_recovery_phrase'
   | 'verify_backup'
   | 'export_backup'

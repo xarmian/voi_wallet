@@ -1,3 +1,4 @@
+import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -139,22 +140,10 @@ function Draft({
               borderRadius={theme.borderRadius.lg}
             >
               <Text style={styles.name}>How many must approve?</Text>
-              <View style={styles.stepper}>
-                <StepButton
-                  increase={false}
-                  disabled={busy || k === 1}
-                  press={() => setEdited(k - 1)}
-                />
-                <Text style={styles.title}>{k}</Text>
-                <StepButton
-                  increase
-                  disabled={busy || k === n}
-                  press={() => setEdited(k + 1)}
-                />
-              </View>
+              <ApprovalStepper k={k} n={n} setEdited={setEdited} busy={busy} />
               <Text
                 style={styles.detail}
-              >{`${k} of ${n} people must approve anything the group does with its funds. This can't be changed yet.`}</Text>
+              >{`${k} of ${n} people must approve anything the group does with its funds. Members can change this later, if enough of them approve.`}</Text>
               {k === n && (
                 <Text style={styles.warning}>
                   {
@@ -173,9 +162,7 @@ function Draft({
               they join. Who is in the group is visible on the blockchain.
             </Text>
             <Text style={styles.warning}>
-              {
-                "Don't send funds to this group yet. The app can't move them out until a later update."
-              }
+              {'Funds in a group move only when enough members approve.'}
             </Text>
             <Fee
               account={account.address}
@@ -202,37 +189,6 @@ function Draft({
         )}
       </KeyboardAvoidingView>
     </>
-  );
-}
-
-function StepButton({
-  increase,
-  disabled,
-  press,
-}: {
-  increase: boolean;
-  disabled: boolean;
-  press: () => void;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const { theme } = useTheme();
-  return (
-    <TouchableOpacity
-      accessibilityRole="button"
-      accessibilityLabel={
-        increase ? 'Increase approvals' : 'Decrease approvals'
-      }
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      style={styles.step}
-      onPress={press}
-    >
-      <Ionicons
-        name={increase ? 'add' : 'remove'}
-        size={24}
-        color={disabled ? theme.colors.textMuted : theme.colors.primary}
-      />
-    </TouchableOpacity>
   );
 }
 
@@ -450,20 +406,6 @@ const createStyles = (theme: Theme) =>
       borderBottomColor: theme.colors.border,
     },
     validation: { ...theme.typography.bodySmall, color: theme.colors.error },
-    stepper: {
-      flexDirection: 'row',
-      justifyContent: 'center',
-      alignItems: 'center',
-      gap: theme.spacing.xl,
-    },
-    step: {
-      width: 44,
-      height: 44,
-      borderRadius: theme.borderRadius.pill,
-      backgroundColor: theme.colors.primaryLight,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
     list: { padding: theme.spacing.md },
     section: {
       ...theme.typography.caption,

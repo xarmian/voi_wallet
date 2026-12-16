@@ -1,13 +1,21 @@
-import algosdk from 'algosdk';
-import nacl from 'tweetnacl';
-import { NetworkService } from '@/services/network';
-import { messagingNetworkId } from '../messagingNetwork';
+import { refreshHistory, findOrigin, keyNotes, listProofs } from './history';
+
+import { memberAlerts } from './members';
+import { readChatKeyState } from '../chatKeyRecords';
 import {
+  type AnyState,
+  type ProposalState,
+  type GroupProposalState,
   proposalStates,
   withProposalFacts,
   withWithdrawalCheck,
   type ProposalEvent,
 } from './proposals';
+import type { ChangeView } from './changeShape';
+import algosdk from 'algosdk';
+import nacl from 'tweetnacl';
+import { NetworkService } from '@/services/network';
+import { messagingNetworkId } from '../messagingNetwork';
 import { submissionStatus, startSubmission } from './submit';
 import { readAuthAddress, type ChatKeyPosition } from '../chatKeyRecords';
 import { isEarlier } from '../chatKeys';
@@ -27,6 +35,7 @@ import {
 } from './notes';
 import {
   groupSession,
+  inForceAccounts,
   joinId,
   pendingJoins,
   pendingCreations,
@@ -42,12 +51,15 @@ import {
   saveGroup,
   trimUpdates,
   type ReadCursor,
+  updateMembership,
+  forgetMembership,
   updateAccountGroups,
   type AccountGroups,
   type GroupSnapshot,
   type LocalGroup,
 } from './storage';
 import {
+  closedOrigin,
   acceptCreate,
   acceptNote,
   checkListForJoin,
@@ -61,7 +73,9 @@ import type { GroupNote, GroupRing } from './types';
 
 type Transaction = algosdk.indexerModels.Transaction;
 type Session = ReturnType<typeof groupSession>;
+type AlertRead = 'force' | 'auto' | 'skip';
 interface Options {
+  alertRead?: (group: string) => AlertRead;
   known?: ReadonlySet<string>;
   includeUnknown?: boolean;
   refresh?: boolean;
@@ -79,8 +93,28 @@ const initial = { id: null, round: null };
 const auth = (a: string) =>
   withMessagingDeadline(readAuthAddress(a, { fresh: true }), 'group signer');
 const position = ({ round, intra }: ChatKeyPosition) => ({ round, intra });
-const member = (live: OpenGroup, sender: string) =>
-  live.create.list.members.some((m) => m.account === sender);
+function readBound(
+  live: OpenGroup,
+  input: Transaction | GroupNote,
+  account: string,
+  readAuth: typeof auth,
+  reads?: Parameters<typeof acceptNote>[6]
+) {
+  const row = 'txId' in input ? input : payment(input);
+  const binding = row && live.lists.at(row);
+  if (!binding)
+    return { kind: 'rejected' as const, reason: 'non-member' as const };
+  return acceptNote(
+    input,
+    binding,
+    live.lists.keysFor(live.keys, binding),
+    account,
+    readAuth,
+    undefined,
+    reads,
+    live.lists.current
+  );
+}
 const matches = (live: OpenGroup, local: LocalGroup) =>
   sameCreate(local, live.create.note);
 const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
@@ -88,6 +122,7 @@ const newestFirst = (a: ChatKeyPosition, b: ChatKeyPosition) =>
 
 class Reader {
   settledCreation?: PendingCreation;
+  private checked = new Set<OpenGroup>();
   private searched = new Set<OpenGroup>();
   private triedHistory = new Set<OpenGroup>();
   private joins?: Transaction[];
@@ -108,7 +143,7 @@ class Reader {
   private async loadUpdates(live: OpenGroup, minRound: number) {
     const transactions = await findKeyUpdates(
       live.create.note.receiver,
-      live.create.list.members,
+      live.lists.current?.list.members ?? [],
       minRound
     );
     this.session.check(live);
@@ -131,7 +166,12 @@ class Reader {
     const held = () =>
       keyId ? live.keys.filter((k) => nacl.verify(k.keyId, keyId)) : [];
     if (!this.searched.has(live) && !held().length) {
-      await this.loadUpdates(live, newestKey(live.keys).note.round);
+      await this.loadUpdates(
+        live,
+        live.keys.length
+          ? newestKey(live.keys).note.round
+          : live.create.note.round
+      );
       this.session.check(live);
       this.searched.add(live);
     }
@@ -167,6 +207,8 @@ class Reader {
       let create;
       if (saved) {
         create = reopenKeyNote(saved.file.create, ring);
+        if (create.kind === 'rejected' && saved.file.changes.length)
+          create = closedOrigin(saved.file.create);
       } else {
         const local = this.data.groups[address];
         const round = Number(invite?.confirmedRound ?? local?.createRound);
@@ -191,6 +233,16 @@ class Reader {
           ring,
         });
       }
+      if (
+        create.kind === 'rejected' &&
+        !invite &&
+        !candidates &&
+        this.data.groups[address]?.state === 'joined'
+      ) {
+        const anchor = await findOrigin(address, ring);
+        if (anchor && sameCreate(this.data.groups[address], anchor))
+          create = closedOrigin(anchor);
+      }
       if (create.kind === 'rejected') {
         check();
         if (invite && create.reason === 'wrap')
@@ -204,6 +256,18 @@ class Reader {
       live = install(create);
     }
     check(live);
+    if (!this.checked.has(live)) {
+      await refreshHistory(
+        this.session,
+        live,
+        saved?.file,
+        auth,
+        undefined,
+        saved?.notes
+      );
+      check(live);
+      this.checked.add(live);
+    }
     await restoreUpdates(
       this.session,
       live,
@@ -217,20 +281,26 @@ class Reader {
     }
     if (
       !saved ||
-      live.keys.some(
-        (k) =>
-          k !== live.create &&
-          !saved.file.keyUpdates.some((n) => n.txId === k.note.txId)
+      live.lists.changes.length !== saved.file.changes.length ||
+      keyNotes(live, 11).some(
+        (k) => !saved.file.listNotes.some((n) => n.txId === k.txId)
+      ) ||
+      keyNotes(live, 2).some(
+        (k) => !saved.file.keyUpdates.some((n) => n.txId === k.txId)
+      ) ||
+      live.lists.changes.some(
+        (c, i) => c.proposal && !saved.file.changes[i]?.proposal
       )
     ) {
       const save = (claim?: 'joined' | 'invited') =>
         saveGroup(
           live.create.note,
-          live.keys.slice(1).map((k) => k.note),
+          keyNotes(live, 2),
           [],
           saved?.file.cursor ?? initial,
           false,
-          claim
+          claim,
+          listProofs(live)
         );
       let snapshot;
       try {
@@ -260,12 +330,14 @@ class Reader {
           row.round === note.round &&
           row.intra === note.intra
       );
-      if (own) {
+      const initial = live.lists.at(note);
+      if (own && initial) {
         const proof = await verifyOwnMembership(
           own.tx,
-          live.create,
+          initial,
           account,
-          auth
+          auth,
+          live.lists.current
         );
         check(live);
         if (proof.kind === 'verified') return position(note);
@@ -284,13 +356,7 @@ class Reader {
       if (!fields || fields === 'unknown' || fields.type !== 4) continue;
       await this.updates(live, fields.keyId);
       check(live);
-      const result = await acceptNote(
-        tx,
-        live.create,
-        live.keys,
-        account,
-        auth
-      );
+      const result = await readBound(live, tx, account, auth);
       check(live);
       if (result.kind === 'accept') return position(result.note);
       if (result.kind === 'rejected' && result.reason === 'auth-unavailable')
@@ -339,11 +405,60 @@ class Reader {
       check(live);
       if (live) return live;
     }
+    if (
+      invites.length ||
+      this.joins?.some((t) => t.paymentTransaction?.receiver === group)
+    ) {
+      const notes = await findNotes({
+        address: group,
+        role: 'receiver',
+        type: 11,
+      });
+      if (notes.length) {
+        const anchor = await findOrigin(group, this.session.ring);
+        check();
+        if (anchor) {
+          const live = this.session.install(closedOrigin(anchor));
+          await refreshHistory(this.session, live, undefined, auth);
+          check(live);
+          this.checked.add(live);
+          const invite = invites.find(({ row }) =>
+            live.keys.some((k) => {
+              const fields = decodeNote(k.note.note);
+              const binding = live.lists.at(k.note);
+              return (
+                fields &&
+                fields !== 'unknown' &&
+                fields.type === 11 &&
+                k.kind === 'opened' &&
+                binding &&
+                isEarlier(binding.note, row) &&
+                binding.list.members.some((m) => m.account === row.sender) &&
+                binding.list.members.some((m) => m.account === account)
+              );
+            })
+          );
+          const joined = await this.verifyJoin(live, candidates);
+          if (!joined) {
+            if (!invite || live.membership !== 'member' || !live.lists.current)
+              return;
+            const result = await checkListForJoin(
+              live.lists.current,
+              account,
+              joinReads(auth)
+            );
+            if (result.kind !== 'allowed') return;
+            live.inviter = invite.row.sender;
+          }
+          return this.open(group, null, undefined, [], async () => !!joined);
+        }
+      }
+    }
     return closed;
   }
 
   private async discoverGroup(group: string, candidates: Candidate[]) {
-    const { check } = this.session;
+    const { account, check } = this.session;
     const local = this.data.groups[group];
     if (local?.state === 'ignored') return;
     const saved = await readGroup(group);
@@ -382,13 +497,25 @@ class Reader {
     }
     check(live);
     if (!live) {
-      if (!saved && local?.state === 'invited') delete this.data.groups[group];
+      const checked = this.session.get(group);
+      if (
+        local?.state === 'invited' &&
+        ((!saved && candidates.length > 0) || checked?.membership === 'removed')
+      )
+        delete this.data.groups[group];
       return;
     }
     const note = live.create.note;
     if (local?.state === 'joined') return;
+    if (live.historyStatus === 'unchecked')
+      throw Error('Group signer unavailable');
     const joinedAt = await this.verifyJoin(live, candidates);
+    if (!joinedAt && live.membership === 'removed') {
+      if (local?.state === 'invited') delete this.data.groups[group];
+      return;
+    }
     check(live);
+    const inForce = joinedAt ? inForceAccounts(live) : undefined;
     this.data.groups[group] = {
       ...local,
       cannotOpen: undefined,
@@ -397,7 +524,10 @@ class Reader {
       createIntra: note.intra,
       state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
+      ...(inForce && { member: inForce.includes(account) }),
     };
+    // A join found here starts push now; a set read before a change may be stale.
+    if (inForce) updateMembership(group, inForce);
   }
 
   async discover(
@@ -458,12 +588,11 @@ class Reader {
     const newest = [...pending].sort(([, a], [, b]) =>
       newestFirst(a.at(-1)!.row, b.at(-1)!.row)
     );
-    if (!invites || invites.cut) {
-      for (const group of joinedGroups) {
-        if (!group || pending.has(group)) continue;
-        const state = this.data.groups[group]?.state;
-        if (state !== 'joined' && state !== 'ignored') newest.push([group, []]);
-      }
+    // An own accept can outlive the invite. Verify it under its historical list.
+    for (const group of joinedGroups) {
+      if (!group || pending.has(group)) continue;
+      const state = this.data.groups[group]?.state;
+      if (state !== 'joined' && state !== 'ignored') newest.push([group, []]);
     }
     for (const [group, initialCandidates] of newest) {
       let candidates = initialCandidates;
@@ -500,7 +629,7 @@ class Reader {
             const invite = inviteFrom(tx);
             if (invite?.group === group) candidates.push(invite);
           }
-          if (!candidates.length) continue;
+          if (!candidates.length && !joinedGroups.has(group)) continue;
           candidates.sort(oldest);
         }
         if (!full && joined) {
@@ -561,7 +690,10 @@ class Reader {
     onUnknown: () => void
   ) {
     const { check, account } = this.session;
-    const { list } = live.create;
+    const list =
+      live.lists.current?.list ??
+      live.lists.lists.filter(Boolean).at(-1)?.list ??
+      live.create.list;
     if (!rows.length) return [];
     const network = NetworkService.getInstance(messagingNetworkId());
     const params = await withMessagingDeadline(
@@ -588,19 +720,13 @@ class Reader {
       const cached = live.verifiedResponses.get(row.txId);
       if (
         cached &&
+        cached.note.round === row.round &&
+        cached.note.intra === row.intra &&
         cached.note.sender === row.sender &&
         cached.note.note === row.note
       )
         return cached;
-      return acceptNote(
-        row,
-        live.create,
-        live.keys,
-        account,
-        signer,
-        undefined,
-        reads
-      );
+      return readBound(live, row, account, signer, reads);
     };
     for (let i = 0; i < rows.length; i += 4) {
       check(live);
@@ -622,7 +748,7 @@ class Reader {
     const proposed = new Set<string>();
     const seen = new Set<string>();
     for (const event of events) {
-      if (event.type === 6)
+      if (event.type === 6 || event.type === 10)
         proposed.add(algosdk.bytesToBase64(event.view.txns[0].rawTxID()));
       if (event.type === 7) {
         seen.add(event.note.txId);
@@ -649,18 +775,26 @@ class Reader {
       await withMessagingDeadline(network.getLastRound(), 'group round')
     );
     check(live);
-    const states = proposalStates(events, list, now, { auth: current });
+    const states = proposalStates(events, live.lists, now, { auth: current });
     const time = Date.now();
     const results = await Promise.allSettled(
       states.map((state) =>
         this.limited(() => {
           check(live);
-          return submissionStatus(state, now, list.threshold);
+          if (
+            state.view.kind === 'change' &&
+            (state.status === 'changed' || state.status === 'membersChanged')
+          )
+            return Promise.resolve(undefined);
+          const original = live.lists.at(state.note)!.list;
+          return submissionStatus(state, now, original.threshold);
         })
       )
     );
     check(live);
-    const previous = new Map(live.proposals.map((p) => [p.view.id, p]));
+    const previous = new Map(
+      [...live.proposals, ...live.changeProposals].map((p) => [p.view.id, p])
+    );
     const updated = states.map((state, i) => {
       const id = state.view.id;
       if (
@@ -674,6 +808,18 @@ class Reader {
       );
       if (held) state = withWithdrawalCheck(state, true, now);
       const result = results[i];
+      // Only confirmation can change an earlier payment, even if the
+      // group's signer has since returned to the same address.
+      if (state.fromEarlierList) {
+        if (
+          result.status !== 'fulfilled' ||
+          result.value?.status !== 'confirmed'
+        )
+          return state;
+        return withProposalFacts(state, live.lists.at(state.note)!.list, now, {
+          confirmed: new Set([id]),
+        });
+      }
       if (result.status === 'fulfilled') {
         const next = result.value
           ? withProposalFacts(state, list, now, {
@@ -681,7 +827,13 @@ class Reader {
             })
           : state;
         try {
-          void startSubmission(next, list, now);
+          if (
+            live.membership === 'member' &&
+            live.historyStatus === 'ok' &&
+            next.status !== 'membersChanged' &&
+            next.status !== 'changed'
+          )
+            void startSubmission(next, list, now);
           return next;
         } catch {
           // A failed assembly affects only this payment.
@@ -708,11 +860,20 @@ class Reader {
     const accepts: GroupNote[] = [];
     let unknown = false;
     for (const note of notes) {
-      if (!member(live, note.sender) || seen.has(note.txId)) continue;
+      if (seen.has(note.txId)) continue;
+      const members = live.lists.at(note)?.list.members;
+      if (members && !members.some((m) => m.account === note.sender)) continue;
       seen.add(note.txId);
+      if (!members?.some((m) => m.account === account)) {
+        // Keep ciphertext for a later sync that can open the list.
+        if (saving) accepted.push(note);
+        continue;
+      }
       const previous = cached.get(note.txId);
       if (
         previous &&
+        previous.note.round === note.round &&
+        previous.note.intra === note.intra &&
         previous.note.sender === note.sender &&
         previous.note.note === note.note
       ) {
@@ -723,6 +884,8 @@ class Reader {
       const accept = cachedAccepts.get(note.txId);
       if (
         accept &&
+        accept.round === note.round &&
+        accept.intra === note.intra &&
         accept.sender === note.sender &&
         accept.note === note.note
       ) {
@@ -739,7 +902,7 @@ class Reader {
           check(live);
         }
         if ('wraps' in fields || fields.type === 3) continue;
-        if (fields.type >= 6) {
+        if (fields.type >= 6 && fields.type <= 10) {
           // Keep ciphertext even if a proof is unavailable. Only the final
           // pass over all pages can decide whether a withdrawal exists.
           if (saving) accepted.push(note);
@@ -762,16 +925,14 @@ class Reader {
         const tx = this.joins.find(
           (t) => t.id === note.txId && t.sender === account
         );
-        if (!tx) continue;
+        if (!tx) {
+          // Keep the row for a later sync when the indexer has the transaction.
+          if (saving) accepted.push(note);
+          continue;
+        }
         input = tx;
       }
-      const result = await acceptNote(
-        input,
-        live.create,
-        live.keys,
-        account,
-        auth
-      );
+      const result = await readBound(live, input, account, auth);
       check(live);
       if (result.kind === 'rejected') {
         if (
@@ -792,7 +953,7 @@ class Reader {
       await this.takeTurns();
       check(live);
     }
-    let proposals = live.proposals;
+    let proposals: AnyState[] = live.allProposals;
     if (!saving) {
       try {
         proposals = await this.proposals(live, proposalRows, () => {
@@ -812,20 +973,23 @@ class Reader {
 
   private async reconcileLocal(live: OpenGroup) {
     const { account, check } = this.session;
-    for (const state of live.proposals) {
+    // Every synced proposal, including one a member change voided.
+    for (const state of live.allProposals) {
       const id = state.view.id;
       live.localProposals.delete(id);
       if (
         state.approvals.has(account) ||
         state.withdrawn ||
-        state.status === 'expired'
+        state.status === 'expired' ||
+        state.status === 'changed' ||
+        state.status === 'membersChanged'
       )
         live.localApprovals.delete(id);
     }
     if (!live.localProposals.size && !live.localApprovals.size) return;
     const network = NetworkService.getInstance(messagingNetworkId());
     // An empty history skips the round read used for synced proposals.
-    if (!live.proposals.length || live.proposalReadFailed) {
+    if (!live.allProposals.length || live.proposalReadFailed) {
       const round = await withMessagingDeadline(
         network.getLastRound(),
         'group round'
@@ -886,7 +1050,7 @@ class Reader {
     ]);
   }
 
-  async syncGroup(group: string) {
+  async syncGroup(group: string, alertRead?: Options['alertRead']) {
     const { account, check } = this.session;
     const creates = this.deferredCreates.get(group);
     if (creates) {
@@ -941,14 +1105,30 @@ class Reader {
     ) => {
       check(live);
       const fresh = indexed ? batch : batch.filter((n) => !held.has(n.txId));
+      if (
+        live.lists.changes.some((c) => !c.proposal) &&
+        fresh.some((n) => n.note.startsWith('voi-grp:v1:CgAA'))
+      ) {
+        await refreshHistory(
+          this.session,
+          live,
+          saved?.file,
+          auth,
+          undefined,
+          fresh
+        );
+        check(live);
+      }
       const { accepted } = await this.process(live, fresh, true);
       check(live);
       const snapshot = await saveGroup(
         live.create.note,
-        live.keys.slice(1).map((k) => k.note),
+        keyNotes(live, 2),
         accepted,
         cursor,
-        indexed
+        indexed,
+        undefined,
+        listProofs(live)
       );
       check(live);
       notes = snapshot.notes;
@@ -969,14 +1149,49 @@ class Reader {
     if (live.keys.length !== previousKeyCount) {
       const snapshot = await saveGroup(
         live.create.note,
-        live.keys.slice(1).map((k) => k.note),
+        keyNotes(live, 2),
         [],
-        initial
+        initial,
+        false,
+        undefined,
+        listProofs(live)
       );
       this.histories.set(live, snapshot.notes);
       check(live);
     }
-    live.proposals = result.proposals;
+    if (!live.proposalReadFailed) {
+      live.allProposals = result.proposals;
+      live.proposals = result.proposals.filter(
+        (p): p is ProposalState =>
+          p.view.kind !== 'change' &&
+          p.status !== 'membersChanged' &&
+          p.status !== 'changed'
+      );
+      live.changeProposals = result.proposals.filter(
+        (p): p is GroupProposalState<ChangeView> => p.view.kind === 'change'
+      );
+    }
+    const current = live.lists.current;
+    if (live.historyStatus === 'readOnly') {
+      // An unmatched history says nothing about membership, so push stops.
+      this.data.groups[group] = { ...local, member: false };
+      forgetMembership(group);
+    }
+    if (current && live.historyStatus === 'ok') {
+      if (live.membership !== 'unknown')
+        this.data.groups[group] = {
+          ...local,
+          member: live.membership === 'member',
+        };
+      if (live.lists.changes.length)
+        updateMembership(
+          group,
+          current.list.members.map((m) => m.account)
+        );
+      const mode = alertRead?.(group) ?? 'auto';
+      if (mode === 'force') live.alertTime = undefined;
+      await refreshAlerts(live, account, () => check(live), mode === 'skip');
+    }
     if (live.localProposals.size || live.localApprovals.size) {
       await this.reconcileLocal(live);
       check(live);
@@ -986,7 +1201,9 @@ class Reader {
     live.unreadable = result.unreadable;
     live.unknown = result.unknown;
     live.olderDropped = olderDropped;
-    live.newest = newestKey(live.keys).note;
+    live.newest = live.keys.length
+      ? newestKey(live.keys).note
+      : live.create.note;
     for (const n of result.accepted)
       if (isEarlier(live.newest, n)) live.newest = n;
     if (!local.readTo) {
@@ -994,7 +1211,10 @@ class Reader {
         local.joinedAt && isEarlier(live.newest, local.joinedAt)
           ? local.joinedAt
           : live.newest;
-      this.data.groups[group] = { ...local, readTo: position(last) };
+      this.data.groups[group] = {
+        ...this.data.groups[group],
+        readTo: position(last),
+      };
     }
     return live;
   }
@@ -1079,10 +1299,18 @@ async function savedInvite(session: Session, group: string, local: LocalGroup) {
   let live = session.get(group);
   if (!live) {
     const create = reopenKeyNote(file.create, session.ring);
-    if (create.kind !== 'opened') return;
-    live = session.install(create);
+    if (create.kind !== 'opened' && !file.changes.length) return;
+    live = session.install(
+      create.kind === 'opened' ? create : closedOrigin(file.create)
+    );
   }
-  return live.create.note.txId === file.create.txId ? live : undefined;
+  if (live.create.note.txId !== file.create.txId) return;
+  if (file.changes.length || live.historyStatus === 'unchecked') {
+    await refreshHistory(session, live, file, auth);
+    session.check(live);
+    await restoreUpdates(session, live, file.keyUpdates);
+  }
+  return live;
 }
 
 // Discovery skips ignored invitations. A join sent from there still needs
@@ -1109,23 +1337,21 @@ async function settleJoins(session: Session, data: AccountGroups) {
       const live = await savedInvite(session, group, local);
       check(live);
       if (!live) continue;
-      const result = await acceptNote(
-        tx,
-        live.create,
-        [live.create],
-        account,
-        auth
-      );
+      const result = await readBound(live, tx, account, auth);
       check(live);
       if (result.kind === 'accept') {
         const joinedAt = position(result.note);
+        const inForce = inForceAccounts(live);
         data.groups[group] = {
           ...local,
           state: 'joined',
           createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
+          ...(inForce && { member: inForce.includes(account) }),
         };
+        // A set read for another account before a change may be stale.
+        if (inForce) updateMembership(group, inForce);
       }
     } catch {
       // An unavailable lookup cannot rule out a payment.
@@ -1214,7 +1440,7 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
           if (priority > i) joined.splice(i, 0, ...joined.splice(priority, 1));
           const results = await Promise.allSettled(
             joined.slice(i, i + 4).map(async (g) => {
-              const live = await reader.syncGroup(g);
+              const live = await reader.syncGroup(g, options.alertRead);
               check(live);
               const local = data.groups[g];
               if (
@@ -1263,8 +1489,10 @@ export const GroupService = {
     if (!live) return { kind: 'retry' } as const;
     onOpen?.(live);
     check(live);
+    if (live.membership !== 'member' || !live.lists.current)
+      return { kind: 'retry' } as const;
     const result = await checkListForJoin(
-      live.create,
+      live.lists.current,
       account,
       joinReads(auth)
     );
@@ -1288,8 +1516,77 @@ export const GroupService = {
     sync(ring, options, true),
   syncAccount: (ring: GroupRing, options: Options = {}) =>
     sync(ring, options, false),
-  syncGroup: async (ring: GroupRing, group: string) => {
-    const { result } = await run(ring, (reader) => reader.syncGroup(group));
+  syncGroup: async (
+    ring: GroupRing,
+    group: string,
+    alertRead?: Options['alertRead']
+  ) => {
+    const { result } = await run(ring, (reader) =>
+      reader.syncGroup(group, alertRead)
+    );
     return result;
   },
 };
+
+async function refreshAlerts(
+  live: OpenGroup,
+  account: string,
+  check: () => void,
+  skipRead = false
+) {
+  const binding = live.lists.current;
+  if (!binding) return;
+  const waiting = new Map<string, string>();
+  for (const p of live.changeProposals)
+    if (
+      p.status === 'waiting' ||
+      p.status === 'scheduled' ||
+      p.status === 'sending'
+    )
+      for (const { after } of p.view.updated)
+        waiting.set(after.account, p.view.id);
+  if (skipRead || (live.alertTime && Date.now() - live.alertTime < 300000)) {
+    for (const alert of live.alerts)
+      alert.proposalId = waiting.get(alert.account);
+    return;
+  }
+  const checks = new Map<
+    string,
+    { authAddress: string; canApprove: boolean; chatKey?: Uint8Array }
+  >();
+  const { members } = binding.list;
+  for (let i = 0; i < members.length; i += 8) {
+    await Promise.all(
+      members.slice(i, i + 8).map(async (m) => {
+        const address = await auth(m.account).catch(() => undefined);
+        if (!address || address === m.signer) return;
+        const state = await readChatKeyState(m.account, { fresh: true }).catch(
+          () => undefined
+        );
+        const { MultiAccountWalletService } = await import('@/services/wallet');
+        const { AccountType } = await import('@/types/wallet');
+        const local = await MultiAccountWalletService.findAccountByAddress(
+          address
+        ).catch(() => undefined);
+        const canApprove =
+          local?.type !== AccountType.LEDGER &&
+          local?.type !== AccountType.FALCON &&
+          algosdk.couldBeCurvePoint(algosdk.decodeAddress(address).publicKey) &&
+          (state?.kind !== 'current' || state.signerKind === 'ed25519') &&
+          state?.kind !== 'unchecked';
+        checks.set(m.account, {
+          authAddress: address,
+          canApprove,
+          chatKey:
+            state?.kind === 'current' && state.authAddress === address
+              ? state.publicKey
+              : undefined,
+        });
+      })
+    );
+    check();
+  }
+  if (live.lists.current !== binding) return;
+  live.alerts = memberAlerts(binding.list, account, checks, waiting);
+  live.alertTime = Date.now();
+}

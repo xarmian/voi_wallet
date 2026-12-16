@@ -9,10 +9,11 @@ import type { OpenedKey } from './trust';
 import {
   MAX_GROUP_TEXT_BYTES,
   MAX_NAME_BYTES,
+  type GroupList,
   type ControlBody,
   type Envelope,
   type Plaintext,
-  type ProposalBody,
+  type ProposalNote,
 } from './types';
 
 const publicKey = (address: string) => algosdk.decodeAddress(address).publicKey;
@@ -47,15 +48,16 @@ type ContextFields = [group: string, sender: string, commitment: Uint8Array];
 
 export function context(
   ...[type, group, sender, commitment, hash]:
-    | [type: 1, ...ContextFields]
+    | [type: 1 | 11, ...ContextFields]
     | [
-        type: 2 | 4 | 5 | ProposalBody['type'],
+        type: 2 | 4 | 5 | ProposalNote['type'],
         ...ContextFields,
         listHash: Uint8Array,
       ]
 ) {
   if (commitment.length !== 32) throw Error('Invalid commitment');
-  if (type !== 1 && hash.length !== 32) throw Error('Invalid list hash');
+  if (type !== 1 && type !== 11 && hash?.length !== 32)
+    throw Error('Invalid list hash');
   return sha512_256(
     concatBytes(
       utf8ToBytes('voi-grp-v1-context'),
@@ -63,7 +65,7 @@ export function context(
       publicKey(group),
       publicKey(sender),
       commitment,
-      ...(type === 1 ? [] : [hash])
+      ...(type === 1 || type === 11 ? [] : [hash!])
     )
   );
 }
@@ -149,10 +151,11 @@ function shortText(text: string) {
   return bytes;
 }
 
-export function proposalBytes(body: ProposalBody) {
-  if (body.type !== 6 && body.proposalId.length !== 32)
+export function proposalBytes(body: ProposalNote) {
+  if (body.type !== 6 && body.type !== 10 && body.proposalId.length !== 32)
     throw Error('Invalid proposal ID');
   switch (body.type) {
+    case 10:
     case 6: {
       const { window, txns, signatures, description } = body.proposal;
       if (
@@ -164,6 +167,20 @@ export function proposalBytes(body: ProposalBody) {
       )
         throw Error('Invalid proposal');
       const text = shortText(description);
+      if (body.type === 10) {
+        if (txns.length !== 1 || !parseList(body.change))
+          throw Error('Invalid change');
+        const sized = (v: Uint8Array) =>
+          concatBytes(Uint8Array.of(v.length >> 8, v.length), v);
+        return concatBytes(
+          Uint8Array.of(window),
+          sized(txns[0]),
+          signatures[0],
+          sized(body.change),
+          Uint8Array.of(text.length),
+          text
+        );
+      }
       return concatBytes(
         Uint8Array.of(window, txns.length),
         ...txns.flatMap((tx) => [Uint8Array.of(tx.length >> 8, tx.length), tx]),
@@ -188,28 +205,32 @@ export function proposalBytes(body: ProposalBody) {
   }
 }
 
+export function listBytes(list: GroupList) {
+  const { name, threshold, members } = list;
+  const encoded = utf8ToBytes(name);
+  if (
+    !encoded.length ||
+    encoded.length > MAX_NAME_BYTES ||
+    members.some((m) => m.chatKey.length !== 32)
+  )
+    throw Error('Invalid group list');
+  return concatBytes(
+    Uint8Array.of(encoded.length),
+    encoded,
+    Uint8Array.of(threshold),
+    ...members.flatMap((m) => [
+      publicKey(m.account),
+      publicKey(m.signer),
+      m.chatKey,
+    ])
+  );
+}
 function controlBytes(body: ControlBody) {
   switch (body.type) {
-    case 1: {
-      const { name, threshold, members } = body.list;
-      const encoded = utf8ToBytes(name);
-      if (
-        !encoded.length ||
-        encoded.length > MAX_NAME_BYTES ||
-        members.some((m) => m.chatKey.length !== 32)
-      )
-        throw Error('Invalid group list');
-      return concatBytes(
-        Uint8Array.of(encoded.length),
-        encoded,
-        Uint8Array.of(threshold),
-        ...members.flatMap((m) => [
-          publicKey(m.account),
-          publicKey(m.signer),
-          m.chatKey,
-        ])
-      );
-    }
+    case 1:
+      return listBytes(body.list);
+    case 11:
+      return body.raw ?? listBytes(body.list);
     case 2:
       if (body.listId.length !== 16 || body.keys.some((k) => k.length !== 32))
         throw Error('Invalid group keys');
@@ -230,13 +251,36 @@ export function seal(
 ) {
   const commitment = commit(group, groupKey);
   const digest =
-    body.type === 1
-      ? context(1, group, sender, commitment)
+    body.type === 1 || body.type === 11
+      ? context(body.type, group, sender, commitment)
       : context(body.type, group, sender, commitment, body.listHash);
   const plain = concatBytes(digest, controlBytes(body));
   return concatBytes(nonce, nacl.secretbox(plain, nonce, groupKey));
 }
 
+export function parseList(data: Uint8Array): GroupList | null {
+  try {
+    const count = (data.length - 2 - data[0]) / 96;
+    if (!Number.isInteger(count) || count < 2 || count > 16) return null;
+    const decode = (v: Uint8Array) =>
+      new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(v);
+    const size = data[0];
+    if (!size || size > MAX_NAME_BYTES || data.length !== 2 + size + count * 96)
+      return null;
+    const name = decode(data.subarray(1, 1 + size));
+    const members = Array.from({ length: count }, (_, i) => {
+      const offset = 2 + size + i * 96;
+      return {
+        account: algosdk.encodeAddress(data.slice(offset, offset + 32)),
+        signer: algosdk.encodeAddress(data.slice(offset + 32, offset + 64)),
+        chatKey: data.slice(offset + 64, offset + 96),
+      };
+    });
+    return { name, threshold: data[1 + size], members };
+  } catch {
+    return null;
+  }
+}
 function readBody(
   note: Exclude<Envelope, { type: 3 }>,
   data: Uint8Array,
@@ -245,27 +289,47 @@ function readBody(
   const decode = (bytes: Uint8Array) =>
     new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   switch (note.type) {
+    case 11:
     case 1: {
-      const size = data[0];
+      const list = parseList(data);
+      if (!list || list.members.length !== note.wraps.length) return null;
+      return {
+        type: note.type,
+        list,
+        raw: data.slice(),
+        listHash: listHash(group, data),
+      };
+    }
+    case 10: {
+      const window = data[0];
+      const length = data[1] * 256 + data[2],
+        end = 3 + length,
+        offset = end + 64;
       if (
-        !size ||
-        size > MAX_NAME_BYTES ||
-        data.length !== 2 + size + note.wraps.length * 96
+        (window !== 1 && window !== 2) ||
+        !length ||
+        offset + 2 >= data.length
       )
         return null;
-      const name = decode(data.subarray(1, 1 + size));
-      const members = note.wraps.map((_, i) => {
-        const offset = 2 + size + i * 96;
-        return {
-          account: algosdk.encodeAddress(data.slice(offset, offset + 32)),
-          signer: algosdk.encodeAddress(data.slice(offset + 32, offset + 64)),
-          chatKey: data.slice(offset + 64, offset + 96),
-        };
-      });
+      const size = data[offset] * 256 + data[offset + 1],
+        last = offset + 2 + size;
+      if (
+        last >= data.length ||
+        data[last] > 140 ||
+        last + 1 + data[last] !== data.length
+      )
+        return null;
+      const change = data.slice(offset + 2, last);
+      if (!parseList(change)) return null;
       return {
-        type: 1,
-        list: { name, threshold: data[1 + size], members },
-        listHash: listHash(group, data),
+        type: 10,
+        change,
+        proposal: {
+          window,
+          txns: [data.slice(3, end)],
+          signatures: [data.slice(end, offset)],
+          description: decode(data.subarray(last + 1)),
+        },
       };
     }
     case 2:
@@ -365,8 +429,8 @@ export function open(
       groupKey
     );
     const expected =
-      note.type === 1
-        ? context(1, group, sender, commitment)
+      note.type === 1 || note.type === 11
+        ? context(note.type, group, sender, commitment)
         : listDigest &&
           context(note.type, group, sender, commitment, listDigest);
     if (!expected) return null;

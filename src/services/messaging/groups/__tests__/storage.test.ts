@@ -70,6 +70,18 @@ it('parses an optional natural create position and rejects invalid offsets', () 
   expect(parse(1.5)).toBeNull();
 });
 
+it('preserves boolean membership and rejects non-boolean values', () => {
+  const parse = (member: unknown) =>
+    parseAccount({
+      ...base,
+      groups: { [a.addr]: { ...invited, state: 'joined', member } },
+    });
+  expect(parse(false)?.groups[a.addr].member).toBe(false);
+  expect(parse(true)?.groups[a.addr].member).toBe(true);
+  expect(parse('false')).toBeNull();
+  expect(parse(null)).toBeNull();
+});
+
 it('serializes account changes including callbacks that replace the record', async () => {
   const [, result] = await Promise.all([
     storage.updateAccountGroups(b.addr, (data) => {

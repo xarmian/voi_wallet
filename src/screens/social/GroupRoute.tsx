@@ -137,7 +137,11 @@ export function statedReason(error: unknown) {
     : undefined;
 }
 
-export function useGroupRead(group: string, ready: boolean) {
+export function useGroupRead(
+  group: string,
+  ready: boolean,
+  monitorAlerts = false
+) {
   const [completed, setCompleted] = useState<number>();
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -152,12 +156,15 @@ export function useGroupRead(group: string, ready: boolean) {
       const done = () => {
         if (active) setCompleted(attempt);
       };
-      void useGroupsStore.getState().openGroup(group).then(done, done);
+      void useGroupsStore
+        .getState()
+        .openGroup(group, monitorAlerts)
+        .then(done, done);
       return () => {
         active = false;
         release();
       };
-    }, [group, ready, attempt])
+    }, [group, ready, attempt, monitorAlerts])
   );
   return { finished: completed === attempt, retry };
 }

@@ -1,7 +1,10 @@
 import algosdk from 'algosdk';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { initializeServices } from '@/navigation/serviceBootstrap';
-import { updateAccountGroups } from '@/services/messaging/groups/storage';
+import {
+  updateMembership,
+  updateAccountGroups,
+} from '@/services/messaging/groups/storage';
 import { useWalletStore } from '@/store/walletStore';
 import { AccountType } from '@/types/wallet';
 import { runWipeResets } from '@/services/wipe/gate';
@@ -84,6 +87,7 @@ const join = (account: string, address = group, muted = false) =>
       createRound: 1,
       state: 'joined',
       muted: muted || undefined,
+      member: true,
     };
   });
 type Row = { account_address: string; notify_messages: boolean };
@@ -169,6 +173,22 @@ beforeEach(async () => {
 afterEach(async () => {
   await flush();
   jest.restoreAllMocks();
+});
+
+it('keeps a joined group subscribed at startup without a member flag or group file', async () => {
+  await AsyncStorage.setItem(
+    '@messages/groups/account/' + a,
+    JSON.stringify({
+      v: 1,
+      discovered: true,
+      invites: { id: null, round: null },
+      groups: { [group]: { creator: a, createRound: 1, state: 'joined' } },
+    })
+  );
+  seed(group);
+  await refresh();
+  expect(rows.has(group)).toBe(true);
+  expect(remove).toHaveBeenCalledWith([stale]);
 });
 
 it('inserts only missing group rows in one messages-only batch and preserves wallet rows', async () => {
@@ -466,4 +486,35 @@ it('a device clear waits for a group insert already sent', async () => {
   await sent;
   await flush();
   expect(rows.size).toBe(0);
+});
+
+it('drops group push when the last joined wallet account leaves the list', async () => {
+  seed(group);
+  await join(b);
+  jest.spyOn(notificationService, 'initialize').mockResolvedValue();
+  jest
+    .spyOn(notificationService, 'registerPushToken')
+    .mockResolvedValue('token');
+  jest.spyOn(useWalletStore.getState(), 'initialize').mockResolvedValue();
+  const cleanupRef: { current: (() => void) | undefined } = {
+    current: undefined,
+  };
+  await initializeServices({
+    cleanupRef,
+    navigationRef: { current: null },
+    initializeNetwork: async () => {},
+  });
+  try {
+    await flush();
+    updateMembership(group, [b, c]);
+    await flush();
+    expect(rows.has(group)).toBe(true);
+    updateMembership(group, [c, second]);
+    await flush();
+    expect(rows.has(group)).toBe(false);
+    expect(remove).toHaveBeenLastCalledWith([group]);
+  } finally {
+    cleanupRef.current?.();
+    runWipeResets();
+  }
 });

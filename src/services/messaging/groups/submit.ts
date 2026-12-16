@@ -6,12 +6,14 @@ import {
   TransactionRejectedError,
   TransactionMaybeSubmittedError,
 } from '@/types/network';
+import { readAuthAddress } from '../chatKeyRecords';
+import { listSigner } from './changeShape';
 import { messagingNetworkId } from '../messagingNetwork';
 import { withMessagingDeadline } from '../requestDeadline';
 import type { GroupList } from './types';
 import {
   canonicalSignature,
-  type ProposalState,
+  type AnyState,
   type Submission,
 } from './proposals';
 
@@ -27,7 +29,7 @@ registerWipeReset('group-submissions', () => {
   running.clear();
 });
 
-function assemble(state: ProposalState, { members, threshold }: GroupList) {
+function assemble(state: AnyState, { members, threshold }: GroupList) {
   const metadata = {
     version: 1,
     threshold,
@@ -52,7 +54,7 @@ function assemble(state: ProposalState, { members, threshold }: GroupList) {
     const { msig } = algosdk.decodeSignedTransaction(blob);
     if (
       !msig ||
-      txn.sender.toString() !== group.toString() ||
+      txn.sender.toString() !== state.note.receiver ||
       !algosdk.verifyMultisig(txn.bytesToSign(), msig, group.publicKey)
     )
       throw Error('Invalid group approval');
@@ -82,11 +84,7 @@ async function send(blobs: Uint8Array[], id: string): Promise<Submission> {
 
 // Assembly runs synchronously so the reader can isolate a bad approval.
 // Only the network request outlives the sync that started it.
-export function startSubmission(
-  state: ProposalState,
-  list: GroupList,
-  now: number
-) {
+export function startSubmission(state: AnyState, list: GroupList, now: number) {
   const {
     view: { id, firstValid, lastValid },
   } = state;
@@ -94,6 +92,9 @@ export function startSubmission(
   if (active) return active;
   const previous = results.get(id);
   if (
+    state.fromEarlierList ||
+    state.status === 'changed' ||
+    state.status === 'membersChanged' ||
     state.withdrawn ||
     state.unconfirmedWithdraw ||
     state.status === 'sent' ||
@@ -108,12 +109,28 @@ export function startSubmission(
   // Start the cooldown when the retry actually leaves, even if another
   // proposal's lookup delayed submission after a 404.
   if (retryAt.has(id)) retryAt.set(id, Date.now() + RETRY_DELAY_MS);
-  const job = send(blobs, id).then((result) => {
+  async function checkedSend(): Promise<Submission> {
+    const expected = listSigner(list);
+    const address = state.note.receiver;
+    const current = await withMessagingDeadline(
+      readAuthAddress(address, { fresh: true }),
+      'group signer'
+    ).catch(() => undefined);
+    if (!current) return { status: 'unchecked' };
+    if (current !== expected) {
+      state.status = 'membersChanged';
+      return { status: 'membersChanged' };
+    }
+    return send(blobs, id);
+  }
+  const job = checkedSend().then((result) => {
     if (running.get(id) === job) {
       running.delete(id);
       const settled = results.get(id);
       if (settled?.status === 'confirmed' || settled?.status === 'expired')
         return settled;
+      if (result.status === 'unchecked' || result.status === 'membersChanged')
+        return result;
       results.set(id, result);
       if (result.status === 'rejected')
         retryAt.set(id, Date.now() + RETRY_DELAY_MS);
@@ -133,7 +150,7 @@ export async function submitProposal(
 }
 
 export async function submissionStatus(
-  state: ProposalState,
+  state: AnyState,
   now: number,
   threshold: number
 ) {
@@ -151,7 +168,9 @@ export async function submissionStatus(
     return results.get(id) ?? result;
   }
   const sending = { status: 'sending' } as const;
-  if (now <= lastValid) {
+  // Earlier payments may have landed on another device. Check the indexer
+  // even during the window, without scheduling a retry on a missing ID.
+  if (!state.fromEarlierList && now <= lastValid) {
     if (running.has(id)) return sending;
     if (previous?.status !== 'sending' && previous?.status !== 'uncertain')
       return previous;
@@ -181,7 +200,10 @@ export async function submissionStatus(
     }
   }
   // More signatures may arrive later, even for a window that has closed.
-  if (state.approvals.size < threshold) return { status: 'expired' } as const;
+  // An earlier payment may have been sent from a device that saw approvals
+  // this one didn't, so only the lookup can settle it.
+  if (!state.fromEarlierList && state.approvals.size < threshold)
+    return { status: 'expired' } as const;
   const pending = previous ?? sending;
   if (Date.now() < (lookupAt.get(id) ?? 0)) return pending;
   lookupAt.set(id, Date.now() + 30000);

@@ -4,7 +4,7 @@ import { assertUsableSecret } from '../chatKeys';
 import { encodeNote } from './codec';
 import { context, seal } from './groupKeys';
 import { isOpenedKey, type OpenedKey } from './trust';
-import { MAX_GROUP_TEXT_BYTES, type ProposalBody } from './types';
+import { MAX_GROUP_TEXT_BYTES, type ProposalNote } from './types';
 
 // TypeScript's private constructor is erased at runtime.
 const authorized = Symbol('authorized');
@@ -26,7 +26,7 @@ export class SendKey {
   static sealProposal(
     sendKey: SendKey,
     sender: string,
-    body: ProposalBody,
+    body: ProposalNote,
     nonce: Uint8Array
   ) {
     const { groupKey, keyId, listHash, note } = sendKey.#opened;

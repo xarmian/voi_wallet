@@ -10,8 +10,10 @@ import {
   b,
   outsider,
   bytes,
+  list,
 } from '../../messaging/groups/__tests__/fixtures';
 import {
+  group,
   funded,
   params,
   pay,
@@ -22,8 +24,19 @@ import { AppLockSignal } from '../appLockState';
 import { registerFreshAuthPrompter, withFreshAuth } from '../freshAuth';
 import { SecureKeyManager } from '../keyManager';
 
+import {
+  malformed,
+  rawList,
+  smaller,
+  changeTx,
+  threshold,
+} from '../../messaging/groups/__tests__/changeFixtures';
+import * as paymentShape from '../../messaging/groups/proposalShape';
+
 const input = {
   networkId: messagingNetworkId(),
+  group,
+  groupSigner: group,
   signers,
   threshold: 2,
   signer: a.addr,
@@ -148,6 +161,88 @@ it.each(['approve_group_payment', 'propose_group_payment'] as const)(
       expect(
         nacl.sign.detached.verify(tx.bytesToSign(), signatures[i], a.pk)
       ).toBe(true)
+    );
+  }
+);
+
+const changeInput = {
+  ...input,
+  current: rawList(list),
+  change: rawList(smaller),
+  txns: [changeTx()],
+  reason: 'approve_group_change' as const,
+};
+const authorize = (
+  request: Parameters<typeof SecureKeyManager.signGroupApproval>[0]
+) =>
+  withFreshAuth(request.reason, (cap) =>
+    SecureKeyManager.signGroupApproval(request, cap, '1234')
+  );
+it.each(malformed())(
+  'refuses a change with %s before key access',
+  async (name, tx, roster) => {
+    await expect(
+      authorize({ ...changeInput, txns: [tx], change: rawList(roster) })
+    ).rejects.toThrow(
+      name === 'another sender'
+        ? /sender/
+        : name.startsWith('another genesis')
+          ? /network/
+          : /Unsupported group change/
+    );
+    expect(read).not.toHaveBeenCalled();
+  }
+);
+it.each([
+  [
+    'a payment reason',
+    { ...changeInput, reason: input.reason },
+    /reason.*change/i,
+  ],
+  [
+    'a change reason on a payment',
+    { ...input, reason: changeInput.reason },
+    /reason.*payment/i,
+  ],
+  [
+    'two transactions',
+    { ...changeInput, txns: [changeTx(), changeTx()] },
+    /Unsupported group change/,
+  ],
+  [
+    'a different current multisig',
+    { ...changeInput, current: rawList(threshold) },
+    /current list/i,
+  ],
+  ['no current list', { ...changeInput, current: undefined }, /current list/i],
+  [
+    'a mismatched group signer',
+    { ...input, groupSigner: b.addr },
+    /group signer/i,
+  ],
+  [
+    'a reordered signer list',
+    { ...changeInput, signers: [...signers].reverse() },
+    /group signer/i,
+  ],
+] as const)('refuses %s before signing', async (_, request, error) => {
+  await expect(authorize(request)).rejects.toThrow(error);
+  expect(read).not.toHaveBeenCalled();
+});
+it('rejects a payment rekey before classifying payments', async () => {
+  const classify = jest.spyOn(paymentShape, 'classifyProposal');
+  await expect(
+    sign({ ...input, txns: [pay({ rekeyTo: b.addr })] })
+  ).rejects.toThrow(/rekey/i);
+  expect(classify).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});
+it.each(['approve_group_change', 'propose_group_change'] as const)(
+  'signs only the reviewed change for %s',
+  async (reason) => {
+    const [sig] = await authorize({ ...changeInput, reason });
+    expect(nacl.sign.detached.verify(changeTx().bytesToSign(), sig, a.pk)).toBe(
+      true
     );
   }
 );

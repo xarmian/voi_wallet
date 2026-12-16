@@ -55,6 +55,7 @@ export function useGroupComposer(
   const [attempt, setAttempt] = useState(0);
   const version = JSON.stringify([
     attempt,
+    row?.changes.at(-1)?.txId,
     row?.keyChanges.at(-1)?.txId,
     address,
     group,

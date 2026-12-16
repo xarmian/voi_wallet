@@ -1,6 +1,16 @@
+import {
+  changeTx,
+  bigger,
+  rotated,
+  smaller,
+  rawList,
+} from '@/services/messaging/groups/__tests__/changeFixtures';
+import { classifyChange } from '@/services/messaging/groups/changeShape';
+import type { MemberAlert } from '@/services/messaging/groups/members';
+
 import React from 'react';
 import { Alert } from 'react-native';
-import type algosdk from 'algosdk';
+import algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
 import { FALCON_FEE_MULTIPLIER } from '@/services/secure/falcon/postQuantum';
@@ -8,7 +18,15 @@ import { MessageFeeChangedError } from '@/services/messaging/types';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { a, b, c, list } from '@/services/messaging/groups/__tests__/fixtures';
+import {
+  a,
+  b,
+  c,
+  chat,
+  created,
+  list,
+  outsider,
+} from '@/services/messaging/groups/__tests__/fixtures';
 import {
   bodies,
   ctx,
@@ -18,7 +36,14 @@ import {
   funded,
 } from '@/services/messaging/groups/__tests__/proposalFixtures';
 import { classifyProposal } from '@/services/messaging/groups/proposalShape';
-import type { ProposalState } from '@/services/messaging/groups/proposals';
+import {
+  type AnyState,
+  type ProposalState,
+  proposalStates,
+  withProposalFacts,
+} from '@/services/messaging/groups/proposals';
+import { event } from '@/services/messaging/groups/__tests__/proposalEvents';
+import { GroupHistory } from '@/services/messaging/groups/session';
 import { registerFreshAuthPrompter } from '@/services/secure/freshAuth';
 import { formatAddress } from '@/utils/address';
 
@@ -34,13 +59,25 @@ const mockNav = {
   navigate: jest.fn(),
   goBack: jest.fn(),
   pop: jest.fn(),
+  popTo: jest.fn(),
   isFocused: () => true,
 };
+const mockApproveChange = jest.fn();
+const mockReadMember = jest.fn();
+const mockProposeChange = jest.fn();
+let mockRoute: object | undefined;
+jest.mock('@/services/messaging/groups/create', () => ({
+  ...jest.requireActual('@/services/messaging/groups/create'),
+  readMember: (account: string) => mockReadMember(account),
+}));
 const mockApprove = jest.fn();
 const mockReject = jest.fn();
 const mockCheckSend = jest.fn();
 const mockSimulate = jest.fn();
 jest.mock('@/services/messaging/groups/approve', () => ({
+  ...jest.requireActual('@/services/messaging/groups/approve'),
+  approveChange: (...args: unknown[]) => mockApproveChange(...args),
+  proposeChange: (...args: unknown[]) => mockProposeChange(...args),
   rejectProposal: (...args: unknown[]) => mockReject(...args),
   approveProposal: (...args: unknown[]) => mockApprove(...args),
 }));
@@ -55,6 +92,7 @@ jest.mock('@react-navigation/native', () => ({
       groupAddress: mockRow.group,
       proposalId: mockRow.proposals[0].view.id,
       mode: 'approve',
+      ...mockRoute,
     },
   }),
   useFocusEffect: (effect: () => void) =>
@@ -153,12 +191,39 @@ function proposal(txns = [pay()]): ProposalState {
 const mockRow = {
   group,
   ...list,
-  proposals: [proposal()],
+  proposals: [proposal()] as AnyState[],
+  localProposals: [],
+  localApprovals: [] as string[],
+  list,
+  rawList: undefined as Uint8Array | undefined,
+  membership: 'member',
+  historyStatus: 'ok',
+  alerts: [] as MemberAlert[],
   keyChanges: [],
   pendingApprovals: [],
   proposalRound: 20,
 };
 beforeEach(() => {
+  mockRoute = undefined;
+  mockRow.list = list;
+  mockRow.rawList = undefined;
+  mockRow.members = list.members;
+  mockRow.alerts = [];
+  mockRow.membership = 'member';
+  mockRow.historyStatus = 'ok';
+  mockBalance.amount = 200000000n;
+  mockBalance.minBalance = 100000n;
+  mockReadMember
+    .mockReset()
+    .mockImplementation(async (address) =>
+      bigger.members.find((m) => m.account === address)
+    );
+  mockApproveChange
+    .mockReset()
+    .mockResolvedValue({ confirmed: false, txId: 'note' });
+  mockProposeChange
+    .mockReset()
+    .mockResolvedValue({ confirmed: false, txId: 'note' });
   mockRow.proposals = [proposal()];
   mockNav.navigate.mockClear();
   mockReject.mockReset();
@@ -190,6 +255,48 @@ function card(reason?: string) {
     />
   );
 }
+async function changedHistory() {
+  const history = new GroupHistory(await created());
+  const tx = changeTx();
+  history.changes.push({
+    txId: tx.txID(),
+    round: 30,
+    intra: 2,
+    rekeyTo: tx.rekeyTo!.toString(),
+    lease: algosdk.bytesToBase64(tx.lease!),
+  });
+  history.lists.push(await created(smaller));
+  mockRow.list = smaller;
+  mockRow.members = smaller.members;
+  return history;
+}
+it('shows Sent and View in explorer for a confirmed payment after members change', async () => {
+  const history = await changedHistory();
+  const [p, approval] = bodies();
+  const [state] = proposalStates(
+    [await event(p), await event(approval, b)],
+    history,
+    31
+  );
+  mockRow.proposals = [
+    withProposalFacts(state, list, 31, { confirmed: new Set([pay().txID()]) }),
+  ];
+  const v = await card();
+  expect(v.getByText('Sent')).toBeTruthy();
+  expect(v.getByLabelText('View in explorer')).toBeEnabled();
+});
+it('keeps a declined payment from an earlier list closed to withdrawal', async () => {
+  const history = await changedHistory();
+  const [p, , reject] = bodies([pay()], b);
+  mockRow.proposals = proposalStates(
+    [await event(p, b), await event(reject, a), await event(reject, c)],
+    history,
+    31
+  );
+  const v = await card();
+  expect(v.getByText('Declined')).toBeTruthy();
+  expect(v.queryByLabelText('Withdraw')).toBeNull();
+});
 it.each([
   ['waiting', /1 more needed/],
   ['sending', /^Sending\.\.\.$/],
@@ -527,3 +634,344 @@ it.each(['key update', 'Falcon fee increase'])(
     }
   }
 );
+
+function change(next = smaller): AnyState {
+  const tx = changeTx(next);
+  const view = classifyChange(tx.toByte(), rawList(next), {
+    ...ctx,
+    current: rawList(list),
+    groupSigner: group,
+  });
+  if (view.kind !== 'change') throw Error('Invalid fixture');
+  return {
+    ...proposal(),
+    proposal: bodies([tx])[0].proposal,
+    view,
+    change: rawList(next),
+  };
+}
+function editMembers() {
+  const Screen = require('../GroupChangeScreen').default;
+  return mount(<Screen />);
+}
+it('keeps Review enabled through three unchanged polls and quotes a new alert chat key', async () => {
+  jest.useFakeTimers();
+  const Screen = require('../GroupChangeScreen').default;
+  mockRoute = { update: c.addr };
+  const updated = rotated.members[2];
+  function PollingScreen() {
+    const [poll, setPoll] = React.useState(0);
+    React.useEffect(() => {
+      const timer = setInterval(() => setPoll((n) => n + 1), 4000);
+      return () => clearInterval(timer);
+    }, []);
+    mockRow.proposalRound = 20 + poll;
+    mockRow.list = { ...list, members: list.members.map((m) => ({ ...m })) };
+    mockRow.rawList = rawList(mockRow.list);
+    mockRow.alerts = [
+      {
+        ...updated,
+        kind: 'changed',
+        chatKey: poll < 4 ? updated.chatKey.slice() : chat(14).publicKey,
+      },
+    ];
+    return <Screen />;
+  }
+  try {
+    const v = await mount(<PollingScreen />);
+    expect(v.getByLabelText('Review')).toBeEnabled();
+    for (let i = 0; i < 3; i++) {
+      await act(async () => jest.advanceTimersByTimeAsync(4000));
+      expect(v.getByLabelText('Review')).toBeEnabled();
+    }
+    expect(mockCheckSend).toHaveBeenCalledTimes(1);
+    await act(async () => jest.advanceTimersByTimeAsync(4000));
+    expect(mockCheckSend).toHaveBeenCalledTimes(2);
+    expect(v.getByLabelText('Review')).toBeEnabled();
+  } finally {
+    mockRow.proposalRound = 20;
+    jest.useRealTimers();
+  }
+});
+const forbidden = /\b(multisig|rekey|epoch|lease|auth address)\b/i;
+const everyone =
+  'Everyone must approve. If one person loses their key, the funds are stuck for good.';
+it('clamps approvals and keeps two members while warning about concurrent proposals', async () => {
+  mockRow.proposals.push(change());
+  const v = await editMembers();
+  expect(v.getByLabelText('Review')).toBeDisabled();
+  expect(
+    v.getByText(
+      'Another change to members is waiting. Only the first one approved takes effect.'
+    )
+  ).toBeTruthy();
+  expect(
+    v.getByText(
+      'Payments waiting for approval stop working once members change.'
+    )
+  ).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Increase approvals'));
+  expect(v.getByLabelText('Increase approvals')).toBeDisabled();
+  expect(v.getByText(everyone)).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Remove Me'));
+  expect(v.getByLabelText('Remove Garden')).toBeDisabled();
+  expect(v.getByLabelText('Increase approvals')).toBeDisabled();
+  expect(v.getByText('2 of 2 people must approve')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Decrease approvals'));
+  expect(v.getByLabelText('Decrease approvals')).toBeDisabled();
+  expect(v.getByLabelText('Review')).toBeEnabled();
+  expect(v.queryAllByText(forbidden)).toEqual([]);
+});
+
+it('counts everyone who stays toward the sixteen person limit', async () => {
+  const extra = Array.from({ length: 13 }, () =>
+    algosdk.generateAccount().addr.toString()
+  ).map((account) => ({
+    account,
+    signer: account,
+    chatKey: list.members[0].chatKey,
+  }));
+  mockRow.members = [...list.members, ...extra];
+  mockRow.list = { ...list, members: mockRow.members };
+  const v = await editMembers();
+  expect(v.getByLabelText('Add people')).toBeDisabled();
+  await fireEvent.press(v.getByLabelText('Remove Me'));
+  expect(v.getByLabelText('Add people')).toBeEnabled();
+});
+
+it('uses the node minimum including assets and disables review below it plus the fee', async () => {
+  mockBalance.minBalance = 380000n;
+  mockBalance.amount = 375000n;
+  const v = await editMembers();
+  await fireEvent.press(v.getByLabelText('Decrease approvals'));
+  expect(
+    v.getByText('The group needs 0.006 VOI more to change members.')
+  ).toBeTruthy();
+  expect(v.getByLabelText('Review')).toBeDisabled();
+});
+
+it('uses the original group name for the change transaction and its approval screen', async () => {
+  const name = ' \u200b\u202e ';
+  mockRow.list = { ...list, name: 'Unnamed group' };
+  mockRow.rawList = rawList({ ...list, name });
+  mockRoute = { remove: c.addr };
+  const v = await editMembers();
+  await v.findByText('Note fee: 0.001 VOI');
+  await fireEvent.press(v.getByLabelText('Review'));
+  mockRoute = mockNav.navigate.mock.calls.at(-1)![1];
+  const id = changeTx({ ...smaller, name }).txID();
+  expect(mockRoute).toMatchObject({ proposalId: id });
+  const Review = require('../GroupProposalReviewScreen').default;
+  const review = await mount(<Review />);
+  expect(await review.findByLabelText('Propose')).toBeEnabled();
+});
+it.each(['update', 'remove'])(
+  'prefills a member %s and proposes only the reviewed change',
+  async (action) => {
+    const updated = rotated.members[2];
+    mockRow.alerts = [{ kind: 'changed', ...updated }];
+    mockRoute = { [action]: c.addr };
+    mockReadMember.mockResolvedValue(updated);
+    const prompt = jest.fn(async () => true);
+    const unregister = registerFreshAuthPrompter(prompt);
+    try {
+      const v = await editMembers();
+      await fireEvent.changeText(
+        v.getByLabelText('Note to members'),
+        'é'.repeat(70)
+      );
+      await fireEvent.changeText(
+        v.getByLabelText('Note to members'),
+        'é'.repeat(71)
+      );
+      expect(v.getByText(/140 ?\/ ?140 bytes/)).toBeTruthy();
+      expect(v.getByText('Group fee: 0.001 VOI')).toBeTruthy();
+      expect(await v.findByText('Note fee: 0.001 VOI')).toBeTruthy();
+      await fireEvent.press(v.getByLabelText('Review'));
+      const next = action === 'remove' ? smaller : rotated;
+      expect(mockNav.navigate).toHaveBeenCalledWith('GroupProposalReview', {
+        groupAddress: group,
+        mode: 'propose',
+        proposalId: changeTx(next).txID(),
+      });
+      mockRoute = mockNav.navigate.mock.calls.at(-1)![1];
+      const Review = require('../GroupProposalReviewScreen').default;
+      const review = await mount(<Review />);
+      expect(
+        review.getByText(
+          action === 'remove'
+            ? 'Remove ' + mockNames(c.addr)
+            : 'Update ' + mockNames(c.addr) + "'s key"
+        )
+      ).toBeTruthy();
+      if (action === 'remove') expect(review.getByText(everyone)).toBeTruthy();
+      await fireEvent.press(review.getByLabelText('Propose'));
+      expect(prompt).toHaveBeenCalledWith(
+        'propose_group_change',
+        expect.anything()
+      );
+      expect(mockProposeChange).toHaveBeenCalledWith(
+        expect.objectContaining({ newList: next, description: 'é'.repeat(70) }),
+        expect.anything()
+      );
+      expect(mockNav.popTo).toHaveBeenCalledWith('GroupChat', {
+        proposalId: changeTx(next).txID(),
+        groupAddress: group,
+      });
+    } finally {
+      unregister();
+    }
+  }
+);
+
+it('adds only a checked new member and schedules a change', async () => {
+  const v = await editMembers();
+  await fireEvent.press(v.getByLabelText('Add people'));
+  const search = v.getByLabelText('Address or Envoi name');
+  await fireEvent.changeText(search, b.addr);
+  expect(v.queryByText(formatAddress(b.addr))).toBeNull();
+  await fireEvent.changeText(search, outsider.addr);
+  await fireEvent.press(v.getByText(formatAddress(outsider.addr)));
+  expect(mockReadMember).toHaveBeenCalledWith(outsider.addr);
+  await fireEvent.press(v.getByLabelText('Open until...'));
+  await fireEvent.press(v.getByLabelText('Review'));
+  const { readDraft } = require('../useGroupProposals');
+  const draft = readDraft(
+    mockNav.navigate.mock.calls[0][1].proposalId,
+    group,
+    b.addr
+  );
+  expect(draft.window).toBe(2);
+  expect(draft.txns[0].firstValid).toBeGreaterThan(20n);
+  expect(draft.change).toEqual(rawList(bigger));
+});
+
+it('reviews a decoded replacement and spells out leaving and single approval before authentication', async () => {
+  const next = {
+    ...bigger,
+    threshold: 1,
+    members: bigger.members.filter((m) => m.account !== b.addr),
+  };
+  mockRow.proposals = [change(next)];
+  const prompt = jest.fn(async () => true);
+  const unregister = registerFreshAuthPrompter(prompt);
+  try {
+    const Review = require('../GroupProposalReviewScreen').default;
+    const v = await mount(<Review />);
+    for (const copy of [
+      'Add ' + mockNames(outsider.addr),
+      'Remove Me',
+      'Approvals needed: 2 of 3 → 1 of 3',
+      'Garden wrote:',
+      '“Private trip amount”',
+      'Group fee: 0.001 VOI',
+      'Note fee: 0.001 VOI',
+      /Expires in about/,
+      "Approvals can't be taken back. If enough people approve, this changes who can approve payments from the group.",
+      'Removed people keep what they could already read, but not new messages.',
+      "You'll leave the group. You won't be able to approve its payments or read new messages.",
+      'Payments will need 1 of 3 approvals instead of 2 of 3.',
+      "Any one member will be able to move the group's funds alone.",
+    ])
+      expect(v.getByText(copy)).toBeTruthy();
+    expect(v.queryAllByText(forbidden)).toEqual([]);
+    await fireEvent.press(v.getByLabelText('Approve'));
+    expect(prompt).toHaveBeenCalledWith(
+      'approve_group_change',
+      expect.anything()
+    );
+    expect(mockApproveChange).toHaveBeenCalledWith(
+      expect.objectContaining({ id: changeTx(next).txID() }),
+      expect.anything()
+    );
+    expect(mockNav.goBack).toHaveBeenCalled();
+  } finally {
+    unregister();
+  }
+});
+
+it('disables approval and names the member whose new key no longer matches', async () => {
+  mockRow.proposals = [change(rotated)];
+  const Review = require('../GroupProposalReviewScreen').default;
+  const v = await mount(<Review />);
+  expect(
+    v.getByText(
+      mockNames(c.addr) +
+        "'s key changed since this was proposed. Propose again."
+    )
+  ).toBeTruthy();
+  expect(v.getByLabelText('Approve')).toBeDisabled();
+});
+
+it('shows the decoded change on a waiting card with approval actions', async () => {
+  mockRow.proposals = [change(rotated)];
+  const v = await card();
+  expect(v.getByText('Update ' + mockNames(c.addr) + "'s key")).toBeTruthy();
+  expect(v.getByText('Approvals needed: 2 of 3 → 2 of 3')).toBeTruthy();
+  expect(v.getByLabelText('Approve')).toBeEnabled();
+  expect(v.getByLabelText('Reject')).toBeEnabled();
+  expect(v.queryAllByText(forbidden)).toEqual([]);
+});
+
+it.each(['payment', 'change'])(
+  'removes all actions from a superseded %s',
+  async (kind) => {
+    mockRow.proposals = [
+      {
+        ...(kind === 'change' ? change() : proposal()),
+        proposer: b.addr,
+        status: 'membersChanged',
+      },
+    ];
+    const v = await card();
+    expect(
+      v.getByText('Members changed before this was sent. Propose again.')
+    ).toBeTruthy();
+    expect(v.queryAllByRole('button')).toEqual([]);
+  }
+);
+
+it.each(['removed', 'readOnly', 'unchecked'])(
+  'hides even rejection when the group is %s',
+  async (mode) => {
+    if (mode === 'removed') mockRow.membership = mode;
+    else mockRow.historyStatus = mode;
+    const v = await card();
+    expect(v.queryByLabelText('Reject')).toBeNull();
+    expect(v.queryAllByRole('button')).toEqual([]);
+  }
+);
+
+it('offers the first invites only on the accepted change and quotes their fee', async () => {
+  const state = change(bigger);
+  state.status = 'changed';
+  mockRow.proposals = [state];
+  Object.assign(mockRow, { inviteChange: state.view.id });
+  const send = require('@/services/messaging/groups/send');
+  const invites = jest
+    .spyOn(send, 'sendGroupInvites')
+    .mockResolvedValue({ fee: 2000n });
+  mockCheckSend.mockResolvedValue({
+    first: true,
+    invites: [outsider.addr],
+    quote: { total: 3000n },
+    message: 1000n,
+  });
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const v = await card();
+    expect(v.getByText('Members changed.')).toBeTruthy();
+    expect(v.getByText('2 of 4 must approve')).toBeTruthy();
+    await fireEvent.press(v.getByLabelText('Send invites'));
+    expect(alert.mock.calls[0][1]).toContain('0.002 VOI');
+    expect(invites).not.toHaveBeenCalled();
+    await act(async () => {
+      alert.mock.calls[0][2]!.find((x) => x.text === 'Send invites')!
+        .onPress!();
+    });
+    expect(invites).toHaveBeenCalledWith(b.addr, group, 2000n);
+  } finally {
+    invites.mockRestore();
+    alert.mockRestore();
+  }
+});

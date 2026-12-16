@@ -1,3 +1,4 @@
+import { ProposalFields } from './GroupProposalFields';
 import type algosdk from 'algosdk';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -43,7 +44,6 @@ import { useRecipientSearch, type RecipientOption } from './useRecipientSearch';
 import {
   approvalCopy,
   assetName,
-  byteCount,
   decodePayment,
   groupNetwork,
   holdDraft,
@@ -298,7 +298,9 @@ function Propose({ group, address, ready }: GroupProps) {
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.content}
         >
-          {row?.proposals.some((p) => p.status === 'waiting') && (
+          {row?.proposals.some(
+            (p) => p.view.kind !== 'change' && p.status === 'waiting'
+          ) && (
             <Text style={styles.warning}>
               Another proposal is waiting. If both are approved, both are sent.
             </Text>
@@ -405,39 +407,12 @@ function Propose({ group, address, ready }: GroupProps) {
                 </>
               )}
               {!!validation && <Text style={styles.warning}>{validation}</Text>}
-              <Text style={styles.name}>Window</Text>
-              <View style={styles.actions}>
-                <GlassButton
-                  label="Live (about 46 min)"
-                  variant={until === undefined ? 'primary' : 'secondary'}
-                  onPress={() => setUntil(undefined)}
-                />
-                <GlassButton
-                  label="Open until..."
-                  variant={until === undefined ? 'secondary' : 'primary'}
-                  onPress={() =>
-                    setUntil(
-                      until ?? Math.ceil((Date.now() + 7200000) / 60000) * 60000
-                    )
-                  }
-                />
-              </View>
-              {until !== undefined && (
-                <TimePicker time={until} change={setUntil} />
-              )}
-              <Text style={styles.name}>Note to members (encrypted)</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel="Note to members"
-                multiline
-                value={description}
-                onChangeText={(t) => {
-                  if (byteCount(t) <= 140) setDescription(t);
-                }}
+              <ProposalFields
+                until={until}
+                setUntil={setUntil}
+                description={description}
+                setDescription={setDescription}
               />
-              <Text style={styles.muted}>
-                {byteCount(description)}/140 bytes
-              </Text>
             </>
           )}
           {!!error && <Text style={styles.warning}>{error}</Text>}
@@ -465,53 +440,5 @@ function Propose({ group, address, ready }: GroupProps) {
         </ScrollView>
       </KeyboardAvoidingView>
     </>
-  );
-}
-function TimePicker({
-  time,
-  change,
-}: {
-  time: number;
-  change: (value: number) => void;
-}) {
-  const styles = useThemedStyles(groupStyles);
-  const date = new Date(time);
-  return (
-    <View>
-      <Text style={styles.muted}>
-        Choose a date and time from 1 hour to 7 days from now.
-      </Text>
-      {(
-        [
-          [
-            'day',
-            1440,
-            date.toLocaleDateString('en-US', {
-              month: 'short',
-              day: 'numeric',
-              weekday: 'short',
-            }),
-          ],
-          ['hour', 60, date.toLocaleTimeString('en-US', { hour: 'numeric' })],
-          ['minute', 1, String(date.getMinutes()).padStart(2, '0') + ' min'],
-        ] as const
-      ).map(([unit, step, label]) => (
-        <View key={unit} style={styles.row}>
-          <GlassButton
-            variant="secondary"
-            label="−"
-            accessibilityLabel={'Previous ' + unit}
-            onPress={() => change(time - step * 60000)}
-          />
-          <Text style={[styles.center, styles.expand]}>{label}</Text>
-          <GlassButton
-            variant="secondary"
-            label="+"
-            accessibilityLabel={'Next ' + unit}
-            onPress={() => change(time + step * 60000)}
-          />
-        </View>
-      ))}
-    </View>
   );
 }
