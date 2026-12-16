@@ -62,7 +62,9 @@ export type Envelope =
       sealed: Uint8Array;
     };
 export type GroupNoteType = Envelope['type'];
-type CreateBody = { type: 1; list: GroupList } | { type: 11; list: GroupList };
+type CreateBody =
+  | { type: 1; list: GroupList }
+  | { type: 11; list: GroupList; raw?: Uint8Array };
 type MemberControl =
   | ProposalNote
   | { type: 2; listId: Uint8Array; keys: Uint8Array[] }
@@ -70,7 +72,7 @@ type MemberControl =
 export type ControlBody =
   CreateBody | (MemberControl & { listHash: Uint8Array });
 export type Plaintext =
-  | (CreateBody & { listHash: Uint8Array })
+  | (CreateBody & { listHash: Uint8Array; raw: Uint8Array })
   | MemberControl
   | { type: 5; text: string };
 

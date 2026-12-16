@@ -214,7 +214,7 @@ function updateNote(
     ),
     sealed: seal(
       first
-        ? { type: 11, list: binding.list }
+        ? { type: 11, list: binding.list, raw: binding.raw }
         : { type: 2, listHash, listId: listHash.subarray(0, 16), keys },
       group,
       account,

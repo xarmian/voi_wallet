@@ -21,7 +21,7 @@ export async function lookupPayment(txId: string) {
 
 export async function readRekeys(
   address: string,
-  through: number,
+  through: number | bigint,
   minRound?: number
 ) {
   const client = indexer();

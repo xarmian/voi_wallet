@@ -189,6 +189,7 @@ const mockRow = {
   localProposals: [],
   localApprovals: [] as string[],
   list,
+  rawList: undefined as Uint8Array | undefined,
   membership: 'member',
   historyStatus: 'ok',
   alerts: [] as MemberAlert[],
@@ -199,6 +200,7 @@ const mockRow = {
 beforeEach(() => {
   mockRoute = undefined;
   mockRow.list = list;
+  mockRow.rawList = undefined;
   mockRow.members = list.members;
   mockRow.alerts = [];
   mockRow.membership = 'member';
@@ -593,7 +595,12 @@ function change(next = smaller): AnyState {
     groupSigner: group,
   });
   if (view.kind !== 'change') throw Error('Invalid fixture');
-  return { ...proposal(), proposal: bodies([tx])[0].proposal, view };
+  return {
+    ...proposal(),
+    proposal: bodies([tx])[0].proposal,
+    view,
+    change: rawList(next),
+  };
 }
 function editMembers() {
   const Screen = require('../GroupChangeScreen').default;
@@ -656,6 +663,21 @@ it('uses the node minimum including assets and disables review below it plus the
   expect(v.getByLabelText('Review')).toBeDisabled();
 });
 
+it('uses the original group name for the change transaction and its approval screen', async () => {
+  const name = ' \u200b\u202e ';
+  mockRow.list = { ...list, name: 'Unnamed group' };
+  mockRow.rawList = rawList({ ...list, name });
+  mockRoute = { remove: c.addr };
+  const v = await editMembers();
+  await v.findByText('Note fee: 0.001 VOI');
+  await fireEvent.press(v.getByLabelText('Review'));
+  mockRoute = mockNav.navigate.mock.calls.at(-1)![1];
+  const id = changeTx({ ...smaller, name }).txID();
+  expect(mockRoute).toMatchObject({ proposalId: id });
+  const Review = require('../GroupProposalReviewScreen').default;
+  const review = await mount(<Review />);
+  expect(await review.findByLabelText('Propose')).toBeEnabled();
+});
 it.each(['update', 'remove'])(
   'prefills a member %s and proposes only the reviewed change',
   async (action) => {

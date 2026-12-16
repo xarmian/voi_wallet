@@ -36,6 +36,7 @@ export interface GroupProposalState<
 > {
   note: GroupNote;
   proposal: Proposal;
+  change?: Uint8Array;
   proposer: string;
   view: V;
   approvals: Map<
@@ -155,6 +156,7 @@ export function proposalStates(
     const state: AnyState = {
       note,
       proposal,
+      ...(event.type === 10 ? { change: event.change } : {}),
       view,
       proposer: note.sender,
       approvals: new Map(),

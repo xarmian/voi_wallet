@@ -232,7 +232,8 @@ export function proposal(
   before = list,
   round = 26,
   secret = key,
-  address = group
+  address = group,
+  sender = a
 ) {
   const tx = changeTx(next, {}, address);
   return sealedNote(
@@ -240,14 +241,14 @@ export function proposal(
     concatBytes(
       Uint8Array.of(1),
       pack(tx.toByte()),
-      signatures([tx])[0],
+      signatures([tx], sender)[0],
       pack(rawList(next)),
       Uint8Array.of(0)
     ),
     round,
     before,
     secret,
-    a,
+    sender,
     address
   );
 }

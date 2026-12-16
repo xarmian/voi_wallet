@@ -515,11 +515,7 @@ class Reader {
     if (live.historyStatus === 'unchecked')
       throw Error('Group signer unavailable');
     const joinedAt = await this.verifyJoin(live, candidates);
-    if (
-      !joinedAt &&
-      live.lists.changes.length &&
-      live.membership !== 'member'
-    ) {
+    if (!joinedAt && live.membership === 'removed') {
       if (local?.state === 'invited') delete this.data.groups[group];
       return;
     }

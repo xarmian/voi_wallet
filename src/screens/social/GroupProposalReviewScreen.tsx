@@ -94,10 +94,9 @@ function Review({ group, address, ready }: GroupProps) {
     ? undefined
     : row?.proposals.find((p) => p.view.id === id);
   const source = draft ?? state?.proposal;
-  const change =
-    draft?.change ??
-    (state?.view.kind === 'change' ? listBytes(state.view.list) : undefined);
-  const current = change && row?.list ? listBytes(row.list) : undefined;
+  const change = draft?.change ?? state?.change;
+  const current =
+    change && row?.list ? (row.rawList ?? listBytes(row.list)) : undefined;
   const revision = current && algosdk.bytesToBase64(current);
   const restriction = groupRestriction(row);
   const canReview =

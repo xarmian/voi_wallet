@@ -5,6 +5,7 @@ import {
   type ChangeView,
 } from './changeShape';
 import { listBytes, parseList, proposalBytes } from './groupKeys';
+import { displayList } from './trust';
 import { readMember } from './create';
 import { sameBytes } from '@/services/transactions/groupAssembly';
 import { getNetworkConfig } from '@/services/network/config';
@@ -248,14 +249,13 @@ function postLocal(
 ) {
   const { id } = local.view;
   const current = () => live.localProposals.get(id) === local;
-  const body: ProposalNote =
-    local.view.kind === 'change'
-      ? {
-          type: 10,
-          proposal: local.proposal,
-          change: listBytes(local.view.list),
-        }
-      : { type: 6, proposal: local.proposal };
+  const body: ProposalNote = local.change
+    ? {
+        type: 10,
+        proposal: local.proposal,
+        change: local.change,
+      }
+    : { type: 6, proposal: local.proposal };
   async function send(submitted: NoteSubmit) {
     let signed = local.signed;
     if (signed) {
@@ -349,6 +349,7 @@ export async function retryProposal(input: LocalAction) {
   // A late response from the previous attempt cannot change this one.
   if (local.revision !== live.lists.changes.at(-1)?.txId) return;
   if (local.view.kind === 'change') {
+    if (!local.change) return;
     const action = await prepare(
       { ...input, maxFee: local.maxFee },
       'propose_group_change'
@@ -356,7 +357,7 @@ export async function retryProposal(input: LocalAction) {
     const view = await checkChange(
       action,
       local.view.txn,
-      listBytes(local.view.list),
+      local.change,
       local.proposal.window
     );
     if (
@@ -370,6 +371,7 @@ export async function retryProposal(input: LocalAction) {
   const retry: LocalProposal = {
     revision: local.revision,
     view: local.view,
+    change: local.change,
     proposal: local.proposal,
     maxFee: local.maxFee,
     signed: local.signed,
@@ -551,6 +553,7 @@ async function checkChange(
     minFee: BigInt(params.minFee),
   });
   if (view.kind !== 'change') throw Error('Unsupported group change');
+  view.list = displayList(view.list);
   await checkEntries(view);
   const now = await withMessagingDeadline(
     network.getLastRound(),
@@ -575,20 +578,25 @@ export async function proposeChange(
     ...input.params,
     genesisHash: input.params.genesisHash?.slice(),
   };
-  const change = listBytes(input.newList);
-  const next = parseList(change);
-  if (!next || new TextEncoder().encode(description).length > 140)
+  const { threshold } = input.newList;
+  const members = input.newList.members.map((m) => ({
+    ...m,
+    chatKey: m.chatKey.slice(),
+  }));
+  if (new TextEncoder().encode(description).length > 140)
     throw Error('Invalid proposal');
   const action = await prepare(input, 'propose_group_change');
-  const txn = buildChange(group, action.active.list, next, params, window);
+  const raw = action.active.raw ?? listBytes(action.active.list);
+  const current = parseList(raw);
+  if (!current) throw Error('Invalid group list');
+  const change = listBytes({ name: current.name, threshold, members });
+  const next = parseList(change);
+  if (!next) throw Error('Invalid proposal');
+  const txn = buildChange(group, current, next, params, window);
   const view = await checkChange(action, txn, change, window.window);
   if (
     (input.reviewedId && input.reviewedId !== view.id) ||
-    (input.current &&
-      !sameBytes(
-        input.current,
-        action.active.raw ?? listBytes(action.active.list)
-      ))
+    (input.current && !sameBytes(input.current, raw))
   )
     throw Error('Group changed');
   const { live } = action;
@@ -601,6 +609,7 @@ export async function proposeChange(
   action.check();
   const local: LocalProposal = {
     view,
+    change,
     revision: live.lists.changes.at(-1)?.txId,
     status: 'posting',
     maxFee: input.maxFee,
@@ -618,11 +627,15 @@ export async function approveChange(input: Reply, cap: FreshAuthCapability) {
   const { id, account } = input;
   const action = await prepare(input, 'approve_group_change');
   const state = available(action, id);
-  if (state.view.kind !== 'change' || state.unconfirmedWithdraw)
+  if (
+    state.view.kind !== 'change' ||
+    !state.change ||
+    state.unconfirmedWithdraw
+  )
     throw Error('Proposal no longer available');
   if (state.approvals.has(account) || action.live.localApprovals.has(id))
     throw Error('Already approved');
-  const change = listBytes(state.view.list);
+  const change = state.change;
   const view = await checkChange(
     action,
     state.view.txn,

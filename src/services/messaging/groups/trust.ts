@@ -247,6 +247,10 @@ export function cleanGroupName(name: string) {
   return Array.from(safeDappText(name)).slice(0, MAX_NAME_CHARACTERS).join('');
 }
 
+export function displayList(list: GroupList) {
+  return { ...list, name: cleanGroupName(list.name) || 'Unnamed group' };
+}
+
 function openCreate(row: GroupNote, ring: GroupRing) {
   const fields = decodeNote(row.note);
   if (!fields || fields === 'unknown' || fields.type !== 1)
@@ -262,15 +266,13 @@ function openCreate(row: GroupNote, ring: GroupRing) {
     const { list } = body;
     const checked = checkList(list, row, ring.accountAddress);
     if (checked.kind === 'rejected') return checked;
-    const raw = listBytes(list);
-    list.name = cleanGroupName(list.name) || 'Unnamed group';
     accepted = true;
     return {
       kind: 'create' as const,
       signer: checked.signer,
-      raw,
+      raw: body.raw,
       listHash: body.listHash,
-      list,
+      list: displayList(list),
       key,
       commit: fields.commit,
     };
@@ -506,8 +508,10 @@ export async function acceptNote(
         return reject('shape');
       if (!verifiesApproval(view, proposal.signatures, member.signer))
         return reject('signature');
-      if (body.type === 10 && view.kind === 'change')
+      if (body.type === 10 && view.kind === 'change') {
+        view.list = displayList(view.list);
         return { kind: 'proposal', note: row, ...body, view };
+      }
       if (body.type === 6 && view.kind !== 'change')
         return { kind: 'proposal', note: row, ...body, view };
       return reject('shape');
@@ -786,9 +790,9 @@ export async function acceptMembers(
       )
         return;
       binding = {
-        list: body.list,
+        list: displayList(body.list),
         listHash: body.listHash,
-        raw: listBytes(body.list),
+        raw: body.raw,
         note: { ...row, round: change.round, intra: change.intra },
       };
     }

@@ -228,8 +228,9 @@ export function listBytes(list: GroupList) {
 function controlBytes(body: ControlBody) {
   switch (body.type) {
     case 1:
-    case 11:
       return listBytes(body.list);
+    case 11:
+      return body.raw ?? listBytes(body.list);
     case 2:
       if (body.listId.length !== 16 || body.keys.some((k) => k.length !== 32))
         throw Error('Invalid group keys');
@@ -292,7 +293,12 @@ function readBody(
     case 1: {
       const list = parseList(data);
       if (!list || list.members.length !== note.wraps.length) return null;
-      return { type: note.type, list, listHash: listHash(group, data) };
+      return {
+        type: note.type,
+        list,
+        raw: data.slice(),
+        listHash: listHash(group, data),
+      };
     }
     case 10: {
       const window = data[0];

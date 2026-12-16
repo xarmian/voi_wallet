@@ -187,13 +187,10 @@ export async function refreshHistory(
   const since = base.at(-1)?.round ?? live.create.note.round;
   const lists = new GroupHistory(live.lists.lists[0]);
   let status: HistoryStatus = 'ok';
-  let auth: string | undefined;
-  let txs: Tx[] = [];
-  try {
-    [auth, txs] = await Promise.all([
-      readAuth(group),
-      reads.readRekeys(group, since, since),
-    ]);
+  const changes = [...base];
+  const ids = new Set(base.map((c) => c.txId));
+  const signer = () => changes.at(-1)?.rekeyTo ?? group;
+  async function applyRekeys(txs: Tx[]) {
     await checkGroupRound(
       txs.reduce(
         (n, t) =>
@@ -201,25 +198,38 @@ export async function refreshHistory(
         0n
       )
     );
+    check(live);
+    for (const tx of txs.sort(oldestFirst)) {
+      if (tx.id && ids.has(tx.id)) continue;
+      const next = verify(tx, group, signer());
+      if (!next || !isEarlier(changes.at(-1) ?? live.create.note, next))
+        return false;
+      changes.push(next);
+      ids.add(next.txId);
+    }
+    return true;
+  }
+  try {
+    const [auth, txs] = await Promise.all([
+      readAuth(group),
+      reads.readRekeys(group, since, since),
+    ]);
+    if (!(await applyRekeys(txs))) status = 'readOnly';
+    else if (signer() !== auth) {
+      // The indexer may not have reached the round of the node's signer yet.
+      const round = await withMessagingDeadline(
+        NetworkService.getInstance(messagingNetworkId()).getLastRound(),
+        'group node round'
+      );
+      check(live);
+      const complete = await reads.readRekeys(group, round, since);
+      if (!(await applyRekeys(complete)) || signer() !== auth)
+        status = 'readOnly';
+    }
   } catch {
     status = 'unchecked';
   }
   check(live);
-  const changes = [...base];
-  const ids = new Set(base.map((c) => c.txId));
-  for (const tx of txs.sort(oldestFirst)) {
-    if (tx.id && ids.has(tx.id)) continue;
-    const last = changes.at(-1);
-    const next = verify(tx, group, last?.rekeyTo ?? group);
-    if (!next || !isEarlier(last ?? live.create.note, next)) {
-      status = 'readOnly';
-      break;
-    }
-    changes.push(next);
-    ids.add(next.txId);
-  }
-  if (status === 'ok' && (changes.at(-1)?.rekeyTo ?? group) !== auth)
-    status = 'readOnly';
   const rows: GroupNote[] = local.filter(
     (n) => n.receiver === group && n.note.startsWith('voi-grp:v1:CgAA')
   );
@@ -269,15 +279,20 @@ export async function refreshHistory(
         isEarlier(before.note, n) && isEarlier(n, c);
       await restoreUpdates(session, work, restored.filter(inRange));
       const candidates = rows.filter(inRange);
+      let searchedUpdates = false;
       for (const row of candidates) {
+        if (!before.list.members.some((m) => m.account === row.sender))
+          continue;
         const fields = decodeNote(row.note);
         if (!fields || fields === 'unknown' || fields.type !== 10) continue;
         try {
           if (
+            !searchedUpdates &&
             !lists
               .keysFor(live.keys)
               .some((k) => nacl.verify(fields.keyId, k.keyId))
           ) {
+            searchedUpdates = true;
             const updates = await findKeyUpdates(
               group,
               before.list.members,

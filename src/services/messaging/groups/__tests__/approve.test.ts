@@ -14,6 +14,7 @@ import {
   proposeToGroup,
   rejectProposal,
   proposeChange,
+  retryProposal,
   approveChange,
 } from '../approve';
 import { runWipeResets } from '@/services/wipe/gate';
@@ -28,9 +29,9 @@ import {
 import messaging from '../../index';
 import * as send from '../send';
 import * as submissions from '../submit';
-import { clearGroupSession } from '../session';
+import { clearGroupSession, groupSession } from '../session';
 import { updateAccountGroups } from '../storage';
-import { a, b, c, ring } from './fixtures';
+import { a, b, c, list, ring } from './fixtures';
 import {
   bodies,
   carried,
@@ -41,7 +42,14 @@ import {
 } from './proposalFixtures';
 import { TransactionRejectedError } from '@/types/network';
 
-import { proposal, changeTx, bigger, rotated, smaller } from './changeFixtures';
+import {
+  proposal,
+  changeTx,
+  bigger,
+  rotated,
+  smaller,
+  rawList,
+} from './changeFixtures';
 import * as records from '../../chatKeyRecords';
 
 jest.setTimeout(30_000);
@@ -457,26 +465,73 @@ it('holds a posted change approval outside the fold and prevents duplicate appro
   await expect(approveMembers()).rejects.toThrow('Already approved');
   expect(sign).toHaveBeenCalledTimes(1);
 });
+function proposeMembers(
+  newList = smaller,
+  reviewedId?: string,
+  current?: Uint8Array
+) {
+  return withFreshAuth('propose_group_change', (cap) =>
+    proposeChange(
+      {
+        ...input,
+        newList,
+        reviewedId,
+        current,
+        params,
+        window: {
+          window: 1,
+          firstValid: params.firstValid,
+          lastValid: params.lastValid,
+        },
+        description: 'Trip',
+      },
+      cap
+    )
+  );
+}
+it('proposes the raw create name when the displayed name was cleaned', async () => {
+  clearGroupSession();
+  disk.clear();
+  chain.length = rows.length = 0;
+  const original = { ...list, name: ' \u200b\u202e ' };
+  await history(b, original);
+  await GroupService.discover(ring, known);
+  const displayed = groupSession(ring).get(group)!.lists.current!.list;
+  expect(displayed.name).toBe('Unnamed group');
+  const next = { ...smaller, name: original.name };
+  const tx = changeTx(next);
+  sign.mockResolvedValue(signatures([tx], b));
+  await proposeMembers(
+    { ...smaller, name: displayed.name },
+    tx.txID(),
+    rawList(original)
+  );
+  expect(sign.mock.calls[0][0].change).toEqual(rawList(next));
+  expect(post.mock.calls[0][2]).toMatchObject({
+    type: 10,
+    change: rawList(next),
+  });
+});
+it('retries the exact change bytes after the local card name changes and clears them on lock', async () => {
+  const tx = changeTx();
+  const id = tx.txID();
+  sign.mockResolvedValue(signatures([tx], b));
+  post.mockRejectedValueOnce(Error('offline'));
+  await proposeMembers();
+  const live = groupSession(ring).get(group)!;
+  const { view } = live.localProposals.get(id)!;
+  if (view.kind !== 'change') throw Error('Expected a change');
+  view.list.name = 'Changed display name';
+  await retryProposal({ ...input, id });
+  const body = post.mock.calls[1][2];
+  expect(body).toMatchObject({ type: 10, change: rawList(smaller) });
+  expect(sign).toHaveBeenCalledTimes(1);
+  clearGroupSession();
+  expect(body.change).toEqual(new Uint8Array(rawList(smaller).length));
+});
 it('holds a local change until discovery and rejects duplicate proposals', async () => {
   const tx = changeTx();
   sign.mockResolvedValue(signatures([tx], b));
-  const proposeMembers = () =>
-    withFreshAuth('propose_group_change', (cap) =>
-      proposeChange(
-        {
-          ...input,
-          newList: smaller,
-          params,
-          window: {
-            window: 1,
-            firstValid: params.firstValid,
-            lastValid: params.lastValid,
-          },
-          description: 'Trip',
-        },
-        cap
-      )
-    );
   await proposeMembers();
   await expect(proposeMembers()).rejects.toThrow('Proposal already exists');
   expect(sign).toHaveBeenCalledTimes(1);

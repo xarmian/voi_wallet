@@ -33,6 +33,7 @@ interface LocalApproval {
 // A local card is display only. It never feeds proposalStates or the submitter.
 export interface LocalProposal {
   view: ProposalView | ChangeView;
+  change?: Uint8Array;
   revision?: string;
   proposal: Proposal;
   status: 'posting' | 'waiting' | 'failed';
@@ -94,6 +95,7 @@ function revoke(group: OpenGroup) {
   group.messages.length = 0;
   for (const state of [...group.allProposals, ...group.proposals]) {
     clearChange(state.view);
+    state.change?.fill(0);
     state.proposal.description = '';
     state.rejects.clear();
     state.approvals.clear();
@@ -108,6 +110,7 @@ function revoke(group: OpenGroup) {
   group.earlyApprovals.clear();
   for (const local of group.localProposals.values()) {
     clearChange(local.view);
+    local.change?.fill(0);
     local.proposal.description = '';
     local.signed = undefined;
   }

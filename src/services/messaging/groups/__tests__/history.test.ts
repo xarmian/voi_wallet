@@ -1,6 +1,7 @@
 import {
   chain,
   history,
+  lastRound,
   known,
   rows,
   row,
@@ -31,12 +32,14 @@ import {
   changeTx,
   firstKey,
   proposal,
+  rawList,
   rekey,
   sealedNote,
   smaller,
   threshold,
 } from './changeFixtures';
 import { GroupService } from '..';
+import { refreshHistory } from '../history';
 import { clearGroupSession, groupSession } from '../session';
 import { readGroup, saveGroup, readJoinedGroups } from '../storage';
 import { GROUP_PREFIX } from '../groupFile';
@@ -81,6 +84,91 @@ function install(next = smaller) {
   chain.push(proposal(next), rekey(list, next), firstKey(next));
   signer(next);
 }
+async function refresh() {
+  const session = groupSession(ring);
+  return refreshHistory(
+    session,
+    session.get(group)!,
+    undefined,
+    async (address) => (await readSigner(address)).authAddress ?? address
+  );
+}
+it('leaves a new signer unchecked until the indexer catches up', async () => {
+  await setup();
+  lastRound.mockResolvedValue(30n);
+  signer(smaller);
+  const indexed = search.getMockImplementation()!;
+  search.mockResolvedValue({ currentRound: 29n, transactions: [] });
+  expect((await refresh()).historyStatus).toBe('unchecked');
+  chain.push(proposal(), rekey());
+  search.mockImplementation(async (q) => ({
+    ...(await indexed(q)),
+    currentRound: 30n,
+  }));
+  expect((await refresh()).historyStatus).toBe('ok');
+});
+it('requires a complete second rekey read before reporting a signer mismatch', async () => {
+  await setup();
+  chain.push(proposal(), rekey());
+  search.mockClear();
+  expect((await refresh()).historyStatus).toBe('readOnly');
+  expect(search.mock.calls.filter(([q]) => q.rekey)).toHaveLength(2);
+});
+it('keeps an invite while membership is unknown and drops it after removal is confirmed', async () => {
+  const { invite, candidate } = creation();
+  chain.push(invite, candidate());
+  const discover = async () =>
+    (await GroupService.discover(ring, known)).account.groups[group];
+  expect((await discover())?.state).toBe('invited');
+  const next = { ...list, members: [list.members[0], list.members[2]] };
+  chain.push(rekey(list, next));
+  signer(next);
+  const pending = await discover();
+  const live = groupSession(ring).get(group)!;
+  expect(live.historyStatus).toBe('readOnly');
+  expect(pending?.state).toBe('invited');
+  chain.push(proposal(next));
+  expect(await discover()).toBeUndefined();
+  expect(groupSession(ring).get(group)?.membership).toBe('removed');
+});
+it.each([
+  ['outsider', outsider, 5, 0],
+  ['member', a, 2, 1],
+] as const)(
+  'bounds key update searches for %s proposals with unknown keys',
+  async (_, sender, count, searches) => {
+    await setup();
+    for (let i = 0; i < count; i++)
+      chain.push(proposal(smaller, list, 24, bytes(40 + i), group, sender));
+    chain.push(proposal(), rekey());
+    signer(smaller);
+    search.mockClear();
+    const live = await refresh();
+    expect(live.historyStatus).toBe('ok');
+    expect(live.lists.current?.list).toEqual(smaller);
+    expect(
+      search.mock.calls.filter(([q]) => q.prefix === 'voi-grp:v1:AgAA')
+    ).toHaveLength(searches);
+  }
+);
+it.each([10, 11])(
+  'cleans the type %i list name and preserves the exact bytes',
+  async (type) => {
+    const original = { ...list, name: ' \u200b\u202e ' };
+    const next = { ...smaller, name: original.name };
+    await history(b, original);
+    await GroupService.discover(ring, known);
+    chain.push(
+      rekey(original, next),
+      type === 10 ? proposal(next, original) : firstKey(next)
+    );
+    signer(next);
+    const live = await refresh();
+    expect(live.historyStatus).toBe('ok');
+    expect(live.lists.current?.list.name).toBe('Unnamed group');
+    expect(live.lists.current?.raw).toEqual(rawList(next));
+  }
+);
 it('checks both changes even when the signer returns to its original address', async () => {
   await setup();
   install();

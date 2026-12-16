@@ -77,6 +77,7 @@ export interface GroupRow extends Details {
   account?: string;
   record?: ReturnType<typeof exportRecord>;
   list?: GroupList;
+  rawList?: Uint8Array;
   historyStatus?: OpenGroup['historyStatus'];
   membership?: OpenGroup['membership'];
   alerts: OpenGroup['alerts'];
@@ -223,6 +224,7 @@ export function openedRow(
     failed: !!live.proposalReadFailed,
     account,
     list: live.lists.current?.list,
+    rawList: live.lists.current?.raw,
     membership: live.membership,
     historyStatus: live.historyStatus,
     closedOrigin: !live.lists.lists[0],

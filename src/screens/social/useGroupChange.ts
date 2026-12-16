@@ -10,7 +10,7 @@ import {
   proposalWindow,
 } from '@/services/messaging/groups/blockTime';
 import { buildChange } from '@/services/messaging/groups/changeShape';
-import { listBytes } from '@/services/messaging/groups/groupKeys';
+import { listBytes, parseList } from '@/services/messaging/groups/groupKeys';
 import {
   MAX_GROUP_MEMBERS,
   type GroupList,
@@ -41,7 +41,7 @@ async function draftChange(
   group: string,
   account: string,
   current: GroupList,
-  next: GroupList,
+  proposed: GroupList,
   until: number | undefined,
   description: string
 ) {
@@ -52,6 +52,7 @@ async function draftChange(
     blockTime(),
   ]);
   const window = proposalWindow(round, seconds, Date.now(), until);
+  const next = { ...proposed, name: current.name };
   const txn = buildChange(
     group,
     current,
@@ -89,6 +90,11 @@ export function useGroupChange({ group, address, ready }: GroupProps) {
   const row = useGroupThread(group);
   const read = useGroupRead(group, ready);
   const current = row?.list;
+  const raw = row?.rawList;
+  const signingList = useMemo(
+    () => (raw ? parseList(raw) : current),
+    [raw, current]
+  );
   const reason = useApprovalReason(row, address, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
   const { fee, retryFee } = useChangeFee(ready);
@@ -166,10 +172,10 @@ export function useGroupChange({ group, address, ready }: GroupProps) {
             : undefined)));
   const request = useMemo(
     () =>
-      current && next && !problem
-        ? { current, next, description, until, attempt }
+      signingList && next && !problem
+        ? { current: signingList, next, description, until, attempt }
         : undefined,
-    [current, next, problem, description, until, attempt]
+    [signingList, next, problem, description, until, attempt]
   );
   const [quote, setQuote] = useState<{
     request: typeof request;
