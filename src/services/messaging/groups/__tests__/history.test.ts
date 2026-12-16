@@ -47,6 +47,7 @@ import {
   readGroup,
   saveGroup,
   readJoinedGroups,
+  onJoinedGroupsChanged,
   updateAccountGroups,
 } from '../storage';
 import * as submissions from '../submit';
@@ -522,6 +523,26 @@ it('drops push for a member once the group turns read-only', async () => {
   chain.push(rekey(smaller, threshold, 40));
   signer(threshold);
   expect((await sync()).historyStatus).toBe('readOnly');
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+});
+it('stops push and refreshes subscriptions when an unchanged group is rekeyed outside the app', async () => {
+  await setup();
+  expect((await sync()).historyStatus).toBe('ok');
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(true);
+  clearGroupSession();
+  const refreshed = jest.fn();
+  const stop = onJoinedGroupsChanged(refreshed);
+  signer(smaller);
+  const live = await sync();
+  stop();
+  expect(live.historyStatus).toBe('readOnly');
+  expect(live.lists.changes).toHaveLength(0);
+  expect(
+    (await readAccountGroups(b.addr)).groups[group].member
+  ).toBeUndefined();
+  expect(refreshed).toHaveBeenCalled();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);

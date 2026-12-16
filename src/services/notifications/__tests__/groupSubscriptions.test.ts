@@ -87,6 +87,7 @@ const join = (account: string, address = group, muted = false) =>
       createRound: 1,
       state: 'joined',
       muted: muted || undefined,
+      member: true,
     };
   });
 type Row = { account_address: string; notify_messages: boolean };

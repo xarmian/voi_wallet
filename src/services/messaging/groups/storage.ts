@@ -154,19 +154,12 @@ export async function readJoinedGroups(
         joined.set(account, groups);
         continue;
       }
-      // Without this session's membership, a changed group is wanted only
-      // while the last complete sync found this account in its list.
-      const wanted = [];
-      for (const item of groups) {
-        const members = membership.get(item.address);
-        if (
-          members
-            ? members.has(account)
-            : data.groups[item.address].member ||
-              !(await readGroupFile(item.address))?.changes.length
-        )
-          wanted.push(item);
-      }
+      // Without this session's membership, a group is wanted only while the
+      // last complete sync found this account in its list in force.
+      const wanted = groups.filter(
+        ({ address }) =>
+          membership.get(address)?.has(account) ?? !!data.groups[address].member
+      );
       joined.set(account, wanted);
     }
     return joined;
@@ -213,7 +206,7 @@ export function onJoinedGroupsChanged(listener: () => void) {
 function unmutedGroups(data: AccountGroups) {
   return joinedGroups(data)
     .filter((g) => !g.muted)
-    .map((g) => g.address)
+    .map((g) => (data.groups[g.address].member ? '+' : '-') + g.address)
     .sort()
     .join(',');
 }
