@@ -28,6 +28,10 @@ import {
 import { checkSend } from './sendReads';
 import { proposalBytes } from './groupKeys';
 import { MessageFeeChangedError } from '../types';
+import {
+  TransactionExpiredError,
+  TransactionRejectedError,
+} from '@/types/network';
 import type { ProposalBody } from './types';
 
 interface Action {
@@ -181,6 +185,17 @@ export const PROPOSAL_DELAY_MS = 60_000;
 
 type NoteResult = { txId: string; confirmed: boolean };
 
+// The node refused these exact bytes, so they can never land. A resubmit
+// throws the network error itself; a first send wraps it as the cause.
+function refused(error: unknown) {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return [error, cause].some(
+    (e) =>
+      e instanceof TransactionRejectedError ||
+      e instanceof TransactionExpiredError
+  );
+}
+
 // Release the screen and its authentication capability at network handoff.
 // Confirmation can finish after the screen's focus signal has been canceled.
 function atHandoff(
@@ -207,7 +222,18 @@ function postLocal(
   const current = () => live.localProposals.get(id) === local;
   const body = { type: 6, proposal: local.proposal } as const;
   async function send(submitted: NoteSubmit) {
-    const signed = local.signed;
+    let signed = local.signed;
+    if (signed) {
+      const now = await withMessagingDeadline(
+        NetworkService.getInstance(messagingNetworkId()).getLastRound(),
+        'group round'
+      );
+      // An expired note can never land, so a retry signs a new one.
+      if (now > signed.lastValid) {
+        local.signed = undefined;
+        signed = undefined;
+      }
+    }
     if (!signed)
       return sendProposalNote(
         account,
@@ -224,14 +250,13 @@ function postLocal(
       proposalBytes(body).length - 1
     );
     plan.ctx.check();
-    if (
-      !current() ||
-      signal?.aborted ||
-      plan.ctx.live !== live ||
-      plan.decision.kind !== 'send' ||
-      plan.latest.note.txId !== signed.key
-    )
+    if (!current() || signal?.aborted || plan.ctx.live !== live)
       throw Error('Group changed');
+    if (plan.decision.kind !== 'send' || plan.latest.note.txId !== signed.key) {
+      // The held note no longer matches the group key, so a retry signs a new one.
+      local.signed = undefined;
+      throw Error('Group changed');
+    }
     submitted(signed.txId, signed.lastValid, signed);
     return signed.resubmit();
   }
@@ -250,8 +275,10 @@ function postLocal(
         }
         return result;
       } catch (error) {
-        if (current() && local.submittedAt === undefined) {
+        const lost = refused(error);
+        if (current() && (local.submittedAt === undefined || lost)) {
           local.status = 'failed';
+          if (lost) local.signed = undefined;
           if (error instanceof MessageFeeChangedError) local.maxFee = error.fee;
           publishProposals(account, live);
         }
@@ -343,6 +370,14 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
       return result;
     } catch (error) {
       if (!handedOff) publishProposals(account, live);
+      else if (
+        refused(error) &&
+        live.localApprovals.get(id)?.signatures === signatures
+      ) {
+        live.localApprovals.delete(id);
+        pending.set(id, signatures);
+        publishProposals(account, live);
+      }
       throw error;
     }
   }, markApproved);
