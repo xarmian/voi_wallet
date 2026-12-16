@@ -1338,6 +1338,7 @@ async function settleJoins(session: Session, data: AccountGroups) {
           createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
+          ...(live.membership === 'member' && { member: true }),
         };
       }
     } catch {

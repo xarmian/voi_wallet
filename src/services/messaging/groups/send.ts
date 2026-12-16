@@ -472,6 +472,8 @@ async function submitJoin(
       local.state = 'joined';
       local.createIntra = create.note.intra;
       local.joinedAt = local.readTo = { round, intra };
+      // The accept was verified against the list in force, so push starts now.
+      if (live.membership === 'member') local.member = true;
     });
     pendingJoins.delete(id);
     return true;

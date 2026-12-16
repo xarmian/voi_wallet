@@ -46,7 +46,12 @@ import { GroupService } from '..';
 import { decodeNote, encodeNote } from '../codec';
 import { open, seal, unwrap } from '../groupKeys';
 import { clearGroupSession, groupSession } from '../session';
-import { readAccountGroups, readGroup, updateAccountGroups } from '../storage';
+import {
+  readAccountGroups,
+  readGroup,
+  readJoinedGroups,
+  updateAccountGroups,
+} from '../storage';
 import {
   acceptKeyUpdate,
   checkListForJoin,
@@ -364,6 +369,16 @@ it('keeps the create position when a signed accept confirms a join', async () =>
     state: 'joined',
     createIntra: create.note.intra,
   });
+});
+
+it('includes a group in push right after a confirmed join, before another sync', async () => {
+  await setup(3, false);
+  expect(await join()).toMatchObject({ confirmed: true });
+  expect((await readAccountGroups(own)).groups[group].member).toBe(true);
+  clearGroupSession();
+  expect((await readJoinedGroups([own], true))?.get(own)).toEqual([
+    { address: group, muted: false },
+  ]);
 });
 
 it('signs one zero payment under the original key when nobody changed', async () => {
