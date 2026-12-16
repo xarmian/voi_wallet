@@ -20,6 +20,7 @@ import { FreshAuthError } from '@/services/secure/freshAuth';
 import { isPostQuantumRecord } from '@/services/secure/falcon/postQuantum';
 import {
   AccountType,
+  LedgerAccountError,
   type AccountBalance,
   type AssetBalance,
   type AssetParams,
@@ -214,7 +215,8 @@ export function useApprovalReason(
   if (auth !== signer) return 'changed';
   if (
     !record ||
-    record.type !== AccountType.STANDARD ||
+    (record.type !== AccountType.STANDARD &&
+      record.type !== AccountType.LEDGER) ||
     isPostQuantumRecord(record)
   )
     return 'unsupported';
@@ -262,6 +264,10 @@ export function paymentError(
     return;
   }
   if (error instanceof FreshAuthError && error.code === 'cancelled') return;
+  if (error instanceof LedgerAccountError) {
+    Alert.alert('Group payment', error.message);
+    return;
+  }
   const message = error instanceof Error ? error.message : '';
   Alert.alert(
     'Group payment',

@@ -9,6 +9,7 @@ import { classifyChange } from '@/services/messaging/groups/changeShape';
 import type { MemberAlert } from '@/services/messaging/groups/members';
 
 import React from 'react';
+import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
 import { Alert } from 'react-native';
 import algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
@@ -136,12 +137,13 @@ jest.mock('@/services/secure/keyManager', () => ({
     }),
   },
 }));
+let mockSignerType = AccountType.STANDARD;
 jest.mock('@/store/walletStore', () => ({
   useWalletStore: (selector: any) =>
     selector({
-      wallet: { accounts: [{ address: mockAccount, type: 'standard' }] },
+      wallet: { accounts: [{ address: mockAccount, type: mockSignerType }] },
     }),
-  useAccounts: () => [{ address: mockAccount, type: 'standard' }],
+  useAccounts: () => [{ address: mockAccount, type: mockSignerType }],
 }));
 const mockParams = params;
 const mockAccount = b.addr;
@@ -973,5 +975,29 @@ it('offers the first invites only on the accepted change and quotes their fee', 
   } finally {
     invites.mockRestore();
     alert.mockRestore();
+  }
+});
+
+it('allows a Ledger member to approve and shows a rejection from the device', async () => {
+  mockSignerType = AccountType.LEDGER;
+  const Screen = require('../GroupProposalReviewScreen').default;
+  const unregister = registerFreshAuthPrompter(async () => true);
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  try {
+    const error = new LedgerUserRejectedError(
+      'Rejected on the connected Ledger'
+    );
+    mockApprove.mockRejectedValueOnce(error);
+    const v = await mount(<Screen />);
+    expect(
+      v.queryByText("This account can't approve for groups yet.")
+    ).toBeNull();
+    await fireEvent.press(v.getByLabelText('Approve'));
+    expect(mockApprove).toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('Group payment', error.message);
+  } finally {
+    mockSignerType = AccountType.STANDARD;
+    alert.mockRestore();
+    unregister();
   }
 });

@@ -11,7 +11,11 @@ import {
 import type { NetworkId } from '@/types/network';
 import { getRekeyStateStrict } from '@/store/walletStore';
 import { withLedgerActivity } from '@/services/ledger/activity';
-import type { LedgerAuthRequest } from '@/services/ledger/authRequest';
+import {
+  WRONG_ACCOUNT_COPY,
+  type LedgerAuthRequest,
+} from '@/services/ledger/authRequest';
+import { verifyEd25519 } from '@/utils/ed25519';
 import { ledgerAlgorandService } from '@/services/ledger/algorand';
 import { ledgerTransportService } from '@/services/ledger/transport';
 import type { LedgerDeviceInfo } from '@/services/ledger/transport';
@@ -265,6 +269,8 @@ export class SecureKeyManager {
       );
     const wallet = await MultiAccountWalletService.getCurrentWallet();
     const record = wallet?.accounts.find((a) => a.address === signer);
+    if (record?.type === AccountType.LEDGER)
+      return this.signGroupApprovalWithLedger(view.txns, record, signal);
     if (
       !record ||
       record.type !== AccountType.STANDARD ||
@@ -297,6 +303,38 @@ export class SecureKeyManager {
     } finally {
       sk.fill(0);
     }
+  }
+
+  private static async signGroupApprovalWithLedger(
+    txns: readonly Transaction[],
+    ledger: LedgerAccountMetadata,
+    signal?: AbortSignal
+  ): Promise<Uint8Array[]> {
+    const check = () => {
+      if (!AppLockSignal.isUnlocked()) throw Error('Wallet locked');
+      throwIfSigningAborted(signal);
+    };
+    check();
+    const pk = algosdk.decodeAddress(ledger.address).publicKey;
+    return withLedgerActivity('sign', ledger.deviceId, async () => {
+      await this.ensureLedgerDeviceReady(ledger, signal);
+      const signatures: Uint8Array[] = [];
+      for (const transaction of txns) {
+        check();
+        const { signature } = await ledgerAlgorandService.signTransaction({
+          transaction,
+          derivationIndex: ledger.derivationIndex,
+        });
+        if (!verifyEd25519(transaction.bytesToSign(), signature, pk))
+          throw new LedgerAccountError(
+            WRONG_ACCOUNT_COPY,
+            'LEDGER_WRONG_ACCOUNT'
+          );
+        signatures.push(signature);
+      }
+      check();
+      return signatures;
+    });
   }
 
   /**

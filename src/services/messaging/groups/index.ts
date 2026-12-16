@@ -1569,7 +1569,6 @@ async function refreshAlerts(
           address
         ).catch(() => undefined);
         const canApprove =
-          local?.type !== AccountType.LEDGER &&
           local?.type !== AccountType.FALCON &&
           algosdk.couldBeCurvePoint(algosdk.decodeAddress(address).publicKey) &&
           (state?.kind !== 'current' || state.signerKind === 'ed25519') &&

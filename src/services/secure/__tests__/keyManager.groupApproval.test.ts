@@ -1,4 +1,8 @@
 import '../../messaging/groups/__tests__/reads';
+import algosdk from 'algosdk';
+import { ledgerAlgorandService } from '@/services/ledger/algorand';
+import { ledgerTransportService } from '@/services/ledger/transport';
+import { getLedgerActivity } from '@/services/ledger/activity';
 import nacl from 'tweetnacl';
 import { AccountType } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
@@ -72,7 +76,7 @@ const sign = (
   withFreshAuth('approve_group_payment', (cap) =>
     SecureKeyManager.signGroupApproval(request, cap, '1234')
   );
-it.each([
+const invalidPayments = [
   ['another sender', { txns: [pay({ sender: b.addr })] }, 'sender'],
   ['unlisted signer', { signer: outsider.addr }, 'signer'],
   ['unsupported shape', { txns: [pay({ note: bytes(8) })] }, 'Unsupported'],
@@ -82,11 +86,15 @@ it.each([
     { txns: [pay({ suggestedParams: { ...params, genesisHash: bytes(1) } })] },
     'network',
   ],
-] as const)('refuses %s before reading a key', async (_, changes, error) => {
-  await expect(sign({ ...input, ...changes })).rejects.toThrow(error);
-  expect(read).not.toHaveBeenCalled();
-});
-it.each([AccountType.LEDGER, AccountType.FALCON, AccountType.WATCH])(
+] as const;
+it.each(invalidPayments)(
+  'refuses %s before reading a key',
+  async (_, changes, error) => {
+    await expect(sign({ ...input, ...changes })).rejects.toThrow(error);
+    expect(read).not.toHaveBeenCalled();
+  }
+);
+it.each([AccountType.REKEYED, AccountType.FALCON, AccountType.WATCH])(
   'refuses a %s record before reading a key',
   async (value) => {
     type = value;
@@ -246,3 +254,130 @@ it.each(['approve_group_change', 'propose_group_change'] as const)(
     );
   }
 );
+describe('Ledger approvals', () => {
+  let device: jest.SpyInstance;
+  let signer = a;
+  let address = a.addr;
+  let lock = false;
+  beforeEach(() => {
+    signer = a;
+    address = a.addr;
+    lock = false;
+    jest
+      .spyOn(MultiAccountWalletService, 'getCurrentWallet')
+      .mockImplementation(
+        async () =>
+          ({
+            accounts: [
+              {
+                type: AccountType.LEDGER,
+                address,
+                id: 'test',
+                deviceId: 'dev',
+                derivationIndex: 3,
+              },
+            ],
+          }) as never
+      );
+    jest
+      .spyOn(ledgerTransportService, 'getConnectedDevice')
+      .mockReturnValue({ id: 'dev', connected: true } as never);
+    jest
+      .spyOn(MultiAccountWalletService, 'updateLedgerAccountDevice')
+      .mockResolvedValue(undefined as never);
+    jest
+      .spyOn(ledgerAlgorandService, 'verifyApp')
+      .mockResolvedValue({ name: 'Algorand', version: '2.7.4', flags: 0 });
+    device = jest
+      .spyOn(ledgerAlgorandService, 'signTransaction')
+      .mockImplementation(async ({ transaction }) => {
+        expect(getLedgerActivity()).toEqual({ kind: 'sign', deviceId: 'dev' });
+        if (lock) AppLockSignal.setUnlocked(false);
+        return {
+          signature: nacl.sign.detached(
+            (transaction as algosdk.Transaction).bytesToSign(),
+            signer.sk
+          ),
+        } as never;
+      });
+  });
+  afterEach(() => {
+    expect(getLedgerActivity()).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
+  it('signs each payment transaction with the member index', async () => {
+    const txns = funded();
+    const signatures = await sign({ ...input, txns });
+    expect(device).toHaveBeenCalledTimes(2);
+    txns.forEach((tx, i) => {
+      expect(
+        nacl.sign.detached.verify(tx.bytesToSign(), signatures[i], a.pk)
+      ).toBe(true);
+      expect(Object.keys(device.mock.calls[i][0]).sort()).toEqual([
+        'derivationIndex',
+        'transaction',
+      ]);
+      expect(device.mock.calls[i][0].derivationIndex).toBe(3);
+    });
+  });
+  it('signs the reviewed membership change', async () => {
+    const [sig] = await authorize(changeInput);
+    expect(nacl.sign.detached.verify(changeTx().bytesToSign(), sig, a.pk)).toBe(
+      true
+    );
+  });
+  it('refuses a signature from another device key', async () => {
+    signer = b;
+    await expect(sign()).rejects.toMatchObject({
+      code: 'LEDGER_WRONG_ACCOUNT',
+    });
+  });
+  it('stops on lock during signing', async () => {
+    lock = true;
+    await expect(sign({ ...input, txns: funded() })).rejects.toThrow(/locked/);
+    expect(device).toHaveBeenCalledTimes(1);
+  });
+  it('never asks the device after an abort', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(sign({ ...input, signal: controller.signal })).rejects.toThrow(
+      /cancel/i
+    );
+    expect(device).not.toHaveBeenCalled();
+  });
+  it.each(invalidPayments)(
+    'refuses %s before asking the device',
+    async (_, changes, error) => {
+      await expect(sign({ ...input, ...changes })).rejects.toThrow(error);
+      expect(device).not.toHaveBeenCalled();
+    }
+  );
+  it('assembles a mixed multisig with a software member', async () => {
+    signer = b;
+    address = b.addr;
+    const [sig] = await sign({ ...input, signer: b.addr });
+    const tx = input.txns[0];
+    const metadata = { version: 1, threshold: 2, addrs: signers };
+    let blob = algosdk.createMultisigTransaction(tx, metadata);
+    blob = algosdk.appendSignRawMultisigSignature(
+      blob,
+      metadata,
+      a.addr,
+      nacl.sign.detached(tx.bytesToSign(), a.sk)
+    ).blob;
+    blob = algosdk.appendSignRawMultisigSignature(
+      blob,
+      metadata,
+      b.addr,
+      sig
+    ).blob;
+    const { msig } = algosdk.decodeSignedTransaction(blob);
+    expect(
+      algosdk.verifyMultisig(
+        tx.bytesToSign(),
+        msig!,
+        algosdk.multisigAddress(metadata).publicKey
+      )
+    ).toBe(true);
+  });
+});
