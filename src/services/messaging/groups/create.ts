@@ -182,12 +182,15 @@ export async function waitForCreation(
     await withTimeout(
       untilSeen(
         async () => {
+          // Account discovery looks for creations sent by this account.
           const notes = await findNotes({
-            address: group,
-            role: 'receiver',
+            address: account,
+            role: 'sender',
             type: 1,
           });
-          return notes.find((tx) => tx.sender === account && tx.id === txId);
+          return notes.find(
+            (tx) => tx.paymentTransaction?.receiver === group && tx.id === txId
+          );
         },
         () => {
           if (done) throw Error('Search ended');

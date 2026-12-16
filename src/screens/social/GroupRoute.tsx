@@ -90,7 +90,7 @@ function SignedGroup({
   const ready = signer.canUseMessaging;
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.fill} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.fill} edges={['top']}>
         {!ready && (
           <>
             <UniversalHeader
@@ -144,14 +144,15 @@ export function useGroupRead(group: string, ready: boolean) {
   useFocusEffect(
     useCallback(() => {
       if (!ready) return;
-      const { openGroup, closeGroup } = useGroupsStore.getState();
-      const release = holdPoll(group, () => closeGroup(group));
+      const release = holdPoll(group, () =>
+        useGroupsStore.getState().closeGroup(group)
+      );
       let active = true;
       setCompleted(undefined);
       const done = () => {
         if (active) setCompleted(attempt);
       };
-      void openGroup(group).then(done, done);
+      void useGroupsStore.getState().openGroup(group).then(done, done);
       return () => {
         active = false;
         release();

@@ -7,6 +7,7 @@ import {
   clearGroupSession,
   joinId,
   onGroupSessionCleared,
+  pendingCreations,
   pendingJoins,
   type OpenGroup,
 } from '@/services/messaging/groups/session';
@@ -110,6 +111,7 @@ interface Owner {
   inbox?: Timer;
   thread?: Timer;
   interval?: number;
+  setupUntil?: number;
   focus?: string;
   running?: { request: Request; group?: string; done: Promise<void> };
   retryAt: number;
@@ -306,17 +308,20 @@ function changeBlock(sender: string, block: boolean) {
 
 function pollThread(o: Owner) {
   const row = o.focus ? get().groups[o.focus] : undefined;
-  const interval = row?.proposals.some((p) =>
+  const settingUp = !row?.members && Date.now() < (o.setupUntil ?? 0);
+  const hasActiveProposal = row?.proposals.some((p) =>
     ['waiting', 'scheduled', 'checking', 'sending', 'notSent'].includes(
       p.status
     )
-  )
-    ? 4000
-    : 10000;
+  );
+  const interval = settingUp ? 2000 : hasActiveProposal ? 4000 : 10000;
   if (o.thread && o.interval === interval) return;
   clearInterval(o.thread);
   o.interval = interval;
-  o.thread = setInterval(() => void requestSync(o, 'thread'), interval);
+  o.thread = setInterval(() => {
+    if (settingUp) pollThread(o);
+    void requestSync(o, 'thread');
+  }, interval);
 }
 
 function show(o: Owner, live: OpenGroup, local: LocalGroup) {
@@ -367,7 +372,9 @@ async function sync(o: Owner, request: Request, group?: string) {
     display(o, saved);
     const ring = await keyRing(o);
     online(o);
-    if (group) {
+    // A thread read requires a saved membership. Only account discovery
+    // can find a newly confirmed creation and verify its members.
+    if (group && saved.groups[group]?.state === 'joined') {
       const live = await GroupService.syncGroup(ring, group);
       check(o);
       if (!live.revoked) show(o, live, saved.groups[group]);
@@ -376,7 +383,7 @@ async function sync(o: Owner, request: Request, group?: string) {
       const opened: Record<string, ReturnType<typeof details>> = {};
       const result = await GroupService.syncAccount(ring, {
         known: known(),
-        refresh: request === 'refresh',
+        refresh: request === 'refresh' || !!group,
         includeUnknown: request === 'unknown',
         deferDiscovery,
         focusedGroup: () => o.focus,
@@ -604,7 +611,7 @@ export const useGroupsStore = create<GroupsState>(() => ({
     if (!o) return;
     if (o.inbox) return o.running?.done;
     o.inbox = setInterval(() => void requestSync(o, 'poll'), 30000);
-    return requestSync(o, 'poll');
+    return requestSync(o, pendingCreations.has(account) ? 'refresh' : 'poll');
   },
   stopInbox() {
     if (owner) {
@@ -618,6 +625,7 @@ export const useGroupsStore = create<GroupsState>(() => ({
     if (!o) return;
     if (o.focus === group) return o.running?.done;
     o.focus = group;
+    o.setupUntil = get().groups[group] ? undefined : Date.now() + 60000;
     pollThread(o);
     return requestSync(o, 'thread');
   },

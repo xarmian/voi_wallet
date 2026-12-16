@@ -594,14 +594,16 @@ it('builds and reviews once on a double press and saves discovery before submit'
     groupAddress: group,
   });
 });
-it('falls back to Messages if confirmed but still missing after refresh', async () => {
+it('opens the confirmed group even when the first refresh misses it', async () => {
   mockSync.mockResolvedValueOnce({ account: { groups: {} }, failed: [] });
   await draft();
   await press('Create group');
   await act(submit);
   expect(mockSync).toHaveBeenCalledTimes(1);
-  expect(mockNav.popTo).toHaveBeenCalledWith('MessagesInbox');
-  expect(mockNav.replace).not.toHaveBeenCalled();
+  expect(mockNav.replace).toHaveBeenCalledWith('GroupChat', {
+    groupAddress: group,
+  });
+  expect(mockNav.popTo).not.toHaveBeenCalled();
 });
 it('holds an unconfirmed creation and prevents a second submit', async () => {
   mockSubmit.mockResolvedValueOnce({ ...confirmed, confirmed: false });

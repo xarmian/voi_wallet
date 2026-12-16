@@ -32,6 +32,7 @@ import {
   buildGroupCreation,
   GroupMemberError,
   quoteCreation,
+  waitForCreation,
   readMember,
   checkCreator,
 } from '../create';
@@ -622,4 +623,35 @@ it('rechecks each signer when choosing a member or opening a draft', async () =>
     account: b.addr,
     reason: 'out-of-date',
   });
+});
+
+it('waits for the creation to appear in the sender search used by account discovery', async () => {
+  const { group, candidate } = creation();
+  const tx = candidate();
+  chain.push(tx);
+  const read = search.getMockImplementation()!;
+  let visible = false;
+  search.mockImplementation(async (q) => {
+    if (q.role === 'sender' && !visible) {
+      visible = true;
+      return { transactions: [] };
+    }
+    return read(q);
+  });
+  await waitForCreation(
+    {
+      account: a.addr,
+      group,
+      networkId,
+      auth: a.addr,
+      transactions: [],
+      fees: 0n,
+      lastValid: 220n,
+    },
+    tx.id!
+  );
+  expect(search).toHaveBeenCalledTimes(2);
+  expect(search).toHaveBeenLastCalledWith(
+    expect.objectContaining({ address: a.addr, role: 'sender' })
+  );
 });

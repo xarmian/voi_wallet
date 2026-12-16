@@ -36,3 +36,27 @@ it('counts remaining UTF-8 bytes above 535 and blocks sending above 635', async 
   await fireEvent.press(button);
   expect(send).not.toHaveBeenCalled();
 });
+
+it('keeps direct chat controls and sends trimmed text with 44 pt tap targets', async () => {
+  const send = jest.fn();
+  const v = await render(
+    <ThemeProvider>
+      <MessageInput onSend={send} isSending={false} fee={1000n} />
+    </ThemeProvider>
+  );
+  expect(v.queryByLabelText(/Propose/)).toBeNull();
+  const input = v.getByPlaceholderText('Type a message...');
+  await fireEvent.changeText(input, '  Hello  ');
+  await fireEvent.press(v.getByLabelText('Send message'));
+  expect(send).toHaveBeenCalledWith('Hello');
+  expect(input.props.value).toBe('');
+  for (const label of [
+    'Send message',
+    'Show emoji picker',
+    'Show messaging info',
+  ])
+    expect(v.getByLabelText(label)).toHaveStyle({
+      minWidth: 44,
+      minHeight: 44,
+    });
+});
