@@ -51,6 +51,7 @@ import {
   trimUpdates,
   type ReadCursor,
   updateMembership,
+  forgetMembership,
   updateAccountGroups,
   type AccountGroups,
   type GroupSnapshot,
@@ -1162,11 +1163,16 @@ class Reader {
       );
     }
     const current = live.lists.current;
+    if (live.historyStatus === 'readOnly') {
+      // An unmatched history says nothing about membership, so push stops.
+      this.data.groups[group] = { ...local, member: undefined };
+      forgetMembership(group);
+    }
     if (current && live.historyStatus === 'ok') {
       if (live.membership !== 'unknown')
         this.data.groups[group] = {
           ...local,
-          removed: live.membership === 'removed' ? true : undefined,
+          member: live.membership === 'member' ? true : undefined,
         };
       if (live.lists.changes.length)
         updateMembership(

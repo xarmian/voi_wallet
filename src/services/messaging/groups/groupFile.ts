@@ -143,7 +143,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       (g.joinedAt !== undefined && !position(g.joinedAt)) ||
       (g.cannotOpen !== undefined && g.cannotOpen !== true) ||
       (g.hidden !== undefined && g.hidden !== true) ||
-      (g.removed !== undefined && g.removed !== true) ||
+      (g.member !== undefined && g.member !== true) ||
       (g.muted !== undefined && g.muted !== true)
     )
       return null;
@@ -159,7 +159,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       },
       cannotOpen: g.cannotOpen,
       hidden: g.hidden,
-      removed: g.removed,
+      member: g.member,
       muted: g.muted,
     };
   }

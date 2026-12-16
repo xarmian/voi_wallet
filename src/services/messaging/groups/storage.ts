@@ -52,7 +52,7 @@ export interface LocalGroup {
   readTo?: ChatKeyPosition;
   hidden?: true;
   muted?: true;
-  removed?: true;
+  member?: true;
 }
 export interface AccountGroups {
   v: 1;
@@ -154,10 +154,19 @@ export async function readJoinedGroups(
         joined.set(account, groups);
         continue;
       }
-      const wanted = groups.filter(
-        ({ address }) =>
-          membership.get(address)?.has(account) ?? !data.groups[address].removed
-      );
+      // Without this session's membership, a changed group is wanted only
+      // while the last complete sync found this account in its list.
+      const wanted = [];
+      for (const item of groups) {
+        const members = membership.get(item.address);
+        if (
+          members
+            ? members.has(account)
+            : data.groups[item.address].member ||
+              !(await readGroupFile(item.address))?.changes.length
+        )
+          wanted.push(item);
+      }
       joined.set(account, wanted);
     }
     return joined;
@@ -168,6 +177,21 @@ export async function readJoinedGroups(
 
 const membership = new Map<string, Set<string>>();
 onGroupSessionCleared(() => membership.clear());
+export function forgetMembership(group: string) {
+  if (!membership.delete(group)) return;
+  notifyMembership();
+}
+
+function notifyMembership() {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // Subscription refresh failures cannot invalidate verified history.
+    }
+  }
+}
+
 export function updateMembership(group: string, accounts: string[]) {
   const current = new Set(accounts),
     previous = membership.get(group);
@@ -178,13 +202,7 @@ export function updateMembership(group: string, accounts: string[]) {
     accounts.every((a) => previous.has(a))
   )
     return;
-  for (const listener of listeners) {
-    try {
-      listener();
-    } catch {
-      // Subscription refresh failures cannot invalidate verified history.
-    }
-  }
+  notifyMembership();
 }
 const listeners = new Set<() => void>();
 export function onJoinedGroupsChanged(listener: () => void) {

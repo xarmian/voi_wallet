@@ -304,6 +304,29 @@ it.each([1000, 1021])(
     expect(submit).not.toHaveBeenCalled();
   }
 );
+it.each([1000, 1021])(
+  'shows a payment confirmed elsewhere as sent with fewer local approvals at round %i',
+  async (round) => {
+    const { create } = await setup();
+    const tx = pay({ amount: round + 1 });
+    const [p] = bodies([tx]);
+    rows.push(row(carried(create, p), 1));
+    install();
+    lastRound.mockResolvedValue(BigInt(round));
+    lookupTransaction.mockImplementation(async (id) => ({
+      transaction:
+        id === tx.txID()
+          ? { id, confirmedRound: 28n }
+          : chain.find((t) => t.id === id),
+    }));
+    const start = jest.spyOn(submissions, 'startSubmission');
+    const live = await sync();
+    expect(live.allProposals[0].approvals.size).toBeLessThan(2);
+    expect(live.allProposals[0].status).toBe('sent');
+    expect(start).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  }
+);
 it.each(['withdrawn', 'declined', 'expired'])(
   'keeps the %s status of a payment after a member change',
   async (status) => {
@@ -429,7 +452,7 @@ it('keeps only current members subscribed to a changed group after lock', async 
   await sync();
   const local = (await readAccountGroups(b.addr)).groups[group];
   await updateAccountGroups(c.addr, (data) => {
-    data.groups[group] = { ...local, removed: true };
+    data.groups[group] = { ...local, member: undefined };
   });
   clearGroupSession();
   const joined = await readJoinedGroups([b.addr, c.addr], true);
@@ -437,7 +460,7 @@ it('keeps only current members subscribed to a changed group after lock', async 
   expect(joined?.get(c.addr)).toEqual([]);
   expect((await readJoinedGroups([c.addr]))?.get(c.addr)).toHaveLength(1);
 });
-it('records removal on sync and clears it when the account rejoins', async () => {
+it('marks membership on sync, clears it on removal and sets it again on rejoining', async () => {
   await setup();
   const next = {
     ...list,
@@ -447,13 +470,13 @@ it('records removal on sync and clears it when the account rejoins', async () =>
   install(next);
   expect((await sync()).membership).toBe('removed');
   const local = async () => (await readAccountGroups(b.addr)).groups[group];
-  expect((await local()).removed).toBe(true);
+  expect((await local()).member).toBeUndefined();
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
   chain.push(rekey(next, list, 40), firstKey(list, 41, bytes(18)));
   signer(list);
   expect((await sync()).membership).toBe('member');
-  expect((await local()).removed).toBeUndefined();
+  expect((await local()).member).toBe(true);
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toHaveLength(1);
 });
@@ -472,6 +495,36 @@ it('excludes a removed account from push and treats a subsequent closed list as 
   signer(threshold);
   live = await sync();
   expect(live.historyStatus).toBe('readOnly');
+});
+it('drops push for an account whose first sync finds it removed and the next list closed', async () => {
+  await setup();
+  const next = {
+    ...list,
+    members: [list.members[0], list.members[2]],
+    threshold: 1,
+  };
+  install(next);
+  chain.push(rekey(next, threshold, 40));
+  signer(threshold);
+  const live = await sync();
+  expect(live.historyStatus).toBe('readOnly');
+  expect(
+    (await readAccountGroups(b.addr)).groups[group].member
+  ).toBeUndefined();
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+});
+it('drops push for a member once the group turns read-only', async () => {
+  await setup();
+  install();
+  await sync();
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(true);
+  chain.push(rekey(smaller, threshold, 40));
+  signer(threshold);
+  expect((await sync()).historyStatus).toBe('readOnly');
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+  clearGroupSession();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
 });
 it('restores membership from an old accept signed before two key changes', async () => {
   const old = {

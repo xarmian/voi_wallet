@@ -200,7 +200,10 @@ export async function submissionStatus(
     }
   }
   // More signatures may arrive later, even for a window that has closed.
-  if (state.approvals.size < threshold) return { status: 'expired' } as const;
+  // An earlier payment may have been sent from a device that saw approvals
+  // this one didn't, so only the lookup can settle it.
+  if (!state.fromEarlierList && state.approvals.size < threshold)
+    return { status: 'expired' } as const;
   const pending = previous ?? sending;
   if (Date.now() < (lookupAt.get(id) ?? 0)) return pending;
   lookupAt.set(id, Date.now() + 30000);
