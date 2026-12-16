@@ -13,7 +13,7 @@
 
 import React from 'react';
 import { StyleSheet, type ViewStyle } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { lightTheme } from '@/constants/themes';
 import { GlassButton } from '../GlassButton';
@@ -44,6 +44,9 @@ jest.mock('react-native-reanimated', () => {
     ...actual,
     __esModule: true,
     default: actual.default ?? actual,
+    // Keep press values across renders while the mock recomputes animated styles.
+    useSharedValue: (initial: number) =>
+      require('react').useRef(actual.useSharedValue(initial)).current,
   };
 });
 
@@ -113,6 +116,53 @@ const renderStyles = async (size: Size, style?: ViewStyle) => {
     label: StyleSheet.flatten(label.props.style),
   };
 };
+
+describe('GlassButton opacity', () => {
+  const props = { label: 'Send', onPress: jest.fn(), testID: 'btn' };
+  const button = () => screen.getByTestId('btn');
+  const opacity = () => StyleSheet.flatten(button().props.style).opacity;
+
+  it('dims a disabled button to half opacity', async () => {
+    await render(<GlassButton {...props} disabled />);
+
+    expect(opacity()).toBe(0.5);
+  });
+
+  it('restores full resting opacity when enabled', async () => {
+    const { rerender } = await render(<GlassButton {...props} disabled />);
+    const disabled = opacity();
+
+    await rerender(<GlassButton {...props} />);
+    expect({ disabled, enabled: opacity() }).toEqual({
+      disabled: 0.5,
+      enabled: 1,
+    });
+  });
+
+  it('dims a previously pressed button when it becomes disabled', async () => {
+    const { rerender } = await render(<GlassButton {...props} />);
+    expect(opacity()).toBe(1);
+
+    await fireEvent(button(), 'pressIn');
+    await rerender(<GlassButton {...props} />);
+    expect(opacity()).toBe(0.85);
+
+    await fireEvent(button(), 'pressOut');
+    await rerender(<GlassButton {...props} disabled />);
+    expect(opacity()).toBe(0.5);
+  });
+
+  it('keeps full opacity while loading and dims when only disabled', async () => {
+    const { rerender } = await render(<GlassButton {...props} loading />);
+    expect(opacity()).toBe(1);
+
+    await rerender(<GlassButton {...props} loading disabled />);
+    expect(opacity()).toBe(1);
+
+    await rerender(<GlassButton {...props} disabled />);
+    expect(opacity()).toBe(0.5);
+  });
+});
 
 describe('GlassButton layout', () => {
   // toStrictEqual: an extra key fails, even one set to undefined.
