@@ -302,6 +302,35 @@ it('stores only member notes when removed and current accounts sync the same gro
   expect(await stored()).toEqual([message.id]);
 });
 
+async function syncBeforeJoinIsIndexed() {
+  const { accept } = await setup();
+  chain.splice(chain.indexOf(accept), 1);
+  rows.push(row(accept, 1));
+  expect((await sync()).accepts).toEqual([]);
+  return accept;
+}
+
+it('stores its own join and shows it once the indexer catches up', async () => {
+  const accept = await syncBeforeJoinIsIndexed();
+  const stored = await readGroup(group);
+  expect(stored?.notes.map((n) => n.txId)).toContain(accept.id);
+
+  chain.push(accept);
+  expect((await sync()).accepts.map((n) => n.txId)).toContain(accept.id);
+});
+
+it('shows another account the stored join after the indexer catches up', async () => {
+  const accept = await syncBeforeJoinIsIndexed();
+  const local = (await readAccountGroups(b.addr)).groups[group];
+  await updateAccountGroups(c.addr, (data) => {
+    data.groups[group] = { ...local };
+  });
+  chain.push(accept);
+  const other = { ...ring, accountAddress: c.addr, current: chat(9) };
+  const live = await GroupService.syncGroup(other, group);
+  expect(live.accepts.map((n) => n.txId)).toContain(accept.id);
+});
+
 it('accepts only signed members notes in force from the indexer and sends under the newest', async () => {
   await setup();
   install();

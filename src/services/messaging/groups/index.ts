@@ -925,7 +925,11 @@ class Reader {
         const tx = this.joins.find(
           (t) => t.id === note.txId && t.sender === account
         );
-        if (!tx) continue;
+        if (!tx) {
+          // Keep the row for a later sync when the indexer has the transaction.
+          if (saving) accepted.push(note);
+          continue;
+        }
         input = tx;
       }
       const result = await readBound(live, input, account, auth);
