@@ -52,7 +52,7 @@ export interface LocalGroup {
   readTo?: ChatKeyPosition;
   hidden?: true;
   muted?: true;
-  member?: true;
+  member?: boolean;
 }
 export interface AccountGroups {
   v: 1;
@@ -154,12 +154,16 @@ export async function readJoinedGroups(
         joined.set(account, groups);
         continue;
       }
-      // Without this session's membership, a group is wanted only while the
-      // last complete sync found this account in its list in force.
-      const wanted = groups.filter(
-        ({ address }) =>
-          membership.get(address)?.has(account) ?? !!data.groups[address].member
-      );
+      const wanted = [];
+      for (const group of groups) {
+        const { address } = group;
+        // Older records lack a membership flag. A saved change requires a sync.
+        const member =
+          membership.get(address)?.has(account) ??
+          data.groups[address].member ??
+          !(await readGroupFile(address))?.changes.length;
+        if (member) wanted.push(group);
+      }
       joined.set(account, wanted);
     }
     return joined;
@@ -206,7 +210,7 @@ export function onJoinedGroupsChanged(listener: () => void) {
 function unmutedGroups(data: AccountGroups) {
   return joinedGroups(data)
     .filter((g) => !g.muted)
-    .map((g) => (data.groups[g.address].member ? '+' : '-') + g.address)
+    .map((g) => `${data.groups[g.address].member}:${g.address}`)
     .sort()
     .join(',');
 }

@@ -485,7 +485,7 @@ async function submitJoin(
       local.createIntra = create.note.intra;
       local.joinedAt = local.readTo = { round, intra };
       // Push follows the list in force from now, not after the next sync.
-      if (inForce) local.member = inForce.includes(account) || undefined;
+      if (inForce) local.member = inForce.includes(account);
     });
     // A set read for another account before a change may be stale. After a
     // lock, the next session reads the saved mark instead.

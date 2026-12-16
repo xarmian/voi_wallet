@@ -175,6 +175,22 @@ afterEach(async () => {
   jest.restoreAllMocks();
 });
 
+it('keeps a joined group subscribed at startup without a member flag or group file', async () => {
+  await AsyncStorage.setItem(
+    '@messages/groups/account/' + a,
+    JSON.stringify({
+      v: 1,
+      discovered: true,
+      invites: { id: null, round: null },
+      groups: { [group]: { creator: a, createRound: 1, state: 'joined' } },
+    })
+  );
+  seed(group);
+  await refresh();
+  expect(rows.has(group)).toBe(true);
+  expect(remove).toHaveBeenCalledWith([stale]);
+});
+
 it('inserts only missing group rows in one messages-only batch and preserves wallet rows', async () => {
   await join(a, second);
   await join(b);

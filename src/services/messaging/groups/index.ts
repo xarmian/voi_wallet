@@ -524,7 +524,7 @@ class Reader {
       createIntra: note.intra,
       state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
-      ...(inForce && { member: inForce.includes(account) || undefined }),
+      ...(inForce && { member: inForce.includes(account) }),
     };
     // A join found here starts push now; a set read before a change may be stale.
     if (inForce) updateMembership(group, inForce);
@@ -862,10 +862,10 @@ class Reader {
     for (const note of notes) {
       if (seen.has(note.txId)) continue;
       const members = live.lists.at(note)?.list.members;
-      if (!members?.some((m) => m.account === note.sender)) continue;
+      if (members && !members.some((m) => m.account === note.sender)) continue;
       seen.add(note.txId);
-      if (!members.some((m) => m.account === account)) {
-        // The shared cursor advances for every account on this device.
+      if (!members?.some((m) => m.account === account)) {
+        // Keep ciphertext for a later sync that can open the list.
         if (saving) accepted.push(note);
         continue;
       }
@@ -1174,14 +1174,14 @@ class Reader {
     const current = live.lists.current;
     if (live.historyStatus === 'readOnly') {
       // An unmatched history says nothing about membership, so push stops.
-      this.data.groups[group] = { ...local, member: undefined };
+      this.data.groups[group] = { ...local, member: false };
       forgetMembership(group);
     }
     if (current && live.historyStatus === 'ok') {
       if (live.membership !== 'unknown')
         this.data.groups[group] = {
           ...local,
-          member: live.membership === 'member' ? true : undefined,
+          member: live.membership === 'member',
         };
       if (live.lists.changes.length)
         updateMembership(
@@ -1348,7 +1348,7 @@ async function settleJoins(session: Session, data: AccountGroups) {
           createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
-          ...(inForce && { member: inForce.includes(account) || undefined }),
+          ...(inForce && { member: inForce.includes(account) }),
         };
         // A set read for another account before a change may be stale.
         if (inForce) updateMembership(group, inForce);

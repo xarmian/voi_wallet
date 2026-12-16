@@ -143,7 +143,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       (g.joinedAt !== undefined && !position(g.joinedAt)) ||
       (g.cannotOpen !== undefined && g.cannotOpen !== true) ||
       (g.hidden !== undefined && g.hidden !== true) ||
-      (g.member !== undefined && g.member !== true) ||
+      (g.member !== undefined && typeof g.member !== 'boolean') ||
       (g.muted !== undefined && g.muted !== true)
     )
       return null;

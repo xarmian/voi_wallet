@@ -274,6 +274,55 @@ it('keeps a later message for a current member when a removed account syncs firs
   expect((await sync()).messages.map((m) => m.text)).toEqual(['A']);
 });
 
+it('keeps messages and proposals when a removed account cannot open the next list', async () => {
+  const syncRemoved = await setupRemoval();
+  const next = {
+    ...smaller,
+    members: [...smaller.members, member(outsider, 13)],
+  };
+  const secret = bytes(18);
+  chain.push(rekey(smaller, next, 40), firstKey(next, 41, secret));
+  signer(next);
+  const message = sealedNote(5, Uint8Array.of(0, 65), 42, next, secret);
+  const change = proposal({ ...next, threshold: 1 }, next, 43, secret);
+  rows.push(row(message, 1), row(change, 2));
+
+  const removed = await syncRemoved();
+  expect(removed.lists.changes).toHaveLength(2);
+  expect(removed.lists.current).toBeUndefined();
+  expect(removed.messages).toEqual([]);
+  expect(removed.changeProposals).toEqual([]);
+  expect((await readGroup(group))?.file.cursor.id).toBe(2);
+
+  const current = await sync();
+  expect(current.messages.map((m) => m.text)).toEqual(['A']);
+  expect(current.changeProposals.map((p) => p.note.txId)).toEqual([change.id]);
+});
+
+it('stores ciphertext when the list read fails and shows it after recovery', async () => {
+  await setup();
+  install();
+  const message = sealedNote(5, Uint8Array.of(0, 65), 32, smaller, bytes(17));
+  rows.push(row(message, 1));
+  const indexed = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (q.prefix === 'voi-grp:v1:CwAA') throw Error('offline');
+    return indexed(q);
+  });
+
+  const unchecked = await sync();
+  expect(unchecked.historyStatus).toBe('unchecked');
+  expect(unchecked.lists.current).toBeUndefined();
+  expect(unchecked.messages).toEqual([]);
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(true);
+  const saved = await readGroup(group);
+  expect(saved?.file.cursor.id).toBe(1);
+  expect(saved?.notes.map((n) => n.txId)).toEqual([message.id]);
+
+  search.mockImplementation(indexed);
+  expect((await sync()).messages.map((m) => m.text)).toEqual(['A']);
+});
+
 it('keeps a waiting threshold proposal for a current member when a removed account syncs first', async () => {
   const syncRemoved = await setupRemoval();
   const change = proposal({ ...smaller, threshold: 1 }, smaller, 32, bytes(17));
@@ -585,6 +634,58 @@ it('exports the current signer and change IDs', async () => {
   ).toBe(record.authAddress);
   expect(record.changes).toEqual([{ round: 30, txId: rekey().id }]);
 });
+function seedOldAccount() {
+  disk.set(
+    '@messages/groups/account/' + b.addr,
+    JSON.stringify({
+      v: 1,
+      discovered: true,
+      invites: { id: null, round: null },
+      groups: {
+        [group]: { state: 'joined', creator: a.addr, createRound: 20 },
+      },
+    })
+  );
+}
+
+it('keeps push for an older account until a saved change requires a membership sync', async () => {
+  const syncRemoved = await setupRemoval();
+  clearGroupSession();
+  seedOldAccount();
+  const subscriptions = async () =>
+    (await readJoinedGroups([b.addr], true))?.get(b.addr);
+  expect((await readGroup(group))?.file.changes).toHaveLength(0);
+  expect(await subscriptions()).toHaveLength(1);
+
+  await syncRemoved();
+  clearGroupSession();
+  expect((await readGroup(group))?.file.changes).toHaveLength(1);
+  expect(await subscriptions()).toEqual([]);
+
+  await sync();
+  clearGroupSession();
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(true);
+  expect(await subscriptions()).toHaveLength(1);
+});
+
+it('refreshes push when an older account first finds an unmatched signer', async () => {
+  await setup();
+  clearGroupSession();
+  seedOldAccount();
+  signer(smaller);
+  const refreshed = jest.fn();
+  const stop = onJoinedGroupsChanged(refreshed);
+  try {
+    expect((await sync()).historyStatus).toBe('readOnly');
+    expect(refreshed).toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+  clearGroupSession();
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(false);
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+});
+
 it('keeps only current members subscribed to a changed group after lock', async () => {
   await setup();
   install();
@@ -609,7 +710,7 @@ it('marks membership on sync, clears it on removal and sets it again on rejoinin
   install(next);
   expect((await sync()).membership).toBe('removed');
   const local = async () => (await readAccountGroups(b.addr)).groups[group];
-  expect((await local()).member).toBeUndefined();
+  expect((await local()).member).toBe(false);
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
   chain.push(rekey(next, list, 40), firstKey(list, 41, bytes(18)));
@@ -647,9 +748,7 @@ it('drops push for an account whose first sync finds it removed and the next lis
   signer(threshold);
   const live = await sync();
   expect(live.historyStatus).toBe('readOnly');
-  expect(
-    (await readAccountGroups(b.addr)).groups[group].member
-  ).toBeUndefined();
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(false);
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
 });
@@ -677,9 +776,7 @@ it('stops push and refreshes subscriptions when an unchanged group is rekeyed ou
   stop();
   expect(live.historyStatus).toBe('readOnly');
   expect(live.lists.changes).toHaveLength(0);
-  expect(
-    (await readAccountGroups(b.addr)).groups[group].member
-  ).toBeUndefined();
+  expect((await readAccountGroups(b.addr)).groups[group].member).toBe(false);
   expect(refreshed).toHaveBeenCalled();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
   clearGroupSession();
