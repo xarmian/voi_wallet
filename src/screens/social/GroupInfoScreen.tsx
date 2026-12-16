@@ -4,6 +4,8 @@ import * as Sharing from 'expo-sharing';
 import { GroupAddFundsButton } from './GroupAddFundsButton';
 import {
   approvalCopy,
+  balanceReason,
+  useChangeFee,
   useApprovalReason,
   useGroupBalance,
   voi,
@@ -19,7 +21,8 @@ import {
 } from '@/components/social/GroupDetails';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useGroupInfo, useGroupsStore } from '@/store/groupsStore';
-import { readAuthAddress } from '@/services/messaging/chatKeyRecords';
+import { MemberAlertBanner } from '@/components/social/MemberAlertBanner';
+import { groupRestriction } from '@/store/groupsDisplay';
 import { useMemberNames } from './useMemberNames';
 import {
   GroupRoute,
@@ -41,16 +44,26 @@ function GroupInfo({ group, address, ready }: GroupProps) {
   const { finished, retry } = useGroupRead(group, ready);
   const run = useGroupAction(address);
   const name = useMemberNames(
-    ready ? (data?.members?.map((m) => m.account) ?? []) : []
+    ready && data
+      ? [data.creator, ...(data.members?.map((m) => m.account) ?? [])]
+      : []
   );
-  const [changed, setChanged] = useState<string[]>([]);
+  const restriction = groupRestriction(data);
+  const writable =
+    ready && data?.membership === 'member' && data.historyStatus === 'ok';
+  const { fee, retryFee } = useChangeFee(writable);
+  const funding = failed
+    ? "Couldn't read the group balance."
+    : balanceReason(balance, fee);
+  const alerts = writable ? data.alerts.filter((a) => a.kind !== 'ok') : [];
+
   const [leftOut, setLeftOut] = useState<string[]>([]);
   const roster = JSON.stringify(data?.members ?? []);
   useFocusEffect(
     useCallback(() => {
-      if (!ready || roster === '[]') return;
+      if (!writable || roster === '[]') return;
       let active = true;
-      const members: NonNullable<typeof data>['members'] = JSON.parse(roster);
+
       void useGroupsStore
         .getState()
         .quote(group)
@@ -62,24 +75,10 @@ function GroupInfo({ group, address, ready }: GroupProps) {
             if (active) setLeftOut([]);
           }
         );
-      void Promise.all(
-        (members ?? []).map(async ({ account, signer }) => {
-          if (account === address) return [];
-          try {
-            return (await readAuthAddress(account, { fresh: true })) !== signer
-              ? [account]
-              : [];
-          } catch {
-            return [];
-          }
-        })
-      ).then((results) => {
-        if (active) setChanged(results.flat());
-      });
       return () => {
         active = false;
       };
-    }, [address, group, ready, roster])
+    }, [group, writable, roster])
   );
   return (
     <>
@@ -90,6 +89,10 @@ function GroupInfo({ group, address, ready }: GroupProps) {
         onBackPress={() => navigation.goBack()}
       />
       <ScrollView contentContainerStyle={styles.content}>
+        {restriction && <Text style={styles.warning}>{restriction}</Text>}
+        {data?.historyStatus === 'unchecked' && (
+          <GlassButton label="Retry" onPress={retry} />
+        )}
         {data?.members && data.name ? (
           <>
             <GroupDetails
@@ -100,26 +103,33 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                   <Text style={styles.title}>
                     {balance ? voi(balance.amount) : 'Balance unavailable'}
                   </Text>
-                  <View style={reason ? styles.stackedActions : styles.actions}>
-                    <GlassButton
-                      label="Propose payment"
-                      disabled={!!reason}
-                      onPress={() =>
-                        navigation.navigate('GroupPropose', {
-                          groupAddress: group,
-                        })
-                      }
-                    />
-                    {reason && (
-                      <Text style={styles.muted}>{approvalCopy[reason]}</Text>
-                    )}
-                    <GroupAddFundsButton group={group} />
-                  </View>
-                  {failed && (
+                  {writable && (
+                    <View
+                      style={reason ? styles.stackedActions : styles.actions}
+                    >
+                      <GlassButton
+                        label="Propose payment"
+                        disabled={!!reason}
+                        onPress={() =>
+                          navigation.navigate('GroupPropose', {
+                            groupAddress: group,
+                          })
+                        }
+                      />
+                      {reason && (
+                        <Text style={styles.muted}>{approvalCopy[reason]}</Text>
+                      )}
+                      <GroupAddFundsButton group={group} />
+                    </View>
+                  )}
+                  {(failed || fee === null) && (
                     <GlassButton
                       label="Retry balance"
                       variant="secondary"
-                      onPress={retryBalance}
+                      onPress={() => {
+                        retryBalance();
+                        retryFee();
+                      }}
                     />
                   )}
                 </>
@@ -132,19 +142,37 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               address={address}
               name={name}
               status={(account) => {
-                if (leftOut.includes(account))
+                if (alerts.some((a) => a.account === account))
+                  return 'Changed keys';
+                if (writable && leftOut.includes(account))
                   return "Changed keys and hasn't updated chat yet";
-                if (
-                  account === address
-                    ? reason === 'changed'
-                    : changed.includes(account)
-                )
-                  return 'Changed signing key';
+                const added = data.changes.findLast((c) =>
+                  c.added.includes(account)
+                );
+                const joined = data.joins.some(
+                  (j) =>
+                    j.sender === account &&
+                    (!added ||
+                      j.round > added.round ||
+                      (j.round === added.round && j.intra > added.intra))
+                );
                 return account === address ||
-                  data.creator === account ||
-                  data.joins.some((j) => j.sender === account)
-                  ? 'Joined'
-                  : "Hasn't joined";
+                  (!added && data.creator === account) ||
+                  joined
+                  ? undefined
+                  : 'Invited';
+              }}
+              notice={(account) => {
+                const alert = alerts.find((a) => a.account === account);
+                return (
+                  alert && (
+                    <MemberAlertBanner
+                      group={group}
+                      name={name(account)}
+                      alert={alert}
+                    />
+                  )
+                );
               }}
               onPress={(account) =>
                 navigation.navigate('Chat', {
@@ -155,6 +183,16 @@ function GroupInfo({ group, address, ready }: GroupProps) {
             >
               <GroupAddress group={group} />
             </GroupDetails>
+            <GlassButton
+              label="Change members"
+              disabled={!writable || !!reason || !!funding || failed}
+              onPress={() =>
+                navigation.navigate('GroupChange', { groupAddress: group })
+              }
+            />
+            {writable && !reason && funding && (
+              <Text style={styles.muted}>{funding}</Text>
+            )}
             {data.record && (
               <GlassButton
                 label="Export group record"
@@ -163,7 +201,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                   const record = data.record!;
                   Alert.alert(
                     'Export group record',
-                    "Anyone with this file and enough members' keys can move the group's funds using a compatible wallet.",
+                    "Anyone with this file and enough members' keys can move the group's funds using a compatible wallet. If members changed, the file names the current approvers.",
                     [
                       { text: 'Cancel', style: 'cancel' },
                       {
@@ -194,18 +232,22 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                 }}
               />
             )}
-            <View style={styles.row}>
-              <Text style={[styles.name, styles.expand]}>Notifications</Text>
-              <Switch
-                accessibilityRole="switch"
-                accessibilityLabel="Notifications"
-                value={!data.muted}
-                hitSlop={8}
-                onValueChange={(on) =>
-                  void run(() => useGroupsStore.getState().setMuted(group, !on))
-                }
-              />
-            </View>
+            {data.membership !== 'removed' && (
+              <View style={styles.row}>
+                <Text style={[styles.name, styles.expand]}>Notifications</Text>
+                <Switch
+                  accessibilityRole="switch"
+                  accessibilityLabel="Notifications"
+                  value={!data.muted}
+                  hitSlop={8}
+                  onValueChange={(on) =>
+                    void run(() =>
+                      useGroupsStore.getState().setMuted(group, !on)
+                    )
+                  }
+                />
+              </View>
+            )}
             <GlassButton
               variant="secondary"
               size="lg"
@@ -227,6 +269,11 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               Approvals can&apos;t be taken back. Anyone in the group can see
               proposals and who approved.
             </Text>
+          </>
+        ) : restriction ? (
+          <>
+            <GroupAddress group={group} />
+            <GlassButton label="Change members" disabled onPress={() => {}} />
           </>
         ) : finished ? (
           <>

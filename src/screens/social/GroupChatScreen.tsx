@@ -1,4 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, {
+  useMemo,
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+} from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -9,7 +15,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { groupRestriction } from '@/store/groupsDisplay';
+import { MemberAlertBanner } from '@/components/social/MemberAlertBanner';
+import type { FriendsStackParamList } from '@/navigation/AppNavigator';
+import {
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -51,15 +64,25 @@ function GroupChat({ group, address, ready }: GroupProps) {
   const { top: safeTop } = useSafeAreaInsets();
   const navigation = useNavigation<GroupNavigation>();
   const row = useGroupThread(group);
-  const { finished, retry } = useGroupRead(group, ready);
+  const { finished, retry } = useGroupRead(group, ready, true);
+  const restriction = groupRestriction(row);
+  const writable = ready && !restriction && row?.membership === 'member';
+  const proposalId =
+    useRoute<RouteProp<FriendsStackParamList, 'GroupChat'>>().params.proposalId;
   const { balance } = useGroupBalance(row, ready);
-  const approvalReason = useApprovalReason(row, address, ready);
+  const approvalReason = useApprovalReason(row, address, writable);
   const name = useMemberNames(
-    ready && row?.members
+    ready && row
       ? [
-          ...row.members.map((m) => m.account),
-          ...row.proposals.map((p) => p.view.receiver),
-          ...row.localProposals.map((p) => p.view.receiver),
+          row.creator,
+          ...(row.members ?? []).map((m) => m.account),
+          ...row.changes.flatMap((c) => [...c.added, ...c.removed]),
+          ...row.messages.map((m) => m.sender),
+          ...[...row.proposals, ...row.localProposals].flatMap(({ view }) =>
+            view.kind === 'change'
+              ? [...view.added, ...view.removed].map((m) => m.account)
+              : [view.receiver]
+          ),
         ]
       : []
   );
@@ -73,14 +96,45 @@ function GroupChat({ group, address, ready }: GroupProps) {
     feeNote,
     refresh,
     leftOut,
-  } = useGroupComposer(row, ready, name);
+  } = useGroupComposer(row, writable, name);
   const lines = useMemo(
-    () => (row?.members ? groupTimeline(row, address) : []),
+    () => (row ? groupTimeline(row, address) : []),
     [row, address]
   );
-  const needsFunds = balance && BigInt(balance.amount) === 0n;
+  const list = useRef<FlatList<(typeof lines)[number]>>(null);
+  const retryScroll = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined
+  );
+  const target = useRef<{ id: string; attempts: number } | undefined>(
+    undefined
+  );
+  const showCard = useCallback(
+    (id: string, attempts = 0) => {
+      const index = lines.findIndex((line) => line.id === 'proposal-' + id);
+      if (index < 0) return;
+      clearTimeout(retryScroll.current);
+      target.current = { id, attempts };
+      list.current?.scrollToIndex({ index, viewPosition: 0.5 });
+    },
+    [lines]
+  );
+  useEffect(() => {
+    if (
+      proposalId &&
+      lines.some((line) => line.id === 'proposal-' + proposalId)
+    ) {
+      showCard(proposalId);
+      navigation.setParams({ proposalId: undefined });
+    }
+  }, [proposalId, showCard, lines, navigation]);
+  useEffect(() => () => clearTimeout(retryScroll.current), []);
+  const alerts = writable ? row.alerts.filter((a) => a.kind !== 'ok') : [];
+  const excluded = leftOut.filter(
+    (a) => !alerts.some((alert) => alert.account === a)
+  );
+  const needsFunds = writable && balance && BigInt(balance.amount) === 0n;
   const empty =
-    row &&
+    writable &&
     !row.proposals.length &&
     !row.localProposals.length &&
     !row.messages.length &&
@@ -112,9 +166,26 @@ function GroupChat({ group, address, ready }: GroupProps) {
             message={item.message}
             isOwn={own}
             senderName={own ? 'You' : name(item.sender)}
-            canRetry={sender === 'ready' && typeof fee === 'bigint' && !sending}
+            canRetry={
+              writable &&
+              sender === 'ready' &&
+              typeof fee === 'bigint' &&
+              !sending
+            }
             onRetry={(m) => void send(m.content, m.id)}
           />
+        );
+      }
+      case 'changed': {
+        const { added, removed, threshold, size } = item.change;
+        const updates = [
+          added.length && `${added.map((a) => name(a)).join(', ')} joined`,
+          removed.length && `${removed.map((a) => name(a)).join(', ')} left`,
+        ]
+          .filter(Boolean)
+          .join(', ');
+        return (
+          <GroupSystemLine>{`Members changed${updates ? ': ' + updates : ''}. ${threshold} of ${size} must approve.`}</GroupSystemLine>
         );
       }
       case 'created':
@@ -150,7 +221,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
         rightAction={
-          row?.members && (
+          (row?.members || restriction) && (
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Group info"
@@ -170,7 +241,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
       />
       {!row ? (
         <GroupSystemLine>Setting up the group...</GroupSystemLine>
-      ) : !row.members ? (
+      ) : !row.members && !restriction ? (
         finished ? (
           <View style={styles.empty}>
             <GroupSystemLine>
@@ -183,35 +254,42 @@ function GroupChat({ group, address, ready }: GroupProps) {
         )
       ) : (
         <>
-          {needsFunds && (
+          {writable && (
             <ScrollView
-              style={styles.funding}
-              contentContainerStyle={styles.fundingContent}
+              style={styles.banners}
+              contentContainerStyle={styles.bannerContent}
             >
-              <Text style={[styles.warning, styles.fundingText]}>
-                Add funds to this group to send from it. Every member can see
-                its address in Group info.
-              </Text>
-              <GroupAddFundsButton group={group} />
-            </ScrollView>
-          )}
-          <ChatKeyBanner
-            sender={sender}
-            recipient="ready"
-            contactName=""
-            onRetry={refresh}
-            onEnable={registration.start}
-            isEnabling={registration.isBusy}
-            onUpdate={() =>
-              navigation.navigate('MessagesInbox', undefined, { pop: true })
-            }
-          />
-          {leftOut.length > 0 && (
-            <ScrollView
-              style={styles.warnings}
-              contentContainerStyle={styles.warningContent}
-            >
-              {leftOut.map((a) => (
+              {alerts.map((alert) => (
+                <MemberAlertBanner
+                  key={alert.account}
+                  group={group}
+                  name={name(alert.account)}
+                  alert={alert}
+                  showCard={showCard}
+                />
+              ))}
+              {needsFunds && (
+                <View style={styles.fundingContent}>
+                  <Text style={[styles.warning, styles.fundingText]}>
+                    Add funds to this group to send from it. Every member can
+                    see its address in Group info.
+                  </Text>
+                  <GroupAddFundsButton group={group} />
+                </View>
+              )}
+              <ChatKeyBanner
+                sender={sender}
+                recipient="ready"
+                contactName=""
+                onRetry={refresh}
+                onEnable={registration.start}
+                isEnabling={registration.isBusy}
+                onUpdate={() =>
+                  navigation.navigate('MessagesInbox', undefined, { pop: true })
+                }
+              />
+
+              {excluded.map((a) => (
                 <Text key={a} style={styles.warning}>
                   {name(a)} changed keys and hasn&apos;t updated chat yet. They
                   can&apos;t read new messages until they do.
@@ -227,6 +305,18 @@ function GroupChat({ group, address, ready }: GroupProps) {
             keyboardVerticalOffset={safeTop}
           >
             <FlatList
+              ref={list}
+              onScrollToIndexFailed={({ index, averageItemLength }) => {
+                list.current?.scrollToOffset({
+                  offset: index * averageItemLength,
+                  animated: false,
+                });
+                clearTimeout(retryScroll.current);
+                retryScroll.current = setTimeout(() => {
+                  if (target.current && target.current.attempts < 5)
+                    showCard(target.current.id, target.current.attempts + 1);
+                }, 250);
+              }}
               inverted
               data={lines}
               keyExtractor={(item) => item.id}
@@ -255,16 +345,30 @@ function GroupChat({ group, address, ready }: GroupProps) {
                 ) : undefined
               }
             />
-            <MessageInput
-              limit={limit}
-              fee={fee}
-              feeNote={feeNote}
-              onRetryFee={sender === 'ready' ? refresh : undefined}
-              disabled={sender !== 'ready'}
-              isSending={sending}
-              onSend={send}
-              onInfoPress={() => setShowInfo(true)}
-            />
+            {restriction ? (
+              <ScrollView
+                style={styles.banners}
+                contentContainerStyle={styles.bannerContent}
+              >
+                <Text style={styles.warning}>{restriction}</Text>
+                {row.historyStatus === 'unchecked' && (
+                  <GlassButton label="Retry" onPress={retry} />
+                )}
+              </ScrollView>
+            ) : (
+              writable && (
+                <MessageInput
+                  limit={limit}
+                  fee={fee}
+                  feeNote={feeNote}
+                  onRetryFee={sender === 'ready' ? refresh : undefined}
+                  disabled={sender !== 'ready'}
+                  isSending={sending}
+                  onSend={send}
+                  onInfoPress={() => setShowInfo(true)}
+                />
+              )
+            )}
           </KeyboardAvoidingView>
           <MessagingInfoModal
             group
@@ -286,7 +390,11 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
-    funding: { flexGrow: 0, maxHeight: '28%' },
+    banners: { flexGrow: 0, maxHeight: '35%' },
+    bannerContent: {
+      gap: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+    },
     fundingContent: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -296,12 +404,6 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xs,
     },
     fundingText: { flexBasis: 180, flexGrow: 1 },
-    warnings: {
-      backgroundColor: theme.colors.warningLight,
-      maxHeight: '22%',
-      flexGrow: 0,
-    },
-    warningContent: { gap: theme.spacing.sm, padding: theme.spacing.md },
     warning: { ...theme.typography.bodySmall, color: theme.colors.text },
     empty: { alignItems: 'center', padding: theme.spacing.xl },
     title: {

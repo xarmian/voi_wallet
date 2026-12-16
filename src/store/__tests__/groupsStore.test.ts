@@ -1608,3 +1608,32 @@ it('restores held approval signatures after the unconfirmed note expires before 
     unregister();
   }
 });
+
+it.each(['blur', 'lock', 'switch'])(
+  'reads member alerts on focus and every five minutes until %s',
+  async (stop) => {
+    jest.useFakeTimers();
+    await joined();
+    await start();
+    state().stopInbox();
+    const activeRing = await messaging.getKeyRing(b.addr);
+    jest.spyOn(messaging, 'getKeyRing').mockResolvedValue(activeRing);
+    jest.spyOn(messaging, 'isKeyRegistered').mockResolvedValue(true);
+    const reads = () =>
+      readSigner.mock.calls.filter(([address]) => address === c.addr).length;
+    readSigner.mockClear();
+    await state().openGroup(group);
+    expect(reads()).toBe(1);
+    await jest.advanceTimersByTimeAsync(299999);
+    expect(reads()).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(reads()).toBe(2);
+    if (stop === 'blur') {
+      state().closeGroup(group);
+      await start();
+    } else if (stop === 'lock') AppLockSignal.setUnlocked(false);
+    else wallet(a);
+    await jest.advanceTimersByTimeAsync(310000);
+    expect(reads()).toBe(2);
+  }
+);

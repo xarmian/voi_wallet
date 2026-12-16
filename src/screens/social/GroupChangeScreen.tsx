@@ -1,0 +1,208 @@
+import React, { useState } from 'react';
+import {
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Text,
+  View,
+} from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import UniversalHeader from '@/components/common/UniversalHeader';
+import { GlassButton } from '@/components/common/GlassButton';
+import NetworkBadge from '@/components/network/NetworkBadge';
+import { groupStyles } from '@/components/social/GroupDetails';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import {
+  GroupRoute,
+  type GroupNavigation,
+  type GroupProps,
+} from './GroupRoute';
+import { ApprovalStepper, ProposalFields } from './GroupProposalFields';
+import { useGroupChange } from './useGroupChange';
+import { useRecipientSearch } from './useRecipientSearch';
+import { RecipientRow, RecipientSearchField } from './RecipientRow';
+import { voi } from './useGroupProposals';
+import { MAX_GROUP_MEMBERS } from '@/services/messaging/groups/types';
+import { everyoneWarning } from '@/components/social/ChangeLines';
+
+export default function GroupChangeScreen() {
+  return <GroupRoute title="Change members" screen={ChangeMembers} />;
+}
+
+function ChangeMembers(props: GroupProps) {
+  const styles = useThemedStyles(groupStyles);
+  const { top } = useSafeAreaInsets();
+  const navigation = useNavigation<GroupNavigation>();
+  const form = useGroupChange(props);
+  const { current, additions, name, k, n, full, busy } = form;
+  const [adding, setAdding] = useState(false);
+  const search = useRecipientSearch();
+  const options = search.searchResults.filter(
+    (o) =>
+      !current?.members.some((m) => m.account === o.address) &&
+      !additions.accounts.includes(o.address)
+  );
+  return (
+    <>
+      <UniversalHeader
+        title="Change members"
+        showBackButton
+        showAccountSelector={false}
+        onBackPress={() => navigation.goBack()}
+        rightAction={<NetworkBadge compact />}
+      />
+      <KeyboardAvoidingView
+        style={styles.expand}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={top}
+      >
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          {form.waitingChange && (
+            <Text style={styles.warning}>
+              Another change to members is waiting. Only the first one approved
+              takes effect.
+            </Text>
+          )}
+          {form.waitingPayment && (
+            <Text style={styles.warning}>
+              Payments waiting for approval stop working once members change.
+            </Text>
+          )}
+          {current && (
+            <>
+              <Text style={styles.title}>People</Text>
+              {current.members.map(({ account }) => {
+                const removed = form.removed.includes(account);
+                const update = form.updates.includes(account);
+                const label = removed ? 'Keep' : 'Remove';
+                return (
+                  <View style={styles.stackedActions} key={account}>
+                    <View style={styles.row}>
+                      <Text style={[styles.name, styles.expand]}>
+                        {name(account)}
+                      </Text>
+                      <GlassButton
+                        label={label}
+                        accessibilityLabel={label + ' ' + name(account)}
+                        disabled={busy || (removed ? full : n <= 2)}
+                        variant="secondary"
+                        onPress={() => form.toggleRemoval(account)}
+                      />
+                    </View>
+                    {!removed &&
+                      form.alerts?.some(
+                        (a) => a.account === account && a.kind === 'changed'
+                      ) && (
+                        <GlassButton
+                          label={update ? 'Undo key update' : 'Update key'}
+                          accessibilityLabel={
+                            update
+                              ? `Undo key update for ${name(account)}`
+                              : `Update ${name(account)}'s key`
+                          }
+                          disabled={busy}
+                          variant={update ? 'primary' : 'secondary'}
+                          onPress={() => form.toggleUpdate(account)}
+                        />
+                      )}
+                  </View>
+                );
+              })}
+              {additions.people.map((person) => (
+                <View key={person.address} style={styles.stackedActions}>
+                  <Text style={styles.name}>{person.name}</Text>
+                  {person.checking && (
+                    <Text style={styles.muted}>Checking chat keys...</Text>
+                  )}
+                  <GlassButton
+                    label="Remove"
+                    accessibilityLabel={'Remove ' + person.name}
+                    disabled={busy}
+                    variant="secondary"
+                    onPress={() => additions.remove(person.address)}
+                  />
+                  {person.error?.reason === 'failed' && (
+                    <GlassButton
+                      label="Retry"
+                      onPress={() => additions.retry(person.address)}
+                    />
+                  )}
+                </View>
+              ))}
+              <GlassButton
+                label="Add people"
+                variant="secondary"
+                disabled={full || busy}
+                onPress={() => setAdding((v) => !v)}
+              />
+              <Text style={styles.muted}>
+                {n} / {MAX_GROUP_MEMBERS}
+              </Text>
+              {adding && !full && (
+                <>
+                  <RecipientSearchField search={search} />
+                  {options.map((option) => (
+                    <RecipientRow
+                      key={option.address}
+                      group
+                      recipient={option}
+                      disabled={busy || search.searchPending}
+                      onPress={() => additions.add(option)}
+                    />
+                  ))}
+                  {search.searchFailed && (
+                    <GlassButton
+                      label="Retry search"
+                      onPress={() => void search.retrySearch()}
+                    />
+                  )}
+                </>
+              )}
+              <Text style={styles.title}>Approvals needed</Text>
+              <ApprovalStepper
+                k={k}
+                n={n}
+                setEdited={form.setEdited}
+                busy={busy}
+              />
+              <Text style={styles.center}>
+                {k} of {n} people must approve
+              </Text>
+              {k === n && <Text style={styles.warning}>{everyoneWarning}</Text>}
+              <ProposalFields
+                until={form.until}
+                setUntil={form.setUntil}
+                description={form.description}
+                setDescription={form.setDescription}
+              />
+              {form.fee != null && (
+                <Text style={styles.name}>Group fee: {voi(form.fee)}</Text>
+              )}
+              {form.note != null && (
+                <Text style={styles.name}>Note fee: {voi(form.note)}</Text>
+              )}
+            </>
+          )}
+          {form.problem && <Text style={styles.warning}>{form.problem}</Text>}
+          {form.retry && (
+            <GlassButton
+              label="Retry"
+              variant="secondary"
+              onPress={form.retry}
+            />
+          )}
+          <GlassButton
+            label="Review"
+            loading={busy}
+            disabled={!form.valid}
+            onPress={() => void form.review()}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </>
+  );
+}

@@ -405,7 +405,7 @@ it.each([
   await details(n);
   expect(
     screen.getByText(
-      `${k} of ${n} people must approve anything the group does with its funds. This can't be changed yet.`
+      `${k} of ${n} people must approve anything the group does with its funds. Members can change this later, if enough of them approve.`
     )
   ).toBeTruthy();
 });
@@ -463,9 +463,7 @@ it('shows all warnings and avoids technical terminology on both steps', async ()
     )
   ).toBeTruthy();
   expect(
-    screen.getByText(
-      "Don't send funds to this group yet. The app can't move them out until a later update."
-    )
+    screen.getByText('Funds in a group move only when enough members approve.')
   ).toBeTruthy();
   expect(JSON.stringify(screen.toJSON())).not.toMatch(forbidden);
 });

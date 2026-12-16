@@ -14,7 +14,7 @@ import {
   classifyProposal,
   type ProposalView,
 } from '@/services/messaging/groups/proposalShape';
-import type { ProposalBody } from '@/services/messaging/groups/types';
+import type { ProposalNote } from '@/services/messaging/groups/types';
 import { MessageFeeChangedError } from '@/services/messaging/types';
 import { FreshAuthError } from '@/services/secure/freshAuth';
 import { isPostQuantumRecord } from '@/services/secure/falcon/postQuantum';
@@ -43,6 +43,8 @@ export interface ProposalDraft {
   txns: readonly algosdk.Transaction[];
   description: string;
   window: 1 | 2;
+  change?: Uint8Array;
+  current?: Uint8Array;
 }
 const drafts = new Map<string, ProposalDraft>();
 onGroupSessionCleared((account) => {
@@ -77,7 +79,7 @@ export function decodePayment(
 export function useGroupBalance(row: GroupRow | null, ready: boolean) {
   const group = ready && row?.members ? row.group : undefined;
   const sent = row?.proposals
-    .filter((p) => p.status === 'sent')
+    .filter((p) => p.status === 'sent' || p.status === 'changed')
     .map((p) => p.view.id)
     .join(',');
   const [balance, setBalance] = useState<AccountBalance>();
@@ -115,6 +117,44 @@ export function useGroupBalance(row: GroupRow | null, ready: boolean) {
   };
 }
 
+export function useChangeFee(ready: boolean) {
+  const [fee, setFee] = useState<bigint | null>();
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => ({ ready, attempt }), [ready, attempt]);
+  useFocusEffect(
+    useCallback(() => {
+      if (!request.ready) return;
+      let active = true;
+      setFee(undefined);
+      void groupNetwork()
+        .getSuggestedParams()
+        .then(
+          (p) => {
+            if (active) setFee(BigInt(p.minFee));
+          },
+          () => {
+            if (active) setFee(null);
+          }
+        );
+      return () => {
+        active = false;
+      };
+    }, [request])
+  );
+  return { fee, retryFee: () => setAttempt((n) => n + 1) };
+}
+
+export function balanceReason(
+  balance: AccountBalance | undefined,
+  fee: bigint | null | undefined
+) {
+  if (fee === null) return "Couldn't read the fee. Try again.";
+  if (!balance || fee === undefined) return 'Checking the group balance...';
+  const missing = BigInt(balance.minBalance) + fee - BigInt(balance.amount);
+  if (missing > 0n)
+    return `The group needs ${voi(missing)} more to change members.`;
+}
+
 export const approvalCopy = {
   changed:
     "Your signing key has changed, so you can't approve for this group yet.",
@@ -131,9 +171,10 @@ export function useApprovalReason(
   address: string,
   ready: boolean
 ): ApprovalReason | undefined {
-  const signer = ready
-    ? row?.members?.find((m) => m.account === address)?.signer
-    : undefined;
+  const signer =
+    ready && row?.membership === 'member' && row.historyStatus === 'ok'
+      ? row?.members?.find((m) => m.account === address)?.signer
+      : undefined;
   const accounts = useWalletStore((s) => s.wallet?.accounts);
   const record = accounts?.find((a) => a.address === signer);
   const [auth, setAuth] = useState<string | null>();
@@ -160,6 +201,7 @@ export function useApprovalReason(
       };
     }, [request])
   );
+  if (row?.alerts.some((a) => a.kind === 'self')) return 'changed';
   if (!signer || auth === undefined) return 'checking';
   if (!auth) return 'unavailable';
   if (auth !== signer) return 'changed';
@@ -186,7 +228,7 @@ export function usePaymentSignal() {
 export async function noteFee(
   account: string,
   group: string,
-  body: ProposalBody
+  body: ProposalNote
 ) {
   const { quote } = await checkSend(
     account,
@@ -229,7 +271,7 @@ export function paymentError(
 }
 
 export function useProposalWindow(
-  view: ProposalView,
+  view: Pick<ProposalView, 'firstValid' | 'lastValid'>,
   round: number | undefined,
   at: number | undefined,
   tick: boolean

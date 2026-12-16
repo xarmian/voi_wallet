@@ -32,7 +32,8 @@ interface LocalApproval {
 
 // A local card is display only. It never feeds proposalStates or the submitter.
 export interface LocalProposal {
-  view: ProposalView;
+  view: ProposalView | ChangeView;
+  revision?: string;
   proposal: Proposal;
   status: 'posting' | 'waiting' | 'failed';
   confirmedAt?: number;
@@ -76,6 +77,13 @@ export interface OpenGroup {
   ringKeys: string;
 }
 
+function clearChange(view: ProposalView | ChangeView) {
+  if (view.kind !== 'change') return;
+  view.list.name = '';
+  view.list.members.length = 0;
+  view.added.length = view.removed.length = view.updated.length = 0;
+}
+
 function revoke(group: OpenGroup) {
   group.revoked = true;
   for (const key of group.keys) if (key.kind === 'opened') key.groupKey.fill(0);
@@ -85,14 +93,7 @@ function revoke(group: OpenGroup) {
   for (const message of group.messages) message.text = '';
   group.messages.length = 0;
   for (const state of [...group.allProposals, ...group.proposals]) {
-    if (state.view.kind === 'change') {
-      state.view.list.name = '';
-      state.view.list.members.length = 0;
-      state.view.added.length =
-        state.view.removed.length =
-        state.view.updated.length =
-          0;
-    }
+    clearChange(state.view);
     state.proposal.description = '';
     state.rejects.clear();
     state.approvals.clear();
@@ -106,6 +107,7 @@ function revoke(group: OpenGroup) {
   group.verifiedResponses.clear();
   group.earlyApprovals.clear();
   for (const local of group.localProposals.values()) {
+    clearChange(local.view);
     local.proposal.description = '';
     local.signed = undefined;
   }

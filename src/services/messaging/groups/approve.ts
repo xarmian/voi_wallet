@@ -26,8 +26,6 @@ import { GroupService } from './index';
 import { readGroupFile, sameCreate } from './groupFile';
 import { readAccountGroups } from './storage';
 import { sendProposalNote } from './send';
-import { startSubmission } from './submit';
-import { verifiesApproval, withProposalFacts } from './proposals';
 import type { ProposalNote, GroupList } from './types';
 import { classifyProposal } from './proposalShape';
 import {
@@ -140,33 +138,7 @@ async function prepare(
       ? sendProposalNote(account, group, body, maxFee, pin, signal)
       : sendProposalNote(account, group, body, maxFee, pin);
   }
-  async function refresh(id: string, signatures: readonly Uint8Array[]) {
-    check();
-    const updated = await GroupService.syncGroup(ring, group);
-    check();
-    if (updated.proposalReadFailed) return;
-    const state = updated.allProposals.find((p) => p.view.id === id);
-    if (
-      !state ||
-      state.status === 'changed' ||
-      state.status === 'membersChanged' ||
-      state.withdrawn ||
-      state.status === 'sent' ||
-      state.approvals.has(account)
-    )
-      return;
-    // The node can confirm the note before the message source lists it.
-    if (!verifiesApproval(state.view, signatures, signer)) return;
-    const now = await withMessagingDeadline(
-      NetworkService.getInstance(networkId).getLastRound(),
-      'group round'
-    );
-    check();
-    state.approvals.set(account, { signatures, oldKey: false });
-    void startSubmission(state, list, Number(now));
-    Object.assign(state, withProposalFacts(state, list, Number(now), {}));
-  }
-  return { live, sign, post, check, refresh, active, groupSigner };
+  return { live, sign, post, check, active, groupSigner };
 }
 
 function available({ live }: Awaited<ReturnType<typeof prepare>>, id: string) {
@@ -196,7 +168,7 @@ export async function proposeToGroup(input: Draft, cap: FreshAuthCapability) {
   const { live } = action;
   if (
     live.localProposals.has(id) ||
-    live.proposals.some((p) => p.view.id === id)
+    live.allProposals.some((p) => p.view.id === id)
   )
     throw Error('Proposal already exists');
   const networkId = messagingNetworkId();
@@ -223,6 +195,7 @@ export async function proposeToGroup(input: Draft, cap: FreshAuthCapability) {
   action.check();
   const local: LocalProposal = {
     view,
+    revision: live.lists.changes.at(-1)?.txId,
     proposal: {
       window,
       description,
@@ -275,7 +248,14 @@ function postLocal(
 ) {
   const { id } = local.view;
   const current = () => live.localProposals.get(id) === local;
-  const body = { type: 6, proposal: local.proposal } as const;
+  const body: ProposalNote =
+    local.view.kind === 'change'
+      ? {
+          type: 10,
+          proposal: local.proposal,
+          change: listBytes(local.view.list),
+        }
+      : { type: 6, proposal: local.proposal };
   async function send(submitted: NoteSubmit) {
     let signed = local.signed;
     if (signed) {
@@ -367,7 +347,28 @@ export async function retryProposal(input: LocalAction) {
   if (!live || local?.status !== 'failed' || !AppLockSignal.isUnlocked())
     return;
   // A late response from the previous attempt cannot change this one.
+  if (local.revision !== live.lists.changes.at(-1)?.txId) return;
+  if (local.view.kind === 'change') {
+    const action = await prepare(
+      { ...input, maxFee: local.maxFee },
+      'propose_group_change'
+    );
+    const view = await checkChange(
+      action,
+      local.view.txn,
+      listBytes(local.view.list),
+      local.proposal.window
+    );
+    if (
+      action.live !== live ||
+      view.id !== id ||
+      live.localProposals.get(id) !== local ||
+      local.revision !== live.lists.changes.at(-1)?.txId
+    )
+      return;
+  }
   const retry: LocalProposal = {
+    revision: local.revision,
     view: local.view,
     proposal: local.proposal,
     maxFee: local.maxFee,
@@ -393,7 +394,7 @@ export function discardProposal({ account, group, id }: LocalAction) {
 }
 
 export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
-  const { id, account, group, maxFee, pin, signal } = input;
+  const { id, account } = input;
   const action = await prepare(input, 'approve_group_payment');
   const { live } = action;
   const state = available(action, id);
@@ -401,10 +402,26 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
   if (state.unconfirmedWithdraw) throw Error('Proposal no longer available');
   if (state.approvals.has(account) || live.localApprovals.has(id))
     throw Error('Already approved');
+  return postApproval(input, action, state.view.txns, cap);
+}
+
+async function postApproval(
+  input: Reply,
+  action: Awaited<ReturnType<typeof prepare>>,
+  txns: readonly algosdk.Transaction[],
+  cap: FreshAuthCapability,
+  change?: Uint8Array
+) {
+  const { id, account, group, maxFee, pin, signal } = input;
+  const { live } = action;
   const pending = live.pendingApprovals;
   const held = pending.get(id);
-  if (held) consumeFreshAuth(cap, 'approve_group_payment');
-  const signatures = held ?? (await action.sign(state.view.txns, cap));
+  if (held)
+    consumeFreshAuth(
+      cap,
+      change ? 'approve_group_change' : 'approve_group_payment'
+    );
+  const signatures = held ?? (await action.sign(txns, cap, change));
   action.check();
   pending.set(id, signatures);
   let handedOff = false;
@@ -432,7 +449,7 @@ export async function approveProposal(input: Reply, cap: FreshAuthCapability) {
         group,
         {
           type: 7,
-          proposalId: state.view.txns[0].rawTxID(),
+          proposalId: txns[0].rawTxID(),
           signatures,
         },
         maxFee,
@@ -487,11 +504,19 @@ export async function withdrawProposal(input: Reply) {
 
 type ChangeDraft = Action & {
   newList: GroupList;
+  current?: Uint8Array;
+  reviewedId?: string;
   params: algosdk.SuggestedParams;
   window: { window: 1 | 2; firstValid: bigint; lastValid: bigint };
   description: string;
 };
-async function checkEntries(view: ChangeView) {
+export class MemberKeyChangedError extends Error {
+  constructor(readonly account: string) {
+    super("A member's key changed since this was proposed. Propose again.");
+  }
+}
+
+export async function checkEntries(view: ChangeView) {
   const entries = [...view.added, ...view.updated.map((u) => u.after)];
   for (const entry of entries) {
     const fresh = await readMember(entry.account).catch(() => undefined);
@@ -500,9 +525,7 @@ async function checkEntries(view: ChangeView) {
       fresh.signer !== entry.signer ||
       !sameBytes(fresh.chatKey, entry.chatKey)
     )
-      throw Error(
-        "A member's key changed since this was proposed. Propose again."
-      );
+      throw new MemberKeyChangedError(entry.account);
   }
 }
 
@@ -559,22 +582,37 @@ export async function proposeChange(
   const action = await prepare(input, 'propose_group_change');
   const txn = buildChange(group, action.active.list, next, params, window);
   const view = await checkChange(action, txn, change, window.window);
-  if (action.live.allProposals.some((p) => p.view.id === view.id))
+  if (
+    (input.reviewedId && input.reviewedId !== view.id) ||
+    (input.current &&
+      !sameBytes(
+        input.current,
+        action.active.raw ?? listBytes(action.active.list)
+      ))
+  )
+    throw Error('Group changed');
+  const { live } = action;
+  if (
+    live.localProposals.has(view.id) ||
+    live.allProposals.some((p) => p.view.id === view.id)
+  )
     throw Error('Proposal already exists');
   const signatures = await action.sign(view.txns, cap, change);
-  const result = await action.post({
-    type: 10,
-    change,
+  action.check();
+  const local: LocalProposal = {
+    view,
+    revision: live.lists.changes.at(-1)?.txId,
+    status: 'posting',
+    maxFee: input.maxFee,
     proposal: {
       window: window.window,
       description,
       txns: [view.txn.toByte()],
       signatures,
     },
-  });
-  if (result.confirmed)
-    await action.refresh(view.id, signatures).catch(() => undefined);
-  return result;
+  };
+  live.localProposals.set(view.id, local);
+  return postLocal(input, live, local);
 }
 export async function approveChange(input: Reply, cap: FreshAuthCapability) {
   const { id, account } = input;
@@ -582,7 +620,8 @@ export async function approveChange(input: Reply, cap: FreshAuthCapability) {
   const state = available(action, id);
   if (state.view.kind !== 'change' || state.unconfirmedWithdraw)
     throw Error('Proposal no longer available');
-  if (state.approvals.has(account)) throw Error('Already approved');
+  if (state.approvals.has(account) || action.live.localApprovals.has(id))
+    throw Error('Already approved');
   const change = listBytes(state.view.list);
   const view = await checkChange(
     action,
@@ -591,19 +630,5 @@ export async function approveChange(input: Reply, cap: FreshAuthCapability) {
     state.proposal.window
   );
   if (view.id !== id) throw Error('Group changed');
-  const pending = action.live.pendingApprovals;
-  const held = pending.get(id);
-  if (held) consumeFreshAuth(cap, 'approve_group_change');
-  const signatures = held ?? (await action.sign(view.txns, cap, change));
-  action.check();
-  pending.set(id, signatures);
-  const result = await action.post({
-    type: 7,
-    proposalId: view.txn.rawTxID(),
-    signatures,
-  });
-  pending.delete(id);
-  if (result.confirmed)
-    await action.refresh(id, signatures).catch(() => undefined);
-  return result;
+  return postApproval(input, action, view.txns, cap, change);
 }

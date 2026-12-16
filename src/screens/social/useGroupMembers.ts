@@ -14,6 +14,7 @@ interface Choice {
   address: string;
   name?: string;
   signer?: string;
+  chatKey?: Uint8Array;
   error?: GroupMemberError;
 }
 
@@ -53,8 +54,14 @@ function problem(
   }
 }
 
-export function useGroupMembers(address: string, ready: boolean) {
-  const [choices, setChoices] = useState<Choice[]>([{ address }]);
+export function useGroupMembers(
+  address: string,
+  ready: boolean,
+  additionsOnly = false
+) {
+  const [choices, setChoices] = useState<Choice[]>(
+    additionsOnly ? [] : [{ address }]
+  );
   const running = useRef(new Set<Choice>());
   useEffect(() => {
     if (!ready) return;
@@ -72,7 +79,7 @@ export function useGroupMembers(address: string, ready: boolean) {
       }
       const check = choice.address === address ? checkCreator : readMember;
       void check(choice.address).then(
-        ({ signer }) => complete({ signer }),
+        ({ signer, chatKey }) => complete({ signer, chatKey }),
         (error) =>
           complete({
             error:
@@ -142,6 +149,7 @@ export function useGroupMembers(address: string, ready: boolean) {
     people.find((p) => p.reason) ?? people.find((p) => p.checking);
   return {
     people,
+    choices,
     accounts,
     blocking,
     retry,

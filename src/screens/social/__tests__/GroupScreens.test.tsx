@@ -89,6 +89,7 @@ const mockRekey = jest.fn();
 jest.mock('@/services/network', () => ({
   NetworkService: {
     getInstance: () => ({
+      getSuggestedParams: async () => ({ minFee: 1000n }),
       getAccountRekeyInfo: (address: string) => mockRekey(address),
       getAccountBalance: async (address: string) => ({
         address,
@@ -186,6 +187,11 @@ function live(receiver: string) {
   };
   return {
     create,
+    lists: { current: create, lists: [create], changes: [] },
+    historyStatus: 'ok',
+    membership: 'member',
+    alerts: [],
+    allProposals: [],
     keys: [create],
     messages: [{ text: 'Welcome', note: note(3) }],
     accepts: [],
@@ -665,14 +671,13 @@ it('hides and unhides groups and exposes ignored invites and blocked senders', a
   expect(group().hidden).toBe(false);
 });
 it('shows membership and safety details, opens chat and saves preferences', async () => {
-  mockRekey.mockImplementation(async (address) =>
-    address === 'B'
-      ? { isRekeyed: true, authAddress: 'NEW' }
-      : { isRekeyed: false }
-  );
+  mockService.syncGroup.mockResolvedValueOnce({
+    ...live('G'),
+    alerts: [{ kind: 'changed', account: 'B', signer: 'NEW' }],
+  });
   const v = await mount('info');
   expect(v.getByText('You')).toBeTruthy();
-  expect(v.getByText('Changed signing key')).toBeTruthy();
+  expect(v.getByText('Changed keys')).toBeTruthy();
   expect(v.queryByLabelText(/^Main, You/)).toBeNull();
   expect(v.getByText(/Created by Alice on/)).toBeTruthy();
   expect(v.getByText('2 of 3 people must approve')).toBeTruthy();
@@ -697,7 +702,9 @@ it.each(['inbox', 'invite', 'chat', 'info'] as const)(
     const v = await mount(which);
     const old = which === 'invite' ? /Picnic/ : /Garden/;
     expect(v.getAllByText(old).length).toBeGreaterThan(0);
-    expect(v.queryAllByText(/multisig|epoch|auth address/i)).toEqual([]);
+    expect(
+      v.queryAllByText(/multisig|rekey|epoch|lease|auth address/i)
+    ).toEqual([]);
     if (which === 'chat')
       await fireEvent.changeText(
         v.getByPlaceholderText('Type a message...'),
@@ -967,7 +974,7 @@ it.each([
   async (value, expected) => {
     mockNames.mockResolvedValue(new Map([['B', { name: value }]]));
     const v = await mount('info');
-    const member = v.getByLabelText(expected + ", Hasn't joined");
+    const member = v.getByLabelText(expected + ', Invited');
     expect(
       v.getAllByText(expected).some((t) => t.props.numberOfLines === undefined)
     ).toBe(true);
@@ -1074,7 +1081,7 @@ it.each([0, 79])(
     await v.unmount();
     const info = await mount('info');
     expect(info.queryByText(status)).toBeNull();
-    expect(info.getByLabelText("Bob (B), Hasn't joined")).toBeTruthy();
+    expect(info.getByLabelText('Bob (B), Invited')).toBeTruthy();
   }
 );
 it.each([true, false])(
@@ -1105,7 +1112,7 @@ it.each([true, false])(
     mockFocus++;
     await info.rerender(tree('info'));
     expect(info.queryByText(status)).toBeNull();
-    expect(info.getByText("Hasn't joined")).toBeTruthy();
+    expect(info.getByText('Invited')).toBeTruthy();
   }
 );
 it('drops a previous info status when the focus quote fails', async () => {
@@ -1121,7 +1128,7 @@ it('drops a previous info status when the focus quote fails', async () => {
   mockFocus++;
   await v.rerender(tree('info'));
   expect(v.queryByText(status)).toBeNull();
-  expect(v.getByText("Hasn't joined")).toBeTruthy();
+  expect(v.getByText('Invited')).toBeTruthy();
 });
 it('keeps the last exclusion through a pending and failed quote until a successful retry', async () => {
   mockService.prepareSend.mockResolvedValue({
@@ -1403,7 +1410,7 @@ it('explains group record export in plain language', async () => {
   await fireEvent.press(v.getByLabelText('Export group record'));
   const message = jest.mocked(Alert.alert).mock.calls.at(-1)![1];
   expect(message).toContain("members' keys");
-  expect(message).not.toMatch(/multisig|epoch|auth address/i);
+  expect(message).not.toMatch(/multisig|rekey|epoch|lease|auth address/i);
 });
 
 it('disables proposing while Group info rechecks the signing key on focus', async () => {
@@ -1416,4 +1423,239 @@ it('disables proposing while Group info rechecks the signing key on focus', asyn
   await v.rerender(tree('info'));
   expect(v.getByLabelText('Propose payment')).toBeDisabled();
   expect(v.getByText(approvalCopy.checking)).toBeTruthy();
+});
+
+it.each([
+  [
+    'changed',
+    "Alice changed keys. Until the group updates, Alice's old key can still approve.",
+    'Update group',
+  ],
+  [
+    'cantApprove',
+    "Alice's account now uses a key that can't approve in groups yet. Until the group updates, Alice's old key can still approve.",
+    'Remove Alice',
+  ],
+  [
+    'noChatKey',
+    "Alice changed keys and hasn't updated chat yet. Until the group updates, Alice's old key can still approve.",
+    'Remove Alice',
+  ],
+  [
+    'self',
+    'You changed keys. Ask a member to update the group so you can approve again.',
+    '',
+  ],
+  [
+    'waiting',
+    "A change for Alice's new key is waiting for approval.",
+    'View change',
+  ],
+] as const)(
+  'shares the %s alert and action between chat and info',
+  async (kind, copy, action) => {
+    const account = kind === 'self' ? 'ME' : 'A';
+    mockService.syncGroup.mockResolvedValue({
+      ...live('G'),
+      alerts: [
+        {
+          account,
+          kind: kind === 'waiting' ? 'changed' : kind,
+          signer: 'NEW',
+          chatKey: new Uint8Array(32),
+          proposalId: kind === 'waiting' ? 'fix' : undefined,
+        },
+      ],
+    });
+    for (const screen of ['chat', 'info'] as const) {
+      const v = await mount(screen);
+      expect(v.getByText(copy)).toBeTruthy();
+      if (screen === 'info') expect(v.getByText('Changed keys')).toBeTruthy();
+      if (action) {
+        await fireEvent.press(v.getByLabelText(action));
+        if (kind === 'waiting') {
+          if (screen === 'info')
+            expect(mockNav.navigate).toHaveBeenCalledWith(
+              'GroupChat',
+              { groupAddress: 'G', proposalId: 'fix' },
+              { pop: true }
+            );
+        } else
+          expect(mockNav.navigate).toHaveBeenCalledWith('GroupChange', {
+            groupAddress: 'G',
+            [kind === 'changed' ? 'update' : 'remove']: account,
+          });
+      } else expect(v.queryByLabelText(/Update group|Remove Main/)).toBeNull();
+      await v.unmount();
+    }
+  }
+);
+
+it.each([
+  [
+    'readOnly',
+    "This group's approvers were changed outside Voi Wallet, so it can't be used here.",
+  ],
+  ['unchecked', "Couldn't check this group"],
+  [
+    'removed',
+    "You're no longer a member of this group. You can still read what was sent before.",
+  ],
+] as const)(
+  'keeps messages and replaces the composer when %s',
+  async (mode, copy) => {
+    mockService.syncGroup.mockResolvedValue({
+      ...live('G'),
+      membership: mode === 'removed' ? 'removed' : 'unknown',
+      historyStatus: mode === 'removed' ? 'ok' : mode,
+    });
+    const v = await mount('chat');
+    expect(v.getByText(copy)).toBeTruthy();
+    expect(v.getByText('Welcome')).toBeTruthy();
+    expect(v.queryByLabelText('Send message')).toBeNull();
+    expect(mockService.prepareSend).not.toHaveBeenCalled();
+    if (mode === 'unchecked') {
+      mockService.syncGroup.mockResolvedValueOnce(live('G'));
+      await fireEvent.press(v.getByLabelText('Retry'));
+      expect(v.getByLabelText('Send message')).toBeTruthy();
+    }
+    await v.unmount();
+    const info = await mount('info');
+    expect(info.getByText(copy)).toBeTruthy();
+    expect(info.getByLabelText('Change members')).toBeDisabled();
+    expect(info.queryByLabelText('Propose payment')).toBeNull();
+  }
+);
+
+it('shows history without inventing a roster when the latest list is closed', async () => {
+  mockService.syncGroup.mockResolvedValue({
+    ...live('G'),
+    lists: {
+      lists: [undefined, undefined],
+      keysFor: () => [],
+      changes: [{ round: 2, intra: 0, txId: 'change' }],
+    },
+    membership: 'unknown',
+    historyStatus: 'readOnly',
+  });
+  const v = await mount('chat');
+  expect(v.getByText('Welcome')).toBeTruthy();
+  expect(v.queryByText('Garden')).toBeNull();
+  expect(v.queryByLabelText('Send message')).toBeNull();
+});
+
+it('shows an invite before a key update and opens the joined thread with the new signer', async () => {
+  mockService.openInvite.mockResolvedValueOnce({
+    kind: 'rejected',
+    reason: 'own-changed',
+  });
+  const v = await mount('invite');
+  expect(v.getByText(own)).toBeTruthy();
+  const current = {
+    list: {
+      name: 'Picnic',
+      threshold: 1,
+      members: [members[1], { account: 'ME', signer: 'NEW' }],
+    },
+  };
+  mockLocal.I.state = 'joined';
+  mockService.syncAccount.mockImplementationOnce(async (_, options) => {
+    options.onGroup(
+      { ...live('I'), lists: { current, lists: [current], changes: [] } },
+      mockLocal.I
+    );
+    return { account: { groups: mockLocal }, failed: [] };
+  });
+  await act(async () => useGroupsStore.getState().refresh());
+  expect(mockNav.replace).toHaveBeenCalledWith('GroupChat', {
+    groupAddress: 'I',
+  });
+  expect(useGroupsStore.getState().groups.I.members).toEqual(
+    current.list.members
+  );
+});
+
+it('names the adding sender and shows only the readable history after joining', async () => {
+  const current = {
+    list: {
+      name: 'Picnic',
+      threshold: 1,
+      members: members.filter((m) => m.account !== 'A'),
+    },
+  };
+  const added = {
+    ...live('I'),
+    inviter: 'B',
+    lists: {
+      current,
+      lists: [undefined, current],
+      keysFor: () => [],
+      changes: [{ round: 2, intra: 0, txId: 'added' }],
+    },
+    messages: [{ text: 'After joining', note: note(4, 'B') }],
+  };
+  mockService.openInvite.mockImplementationOnce(async (_, id, show) => {
+    show(added);
+    return { kind: 'allowed', changed: [], fee: 1000n };
+  });
+  const v = await mount('invite');
+  expect(
+    v.getByText('Bob (B) added you to Picnic (1 of 2 approve)')
+  ).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Join'));
+  expect(mockNav.replace).toHaveBeenCalledWith('GroupChat', {
+    groupAddress: 'I',
+  });
+  await v.unmount();
+  mockLocal.I.state = 'joined';
+  mockService.syncGroup.mockResolvedValueOnce(added);
+  const chat = await render(tree('chat'));
+  expect(chat.getByText('After joining')).toBeTruthy();
+  expect(chat.queryByText(/created the group/)).toBeNull();
+  expect(chat.getByText('2 people · 0 VOI')).toBeTruthy();
+});
+
+it('orders membership changes by confirmation position and shows the new approval count', async () => {
+  const data = live('G');
+  const current = {
+    list: {
+      ...data.create.list,
+      threshold: 1,
+      members: [members[0], members[1], { account: 'D', signer: 'D' }],
+    },
+  };
+  mockService.syncGroup.mockResolvedValue({
+    ...data,
+    lists: {
+      current,
+      lists: [data.create, current],
+      keysFor: () => [],
+      changes: [{ round: 3, intra: 1, txId: 'change' }],
+    },
+  });
+  const v = await mount('chat');
+  expect(
+    v.getAllByText(/Members changed:|Welcome/).map((t) => t.props.children)
+  ).toEqual([
+    'Members changed: D joined, Bob (B) left. 1 of 3 must approve.',
+    'Welcome',
+  ]);
+  await v.unmount();
+  mockBalance = 101000n;
+  const info = await mount('info');
+  expect(info.getByText('1 of 3 people must approve')).toBeTruthy();
+  expect(info.getByLabelText('D, Invited')).toBeTruthy();
+  await fireEvent.press(info.getByLabelText('Change members'));
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupChange', {
+    groupAddress: 'G',
+  });
+});
+
+it('explains the shortfall below the minimum balance plus the change fee', async () => {
+  mockBalance = 100999n;
+  const v = await mount('info');
+  expect(v.getByLabelText('Change members')).toBeDisabled();
+  expect(
+    v.getByText('The group needs 0.000001 VOI more to change members.')
+  ).toBeTruthy();
 });

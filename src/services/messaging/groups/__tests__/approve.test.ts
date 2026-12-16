@@ -41,7 +41,7 @@ import {
 } from './proposalFixtures';
 import { TransactionRejectedError } from '@/types/network';
 
-import { proposal, changeTx, bigger, rotated } from './changeFixtures';
+import { proposal, changeTx, bigger, rotated, smaller } from './changeFixtures';
 import * as records from '../../chatKeyRecords';
 
 jest.setTimeout(30_000);
@@ -443,3 +443,41 @@ it.each([true, false])(
     expect(sign).not.toHaveBeenCalled();
   }
 );
+
+it('holds a posted change approval outside the fold and prevents duplicate approvals', async () => {
+  const tx = changeTx();
+  rows.push(row(proposal(), 2));
+  sign.mockResolvedValue(signatures([tx], b));
+  const approveMembers = () =>
+    withFreshAuth('approve_group_change', (cap) =>
+      approveChange({ ...input, id: tx.txID() }, cap)
+    );
+  await approveMembers();
+  expect(submit).not.toHaveBeenCalled();
+  await expect(approveMembers()).rejects.toThrow('Already approved');
+  expect(sign).toHaveBeenCalledTimes(1);
+});
+it('holds a local change until discovery and rejects duplicate proposals', async () => {
+  const tx = changeTx();
+  sign.mockResolvedValue(signatures([tx], b));
+  const proposeMembers = () =>
+    withFreshAuth('propose_group_change', (cap) =>
+      proposeChange(
+        {
+          ...input,
+          newList: smaller,
+          params,
+          window: {
+            window: 1,
+            firstValid: params.firstValid,
+            lastValid: params.lastValid,
+          },
+          description: 'Trip',
+        },
+        cap
+      )
+    );
+  await proposeMembers();
+  await expect(proposeMembers()).rejects.toThrow('Proposal already exists');
+  expect(sign).toHaveBeenCalledTimes(1);
+});

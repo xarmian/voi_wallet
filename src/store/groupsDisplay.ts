@@ -6,10 +6,11 @@ import type {
   OpenGroup,
 } from '@/services/messaging/groups/session';
 import type { LocalGroup } from '@/services/messaging/groups/storage';
-import type { GroupNote } from '@/services/messaging/groups/types';
+import type { GroupNote, GroupList } from '@/services/messaging/groups/types';
 
 type Line = Pick<GroupNote, 'txId' | 'sender' | 'round' | 'intra' | 'time'>;
 interface Details {
+  inviter?: string;
   name?: string;
   threshold?: number;
   members?: { account: string; signer: string }[];
@@ -37,18 +38,29 @@ export interface OutgoingMessage {
 
 export type LocalCard = Pick<
   LocalProposal,
-  'view' | 'proposal' | 'status' | 'submittedAt' | 'confirmedAt' | 'maxFee'
->;
+  'view' | 'proposal' | 'submittedAt' | 'confirmedAt' | 'maxFee'
+> & { status: LocalProposal['status'] | 'membersChanged' };
 
 export function proposalDisplay(live: OpenGroup) {
   return {
-    proposals: live.proposals ?? [],
+    proposals: live.allProposals,
     localProposals: Array.from(
       live.localProposals?.values() ?? [],
-      ({ view, proposal, status, submittedAt, confirmedAt, maxFee }) => ({
+      ({
         view,
         proposal,
         status,
+        submittedAt,
+        confirmedAt,
+        maxFee,
+        revision,
+      }): LocalCard => ({
+        view,
+        proposal,
+        status:
+          revision === live.lists.changes.at(-1)?.txId
+            ? status
+            : 'membersChanged',
         submittedAt,
         confirmedAt,
         maxFee,
@@ -64,7 +76,22 @@ export function proposalDisplay(live: OpenGroup) {
 export interface GroupRow extends Details {
   account?: string;
   record?: ReturnType<typeof exportRecord>;
-  proposals: OpenGroup['proposals'];
+  list?: GroupList;
+  historyStatus?: OpenGroup['historyStatus'];
+  membership?: OpenGroup['membership'];
+  alerts: OpenGroup['alerts'];
+  changes: {
+    txId: string;
+    round: number;
+    intra: number;
+    added: string[];
+    removed: string[];
+    threshold: number;
+    size: number;
+  }[];
+  closedOrigin?: boolean;
+  inviteChange?: string;
+  proposals: OpenGroup['allProposals'];
   localProposals: LocalCard[];
   localApprovals: string[];
   pendingApprovals: string[];
@@ -90,13 +117,22 @@ export interface GroupRow extends Details {
   outgoing: OutgoingMessage[];
 }
 
-export function details({ create }: OpenGroup) {
-  const { name, threshold, members } = create.list;
+export function groupRestriction(row: GroupRow | null) {
+  if (row?.historyStatus === 'unchecked') return "Couldn't check this group";
+  if (row?.historyStatus === 'readOnly')
+    return "This group's approvers were changed outside Voi Wallet, so it can't be used here.";
+  if (row?.membership === 'removed')
+    return "You're no longer a member of this group. You can still read what was sent before.";
+}
+
+export function details({ create, lists, inviter }: OpenGroup) {
+  const { name, threshold, members } = lists.current?.list ?? {};
   return {
     name,
     threshold,
+    inviter,
     createdAt: create.note.time,
-    members: members.map(({ account, signer }) => ({ account, signer })),
+    members: members?.map(({ account, signer }) => ({ account, signer })),
   };
 }
 
@@ -122,6 +158,8 @@ export function localRow(
     creator: local.creator,
     createRound: local.createRound,
     messages,
+    alerts: [],
+    changes: [],
     proposals: [],
     pendingApprovals: [],
     localProposals: [],
@@ -150,6 +188,27 @@ export function localRow(
   };
 }
 
+function membershipChanges(live: OpenGroup) {
+  return live.lists.changes.flatMap(({ txId, round, intra }, index) => {
+    const before = live.lists.lists[index]?.list;
+    const after = live.lists.lists[index + 1]?.list;
+    if (!after) return [];
+    const accounts = after.members.map((m) => m.account);
+    const previous = before?.members.map((m) => m.account);
+    return [
+      {
+        txId,
+        round,
+        intra,
+        threshold: after.threshold,
+        size: accounts.length,
+        added: previous ? accounts.filter((a) => !previous.includes(a)) : [],
+        removed: previous?.filter((a) => !accounts.includes(a)) ?? [],
+      },
+    ];
+  });
+}
+
 export function openedRow(
   account: string,
   live: OpenGroup,
@@ -163,7 +222,20 @@ export function openedRow(
     loading: false,
     failed: !!live.proposalReadFailed,
     account,
-    record: exportRecord(live.create),
+    list: live.lists.current?.list,
+    membership: live.membership,
+    historyStatus: live.historyStatus,
+    closedOrigin: !live.lists.lists[0],
+    changes: membershipChanges(live),
+    alerts: live.alerts.map((alert) => ({ ...alert })),
+    inviteChange:
+      live.lists.changes.length &&
+      !live.lists
+        .keysFor(live.keys)
+        .some((k) => k.note.note.startsWith('voi-grp:v1:CwAA'))
+        ? live.lists.changes.at(-1)?.txId
+        : undefined,
+    record: live.lists.current ? exportRecord(live.create) : undefined,
     ...proposalDisplay(live),
     messages: messages
       .map(({ note, text }) => ({
@@ -176,7 +248,11 @@ export function openedRow(
     joins: accepts.map(line).sort(order),
     unreadable: unreadable.map(line).sort(order),
     keyChanges: live.keys
-      .slice(1)
+      .filter(
+        (key) =>
+          key.note.txId !== live.create.note.txId &&
+          !key.note.note?.startsWith('voi-grp:v1:CwAA')
+      )
       .map((key) => line(key.note))
       .sort(order),
     unknown,

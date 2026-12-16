@@ -71,7 +71,9 @@ import type { GroupNote, GroupRing } from './types';
 
 type Transaction = algosdk.indexerModels.Transaction;
 type Session = ReturnType<typeof groupSession>;
+type AlertRead = 'force' | 'auto' | 'skip';
 interface Options {
+  alertRead?: (group: string) => AlertRead;
   known?: ReadonlySet<string>;
   includeUnknown?: boolean;
   refresh?: boolean;
@@ -1026,7 +1028,7 @@ class Reader {
     ]);
   }
 
-  async syncGroup(group: string) {
+  async syncGroup(group: string, alertRead?: Options['alertRead']) {
     const { account, check } = this.session;
     const creates = this.deferredCreates.get(group);
     if (creates) {
@@ -1154,7 +1156,9 @@ class Reader {
           group,
           current.list.members.map((m) => m.account)
         );
-      await refreshAlerts(live, account, () => check(live));
+      const mode = alertRead?.(group) ?? 'auto';
+      if (mode === 'force') live.alertTime = undefined;
+      await refreshAlerts(live, account, () => check(live), mode === 'skip');
     }
     if (live.localProposals.size || live.localApprovals.size) {
       await this.reconcileLocal(live);
@@ -1397,7 +1401,7 @@ async function sync(ring: GroupRing, options: Options, full: boolean) {
           if (priority > i) joined.splice(i, 0, ...joined.splice(priority, 1));
           const results = await Promise.allSettled(
             joined.slice(i, i + 4).map(async (g) => {
-              const live = await reader.syncGroup(g);
+              const live = await reader.syncGroup(g, options.alertRead);
               check(live);
               const local = data.groups[g];
               if (
@@ -1473,8 +1477,14 @@ export const GroupService = {
     sync(ring, options, true),
   syncAccount: (ring: GroupRing, options: Options = {}) =>
     sync(ring, options, false),
-  syncGroup: async (ring: GroupRing, group: string) => {
-    const { result } = await run(ring, (reader) => reader.syncGroup(group));
+  syncGroup: async (
+    ring: GroupRing,
+    group: string,
+    alertRead?: Options['alertRead']
+  ) => {
+    const { result } = await run(ring, (reader) =>
+      reader.syncGroup(group, alertRead)
+    );
     return result;
   },
 };
@@ -1482,7 +1492,8 @@ export const GroupService = {
 async function refreshAlerts(
   live: OpenGroup,
   account: string,
-  check: () => void
+  check: () => void,
+  skipRead = false
 ) {
   const binding = live.lists.current;
   if (!binding) return;
@@ -1495,7 +1506,7 @@ async function refreshAlerts(
     )
       for (const { after } of p.view.updated)
         waiting.set(after.account, p.view.id);
-  if (live.alertTime && Date.now() - live.alertTime < 300000) {
+  if (skipRead || (live.alertTime && Date.now() - live.alertTime < 300000)) {
     for (const alert of live.alerts)
       alert.proposalId = waiting.get(alert.account);
     return;
@@ -1536,6 +1547,7 @@ async function refreshAlerts(
     );
     check();
   }
+  if (live.lists.current !== binding) return;
   live.alerts = memberAlerts(binding.list, account, checks, waiting);
   live.alertTime = Date.now();
 }

@@ -36,14 +36,17 @@ import {
   rejectProposal,
   withdrawProposal,
 } from '@/services/messaging/groups/approve';
-import type { ProposalState } from '@/services/messaging/groups/proposals';
+import { checkSend } from '@/services/messaging/groups/sendReads';
+import { sendGroupInvites } from '@/services/messaging/groups/send';
+import { ChangeLines } from './ChangeLines';
+import type { AnyState } from '@/services/messaging/groups/proposals';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
 import type { AccountBalance } from '@/types/wallet';
 import { getTransactionUrl } from '@/utils/blockExplorer';
 
 interface Props {
-  state: ProposalState | GroupRow['localProposals'][number];
+  state: AnyState | GroupRow['localProposals'][number];
   row: GroupRow;
   address: string;
   name: (address: string) => string;
@@ -82,7 +85,11 @@ export function ProposalCard({
     return () => clearTimeout(timer);
   }, [waitingSince]);
   const { group } = row;
-  const open = status === 'waiting' || status === 'scheduled';
+  const actionable =
+    row.membership === 'member' &&
+    row.historyStatus === 'ok' &&
+    status !== 'membersChanged';
+  const open = actionable && (status === 'waiting' || status === 'scheduled');
   const clock = useProposalWindow(
     view,
     row.proposalRound,
@@ -102,6 +109,7 @@ export function ProposalCard({
   const pending = row.pendingApprovals.includes(view.id);
   const canWithdraw =
     !!synced &&
+    status !== 'changed' &&
     address === proposer &&
     !['withdrawn', 'expired', 'sent'].includes(status);
 
@@ -202,13 +210,55 @@ export function ProposalCard({
       setBusy(false);
     }
   }
+  async function invite(maxFee?: bigint) {
+    const active = signal.current;
+    if (!active || active.aborted || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      if (maxFee === undefined) {
+        const plan = await checkSend(address, group, 0);
+        if (active.aborted) return;
+        if (!plan.first && !plan.invites.length) {
+          void useGroupsStore.getState().refresh();
+          return;
+        }
+        const fee = plan.quote.total - plan.message;
+        Alert.alert(
+          'Send invites',
+          `Network fee: ${voi(fee)}. This sends the group key and invites without another review.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Send invites',
+              onPress: () => {
+                if (!active.aborted) void invite(fee);
+              },
+            },
+          ]
+        );
+      } else {
+        await sendGroupInvites(address, group, maxFee);
+        if (!active.aborted) void useGroupsStore.getState().refresh();
+      }
+    } catch (error) {
+      if (!active.aborted) paymentError(error);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
   const copy = {
+    changed: 'Members changed.',
+    membersChanged: 'Members changed before this was sent. Propose again.',
     posting: 'Posting proposal...',
     failed: "Couldn't post this proposal.",
     waiting: `${(row.threshold ?? 0) - (synced?.approvals.size ?? 1)} more needed`,
     scheduled: `Approved. ${clock.range} if someone in the group has the app open.`,
     checking:
-      "Checking a withdrawal. This payment won't be sent until that's done.",
+      view.kind === 'change'
+        ? "Checking a withdrawal. This change won't be sent until that's done."
+        : "Checking a withdrawal. This payment won't be sent until that's done.",
     sending: 'Sending...',
     sent: 'Sent',
     notSent: 'Not sent: ' + synced?.reason,
@@ -220,9 +270,15 @@ export function ProposalCard({
     <View style={styles.wrap}>
       <View style={styles.card}>
         <Text style={styles.muted}>{name(proposer)} proposed</Text>
-        <Text style={styles.heading}>{paymentAmount(view, balance)}</Text>
-        {view.kind !== 'optIn' && (
-          <Text style={styles.body}>To {name(view.receiver)}</Text>
+        {view.kind === 'change' ? (
+          <ChangeLines view={view} name={name} />
+        ) : (
+          <>
+            <Text style={styles.heading}>{paymentAmount(view, balance)}</Text>
+            {view.kind !== 'optIn' && (
+              <Text style={styles.body}>To {name(view.receiver)}</Text>
+            )}
+          </>
         )}
         {!!proposal.description && (
           <Text style={styles.body}>
@@ -259,6 +315,11 @@ export function ProposalCard({
           })}
         </View>
         <Text style={styles.status}>{copy}</Text>
+        {status === 'changed' && view.kind === 'change' && (
+          <Text style={styles.body}>
+            {view.threshold[1]} of {view.size[1]} must approve
+          </Text>
+        )}
         {local && delayed && (
           <Text style={styles.muted}>Still waiting for the network...</Text>
         )}
@@ -277,79 +338,97 @@ export function ProposalCard({
         {open && reason && reason !== 'approved' && (
           <Text style={styles.body}>{approvalCopy[reason]}</Text>
         )}
-        <View style={styles.row}>
-          {local?.status === 'failed' && (
-            <GlassButton
-              label="Try again"
-              onPress={() =>
-                void retryProposal({
-                  account: address,
-                  group,
-                  id: view.id,
-                  signal: signal.current,
-                })
-              }
-            />
-          )}
-          {(local?.status === 'failed' ||
-            (local?.status === 'posting' && delayed)) && (
-            <GlassButton
-              label="Discard"
-              variant="secondary"
-              onPress={() =>
-                discardProposal({ account: address, group, id: view.id })
-              }
-            />
-          )}
-          {synced && open && !reason && (
-            <GlassButton
-              label={pending ? 'Send approval again' : 'Approve'}
-              disabled={busy || synced.unconfirmedWithdraw}
-              onPress={() =>
-                navigation.navigate('GroupProposalReview', {
-                  groupAddress: group,
-                  mode: 'approve',
-                  proposalId: view.id,
-                })
-              }
-            />
-          )}
-          {synced && open && !synced.rejects.has(address) && (
-            <GlassButton
-              label="Reject"
-              variant="secondary"
-              disabled={busy}
-              onPress={() => void prepare(false)}
-            />
-          )}
-          {canWithdraw && (
-            <GlassButton
-              label="Withdraw"
-              variant="ghost"
-              disabled={busy}
-              onPress={() => void prepare(true)}
-            />
-          )}
-          {again && !approvalReason && (
-            <GlassButton
-              label="Propose again"
-              onPress={() =>
-                navigation.navigate('GroupPropose', { groupAddress: group })
-              }
-            />
-          )}
-          {status === 'sent' && (
-            <GlassButton
-              label="View in explorer"
-              variant="secondary"
-              onPress={() =>
-                void Linking.openURL(
-                  getTransactionUrl(view.id, messagingNetworkId())
-                ).catch(() => Alert.alert("Couldn't open the explorer."))
-              }
-            />
-          )}
-        </View>
+        {actionable && (
+          <View style={styles.row}>
+            {status === 'changed' &&
+              view.kind === 'change' &&
+              view.added.length > 0 &&
+              row.inviteChange === view.id && (
+                <GlassButton
+                  label="Send invites"
+                  disabled={busy}
+                  onPress={() => void invite()}
+                />
+              )}
+            {local?.status === 'failed' && (
+              <GlassButton
+                label="Try again"
+                onPress={() =>
+                  void retryProposal({
+                    account: address,
+                    group,
+                    id: view.id,
+                    signal: signal.current,
+                  }).catch((error) => paymentError(error))
+                }
+              />
+            )}
+            {(local?.status === 'failed' ||
+              (local?.status === 'posting' && delayed)) && (
+              <GlassButton
+                label="Discard"
+                variant="secondary"
+                onPress={() =>
+                  discardProposal({ account: address, group, id: view.id })
+                }
+              />
+            )}
+            {synced && open && !reason && (
+              <GlassButton
+                label={pending ? 'Send approval again' : 'Approve'}
+                disabled={busy || synced.unconfirmedWithdraw}
+                onPress={() =>
+                  navigation.navigate('GroupProposalReview', {
+                    groupAddress: group,
+                    mode: 'approve',
+                    proposalId: view.id,
+                  })
+                }
+              />
+            )}
+            {synced && open && !synced.rejects.has(address) && (
+              <GlassButton
+                label="Reject"
+                variant="secondary"
+                disabled={busy}
+                onPress={() => void prepare(false)}
+              />
+            )}
+            {canWithdraw && (
+              <GlassButton
+                label="Withdraw"
+                variant="ghost"
+                disabled={busy}
+                onPress={() => void prepare(true)}
+              />
+            )}
+            {again && !approvalReason && (
+              <GlassButton
+                label="Propose again"
+                onPress={() =>
+                  view.kind === 'change'
+                    ? navigation.navigate('GroupChange', {
+                        groupAddress: group,
+                      })
+                    : navigation.navigate('GroupPropose', {
+                        groupAddress: group,
+                      })
+                }
+              />
+            )}
+            {status === 'sent' && (
+              <GlassButton
+                label="View in explorer"
+                variant="secondary"
+                onPress={() =>
+                  void Linking.openURL(
+                    getTransactionUrl(view.id, messagingNetworkId())
+                  ).catch(() => Alert.alert("Couldn't open the explorer."))
+                }
+              />
+            )}
+          </View>
+        )}
       </View>
       {synced &&
         [...synced.rejects].map(([member, reply]) => (

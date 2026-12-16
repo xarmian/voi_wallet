@@ -67,7 +67,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
   const name = useMemberNames(
     ready
       ? [
-          ...(invite ? [invite.creator] : []),
+          ...(invite ? [invite.creator, invite.inviter ?? invite.creator] : []),
           ...(invite?.members ?? []).map((m) => m.account),
           ...(check?.kind === 'rejected' && check.account
             ? [check.account]
@@ -89,13 +89,13 @@ function GroupInvite({ group, address, ready }: GroupProps) {
         navigation.replace('GroupChat', { groupAddress: group });
         return;
       }
-      const { startInbox, stopInbox } = useGroupsStore.getState();
-      const release = holdPoll('inbox', stopInbox);
+      const store = useGroupsStore.getState();
+      const release = holdPoll('inbox', store.stopInbox);
       let active = true;
       const done = () => {
         if (active) setLoaded(attempt);
       };
-      void startInbox(address).then(done, done);
+      void store.startInbox(address).then(done, done);
       return () => {
         active = false;
         release();
@@ -200,7 +200,11 @@ function GroupInvite({ group, address, ready }: GroupProps) {
             data={invite}
             address={address}
             name={name}
-            title={`${creator} invited you to ${invite.name ?? 'a group'}`}
+            title={
+              invite.inviter && invite.name && invite.members
+                ? `${name(invite.inviter)} added you to ${invite.name} (${invite.threshold} of ${invite.members.length} approve)`
+                : `${creator} invited you to ${invite.name ?? 'a group'}`
+            }
             status={(account) =>
               check?.kind === 'allowed' && check.changed.includes(account)
                 ? 'Changed signing key'

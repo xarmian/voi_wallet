@@ -6,6 +6,7 @@ type Item = { id: string } & (
       kind: 'proposal';
       state: GroupRow['proposals'][number] | GroupRow['localProposals'][number];
     }
+  | { kind: 'changed'; change: GroupRow['changes'][number] }
   | { kind: 'message'; message: Message; sender: string }
   | { kind: 'created' | 'joined' | 'updated'; sender: string }
   | { kind: 'unreadable'; count: number }
@@ -15,6 +16,11 @@ type Event = { round: number; intra: number; item: Item };
 
 export function groupTimeline(row: GroupRow, address: string) {
   const events: Event[] = [];
+  for (const change of row.changes)
+    events.push({
+      ...change,
+      item: { kind: 'changed', id: 'changed-' + change.txId, change },
+    });
   for (const state of row.proposals)
     events.push({
       round: state.note.round,
@@ -55,9 +61,9 @@ export function groupTimeline(row: GroupRow, address: string) {
       item: { kind: 'unreadable', id: missed.txId, count: 1 },
     });
   events.sort((a, b) => a.round - b.round || a.intra - b.intra);
-  const lines: Item[] = [
-    { kind: 'created', id: 'created', sender: row.creator },
-  ];
+  const lines: Item[] = row.closedOrigin
+    ? []
+    : [{ kind: 'created', id: 'created', sender: row.creator }];
   for (const { item } of events) {
     const last = lines.at(-1);
     if (item.kind === 'unreadable' && last?.kind === 'unreadable') last.count++;

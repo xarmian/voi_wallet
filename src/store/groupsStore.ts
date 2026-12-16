@@ -52,7 +52,7 @@ interface GroupsState {
   lastError: string | null;
   startInbox(account: string): Promise<void>;
   stopInbox(): void;
-  openGroup: GroupAction;
+  openGroup(group: string, monitorAlerts?: boolean): Promise<void>;
   closeGroup(group: string): void;
   refresh(): Promise<void>;
   openUnknownInvites(): Promise<void>;
@@ -115,6 +115,8 @@ interface Owner {
   interval?: number;
   setupUntil?: number;
   focus?: string;
+  alertTimer?: Timer;
+  forceAlerts?: boolean;
   running?: { request: Request; group?: string; done: Promise<void> };
   retryAt: number;
   delay: number;
@@ -376,10 +378,18 @@ async function sync(o: Owner, request: Request, group?: string) {
     display(o, saved);
     const ring = await keyRing(o);
     online(o);
-    // A thread read requires a saved membership. Only account discovery
-    // can find a newly confirmed creation and verify its members.
+    // Consume the request only when the reader actually reaches this group.
+    const alertRead = (address: string) => {
+      if (!current(o) || o.focus !== address) return 'skip' as const;
+      if (o.forceAlerts) {
+        o.forceAlerts = false;
+        return 'force' as const;
+      }
+      return o.alertTimer ? ('auto' as const) : ('skip' as const);
+    };
+    // Only account discovery can find a newly confirmed creation.
     if (group && saved.groups[group]?.state === 'joined') {
-      const live = await GroupService.syncGroup(ring, group);
+      const live = await GroupService.syncGroup(ring, group, alertRead);
       check(o);
       if (!live.revoked) show(o, live, saved.groups[group]);
     } else {
@@ -390,6 +400,7 @@ async function sync(o: Owner, request: Request, group?: string) {
         refresh: request === 'refresh' || !!group,
         includeUnknown: request === 'unknown',
         deferDiscovery,
+        alertRead,
         focusedGroup: () => o.focus,
         onGroup: (live, local) => show(o, live, local),
         onInvite: (live) => {
@@ -624,18 +635,33 @@ export const useGroupsStore = create<GroupsState>(() => ({
     }
   },
   // A mounted screen calls its start action again after unlock.
-  async openGroup(group) {
+  async openGroup(group, monitorAlerts = true) {
     const o = adopt();
     if (!o) return;
-    if (o.focus === group) return o.running?.done;
+    if (o.focus === group && !!o.alertTimer === monitorAlerts)
+      return o.running?.done;
+    clearInterval(o.alertTimer);
+    o.alertTimer = monitorAlerts
+      ? setInterval(() => {
+          if (!current(o) || o.focus !== group) return;
+          o.forceAlerts = true;
+          void requestSync(o, 'thread');
+        }, 5 * 60000)
+      : undefined;
+    o.forceAlerts = true;
     o.focus = group;
     o.setupUntil = get().groups[group] ? undefined : Date.now() + 60000;
     pollThread(o);
-    return requestSync(o, 'thread');
+    const running = o.running;
+    await requestSync(o, 'thread');
+    if (running && current(o) && o.focus === group && o.forceAlerts)
+      await requestSync(o, 'thread');
   },
   closeGroup(group) {
     if (owner?.focus === group) {
       clearInterval(owner.thread);
+      clearInterval(owner.alertTimer);
+      owner.alertTimer = undefined;
       owner.thread = undefined;
       owner.focus = undefined;
     }
@@ -703,6 +729,7 @@ onGroupSessionCleared((account) => {
   owner = undefined;
   clearInterval(old.inbox);
   clearInterval(old.thread);
+  clearInterval(old.alertTimer);
   old.expires.forEach((timer) => clearTimeout(timer));
   old.sends.clear();
   useGroupsStore.setState(empty());
