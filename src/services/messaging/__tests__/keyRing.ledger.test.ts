@@ -47,6 +47,7 @@ jest.mock('@/services/secure/keyManager', () => ({
 jest.mock('../ledgerChatKeyCache', () => ({
   readLedgerChatKey: (...args: unknown[]) => mockRead(...args),
   hasLedgerChatKey: async (...args: unknown[]) => !!(await mockRead(...args)),
+  ledgerChatKeyGeneration: () => 0,
   writeLedgerChatKey: async () => {},
 }));
 beforeEach(() => {

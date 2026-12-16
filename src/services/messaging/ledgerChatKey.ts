@@ -20,7 +20,10 @@ import {
 } from './chatKeys';
 import { newestValidRegistration, readChatKeyRecords } from './chatKeyRecords';
 import { MessagingKeyUnavailableError } from './keyRegistry';
-import { writeLedgerChatKey } from './ledgerChatKeyCache';
+import {
+  ledgerChatKeyGeneration,
+  writeLedgerChatKey,
+} from './ledgerChatKeyCache';
 import { awaitedRegistration } from './registration';
 
 // These strings and the field order determine the key on every device.
@@ -105,6 +108,7 @@ export async function requestLedgerChatKey({
   ledger: LedgerAccountMetadata;
   signal?: AbortSignal;
 }): Promise<RingKey> {
+  const generation = ledgerChatKeyGeneration(account);
   const epoch = wipeEpoch();
   let locked = !AppLockSignal.isUnlocked();
   const check = () => {
@@ -160,7 +164,7 @@ export async function requestLedgerChatKey({
     }
     check();
     try {
-      await writeLedgerChatKey(account, auth, key.secretKey);
+      await writeLedgerChatKey(account, auth, key.secretKey, generation);
     } catch (error) {
       console.warn('Ledger chat key cache write failed', errorKind(error));
     }

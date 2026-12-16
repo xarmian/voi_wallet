@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha256';
-import { concatBytes, utf8ToBytes } from '@noble/hashes/utils';
+import { bytesToHex, concatBytes, utf8ToBytes } from '@noble/hashes/utils';
 import { secureStorage } from '@/platform';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { WRITE_TIMEOUT_MS } from '@/services/secure/boundedWrites';
@@ -26,6 +26,11 @@ const VERSION = 1;
 const LIMIT = 12;
 const RECORD_BYTES = 64;
 const hash = (value: string) => sha256(utf8ToBytes(value)).subarray(0, 16);
+const generations = new Map<string, number>();
+export function ledgerChatKeyGeneration(account: string): number {
+  return generations.get(bytesToHex(hash(account))) ?? 0;
+}
+
 const identity = (account: string, auth: string) =>
   concatBytes(hash(account), hash(auth + '|' + LEDGER_CHAT_METHOD));
 const bounded = <T>(operation: Promise<T>) =>
@@ -117,11 +122,17 @@ function serialize(action: () => Promise<void>) {
 }
 
 /** A write replaces one (account, auth) pair. A deletion removes the whole account. */
-function update(account: string, add?: { auth: string; secret: Uint8Array }) {
+function update(
+  account: string,
+  add?: { auth: string; secret: Uint8Array; generation: number }
+) {
+  const stale = () =>
+    add && add.generation !== ledgerChatKeyGeneration(account);
   const epoch = wipeEpoch();
   const vault = SessionKeyVault.currentEpoch();
   return serialize(async () => {
-    if (wipedSince(epoch) || (add && !available(epoch, vault))) return;
+    if (stale() || wipedSince(epoch) || (add && !available(epoch, vault)))
+      return;
     let bytes: Uint8Array;
     try {
       bytes = await load();
@@ -173,6 +184,7 @@ function update(account: string, add?: { auth: string; secret: Uint8Array }) {
       bytes.fill(0);
       plaintext?.fill(0);
     }
+    if (stale()) return;
     if (available(epoch, vault))
       await bounded(secureStorage.setItem(LEDGER_CHAT_STORAGE_KEY, value));
     else if (!add && !wipedSince(epoch))
@@ -182,10 +194,14 @@ function update(account: string, add?: { auth: string; secret: Uint8Array }) {
 export function writeLedgerChatKey(
   account: string,
   auth: string,
-  secret: Uint8Array
+  secret: Uint8Array,
+  generation: number
 ): Promise<void> {
-  return update(account, { auth, secret });
+  return update(account, { auth, secret, generation });
 }
 export function forgetLedgerChatKeys(account: string): Promise<void> {
+  // Invalidate pending unlocks before the deletion joins the storage queue.
+  const id = bytesToHex(hash(account));
+  generations.set(id, (generations.get(id) ?? 0) + 1);
   return update(account);
 }

@@ -35,6 +35,7 @@ jest.mock('@/services/secure/keyManager', () => ({
   },
 }));
 jest.mock('../ledgerChatKeyCache', () => ({
+  ledgerChatKeyGeneration: () => 7,
   writeLedgerChatKey: (...args: unknown[]) => mockWrite(...args),
 }));
 jest.mock('../registration', () => ({
@@ -133,7 +134,7 @@ async function succeeds(count: number) {
   const key = await request();
   expect(key.pk).toBe(pk);
   expect(mockSign).toHaveBeenCalledTimes(count);
-  expect(mockWrite).toHaveBeenCalledWith(b.addr, auth, key.secretKey);
+  expect(mockWrite).toHaveBeenCalledWith(b.addr, auth, key.secretKey, 7);
   expect(key.secretKey.some(Boolean)).toBe(true);
   key.secretKey.fill(0);
 }
