@@ -1,8 +1,15 @@
 import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from '../messagingNetwork';
+import { listSigner } from './changeShape';
 import type { AcceptedCreate } from './trust';
 
-export function exportRecord({ list, note }: AcceptedCreate) {
+export function exportRecord({
+  list: original,
+  note,
+  history,
+}: AcceptedCreate) {
+  const list = history?.current?.list ?? original;
+  const signer = list.members.length ? listSigner(list) : undefined;
   const { genesisId, genesisHash } = getNetworkConfig(messagingNetworkId());
   const members = list.members.map(({ account, signer }) => ({
     account,
@@ -10,7 +17,9 @@ export function exportRecord({ list, note }: AcceptedCreate) {
   }));
   const record = {
     format: 'voi-group-record',
-    version: 1,
+    version: 2,
+    ...(signer && signer !== note.receiver ? { authAddress: signer } : {}),
+    changes: history?.changes.map(({ round, txId }) => ({ round, txId })) ?? [],
     network: genesisId,
     genesisHash,
     address: note.receiver,

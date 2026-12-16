@@ -1,0 +1,440 @@
+import {
+  chain,
+  history,
+  known,
+  rows,
+  row,
+  readSigner,
+  search,
+  disk,
+} from './reads';
+import { NetworkService } from '@/services/network';
+import {
+  a,
+  b,
+  c,
+  auth,
+  bytes,
+  chat,
+  creation,
+  key,
+  list,
+  member,
+  outsider,
+  payment,
+  ring,
+  update,
+} from './fixtures';
+import { bodies, carried, group, params } from './proposalFixtures';
+import {
+  addressOf,
+  changeTx,
+  firstKey,
+  proposal,
+  rekey,
+  sealedNote,
+  smaller,
+  threshold,
+} from './changeFixtures';
+import { GroupService } from '..';
+import { clearGroupSession, groupSession } from '../session';
+import { readGroup, saveGroup, readJoinedGroups } from '../storage';
+import { GROUP_PREFIX } from '../groupFile';
+import { encodeNote } from '../codec';
+import { exportRecord } from '../exportRecord';
+import { addKeyUpdates } from '../updates';
+import * as proofs from '../../txnProof';
+import { keyToSendUnder } from '../sendKey';
+import { newestKey } from '../trust';
+import algosdk from 'algosdk';
+import type { GroupList } from '../types';
+import { memberAlerts } from '../members';
+
+jest.setTimeout(30000);
+const submit = jest.fn();
+function signer(next: GroupList) {
+  readSigner.mockImplementation(async (address) =>
+    address === group
+      ? { isRekeyed: true, authAddress: addressOf(next) }
+      : { isRekeyed: false }
+  );
+}
+beforeEach(async () => {
+  const service = NetworkService.getInstance();
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    ...service,
+    getSuggestedParams: async () => params,
+    submitTransaction: submit,
+  } as unknown as NetworkService);
+});
+afterEach(() => {
+  clearGroupSession();
+  jest.restoreAllMocks();
+});
+async function setup() {
+  const fixture = await history();
+  await GroupService.discover(ring, known);
+  return fixture;
+}
+const sync = () => GroupService.syncGroup(ring, group);
+function install(next = smaller) {
+  chain.push(proposal(next), rekey(list, next), firstKey(next));
+  signer(next);
+}
+it('checks both changes even when the signer returns to its original address', async () => {
+  await setup();
+  install();
+  chain.push(rekey(smaller, list, 40), firstKey(list, 41, bytes(18)));
+  signer(list);
+  const live = await sync();
+  expect(live.historyStatus).toBe('ok');
+  expect(live.lists.listAt(30, 2)?.list).toEqual(list);
+  expect(live.lists.listAt(30, 3)?.list).toEqual(smaller);
+  expect(live.lists.listAt(40, 3)?.list).toEqual(list);
+  search.mockClear();
+  await sync();
+  expect(search).toHaveBeenCalledWith(
+    expect.objectContaining({ address: group, rekey: true, min: 40 })
+  );
+  clearGroupSession();
+  expect(live.lists.changes).toHaveLength(0);
+});
+it.each([
+  'wrong preimage',
+  'forged row',
+  'wrong lease',
+  'closed list',
+  'different node signer',
+  'failed read',
+])('blocks writes after a %s', async (reason) => {
+  await setup();
+  const tx =
+    reason === 'wrong preimage'
+      ? rekey(threshold)
+      : rekey(
+          list,
+          smaller,
+          30,
+          group,
+          reason === 'wrong lease'
+            ? changeTx(smaller, { lease: bytes(2) })
+            : undefined
+        );
+  if (reason === 'forged row')
+    tx.signature!.multisig!.subsignature![0].signature![1] ^= 1;
+  chain.push(tx);
+  if (reason !== 'closed list') chain.push(firstKey());
+  if (reason !== 'different node signer') signer(smaller);
+  if (reason === 'failed read') readSigner.mockRejectedValue(Error('offline'));
+  const live = await sync();
+  expect(live.historyStatus).toBe(
+    reason === 'failed read' ? 'unchecked' : 'readOnly'
+  );
+  if (reason === 'forged row' || reason === 'wrong preimage')
+    expect(live.lists.changes).toHaveLength(0);
+});
+it('keeps only earlier messages from removed senders and rejects old keys and old contexts', async () => {
+  await setup();
+  install();
+  const text = (n: number) => Uint8Array.of(0, n);
+  const notes = [
+    sealedNote(5, text(65), 27, list, key, c),
+    sealedNote(5, text(66), 32, smaller, bytes(17), c),
+    sealedNote(5, text(67), 33, smaller, key),
+    sealedNote(5, text(68), 34, smaller, bytes(17), a, group, a, list),
+    sealedNote(5, text(69), 35, smaller, bytes(17)),
+  ];
+  rows.push(...notes.map((tx, i) => row(tx, i + 1)));
+  const live = await sync();
+  expect(live.messages.map((m) => m.text)).toEqual(['A', 'E']);
+  expect(live.unreadable.map((m) => m.txId)).toEqual([
+    notes[2].id,
+    notes[3].id,
+  ]);
+});
+it('accepts only signed members notes in force from the indexer and sends under the newest', async () => {
+  await setup();
+  install();
+  const latest = firstKey(smaller, 37, bytes(21));
+  chain.push(
+    firstKey(smaller, 29),
+    firstKey(threshold, 35),
+    firstKey(smaller, 36, bytes(20), group, b),
+    latest
+  );
+  rows.push(row(firstKey(smaller, 38, bytes(22)), 1));
+  const live = await sync();
+  expect(live.keys.map((k) => k.note.txId)).toEqual([
+    live.create.note.txId,
+    firstKey().id,
+    latest.id,
+  ]);
+  const newest = newestKey(live.keys);
+  expect(
+    newest.kind === 'opened' &&
+      keyToSendUnder(newest, new Map([[a.addr, a.addr]]))
+  ).toBeTruthy();
+});
+it('stops a waiting payment when the list changes', async () => {
+  const { create } = await setup();
+  rows.push(row(carried(create, bodies()[0]), 1));
+  install();
+  expect((await sync()).allProposals[0].status).toBe('membersChanged');
+  expect(submit).not.toHaveBeenCalled();
+});
+it('credits competing changes to their original list and marks only the confirmed one changed', async () => {
+  await setup();
+  install();
+  for (const next of [smaller, threshold]) {
+    const tx = changeTx(next);
+    const sig = bodies([tx])[1];
+    rows.push(
+      row(proposal(next), rows.length + 1),
+      row(
+        sealedNote(
+          7,
+          Uint8Array.of(...sig.proposalId, ...sig.signatures[0]),
+          27,
+          list,
+          key,
+          b
+        ),
+        rows.length + 2
+      )
+    );
+  }
+  const live = await sync();
+  expect(live.changeProposals.map((p) => [p.status, p.approvals.size])).toEqual(
+    [
+      ['changed', 2],
+      ['membersChanged', 2],
+    ]
+  );
+  expect(submit).not.toHaveBeenCalled();
+});
+it('rebuilds version two files and retains the change independently of the last thousand notes', async () => {
+  const { create } = await setup();
+  const path = GROUP_PREFIX + group;
+  disk.set(path, JSON.stringify({ ...JSON.parse(disk.get(path)!), v: 2 }));
+  clearGroupSession();
+  search.mockClear();
+  chain.push(rekey(), proposal());
+  signer(smaller);
+  rows.push(row(proposal(), 1));
+  await sync();
+  expect(search.mock.calls.some(([q]) => q.prefix === 'voi-grp:v1:AQAA')).toBe(
+    true
+  );
+  const saved = await readGroup(group);
+  expect(saved?.file).toMatchObject({
+    v: 3,
+    changes: [{ proposal: { txId: proposal().id } }],
+    listNotes: [],
+  });
+  await saveGroup(
+    create.note,
+    [],
+    Array.from({ length: 1000 }, (_, i) => ({
+      ...create.note,
+      round: 50 + i,
+      txId: String(i),
+      note: 'voi-grp:v1:DAAA',
+    })),
+    { id: null, round: null }
+  );
+  const proposalId = proposal().id;
+  expect(
+    (await readGroup(group))?.notes.some((n) => n.txId === proposalId)
+  ).toBe(false);
+  clearGroupSession();
+  chain.splice(
+    chain.findIndex((tx) => tx.id === proposalId),
+    1
+  );
+  expect((await sync()).lists.current?.list).toEqual(smaller);
+  expect(disk.get(path)).not.toContain(list.name);
+});
+it('exports the current signer and change IDs', async () => {
+  await setup();
+  install();
+  const live = await sync();
+  const { record } = exportRecord(live.create);
+  const { version, threshold, signers } = record.multisig;
+  expect(record.authAddress).toBe(addressOf(smaller));
+  expect(
+    algosdk.multisigAddress({ version, threshold, addrs: signers }).toString()
+  ).toBe(record.authAddress);
+  expect(record.changes).toEqual([{ round: 30, txId: rekey().id }]);
+});
+it('excludes a removed account from push and treats a subsequent closed list as read-only', async () => {
+  await setup();
+  const next = {
+    ...list,
+    members: [list.members[0], list.members[2]],
+    threshold: 1,
+  };
+  install(next);
+  let live = await sync();
+  expect(live.membership).toBe('removed');
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+  chain.push(rekey(next, threshold, 40));
+  signer(threshold);
+  live = await sync();
+  expect(live.historyStatus).toBe('readOnly');
+});
+it('restores membership from an old accept signed before two key changes', async () => {
+  const old = {
+    ...list,
+    members: [
+      list.members[0],
+      { ...member(b, 4), signer: outsider.addr },
+      list.members[2],
+    ],
+    threshold: 1,
+  };
+  const address = addressOf(old);
+  const { invite, candidate } = creation(old);
+  const tx = candidate();
+  const accept = sealedNote(
+    4,
+    new Uint8Array(),
+    22,
+    old,
+    key,
+    b,
+    address,
+    outsider
+  );
+  chain.push(invite, tx, accept);
+  readSigner.mockImplementation(async (address) =>
+    address === b.addr
+      ? { isRekeyed: true, authAddress: a.addr }
+      : { isRekeyed: false }
+  );
+  expect(
+    (await GroupService.discover(ring, known)).account.groups[address].state
+  ).toBe('invited');
+  clearGroupSession();
+  disk.clear();
+  const next = {
+    ...list,
+    members: [list.members[0], member(b, 14), list.members[2]],
+  };
+  chain.push(
+    rekey(old, next, 30, address),
+    firstKey(next, 31, bytes(17), address)
+  );
+  readSigner.mockImplementation(async (x) =>
+    x === address
+      ? { isRekeyed: true, authAddress: addressOf(next) }
+      : { isRekeyed: false }
+  );
+  const fresh = { ...ring, current: chat(14), previous: [ring.current] };
+  expect(
+    (await GroupService.discover(fresh, known)).account.groups[address].state
+  ).toBe('joined');
+});
+it.each(['open', 'unconfirmed', 'removed', 'closed after addition'])(
+  'discovers an added member with earlier closed history when the newest list is %s',
+  async (mode) => {
+    const first = { ...smaller, threshold: 1 };
+    const address = addressOf(first);
+    const added = { ...ring, accountAddress: c.addr, current: chat(9) };
+    const invite = payment(
+      encodeNote({ type: 3, group: address }),
+      c.addr,
+      a.addr,
+      a,
+      44
+    );
+    chain.push(
+      creation(first).candidate(),
+      rekey(first, smaller, 30, address),
+      firstKey(smaller, 31, bytes(17), address),
+      invite,
+      firstKey(list, 41, bytes(18), address)
+    );
+    if (mode !== 'unconfirmed') chain.push(rekey(smaller, list, 40, address));
+    const removed = mode === 'removed';
+    if (removed || mode === 'closed after addition')
+      chain.push(rekey(list, smaller, 50, address));
+    if (removed) chain.push(proposal(smaller, list, 45, bytes(18), address));
+    const next = mode === 'open' ? list : smaller;
+    readSigner.mockImplementation(async (x) =>
+      x === address
+        ? { isRekeyed: true, authAddress: addressOf(next) }
+        : { isRekeyed: false }
+    );
+    const result = await GroupService.discover(added, known);
+    expect(result.failed).toEqual([]);
+    const live = groupSession(added).get(address);
+    if (mode !== 'open') {
+      expect(
+        search.mock.calls.some(
+          ([q]) => q.address === address && q.prefix === 'voi-grp:v1:CwAA'
+        )
+      ).toBe(true);
+      expect(result.known).not.toContain(address);
+      if (mode === 'closed after addition')
+        expect(live?.historyStatus).toBe('readOnly');
+      return;
+    }
+    expect(result.known).toContain(address);
+    expect(live?.inviter).toBe(a.addr);
+    expect(live?.lists.listAt(39, 0)).toBeUndefined();
+    expect(live?.historyStatus).toBe('ok');
+    chain.push(
+      sealedNote(4, new Uint8Array(), 46, list, bytes(18), c, address)
+    );
+    rows.push(
+      row(
+        sealedNote(5, Uint8Array.of(0, 65), 34, smaller, bytes(17), a, address),
+        1
+      ),
+      row(
+        sealedNote(5, Uint8Array.of(0, 66), 47, list, bytes(18), a, address),
+        2
+      )
+    );
+    clearGroupSession();
+    disk.clear();
+    chain.splice(chain.indexOf(invite), 1);
+    expect(
+      (await GroupService.discover(added, known)).account.groups[address].state
+    ).toBe('joined');
+    expect(
+      (await GroupService.syncGroup(added, address)).messages.map((m) => m.text)
+    ).toEqual(['B']);
+  }
+);
+it('rechecks refused update signatures only when either signer changes', async () => {
+  const { create } = await setup();
+  const session = groupSession(ring),
+    live = session.get(group)!;
+  const check = jest.spyOn(proofs, 'checkPaymentSignature');
+  const tx = update(create).txn(outsider);
+  await addKeyUpdates(session, live, [tx], auth);
+  await addKeyUpdates(session, live, [tx], auth);
+  expect(check).toHaveBeenCalledTimes(1);
+  await addKeyUpdates(session, live, [tx], async () => b.addr);
+  expect(check).toHaveBeenCalledTimes(3);
+  const initial = live.lists.current!;
+  initial.list.members[0].signer = c.addr;
+  await addKeyUpdates(session, live, [tx], async () => b.addr);
+  expect(check).toHaveBeenCalledTimes(5);
+});
+it.each(['ok', 'changed', 'cantApprove', 'noChatKey', 'self'] as const)(
+  'returns the %s member alert',
+  (kind) => {
+    const account = kind === 'self' ? a.addr : b.addr;
+    const authAddress = kind === 'ok' ? a.addr : outsider.addr;
+    const state = {
+      authAddress,
+      canApprove: kind !== 'cantApprove',
+      chatKey: kind === 'noChatKey' ? undefined : chat(11).publicKey,
+    };
+    expect(
+      memberAlerts(list, account, new Map([[a.addr, state]]))[0]
+    ).toMatchObject({ kind, account: a.addr });
+  }
+);

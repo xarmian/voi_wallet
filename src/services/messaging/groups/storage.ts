@@ -1,3 +1,4 @@
+import type { AcceptedChange } from './history';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   readGroupFile,
@@ -13,7 +14,11 @@ import { wipedSince, wipeEpoch } from '@/services/wipe/gate';
 import type { ChatKeyPosition } from '../chatKeyRecords';
 import { decodeNote, GROUP_NOTE_PREFIX } from './codec';
 import { keyId } from './groupKeys';
-import { clearGroupSession, type OpenGroup } from './session';
+import {
+  onGroupSessionCleared,
+  clearGroupSession,
+  type OpenGroup,
+} from './session';
 import type { AcceptedKeyNote } from './trust';
 import type { GroupNote } from './types';
 
@@ -29,7 +34,9 @@ export interface ReadCursor {
   round: number | null;
 }
 export interface GroupFile {
-  v: 2;
+  v: 3;
+  changes: AcceptedChange[];
+  listNotes: AcceptedKeyNote[];
   create: AcceptedKeyNote;
   keyUpdates: AcceptedKeyNote[];
   cursor: ReadCursor;
@@ -126,7 +133,10 @@ function joinedGroups(data: AccountGroups) {
     .map(([address, local]) => ({ address, muted: !!local.muted }));
 }
 
-export async function readJoinedGroups(accounts: string[]) {
+export async function readJoinedGroups(
+  accounts: string[],
+  currentOnly = false
+) {
   const joined = new Map<string, ReturnType<typeof joinedGroups>>();
   try {
     for (const account of new Set(accounts)) {
@@ -138,7 +148,22 @@ export async function readJoinedGroups(accounts: string[]) {
       }
       const data = parseAccount(JSON.parse(raw));
       if (!data) return null;
-      joined.set(account, joinedGroups(data));
+      const groups = joinedGroups(data);
+      if (!currentOnly) {
+        joined.set(account, groups);
+        continue;
+      }
+      const wanted = [];
+      for (const item of groups) {
+        const members = membership.get(item.address);
+        if (
+          members
+            ? members.has(account)
+            : !(await readGroupFile(item.address))?.changes.length
+        )
+          wanted.push(item);
+      }
+      joined.set(account, wanted);
     }
     return joined;
   } catch {
@@ -146,6 +171,26 @@ export async function readJoinedGroups(accounts: string[]) {
   }
 }
 
+const membership = new Map<string, Set<string>>();
+onGroupSessionCleared(() => membership.clear());
+export function updateMembership(group: string, accounts: string[]) {
+  const current = new Set(accounts),
+    previous = membership.get(group);
+  membership.set(group, current);
+  if (
+    previous &&
+    previous.size === current.size &&
+    accounts.every((a) => previous.has(a))
+  )
+    return;
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      // Subscription refresh failures cannot invalidate verified history.
+    }
+  }
+}
 const listeners = new Set<() => void>();
 export function onJoinedGroupsChanged(listener: () => void) {
   listeners.add(listener);
@@ -282,7 +327,7 @@ export function uniqueNotes(notes: GroupNote[]) {
     ids.add(txId);
     if (
       !note.startsWith(GROUP_NOTE_PREFIX) ||
-      !/^(BQ|Bg|Bw|CA|CQ)AA/.test(note.slice(GROUP_NOTE_PREFIX.length))
+      !/^(BQ|Bg|Bw|CA|CQ|Cg)AA/.test(note.slice(GROUP_NOTE_PREFIX.length))
     )
       return true;
     const key = sender + note;
@@ -292,7 +337,28 @@ export function uniqueNotes(notes: GroupNote[]) {
   });
 }
 
-function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
+function retainedUpdates(
+  updates: AcceptedKeyNote[],
+  notes: GroupNote[],
+  changes: AcceptedChange[]
+) {
+  if (!changes.length) return retainedForList(updates, notes);
+  const result: AcceptedKeyNote[] = [];
+  const named = [
+    ...notes,
+    ...changes.flatMap((c) => (c.proposal ? [c.proposal] : [])),
+  ];
+  for (let i = 0; i <= changes.length; i++) {
+    const inList = (n: GroupNote) =>
+      (!i || order(changes[i - 1], n) < 0) &&
+      (i === changes.length || order(n, changes[i]) <= 0);
+    const used = named.filter(inList);
+    if (i === changes.length || used.length)
+      result.push(...retainedForList(updates.filter(inList), used));
+  }
+  return result;
+}
+function retainedForList(updates: AcceptedKeyNote[], notes: GroupNote[]) {
   const cutoff = updates.length - MAX_UPDATES;
   if (cutoff <= 0) return updates;
   const used = new Set<string>();
@@ -317,12 +383,15 @@ function retainedUpdates(updates: AcceptedKeyNote[], notes: GroupNote[]) {
 export function trimUpdates(live: OpenGroup, notes: GroupNote[]) {
   if (live.revoked || live.keys.length <= MAX_UPDATES + 1) return;
   const updates = live.keys
-    .slice(1)
     .map((k) => k.note)
+    .filter((n) => {
+      const f = decodeNote(n.note);
+      return f && f !== 'unknown' && f.type === 2;
+    })
     .sort(order);
-  const keep = new Set(retainedUpdates(updates, notes));
+  const keep = new Set(retainedUpdates(updates, notes, live.lists.changes));
   live.keys = live.keys.filter((k) => {
-    if (k === live.create || keep.has(k.note)) return true;
+    if (!updates.includes(k.note) || keep.has(k.note)) return true;
     if (k.kind === 'opened') k.groupKey.fill(0);
     return false;
   });
@@ -360,17 +429,30 @@ export function saveGroup(
   incoming: GroupNote[],
   next: ReadCursor,
   indexed = false,
-  claim?: 'joined' | 'invited'
+  claim?: 'joined' | 'invited',
+  proofs?: Pick<GroupFile, 'changes' | 'listNotes'>
 ): Promise<GroupSnapshot> {
   const group = create.receiver;
   const path = GROUP_PREFIX + group;
   return serialize(path, async (epoch) => {
     const { isAcceptedKeyNote } = await import('./trust');
-    const trusted = (n: AcceptedKeyNote, type: 1 | 2) => {
+    const trusted = (n: AcceptedKeyNote, type: 1 | 2 | 11) => {
       if (!isAcceptedKeyNote(n) || n.receiver !== group) return false;
       const fields = decodeNote(n.note);
       return fields && fields !== 'unknown' && fields.type === type;
     };
+    if (proofs) {
+      const { verifiedChange } = await import('./history');
+      if (
+        !proofs.listNotes.every((n) => trusted(n, 11)) ||
+        !proofs.changes.every(
+          (c, i) =>
+            verifiedChange(c, group) &&
+            order(i ? proofs.changes[i - 1] : create, c) < 0
+        )
+      )
+        throw Error('Unverified group change');
+    }
     if (!trusted(create, 1) || !updates.every((n) => trusted(n, 2)))
       throw Error('Unverified group key note');
     let old = await load(group);
@@ -401,12 +483,21 @@ export function saveGroup(
       : null;
     const notes = all.slice(start * CHUNK_SIZE);
     const previous = old?.file.cursor ?? emptyCursor();
+    const changes = [...(old?.file.changes ?? [])];
+    for (const [i, c] of (proofs?.changes ?? []).entries()) {
+      if (changes[i] && changes[i].txId !== c.txId)
+        throw Error('Group history changed');
+      if (!changes[i]?.proposal || c.proposal) changes[i] = c;
+    }
     const file: GroupFile = {
-      v: 2,
+      v: 3,
+      changes,
+      listNotes: merge(old?.file.listNotes ?? [], proofs?.listNotes ?? []),
       create,
       keyUpdates: retainedUpdates(
         merge(old?.file.keyUpdates ?? [], updates),
-        notes
+        notes,
+        changes
       ),
       cursor: {
         id: greatest(previous.id, next.id),
@@ -434,6 +525,17 @@ export function saveGroup(
       {
         ...file,
         create: asKey(create),
+        listNotes: file.listNotes.map(asKey),
+        changes: changes.map(
+          ({ txId, round, intra, rekeyTo, lease, proposal }) => ({
+            txId,
+            round,
+            intra,
+            rekeyTo,
+            lease,
+            proposal: proposal && publicRow(proposal),
+          })
+        ),
         keyUpdates: file.keyUpdates.map(asKey),
       },
       epoch

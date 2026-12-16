@@ -1,12 +1,28 @@
+import type { AcceptedChange, HistoryStatus } from './history';
+import type { Binding, AcceptedCreate, AcceptedKey } from './trust';
+import type { ChatKeyPosition as Position } from '../chatKeyRecords';
+import type { MemberAlert, MemberState } from './members';
+import type { ChangeView } from './changeShape';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { registerWipeReset, wipeEpoch, wipedSince } from '@/services/wipe/gate';
-import type { ProposalEvent, ProposalState } from './proposals';
-import type { MemberState } from './members';
-import type { AcceptedCreate, AcceptedKey } from './trust';
+import type {
+  ProposalEvent,
+  ProposalState,
+  GroupProposalState,
+  AnyState,
+} from './proposals';
 import type { GroupNote, GroupRing } from './types';
 
 export interface OpenGroup {
   create: AcceptedCreate;
+  lists: GroupHistory;
+  historyStatus: HistoryStatus;
+  membership: 'member' | 'removed' | 'unknown';
+  inviter?: string;
+  alertTime?: number;
+  alerts: MemberAlert[];
+  allProposals: AnyState[];
+  changeProposals: GroupProposalState<ChangeView>[];
   keys: AcceptedKey[];
   messages: { note: GroupNote; text: string }[];
   proposals: ProposalState[];
@@ -24,23 +40,35 @@ export interface OpenGroup {
   revoked: boolean;
   checkedUpdates: boolean;
   searchedHistory: boolean;
-  refusedUpdates: Set<string>;
+  refusedUpdates: Map<string, { listed: string; auth: string } | null>;
   ringKeys: string;
 }
 
 function revoke(group: OpenGroup) {
   group.revoked = true;
   for (const key of group.keys) if (key.kind === 'opened') key.groupKey.fill(0);
+  group.lists.clear();
+  group.alerts.length = 0;
   group.create.list.name = '';
   for (const message of group.messages) message.text = '';
   group.messages.length = 0;
-  for (const state of group.proposals) {
+  for (const state of [...group.allProposals, ...group.proposals]) {
+    if (state.view.kind === 'change') {
+      state.view.list.name = '';
+      state.view.list.members.length = 0;
+      state.view.added.length =
+        state.view.removed.length =
+        state.view.updated.length =
+          0;
+    }
     state.proposal.description = '';
     state.rejects.clear();
     state.approvals.clear();
     state.reason = undefined;
   }
   group.proposals.length = 0;
+  group.changeProposals.length = 0;
+  group.allProposals.length = 0;
   for (const event of group.verifiedResponses.values())
     if (event.type === 8) event.reason = '';
   group.verifiedResponses.clear();
@@ -164,7 +192,22 @@ export function groupSession(source: GroupRing) {
     }
     const group: OpenGroup = {
       create,
-      keys: [create],
+      lists: new GroupHistory(
+        create.closedOrigin
+          ? undefined
+          : {
+              list: create.list,
+              raw: create.raw,
+              note: create.note,
+              listHash: create.listHash,
+            }
+      ),
+      historyStatus: 'unchecked',
+      membership: 'unknown',
+      changeProposals: [],
+      allProposals: [],
+      alerts: [],
+      keys: create.closedOrigin ? [] : [create],
       messages: [],
       proposals: [],
       verifiedResponses: new Map(),
@@ -176,11 +219,56 @@ export function groupSession(source: GroupRing) {
       revoked: false,
       checkedUpdates: false,
       searchedHistory: false,
-      refusedUpdates: new Set(),
+      refusedUpdates: new Map(),
       ringKeys,
     };
     groups.set(address, group);
     return group;
   }
   return { account, ring, check, get, install };
+}
+
+export class GroupHistory {
+  readonly changes: AcceptedChange[] = [];
+  readonly lists: (Binding | undefined)[];
+  constructor(initial?: Binding) {
+    this.lists = [initial];
+  }
+  get current() {
+    return this.lists.at(-1);
+  }
+  index(pos: Position) {
+    let i = this.changes.length;
+    while (i) {
+      const c = this.changes[i - 1];
+      if (c.round < pos.round || (c.round === pos.round && c.intra < pos.intra))
+        break;
+      i--;
+    }
+    return i;
+  }
+  listAt(round: number, intra: number) {
+    return this.lists[this.index({ round, intra })];
+  }
+  at(pos: Position) {
+    return this.listAt(pos.round, pos.intra);
+  }
+  keysFor(keys: AcceptedKey[], binding = this.current) {
+    if (!binding) return [];
+    return keys.filter((k) => this.at(k.note) === binding);
+  }
+  clear() {
+    for (const binding of this.lists)
+      if (binding) {
+        binding.raw?.fill(0);
+        binding.list.name = '';
+        binding.list.members.length = 0;
+      }
+    this.lists.length = 0;
+    this.changes.length = 0;
+  }
+}
+
+export function groupRevision(account: string, group: string) {
+  return sessions.get(account)?.get(group)?.lists.changes.at(-1)?.txId;
 }

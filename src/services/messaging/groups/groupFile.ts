@@ -1,3 +1,5 @@
+import type { AcceptedChange } from './history';
+import { isEarlier } from '../chatKeys';
 import algosdk from 'algosdk';
 import type { ChatKeyPosition } from '../chatKeyRecords';
 import { decodeNote } from './codec';
@@ -41,7 +43,11 @@ export function noteRow(x: unknown, group: string): x is GroupNote {
     position(x)
   );
 }
-function keyNote(x: unknown, group: string, type: 1 | 2): x is AcceptedKeyNote {
+function keyNote(
+  x: unknown,
+  group: string,
+  type: 1 | 2 | 11
+): x is AcceptedKeyNote {
   if (!noteRow(x, group) || !('signer' in x) || !address(x.signer))
     return false;
   const fields = decodeNote(x.note);
@@ -60,13 +66,24 @@ export async function readGroupFile(group: string): Promise<GroupFile | null> {
   const x = await read(GROUP_PREFIX + group);
   if (
     !object(x) ||
-    x.v !== 2 ||
+    x.v !== 3 ||
+    !Array.isArray(x.changes) ||
+    !Array.isArray(x.listNotes) ||
+    !x.listNotes.every((n) => keyNote(n, group, 11)) ||
     !cursor(x.cursor) ||
     !keyNote(x.create, group, 1) ||
     !Array.isArray(x.keyUpdates) ||
     !x.keyUpdates.every((n) => keyNote(n, group, 2))
   )
     return null;
+  const changes: AcceptedChange[] = [];
+  for (const c of x.changes) {
+    if (!storedChange(c, group) || !isEarlier(changes.at(-1) ?? x.create, c))
+      return null;
+    if (c.proposal) Object.freeze(c.proposal);
+    restoredChanges.set(c, group);
+    changes.push(Object.freeze(c));
+  }
   let chunks: GroupFile['chunks'] = null;
   const c = x.chunks;
   if (c !== null) {
@@ -81,7 +98,9 @@ export async function readGroupFile(group: string): Promise<GroupFile | null> {
     chunks = { first: c.first, last: c.last };
   }
   return {
-    v: 2,
+    v: 3,
+    changes,
+    listNotes: x.listNotes.map(restoredNote),
     create: restoredNote(x.create),
     keyUpdates: x.keyUpdates.map(restoredNote),
     cursor: { id: x.cursor.id, round: x.cursor.round },
@@ -159,4 +178,32 @@ export async function read(path: string): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+const restoredChanges = new WeakMap<AcceptedChange, string>();
+export const wasRestoredChange = (change: AcceptedChange, group: string) =>
+  restoredChanges.get(change) === group;
+function storedChange(x: unknown, group: string): x is AcceptedChange {
+  if (
+    !object(x) ||
+    !position(x) ||
+    typeof x.txId !== 'string' ||
+    !x.txId ||
+    !address(x.rekeyTo) ||
+    typeof x.lease !== 'string' ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(x.lease)
+  )
+    return false;
+  if (algosdk.bytesToBase64(algosdk.base64ToBytes(x.lease)) !== x.lease)
+    return false;
+  if (x.proposal === undefined) return true;
+  if (!noteRow(x.proposal, group)) return false;
+  const fields = decodeNote(x.proposal.note);
+  return (
+    !!fields &&
+    fields !== 'unknown' &&
+    (fields.type === 10
+      ? isEarlier(x.proposal, x)
+      : fields.type === 11 && x.proposal.round > x.round)
+  );
 }

@@ -10,7 +10,7 @@ import {
   SYNC_CHUNK_PAGES,
 } from '../pagination';
 import { withMessagingDeadline } from '../requestDeadline';
-import { encodeNote, GROUP_NOTE_PREFIX } from './codec';
+import { encodeNote, GROUP_NOTE_PREFIX, noteHeader } from './codec';
 import { checkGroupRound } from './round';
 import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
@@ -35,7 +35,7 @@ async function indexerSearch(
   const prefix = inviteGroup
     ? encodeNote({ type: 3, group: inviteGroup })
     : type
-      ? GROUP_NOTE_PREFIX + encodeBase64(Uint8Array.of(type, 0, 0))
+      ? GROUP_NOTE_PREFIX + encodeBase64(noteHeader(type))
       : ANY_GROUP_PREFIX;
   const result: algosdk.indexerModels.Transaction[] = [];
   const tokens = new Set<string>();

@@ -19,7 +19,11 @@ export async function lookupPayment(txId: string) {
   return transaction;
 }
 
-async function readRekeys(address: string, through: number) {
+export async function readRekeys(
+  address: string,
+  through: number,
+  minRound?: number
+) {
   const client = indexer();
   const transactions: algosdk.indexerModels.Transaction[] = [];
   const seen = new Set<string>();
@@ -31,6 +35,7 @@ async function readRekeys(address: string, through: number) {
       .addressRole('sender')
       .rekeyTo(true)
       .limit(200);
+    if (minRound !== undefined) search.minRound(minRound);
     if (next) search.nextToken(next);
     const response = await withMessagingDeadline(search.do(), 'group rekeys');
     if (response.currentRound === undefined || response.currentRound < through)

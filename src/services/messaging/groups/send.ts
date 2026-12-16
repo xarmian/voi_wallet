@@ -20,8 +20,9 @@ import { commit, seal, wrap, proposalBytes } from './groupKeys';
 import { joinReads, lookupPayment } from './joinReads';
 import { compareKeys } from './members';
 import { findKeyUpdates, findNotes } from './notes';
-import { sealMessage, sealProposal } from './sendKey';
+import { keyToSendUnder, sealMessage, sealProposal } from './sendKey';
 import {
+  currentKey,
   checkSend,
   authAddresses,
   fees,
@@ -32,24 +33,34 @@ import {
   untilSeen,
   type SendContext,
 } from './sendReads';
-import { joinId, pendingJoins } from './session';
+import { groupRevision, joinId, memberCache, pendingJoins } from './session';
 import { updateAccountGroups } from './storage';
 import {
   acceptNote,
   checkListForJoin,
-  newestKey,
+  acceptMembers,
   type AcceptedKey,
 } from './trust';
 import {
   GroupJoinPendingError,
   GroupKeyPendingError,
   MAX_GROUP_TEXT_BYTES,
-  type ProposalBody,
+  type ProposalNote,
 } from './types';
 import { addKeyUpdates } from './updates';
 
 type Plan = Awaited<ReturnType<typeof checkSend>>;
-const posting = new Set<string>();
+// A members note and all its invites share one completion signal.
+const posting = new Map<string, Promise<void> | undefined>();
+
+async function waitForMembers(account: string, group: string) {
+  const pending = posting.get(group);
+  if (!pending) throw new GroupKeyPendingError();
+  const cache = memberCache(account);
+  await pending;
+  if (cache !== memberCache(account) || !AppLockSignal.isUnlocked())
+    throw Error('Group session unavailable');
+}
 const joining = new Set<string>();
 
 /** Provably not on chain. After any other error the payment may still land. */
@@ -63,11 +74,14 @@ function cannotLand(error: unknown) {
 
 async function sendGroupNote(
   ctx: SendContext,
-  latest: AcceptedKey,
+  latest: AcceptedKey | undefined,
   note: string,
   maxFee: bigint,
   pin?: string,
   kind:
+    | 'change'
+    | 'members'
+    | 'invite'
     | 'message'
     | 'join'
     | 'update'
@@ -76,7 +90,8 @@ async function sendGroupNote(
     | 'reject'
     | 'withdraw' = 'message',
   onSubmit?: (txId: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  receiver?: string
 ) {
   const { account: from, group, check } = ctx;
   const wallet = await MultiAccountWalletService.getCurrentWallet();
@@ -85,16 +100,23 @@ async function sendGroupNote(
   if (!account) throw Error('Sender account not found');
   const params = {
     from,
-    to: group,
+    to: receiver ?? group,
     amount: 0,
     note,
     assetType: 'voi' as const,
     networkId: messagingNetworkId(),
-    ...(kind === 'update' || kind === 'propose'
+    ...(kind === 'update' ||
+    kind === 'propose' ||
+    kind === 'change' ||
+    kind === 'members'
       ? { payForNoteSize: true as const }
       : {}),
   };
-  const tracked = kind === 'join' || kind === 'update';
+  const tracked =
+    kind === 'join' ||
+    kind === 'update' ||
+    kind === 'members' ||
+    kind === 'invite';
   const pending = kind === 'join' ? pendingJoins : pendingKeyUpdates;
   const id = kind === 'join' ? joinId(from, group) : group;
   let fee = 0n;
@@ -122,14 +144,20 @@ async function sendGroupNote(
         fee = assertMessagePayment(txns, params, maxFee).fee;
         check();
         if (signal?.aborted) throw Error('Send canceled');
-        if (newestKey(ctx.live.keys) !== latest)
+        if (currentKey(ctx.live) !== latest)
           throw Error('Group key changed. Try again.');
         if (
           kind !== 'update' &&
+          kind !== 'members' &&
+          kind !== 'invite' &&
           (posting.has(group) || pendingKeyUpdates.has(group))
         )
           throw new GroupKeyPendingError();
-        payment = { txId: txns[0].txID(), lastValid: txns[0].lastValid };
+        payment = {
+          txId: txns[0].txID(),
+          lastValid: txns[0].lastValid,
+          ...(kind === 'invite' ? { invite: true } : {}),
+        };
       },
     }
   ).catch((error) => {
@@ -145,15 +173,20 @@ async function sendGroupNote(
   return { ...result, fee };
 }
 
-function updateNote(ctx: SendContext, keys: Uint8Array[], random: Uint8Array) {
-  const { account, group, live } = ctx;
-  const { listHash } = live.create;
+function updateNote(
+  ctx: SendContext,
+  keys: Uint8Array[],
+  random: Uint8Array,
+  first = false
+) {
+  const { account, group, binding } = ctx;
+  const { listHash } = binding;
   const secret = random.subarray(0, 32);
   const ephemeral = random.subarray(32, 64);
   const nonce = random.slice(64, 88);
   const hash = commit(group, secret);
   return encodeNote({
-    type: 2,
+    type: first ? 11 : 2,
     commit: hash,
     epk: nacl.scalarMult.base(ephemeral),
     wraps: keys.map((key, i) =>
@@ -162,7 +195,9 @@ function updateNote(ctx: SendContext, keys: Uint8Array[], random: Uint8Array) {
         : random.slice(88 + 48 * i, 136 + 48 * i)
     ),
     sealed: seal(
-      { type: 2, listHash, listId: listHash.subarray(0, 16), keys },
+      first
+        ? { type: 11, list: binding.list }
+        : { type: 2, listHash, listId: listHash.subarray(0, 16), keys },
       group,
       account,
       secret,
@@ -182,7 +217,7 @@ async function postGroupKey(
   const { group, check, auth, live, session } = ctx;
   if (posting.has(group) || pendingKeyUpdates.has(group))
     throw new GroupKeyPendingError();
-  posting.add(group);
+  posting.set(group, undefined);
   try {
     const random = await platformCrypto.getRandomBytes(88 + keys.length * 48);
     let note: string;
@@ -214,13 +249,13 @@ async function postGroupKey(
     const found = await untilSeen(async () => {
       const txs = await findKeyUpdates(
         group,
-        live.create.list.members,
-        previous.note.round
+        ctx.binding.list.members,
+        previous!.note.round
       );
       return txs.some((tx) => tx.id === result.txId) ? txs : undefined;
     }, check);
     if (!found) throw new GroupKeyPendingError();
-    const current = await authAddresses(live.create.list.members, check);
+    const current = await authAddresses(ctx.binding.list.members, check);
     check();
     await addKeyUpdates(session, live, found, async (address) =>
       current.get(address)!
@@ -231,9 +266,9 @@ async function postGroupKey(
     await saveUpdates(live);
     check();
     pendingKeyUpdates.delete(group);
-    const latest = newestKey(live.keys);
+    const latest = currentKey(live);
     if (
-      live.create.list.members.some(
+      ctx.binding.list.members.some(
         ({ account }) => auth.get(account) !== current.get(account)
       )
     )
@@ -255,7 +290,6 @@ export async function sendGroupMessage(
   pin?: string,
   onSubmit?: (txId: string) => void
 ) {
-  if (posting.has(group)) throw new GroupKeyPendingError();
   const length = new TextEncoder().encode(text).length;
   if (length > MAX_GROUP_TEXT_BYTES) throw Error('Group message is too long');
   return sendContent(account, group, text, length, maxFee, pin, onSubmit);
@@ -264,12 +298,18 @@ export async function sendGroupMessage(
 export async function sendProposalNote(
   account: string,
   group: string,
-  body: ProposalBody,
+  body: ProposalNote,
   maxFee: bigint,
   pin?: string,
   signal?: AbortSignal
 ) {
-  if (body.type !== 6 && body.type !== 7 && body.type !== 8 && body.type !== 9)
+  if (
+    body.type !== 10 &&
+    body.type !== 6 &&
+    body.type !== 7 &&
+    body.type !== 8 &&
+    body.type !== 9
+  )
     throw Error('Invalid proposal note');
   // The message fee estimator includes a one-byte reply flag.
   const length = proposalBytes(body).length - 1;
@@ -300,28 +340,34 @@ export async function sendProposalNote(
 async function sendContent(
   account: string,
   group: string,
-  body: string | ProposalBody,
+  body: string | ProposalNote,
   length: number,
   maxFee: bigint,
   pin?: string,
   onSubmit?: (id: string) => void,
   signal?: AbortSignal
 ) {
-  if (posting.has(group)) throw new GroupKeyPendingError();
+  const revision = groupRevision(account, group);
+  if (posting.has(group)) await waitForMembers(account, group);
+  if (signal?.aborted) throw Error('Send canceled');
   const plan = await checkSend(account, group, length, pin);
+  if (typeof body !== 'string' && revision !== groupRevision(account, group))
+    throw Error('Group changed');
   const { ctx, decision, quote } = plan;
   ctx.check();
   if (quote.total > maxFee) throw new MessageFeeChangedError(quote.total);
   if (
     posting.has(group) ||
     pendingKeyUpdates.has(group) ||
-    newestKey(ctx.live.keys) !== plan.latest
+    currentKey(ctx.live) !== plan.latest
   )
     throw new GroupKeyPendingError();
   const { key, latest, fee } =
-    decision.kind === 'send'
-      ? { key: decision.key, latest: plan.latest, fee: 0n }
-      : await postGroupKey(plan, decision.keys, maxFee, pin, signal);
+    plan.first || plan.invites.length
+      ? await postMembers(plan, maxFee, pin, signal)
+      : decision.kind === 'send'
+        ? { key: decision.key, latest: plan.latest, fee: 0n }
+        : await postGroupKey(plan, decision.keys, maxFee, pin, signal);
   ctx.check();
   const nonce = await generateNonce();
   ctx.check();
@@ -330,6 +376,7 @@ async function sendContent(
       ? sealMessage(key, account, body, nonce)
       : sealProposal(key, account, body, nonce);
   const kinds = {
+    10: 'change',
     6: 'propose',
     7: 'sign',
     8: 'reject',
@@ -384,10 +431,17 @@ async function submitJoin(
 ) {
   const { account, group, check, live, auth } = ctx;
   const create = live.create;
+  const binding = ctx.binding;
   const readAuth = async (address: string) => auth.get(address)!;
   async function record(tx: algosdk.indexerModels.Transaction) {
     if (tx.sender !== account) return false;
-    const verified = await acceptNote(tx, create, [create], account, readAuth);
+    const verified = await acceptNote(
+      tx,
+      binding,
+      live.lists.keysFor(live.keys),
+      account,
+      readAuth
+    );
     check();
     if (verified.kind !== 'accept') return false;
     const { round, intra } = verified.note;
@@ -421,31 +475,36 @@ async function submitJoin(
     if (!txs || !past) throw new GroupJoinPendingError();
     pendingJoins.delete(id);
   }
-  const allowed = await checkListForJoin(create, account, joinReads(readAuth));
+  if (live.lists.changes.length) {
+    const updates = await findKeyUpdates(
+      group,
+      binding.list.members,
+      binding.note.round
+    );
+    check();
+    await addKeyUpdates(ctx.session, live, updates, readAuth);
+    check();
+  }
+  const allowed = await checkListForJoin(binding, account, joinReads(readAuth));
   check();
   if (allowed.kind !== 'allowed')
     throw Error("Couldn't check this invite. Nothing was sent.");
   const nonce = await generateNonce();
   check();
+  const latest = currentKey(live);
+  if (latest?.kind !== 'opened') throw new GroupKeyPendingError();
   const note = encodeNote({
     type: 4,
-    keyId: create.keyId,
+    keyId: latest.keyId,
     sealed: seal(
-      { type: 4, listHash: create.listHash },
+      { type: 4, listHash: binding.listHash },
       group,
       account,
-      create.groupKey,
+      latest.groupKey,
       nonce
     ),
   });
-  const result = await sendGroupNote(
-    ctx,
-    newestKey(live.keys),
-    note,
-    maxFee,
-    pin,
-    'join'
-  );
+  const result = await sendGroupNote(ctx, latest, note, maxFee, pin, 'join');
   async function confirmed() {
     check();
     if (!result.confirmed) return false;
@@ -459,4 +518,147 @@ async function submitJoin(
     if (data.groups[group]) data.discovered = false;
   }).catch(() => undefined);
   return { ...result, confirmed: false };
+}
+
+async function postMembers(
+  plan: Plan,
+  maxFee: bigint,
+  pin?: string,
+  signal?: AbortSignal
+) {
+  const { ctx, decision, first, invites } = plan;
+  const { live, check, group, session, binding } = ctx;
+  if (posting.has(group) || pendingKeyUpdates.has(group))
+    throw new GroupKeyPendingError();
+  let fee = 0n;
+  let latest = plan.latest;
+  let posted: string | undefined;
+  let finish!: () => void;
+  posting.set(
+    group,
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    })
+  );
+  try {
+    if (first) {
+      const random = await platformCrypto.getRandomBytes(
+        88 + decision.keys.length * 48
+      );
+      let note: string;
+      try {
+        check();
+        note = updateNote(ctx, decision.keys, random, true);
+      } finally {
+        random.fill(0);
+      }
+      const result = await sendGroupNote(
+        ctx,
+        latest,
+        note,
+        maxFee - plan.message,
+        pin,
+        'members',
+        undefined,
+        signal
+      );
+      check();
+      if (!result.confirmed) throw new GroupKeyPendingError();
+      fee += result.fee;
+      posted = result.txId;
+      const last = live.lists.changes.at(-1)!;
+      const txs = await untilSeen(async () => {
+        const found = await findNotes({
+          address: group,
+          role: 'receiver',
+          type: 11,
+          minRound: last.round,
+        });
+        return found.some((t) => t.id === result.txId) ? found : undefined;
+      }, check);
+      if (!txs) throw new GroupKeyPendingError();
+      for (const tx of txs) {
+        if (live.keys.some((k) => k.note.txId === tx.id)) continue;
+        const accepted = await acceptMembers(
+          tx,
+          last,
+          binding,
+          session.ring,
+          async (address) => ctx.auth.get(address)!
+        );
+        check();
+        if (!accepted) continue;
+        const { key } = accepted;
+        if (
+          live.keys.some(
+            (k) =>
+              k.note.txId === key.note.txId ||
+              (live.lists.at(k.note) !== binding &&
+                nacl.verify(k.keyId, key.keyId))
+          )
+        ) {
+          if (key.kind === 'opened') key.groupKey.fill(0);
+          continue;
+        }
+        live.keys.push(key);
+      }
+      latest = currentKey(live);
+      if (!latest || !live.keys.some((k) => k.note.txId === result.txId))
+        throw new GroupKeyPendingError();
+      await saveUpdates(live);
+      check();
+    }
+    for (const account of invites) {
+      const result = await sendGroupNote(
+        ctx,
+        latest,
+        encodeNote({ type: 3, group }),
+        maxFee - plan.message - fee,
+        pin,
+        'invite',
+        undefined,
+        signal,
+        account
+      );
+      check();
+      if (!result.confirmed) throw new GroupKeyPendingError();
+      fee += result.fee;
+    }
+    pendingKeyUpdates.delete(group);
+    if (latest?.kind !== 'opened') throw new GroupKeyPendingError();
+    const current = await authAddresses(binding.list.members, check);
+    if (
+      binding.list.members.some(
+        (m) => current.get(m.account) !== ctx.auth.get(m.account)
+      )
+    )
+      throw Error('A member changed keys. Try again.');
+    const result = compareKeys(plan.states, latest, current);
+    if (result.kind === 'send') return { latest, key: result.key, fee };
+    // A members note carries the committed roster. Its wraps can use newer registrations.
+    if (latest.note.txId === posted && latest.note.sender === ctx.account) {
+      const key = keyToSendUnder(latest, current);
+      if (key) return { latest, key, fee };
+    }
+    throw Error('Group key changed. Try again.');
+  } finally {
+    posting.delete(group);
+    finish();
+  }
+}
+
+export async function sendGroupInvites(
+  account: string,
+  group: string,
+  maxFee: bigint,
+  pin?: string
+) {
+  if (posting.has(group)) await waitForMembers(account, group);
+  const plan = await checkSend(account, group, 0, pin);
+  plan.ctx.check();
+  if (!plan.first && !plan.invites.length) return { fee: 0n };
+  const required = plan.quote.total - plan.message;
+  if (required > maxFee) throw new MessageFeeChangedError(required);
+  const { fee } = await postMembers({ ...plan, message: 0n }, maxFee, pin);
+  return { fee };
 }

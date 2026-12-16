@@ -14,7 +14,7 @@ it('exports public multisig parameters that derive the group address', async () 
   );
   expect(record).toMatchObject({
     format: 'voi-group-record',
-    version: 1,
+    version: 2,
     createdRound: 20,
     createTxId: create.note.txId,
   });

@@ -12,7 +12,7 @@ async function refresh(token = takeAccountSubscribeToken()) {
     const wallet = await MultiAccountWalletService.getCurrentWalletConfirmed();
     if (!wallet) return null;
     const addresses = wallet.accounts.map((account) => account.address);
-    const joined = await readJoinedGroups(addresses);
+    const joined = await readJoinedGroups(addresses, true);
     if (!joined) return null;
     const groups = new Set<string>();
     for (const [account, memberships] of joined) {

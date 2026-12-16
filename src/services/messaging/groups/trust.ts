@@ -2,6 +2,9 @@ import algosdk from 'algosdk';
 import nacl from 'tweetnacl';
 import { getNetworkConfig } from '@/services/network/config';
 import { messagingNetworkId } from '../messagingNetwork';
+import { classifyChange, listSigner, validList } from './changeShape';
+import { listBytes, commit, keyId, open, unwrap } from './groupKeys';
+import type { AcceptedChange, GroupHistory } from './history';
 import { classifyProposal } from './proposalShape';
 import { verifiesApproval, type ProposalEvent } from './proposals';
 import { safeDappText } from '@/utils/dappText';
@@ -14,7 +17,6 @@ import { joinReads } from './joinReads';
 import { wasRestored } from './groupFile';
 import { groupAddress } from './address';
 import { decodeNote } from './codec';
-import { commit, keyId, open, unwrap } from './groupKeys';
 import {
   MAX_NAME_CHARACTERS,
   type GroupList,
@@ -66,7 +68,14 @@ export type OpenedKey = Opened;
 export function isOpenedKey(value: unknown): value is OpenedKey {
   return value instanceof Opened;
 }
-export type AcceptedCreate = OpenedKey & { list: GroupList };
+export interface Binding {
+  note: GroupNote;
+  list: GroupList;
+  listHash: Uint8Array;
+  raw?: Uint8Array;
+}
+export type AcceptedCreate = OpenedKey &
+  Binding & { history?: GroupHistory; closedOrigin?: true };
 export type AcceptedKey =
   | OpenedKey
   | { kind: 'closed'; note: AcceptedKeyNote; keyId: Uint8Array; count: number };
@@ -253,11 +262,13 @@ function openCreate(row: GroupNote, ring: GroupRing) {
     const { list } = body;
     const checked = checkList(list, row, ring.accountAddress);
     if (checked.kind === 'rejected') return checked;
+    const raw = listBytes(list);
     list.name = cleanGroupName(list.name) || 'Unnamed group';
     accepted = true;
     return {
       kind: 'create' as const,
       signer: checked.signer,
+      raw,
       listHash: body.listHash,
       list,
       key,
@@ -272,6 +283,7 @@ function openedCreate(
   note: AcceptedKeyNote,
   {
     list,
+    raw,
     key,
     commit,
     listHash,
@@ -284,7 +296,7 @@ function openedCreate(
     list.members.map((m) => m.chatKey),
     key
   );
-  return Object.assign(opened, { list });
+  return Object.assign(opened, { list, raw });
 }
 
 export function oldestFirst(a: Transaction, b: Transaction) {
@@ -330,7 +342,7 @@ async function verifyMember(
 
 export async function acceptKeyUpdate(
   tx: Transaction,
-  create: AcceptedCreate,
+  create: Binding,
   ring: GroupRing,
   readAuth: ReadAuth
 ): Promise<AcceptedKey | Rejection> {
@@ -345,7 +357,7 @@ export async function acceptKeyUpdate(
   return openUpdate(note, fields, create, ring);
 }
 
-function checkUpdate(row: GroupNote, create: AcceptedCreate) {
+function checkUpdate(row: GroupNote, create: Binding) {
   if (row.receiver !== create.note.receiver) return reject('shape');
   const member = create.list.members.find((m) => m.account === row.sender);
   if (!member) return reject('non-member');
@@ -360,7 +372,7 @@ function checkUpdate(row: GroupNote, create: AcceptedCreate) {
 function openUpdate(
   note: AcceptedKeyNote,
   fields: KeyEnvelope,
-  create: AcceptedCreate,
+  create: Binding,
   ring: GroupRing
 ): AcceptedKey | Rejection {
   const row = note;
@@ -395,12 +407,12 @@ export function reopenKeyNote(
 export function reopenKeyNote(
   note: AcceptedKeyNote,
   ring: GroupRing,
-  create: AcceptedCreate
+  create: Binding
 ): AcceptedKey | Rejection;
 export function reopenKeyNote(
   note: AcceptedKeyNote,
   ring: GroupRing,
-  create?: AcceptedCreate
+  create?: Binding
 ): AcceptedCreate | AcceptedKey | Rejection {
   if (!isAcceptedKeyNote(note)) return reject('signature');
   if (create) {
@@ -437,12 +449,13 @@ type NoteResult =
 
 export async function acceptNote(
   input: GroupNote | Transaction,
-  create: AcceptedCreate,
+  create: Binding,
   keys: readonly AcceptedKey[],
   account: string,
   readAuth: ReadAuth,
   seen?: ReadonlySet<string>,
-  reads?: ProposalReads
+  reads?: ProposalReads,
+  current: Binding | undefined = create
 ): Promise<NoteResult> {
   const row = 'txId' in input ? input : payment(input);
   if (!row || row.receiver !== create.note.receiver) return reject('shape');
@@ -459,22 +472,31 @@ export async function acceptNote(
     if (
       key.kind === 'closed' ||
       key.note.receiver !== row.receiver ||
+      !nacl.verify(key.listHash, create.listHash) ||
       !nacl.verify(key.keyId, fields.keyId)
     )
       continue;
     const body = open(fields, row.receiver, row.sender, key, create.listHash);
     if (body?.type === 5)
       return { kind: 'message', note: row, text: body.text };
-    if (body?.type === 6) {
+    if (body?.type === 6 || body?.type === 10) {
       if (!reads) return reject('unsupported');
       const config = getNetworkConfig(messagingNetworkId());
       const { proposal } = body;
-      const view = classifyProposal(proposal.txns, {
+      const ctx = {
         group: row.receiver,
         genesisID: config.genesisId,
         genesisHash: algosdk.base64ToBytes(config.genesisHash),
         minFee: reads.minFee,
-      });
+      };
+      const view =
+        body.type === 10
+          ? classifyChange(proposal.txns[0], body.change, {
+              ...ctx,
+              groupSigner: listSigner(create.list),
+              current: create.raw ?? listBytes(create.list),
+            })
+          : classifyProposal(proposal.txns, ctx);
       if (view.kind === 'unsupported') return { kind: 'unknown', note: row };
       if (
         proposal.window === 1
@@ -484,7 +506,11 @@ export async function acceptNote(
         return reject('shape');
       if (!verifiesApproval(view, proposal.signatures, member.signer))
         return reject('signature');
-      return { kind: 'proposal', note: row, ...body, view };
+      if (body.type === 10 && view.kind === 'change')
+        return { kind: 'proposal', note: row, ...body, view };
+      if (body.type === 6 && view.kind !== 'change')
+        return { kind: 'proposal', note: row, ...body, view };
+      return reject('shape');
     }
     if (body?.type === 7) return { kind: 'proposal', note: row, ...body };
     if (body?.type === 8 || body?.type === 9) {
@@ -528,7 +554,13 @@ export async function acceptNote(
     }
     if (row.sender === account) {
       if ('txId' in input) return reject('signature');
-      const proof = await verifyOwnMembership(input, create, account, readAuth);
+      const proof = await verifyOwnMembership(
+        input,
+        create,
+        account,
+        readAuth,
+        current
+      );
       if (proof.kind === 'rejected') return proof;
     }
     return { kind: 'accept', note: row };
@@ -550,7 +582,7 @@ type JoinResult =
 async function priorRegistration(
   account: string,
   signer: string,
-  create: AcceptedKeyNote,
+  create: GroupNote,
   reads: JoinReads
 ) {
   const epoch = wipeEpoch();
@@ -575,7 +607,7 @@ async function priorSigner(
   account: string,
   signer: string,
   current: string,
-  create: AcceptedKeyNote,
+  create: GroupNote,
   reads: JoinReads
 ) {
   const [registration, transactions] = await Promise.all([
@@ -621,29 +653,33 @@ async function priorSigner(
 
 export async function verifyOwnMembership(
   tx: Transaction,
-  create: AcceptedCreate,
+  create: Binding,
   account: string,
-  readAuth: ReadAuth
+  readAuth: ReadAuth,
+  now: Binding = create
 ) {
   const member = create.list.members.find((m) => m.account === account);
   if (!member || tx.sender !== account) return reject('not-listed');
   const { signer } = member;
-  try {
-    const current = await readAuth(account);
-    if (current !== signer) {
-      if (signer !== account) return reject('unproven');
-      const prior = await priorSigner(
-        account,
-        signer,
-        current,
-        create.note,
-        joinReads(readAuth)
-      );
-      if (prior === 'retry') return reject('auth-unavailable');
-      if (prior !== 'valid') return reject('unproven');
+  const listed = now.list.members.find((m) => m.account === account)?.signer;
+  if (listed) {
+    try {
+      const current = await readAuth(account);
+      if (current !== listed) {
+        if (listed !== account) return reject('unproven');
+        const prior = await priorSigner(
+          account,
+          listed,
+          current,
+          now.note,
+          joinReads(readAuth)
+        );
+        if (prior === 'retry') return reject('auth-unavailable');
+        if (prior !== 'valid') return reject('unproven');
+      }
+    } catch {
+      return reject('auth-unavailable');
     }
-  } catch {
-    return reject('auth-unavailable');
   }
   const proof = await checkPaymentSignature(tx, signer);
   if (proof !== 'valid')
@@ -652,7 +688,7 @@ export async function verifyOwnMembership(
 }
 
 export async function checkListForJoin(
-  create: AcceptedCreate,
+  create: Binding,
   account: string,
   reads: JoinReads
 ): Promise<JoinResult> {
@@ -664,7 +700,7 @@ export async function checkListForJoin(
     try {
       const current = await reads.readAuth(address);
       if (current === signer) continue;
-      if (address === create.note.sender)
+      if (address === create.note.sender && decodeNoteType(create.note) === 1)
         return reject('creator-changed', address);
       if (address === account) return reject('own-changed', address);
       const proof = await priorSigner(
@@ -682,4 +718,113 @@ export async function checkListForJoin(
     }
   }
   return { kind: 'allowed', changed };
+}
+
+function decodeNoteType(note: GroupNote) {
+  const fields = decodeNote(note.note);
+  return fields && fields !== 'unknown' ? fields.type : undefined;
+}
+
+// A new member cannot decrypt the original roster. Its identity still needs
+// a signed create from one of the first rekey's verified signing keys.
+export async function originNote(tx: Transaction, signers: string[]) {
+  const row = payment(tx);
+  if (!row || decodeNoteType(row) !== 1) return;
+  for (const signer of signers)
+    if ((await checkPaymentSignature(tx, signer)) === 'valid')
+      return verifiedNote(row, signer);
+}
+
+export function closedOrigin(note: AcceptedKeyNote): AcceptedCreate {
+  if (!isAcceptedKeyNote(note) || decodeNoteType(note) !== 1)
+    throw Error('Invalid group origin');
+  // No key from this placeholder is installed in the session.
+  return Object.assign(
+    new Opened(
+      note,
+      new Uint8Array(32),
+      new Uint8Array(32),
+      [],
+      new Uint8Array(32)
+    ),
+    {
+      closedOrigin: true as const,
+      list: { name: '', threshold: 0, members: [] as GroupList['members'] },
+    }
+  );
+}
+
+export async function acceptMembers(
+  input: Transaction | AcceptedKeyNote,
+  change: AcceptedChange,
+  known: Binding | undefined,
+  ring: GroupRing,
+  readAuth: ReadAuth
+) {
+  const cached = 'txId' in input;
+  const row = cached ? input : payment(input);
+  if (
+    !row ||
+    row.round <= change.round ||
+    (cached && !isAcceptedKeyNote(input))
+  )
+    return;
+  const fields = decodeNote(row.note);
+  if (!fields || fields === 'unknown' || fields.type !== 11) return;
+  const result = recover(fields, row.receiver, ring);
+  if (result.kind === 'rejected') return;
+  let keep = false;
+  try {
+    let binding = known;
+    if (result.kind === 'key') {
+      const body = open(fields, row.receiver, row.sender, result.key, null);
+      if (
+        body?.type !== 11 ||
+        algosdk.bytesToBase64(body.listHash) !== change.lease ||
+        !validList(body.list) ||
+        listSigner(body.list) !== change.rekeyTo
+      )
+        return;
+      binding = {
+        list: body.list,
+        listHash: body.listHash,
+        raw: listBytes(body.list),
+        note: { ...row, round: change.round, intra: change.intra },
+      };
+    }
+    if (!binding || binding.list.members.length !== fields.wraps.length) return;
+    const member = binding.list.members.find((m) => m.account === row.sender);
+    if (!member) return;
+    let note: AcceptedKeyNote;
+    if (cached) note = input;
+    else {
+      const proof = await verifyMember(input, member.signer, readAuth);
+      if (proof.kind === 'rejected') {
+        if (proof.reason === 'auth-unavailable')
+          throw Error('Group signer unavailable');
+        return;
+      }
+      note = verifiedNote(row, proof.signer);
+    }
+    if (ring.revoked) return;
+    const key: AcceptedKey =
+      result.kind === 'key'
+        ? new Opened(
+            note,
+            fields.commit,
+            binding.listHash,
+            binding.list.members.map((m) => m.chatKey),
+            result.key
+          )
+        : {
+            kind: 'closed',
+            note,
+            keyId: keyId(fields.commit),
+            count: fields.wraps.length,
+          };
+    keep = true;
+    return { binding, key };
+  } finally {
+    if (!keep && result.kind === 'key') result.key.fill(0);
+  }
 }

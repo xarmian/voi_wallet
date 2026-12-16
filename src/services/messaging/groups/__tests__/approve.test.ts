@@ -13,6 +13,8 @@ import {
   withdrawProposal,
   proposeToGroup,
   rejectProposal,
+  proposeChange,
+  approveChange,
 } from '../approve';
 import { runWipeResets } from '@/services/wipe/gate';
 import { GroupService } from '..';
@@ -38,6 +40,9 @@ import {
   signatures,
 } from './proposalFixtures';
 import { TransactionRejectedError } from '@/types/network';
+
+import { proposal, changeTx, bigger, rotated } from './changeFixtures';
+import * as records from '../../chatKeyRecords';
 
 jest.setTimeout(30_000);
 
@@ -357,3 +362,72 @@ it('pauses approval for an unverified proposer withdrawal until its proof fails'
   await approve();
   expect(submit).toHaveBeenCalledTimes(1);
 });
+
+describe.each(['propose', 'approve'] as const)('%s a change', (action) => {
+  it.each([
+    'added signer',
+    'added chat key',
+    'updated signer',
+    'updated chat key',
+    'valid',
+  ])('checks the %s before signing', async (field) => {
+    const next = field.startsWith('updated') ? rotated : bigger;
+    const target = next.members.at(-1)!;
+    const read = jest.spyOn(records, 'readChatKeyState').mockResolvedValue({
+      kind: 'current',
+      signerKind: 'ed25519',
+      authAddress: field.endsWith('signer') ? a.addr : target.signer,
+      publicKey: field.endsWith('chat key')
+        ? ring.current.publicKey
+        : target.chatKey,
+    });
+    const tx = changeTx(next);
+    if (action === 'approve') rows.push(row(proposal(next), 2));
+    sign.mockResolvedValue(signatures([tx], b));
+    post.mockResolvedValue({ confirmed: false });
+    const job =
+      action === 'approve'
+        ? withFreshAuth('approve_group_change', (cap) =>
+            approveChange({ ...input, id: tx.txID() }, cap)
+          )
+        : withFreshAuth('propose_group_change', (cap) =>
+            proposeChange(
+              {
+                ...input,
+                newList: next,
+                params,
+                window: {
+                  window: 1,
+                  firstValid: params.firstValid,
+                  lastValid: params.lastValid,
+                },
+                description: 'Trip',
+              },
+              cap
+            )
+          );
+    if (field === 'valid') {
+      await job;
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(post.mock.calls[0][2].type).toBe(action === 'approve' ? 7 : 10);
+    } else {
+      await expect(job).rejects.toThrow(/key changed/);
+      expect(sign).not.toHaveBeenCalled();
+    }
+    expect(read).toHaveBeenCalledWith(target.account, { fresh: true });
+  });
+});
+it.each([true, false])(
+  'blocks payment approval when group history is unavailable or mismatched %s',
+  async (failed) => {
+    readSigner.mockImplementation(async (x) =>
+      x === group
+        ? failed
+          ? { unavailable: true }
+          : { isRekeyed: true, authAddress: c.addr }
+        : { isRekeyed: false }
+    );
+    await expect(approve()).rejects.toThrow(/Group/);
+    expect(sign).not.toHaveBeenCalled();
+  }
+);

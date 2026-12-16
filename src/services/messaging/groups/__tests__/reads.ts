@@ -72,7 +72,7 @@ jest.mock('@/services/network', () => ({
         makeHealthCheck: () => ({ do: mockHealth }),
         lookupTransactionByID: (id: string) => ({ do: () => mockLookup(id) }),
         searchForTransactions() {
-          const q = {} as Query;
+          const q = { prefix: '' } as Query;
           return {
             address(x: string) {
               q.address = x;

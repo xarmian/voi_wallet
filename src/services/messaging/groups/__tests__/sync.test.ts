@@ -556,9 +556,14 @@ it('retries the older update after a signer read fails before keeping the newer 
     row(message(opened), 2),
     row(message(next, 25), 3)
   );
-  readSigner.mockRejectedValueOnce(Error('offline')).mockResolvedValue({
-    isRekeyed: true,
-    authAddress: outsider.addr,
+  let offline = true;
+  readSigner.mockImplementation(async (address) => {
+    if (address !== a.addr) return { isRekeyed: false };
+    if (offline) {
+      offline = false;
+      throw Error('offline');
+    }
+    return { isRekeyed: true, authAddress: outsider.addr };
   });
   await expect(service.syncGroup(ring, group)).rejects.toThrow(
     'signer unavailable'

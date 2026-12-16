@@ -1,3 +1,5 @@
+import type { ChangeView } from './changeShape';
+import type { GroupHistory } from './history';
 import algosdk from 'algosdk';
 import { verifyEd25519 } from '@/utils/ed25519';
 import { isEarlier } from '../chatKeys';
@@ -5,22 +7,37 @@ import type { ProposalView } from './proposalShape';
 import type { GroupList, GroupNote, Proposal, ProposalBody } from './types';
 
 export type ProposalEvent = { kind: 'proposal'; note: GroupNote } & (
+  | { type: 10; proposal: Proposal; change: Uint8Array; view: ChangeView }
   | { type: 6; proposal: Proposal; view: ProposalView }
   | Exclude<ProposalBody, { type: 6 }>
 );
 export type Submission =
-  | { status: 'sending' | 'confirmed' | 'uncertain' | 'expired' }
+  | {
+      status:
+        | 'membersChanged'
+        | 'unchecked'
+        | 'sending'
+        | 'confirmed'
+        | 'uncertain'
+        | 'expired';
+    }
   | { status: 'rejected'; reason: string };
 export interface ProposalFacts {
   confirmed?: ReadonlySet<string>;
   submitted?: ReadonlyMap<string, Submission>;
   auth?: ReadonlyMap<string, string>;
 }
-export interface ProposalState {
+export type AnyState = GroupProposalState<ProposalView | ChangeView>;
+export type ProposalState = GroupProposalState<ProposalView> & {
+  status: Exclude<AnyState['status'], 'changed' | 'membersChanged'>;
+};
+export interface GroupProposalState<
+  V extends ProposalView | ChangeView = ProposalView,
+> {
   note: GroupNote;
   proposal: Proposal;
   proposer: string;
-  view: ProposalView;
+  view: V;
   approvals: Map<
     string,
     { signatures: readonly Uint8Array[]; oldKey: boolean }
@@ -31,6 +48,8 @@ export interface ProposalState {
   submittedId?: string;
   reason?: string;
   status:
+    | 'membersChanged'
+    | 'changed'
     | 'waiting'
     | 'scheduled'
     | 'checking'
@@ -53,7 +72,7 @@ export function canonicalSignature(signature: Uint8Array) {
 }
 
 export function verifiesApproval(
-  view: ProposalView,
+  view: ProposalView | ChangeView,
   signatures: readonly Uint8Array[],
   signer: string
 ) {
@@ -74,12 +93,14 @@ function readyStatus(firstValid: bigint, now: number, held?: boolean) {
 }
 
 function status(
-  state: ProposalState,
+  state: AnyState,
   list: GroupList,
   now: number,
   facts: ProposalFacts
-): ProposalState['status'] {
+): AnyState['status'] {
   const { id, firstValid, lastValid } = state.view;
+  if (state.status === 'changed' || state.status === 'membersChanged')
+    return state.status;
   const result = facts.submitted?.get(id);
   if (facts.confirmed?.has(id) || result?.status === 'confirmed') return 'sent';
   if (state.withdrawn) return 'withdrawn';
@@ -101,33 +122,37 @@ function status(
 
 export function proposalStates(
   notes: readonly ProposalEvent[],
-  list: GroupList,
+  lists: GroupList | GroupHistory,
   now: number,
   facts: ProposalFacts = {}
-): ProposalState[] {
+): AnyState[] {
   const ordered = notes
     .slice()
     .sort((a, b) => a.note.round - b.note.round || a.note.intra - b.note.intra);
-  const states = new Map<string, ProposalState>();
-  const members = new Map(list.members.map((m) => [m.account, m]));
+  const states = new Map<string, AnyState>();
+  const at = (n: GroupNote) =>
+    'listAt' in lists ? lists.listAt(n.round, n.intra)?.list : lists;
   function credit(
-    state: ProposalState,
+    state: AnyState,
     account: string,
     signatures: readonly Uint8Array[]
   ) {
     const current = facts.auth?.get(account);
     state.approvals.set(account, {
       signatures,
-      oldKey: current !== undefined && current !== members.get(account)?.signer,
+      oldKey:
+        current !== undefined &&
+        current !==
+          at(state.note)?.members.find((m) => m.account === account)?.signer,
     });
   }
   // Index the first accepted proposal at each ID before resolving earlier replies.
   for (const event of ordered) {
-    if (event.type !== 6) continue;
+    if ((event.type !== 6 && event.type !== 10) || !at(event.note)) continue;
     const { note, view, proposal } = event;
     const raw = algosdk.bytesToBase64(view.txns[0].rawTxID());
     if (states.has(raw)) continue;
-    const state: ProposalState = {
+    const state: AnyState = {
       note,
       proposal,
       view,
@@ -141,9 +166,11 @@ export function proposalStates(
     states.set(raw, state);
   }
   for (const event of ordered) {
-    if (event.type === 6) continue;
+    if (event.type === 6 || event.type === 10) continue;
     const state = states.get(algosdk.bytesToBase64(event.proposalId));
     if (!state) continue;
+    const list = at(state.note);
+    if (!list || list !== at(event.note)) continue;
     // Only an approval signs the transaction itself and can predate the proposal.
     if (event.type !== 7 && !isEarlier(state.note, event.note)) continue;
     const { sender } = event.note;
@@ -161,16 +188,30 @@ export function proposalStates(
       if (!state.rejects.has(sender)) state.rejects.set(sender, event.reason);
     } else if (sender === state.proposer) state.withdrawn = true;
   }
-  return [...states.values()].map((state) =>
-    withProposalFacts(state, list, now, facts)
-  );
+  return [...states.values()].map((state) => {
+    const list = at(state.note)!;
+    const folded = withProposalFacts(state, list, now, facts);
+    if ('listAt' in lists) {
+      if (
+        state.view.kind === 'change' &&
+        lists.changes.some((c) => c.txId === state.view.id)
+      )
+        folded.status = 'changed';
+      else if (
+        lists.current?.list !== list &&
+        (state.view.kind === 'change' || folded.status !== 'sent')
+      )
+        folded.status = 'membersChanged';
+    }
+    return folded;
+  });
 }
 
-export function withWithdrawalCheck(
-  state: ProposalState,
+export function withWithdrawalCheck<T extends AnyState>(
+  state: T,
   unconfirmedWithdraw: boolean | undefined,
   now: number
-): ProposalState {
+): T {
   let { status } = state;
   const inFlight = status === 'sending' && state.submittedId !== undefined;
   if (
@@ -181,8 +222,8 @@ export function withWithdrawalCheck(
   return { ...state, unconfirmedWithdraw, status };
 }
 
-export function withProposalFacts(
-  state: ProposalState,
+export function withProposalFacts<T extends AnyState>(
+  state: T,
   list: GroupList,
   now: number,
   facts: ProposalFacts

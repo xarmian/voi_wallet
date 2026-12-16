@@ -18,6 +18,8 @@ import {
 } from './proposalFixtures';
 import { event } from './proposalEvents';
 import { messagingNetworkId } from '../../messagingNetwork';
+import { addressOf, smaller } from './changeFixtures';
+
 jest.setTimeout(30_000);
 
 const submit = jest.fn();
@@ -25,6 +27,7 @@ beforeEach(() => {
   submit.mockReset();
   jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
     submitTransaction: submit,
+    getAccountRekeyInfo: async () => ({ isRekeyed: false }),
   } as unknown as NetworkService);
 });
 afterEach(() => jest.restoreAllMocks());
@@ -132,4 +135,37 @@ it('refuses to assemble a noncanonical signature', async () => {
   approval.signatures = approval.signatures.map(raisedScalar);
   await expect(run()).rejects.toThrow('Invalid group approval');
   expect(submit).not.toHaveBeenCalled();
+});
+
+it('sets the current multisig as the signing address and verifies its signatures', async () => {
+  const { state } = await ready(101);
+  const signer = addressOf(smaller);
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    submitTransaction: submit,
+    getAccountRekeyInfo: async () => ({
+      isRekeyed: true,
+      authAddress: signer,
+    }),
+  } as unknown as NetworkService);
+  await submitProposal(state, smaller, 30);
+  const { sgnr, msig, txn } = algosdk.decodeSignedTransaction(
+    submit.mock.calls[0][0][0]
+  );
+  expect(sgnr?.toString()).toBe(signer);
+  expect(
+    algosdk.verifyMultisig(txn.bytesToSign(), msig!, sgnr!.publicKey)
+  ).toBe(true);
+});
+it('refuses submission when the fresh signer differs', async () => {
+  const { state, run } = await ready(102);
+  jest.spyOn(NetworkService, 'getInstance').mockReturnValue({
+    submitTransaction: submit,
+    getAccountRekeyInfo: async () => ({
+      isRekeyed: true,
+      authAddress: b.addr,
+    }),
+  } as unknown as NetworkService);
+  await run();
+  expect(submit).not.toHaveBeenCalled();
+  expect(state.status).toBe('membersChanged');
 });

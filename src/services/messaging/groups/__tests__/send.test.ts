@@ -68,6 +68,9 @@ import {
   update,
 } from './fixtures';
 
+import { proposal, rekey as groupRekey, addressOf } from './changeFixtures';
+import { sendGroupInvites } from '../send';
+
 // Real signatures in JavaScript: over 5 s on a busy machine.
 jest.setTimeout(30_000);
 
@@ -1452,5 +1455,63 @@ it.each(['current', 'out-of-date', 'unchecked'] as const)(
       needsUpdate: false,
       leftOut,
     });
+  }
+);
+
+it.each([true, false])(
+  'confirms the new key before inviting added accounts with a following message %s',
+  async (withMessage) => {
+    await setup();
+    const extra = makeAccount('added');
+    register(extra);
+    register(outsider);
+    const next = {
+      ...create.list,
+      members: [
+        ...create.list.members,
+        ...[extra, outsider].map((x) => ({
+          account: x.addr,
+          signer: x.addr,
+          chatKey: derive(x).publicKey,
+        })),
+      ],
+    };
+    chain.push(
+      proposal(next, create.list, 26, key, group),
+      groupRekey(create.list, next, 29, group)
+    );
+    signers.set(group, addressOf(next));
+    const started = deferred(),
+      release = deferred();
+    submit.mockImplementationOnce(async (blob: Uint8Array) => {
+      started.resolve();
+      await release.promise;
+      return publish(blob);
+    });
+    const job = withMessage ? send(6000n) : sendGroupInvites(own, group, 6000n);
+    await Promise.race([started.promise, job]);
+    const second = withMessage ? send(6000n, 'Second message') : undefined;
+    try {
+      await Promise.resolve();
+      expect(fieldsAt().type).toBe(11);
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally {
+      release.resolve();
+    }
+    await Promise.all([job, second]);
+    expect(submit).toHaveBeenCalledTimes(withMessage ? 5 : 3);
+    for (const [i, who] of [extra, outsider].entries()) {
+      const txn = signed(i + 1).txn;
+      expect(txn.group).toBeUndefined();
+      expect(txn.payment?.receiver.toString()).toBe(who.addr);
+      expect(decodeNote(new TextDecoder().decode(txn.note))).toEqual({
+        type: 3,
+        group,
+      });
+    }
+    if (withMessage) {
+      expect(fieldsAt(3).type).toBe(5);
+      expect(fieldsAt(4).type).toBe(5);
+    }
   }
 );

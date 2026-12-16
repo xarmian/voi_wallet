@@ -8,6 +8,7 @@ import { bodies, funded, group, params } from './proposalFixtures';
 import * as crypto from '../../crypto';
 import * as reads from '../sendReads';
 import { keyToSendUnder } from '../sendKey';
+import { GroupHistory } from '../session';
 import { sendProposalNote } from '../send';
 import { decodeNote } from '../codec';
 import { open } from '../groupKeys';
@@ -26,7 +27,14 @@ beforeEach(() => {
   } as never);
   jest.spyOn(crypto, 'generateNonce').mockResolvedValue(nonce);
   jest.spyOn(reads, 'checkSend').mockResolvedValue({
-    ctx: { account: a.addr, group, live: { keys: [create] }, check: () => {} },
+    ctx: {
+      account: a.addr,
+      group,
+      live: { keys: [create], lists: new GroupHistory(create) },
+      check: () => {},
+    },
+    first: false,
+    invites: [],
     latest: create,
     quote: { total: 1000n },
     decision: { kind: 'send', key: keyToSendUnder(create, authMap) },
