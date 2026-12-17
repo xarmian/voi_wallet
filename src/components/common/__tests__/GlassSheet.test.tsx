@@ -86,7 +86,7 @@ it('fills the sheet opaquely where chrome gets no blur view (Android)', async ()
     const { container } = await render(sheet());
     expect(
       container.queryAll((node) => node.type === 'GlassSurface')[0].props.fill
-    ).toBe(require('@/constants/themes').darkTheme.colors.modalBackground);
+    ).toBe(require('@/constants/themes').darkTheme.colors.background);
   } finally {
     Platform.OS = os;
   }

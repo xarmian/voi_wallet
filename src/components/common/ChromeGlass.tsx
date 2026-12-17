@@ -8,8 +8,9 @@ interface ChromeGlassProps extends ViewProps {
   level: 1 | 2 | 3;
   bottomBorderOnly?: boolean;
   /**
-   * Use the opaque sheet color where chrome mounts no blur view (Android), so
-   * content behind it never shows through text.
+   * Use the opaque page color where chrome mounts no blur view (Android), so
+   * content behind it never shows through text while cards inside it keep
+   * their contrast.
    */
   solidWithoutBlur?: boolean;
 }
@@ -51,7 +52,7 @@ export function ChromeGlass({
       blur={false}
       fill={
         solidWithoutBlur && Platform.OS === 'android'
-          ? theme.colors.modalBackground
+          ? theme.colors.background
           : undefined
       }
       edgeColor={bottomBorderOnly ? 'transparent' : undefined}
