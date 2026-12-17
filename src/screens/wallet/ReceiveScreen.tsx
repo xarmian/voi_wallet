@@ -6,7 +6,7 @@ import {
   Alert,
   Share,
   ActivityIndicator,
-  ScrollView,
+  Pressable,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,7 +38,9 @@ import AddAccountModal from '@/components/account/AddAccountModal';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import Animated from 'react-native-reanimated';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useFalconRecordCheck } from '@/hooks/useFalconRecordCheck';
 import { FALCON_RECORD_CHECK_COPY } from '@/services/secure/falcon/postQuantum';
@@ -61,6 +63,7 @@ type ReceiveScreenNavigationProp = CompositeNavigationProp<
 
 export default function ReceiveScreen() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
   const navigation = useNavigation<ReceiveScreenNavigationProp>();
@@ -143,6 +146,7 @@ export default function ReceiveScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={
             contextAssetName
               ? `Receive ${contextAssetName}`
@@ -154,42 +158,16 @@ export default function ReceiveScreen() {
           rightAction={<NetworkBadge compact />}
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {isLoading && (
-            <GlassCard variant="light" style={styles.balanceContainer}>
-              <View style={styles.loadingBalance}>
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-                <Text style={styles.loadingText}>Loading balance...</Text>
-              </View>
-            </GlassCard>
-          )}
-
-          {accountBalance && (
-            <GlassCard variant="light" style={styles.balanceContainer}>
-              <Text
-                style={[
-                  styles.balanceLabel,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                Current Balance
-              </Text>
-              <Text
-                style={[styles.balanceAmount, { color: theme.colors.text }]}
-                {...(enlarged && FIT_ONE_LINE)}
-              >
-                {formatBalance(accountBalance.amount)} {nativeToken}
-              </Text>
-            </GlassCard>
-          )}
-
           {activeAccount && !addressShown && (
-            <GlassCard variant="light" style={styles.checkCard}>
+            <GlassSurface level={2} style={styles.checkCard}>
               {receiveGate === 'checking' ? (
                 <>
                   <ActivityIndicator color={theme.colors.primary} />
@@ -220,14 +198,14 @@ export default function ReceiveScreen() {
                   </Text>
                 </>
               )}
-            </GlassCard>
+            </GlassSurface>
           )}
 
           {activeAccount && addressShown && (
-            <>
-              <GlassCard variant="medium" style={styles.qrContainer} borderGlow>
+            <GlassSurface level={2} style={styles.qrContainer}>
+              <View style={styles.qrTile}>
                 <PublicAddressQR address={activeAccount.address} />
-              </GlassCard>
+              </View>
 
               <View style={styles.addressContainer}>
                 <Text
@@ -235,8 +213,8 @@ export default function ReceiveScreen() {
                 >
                   Your Address
                 </Text>
-                <GlassCard
-                  variant="light"
+                <Pressable
+                  accessibilityRole="button"
                   style={styles.addressBox}
                   onPress={copyAddress}
                   accessibilityLabel={`Your address, ${activeAccount.address}`}
@@ -249,39 +227,69 @@ export default function ReceiveScreen() {
                     <Ionicons
                       name="copy-outline"
                       size={14}
-                      color={theme.colors.primary}
+                      color={theme.colors.secondary}
                     />
                     <Text
                       style={[
                         styles.tapToCopy,
-                        { color: theme.colors.primary },
+                        { color: theme.colors.secondary },
                       ]}
                     >
                       Tap to copy
                     </Text>
                   </View>
-                </GlassCard>
+                </Pressable>
               </View>
-
-              <View style={[styles.buttonContainer, buttonRow.row]}>
-                <GlassButton
-                  variant="primary"
-                  label="Copy Address"
-                  icon="copy-outline"
-                  onPress={copyAddress}
-                  style={buttonRow.button}
-                />
-                <GlassButton
-                  variant="secondary"
-                  label="Share Address"
-                  icon="share-outline"
-                  onPress={shareAddress}
-                  style={buttonRow.button}
-                />
-              </View>
-            </>
+            </GlassSurface>
           )}
-        </ScrollView>
+
+          {isLoading && (
+            <GlassSurface level={2} style={styles.balanceContainer}>
+              <View style={styles.loadingBalance}>
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+                <Text style={styles.loadingText}>Loading balance...</Text>
+              </View>
+            </GlassSurface>
+          )}
+
+          {accountBalance && (
+            <GlassSurface level={2} style={styles.balanceContainer}>
+              <Text
+                style={[
+                  styles.balanceLabel,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                Current Balance
+              </Text>
+              <Text
+                style={[styles.balanceAmount, { color: theme.colors.text }]}
+                {...(enlarged && FIT_ONE_LINE)}
+              >
+                {formatBalance(accountBalance.amount)} {nativeToken}
+              </Text>
+            </GlassSurface>
+          )}
+
+          {activeAccount && addressShown && (
+            <View style={[styles.buttonContainer, buttonRow.row]}>
+              <GlassButton
+                variant="primary"
+                label="Copy Address"
+                icon="copy-outline"
+                onPress={copyAddress}
+                style={buttonRow.button}
+              />
+              <GlassButton
+                variant="ghost"
+                label="Share Address"
+                icon="share-outline"
+                onPress={shareAddress}
+                style={buttonRow.button}
+              />
+            </View>
+          )}
+        </Animated.ScrollView>
 
         {/* Account List Modal */}
         <AccountListModal
@@ -342,8 +350,10 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     content: {
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.xl,
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: theme.spacing.sm,
+      paddingBottom: theme.spacing.xl,
+      gap: 12,
       alignItems: 'center',
       minHeight: '100%',
     },
@@ -358,26 +368,17 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     balanceContainer: {
-      marginBottom: theme.spacing.lg,
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'space-between',
       alignItems: 'center',
       width: '100%',
-      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+      gap: theme.spacing.sm,
     },
-    balanceLabel: {
-      fontSize: theme.typography.caption.fontSize,
-      marginBottom: theme.spacing.xs,
-      // Text shadow for readability over NFT backgrounds
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.8)'
-          : 'rgba(255, 255, 255, 0.9)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 10,
-    },
-    balanceAmount: {
-      fontSize: theme.typography.heading2.fontSize,
-      fontWeight: '700',
-    },
+    balanceLabel: { ...theme.typography.bodySmall },
+    balanceAmount: { fontSize: 16, fontWeight: '700', maxWidth: '100%' },
     checkCard: {
       width: '100%',
       borderRadius: theme.borderRadius.xl,
@@ -392,36 +393,29 @@ const createStyles = (theme: Theme) =>
       lineHeight: 22,
     },
     qrContainer: {
-      borderRadius: theme.borderRadius.xxl,
-      padding: theme.spacing.xl,
-      marginBottom: theme.spacing.xl,
+      width: '100%',
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.lg,
+      gap: theme.spacing.md,
       alignItems: 'center',
     },
-    addressContainer: {
-      width: '100%',
-      marginBottom: theme.spacing.xl,
+    qrTile: {
+      backgroundColor: theme.colors.buttonText,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.sm,
+      ...theme.shadows.sm,
     },
+    addressContainer: { width: '100%', maxWidth: 300 },
     addressLabel: {
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      marginBottom: theme.spacing.sm,
       textAlign: 'center',
-      // Text shadow for readability over NFT backgrounds
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.8)'
-          : 'rgba(255, 255, 255, 0.9)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 10,
     },
-    addressBox: {
-      borderRadius: theme.borderRadius.xl,
-    },
+    addressBox: { minHeight: 44, paddingTop: theme.spacing.sm },
     address: {
-      fontSize: 13,
+      ...theme.typography.mono,
       textAlign: 'center',
       fontFamily: 'monospace',
-      lineHeight: 20,
       marginBottom: theme.spacing.sm,
     },
     tapToCopyContainer: {
