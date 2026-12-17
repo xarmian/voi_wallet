@@ -100,3 +100,15 @@ it('enables native glass when the initial preference permits transparency', asyn
   const { result } = await renderHook(useNativeGlass);
   expect(result.current).toBe(true);
 });
+
+it('starts a later surface with the last preference read, without waiting', async () => {
+  jest
+    .spyOn(AccessibilityInfo, 'isReduceTransparencyEnabled')
+    .mockResolvedValue(false);
+  await renderHook(useNativeGlass);
+  jest
+    .spyOn(AccessibilityInfo, 'isReduceTransparencyEnabled')
+    .mockReturnValue(new Promise(() => {}));
+  const { result } = await renderHook(useNativeGlass);
+  expect(result.current).toBe(true);
+});

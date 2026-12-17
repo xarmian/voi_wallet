@@ -13,6 +13,9 @@ function loadGlass(): typeof import('expo-glass-effect') {
 }
 
 let available: boolean | undefined;
+// The last reduce-transparency value read, so surfaces mounted later start
+// with it instead of flashing the fallback until their own read resolves.
+let lastReduceTransparency: boolean | undefined;
 
 export function canUseNativeGlass(): boolean {
   if (available !== undefined) return available;
@@ -30,7 +33,7 @@ export function canUseNativeGlass(): boolean {
 
 export function useNativeGlass(): boolean {
   const supported = canUseNativeGlass();
-  const [reduced, setReduced] = useState(true);
+  const [reduced, setReduced] = useState(() => lastReduceTransparency ?? true);
 
   useEffect(() => {
     if (!supported) return;
@@ -40,12 +43,15 @@ export function useNativeGlass(): boolean {
       'reduceTransparencyChanged',
       (enabled) => {
         pending = false;
+        lastReduceTransparency = enabled;
         setReduced(enabled);
       }
     );
     AccessibilityInfo.isReduceTransparencyEnabled()
       .then((enabled) => {
-        if (pending) setReduced(enabled);
+        if (!pending) return;
+        lastReduceTransparency = enabled;
+        setReduced(enabled);
       })
       .catch(() => {
         // Keep the fallback if the preference is unavailable.
