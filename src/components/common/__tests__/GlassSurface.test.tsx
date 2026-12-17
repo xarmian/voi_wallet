@@ -7,6 +7,7 @@ import { lightTheme } from '@/constants/themes';
 import { NFTBackground } from '../NFTBackground';
 import { GlassSurface } from '../GlassSurface';
 import { SafeBlurView } from '../SafeBlurView';
+import { BlurredContainer } from '../BlurredContainer';
 
 jest.mock('expo-blur', () => ({
   BlurTargetView: require('react-native').View,
@@ -104,4 +105,26 @@ it('keeps the deprecated blur prop out of app code', () => {
   }
   scan(join(__dirname, '../../..'));
   expect(offenders).toEqual([]);
+});
+
+it.each([
+  ['ios', 26],
+  ['android', 31],
+] as const)('mounts no blur view for a list row on %s', async (os, version) => {
+  jest.replaceProperty(Platform, 'OS', os);
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(version);
+  const view = await render(
+    <>
+      <GlassSurface level={2} blur noBlur>
+        <Text>Surface</Text>
+      </GlassSurface>
+      <BlurredContainer disableBlur>
+        <Text>Row</Text>
+      </BlurredContainer>
+    </>
+  );
+  expect(view.getByText('Row')).toBeTruthy();
+  expect(
+    view.queryAllByTestId('blur', { includeHiddenElements: true })
+  ).toHaveLength(0);
 });

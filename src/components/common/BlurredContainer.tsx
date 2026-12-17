@@ -46,7 +46,8 @@ export const BlurredContainer: React.FC<BlurredContainerProps> = ({
   return (
     <GlassSurface
       level={level}
-      intensity={disableBlur ? 0 : intensity}
+      noBlur={disableBlur}
+      intensity={intensity}
       tint={tint}
       fill={backgroundColor}
       highlight={showHighlight}

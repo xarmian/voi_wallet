@@ -16,6 +16,8 @@ interface GlassSurfaceProps extends ViewProps {
   level: 1 | 2 | 3;
   /** Enable native blur on Android 12 and later for large, non-recycled surfaces. */
   blur?: boolean;
+  /** Never mount a native blur view, on any platform (recycled list rows). */
+  noBlur?: boolean;
   intensity?: number;
   tint?: 'light' | 'dark' | 'default';
   fill?: string;
@@ -26,6 +28,7 @@ interface GlassSurfaceProps extends ViewProps {
 export function GlassSurface({
   level,
   blur = false,
+  noBlur = false,
   intensity,
   tint,
   fill,
@@ -42,6 +45,7 @@ export function GlassSurface({
     <View {...props} style={[styles.surface, style]}>
       <SafeBlurView
         blur={blur}
+        disabled={noBlur}
         intensity={intensity ?? blurIntensity(material)}
         tint={tint && tint !== 'default' ? tint : theme.mode}
         style={StyleSheet.absoluteFill}

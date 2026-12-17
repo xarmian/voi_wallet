@@ -4,6 +4,8 @@ import { BlurView, type BlurViewProps } from 'expo-blur';
 
 type SafeBlurViewProps = ViewProps & {
   blur?: boolean;
+  /** Never mount a native blur view, on any platform (recycled list rows). */
+  disabled?: boolean;
   intensity?: number;
   tint?: 'light' | 'dark' | 'default';
 };
@@ -21,14 +23,21 @@ export const SafeBlurView = forwardRef<
   SafeBlurViewProps
 >(
   (
-    { blur = false, intensity = 10, tint = 'light', children, ...props },
+    {
+      blur = false,
+      disabled = false,
+      intensity = 10,
+      tint = 'light',
+      children,
+      ...props
+    },
     ref
   ) => {
     const target = useContext(BackdropTarget);
     const android = Platform.OS === 'android';
     return (
       <View ref={ref} {...props}>
-        {isBlurViewAvailable() && (!android || blur) && (
+        {!disabled && isBlurViewAvailable() && (!android || blur) && (
           <BlurView
             style={StyleSheet.absoluteFill}
             intensity={intensity}

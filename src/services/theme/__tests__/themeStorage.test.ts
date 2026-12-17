@@ -1,5 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { loadNFTTheme, saveNFTTheme } from '../themeStorage';
+import {
+  loadNFTTheme,
+  saveBackgroundImageEnabled,
+  saveNFTTheme,
+} from '../themeStorage';
+import {
+  closeWipeWindow,
+  openWipeWindow,
+  runWipeResets,
+} from '@/services/wipe/gate';
 import { key, legacy, pick, nftData } from './wallpaperFixtures';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -22,6 +31,12 @@ it.each([
   ...['', '   ', 42, undefined].map((imageUrl) =>
     JSON.stringify({ ...legacy, nftData: { ...nftData, imageUrl } })
   ),
+  ...[{ id: 1 }, undefined, null, '', NaN].map((contractId) =>
+    JSON.stringify({ ...legacy, nftData: { ...nftData, contractId } })
+  ),
+  ...[{ id: 1 }, [], undefined, ''].map((tokenId) =>
+    JSON.stringify({ ...legacy, nftData: { ...nftData, tokenId } })
+  ),
 ])('ignores malformed wallpaper %#', async (raw) => {
   await AsyncStorage.setItem(key, raw);
   await expect(loadNFTTheme()).resolves.toBeNull();
@@ -35,4 +50,30 @@ it('saves only the pick and its display preferences', async () => {
     preferredMode: 'dark',
     backgroundImageEnabled: false,
   });
+});
+
+it('keeps the background toggle with the stored pick', async () => {
+  await AsyncStorage.setItem(key, JSON.stringify(legacy));
+  await saveBackgroundImageEnabled(false);
+  expect(await AsyncStorage.getItem(key + '_background_enabled')).toBe('false');
+  const stored = JSON.parse((await AsyncStorage.getItem(key))!);
+  expect(stored).toEqual({ ...legacy, backgroundImageEnabled: false });
+});
+
+it('does not write a pick back after a wipe removed it', async () => {
+  await AsyncStorage.setItem(key, JSON.stringify(legacy));
+  // The next read is the pick; the wipe runs while it is in flight.
+  jest.mocked(AsyncStorage.getItem).mockImplementationOnce(async () => {
+    const [[, value]] = await AsyncStorage.multiGet([key]);
+    openWipeWindow();
+    runWipeResets();
+    await AsyncStorage.removeItem(key);
+    return value;
+  });
+  try {
+    await saveBackgroundImageEnabled(false);
+  } finally {
+    closeWipeWindow();
+  }
+  expect(await AsyncStorage.getItem(key)).toBeNull();
 });

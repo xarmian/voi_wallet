@@ -184,6 +184,8 @@ export default function UniversalHeader({
     <GlassSurface
       level={3}
       blur
+      edgeColor={floating ? undefined : 'transparent'}
+      highlight={floating}
       style={[
         styles.header,
         floating && styles.floatingHeader,

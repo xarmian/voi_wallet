@@ -63,14 +63,41 @@ it('keeps a legacy pick without palettes while offline', async () => {
 });
 
 it.each([
-  ['true', 'false'],
-  ['false', 'true'],
-])('respects enabled=%s and background=%s', async (enabled, background) => {
-  await seed(legacy, enabled, background);
+  ['true', 'false', undefined],
+  ['true', 'true', false],
+  ['false', 'true', true],
+])(
+  'respects enabled=%s, background key=%s and saved preference=%s',
+  async (enabled, background, saved) => {
+    await seed(
+      { ...legacy, backgroundImageEnabled: saved },
+      enabled,
+      background
+    );
+    const { result } = await mount();
+    expect(result.current.nftThemeData).toEqual(nftData);
+    expect(result.current.theme.backgroundImageUrl).toBeUndefined();
+    expect(result.current.theme).toBe(lightTheme);
+  }
+);
+
+it('keeps showing a pick saved with the background on after an older toggle', async () => {
+  // An older version saved the pick with the background on and ignored the
+  // separate key at launch, so the wallpaper showed.
+  await seed(legacy, 'true', 'false');
   const { result } = await mount();
-  expect(result.current.nftThemeData).toEqual(nftData);
+  expect(result.current.theme.backgroundImageUrl).toBe(nftData.imageUrl);
+});
+
+it('remembers turning the background off across launches', async () => {
+  await seed();
+  const first = await mount();
+  await act(() => first.result.current.setNFTBackgroundEnabled(false));
+  expect(first.result.current.theme.backgroundImageUrl).toBeUndefined();
+  await first.unmount();
+  const { result } = await mount();
+  expect(result.current.nftBackgroundEnabled).toBe(false);
   expect(result.current.theme.backgroundImageUrl).toBeUndefined();
-  expect(result.current.theme).toBe(lightTheme);
 });
 
 it('migrates nft mode to the preferred base mode', async () => {
