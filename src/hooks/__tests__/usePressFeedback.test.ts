@@ -6,11 +6,13 @@ jest.mock('@/contexts/ThemeContext', () => ({
 }));
 
 let mockReduced = false;
+jest.mock('../useReducedMotion', () => ({
+  useReducedMotion: () => mockReduced,
+}));
 jest.mock('react-native-reanimated', () => {
   const mock = jest.requireActual('react-native-reanimated/mock');
   return {
     ...mock,
-    useReducedMotion: () => mockReduced,
     useSharedValue: (initial: number) =>
       require('react').useRef(mock.useSharedValue(initial)).current,
   };

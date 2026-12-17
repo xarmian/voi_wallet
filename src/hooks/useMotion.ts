@@ -1,10 +1,7 @@
-import {
-  Easing,
-  ReduceMotion,
-  useReducedMotion,
-} from 'react-native-reanimated';
+import { Easing, ReduceMotion } from 'react-native-reanimated';
 import type { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useReducedMotion } from './useReducedMotion';
 
 export function resolveMotion(motion: Theme['motion'], reduced: boolean) {
   return reduced

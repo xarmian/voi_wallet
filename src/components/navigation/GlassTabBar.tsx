@@ -15,11 +15,10 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
 import { ChromeGlass } from '@/components/common/ChromeGlass';
 import { useTheme } from '@/contexts/ThemeContext';
-import { motionTiming, useMotion } from '@/hooks/useMotion';
+import { useMotion } from '@/hooks/useMotion';
 import { usePressFeedback } from '@/hooks/usePressFeedback';
 import { FAB_SIZE } from './fabGeometry';
 import {
@@ -32,20 +31,24 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 const radius = TAB_BAR_CONTENT_HEIGHT / 2 + PILL_PADDING;
 type Slot = { x: number; width: number };
 
+/** Spring to the new slot, or jump straight there when motion is reduced. */
+export function highlightMove(
+  value: number,
+  spring: ReturnType<typeof useMotion>['spring']
+) {
+  return spring ? withSpring(value, spring) : value;
+}
+
 function Highlight({ slot }: { slot?: Slot }) {
   const { theme } = useTheme();
-  const { spring, rise } = useMotion();
+  const { spring } = useMotion();
   const x = useSharedValue(slot?.x ?? 0);
   const width = useSharedValue(slot?.width ?? 0);
   useLayoutEffect(() => {
     if (!slot) return;
-    const move = (value: number) =>
-      spring
-        ? withSpring(value, spring)
-        : withTiming(value, motionTiming(rise));
-    x.value = move(slot.x);
-    width.value = move(slot.width);
-  }, [slot, x, width, spring, rise]);
+    x.value = highlightMove(slot.x, spring);
+    width.value = highlightMove(slot.width, spring);
+  }, [slot, x, width, spring]);
   const position = useAnimatedStyle(() => ({
     transform: [{ translateX: x.value }],
     width: width.value,

@@ -157,3 +157,10 @@ it('moves one highlight from the initial slot to the measured position and width
     transform: [{ translateX: 70 }],
   });
 });
+
+describe('highlightMove', () => {
+  it('jumps straight to the new slot when motion is reduced', () => {
+    const { highlightMove } = require('../GlassTabBar');
+    expect(highlightMove(120, null)).toBe(120);
+  });
+});

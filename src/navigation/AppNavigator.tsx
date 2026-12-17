@@ -83,7 +83,7 @@ import { SerializableClaimableItem } from '@/types/claimable';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassTabBar } from '@/components/navigation/GlassTabBar';
 import { useStackAnimation } from './useStackAnimation';
-import { useReducedMotion } from 'react-native-reanimated';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { FAB_SIZE } from '@/components/navigation/fabGeometry';
 import { useUpdateStore } from '@/store/updateStore';

@@ -1,4 +1,4 @@
-import { useReducedMotion } from 'react-native-reanimated';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 export function stackAnimations(reduced: boolean) {
   return {
