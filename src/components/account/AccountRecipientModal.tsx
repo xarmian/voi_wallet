@@ -70,6 +70,9 @@ const tabs = [
 
 const groupName = (row: GroupRow) => row.name ?? 'Group chat';
 const TAB_ICON_SIZE = 20;
+const AVATAR_SIZE = 40;
+const CHEVRON_SIZE = 20;
+const STAR_SIZE = 16;
 
 interface AccountRecipientModalProps {
   isVisible: boolean;
@@ -104,6 +107,14 @@ export default function AccountRecipientModal({
   const tabLabelWidth = showGroups
     ? (width - 2 * spacingLg) / 3
     : (width - 2 * spacingLg) / 2 - TAB_ICON_SIZE - spacingXs;
+  const rowTextWidth =
+    width -
+    2 *
+      (styles.accountItem.marginHorizontal +
+        styles.accountItem.paddingHorizontal) -
+    AVATAR_SIZE -
+    styles.accountInfo.marginLeft -
+    CHEVRON_SIZE;
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [activeTab, setActiveTab] = React.useState<(typeof tabs)[number]>(
@@ -236,6 +247,31 @@ export default function AccountRecipientModal({
     [onAccountSelect, onClose]
   );
 
+  const renderName = useCallback(
+    (name: string, favorite = false) => (
+      <Text
+        style={
+          enlarged && favorite
+            ? [styles.accountLabel, styles.favoriteLabel]
+            : styles.accountLabel
+        }
+        maxFontSizeMultiplier={
+          enlarged
+            ? wordFitMultiplier(
+                name,
+                styles.accountLabel.fontSize,
+                rowTextWidth -
+                  (favorite ? STAR_SIZE + styles.friendNameRow.gap : 0)
+              )
+            : undefined
+        }
+      >
+        {name}
+      </Text>
+    ),
+    [enlarged, rowTextWidth, styles]
+  );
+
   // Render account item
   const renderAccountItem = useCallback(
     ({ item }: { item: AccountMetadata }) => (
@@ -248,23 +284,25 @@ export default function AccountRecipientModal({
         accessibilityLabel={`${item.label || `Account ${item.address.slice(0, 6)}`}, ${formatAddress(item.address)}`}
         accessibilityHint="Selects this account as the recipient"
       >
-        <AccountAvatar address={item.address} account={item} size={40} />
+        <AccountAvatar
+          address={item.address}
+          account={item}
+          size={AVATAR_SIZE}
+        />
         <View style={styles.accountInfo}>
-          <Text style={styles.accountLabel}>
-            {item.label || `Account ${item.address.slice(0, 6)}...`}
-          </Text>
+          {renderName(item.label || `Account ${item.address.slice(0, 6)}...`)}
           <Text style={styles.accountAddress}>
             {formatAddress(item.address)}
           </Text>
         </View>
         <Ionicons
           name="chevron-forward"
-          size={20}
+          size={CHEVRON_SIZE}
           color={themeColors.textSecondary}
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, selectRecipient]
+    [styles, themeColors, selectRecipient, renderName]
   );
 
   // Render friend item
@@ -296,9 +334,13 @@ export default function AccountRecipientModal({
         )}
         <View style={styles.accountInfo}>
           <View style={styles.friendNameRow}>
-            <Text style={styles.accountLabel}>{item.envoiName}</Text>
+            {renderName(item.envoiName, item.isFavorite)}
             {item.isFavorite && (
-              <Ionicons name="star" size={16} color={themeColors.warning} />
+              <Ionicons
+                name="star"
+                size={STAR_SIZE}
+                color={themeColors.warning}
+              />
             )}
           </View>
           <Text style={styles.accountAddress}>
@@ -307,12 +349,12 @@ export default function AccountRecipientModal({
         </View>
         <Ionicons
           name="chevron-forward"
-          size={20}
+          size={CHEVRON_SIZE}
           color={themeColors.textSecondary}
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, selectRecipient]
+    [styles, themeColors, selectRecipient, renderName]
   );
 
   const renderListItem = useCallback<ListRenderItem<Recipient>>(
@@ -333,9 +375,9 @@ export default function AccountRecipientModal({
           accessibilityLabel={`${name}, group, ${address}`}
           accessibilityHint="Selects this group as the recipient"
         >
-          <GroupAvatar address={item.group} size={40} />
+          <GroupAvatar address={item.group} size={AVATAR_SIZE} />
           <View style={styles.accountInfo}>
-            <Text style={styles.accountLabel}>{name}</Text>
+            {renderName(name)}
             <Text style={styles.groupDetails}>
               {count !== undefined &&
                 `${count} ${count === 1 ? 'member' : 'members'} · `}
@@ -344,13 +386,20 @@ export default function AccountRecipientModal({
           </View>
           <Ionicons
             name="chevron-forward"
-            size={20}
+            size={CHEVRON_SIZE}
             color={themeColors.textSecondary}
           />
         </TouchableOpacity>
       );
     },
-    [renderAccountItem, renderFriendItem, selectRecipient, styles, themeColors]
+    [
+      renderAccountItem,
+      renderFriendItem,
+      renderName,
+      selectRecipient,
+      styles,
+      themeColors,
+    ]
   );
 
   const hasSearch = listingGroups ? !!searchQuery.trim() : !!searchQuery;
@@ -606,6 +655,9 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginBottom: 2,
     },
+    favoriteLabel: {
+      flexShrink: 1,
+    },
     groupDetails: {
       fontSize: 14,
       color: theme.colors.textSecondary,
@@ -678,14 +730,14 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     friendAvatar: {
-      width: 40,
-      height: 40,
+      width: AVATAR_SIZE,
+      height: AVATAR_SIZE,
       borderRadius: 20,
       overflow: 'hidden',
     },
     friendAvatarFallback: {
-      width: 40,
-      height: 40,
+      width: AVATAR_SIZE,
+      height: AVATAR_SIZE,
       borderRadius: 20,
       backgroundColor: theme.colors.primary,
       justifyContent: 'center',
