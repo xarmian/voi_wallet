@@ -10,7 +10,7 @@ import type { MemberAlert } from '@/services/messaging/groups/members';
 
 import React from 'react';
 import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
-import { Alert } from 'react-native';
+import { Alert, KeyboardAvoidingView } from 'react-native';
 import algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
@@ -1055,4 +1055,52 @@ it('opens a rejection sheet that Cancel closes without sending', async () => {
   await fireEvent.press(v.getByLabelText('Cancel'));
   expect(v.queryByText('Reject proposal')).toBeNull();
   expect(mockReject).not.toHaveBeenCalled();
+});
+
+it('avoids the keyboard around the entire rejection sheet', async () => {
+  const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+  try {
+    const v = await card();
+    await fireEvent.press(v.getByLabelText('Reject'));
+    expect(view.mock.contexts.at(-1)).toMatchObject({
+      props: { style: { flex: 1, justifyContent: 'flex-end' } },
+    });
+  } finally {
+    view.mockRestore();
+  }
+});
+
+describe.each(['close button', 'scrim'])('rejection sheet %s', (control) => {
+  async function openSheet() {
+    const v = await card();
+    await fireEvent.press(v.getByLabelText('Reject'));
+    const dismiss = () =>
+      fireEvent.press(
+        control === 'close button'
+          ? v.getByRole('button', { name: 'Close' })
+          : v.getByTestId('sheet-scrim', { includeHiddenElements: true })
+      );
+    return { v, dismiss };
+  }
+
+  it('closes the sheet before sending', async () => {
+    const { v, dismiss } = await openSheet();
+    await dismiss();
+    expect(v.queryByText('Reject proposal')).toBeNull();
+    expect(mockReject).not.toHaveBeenCalled();
+  });
+
+  it('keeps the sheet open while sending', async () => {
+    const { promise, resolve } = Promise.withResolvers<{
+      confirmed: boolean;
+    }>();
+    mockReject.mockReturnValueOnce(promise);
+    const { v, dismiss } = await openSheet();
+    await fireEvent.press(v.getByLabelText('Send rejection'));
+    expect(mockReject).toHaveBeenCalledTimes(1);
+    await dismiss();
+    expect(v.queryByText('Reject proposal')).toBeTruthy();
+    await act(async () => resolve({ confirmed: true }));
+    expect(v.queryByText('Reject proposal')).toBeNull();
+  });
 });

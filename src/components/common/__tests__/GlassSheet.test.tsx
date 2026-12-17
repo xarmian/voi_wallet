@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text } from 'react-native';
+import { KeyboardAvoidingView, Platform, Text } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { GlassSheet } from '../GlassSheet';
 
@@ -56,6 +56,34 @@ it('renders the grabber, title, content and labeled modal container', async () =
   });
 });
 
+describe('keyboard avoidance', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each([
+    ['ios', 'padding'],
+    ['android', 'height'],
+  ] as const)('uses the full-screen container on %s', async (os, behavior) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    await render(
+      <GlassSheet visible title="Filter" onClose={onClose} keyboardAvoiding>
+        <Text>Options</Text>
+      </GlassSheet>
+    );
+    expect(view.mock.contexts.at(-1)).toMatchObject({
+      props: { behavior, style: { flex: 1, justifyContent: 'flex-end' } },
+    });
+  });
+
+  it('omits the keyboard avoiding view by default', async () => {
+    const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    await render(sheet());
+    expect(view).not.toHaveBeenCalled();
+  });
+});
+
 it('requests a close for the close button and scrim', async () => {
   await render(sheet());
   await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
@@ -79,7 +107,6 @@ it('renders level three glass without Android blur by default', async () => {
 });
 
 it('fills the sheet opaquely where chrome gets no blur view (Android)', async () => {
-  const { Platform } = require('react-native');
   const os = Platform.OS;
   Platform.OS = 'android';
   try {
@@ -93,7 +120,6 @@ it('fills the sheet opaquely where chrome gets no blur view (Android)', async ()
 });
 
 it('keeps the translucent level three fill over the iOS blur view', async () => {
-  const { Platform } = require('react-native');
   const os = Platform.OS;
   Platform.OS = 'ios';
   try {

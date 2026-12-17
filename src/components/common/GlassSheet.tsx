@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -29,6 +31,7 @@ interface GlassSheetProps {
   testID?: string;
   closeAccessibilityLabel?: string;
   scrollable?: boolean;
+  keyboardAvoiding?: boolean;
 }
 
 export function GlassSheet({
@@ -39,6 +42,7 @@ export function GlassSheet({
   testID,
   closeAccessibilityLabel = 'Close',
   scrollable = false,
+  keyboardAvoiding = false,
 }: GlassSheetProps) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -75,6 +79,8 @@ export function GlassSheet({
   );
 
   if (!mounted) return null;
+  const Container = keyboardAvoiding ? KeyboardAvoidingView : View;
+  const behavior = Platform.OS === 'ios' ? 'padding' : 'height';
   return (
     <Modal
       transparent
@@ -82,7 +88,10 @@ export function GlassSheet({
       statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.container}>
+      <Container
+        style={styles.container}
+        {...(keyboardAvoiding && { behavior })}
+      >
         <Animated.View
           style={[
             StyleSheet.absoluteFill,
@@ -149,7 +158,7 @@ export function GlassSheet({
             )}
           </ChromeGlass>
         </Animated.View>
-      </View>
+      </Container>
     </Modal>
   );
 }

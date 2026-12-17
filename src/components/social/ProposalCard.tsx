@@ -7,10 +7,8 @@ import { stripDappText } from '@/utils/dappText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
   Linking,
   ActivityIndicator,
-  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -522,14 +520,14 @@ export function ProposalCard({
       {rejecting && open && (
         <GlassSheet
           visible={rejecting && open}
-          onClose={() => setRejecting(false)}
+          onClose={() => {
+            if (!busy) setRejecting(false);
+          }}
           title="Reject proposal"
           scrollable
+          keyboardAvoiding
         >
-          <KeyboardAvoidingView
-            style={styles.content}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
+          <View style={styles.content}>
             <Text style={styles.body}>Reason (optional)</Text>
             <TextInput
               accessibilityLabel="Reason (optional)"
@@ -557,7 +555,7 @@ export function ProposalCard({
               disabled={busy}
               onPress={() => setRejecting(false)}
             />
-          </KeyboardAvoidingView>
+          </View>
         </GlassSheet>
       )}
     </View>
