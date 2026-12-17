@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ViewProps } from 'react-native';
+import { Platform, type ViewProps } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import { NativeGlassView, useNativeGlass } from '@/platform/nativeGlass';
 import { GlassSurface } from './GlassSurface';
@@ -7,11 +7,17 @@ import { GlassSurface } from './GlassSurface';
 interface ChromeGlassProps extends ViewProps {
   level: 1 | 2 | 3;
   bottomBorderOnly?: boolean;
+  /**
+   * Use the opaque sheet color where chrome mounts no blur view (Android), so
+   * content behind it never shows through text.
+   */
+  solidWithoutBlur?: boolean;
 }
 
 export function ChromeGlass({
   level,
   bottomBorderOnly,
+  solidWithoutBlur,
   style,
   ...props
 }: ChromeGlassProps) {
@@ -43,6 +49,11 @@ export function ChromeGlass({
       style={surfaceStyle}
       level={level}
       blur={false}
+      fill={
+        solidWithoutBlur && Platform.OS === 'android'
+          ? theme.colors.modalBackground
+          : undefined
+      }
       edgeColor={bottomBorderOnly ? 'transparent' : undefined}
       highlight={!bottomBorderOnly}
     />

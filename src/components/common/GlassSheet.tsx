@@ -105,6 +105,7 @@ export function GlassSheet({
         >
           <ChromeGlass
             level={3}
+            solidWithoutBlur
             style={[styles.sheet, { paddingBottom: insets.bottom + 20 }]}
           >
             <View

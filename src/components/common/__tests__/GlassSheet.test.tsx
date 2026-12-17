@@ -78,6 +78,34 @@ it('renders level three glass without Android blur by default', async () => {
   ).toMatchObject({ level: 3, blur: false });
 });
 
+it('fills the sheet opaquely where chrome gets no blur view (Android)', async () => {
+  const { Platform } = require('react-native');
+  const os = Platform.OS;
+  Platform.OS = 'android';
+  try {
+    const { container } = await render(sheet());
+    expect(
+      container.queryAll((node) => node.type === 'GlassSurface')[0].props.fill
+    ).toBe(require('@/constants/themes').darkTheme.colors.modalBackground);
+  } finally {
+    Platform.OS = os;
+  }
+});
+
+it('keeps the translucent level three fill over the iOS blur view', async () => {
+  const { Platform } = require('react-native');
+  const os = Platform.OS;
+  Platform.OS = 'ios';
+  try {
+    const { container } = await render(sheet());
+    expect(
+      container.queryAll((node) => node.type === 'GlassSurface')[0].props.fill
+    ).toBeUndefined();
+  } finally {
+    Platform.OS = os;
+  }
+});
+
 it('uses native glass in the app color scheme when available', async () => {
   mockNative = true;
   const { container } = await render(sheet());
