@@ -121,12 +121,10 @@ it.each([true, false])(
 it('guards the screen and gates copy and sharing behind reveal', async () => {
   mockCovered = false;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
-  const share = jest
-    .spyOn(Share, 'share')
-    .mockResolvedValue({
-      action: Share.dismissedAction,
-      activityType: undefined,
-    });
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({
+    action: Share.dismissedAction,
+    activityType: undefined,
+  });
   const copy = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
   try {
     const view = await render(<ShowRecoveryPhraseScreen />);

@@ -92,16 +92,17 @@ afterEach(() => {
 });
 
 it.each([
-  ['lock', <LockScreen />, mockUnlock, mockBiometric],
+  ['lock', <LockScreen key="LockScreen" />, mockUnlock, mockBiometric],
   [
     'authentication',
-    <UnifiedAuthModal {...props} />,
+    <UnifiedAuthModal key="UnifiedAuthModal" {...props} />,
     AccountSecureStorage.verifyPin,
     authenticateAsync,
   ],
   [
     'transaction',
     <UnifiedTransactionAuthModal
+      key="UnifiedTransactionAuthModal"
       {...props}
       controller={controller as never}
       request={{} as never}
@@ -112,7 +113,7 @@ it.each([
   ],
   [
     'signer',
-    <SignerAuthModal {...props} message="Sign" />,
+    <SignerAuthModal key="SignerAuthModal" {...props} message="Sign" />,
     AccountSecureStorage.verifyPin,
     authenticateAsync,
   ],
