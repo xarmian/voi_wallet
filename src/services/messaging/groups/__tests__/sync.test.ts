@@ -1,3 +1,4 @@
+import algosdk from 'algosdk';
 import {
   chain,
   client,
@@ -966,6 +967,45 @@ it('skips a create sender whose own invite search is cut', async () => {
   expect(search).toHaveBeenCalledWith(
     expect.objectContaining({ role: 'sender', address: outsider.addr, prefix })
   );
+});
+
+it('fails discovery visibly when too many accounts sent creates to the group', async () => {
+  const first = addCreate();
+  const invite = chain.at(-1)!;
+  const group = first.paymentTransaction!.receiver;
+  const junk = Array.from({ length: 64 }, (_, i) =>
+    payment(
+      noteText(first),
+      group,
+      algosdk.generateAccount().addr.toString(),
+      outsider,
+      30 + i
+    )
+  );
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (
+      q.role === 'receiver' &&
+      q.address === b.addr &&
+      (q.prefix.endsWith('AwAA') || q.prefix === noteText(invite))
+    )
+      return partial(invite, q.next);
+    if (q.address === group && q.prefix.endsWith('AQAA')) {
+      const { transactions } = await read(q);
+      return { transactions: [...transactions, ...junk] };
+    }
+    return read(q);
+  });
+  expect(await service.syncAccount(ring, known)).toMatchObject({
+    failed: [group],
+    account: { discovered: false },
+    discoveryFailed: true,
+  });
+  expect(
+    search.mock.calls.filter(
+      ([q]) => q.role === 'sender' && q.prefix === noteText(invite)
+    )
+  ).toEqual([]);
 });
 
 it('retries discovery on the next sync when exact invites and creates are cut', async () => {

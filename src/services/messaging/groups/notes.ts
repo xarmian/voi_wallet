@@ -14,9 +14,15 @@ import { encodeNote, GROUP_NOTE_PREFIX, noteHeader } from './codec';
 import { checkGroupRound } from './round';
 import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
-import type { GroupNote, GroupNoteType, Member } from './types';
+import {
+  MAX_GROUP_MEMBERS,
+  type GroupNote,
+  type GroupNoteType,
+  type Member,
+} from './types';
 
 const ANY_GROUP_PREFIX = 'voi-grp:';
+const MAX_CREATE_SENDERS = MAX_GROUP_MEMBERS * 4;
 const PAGE_SIZE = 100;
 interface Search {
   address: string;
@@ -152,6 +158,10 @@ export async function findInvitesByCreators(account: string, group: string) {
         maxRound: round,
       });
   }
+  // Outsiders can add create notes from many accounts. A real group has at
+  // most one creator per member, so many more senders count as a flood.
+  if (senders.size > MAX_CREATE_SENDERS)
+    throw new GroupSearchCut('Too many group create senders');
   // Only a sender can fill a search of its own notes, so a cut one is not a
   // creator whose invite can be trusted.
   return searchSenders(account, [...senders.values()], async (q) => {
