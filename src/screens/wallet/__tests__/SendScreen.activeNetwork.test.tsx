@@ -118,6 +118,7 @@ jest.mock('@/services/network', () => ({
 }));
 
 jest.mock('@/services/network/config', () => ({
+  networkWithCapability: () => 'voi-mainnet',
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
   isNetworkAvailable: (networkId: string) => networkId in mockNetworkConfigs,
@@ -169,6 +170,9 @@ jest.mock('@/store/walletStore', () => ({
   ) => selector({ loadAccountBalance: mockLoadAccountBalance }),
 }));
 
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => true,
+}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockCurrentNetwork,
   useCurrentNetworkConfig: () => mockNetworkConfigs[mockCurrentNetwork],

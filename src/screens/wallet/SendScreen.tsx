@@ -49,8 +49,12 @@ import {
   useCurrentNetwork,
   useCurrentNetworkConfig,
 } from '@/store/networkStore';
+import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { NetworkId } from '@/types/network';
-import { getNetworkConfig } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import { NFTToken } from '@/types/nft';
 import { safeDappText, stripDappText } from '@/utils/dappText';
 import {
@@ -470,6 +474,8 @@ function SendForm() {
   // feeds fee estimation, the network-config memo and transaction
   // construction; do not re-derive per call site.
   const effectiveNetworkId: NetworkId = currentNetwork;
+  // Groups are part of messaging, which is behind an experimental flag.
+  const messagingEnabled = useIsMessagingEnabled();
 
   // Identity-validated view of the loaded balance: non-null ONLY when the stored
   // record was loaded for the CURRENT (address, effective network). Any
@@ -1900,6 +1906,10 @@ function SendForm() {
         {/* Account Recipient Modal */}
         <AccountRecipientModal
           isVisible={isAccountRecipientModalVisible}
+          showGroups={
+            messagingEnabled &&
+            effectiveNetworkId === networkWithCapability('messaging')
+          }
           onClose={() => setIsAccountRecipientModalVisible(false)}
           onAccountSelect={handleAccountRecipientSelect}
         />

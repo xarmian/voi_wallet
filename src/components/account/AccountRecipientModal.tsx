@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   TextInput,
   ListRenderItem,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -16,6 +17,7 @@ import {
 } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import {
   BottomSheetModal,
   BottomSheetBackdrop,
@@ -27,19 +29,58 @@ import { AccountMetadata } from '@/types/wallet';
 import AccountAvatar from './AccountAvatar';
 import { formatAddress } from '@/utils/address';
 import { useSortedFriends, useFriendsStore } from '@/store/friendsStore';
+import {
+  useGroupRows,
+  useGroupsStore,
+  type GroupRow,
+} from '@/store/groupsStore';
+import { GroupAvatar } from '@/components/social/GroupAvatar';
+import { useMessagingSession } from '@/screens/social/useMessagingSession';
 import { Friend } from '@/types/social';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-type TabType = 'accounts' | 'friends';
+type Recipient = AccountMetadata | Friend | GroupRow;
+
+const tabs = [
+  {
+    id: 'accounts',
+    label: 'Accounts',
+    accessibilityLabel: 'My accounts',
+    icon: 'wallet-outline',
+    emptyTitle: 'No other accounts',
+    emptyMessage: 'You only have one account in your wallet.',
+  },
+  {
+    id: 'friends',
+    label: 'Friends',
+    accessibilityLabel: 'Contacts',
+    icon: 'people-outline',
+    emptyTitle: 'No friends yet',
+    emptyMessage: 'Add friends by their Envoi name in the Friends screen.',
+  },
+  {
+    id: 'groups',
+    label: 'Groups',
+    accessibilityLabel: 'Groups',
+    icon: 'people-circle-outline',
+    emptyTitle: 'No groups yet',
+    emptyMessage: "Groups you're a member of appear here.",
+  },
+] as const;
+
+const groupName = (row: GroupRow) => row.name ?? 'Group chat';
+const TAB_ICON_SIZE = 20;
 
 interface AccountRecipientModalProps {
   isVisible: boolean;
+  showGroups?: boolean;
   onClose: () => void;
   onAccountSelect: (address: string, accountLabel?: string) => void;
 }
 
 export default function AccountRecipientModal({
   isVisible,
+  showGroups = false,
   onClose,
   onAccountSelect,
 }: AccountRecipientModalProps) {
@@ -52,20 +93,54 @@ export default function AccountRecipientModal({
   const accounts = useAccounts();
   const activeAccount = useActiveAccount();
   const friends = useSortedFriends();
-  const friendsStore = useFriendsStore();
+  const friendsInitialized = useFriendsStore((state) => state.isInitialized);
+  const initializeFriends = useFriendsStore((state) => state.initialize);
   const insets = useSafeAreaInsets();
-  const { lg: spacingLg } = useThemeSpacing();
+  const { lg: spacingLg, xs: spacingXs } = useThemeSpacing();
+  const enlarged = useEnlargedText();
+  const { width } = useWindowDimensions();
+  // The width a tab label has: with three tabs the icon sits above it; with
+  // two it sits beside it (TAB_ICON_SIZE plus the icon's right margin).
+  const tabLabelWidth = showGroups
+    ? (width - 2 * spacingLg) / 3
+    : (width - 2 * spacingLg) / 2 - TAB_ICON_SIZE - spacingXs;
 
   const [searchQuery, setSearchQuery] = React.useState('');
-  const [activeTab, setActiveTab] = React.useState<TabType>('accounts');
+  const [activeTab, setActiveTab] = React.useState<(typeof tabs)[number]>(
+    tabs[0]
+  );
+  // Discard a selection before rendering a picker that no longer offers it.
+  if (activeTab.id === 'groups' && !showGroups) setActiveTab(tabs[0]);
 
-  // Initialize friends store on mount
+  const listingGroups = showGroups && activeTab.id === 'groups';
+  // The active account's visible (not hidden) groups.
+  const groupRows = useGroupRows(false);
+  const groups = listingGroups ? groupRows : null;
+  const loadingGroups = useGroupsStore(
+    (state) => listingGroups && state.isLoading
+  );
+  const session = useMessagingSession();
+  const refreshedSession = useRef<number | null>(null);
+
   React.useEffect(() => {
-    if (!friendsStore.isInitialized) {
-      friendsStore.initialize();
+    if (!friendsInitialized) initializeFriends();
+  }, [friendsInitialized, initializeFriends]);
+
+  React.useEffect(() => {
+    if (!isVisible) {
+      refreshedSession.current = null;
+    } else if (
+      showGroups &&
+      session !== null &&
+      refreshedSession.current !== session
+    ) {
+      refreshedSession.current = session;
+      useGroupsStore
+        .getState()
+        .refresh()
+        .catch(() => {});
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- init-once when uninitialized; friendsStore is a stable store handle, only its .isInitialized slice should re-trigger this.
-  }, [friendsStore.isInitialized]);
+  }, [isVisible, showGroups, session]);
 
   // Use percentage-based snap point for better compatibility with BottomSheetModal
   const snapPoints = useMemo(() => ['90%'], []);
@@ -108,6 +183,23 @@ export default function AccountRecipientModal({
     );
   }, [friends, searchQuery]);
 
+  const filteredGroups = useMemo(() => {
+    if (!groups) return [];
+    const query = searchQuery.trim().toLowerCase();
+    return groups
+      .filter(
+        (row) =>
+          row.membership === 'member' &&
+          (groupName(row).toLowerCase().includes(query) ||
+            row.group.toLowerCase().includes(query))
+      )
+      .sort((a, b) =>
+        groupName(a).localeCompare(groupName(b), undefined, {
+          sensitivity: 'accent',
+        })
+      );
+  }, [groups, searchQuery]);
+
   // Handle sheet changes
   const handleSheetChanges = useCallback(
     (index: number) => {
@@ -115,7 +207,7 @@ export default function AccountRecipientModal({
       if (index === -1) {
         onClose();
         setSearchQuery(''); // Clear search when closing
-        setActiveTab('accounts'); // Reset to accounts tab when closing
+        setActiveTab(tabs[0]); // Reset to accounts tab when closing
       }
     },
     [onClose, syncSheetVisibility]
@@ -135,22 +227,11 @@ export default function AccountRecipientModal({
     [onClose]
   );
 
-  // Handle account selection
-  const handleAccountSelect = useCallback(
-    (account: AccountMetadata) => {
-      onAccountSelect(account.address, account.label);
+  const selectRecipient = useCallback(
+    (address: string, label?: string) => {
+      onAccountSelect(address, label);
       onClose();
-      setSearchQuery(''); // Clear search after selection
-    },
-    [onAccountSelect, onClose]
-  );
-
-  // Handle friend selection
-  const handleFriendSelect = useCallback(
-    (friend: Friend) => {
-      onAccountSelect(friend.address, friend.envoiName);
-      onClose();
-      setSearchQuery(''); // Clear search after selection
+      setSearchQuery('');
     },
     [onAccountSelect, onClose]
   );
@@ -160,7 +241,7 @@ export default function AccountRecipientModal({
     ({ item }: { item: AccountMetadata }) => (
       <TouchableOpacity
         style={styles.accountItem}
-        onPress={() => handleAccountSelect(item)}
+        onPress={() => selectRecipient(item.address, item.label)}
         activeOpacity={0.7}
         accessible
         accessibilityRole="button"
@@ -183,7 +264,7 @@ export default function AccountRecipientModal({
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, handleAccountSelect]
+    [styles, themeColors, selectRecipient]
   );
 
   // Render friend item
@@ -191,7 +272,7 @@ export default function AccountRecipientModal({
     ({ item }: { item: Friend }) => (
       <TouchableOpacity
         style={styles.accountItem}
-        onPress={() => handleFriendSelect(item)}
+        onPress={() => selectRecipient(item.address, item.envoiName)}
         activeOpacity={0.7}
         accessible
         accessibilityRole="button"
@@ -231,21 +312,53 @@ export default function AccountRecipientModal({
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, handleFriendSelect]
+    [styles, themeColors, selectRecipient]
   );
 
-  const isAccountsTab = activeTab === 'accounts';
-  const listData = (isAccountsTab ? filteredAccounts : filteredFriends) as (
-    AccountMetadata | Friend
-  )[];
+  const renderListItem = useCallback<ListRenderItem<Recipient>>(
+    ({ item }) => {
+      if ('envoiName' in item) return renderFriendItem({ item });
+      if (!('group' in item)) return renderAccountItem({ item });
 
-  const renderListItem = useCallback<ListRenderItem<AccountMetadata | Friend>>(
-    ({ item }) =>
-      isAccountsTab
-        ? renderAccountItem({ item: item as AccountMetadata })
-        : renderFriendItem({ item: item as Friend }),
-    [isAccountsTab, renderAccountItem, renderFriendItem]
+      const name = groupName(item);
+      const address = formatAddress(item.group);
+      const count = item.members?.length;
+      return (
+        <TouchableOpacity
+          style={styles.accountItem}
+          onPress={() => selectRecipient(item.group, name)}
+          activeOpacity={0.7}
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel={`${name}, group, ${address}`}
+          accessibilityHint="Selects this group as the recipient"
+        >
+          <GroupAvatar address={item.group} size={40} />
+          <View style={styles.accountInfo}>
+            <Text style={styles.accountLabel}>{name}</Text>
+            <Text style={styles.groupDetails}>
+              {count !== undefined &&
+                `${count} ${count === 1 ? 'member' : 'members'} · `}
+              <Text style={styles.accountAddress}>{address}</Text>
+            </Text>
+          </View>
+          <Ionicons
+            name="chevron-forward"
+            size={20}
+            color={themeColors.textSecondary}
+          />
+        </TouchableOpacity>
+      );
+    },
+    [renderAccountItem, renderFriendItem, selectRecipient, styles, themeColors]
   );
+
+  const hasSearch = listingGroups ? !!searchQuery.trim() : !!searchQuery;
+  const listData = {
+    accounts: filteredAccounts,
+    friends: filteredFriends,
+    groups: filteredGroups,
+  }[activeTab.id];
 
   return (
     <BottomSheetModal
@@ -263,10 +376,12 @@ export default function AccountRecipientModal({
       keyboardBlurBehavior="restore"
       android_keyboardInputMode="adjustResize"
     >
-      <BottomSheetFlatList<AccountMetadata | Friend>
+      <BottomSheetFlatList<Recipient>
         data={listData}
         renderItem={renderListItem}
-        keyExtractor={(item: AccountMetadata | Friend) => item.id}
+        keyExtractor={(item: Recipient) =>
+          'group' in item ? item.group : item.id
+        }
         contentContainerStyle={listContentStyle}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -290,60 +405,54 @@ export default function AccountRecipientModal({
             </View>
 
             <View style={styles.tabContainer}>
-              <TouchableOpacity
-                style={[styles.tab, isAccountsTab && styles.tabActive]}
-                onPress={() => setActiveTab('accounts')}
-                activeOpacity={0.7}
-                accessibilityRole="tab"
-                accessibilityLabel="My accounts"
-                accessibilityState={{ selected: isAccountsTab }}
-              >
-                <Ionicons
-                  name="wallet-outline"
-                  size={20}
-                  color={
-                    isAccountsTab
-                      ? themeColors.primary
-                      : themeColors.textSecondary
-                  }
-                  style={styles.tabIcon}
-                />
-                <Text
-                  style={[
-                    styles.tabText,
-                    isAccountsTab && styles.tabTextActive,
-                  ]}
-                >
-                  Accounts
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.tab, !isAccountsTab && styles.tabActive]}
-                onPress={() => setActiveTab('friends')}
-                activeOpacity={0.7}
-                accessibilityRole="tab"
-                accessibilityLabel="Contacts"
-                accessibilityState={{ selected: !isAccountsTab }}
-              >
-                <Ionicons
-                  name="people-outline"
-                  size={20}
-                  color={
-                    !isAccountsTab
-                      ? themeColors.primary
-                      : themeColors.textSecondary
-                  }
-                  style={styles.tabIcon}
-                />
-                <Text
-                  style={[
-                    styles.tabText,
-                    !isAccountsTab && styles.tabTextActive,
-                  ]}
-                >
-                  Friends
-                </Text>
-              </TouchableOpacity>
+              {tabs.map((tab) => {
+                if (tab.id === 'groups' && !showGroups) return null;
+                const selected = activeTab.id === tab.id;
+                return (
+                  <TouchableOpacity
+                    key={tab.id}
+                    style={[
+                      styles.tab,
+                      showGroups && styles.stackedTab,
+                      selected && styles.tabActive,
+                    ]}
+                    onPress={() => setActiveTab(tab)}
+                    activeOpacity={0.7}
+                    accessibilityRole="tab"
+                    accessibilityLabel={tab.accessibilityLabel}
+                    accessibilityState={{ selected }}
+                  >
+                    <Ionicons
+                      name={tab.icon}
+                      size={TAB_ICON_SIZE}
+                      color={
+                        selected
+                          ? themeColors.primary
+                          : themeColors.textSecondary
+                      }
+                      style={showGroups ? undefined : styles.tabIcon}
+                    />
+                    <Text
+                      style={[
+                        styles.tabText,
+                        showGroups && styles.stackedTabText,
+                        selected && styles.tabTextActive,
+                      ]}
+                      maxFontSizeMultiplier={
+                        enlarged
+                          ? wordFitMultiplier(
+                              tab.label,
+                              styles.tabText.fontSize,
+                              tabLabelWidth
+                            )
+                          : undefined
+                      }
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
 
             <View style={styles.searchContainer}>
@@ -385,29 +494,25 @@ export default function AccountRecipientModal({
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Ionicons
-              name={isAccountsTab ? 'wallet-outline' : 'people-outline'}
+              name={activeTab.icon}
               size={48}
               color={themeColors.textMuted}
               style={styles.emptyIcon}
             />
             <Text style={styles.emptyTitle}>
-              {isAccountsTab
-                ? searchQuery
-                  ? 'No accounts found'
-                  : 'No other accounts'
-                : searchQuery
-                  ? 'No friends found'
-                  : 'No friends yet'}
+              {loadingGroups
+                ? 'Loading groups…'
+                : hasSearch
+                  ? `No ${activeTab.id} found`
+                  : activeTab.emptyTitle}
             </Text>
-            <Text style={styles.emptyMessage}>
-              {isAccountsTab
-                ? searchQuery
+            {!loadingGroups && (
+              <Text style={styles.emptyMessage}>
+                {hasSearch
                   ? 'Try adjusting your search query.'
-                  : 'You only have one account in your wallet.'
-                : searchQuery
-                  ? 'Try adjusting your search query.'
-                  : 'Add friends by their Envoi name in the Friends screen.'}
-            </Text>
+                  : activeTab.emptyMessage}
+              </Text>
+            )}
           </View>
         }
         stickyHeaderIndices={[0]}
@@ -501,6 +606,10 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginBottom: 2,
     },
+    groupDetails: {
+      fontSize: 14,
+      color: theme.colors.textSecondary,
+    },
     accountAddress: {
       fontSize: 14,
       color: theme.colors.textSecondary,
@@ -543,6 +652,15 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       borderBottomWidth: 2,
       borderBottomColor: 'transparent',
+    },
+    stackedTab: {
+      flexDirection: 'column',
+      gap: theme.spacing.xs,
+      paddingVertical: theme.spacing.sm,
+    },
+    stackedTabText: {
+      maxWidth: '100%',
+      textAlign: 'center',
     },
     tabActive: {
       borderBottomColor: theme.colors.primary,

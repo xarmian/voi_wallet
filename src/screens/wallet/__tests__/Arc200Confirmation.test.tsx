@@ -83,6 +83,24 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
 }));
+jest.mock('@/store/groupsStore', () => {
+  const useGroupsStore = require('zustand').create(() => ({
+    groups: {},
+    refresh: jest.fn(async () => {}),
+  }));
+  return {
+    useGroupsStore,
+    // The store's own hook: the active account's row at this address.
+    useGroupThread: (group: string) =>
+      useGroupsStore(
+        (state: { groups: Record<string, unknown> }) =>
+          state.groups[group] ?? null
+      ),
+  };
+});
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => true,
+}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
   useCurrentNetworkConfig: () => ({}),

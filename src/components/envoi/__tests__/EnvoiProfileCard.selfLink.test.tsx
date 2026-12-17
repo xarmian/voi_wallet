@@ -2,7 +2,9 @@
 // wallet link (https://www.getvoi.app/wc?…). Opening it is the wallet's own
 // doing: when the OS hands it back it must not count as a link from a dApp.
 import React from 'react';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { Linking } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
 import { fireEvent, render } from '@testing-library/react-native';
 import EnvoiProfileCard from '../EnvoiProfileCard';
 import {
@@ -78,4 +80,40 @@ it('a wallet link in a profile, opened and handed back by the OS, marks nothing'
   expect(openURL).toHaveBeenCalledTimes(1);
   expect(openURL).toHaveBeenCalledWith(WAKE_LINK);
   expect(arrivedByLink(requestRef)).toBe(false);
+});
+
+it('keeps the Envoi profile and short address for an ordinary recipient', async () => {
+  const address = makeAddress(1);
+  const view = await render(
+    <EnvoiProfileCard
+      address={address}
+      name="Saved name"
+      envoiProfile={{ name: 'someone.voi', address, bio: 'Hello' }}
+    />
+  );
+  expect(
+    view.getByText(`${address.slice(0, 6)}...${address.slice(-4)}`)
+  ).toBeTruthy();
+  expect(view.getByText('Sending to')).toBeTruthy();
+  expect(view.getByText('someone.voi')).toBeTruthy();
+  expect(view.getByText('Hello')).toBeTruthy();
+  expect(view.queryByText('Group')).toBeNull();
+});
+
+it('shows the group name and tag in place of an Envoi identity', async () => {
+  const address = makeAddress(2);
+  const view = await render(
+    <EnvoiProfileCard
+      address={address}
+      group={{ name: 'Trip fund' }}
+      envoiProfile={{ name: 'someone.voi', address }}
+    />
+  );
+  expect(view.getByText('Trip fund')).toBeTruthy();
+  expect(view.getByText('Group')).toBeTruthy();
+  expect(view.queryByText('someone.voi')).toBeNull();
+  await fireEvent.press(
+    view.getByText(`${address.slice(0, 6)}...${address.slice(-4)}`)
+  );
+  expect(Clipboard.setStringAsync).toHaveBeenCalledWith(address);
 });

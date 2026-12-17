@@ -30,8 +30,15 @@ import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata } from '@/types/wallet';
 import { NFTToken } from '@/types/nft';
 import { NetworkId } from '@/types/network';
-import { getNetworkConfig } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
+import { useRecipientGroup } from '@/hooks/useRecipientGroup';
+import { useMessagingSession } from '@/screens/social/useMessagingSession';
+import { useGroupsStore } from '@/store/groupsStore';
 import { useCurrentNetwork } from '@/store/networkStore';
+import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { parseAmountToBaseUnits } from '@/utils/bigint';
 import {
   toErrorAlert,
@@ -91,6 +98,35 @@ export default function TransactionConfirmationScreen() {
     currentNetwork
   );
   const networkConfig = getNetworkConfig(selectedNetworkId);
+  const groupsNetwork = networkWithCapability('messaging');
+  const onGroupsNetwork = selectedNetworkId === groupsNetwork;
+  const recipientGroup = useRecipientGroup(params.recipient);
+  const groupName = recipientGroup?.name ?? 'Group chat';
+  const sendingToGroup = onGroupsNetwork && !!recipientGroup;
+  let caution: string | undefined;
+  if (recipientGroup && groupsNetwork && !onGroupsNetwork) {
+    const networkName = getNetworkConfig(groupsNetwork).name;
+    caution = `This is the address of the group "${groupName}" on ${networkName}. Its members manage it only on ${networkName}, so the group may not be able to use funds sent on ${networkConfig.name}.`;
+  }
+
+  const session = useMessagingSession();
+  // Groups are part of messaging, which is behind an experimental flag.
+  const messagingEnabled = useIsMessagingEnabled();
+  const refreshedSession = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      recipientGroup ||
+      !messagingEnabled ||
+      session === null ||
+      refreshedSession.current === session
+    )
+      return;
+    refreshedSession.current = session;
+    useGroupsStore
+      .getState()
+      .refresh()
+      .catch(() => {});
+  }, [recipientGroup, messagingEnabled, session]);
 
   const [envoiProfile, setEnvoiProfile] = useState<EnvoiNameInfo | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
@@ -316,6 +352,7 @@ export default function TransactionConfirmationScreen() {
   };
 
   const getDisplayName = () => {
+    if (sendingToGroup) return groupName;
     if (params.recipientName) {
       return params.recipientName;
     }
@@ -362,6 +399,8 @@ export default function TransactionConfirmationScreen() {
         <EnvoiProfileCard
           address={params.recipient}
           name={params.recipientName}
+          group={sendingToGroup ? { name: groupName } : undefined}
+          caution={caution}
           envoiProfile={envoiProfile}
           isLoading={isLoadingProfile}
         />
