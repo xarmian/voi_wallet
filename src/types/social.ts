@@ -3,7 +3,9 @@
 export interface Friend {
   id: string; // UUID
   envoiName: string; // PRIMARY KEY - e.g., "bagman.voi"
-  address: string; // Resolved address (cached)
+  address: string; // Saved address used for chats, payments and groups
+  nameAddress?: string; // Current Envoi address, set only when it differs from the saved address
+  dismissedNameAddress?: string; // The user ignored this address. A different address still triggers a notice.
   avatar?: string; // Cached from Envoi metadata
   bio?: string; // Cached from Envoi metadata
   socialLinks?: Record<string, string>; // Cached from Envoi metadata

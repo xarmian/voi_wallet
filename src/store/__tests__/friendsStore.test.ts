@@ -47,7 +47,12 @@ jest.mock('@/services/envoi', () => ({
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { runWipeResets } from '@/services/wipe/gate';
-import { FriendAlreadyExistsError, type Friend } from '@/types/social';
+import {
+  FriendAlreadyExistsError,
+  FriendNotFoundError,
+  FriendStorageError,
+  type Friend,
+} from '@/types/social';
 import { useFriendsStore } from '../friendsStore';
 
 const KEY = '@friends/list';
@@ -86,9 +91,12 @@ const changes: [string, () => Promise<unknown>][] = [
   ['toggleFavorite', () => store().toggleFavorite('alice')],
   ['updateFriendNotes', () => store().updateFriendNotes('alice', 'hi')],
 ];
-const quietChanges: [string, () => Promise<unknown>][] = [
+const refreshes: [string, () => Promise<void>][] = [
   ['refreshFriendProfile', () => store().refreshFriendProfile('alice')],
   ['refreshAllProfiles', () => store().refreshAllProfiles()],
+];
+const quietChanges: [string, () => Promise<unknown>][] = [
+  ...refreshes,
   ['updateLastInteraction', () => store().updateLastInteraction('alice', 9)],
 ];
 
@@ -292,6 +300,157 @@ describe('a wipe while the list is read again', () => {
   });
 });
 
+describe('a saved address and its Envoi name', () => {
+  const saved = {
+    ...friend('alice'),
+    avatar: 'saved avatar',
+    bio: 'saved bio',
+    socialLinks: { site: 'saved site' },
+  };
+  const pending = {
+    ...saved,
+    nameAddress: 'NEW-alice',
+    dismissedNameAddress: 'OLD-alice',
+  };
+  const profile = {
+    name: 'alice',
+    address: 'NEW-alice',
+    avatar: 'new avatar',
+    bio: 'new bio',
+    socialLinks: { site: 'new site' },
+  };
+
+  function seed(entry: Friend) {
+    mockStored.set(KEY, JSON.stringify([entry]));
+  }
+
+  function expectSaved(entry: Friend) {
+    expect(store().friends).toStrictEqual([entry]);
+    expect(storedFriends()).toStrictEqual([entry]);
+  }
+
+  test.each(refreshes)(
+    '%s flags a new address and keeps the saved profile',
+    async (_, refresh) => {
+      seed(saved);
+      mockGetAddress.mockResolvedValue(profile);
+      await refresh();
+      expectSaved({ ...saved, nameAddress: profile.address });
+    }
+  );
+
+  test.each(refreshes)(
+    '%s updates a matching profile and clears both address flags',
+    async (_, refresh) => {
+      seed(pending);
+      mockGetAddress.mockResolvedValue({ ...profile, address: saved.address });
+      await refresh();
+      const profileLastUpdated = store().friends[0].profileLastUpdated;
+      expect(profileLastUpdated).toBeGreaterThan(saved.profileLastUpdated);
+      expectSaved({
+        ...saved,
+        avatar: profile.avatar,
+        bio: profile.bio,
+        socialLinks: profile.socialLinks,
+        profileLastUpdated,
+      });
+    }
+  );
+
+  test.each(refreshes)(
+    '%s ignores a dismissed address but flags a different one',
+    async (_, refresh) => {
+      const dismissed = { ...saved, dismissedNameAddress: 'OLD-alice' };
+      seed(dismissed);
+      mockGetAddress.mockResolvedValue({
+        ...profile,
+        address: dismissed.dismissedNameAddress,
+      });
+      await refresh();
+      expectSaved(dismissed);
+      mockGetAddress.mockResolvedValue(profile);
+      await refresh();
+      expectSaved(pending);
+      mockGetAddress.mockResolvedValue({
+        ...profile,
+        address: dismissed.dismissedNameAddress,
+      });
+      await refresh();
+      expectSaved(dismissed);
+    }
+  );
+
+  test.each(refreshes)(
+    '%s preserves the friend on a missing or failed lookup',
+    async (_, refresh) => {
+      seed(pending);
+      mockGetAddress
+        .mockResolvedValueOnce(null)
+        .mockRejectedValueOnce(new Error('offline'));
+      await refresh();
+      expectSaved(pending);
+      await refresh();
+      expectSaved(pending);
+    }
+  );
+
+  test('keepSavedAddress dismisses the current address without changing the profile', async () => {
+    seed(pending);
+    await store().keepSavedAddress('alice');
+    expectSaved({ ...saved, dismissedNameAddress: pending.nameAddress });
+  });
+
+  test('switchToNameAddress saves the new address without the old profile before refreshing it', async () => {
+    seed(pending);
+    mockGetAddress.mockResolvedValue(profile);
+    await store().switchToNameAddress('alice');
+    expect(JSON.parse(setItem.mock.calls[0][1])).toStrictEqual([
+      { ...friend('alice'), address: pending.nameAddress },
+    ]);
+    expect(mockGetAddress).toHaveBeenCalledWith('alice');
+    expectSaved({
+      ...friend('alice'),
+      address: pending.nameAddress,
+      avatar: profile.avatar,
+      bio: profile.bio,
+      socialLinks: profile.socialLinks,
+      profileLastUpdated: expect.any(Number),
+    });
+  });
+
+  const choices = ['keepSavedAddress', 'switchToNameAddress'] as const;
+
+  test.each(choices)(
+    '%s leaves a friend without a pending address alone',
+    async (action) => {
+      seed(saved);
+      await store()[action]('alice');
+      expectSaved(saved);
+      expect(mockGetAddress).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(choices)('%s rejects an unknown friend', async (action) => {
+    seed(pending);
+    await expect(store()[action]('bob')).rejects.toThrow(FriendNotFoundError);
+    expectSaved(pending);
+  });
+
+  test.each(choices)(
+    '%s reports a failed save and keeps the pending address',
+    async (action) => {
+      seed(pending);
+      setItem.mockRejectedValueOnce(new Error('disk full'));
+      await expect(store()[action]('alice')).rejects.toThrow(
+        FriendStorageError
+      );
+      expect(store().lastError).toBe('disk full');
+      expectSaved(pending);
+      expect(mockGetAddress).not.toHaveBeenCalled();
+    }
+  );
+});
+
 describe('changes that overlap', () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const named = (name: string) =>
@@ -333,11 +492,6 @@ describe('changes that overlap', () => {
     return release;
   }
 
-  const refreshes: [string, () => Promise<void>][] = [
-    ['refreshFriendProfile', () => store().refreshFriendProfile('alice')],
-    ['refreshAllProfiles', () => store().refreshAllProfiles()],
-  ];
-
   beforeEach(async () => {
     mockGetAddress.mockClear();
     mockStored.set(KEY, SAVED);
@@ -350,19 +504,37 @@ describe('changes that overlap', () => {
   });
 
   test.each(refreshes)(
-    'a friend added during %s is kept, with the refreshed profile',
+    '%s compares the lookup with the address saved by an overlapping switch',
+    async (_, refresh) => {
+      mockStored.set(
+        KEY,
+        JSON.stringify([{ ...friend('alice'), nameAddress: 'NEW-alice' }])
+      );
+      await store().initialize();
+      mockGetAddress.mockResolvedValue({ name: 'alice', address: 'NEW-alice' });
+      const finish = await holdAtLookup(refresh);
+      await store().switchToNameAddress('alice');
+      await finish();
+      expect(named('alice')).toMatchObject({
+        address: 'NEW-alice',
+        avatar: 'avatar-alice',
+      });
+      expect(named('alice')).not.toHaveProperty('nameAddress');
+      expect(storedFriends()).toStrictEqual(store().friends);
+    }
+  );
+
+  test.each(refreshes)(
+    'a friend added during %s is kept alongside the new address notice',
     async (_, refresh) => {
       const finish = await holdAtLookup(refresh);
       await store().addFriend('carol');
       await finish();
       expect(names(store().friends)).toEqual(['alice', 'bob', 'carol']);
-      expect(named('alice')).toMatchObject({
-        address: 'NEW-alice',
-        avatar: 'avatar-alice',
-        bio: 'bio-alice',
-        socialLinks: { site: 'alice' },
+      expect(named('alice')).toStrictEqual({
+        ...friend('alice'),
+        nameAddress: 'NEW-alice',
       });
-      expect(named('alice')?.profileLastUpdated).toBeGreaterThan(1);
       expect(named('carol')?.address).toBe('ADDRESS-carol');
       expect(storedFriends()).toEqual(
         JSON.parse(JSON.stringify(store().friends))
@@ -390,7 +562,8 @@ describe('changes that overlap', () => {
       await store().updateLastInteraction('alice', 9);
       await finish();
       const expected = {
-        address: 'NEW-alice',
+        address: 'ADDRESS-alice',
+        nameAddress: 'NEW-alice',
         notes: 'hi',
         isFavorite: true,
         lastInteraction: 9,

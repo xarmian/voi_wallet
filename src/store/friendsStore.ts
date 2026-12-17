@@ -29,6 +29,7 @@ let friendsChanges: Promise<unknown> = Promise.resolve();
  * would undo the changes made since. Rejects when `change` throws or the save
  * fails, without stopping later changes.
  *
+ * Returning the same list skips the save and resolves false.
  * Resolves false, with the store left alone, when a wipe started since `epoch`
  * was read (TASK-492): the change was meant for the previous wallet's friends.
  */
@@ -39,7 +40,9 @@ function changeFriends(
   const result = friendsChanges.then(async () => {
     // No await between this check and the write.
     if (wipedSince(epoch)) return false;
-    const friends = change(useFriendsStore.getState().friends);
+    const current = useFriendsStore.getState().friends;
+    const friends = change(current);
+    if (friends === current) return false;
     try {
       await AsyncStorage.setItem(
         STORAGE_KEYS.FRIENDS_LIST,
@@ -58,15 +61,26 @@ function changeFriends(
   return result;
 }
 
-/** The only fields a name lookup may change on a saved friend. */
+/** Profile data belongs to the address returned by the lookup. */
 function profileFields(profile: EnvoiNameInfo) {
   return {
-    address: profile.address,
     avatar: profile.avatar,
     bio: profile.bio,
     socialLinks: profile.socialLinks,
     profileLastUpdated: Date.now(),
   };
+}
+
+function refreshProfile(friend: Friend, profile: EnvoiNameInfo): Friend {
+  if (profile.address === friend.address) {
+    const { nameAddress, dismissedNameAddress, ...saved } = friend;
+    return { ...saved, ...profileFields(profile) };
+  }
+  if (profile.address === friend.dismissedNameAddress) {
+    const { nameAddress, ...saved } = friend;
+    return saved;
+  }
+  return { ...friend, nameAddress: profile.address };
 }
 
 /** Throws when a friend by one of `envoiNames` exists, or the list is full. */
@@ -120,6 +134,8 @@ interface FriendsState {
   removeFriend: (envoiName: string) => Promise<void>;
   getFriend: (envoiName: string) => Friend | null;
   toggleFavorite: (envoiName: string) => Promise<void>;
+  keepSavedAddress: (envoiName: string) => Promise<void>;
+  switchToNameAddress: (envoiName: string) => Promise<void>;
   updateFriendNotes: (envoiName: string, notes: string) => Promise<void>;
   refreshFriendProfile: (envoiName: string) => Promise<void>;
   refreshAllProfiles: () => Promise<void>;
@@ -129,6 +145,42 @@ interface FriendsState {
     timestamp: number
   ) => Promise<void>;
   clearError: () => void;
+}
+
+async function saveAddressChoice(
+  envoiName: string,
+  choice: 'keep' | 'switch'
+): Promise<boolean> {
+  const epoch = wipeEpoch();
+  if (!(await ensureFriendsLoaded(epoch))) return false;
+  const friend = useFriendsStore.getState().getFriend(envoiName);
+  if (!friend) throw new FriendNotFoundError(envoiName);
+
+  try {
+    return await changeFriends(epoch, (friends) => {
+      const index = friends.findIndex((f) => f.id === friend.id);
+      const current = friends[index];
+      if (!current?.nameAddress) return friends;
+
+      const { nameAddress, ...saved } = current;
+      const updated = [...friends];
+      if (choice === 'keep') {
+        updated[index] = { ...saved, dismissedNameAddress: nameAddress };
+      } else {
+        const { dismissedNameAddress, avatar, bio, socialLinks, ...rest } =
+          saved;
+        updated[index] = { ...rest, address: nameAddress };
+      }
+      return updated;
+    });
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Failed to update friend address';
+    useFriendsStore.setState({ lastError: message });
+    throw new FriendStorageError(message);
+  }
 }
 
 export const useFriendsStore = create<FriendsState>()(
@@ -219,6 +271,7 @@ export const useFriendsStore = create<FriendsState>()(
         const newFriend: Friend = {
           id: `friend_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
           envoiName: profile.name || envoiName,
+          address: profile.address,
           ...profileFields(profile),
           addedAt: Date.now(),
           isFavorite: false,
@@ -304,6 +357,16 @@ export const useFriendsStore = create<FriendsState>()(
       }
     },
 
+    keepSavedAddress: async (envoiName) => {
+      await saveAddressChoice(envoiName, 'keep');
+    },
+
+    switchToNameAddress: async (envoiName) => {
+      if (await saveAddressChoice(envoiName, 'switch')) {
+        await get().refreshFriendProfile(envoiName);
+      }
+    },
+
     // Update friend notes
     updateFriendNotes: async (envoiName: string, notes: string) => {
       const epoch = wipeEpoch();
@@ -351,9 +414,10 @@ export const useFriendsStore = create<FriendsState>()(
         const profile = (await envoiService?.getAddress(envoiName)) ?? null;
 
         if (profile) {
-          const fields = profileFields(profile);
           await changeFriends(epoch, (friends) =>
-            friends.map((f) => (f.id === friend.id ? { ...f, ...fields } : f))
+            friends.map((f) =>
+              f.id === friend.id ? refreshProfile(f, profile) : f
+            )
           );
         }
       } catch (error) {
@@ -379,13 +443,13 @@ export const useFriendsStore = create<FriendsState>()(
           networkWithCapability('messaging')
         );
 
-        const refreshed = new Map<string, ReturnType<typeof profileFields>>();
+        const refreshed = new Map<string, EnvoiNameInfo>();
         await Promise.all(
           get().friends.map(async (friend) => {
             try {
               const profile =
                 (await envoiService?.getAddress(friend.envoiName)) ?? null;
-              if (profile) refreshed.set(friend.id, profileFields(profile));
+              if (profile) refreshed.set(friend.id, profile);
             } catch (error) {
               console.error(`Failed to refresh ${friend.envoiName}:`, error);
             }
@@ -394,7 +458,10 @@ export const useFriendsStore = create<FriendsState>()(
 
         if (refreshed.size > 0) {
           await changeFriends(epoch, (friends) =>
-            friends.map((f) => ({ ...f, ...refreshed.get(f.id) }))
+            friends.map((f) => {
+              const profile = refreshed.get(f.id);
+              return profile ? refreshProfile(f, profile) : f;
+            })
           );
         }
 

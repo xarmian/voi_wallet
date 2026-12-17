@@ -1,3 +1,4 @@
+import { formatAddress } from '@/utils/address';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, {
   useCallback,
@@ -76,6 +77,10 @@ export default function FriendProfileScreen() {
     (state) => state.refreshFriendProfile
   );
   const toggleFavorite = useFriendsStore((state) => state.toggleFavorite);
+  const keepSavedAddress = useFriendsStore((state) => state.keepSavedAddress);
+  const switchToNameAddress = useFriendsStore(
+    (state) => state.switchToNameAddress
+  );
   const removeFriend = useFriendsStore((state) => state.removeFriend);
   const updateFriendNotes = useFriendsStore((state) => state.updateFriendNotes);
 
@@ -151,6 +156,34 @@ export default function FriendProfileScreen() {
       Alert.alert('Error', 'Unable to update favorite status right now.');
     }
   }, [envoiName, toggleFavorite]);
+
+  const handleAddressChoice = useCallback(
+    async (action: (name: string) => Promise<void>) => {
+      if (!friend) return;
+      try {
+        await action(friend.envoiName);
+      } catch (error) {
+        console.error('Failed to update friend address:', error);
+        Alert.alert('Error', 'Unable to update this friend right now.');
+      }
+    },
+    [friend]
+  );
+
+  const handleSwitchAddress = useCallback(() => {
+    if (!friend?.nameAddress) return;
+    Alert.alert(
+      'Switch address?',
+      `Chats, payments and groups will use ${friend.nameAddress} for ${friend.envoiName} from now on.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Switch',
+          onPress: () => handleAddressChoice(switchToNameAddress),
+        },
+      ]
+    );
+  }, [friend, handleAddressChoice, switchToNameAddress]);
 
   const handleRemoveFriend = useCallback(() => {
     if (!friend) {
@@ -314,6 +347,45 @@ export default function FriendProfileScreen() {
             showVerifiedBadge={false}
           />
 
+          {friend.nameAddress && (
+            <BlurredContainer
+              style={styles.card}
+              borderRadius={theme.borderRadius.lg}
+            >
+              <View accessible accessibilityRole="alert">
+                <View style={styles.noticeHeading}>
+                  <Ionicons
+                    name="warning-outline"
+                    size={20}
+                    color={theme.colors.warning}
+                  />
+                  <Text style={[styles.cardTitle, styles.noticeTitle]}>
+                    This name now points to another address
+                  </Text>
+                </View>
+                <Text style={styles.noticeBody}>
+                  {`${friend.envoiName} now points to ${formatAddress(friend.nameAddress)}. Chats, payments and groups still use the saved address, ${formatAddress(friend.address)}. Switch only if you know the new address is your friend's.`}
+                </Text>
+              </View>
+              <View style={[styles.actionRow, buttonRow.row]}>
+                <GlassButton
+                  variant="secondary"
+                  size="sm"
+                  label="Keep saved address"
+                  onPress={() => handleAddressChoice(keepSavedAddress)}
+                  style={buttonRow.button}
+                />
+                <GlassButton
+                  variant="primary"
+                  size="sm"
+                  label="Switch to new address"
+                  onPress={handleSwitchAddress}
+                  style={buttonRow.button}
+                />
+              </View>
+            </BlurredContainer>
+          )}
+
           {/* Quick Actions */}
           <BlurredContainer
             style={styles.card}
@@ -442,6 +514,18 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
+    },
+    noticeHeading: {
+      flexDirection: 'row',
+      gap: theme.spacing.sm,
+    },
+    noticeTitle: {
+      flex: 1,
+    },
+    noticeBody: {
+      fontSize: 14,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.md,
     },
     actionRow: {
       flexDirection: 'row',
