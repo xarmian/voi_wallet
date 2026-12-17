@@ -73,6 +73,7 @@ import { SecureKeyManager } from '@/services/secure/keyManager';
 import { runWipeResets } from '@/services/wipe/gate';
 import { AccountType } from '@/types/wallet';
 import messagingService from '../index';
+import { messageFeeFor } from '../messageFee';
 import { clearMessagingKeyCache } from '../keyDerivation';
 import { messagingNetworkId } from '../messagingNetwork';
 import { assertSignedRegistration } from '../registration';
@@ -120,7 +121,8 @@ async function register(account: string) {
   return prepared;
 }
 async function send(from: string, to: string, content: string) {
-  const maxFee = await messagingService.getMessageFee(from);
+  const quote = await messagingService.getMessageFee(from);
+  const maxFee = messageFeeFor(quote, content);
   await messagingService.sendMessage({
     senderAddress: from,
     recipientAddress: to,

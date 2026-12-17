@@ -116,7 +116,7 @@ const mockOwn = jest.fn();
 jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
-    getMessageFee: async () => 1000n,
+    getMessageFee: async () => ({ fee: 1000n, minFee: 1000n }),
     fetchMessages: async () => ({ messages: [], confirmedIds: [] }),
     isKeyRegistered: async () => true,
     getKeyRing: async (accountAddress: string) => ({

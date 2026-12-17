@@ -74,7 +74,7 @@ jest.mock('@/services/messaging', () => ({
   __esModule: true,
   default: {
     sendMessage: jest.fn(),
-    getMessageFee: async () => 1000n,
+    getMessageFee: async () => ({ fee: 1000n, minFee: 1000n }),
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
   readChatKeyState: async () => ({ kind: mockContactKey }),

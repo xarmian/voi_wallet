@@ -42,7 +42,7 @@ jest.mock('@/services/messaging', () => ({
         ? { kind: 'current', isReadable: true }
         : { kind: 'none' };
     },
-    getMessageFee: async () => 1000n,
+    getMessageFee: async () => ({ fee: 1000n, minFee: 1000n }),
     getKeyRing: async () => ({
       current: { pk: 'K' },
       previous: [],

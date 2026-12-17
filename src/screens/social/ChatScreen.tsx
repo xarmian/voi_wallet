@@ -1,4 +1,10 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -41,6 +47,7 @@ import {
   MessageFeeChangedError,
 } from '@/services/messaging/types';
 import MessagingService, { readChatKeyState } from '@/services/messaging';
+import { messageFeeFor } from '@/services/messaging/messageFee';
 import { MessagingKeyUnavailableError } from '@/services/messaging/keyRegistry';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
@@ -112,6 +119,7 @@ function Chat() {
   const [accountFee, setAccountFee] = useState<{
     address: string;
     fee: MessageFee;
+    minFee?: bigint;
   } | null>(null);
   const flatListRef = useRef<FlatList>(null);
   // Placeholder ids with a send in flight (TASK-454).
@@ -130,10 +138,17 @@ function Chat() {
   const activeAccount = useActiveAccount();
   const signer = useMessagingSigner(activeAccount);
   const { canUseMessaging } = signer;
-  const messageFee: MessageFee =
-    accountFee && accountFee.address === activeAccount?.address
-      ? accountFee.fee
-      : 'checking';
+  const activeFee =
+    accountFee?.address === activeAccount?.address ? accountFee : null;
+  const messageFee = activeFee?.fee ?? 'checking';
+  const minFee = activeFee?.minFee;
+  const feeFor = useMemo(
+    () =>
+      typeof messageFee === 'bigint' && minFee !== undefined
+        ? (text: string) => messageFeeFor({ fee: messageFee, minFee }, text)
+        : undefined,
+    [messageFee, minFee]
+  );
   // Checks of another chat say nothing about this one.
   const chat = `${activeAccount?.address}:${friendAddress}`;
   const { sender, recipient } =
@@ -177,14 +192,13 @@ function Chat() {
     };
     const loadFee = async (address: string) => {
       setAccountFee({ address, fee: 'checking' });
-      let fee: MessageFee;
       try {
-        fee = await MessagingService.getMessageFee(address);
+        const quote = await MessagingService.getMessageFee(address);
+        if (!cancelled) setAccountFee({ address, ...quote });
       } catch (error) {
         console.error('Failed to check the message fee:', redactError(error));
-        fee = 'unavailable';
+        if (!cancelled) setAccountFee({ address, fee: 'unavailable' });
       }
-      if (!cancelled) setAccountFee({ address, fee });
     };
     const check = async (
       party: 'sender' | 'recipient',
@@ -290,7 +304,8 @@ function Chat() {
       }
 
       // The fee on screen at the tap is the most this send may cost.
-      if (!canSend || typeof messageFee !== 'bigint') return;
+      if (!canSend || !feeFor || typeof messageFee !== 'bigint') return;
+      const maxFee = feeFor(content);
 
       // The store may switch accounts while a send is in flight. Its
       // completion then belongs to an account the store no longer holds, so
@@ -357,7 +372,7 @@ function Chat() {
           content,
           timestamp: Date.now(),
           status: 'pending',
-          fee: Number(messageFee),
+          fee: Number(maxFee),
         };
         addPendingMessage(pendingMessage);
       } else {
@@ -371,7 +386,7 @@ function Chat() {
             senderAddress: activeAccount.address,
             recipientAddress: friendAddress,
             content,
-            maxFee: messageFee,
+            maxFee,
           },
           undefined // No PIN needed after wallet unlock
         );
@@ -415,13 +430,15 @@ function Chat() {
           shown.chat === chat ? { ...shown, ...found } : shown
         );
         if (error instanceof MessageFeeChangedError && holdsSender()) {
-          const { fee } = error;
+          const surcharge = maxFee - messageFee;
+          const fee = error.fee > surcharge ? error.fee - surcharge : 0n;
           setAccountFee((shown) =>
-            shown?.address === sender ? { address: sender, fee } : shown
+            shown?.address === sender ? { address: sender, fee, minFee } : shown
           );
+          const subject = surcharge === 0n ? 'Each message' : 'This message';
           Alert.alert(
             'Message Fee Changed',
-            `Each message now costs ${formatMessageFee(fee)}. Your message was not sent. Tap it to retry at this fee.`
+            `${subject} now costs ${formatMessageFee(error.fee)}. Your message was not sent. Tap it to retry at this fee.`
           );
         } else if (!isRetry) {
           // Only show alert for first-time sends, not retries
@@ -445,6 +462,8 @@ function Chat() {
     [
       canSend,
       messageFee,
+      minFee,
+      feeFor,
       activeAccount?.address,
       chat,
       displayName,
@@ -470,7 +489,7 @@ function Chat() {
     [sendMessageAsync]
   );
 
-  const canRetry = canSend && typeof messageFee === 'bigint';
+  const canRetry = canSend && !!feeFor;
 
   // Render message item
   const renderMessage = useCallback(
@@ -578,6 +597,7 @@ function Chat() {
           onSend={handleSend}
           isSending={isSending}
           fee={messageFee}
+          feeFor={feeFor}
           // Offline, the one Retry at the top covers the fee too.
           onRetryFee={
             hasRetryBanner || signer.status === 'error' ? undefined : startRun

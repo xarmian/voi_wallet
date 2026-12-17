@@ -237,6 +237,25 @@ describe('the fee', () => {
     expect(message.fee).toBe(1000);
   });
 
+  it('signs the base fee plus the note surcharge for 600 text bytes', async () => {
+    const sendTransaction = jest.spyOn(TransactionService, 'sendTransaction');
+    const { message } = await send({ content: 'é'.repeat(300), maxFee: 1033n });
+    const { txn } = submitted();
+    expect(txn.note.length).toBe(1347);
+    expect(txn.fee).toBe(1033n);
+    expect(message.fee).toBe(1033);
+    expect(sendTransaction.mock.calls[0][0].payForNoteSize).toBe(true);
+  });
+
+  it('refuses to sign a long message when only the base fee was approved', async () => {
+    const error = await send({ content: 'é'.repeat(300), maxFee: 1000n }).catch(
+      (e: unknown) => e
+    );
+    expectNothingSigned(error);
+    expect(error).toBeInstanceOf(MessageFeeChangedError);
+    expect((error as MessageFeeChangedError).fee).toBe(1033n);
+  });
+
   it('is refused, and given, when it is one more than the one shown', async () => {
     const error = await send({ maxFee: 999n }).catch((e: unknown) => e);
     expectNothingSigned(error);
@@ -247,12 +266,12 @@ describe('the fee', () => {
   it('is the minimum before a message is known, then exact, when it is per byte', async () => {
     mockParams.mockReturnValue({ ...mockParams(), fee: 10n });
     const shown = await messagingService.getMessageFee(ME.addr);
-    expect(shown).toBe(1000n);
-    const error = await send({ maxFee: shown }).catch((e: unknown) => e);
+    expect(shown).toEqual({ fee: 1000n, minFee: 1000n });
+    const error = await send({ maxFee: shown.fee }).catch((e: unknown) => e);
     expectNothingSigned(error);
 
     const { fee } = error as MessageFeeChangedError;
-    expect(fee).toBeGreaterThan(shown);
+    expect(fee).toBeGreaterThan(shown.fee);
     const { message } = await send({ maxFee: fee });
     expect(submitted().txn.fee).toBe(fee);
     expect(message.fee).toBe(Number(fee));
@@ -294,7 +313,15 @@ it('takes nothing else from the request', async () => {
   expect(beforeSign).not.toHaveBeenCalled();
   const [params, , , , options] = sendTransaction.mock.calls[0];
   expect(Object.keys(params).sort()).toEqual(
-    ['amount', 'assetType', 'from', 'networkId', 'note', 'to'].sort()
+    [
+      'amount',
+      'assetType',
+      'from',
+      'networkId',
+      'note',
+      'payForNoteSize',
+      'to',
+    ].sort()
   );
   expect(options).toEqual({
     allowPostQuantum: true,
@@ -312,10 +339,10 @@ it.each([
       : { isRekeyed: false }
   );
   const senderAddress = from();
-  const maxFee = await messagingService.getMessageFee(senderAddress);
-  expect(maxFee).toBe(3000n);
+  const quote = await messagingService.getMessageFee(senderAddress);
+  expect(quote).toEqual({ fee: 3000n, minFee: 1000n });
 
-  const { message } = await send({ senderAddress, maxFee });
+  const { message } = await send({ senderAddress, maxFee: quote.fee });
   const { txn, pqsig, sig, sgnr } = submitted();
   expect(pqsig).toBeDefined();
   expect(sig).toBeUndefined();

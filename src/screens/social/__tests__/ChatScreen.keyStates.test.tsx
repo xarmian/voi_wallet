@@ -156,7 +156,7 @@ beforeEach(() => {
   mockFocused = true;
   mockSigner = { status: 'loaded', canUseMessaging: true };
   mockMessages.length = 0;
-  mockFee.mockReset().mockResolvedValue(1000n);
+  mockFee.mockReset().mockResolvedValue({ fee: 1000n, minFee: 1000n });
   mockSend.mockReset();
   mockOwn.mockReset().mockResolvedValue(own('current'));
   mockContact.mockReset().mockResolvedValue({ kind: 'current' });
@@ -341,7 +341,7 @@ describe('offline', () => {
     const view = await render(<ChatScreen />);
     expect(view.getByText("Couldn't check the message fee.")).toBeTruthy();
     expect(retries(view)).toBe(1);
-    mockFee.mockResolvedValue(1000n);
+    mockFee.mockResolvedValue({ fee: 1000n, minFee: 1000n });
     await tap(button(view, 'Retry'));
     expect(retries(view)).toBe(0);
     expect(canSend(view)).toBe(true);

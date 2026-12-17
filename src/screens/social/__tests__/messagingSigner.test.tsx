@@ -165,7 +165,7 @@ jest.mock('@/services/messaging', () => ({
     isLedgerChatKeyLocked: async () => mockLocked,
     unlockLedgerChatKey: (address: string, signal?: AbortSignal) =>
       mockUnlock(address, signal),
-    getMessageFee: async () => 1000n,
+    getMessageFee: async () => ({ fee: 1000n, minFee: 1000n }),
     getOwnChatKeyStatus: async () => ({ kind: 'current', isReadable: true }),
   },
   checkPendingRegistration: async () => 'none',

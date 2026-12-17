@@ -11,6 +11,7 @@ import ChatScreen from '../ChatScreen';
 import {
   MessageFeeChangedError,
   type Message,
+  type MessageFeeQuote,
 } from '@/services/messaging/types';
 
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -143,7 +144,9 @@ beforeEach(() => {
   mockHeldAccount = undefined;
   mockFocused = true;
   mockMessages.length = 0;
-  mockGetMessageFee.mockReset().mockResolvedValue(3000n);
+  mockGetMessageFee
+    .mockReset()
+    .mockResolvedValue({ fee: 3000n, minFee: 1000n });
   mockSendMessage.mockReset().mockResolvedValue({ message: { id: 'TX' } });
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -167,6 +170,37 @@ it('sends with the fee it shows, and the new message carries it', async () => {
     ],
   ]);
   expect(mockMessages[0].fee).toBe(3000);
+});
+
+it('shows and sends the full fee for a 420-byte draft', async () => {
+  const view = await render(<ChatScreen />);
+  const content = 'é'.repeat(210);
+  await fireEvent.changeText(input(view), content);
+  expect(view.getByText('This message costs 0.003001 VOI')).toBeTruthy();
+  await tap(sendButton(view));
+  expect(mockSendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ content, maxFee: 3001n })
+  );
+  expect(mockMessages[0].fee).toBe(3001);
+});
+
+it('retries a long message at the new fee without adding its surcharge twice', async () => {
+  mockSendMessage.mockRejectedValueOnce(new MessageFeeChangedError(4533n));
+  const view = await render(<ChatScreen />);
+  const content = 'x'.repeat(600);
+  await write(view, content);
+  expect(mockSendMessage).toHaveBeenCalledWith(
+    expect.objectContaining({ content, maxFee: 3033n })
+  );
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Message Fee Changed',
+    'This message now costs 0.004533 VOI. Your message was not sent. Tap it to retry at this fee.'
+  );
+  expect(view.getByText('Each message costs 0.0045 VOI')).toBeTruthy();
+  await tap(view.getByText(`${content}:failed`));
+  expect(mockSendMessage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ content, maxFee: 4533n })
+  );
 });
 
 it('shows a higher fee without sending, and Retry sends with it', async () => {
@@ -196,7 +230,7 @@ it('shows a higher fee without sending, and Retry sends with it', async () => {
 });
 
 it('sends nothing while the fee is not known, and keeps the text', async () => {
-  const fee = deferred<bigint>();
+  const fee = deferred<MessageFeeQuote>();
   mockGetMessageFee.mockReturnValueOnce(fee.promise);
   mockMessages.push({
     id: 'old',
@@ -213,7 +247,7 @@ it('sends nothing while the fee is not known, and keeps the text', async () => {
   expect(mockMessages).toHaveLength(1);
   expect(input(view).props.value).toBe('hello');
 
-  await act(async () => fee.resolve(3000n));
+  await act(async () => fee.resolve({ fee: 3000n, minFee: 1000n }));
   await tap(sendButton(view));
   expect(mockSendMessage).toHaveBeenCalledTimes(1);
 });
@@ -239,15 +273,18 @@ describe('after a switch to another account', () => {
   };
 
   it('a late answer for the one before is not shown', async () => {
-    const [first, second] = [deferred<bigint>(), deferred<bigint>()];
+    const [first, second] = [
+      deferred<MessageFeeQuote>(),
+      deferred<MessageFeeQuote>(),
+    ];
     mockGetMessageFee.mockImplementation((address: string) =>
       address === 'ME' ? first.promise : second.promise
     );
     const view = await render(<ChatScreen />);
     await switchTo(view, 'OTHER');
     expect(view.getByText('Checking the message fee...')).toBeTruthy();
-    await act(async () => second.resolve(1000n));
-    await act(async () => first.resolve(9000n));
+    await act(async () => second.resolve({ fee: 1000n, minFee: 1000n }));
+    await act(async () => first.resolve({ fee: 9000n, minFee: 1000n }));
     expect(view.getByText('Each message costs 0.001 VOI')).toBeTruthy();
   });
 
