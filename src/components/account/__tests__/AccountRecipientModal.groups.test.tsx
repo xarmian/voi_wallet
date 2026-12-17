@@ -218,6 +218,35 @@ it.each([
   }
 );
 
+it.each([
+  { tab: 'Accounts', address: mockAccount.address },
+  { tab: 'Friends', address: mockFriend.address },
+  { tab: 'Groups', address: alpha },
+])(
+  'fits the $tab address on one line only when enlarged',
+  async ({ tab, address }) => {
+    const shortened = formatAddress(address);
+    const view = await render(picker(true));
+    await fireEvent.press(view.getByText(tab));
+    const original = view.getByText(shortened);
+    expect(original.props.numberOfLines).toBeUndefined();
+    expect(original.props.adjustsFontSizeToFit).toBeUndefined();
+    if (tab === 'Groups') {
+      expect(original.parent).toBe(view.getByText(`3 members · ${shortened}`));
+    }
+
+    mockFontScale = 3.1;
+    await view.rerender(picker(true));
+    const enlarged = view.getByText(shortened);
+    expect(enlarged.props.numberOfLines).toBe(1);
+    expect(enlarged.props.adjustsFontSizeToFit).toBe(true);
+    if (tab === 'Groups') {
+      expect(enlarged.parent).toBe(view.getByText('alpha').parent);
+      expect(view.getAllByText('3 members')).toHaveLength(3);
+    }
+  }
+);
+
 it('lists only visible member groups in display name order', async () => {
   const view = await openGroups();
   expect(

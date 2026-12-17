@@ -17,7 +17,11 @@ import {
 } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
-import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
+import {
+  FIT_ONE_LINE,
+  useEnlargedText,
+  wordFitMultiplier,
+} from '@/hooks/useEnlargedText';
 import {
   BottomSheetModal,
   BottomSheetBackdrop,
@@ -291,7 +295,7 @@ export default function AccountRecipientModal({
         />
         <View style={styles.accountInfo}>
           {renderName(item.label || `Account ${item.address.slice(0, 6)}...`)}
-          <Text style={styles.accountAddress}>
+          <Text style={styles.accountAddress} {...(enlarged && FIT_ONE_LINE)}>
             {formatAddress(item.address)}
           </Text>
         </View>
@@ -302,7 +306,7 @@ export default function AccountRecipientModal({
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, selectRecipient, renderName]
+    [styles, themeColors, selectRecipient, renderName, enlarged]
   );
 
   // Render friend item
@@ -343,7 +347,7 @@ export default function AccountRecipientModal({
               />
             )}
           </View>
-          <Text style={styles.accountAddress}>
+          <Text style={styles.accountAddress} {...(enlarged && FIT_ONE_LINE)}>
             {formatAddress(item.address)}
           </Text>
         </View>
@@ -354,7 +358,7 @@ export default function AccountRecipientModal({
         />
       </TouchableOpacity>
     ),
-    [styles, themeColors, selectRecipient, renderName]
+    [styles, themeColors, selectRecipient, renderName, enlarged]
   );
 
   const renderListItem = useCallback<ListRenderItem<Recipient>>(
@@ -365,6 +369,8 @@ export default function AccountRecipientModal({
       const name = groupName(item);
       const address = formatAddress(item.group);
       const count = item.members?.length;
+      const memberCount =
+        count !== undefined && `${count} ${count === 1 ? 'member' : 'members'}`;
       return (
         <TouchableOpacity
           style={styles.accountItem}
@@ -378,11 +384,21 @@ export default function AccountRecipientModal({
           <GroupAvatar address={item.group} size={AVATAR_SIZE} />
           <View style={styles.accountInfo}>
             {renderName(name)}
-            <Text style={styles.groupDetails}>
-              {count !== undefined &&
-                `${count} ${count === 1 ? 'member' : 'members'} · `}
-              <Text style={styles.accountAddress}>{address}</Text>
-            </Text>
+            {enlarged ? (
+              <>
+                {memberCount && (
+                  <Text style={styles.groupDetails}>{memberCount}</Text>
+                )}
+                <Text style={styles.accountAddress} {...FIT_ONE_LINE}>
+                  {address}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.groupDetails}>
+                {memberCount && `${memberCount} · `}
+                <Text style={styles.accountAddress}>{address}</Text>
+              </Text>
+            )}
           </View>
           <Ionicons
             name="chevron-forward"
@@ -393,6 +409,7 @@ export default function AccountRecipientModal({
       );
     },
     [
+      enlarged,
       renderAccountItem,
       renderFriendItem,
       renderName,
