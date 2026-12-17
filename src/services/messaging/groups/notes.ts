@@ -95,21 +95,59 @@ export function findInvites(account: string, inviteGroup?: string) {
   });
 }
 
-async function bySender(group: string, searches: Search[]) {
+async function searchSenders(
+  receiver: string,
+  searches: Search[],
+  read = findNotes
+) {
   const result: algosdk.indexerModels.Transaction[] = [];
   for (let i = 0; i < searches.length; i += 8) {
-    const pages = await Promise.all(
-      searches.slice(i, i + 8).map(async (q) => {
-        if (q.type !== 1) return findNotes(q);
-        const { transactions, cut } = await indexerSearch(q);
-        return cut ? [] : transactions;
-      })
-    );
+    const pages = await Promise.all(searches.slice(i, i + 8).map(read));
     for (const page of pages)
       for (const tx of page)
-        if (tx.paymentTransaction?.receiver === group) result.push(tx);
+        if (tx.paymentTransaction?.receiver === receiver) result.push(tx);
   }
   return result;
+}
+
+function bySender(group: string, searches: Search[]) {
+  return searchSenders(group, searches, async (q) => {
+    if (q.type !== 1) return findNotes(q);
+    const { transactions, cut } = await indexerSearch(q);
+    return cut ? [] : transactions;
+  });
+}
+
+export function findCreatesFrom(group: string, senders: readonly string[]) {
+  return searchSenders(
+    group,
+    [...new Set(senders)].map((address) => ({
+      address,
+      role: 'sender',
+      type: 1,
+    }))
+  );
+}
+
+export async function findInvitesByCreators(account: string, group: string) {
+  const creates = await findNotes({
+    address: group,
+    role: 'receiver',
+    type: 1,
+  });
+  const searches = new Map<string, Search>();
+  for (const { sender, confirmedRound } of creates) {
+    const round = Number(confirmedRound);
+    if (!Number.isSafeInteger(round) || round < 0) continue;
+    searches.set(sender + '/' + round, {
+      address: sender,
+      role: 'sender',
+      inviteGroup: group,
+      minRound: round,
+      maxRound: round,
+    });
+  }
+  return searchSenders(account, [...searches.values()]);
 }
 
 export async function findCreates(

@@ -3,7 +3,7 @@ import { NetworkService } from '@/services/network';
 import { messagingNetworkId } from '../messagingNetwork';
 import { withMessagingDeadline } from '../requestDeadline';
 import { chooseAddress } from './address';
-import { findNotes } from './notes';
+import { findCreatesFrom, findNotes, GroupSearchCut } from './notes';
 import type { Member } from './types';
 
 export async function findUnusedAddress(
@@ -22,7 +22,16 @@ export async function findUnusedAddress(
       return info.isRekeyed;
     },
     async createSenders(address) {
-      const notes = await findNotes({ address, role: 'receiver', type: 1 });
+      let notes;
+      try {
+        notes = await findNotes({ address, role: 'receiver', type: 1 });
+      } catch (error) {
+        if (!(error instanceof GroupSearchCut)) throw error;
+        notes = await findCreatesFrom(
+          address,
+          members.flatMap(({ account, signer }) => [account, signer])
+        );
+      }
       return notes.map(({ sender, authAddr }) => ({
         account: sender,
         signer: authAddr?.toString() ?? sender,

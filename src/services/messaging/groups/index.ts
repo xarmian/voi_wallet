@@ -28,6 +28,7 @@ import { addKeyUpdates, restoreUpdates } from './updates';
 import {
   findCreates,
   findInvites,
+  findInvitesByCreators,
   findKeyUpdates,
   findNotes,
   GroupSearchCut,
@@ -620,12 +621,12 @@ class Reader {
         if (!joined && (!invites || invites.cut)) {
           const exact = await findInvites(account, group);
           check();
-          if (exact.cut) {
-            failed.push(group);
-            continue;
-          }
+          const transactions = exact.cut
+            ? await findInvitesByCreators(account, group)
+            : exact.transactions;
+          check();
           candidates = candidates.filter((c) => c.own);
-          for (const tx of exact.transactions) {
+          for (const tx of transactions) {
             const invite = inviteFrom(tx);
             if (invite?.group === group) candidates.push(invite);
           }
