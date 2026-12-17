@@ -1,0 +1,166 @@
+import React from 'react';
+import { Text } from 'react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { GlassTabBar } from '../GlassTabBar';
+
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@/platform/nativeGlass', () => ({ useNativeGlass: () => false }));
+jest.mock('react-native-reanimated', () =>
+  require('react-native-reanimated/mock')
+);
+
+const emit = jest.fn();
+const dispatch = jest.fn();
+function tabs(index = 0, signer = false) {
+  const names = signer
+    ? ['Home', 'Settings']
+    : ['Home', 'Friends', 'Discover', 'NFTs', 'Settings'];
+  const routes = names.map((name) => ({ name, key: name + '-key' }));
+  const props = {
+    state: { key: 'tabs', routes, index },
+    descriptors: Object.fromEntries(
+      routes.map(({ name, key }) => [
+        key,
+        {
+          options: {
+            tabBarLabel: signer && name === 'Home' ? 'Signer' : name,
+            tabBarIcon: ({ focused }: { focused: boolean }) => (
+              <Text>{name + (focused ? ' active' : ' inactive')}</Text>
+            ),
+            ...(name === 'Settings' && {
+              tabBarButtonTestID: 'settings-tab',
+              tabBarAccessibilityLabel: 'Open settings',
+            }),
+          },
+        },
+      ])
+    ),
+    navigation: { emit, dispatch },
+    insets: { bottom: 34, top: 47, left: 0, right: 0 },
+  } as unknown as BottomTabBarProps;
+  return <GlassTabBar {...props} />;
+}
+
+function renderTabs(index = 0, signer = false) {
+  return render(tabs(index, signer));
+}
+
+beforeEach(() => {
+  emit.mockReturnValue({ defaultPrevented: false });
+});
+
+it('renders the route icons and labels with only the focused tab selected', async () => {
+  await renderTabs(1);
+  expect(
+    screen
+      .getAllByRole('tab')
+      .map((tab) => tab.props.accessibilityState.selected)
+  ).toEqual([false, true, false, false]);
+  expect(screen.getByText('Friends active')).toBeTruthy();
+  expect(screen.getByText('Home inactive')).toBeTruthy();
+  expect(screen.getByRole('tab', { name: 'Open settings' })).toBe(
+    screen.getByTestId('settings-tab')
+  );
+});
+
+it('prevents browser navigation and dispatches a targeted navigation action after tabPress', async () => {
+  await renderTabs();
+  const preventDefault = jest.fn();
+  await fireEvent.press(screen.getByRole('tab', { name: 'Friends' }), {
+    preventDefault,
+  });
+  expect(preventDefault).toHaveBeenCalled();
+  expect(emit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'tabPress',
+      target: 'Friends-key',
+      canPreventDefault: true,
+    })
+  );
+  expect(dispatch).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'NAVIGATE',
+      target: 'tabs',
+      payload: expect.objectContaining({ name: 'Friends' }),
+    })
+  );
+});
+
+it('honors a prevented tab press', async () => {
+  await renderTabs();
+  emit.mockReturnValue({ defaultPrevented: true });
+  await fireEvent.press(screen.getByText('Settings'));
+  expect(emit).toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it('still emits a repeated press on the focused Settings tab', async () => {
+  await renderTabs(4);
+  await fireEvent.press(screen.getByText('Settings'));
+  expect(emit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'tabPress',
+      target: 'Settings-key',
+      data: { behavior: { scrollToTop: true, popToTop: true } },
+    })
+  );
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it('emits a long press without navigating', async () => {
+  await renderTabs();
+  await fireEvent(screen.getByText('Friends'), 'longPress');
+  expect(emit).toHaveBeenCalledWith({
+    type: 'tabLongPress',
+    target: 'Friends-key',
+  });
+  expect(dispatch).not.toHaveBeenCalled();
+});
+
+it('reserves the compass slot without a button or highlight for Discover', async () => {
+  await renderTabs(2);
+  expect(screen.getByTestId('discover-spacer')).toHaveStyle({ width: 53 });
+  expect(screen.queryByRole('tab', { name: 'Discover' })).toBeNull();
+  expect(screen.queryByTestId('tab-highlight')).toBeNull();
+});
+
+it('shows just the two labeled signer tabs', async () => {
+  await renderTabs(0, true);
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+  expect(screen.getByRole('tab', { name: 'Signer' })).toBeTruthy();
+  expect(screen.getByText('Settings')).toBeTruthy();
+  expect(screen.queryByTestId('discover-spacer')).toBeNull();
+});
+
+it('moves one highlight from the initial slot to the measured position and width', async () => {
+  const { rerender } = await renderTabs();
+  expect(screen.getByTestId('tab-highlight')).toHaveStyle({
+    left: 0,
+    right: 0,
+  });
+  await fireEvent(screen.getByRole('tab', { name: 'Home' }), 'layout', {
+    nativeEvent: { layout: { x: 0, width: 70 } },
+  });
+  await fireEvent(screen.getByRole('tab', { name: 'Friends' }), 'layout', {
+    nativeEvent: { layout: { x: 70, width: 71 } },
+  });
+  expect(screen.getByTestId('tab-highlight')).toHaveStyle({
+    width: 70,
+    transform: [{ translateX: 0 }],
+  });
+  await rerender(tabs(1));
+  expect(screen.getByTestId('tab-highlight')).toHaveStyle({
+    width: 71,
+    transform: [{ translateX: 70 }],
+  });
+});
+
+describe('highlightMove', () => {
+  it('jumps straight to the new slot when motion is reduced', () => {
+    const { highlightMove } = require('../GlassTabBar');
+    expect(highlightMove(120, null)).toBe(120);
+  });
+});

@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   Alert,
-  ScrollView,
   Pressable,
   ActivityIndicator,
 } from 'react-native';
@@ -25,6 +24,7 @@ import {
   useWalletStore,
   useWalletSettings,
 } from '@/store/walletStore';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import AccountListModal from '@/components/account/AccountListModal';
 import AddAccountModal from '@/components/account/AddAccountModal';
@@ -242,6 +242,7 @@ const deletionErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Failed to delete the account.';
 
 export default function SettingsScreen() {
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<SettingsScreenNavigationProp>();
   const activeAccount = useActiveAccount();
   const [phraseAccess, setPhraseAccess] = useState<{
@@ -670,10 +671,13 @@ export default function SettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Settings"
           onAccountSelectorPress={handleAccountSelectorPress}
         />
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
@@ -877,7 +881,7 @@ export default function SettingsScreen() {
               }
             />
           </GlassCard>
-        </ScrollView>
+        </Animated.ScrollView>
 
         <AccountListModal
           isVisible={isAccountModalVisible}
