@@ -40,12 +40,23 @@ jest.mock('@/store/groupsStore', () => ({
       (row) => (row.hidden ?? false) === hidden
     ),
 }));
+const mockAccount = {
+  id: 'account',
+  address: makeAddress(4),
+  label: 'Neighborhood savings',
+};
+const mockFriend = {
+  id: 'friend',
+  address: makeAddress(5),
+  envoiName: 'neighborhood.voi',
+  isFavorite: true,
+};
 jest.mock('@/store/walletStore', () => ({
-  useAccounts: () => [],
+  useAccounts: () => [mockAccount],
   useActiveAccount: () => null,
 }));
 jest.mock('@/store/friendsStore', () => ({
-  useSortedFriends: () => [],
+  useSortedFriends: () => [mockFriend],
   useFriendsStore: (select: (state: unknown) => unknown) =>
     select({ isInitialized: true }),
 }));
@@ -174,6 +185,64 @@ it.each([false, true])(
         ...label.split(/\s+/).map((word) => word.length)
       );
       expect(multiplier * fontSize * 0.62 * longest).toBeLessThanOrEqual(width);
+    }
+  }
+);
+
+it.each([
+  { tab: 'Accounts', name: mockAccount.label, extra: 0 },
+  {
+    tab: 'Friends',
+    name: mockFriend.envoiName,
+    extra: 16 + lightTheme.spacing.xs,
+  },
+  { tab: 'Groups', name: 'Neighborhood association board', extra: 0 },
+])(
+  'fits the $tab row name only when enlarged',
+  async ({ tab, name, extra }) => {
+    if (tab === 'Groups') mockState.groups[alpha].name = name;
+    const view = await render(picker(true));
+    await fireEvent.press(view.getByText(tab));
+    expect(view.getByText(name).props.maxFontSizeMultiplier).toBeUndefined();
+
+    mockFontScale = 3.1;
+    await view.rerender(picker(true));
+    const { lg, sm, md } = lightTheme.spacing;
+    // Row margins, padding, avatar, text inset, chevron and optional star.
+    const width = mockWindowWidth - 2 * (lg + sm) - 40 - md - 20 - extra;
+    const { props } = view.getByText(name);
+    expect(props.maxFontSizeMultiplier).toBe(
+      wordFitMultiplier(name, 16, width)
+    );
+    expect(props.numberOfLines).toBeUndefined();
+  }
+);
+
+it.each([
+  { tab: 'Accounts', address: mockAccount.address },
+  { tab: 'Friends', address: mockFriend.address },
+  { tab: 'Groups', address: alpha },
+])(
+  'fits the $tab address on one line only when enlarged',
+  async ({ tab, address }) => {
+    const shortened = formatAddress(address);
+    const view = await render(picker(true));
+    await fireEvent.press(view.getByText(tab));
+    const original = view.getByText(shortened);
+    expect(original.props.numberOfLines).toBeUndefined();
+    expect(original.props.adjustsFontSizeToFit).toBeUndefined();
+    if (tab === 'Groups') {
+      expect(original.parent).toBe(view.getByText(`3 members · ${shortened}`));
+    }
+
+    mockFontScale = 3.1;
+    await view.rerender(picker(true));
+    const enlarged = view.getByText(shortened);
+    expect(enlarged.props.numberOfLines).toBe(1);
+    expect(enlarged.props.adjustsFontSizeToFit).toBe(true);
+    if (tab === 'Groups') {
+      expect(enlarged.parent).toBe(view.getByText('alpha').parent);
+      expect(view.getAllByText('3 members')).toHaveLength(3);
     }
   }
 );
