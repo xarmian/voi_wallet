@@ -2,6 +2,7 @@ import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
@@ -13,11 +14,15 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { frostOpacity } from '@/hooks/useHeaderFrost';
+import { ChromeGlass } from './ChromeGlass';
 import { GlassSurface } from './GlassSurface';
 import { springConfigs } from '@/utils/animations';
 
 interface UniversalHeaderProps {
   title: string;
+  scrollY?: SharedValue<number>;
   subtitle?: string;
   onAccountSelectorPress?: () => void;
   showAccountSelector?: boolean;
@@ -45,8 +50,27 @@ interface UniversalHeaderProps {
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+function HeaderFrost({ scrollY }: { scrollY: SharedValue<number> }) {
+  const { top } = useSafeAreaInsets();
+  const opacity = useAnimatedStyle(() => ({
+    opacity: frostOpacity(scrollY.value),
+  }));
+  return (
+    <Animated.View
+      testID="header-frost"
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[StyleSheet.absoluteFill, { top: -top }, opacity]}
+    >
+      <ChromeGlass level={3} bottomBorderOnly style={StyleSheet.absoluteFill} />
+    </Animated.View>
+  );
+}
+
 export default function UniversalHeader({
   title,
+  scrollY,
   subtitle,
   onAccountSelectorPress,
   showAccountSelector = true,
@@ -179,6 +203,23 @@ export default function UniversalHeader({
       )}
     </>
   );
+
+  if (scrollY) {
+    return (
+      <View
+        testID={testID}
+        style={[
+          styles.header,
+          floating && styles.floatingHeader,
+          enlarged && styles.rowWrapped,
+          { overflow: 'visible' },
+        ]}
+      >
+        <HeaderFrost scrollY={scrollY} />
+        {headerContent}
+      </View>
+    );
+  }
 
   return (
     <GlassSurface
