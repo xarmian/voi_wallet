@@ -197,7 +197,9 @@ export async function saveBackgroundImageEnabled(
     const epoch = wipeEpoch();
     const stored = await loadNFTTheme();
     if (wipedSince(epoch)) return;
-    if (stored && stored.backgroundImageEnabled !== enabled) {
+    // Always write, even when the value looks unchanged: two quick toggles
+    // read the pick before either writes, and the last write must win.
+    if (stored) {
       await AsyncStorage.setItem(
         NFT_THEME_STORAGE_KEY,
         JSON.stringify({ ...stored, backgroundImageEnabled: enabled })

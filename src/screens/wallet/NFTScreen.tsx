@@ -253,7 +253,7 @@ export default function NFTScreen() {
       console.error('Failed to set NFT theme:', error);
       Alert.alert(
         'Error',
-        'Failed to extract colors from NFT image. Please try another NFT.'
+        'Unable to set this NFT as your wallpaper. Please try another NFT.'
       );
     } finally {
       setSettingThemeNFT(null);

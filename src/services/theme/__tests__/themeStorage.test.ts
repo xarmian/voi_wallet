@@ -77,3 +77,14 @@ it('does not write a pick back after a wipe removed it', async () => {
   }
   expect(await AsyncStorage.getItem(key)).toBeNull();
 });
+
+it('keeps the last of two quick toggles in the stored pick', async () => {
+  await AsyncStorage.setItem(key, JSON.stringify(legacy));
+  await Promise.all([
+    saveBackgroundImageEnabled(false),
+    saveBackgroundImageEnabled(true),
+  ]);
+  expect(await AsyncStorage.getItem(key + '_background_enabled')).toBe('true');
+  const stored = JSON.parse((await AsyncStorage.getItem(key))!);
+  expect(stored.backgroundImageEnabled).toBe(true);
+});
