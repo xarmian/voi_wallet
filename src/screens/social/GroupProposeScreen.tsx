@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { ProposalFields } from './GroupProposalFields';
 import type algosdk from 'algosdk';
 import React, { useEffect, useRef, useState } from 'react';
@@ -8,7 +9,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  View,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -309,7 +309,7 @@ function Propose({ group, address, ready }: GroupProps) {
           {balance && (
             <>
               <Text style={styles.title}>Asset</Text>
-              <View>
+              <GlassSurface level={2} style={styles.card}>
                 {option('voi', voi(balance.amount))}
                 {balance.assets.map((a) =>
                   option(
@@ -318,9 +318,9 @@ function Propose({ group, address, ready }: GroupProps) {
                   )
                 )}
                 {option('optIn', 'Add an asset to the group')}
-              </View>
+              </GlassSurface>
               {optIn ? (
-                <>
+                <GlassSurface level={2} style={styles.section}>
                   <Text style={styles.name}>Asset ID</Text>
                   <TextInput
                     style={styles.input}
@@ -342,9 +342,9 @@ function Propose({ group, address, ready }: GroupProps) {
                   <Text style={styles.muted}>
                     Adding an asset locks 0.1 VOI in the group.
                   </Text>
-                </>
+                </GlassSurface>
               ) : (
-                <>
+                <GlassSurface level={2} style={styles.section}>
                   <Text style={styles.name}>Recipient</Text>
                   {recipient ? (
                     <>
@@ -369,9 +369,11 @@ function Propose({ group, address, ready }: GroupProps) {
                         nestedScrollEnabled
                         keyboardShouldPersistTaps="handled"
                       >
-                        {search.searchResults.map((person) => (
+                        {search.searchResults.map((person, index) => (
                           <RecipientRow
                             group
+                            first={index === 0}
+                            last={index === search.searchResults.length - 1}
                             key={person.address}
                             recipient={person}
                             disabled={
@@ -391,7 +393,7 @@ function Propose({ group, address, ready }: GroupProps) {
                   )}
                   <Text style={styles.name}>Amount</Text>
                   <TextInput
-                    style={styles.input}
+                    style={[styles.input, styles.amount]}
                     accessibilityLabel="Amount"
                     keyboardType="decimal-pad"
                     value={amount}
@@ -404,7 +406,7 @@ function Propose({ group, address, ready }: GroupProps) {
                       Spendable: {voi(spendable > 0n ? spendable : 0n)}
                     </Text>
                   )}
-                </>
+                </GlassSurface>
               )}
               {!!validation && <Text style={styles.warning}>{validation}</Text>}
               <ProposalFields

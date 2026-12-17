@@ -1,3 +1,6 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import algosdk from 'algosdk';
 import { ChangeLines, ChangeWarnings } from '@/components/social/ChangeLines';
 import {
@@ -18,7 +21,7 @@ import React, {
   useMemo,
   useLayoutEffect,
 } from 'react';
-import { ScrollView, Text } from 'react-native';
+import { Text } from 'react-native';
 import {
   useFocusEffect,
   useRoute,
@@ -86,6 +89,7 @@ function Review({ group, address, ready }: GroupProps) {
   } = useRoute<RouteProp<FriendsStackParamList, 'GroupProposalReview'>>();
   const navigation = useNavigation<GroupNavigation>();
   const styles = useThemedStyles(groupStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const proposing = mode === 'propose';
@@ -342,13 +346,18 @@ function Review({ group, address, ready }: GroupProps) {
   return (
     <>
       <UniversalHeader
+        scrollY={scrollY}
         title={change ? 'Review change' : 'Review payment'}
         showBackButton
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
         rightAction={<NetworkBadge compact />}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.content}
+      >
         {unavailable ? (
           <Text style={styles.warning}>
             {restriction ?? 'This proposal is no longer available.'}
@@ -368,15 +377,15 @@ function Review({ group, address, ready }: GroupProps) {
             />
           </>
         ) : canReview && source && details && amount && balance ? (
-          <>
+          <GlassSurface level={2} style={styles.section}>
             {amount.kind === 'change' ? (
               <ChangeLines view={amount} name={name} />
             ) : (
               <>
-                <Text style={styles.title}>
+                <Text style={styles.amount}>
                   {paymentAmount(amount, balance, details.optIn)}
                 </Text>
-                <Text style={styles.center}>
+                <Text style={[styles.center, styles.name]}>
                   To{' '}
                   {amount.kind === 'optIn' ? row?.name : name(amount.receiver)}
                 </Text>
@@ -455,11 +464,11 @@ function Review({ group, address, ready }: GroupProps) {
               loading={busy}
               onPress={() => void confirm()}
             />
-          </>
+          </GlassSurface>
         ) : (
           <Text style={styles.muted}>Loading...</Text>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </>
   );
 }

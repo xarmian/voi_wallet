@@ -54,7 +54,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('react-native-reanimated', () =>
   require('react-native-reanimated/mock')
 );
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
 const mockNav = {
   navigate: jest.fn(),
@@ -1010,4 +1010,34 @@ it('dismisses a canceled Ledger approval without an alert', () => {
   } finally {
     alert.mockRestore();
   }
+});
+
+it('pairs the waiting clock with the proposer and shows synced approvals and member labels', async () => {
+  const v = await card();
+  const clock = v.getByText(/Expires in about/);
+  expect(clock.parent?.parent).toBe(v.getByText('Garden proposed').parent);
+  expect(v.getByLabelText('1 of 2 approvals')).toHaveTextContent(
+    '1 of 2 approvals'
+  );
+  const approved = v.getByLabelText('Garden (old key), approved');
+  expect(approved.queryAll((n) => n.props.name === 'checkmark')).toHaveLength(
+    1
+  );
+  expect(v.getByLabelText('Me, no approval')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Approve'));
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupProposalReview', {
+    groupAddress: group,
+    mode: 'approve',
+    proposalId: mockRow.proposals[0].view.id,
+  });
+});
+
+it('opens a rejection sheet that Cancel closes without sending', async () => {
+  const v = await card();
+  await fireEvent.press(v.getByLabelText('Reject'));
+  expect(v.getByRole('header', { name: 'Reject proposal' })).toBeTruthy();
+  expect(v.getByTestId('sheet-grabber')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Cancel'));
+  expect(v.queryByText('Reject proposal')).toBeNull();
+  expect(mockReject).not.toHaveBeenCalled();
 });
