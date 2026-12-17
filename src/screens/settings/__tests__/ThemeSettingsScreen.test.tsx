@@ -13,18 +13,17 @@ const mockGoBack = jest.fn();
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ navigate: mockNavigate, goBack: mockGoBack }),
 }));
+let mockNft: { imageUrl: string; contractId: number; tokenId: string } | null =
+  null;
 const mockSetThemeMode = jest.fn();
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({
     theme: require('@/constants/themes').lightTheme,
     themeMode: 'light',
     setThemeMode: mockSetThemeMode,
-    nftThemeData: null,
+    nftThemeData: mockNft,
     nftThemeEnabled: true,
     setNFTThemeEnabled: jest.fn(),
-    nftPalettes: [],
-    selectedPaletteIndex: 0,
-    setSelectedPaletteIndex: jest.fn(),
     nftBackgroundEnabled: false,
     setNFTBackgroundEnabled: jest.fn(),
   }),
@@ -44,6 +43,7 @@ jest.mock('@/components/common/NFTBackground', () => ({
 }));
 
 beforeEach(() => {
+  mockNft = null;
   mockNavigate.mockReset();
   mockGoBack.mockReset();
   mockSetThemeMode.mockReset();
@@ -67,4 +67,15 @@ it('applies a base theme live and stays open', async () => {
 
   expect(mockSetThemeMode).toHaveBeenCalledWith('dark');
   expect(mockGoBack).not.toHaveBeenCalled();
+});
+
+it('offers the background toggle without palette choices for a saved pick', async () => {
+  mockNft = {
+    imageUrl: 'https://example.test/art.png',
+    contractId: 12,
+    tokenId: '7',
+  };
+  const view = await render(<ThemeSettingsScreen />);
+  expect(view.getByText('Show Background Image')).toBeTruthy();
+  expect(view.queryByText('Color Palette')).toBeNull();
 });
