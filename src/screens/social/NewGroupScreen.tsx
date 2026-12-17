@@ -1,5 +1,5 @@
 import { ApprovalStepper } from './GroupProposalFields';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -263,6 +263,11 @@ function Picker({
   const { theme } = useTheme();
   const navigation = useNavigation<GroupNavigation>();
   const { people, blocking, full } = members;
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const query = search.searchQuery.trim();
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [query]);
   const own = people[0].address;
   const options = search.searchResults.filter((o) => o.address !== own);
   const problem =
@@ -274,14 +279,50 @@ function Picker({
         : full
           ? limitCopy
           : undefined);
+  const results = (
+    <>
+      {options.map((option) => {
+        const person = people.find((p) => p.address === option.address);
+        return (
+          <RecipientRow
+            group
+            key={option.address}
+            recipient={option}
+            disabled={!person && full}
+            status={
+              person ? (person.checking ? 'Checking' : 'Ready') : undefined
+            }
+            reason={person?.reason}
+            onPress={() =>
+              person ? remove(person.address) : members.add(option)
+            }
+          />
+        );
+      })}
+      {search.searchFailed ? (
+        <NameSearchFailed onRetry={search.retrySearch} />
+      ) : (
+        !options.length &&
+        query.length > 1 &&
+        !search.searchPending &&
+        !search.isLoading && (
+          <Text style={styles.muted}>
+            No results found. Try an address or Envoi name.
+          </Text>
+        )
+      )}
+    </>
+  );
   return (
     <>
       <RecipientSearchField search={search} />
       <ScrollView
+        ref={scrollRef}
         style={styles.expand}
         contentContainerStyle={styles.list}
         keyboardShouldPersistTaps="handled"
       >
+        {!!query && results}
         {people.length > 1 && (
           <View style={styles.chips}>
             {people.slice(1).map((person) => (
@@ -312,39 +353,10 @@ function Picker({
             ))}
           </View>
         )}
-        {!search.searchQuery.trim() && !!options.length && (
+        {!query && !!options.length && (
           <Text style={styles.section}>Friends</Text>
         )}
-        {options.map((option) => {
-          const person = people.find((p) => p.address === option.address);
-          return (
-            <RecipientRow
-              group
-              key={option.address}
-              recipient={option}
-              disabled={!person && full}
-              status={
-                person ? (person.checking ? 'Checking' : 'Ready') : undefined
-              }
-              reason={person?.reason}
-              onPress={() =>
-                person ? remove(person.address) : members.add(option)
-              }
-            />
-          );
-        })}
-        {search.searchFailed ? (
-          <NameSearchFailed onRetry={search.retrySearch} />
-        ) : (
-          !options.length &&
-          search.searchQuery.trim().length > 1 &&
-          !search.searchPending &&
-          !search.isLoading && (
-            <Text style={styles.muted}>
-              No results found. Try an address or Envoi name.
-            </Text>
-          )
-        )}
+        {!query && results}
       </ScrollView>
       <View style={styles.footer}>
         {problem && (

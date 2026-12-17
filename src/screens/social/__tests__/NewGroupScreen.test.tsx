@@ -1,6 +1,11 @@
 import React from 'react';
 import algosdk from 'algosdk';
-import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+} from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import Toast from 'react-native-toast-message';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -371,6 +376,43 @@ it.each([
     await press('Open Messages');
     expect(mockNav.popTo).toHaveBeenCalledWith('MessagesInbox');
   }
+});
+it('shows search results before chosen people', async () => {
+  const address = makeAddress('result');
+  mockSearchNames.mockResolvedValueOnce([{ address, name: 'Result' }]);
+  await mount();
+  await pick('Alice');
+  await search('result');
+  const row = await screen.findByLabelText(`Result, ${formatAddress(address)}`);
+  const chip = screen.getByLabelText('Remove Alice');
+  const buttons = screen.getAllByRole('button');
+  expect(buttons.indexOf(row)).toBeGreaterThanOrEqual(0);
+  expect(buttons.indexOf(row)).toBeLessThan(buttons.indexOf(chip));
+});
+it('shows chosen people before the Friends heading and rows after clearing search', async () => {
+  await mount();
+  await pick('Alice');
+  await search('Bob');
+  await search('');
+  expect(
+    screen
+      .getAllByText(/^(Alice|Friends|Bob|Carol)$/)
+      .map((text) => text.props.children)
+  ).toEqual(['Alice', 'Friends', 'Alice', 'Bob', 'Carol']);
+});
+it('scrolls to the top only when the trimmed query changes', async () => {
+  await mount();
+  const scrollTo = jest.spyOn(ScrollView.prototype, 'scrollTo').mockClear();
+  await search('B');
+  expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: false });
+  await search('Bo');
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  await pick('Bob');
+  await press('Remove Bob');
+  await search(' Bo ');
+  expect(scrollTo).toHaveBeenCalledTimes(2);
+  await search('');
+  expect(scrollTo).toHaveBeenCalledTimes(3);
 });
 it('accepts pasted addresses and excludes the creator', async () => {
   await mount();
