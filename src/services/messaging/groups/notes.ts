@@ -135,19 +135,29 @@ export async function findInvitesByCreators(account: string, group: string) {
     role: 'receiver',
     type: 1,
   });
-  const searches = new Map<string, Search>();
+  const senders = new Map<string, Search>();
   for (const { sender, confirmedRound } of creates) {
     const round = Number(confirmedRound);
     if (!Number.isSafeInteger(round) || round < 0) continue;
-    searches.set(sender + '/' + round, {
-      address: sender,
-      role: 'sender',
-      inviteGroup: group,
-      minRound: round,
-      maxRound: round,
-    });
+    const search = senders.get(sender);
+    if (search) {
+      search.minRound = Math.min(search.minRound!, round);
+      search.maxRound = Math.max(search.maxRound!, round);
+    } else
+      senders.set(sender, {
+        address: sender,
+        role: 'sender',
+        inviteGroup: group,
+        minRound: round,
+        maxRound: round,
+      });
   }
-  return searchSenders(account, [...searches.values()]);
+  // Only a sender can fill a search of its own notes, so a cut one is not a
+  // creator whose invite can be trusted.
+  return searchSenders(account, [...senders.values()], async (q) => {
+    const { transactions, cut } = await indexerSearch(q);
+    return cut ? [] : transactions;
+  });
 }
 
 export async function findCreates(

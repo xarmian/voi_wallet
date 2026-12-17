@@ -930,55 +930,70 @@ it('finds the first create by searching creator rounds when outsiders copy the e
     account: { discovered: true },
   });
   expect((await readGroup(group))?.file.create.txId).toBe(first.id);
-  for (const round of [20, 30]) {
-    expect(search).toHaveBeenCalledWith(
-      expect.objectContaining({
-        role: 'sender',
-        address: a.addr,
-        min: round,
-        max: round,
-        prefix,
-      })
-    );
-  }
+  const creatorSearches = search.mock.calls.filter(
+    ([q]) => q.role === 'sender' && q.address === a.addr && q.prefix === prefix
+  );
+  expect(creatorSearches).toEqual([
+    [expect.objectContaining({ min: 20, max: 30 })],
+  ]);
 });
 
-it.each(['creates', 'creator invites'])(
-  'retries discovery on the next sync when exact invites and %s are cut',
-  async (cut) => {
-    const first = addCreate();
-    const invite = chain.at(-1)!;
-    const group = first.paymentTransaction!.receiver;
-    const junk = payment(noteText(first), group, outsider.addr, outsider);
-    const read = search.getMockImplementation()!;
-    search.mockImplementation(async (q) => {
-      if (
-        q.role === 'receiver' &&
-        q.address === b.addr &&
-        (q.prefix.endsWith('AwAA') || q.prefix === noteText(invite))
-      )
-        return partial(invite, q.next);
-      if (cut === 'creates' && q.address === group && q.prefix.endsWith('AQAA'))
-        return partial(junk, q.next);
-      if (
-        cut === 'creator invites' &&
-        q.role === 'sender' &&
-        q.address === a.addr &&
-        q.prefix === noteText(invite)
-      )
-        return partial(invite, q.next);
-      return read(q);
+it('skips a create sender whose own invite search is cut', async () => {
+  const first = addCreate();
+  addCreate(outsider, 30);
+  const group = first.paymentTransaction!.receiver;
+  const prefix = encodeNote({ type: 3, group });
+  const copy = payment(prefix, b.addr, outsider.addr, outsider, 40);
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) =>
+    (q.role === 'receiver' &&
+      q.address === b.addr &&
+      (q.prefix.endsWith('AwAA') || q.prefix === prefix)) ||
+    (q.role === 'sender' && q.address === outsider.addr && q.prefix === prefix)
+      ? partial(copy, q.next)
+      : read(q)
+  );
+  const result = await service.discover(ring, {
+    ...known,
+    includeUnknown: true,
+  });
+  expect(result).toMatchObject({
+    failed: [],
+    discoveryFailed: false,
+    account: { discovered: true },
+  });
+  expect((await readGroup(group))?.file.create.txId).toBe(first.id);
+  expect(search).toHaveBeenCalledWith(
+    expect.objectContaining({ role: 'sender', address: outsider.addr, prefix })
+  );
+});
+
+it('retries discovery on the next sync when exact invites and creates are cut', async () => {
+  const first = addCreate();
+  const invite = chain.at(-1)!;
+  const group = first.paymentTransaction!.receiver;
+  const junk = payment(noteText(first), group, outsider.addr, outsider);
+  const read = search.getMockImplementation()!;
+  search.mockImplementation(async (q) => {
+    if (
+      q.role === 'receiver' &&
+      q.address === b.addr &&
+      (q.prefix.endsWith('AwAA') || q.prefix === noteText(invite))
+    )
+      return partial(invite, q.next);
+    if (q.address === group && q.prefix.endsWith('AQAA'))
+      return partial(junk, q.next);
+    return read(q);
+  });
+  for (let sync = 0; sync < 2; sync++) {
+    expect(await service.syncAccount(ring, known)).toMatchObject({
+      failed: [group],
+      account: { discovered: false },
+      discoveryFailed: true,
     });
-    for (let sync = 0; sync < 2; sync++) {
-      expect(await service.syncAccount(ring, known)).toMatchObject({
-        failed: [group],
-        account: { discovered: false },
-        discoveryFailed: true,
-      });
-      expect(await readGroup(group)).toBeNull();
-    }
+    expect(await readGroup(group)).toBeNull();
   }
-);
+});
 
 it.each([false, true])(
   'never chooses a later create from partial invites when exact search is cut: %s',
