@@ -1,10 +1,24 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  useWindowDimensions,
+  type LayoutChangeEvent,
+  type TextLayoutEvent,
+} from 'react-native';
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
+
+const gridWidths = { 4: '23%', 3: '31%', 2: '48%' } as const;
+
+type GridState = { key: string; columns: keyof typeof gridWidths };
 
 interface MnemonicDisplayProps {
   mnemonic: string;
@@ -36,6 +50,40 @@ export default function MnemonicDisplay({
   useSecureScreen();
 
   const mnemonicWords = mnemonic.split(' ');
+  const { fontScale } = useWindowDimensions();
+  const [gridWidth, setGridWidth] = React.useState(0);
+  // Keep the phrase itself out of layout state and React keys.
+  const phraseId = React.useMemo(
+    () => (layout === 'grid' ? bytesToHex(sha256(mnemonic)) : ''),
+    [layout, mnemonic]
+  );
+  const gridKey =
+    layout === 'grid' ? `${gridWidth}:${fontScale}:${phraseId}` : '';
+  const [grid, setGrid] = React.useState<GridState>({
+    key: gridKey,
+    columns: 4,
+  });
+  const columns = grid.key === gridKey ? grid.columns : 4;
+
+  // Discard the old fit even if the grid later returns to its previous width.
+  if (grid.key !== gridKey) {
+    setGrid({ key: gridKey, columns: 4 });
+  }
+
+  function measureGrid(event: LayoutChangeEvent) {
+    setGridWidth(event.nativeEvent.layout.width);
+  }
+
+  function measureWord(event: TextLayoutEvent) {
+    if (event.nativeEvent.lines.length <= 1 || columns === 2) return;
+
+    // Several words can report wrapping before the next render.
+    setGrid((current) =>
+      current.key === gridKey && current.columns === columns
+        ? { key: gridKey, columns: columns === 4 ? 3 : 2 }
+        : current
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -60,6 +108,8 @@ export default function MnemonicDisplay({
 
       <View style={styles.mnemonicContainer}>
         <View
+          testID={layout === 'grid' ? 'mnemonic-grid' : undefined}
+          onLayout={layout === 'grid' ? measureGrid : undefined}
           style={[
             layout === 'grid'
               ? styles.mnemonicGridLayout
@@ -70,10 +120,13 @@ export default function MnemonicDisplay({
           {mnemonicWords.map((word, index) => (
             <View
               key={index}
+              testID={
+                layout === 'grid' ? `mnemonic-word-cell-${index}` : undefined
+              }
               style={[
                 styles.wordContainer,
                 layout === 'grid'
-                  ? styles.wordContainerGrid
+                  ? [styles.wordContainerGrid, { width: gridWidths[columns] }]
                   : styles.wordContainerCompact,
               ]}
             >
@@ -88,6 +141,9 @@ export default function MnemonicDisplay({
                 {index + 1}
               </Text>
               <Text
+                // Native text skips repeat reports for identical line metrics.
+                key={layout === 'grid' ? `${gridKey}:${columns}` : undefined}
+                onTextLayout={layout === 'grid' ? measureWord : undefined}
                 style={[
                   styles.word,
                   layout === 'grid' ? styles.wordGrid : styles.wordCompact,
@@ -201,7 +257,6 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.sm,
     },
     wordContainerGrid: {
-      width: '23%',
       padding: theme.spacing.sm,
       alignItems: 'center',
     },
