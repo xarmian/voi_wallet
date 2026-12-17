@@ -59,3 +59,12 @@ it('gives the X a hit area of at least 44pt', async () => {
   expect(style.minWidth).toBeGreaterThanOrEqual(44);
   expect(style.minHeight).toBeGreaterThanOrEqual(44);
 });
+
+it('keeps the settings hint and two separate buttons', async () => {
+  const view = await render(banner());
+  expect(view.getAllByRole('button')).toHaveLength(2);
+  expect(
+    view.getByRole('button', { name: 'Turn on notifications' }).props
+      .accessibilityHint
+  ).toBe('Opens notification settings');
+});

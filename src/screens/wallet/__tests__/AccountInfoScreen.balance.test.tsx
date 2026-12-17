@@ -4,6 +4,7 @@
 import React from 'react';
 import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
+import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { getNetworkConfig } from '@/services/network/config';
 import { formatCurrency } from '@/utils/formatting';
 
@@ -66,15 +67,15 @@ jest.mock('@/services/envoi', () => ({
 }));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
-  default: () => null,
+  default: jest.fn(() => null),
 }));
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
-jest.mock('@/components/common/BlurredContainer', () => {
+jest.mock('@/components/common/GlassSurface', () => {
   const { View } = require('react-native');
   return {
-    BlurredContainer: ({ children }: { children: React.ReactNode }) => (
+    GlassSurface: ({ children }: { children: React.ReactNode }) => (
       <View testID="card">{children}</View>
     ),
   };
@@ -99,14 +100,10 @@ const show = async (view: Record<string, unknown>) => {
   };
   const screen = await render(<AccountInfoScreen />);
   await act(async () => {});
-  const card = (label: string) =>
-    screen
-      .getAllByTestId('card')
-      .find((node) => within(node).queryByText(label) !== null)!;
   return {
     screen,
-    total: card('Total Portfolio'),
-    count: card('Total Assets'),
+    total: screen.queryByText('Total Portfolio')?.parent?.parent!,
+    count: screen.queryByText('Total Assets')?.parent!,
   };
 };
 type Card = Awaited<ReturnType<typeof show>>['total'];
@@ -141,6 +138,37 @@ it('shows the zero of a balance that loaded as one', async () => {
   const { total, count } = await show({ balance: balanceOf(0n) });
   expect(within(total).getByText(formatCurrency(0))).toBeTruthy();
   expect(within(count).getByText('1')).toBeTruthy();
+});
+
+it('embeds the profile inside the account card', async () => {
+  await show({ balance: balanceOf(0n) });
+  expect(jest.mocked(EnvoiProfileCard).mock.calls[0][0].embedded).toBe(true);
+});
+
+it('fits the portfolio amount on one line at the default text size', async () => {
+  const { total, count } = await show({
+    balance: balanceOf(5_002_673_535_265_000n),
+  });
+  const value = within(total).getByText(formatCurrency(10_005_347_070.53));
+  expect(value.props.numberOfLines).toBe(1);
+  expect(value.props.adjustsFontSizeToFit).toBe(true);
+  expect(
+    within(count).getByText('1').props.adjustsFontSizeToFit
+  ).toBeUndefined();
+});
+
+it('fits both network amounts on one line without shrinking the asset count', async () => {
+  const { screen } = await show({ balance: balanceOf(5_002_673_535_265_000n) });
+  const breakdown = within(screen.getByText('Network Breakdown').parent!);
+  for (const text of [
+    '5002673535.27 ALGO',
+    formatCurrency(10_005_347_070.53),
+  ]) {
+    const amount = breakdown.getByText(text);
+    expect(amount.props.numberOfLines).toBe(1);
+    expect(amount.props.adjustsFontSizeToFit).toBe(true);
+  }
+  expect(breakdown.getByText('1').props.adjustsFontSizeToFit).toBeUndefined();
 });
 
 it.each([true, false])(
@@ -230,5 +258,24 @@ it('drops the figures when the viewed account stops being the active one', async
   mockActiveAccount = mockOtherAccount;
   await screen.rerender(<AccountInfoScreen />);
   await act(async () => {});
+  expectNoBalance(screen);
+});
+
+it('groups the portfolio, asset count and age on the active profile', async () => {
+  const { screen, count } = await show({ balance: holdings });
+  expect(within(count).getByText('2')).toBeTruthy();
+  const profile = screen
+    .getAllByTestId('card')
+    .find((node) => within(node).queryByText('Account Age'))!;
+  expect(within(profile).getByText('Unable to determine')).toBeTruthy();
+  expect(within(profile).getByText('Total Assets')).toBeTruthy();
+  expect(within(profile).getByText('Total Portfolio')).toBeTruthy();
+  expect(within(profile).getByText(formatCurrency(16))).toBeTruthy();
+});
+
+it('keeps age alone when viewing another profile', async () => {
+  mockRouteParams = { address: mockOtherAccount.address };
+  const { screen } = await show({ balance: holdings });
+  expect(screen.getByText('Unable to determine')).toBeTruthy();
   expectNoBalance(screen);
 });

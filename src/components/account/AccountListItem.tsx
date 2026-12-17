@@ -459,16 +459,14 @@ export default function AccountListItem({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm + 4,
-      borderRadius: theme.borderRadius.lg,
-      marginHorizontal: theme.spacing.md,
-      marginVertical: theme.spacing.xs,
+      paddingLeft: theme.spacing.sm + theme.spacing.xs,
+      paddingRight: theme.spacing.xs,
+      paddingVertical: theme.spacing.sm + theme.spacing.xs,
     },
     activeContainer: {
       backgroundColor: theme.colors.primaryLight,
       borderLeftWidth: 3,
-      borderLeftColor: theme.colors.primary,
+      borderLeftColor: theme.colors.primaryDark,
     },
     content: {
       flexDirection: 'row',
@@ -497,6 +495,7 @@ const createStyles = (theme: Theme) =>
     stackedType: {
       alignSelf: 'flex-start',
       marginLeft: 0,
+      maxWidth: '100%',
     },
     accountName: {
       fontSize: 16,
@@ -509,6 +508,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
     },
     typeLabel: {
+      maxWidth: '55%',
       fontSize: 11,
       fontWeight: '500',
       color: theme.colors.textMuted,
@@ -532,7 +532,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textMuted,
     },
     activeAddressText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     balanceContainer: {
       alignItems: 'flex-end',
@@ -559,8 +559,10 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     actionButton: {
-      padding: theme.spacing.xs,
-      marginLeft: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     envoiName: {
       fontSize: 13,

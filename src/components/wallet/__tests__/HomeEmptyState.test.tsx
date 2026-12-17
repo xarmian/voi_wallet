@@ -48,3 +48,17 @@ it('offers only retry when loading failed', async () => {
   expect(onTryAgain).toHaveBeenCalledTimes(1);
   expect(onGetStarted).not.toHaveBeenCalled();
 });
+
+it('centers Get Started across the full button', async () => {
+  const view = await render(
+    <HomeEmptyState
+      walletLoadFailed={false}
+      onGetStarted={jest.fn()}
+      onTryAgain={jest.fn()}
+    />
+  );
+  expect(view.getByText('Get Started').parent).toHaveStyle({
+    alignItems: 'center',
+    width: '100%',
+  });
+});

@@ -9,6 +9,7 @@ import React, { useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
+  FadeIn,
   FadeInDown,
   useAnimatedStyle,
   useSharedValue,
@@ -16,10 +17,10 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { GlassBanner, bannerTile } from '@/components/common/GlassBanner';
 
 interface SignerModeBannerProps {
   /** Called when scan button is pressed */
@@ -31,7 +32,7 @@ export default function SignerModeBanner({
 }: SignerModeBannerProps) {
   const styles = useThemedStyles(createStyles);
   const iconPulse = useSharedValue(1);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion, move, hold } = useMotion();
 
   // Subtle pulsing animation on the shield icon
   useEffect(() => {
@@ -42,13 +43,13 @@ export default function SignerModeBanner({
     }
     iconPulse.value = withRepeat(
       withSequence(
-        withTiming(1.05, { duration: 1200 }),
-        withTiming(1, { duration: 1200 })
+        withTiming(1.05, { duration: hold }),
+        withTiming(1, { duration: hold })
       ),
       -1,
       true
     );
-  }, [iconPulse, reducedMotion]);
+  }, [iconPulse, reducedMotion, hold]);
 
   const iconAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: iconPulse.value }],
@@ -56,22 +57,19 @@ export default function SignerModeBanner({
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(400).springify()}
+      entering={
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
+      }
       style={styles.container}
     >
-      <GlassCard
-        variant="medium"
-        borderGlow
-        glowColor={styles.glowColor.color}
-        padding="md"
-      >
+      <GlassBanner>
         <View style={styles.content}>
           {/* Mode indicator */}
           <View style={styles.modeRow}>
             <Animated.View style={[styles.iconContainer, iconAnimatedStyle]}>
               <Ionicons
                 name="shield-checkmark"
-                size={24}
+                size={22}
                 color={styles.icon.color}
               />
             </Animated.View>
@@ -100,7 +98,7 @@ export default function SignerModeBanner({
             <Text style={styles.scanButtonText}>Scan Signing Request</Text>
           </TouchableOpacity>
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
@@ -108,7 +106,7 @@ export default function SignerModeBanner({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      marginBottom: 16,
+      marginBottom: theme.spacing.md,
     },
     content: {
       gap: 14,
@@ -117,15 +115,7 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
     },
-    iconContainer: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: theme.colors.warning + '25',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginRight: 12,
-    },
+    iconContainer: bannerTile(theme, theme.colors.warning),
     icon: {
       color: theme.colors.warning,
     },
@@ -133,8 +123,8 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     title: {
-      fontSize: 17,
-      fontWeight: '700',
+      fontSize: 16,
+      fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
     },
@@ -143,6 +133,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     scanButton: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -153,11 +144,10 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
     },
     scanButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
-    },
-    glowColor: {
-      color: theme.colors.warning,
     },
   });

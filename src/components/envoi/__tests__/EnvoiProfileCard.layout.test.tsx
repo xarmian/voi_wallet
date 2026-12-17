@@ -7,7 +7,7 @@
 
 import React from 'react';
 import { StyleSheet } from 'react-native';
-import { render } from '@testing-library/react-native';
+import { render, within } from '@testing-library/react-native';
 
 import { lightTheme } from '@/constants/themes';
 import { formatAddress } from '@/utils/address';
@@ -27,6 +27,14 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('expo-image', () => ({ Image: () => null }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
+jest.mock('@/components/common/GlassCard', () => {
+  const { GlassCard } = jest.requireActual('@/components/common/GlassCard');
+  return {
+    GlassCard: (props: React.ComponentProps<typeof GlassCard>) => (
+      <GlassCard {...props} testID="profile-card" />
+    ),
+  };
+});
 
 let mockFontScale = 1;
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
@@ -40,6 +48,24 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 }));
 
 const ADDRESS = 'OTHERADDRESSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+it('keeps the profile in its own glass card by default', async () => {
+  const view = await render(
+    <EnvoiProfileCard address={ADDRESS} name="someone.voi" />
+  );
+  const card = within(view.getByTestId('profile-card'));
+  expect(card.getByText('someone.voi')).toBeTruthy();
+  expect(card.getByText(formatAddress(ADDRESS))).toBeTruthy();
+});
+
+it('shows the name and address without a second glass card when embedded', async () => {
+  const view = await render(
+    <EnvoiProfileCard embedded address={ADDRESS} name="someone.voi" />
+  );
+  expect(view.queryByTestId('profile-card')).toBeNull();
+  expect(view.getByText('someone.voi')).toBeTruthy();
+  expect(view.getByText(formatAddress(ADDRESS))).toBeTruthy();
+});
 
 const renderName = async (name?: string) => {
   const view = await render(<EnvoiProfileCard address={ADDRESS} name={name} />);

@@ -11,10 +11,11 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassBanner, bannerTile } from '@/components/common/GlassBanner';
 
 interface BackupWarningBannerProps {
   /** Opens the recovery-phrase verification flow. */
@@ -25,11 +26,15 @@ export default function BackupWarningBanner({
   onPress,
 }: BackupWarningBannerProps) {
   const styles = useThemedStyles(createStyles);
+  const { reduced: reducedMotion, move } = useMotion();
 
   return (
-    <Animated.View entering={FadeInDown.duration(300)}>
-      <GlassCard
-        variant="light"
+    <Animated.View
+      entering={
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
+      }
+    >
+      <GlassBanner
         style={styles.card}
         onPress={onPress}
         testID="home-backup-warning-banner"
@@ -49,7 +54,7 @@ export default function BackupWarningBanner({
           </View>
           <Ionicons name="chevron-forward" size={18} style={styles.chevron} />
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
@@ -58,21 +63,12 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: {
       marginBottom: theme.spacing.md,
-      borderRadius: theme.borderRadius.xl,
     },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
     },
-    iconContainer: {
-      width: 36,
-      height: 36,
-      borderRadius: theme.borderRadius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: theme.spacing.md,
-      backgroundColor: `${theme.colors.warning}20`,
-    },
+    iconContainer: bannerTile(theme, theme.colors.warning),
     icon: {
       color: theme.colors.warning,
     },

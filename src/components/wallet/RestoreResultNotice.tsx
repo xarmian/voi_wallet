@@ -8,7 +8,11 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import { GlassCard } from '@/components/common/GlassCard';
+import {
+  GlassBanner,
+  bannerTile,
+  bannerControl,
+} from '@/components/common/GlassBanner';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import {
@@ -121,11 +125,7 @@ export default function RestoreResultNotice() {
 
   const added = addedLine(notice);
   return (
-    <GlassCard
-      variant="light"
-      style={styles.card}
-      testID="home-restore-result-notice"
-    >
+    <GlassBanner style={styles.card} testID="home-restore-result-notice">
       <View style={styles.header}>
         <View style={styles.iconContainer}>
           <Ionicons name="shield-checkmark" size={20} style={styles.icon} />
@@ -135,6 +135,7 @@ export default function RestoreResultNotice() {
           onPress={dismiss}
           accessibilityRole="button"
           accessibilityLabel="Dismiss restore result"
+          style={bannerControl}
           hitSlop={8}
         >
           <Ionicons name="close" size={18} style={styles.close} />
@@ -216,7 +217,7 @@ export default function RestoreResultNotice() {
           ))}
         </View>
       ))}
-    </GlassCard>
+    </GlassBanner>
   );
 }
 
@@ -224,24 +225,15 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: {
       marginBottom: theme.spacing.md,
-      borderRadius: theme.borderRadius.xl,
     },
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: theme.spacing.sm,
     },
-    iconContainer: {
-      width: 36,
-      height: 36,
-      borderRadius: theme.borderRadius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: theme.spacing.md,
-      backgroundColor: `${theme.colors.primary}20`,
-    },
+    iconContainer: bannerTile(theme, theme.colors.primaryDark),
     icon: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     title: {
       flex: 1,
@@ -270,13 +262,15 @@ const createStyles = (theme: Theme) =>
       lineHeight: 18,
     },
     action: {
+      ...bannerControl,
+      maxWidth: '50%',
       marginLeft: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
     },
     actionText: {
       fontSize: theme.typography.bodySmall.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     actionDone: {
       fontSize: theme.typography.bodySmall.fontSize,

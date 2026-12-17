@@ -20,7 +20,11 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
+import {
+  GlassBanner,
+  bannerTile,
+  bannerControl,
+} from '@/components/common/GlassBanner';
 import { StatusRegion } from '@/components/common/StatusRegion';
 
 const MESSAGE =
@@ -49,19 +53,21 @@ export default function WalletLoadFailedBanner({
   return (
     <StatusRegion message={shown ? MESSAGE : null} occurrence={failureCount}>
       {shown && (
-        <GlassCard
-          variant="light"
+        <GlassBanner
           style={styles.card}
           testID="home-wallet-load-failed-banner"
         >
           <View style={styles.row}>
-            <Ionicons name="warning" size={20} style={styles.icon} />
+            <View style={styles.iconContainer}>
+              <Ionicons name="warning" size={20} style={styles.icon} />
+            </View>
             <View style={styles.textContainer}>
               {/* New content for each failure: Android speaks a change only. */}
               <Text key={failureCount} style={styles.message}>
                 {MESSAGE}
               </Text>
               <TouchableOpacity
+                style={styles.retry}
                 onPress={onTryAgain}
                 accessibilityRole="button"
                 accessibilityLabel="Try again"
@@ -73,12 +79,13 @@ export default function WalletLoadFailedBanner({
               onPress={() => setDismissedAt(failureCount)}
               accessibilityRole="button"
               accessibilityLabel="Dismiss"
+              style={bannerControl}
               hitSlop={12}
             >
               <Ionicons name="close" size={18} style={styles.dismiss} />
             </TouchableOpacity>
           </View>
-        </GlassCard>
+        </GlassBanner>
       )}
     </StatusRegion>
   );
@@ -93,9 +100,9 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
     },
+    iconContainer: bannerTile(theme, theme.colors.warning),
     icon: {
       color: theme.colors.warning,
-      marginRight: theme.spacing.sm,
     },
     textContainer: {
       flex: 1,
@@ -104,14 +111,14 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
+    retry: { ...bannerControl, alignSelf: 'flex-end' },
     action: {
       marginTop: theme.spacing.xs,
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     dismiss: {
       color: theme.colors.textMuted,
-      marginLeft: theme.spacing.sm,
     },
   });

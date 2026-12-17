@@ -150,8 +150,9 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
     fontScale: mockFontScale,
   }),
 }));
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn(), dispatch: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate, dispatch: jest.fn() }),
   CommonActions: { navigate: jest.fn() },
   NavigationContext: require('react').createContext(undefined),
 }));
@@ -161,11 +162,12 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('react-native-reanimated', () => {
-  const { View } = require('react-native');
+  const { View, ScrollView } = require('react-native');
   const same = (value: unknown) => value;
   return {
     __esModule: true,
-    default: { View },
+    default: { View, ScrollView },
+    useAnimatedScrollHandler: () => jest.fn(),
     useSharedValue: (value: unknown) => ({ value }),
     useAnimatedStyle: () => ({}),
     withDelay: (_delay: number, value: unknown) => value,
@@ -258,10 +260,27 @@ jest.mock('@/components/common/NFTBackground', () =>
   passthrough('NFTBackground')
 );
 jest.mock('@/components/common/GlassButton', () => {
-  const { View } = require('react-native');
+  const { Pressable } = require('react-native');
   return {
-    GlassButton: ({ label, style }: { label: string; style: unknown }) => (
-      <View testID={`button-${label}`} style={style} />
+    GlassButton: ({
+      label,
+      style,
+      variant,
+      onPress,
+    }: {
+      label: string;
+      style: unknown;
+      variant: string;
+      onPress: () => void;
+    }) => (
+      <Pressable
+        testID={`button-${label}`}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={style}
+        variant={variant}
+        onPress={onPress}
+      />
     ),
   };
 });
@@ -885,17 +904,62 @@ describe('the Send / Receive / History row', () => {
   );
 });
 
-it.each([
-  [1, undefined, undefined],
-  [2, 1, true],
-])(
-  'at font scale %s the account value has numberOfLines %s and adjustsFontSizeToFit %s',
-  async (fontScale, numberOfLines, adjustsFontSizeToFit) => {
+it.each([1, 2])(
+  'fits the full account value on one line at font scale %s',
+  async (fontScale) => {
     mockFontScale = fontScale;
+    const state = useWalletStore.getState().accountStates[account.id];
+    useWalletStore.setState({
+      accountStates: {
+        [account.id]: {
+          ...state,
+          balance: {
+            ...state.balance!,
+            amount: 5_002_673_535_265_000n,
+            nativePrice: 2,
+          },
+        },
+      },
+    });
     const view = await render(<HomeScreen />);
     await flush();
-    const value = view.getByText(/^<?\$/);
-    expect(value.props.numberOfLines).toBe(numberOfLines);
-    expect(value.props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+    const value = view.getByText(formatCurrency(10_005_347_070.53));
+    expect(value.props.numberOfLines).toBe(1);
+    expect(value.props.adjustsFontSizeToFit).toBe(true);
+    const fraction = view.getByText('.53');
+    expect(StyleSheet.flatten(fraction.props.style).fontSize).toBeLessThan(
+      StyleSheet.flatten(value.props.style).fontSize
+    );
   }
 );
+
+it('keeps the formatted balance intact and the sail scene decorative', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+  expect(view.getByText(formatCurrency(0))).toBeTruthy();
+  const scene = view.getByTestId('sail-scene', { includeHiddenElements: true });
+  expect(scene.props).toMatchObject({
+    accessible: false,
+    accessibilityElementsHidden: true,
+    importantForAccessibility: 'no-hide-descendants',
+    pointerEvents: 'none',
+  });
+});
+
+it('keeps all five destinations and emphasizes Send', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+  for (const [label, route] of [
+    ['Send', 'Send'],
+    ['Receive', 'Receive'],
+    ['History', 'TransactionHistory'],
+    ['Show account info', 'AccountInfo'],
+    ['Scan QR code', 'QRScanner'],
+  ]) {
+    await fireEvent.press(view.getByLabelText(label));
+    expect(mockNavigate).toHaveBeenLastCalledWith(route);
+  }
+  expect(view.getByLabelText('Send').props.variant).toBe('primary');
+  for (const label of ['Receive', 'History'])
+    expect(view.getByLabelText(label).props.variant).toBe('secondary');
+});

@@ -112,38 +112,22 @@ export default function AssetItem({
 
   return (
     <TouchableOpacity style={styles.container} onPress={onPress}>
-      <View style={styles.leftSection}>
-        {renderAssetImage()}
-        <View style={styles.assetInfo}>
-          <View style={styles.assetNameRow}>
-            <Text style={styles.assetName} numberOfLines={1}>
-              {getAssetName()}
-            </Text>
-          </View>
-          <View style={styles.assetDetailsRow}>
-            <Text style={styles.assetSymbol} numberOfLines={1}>
-              {getAssetSymbol()}
-            </Text>
-            <View style={styles.balanceColumn}>
-              <Text style={styles.assetBalance} numberOfLines={1}>
-                {formatBalance()}
-              </Text>
-              <Text style={styles.assetUsdValue} numberOfLines={1}>
-                {isNative
-                  ? calculateNativeUsdValue()
-                  : calculateAssetUsdValue()}
-              </Text>
-            </View>
-          </View>
-        </View>
+      {renderAssetImage()}
+      <View style={styles.assetInfo}>
+        <Text style={styles.assetName} numberOfLines={1}>
+          {getAssetName()}
+        </Text>
+        <Text style={styles.assetSymbol} numberOfLines={1}>
+          {getAssetSymbol()}
+        </Text>
       </View>
-
-      <View style={styles.rightSection}>
-        <Ionicons
-          name="chevron-forward"
-          size={16}
-          color={styles.chevron.color}
-        />
+      <View style={styles.balanceColumn}>
+        <Text style={styles.assetBalance} numberOfLines={1}>
+          {formatBalance()}
+        </Text>
+        <Text style={styles.assetUsdValue} numberOfLines={1}>
+          {isNative ? calculateNativeUsdValue() : calculateAssetUsdValue()}
+        </Text>
       </View>
     </TouchableOpacity>
   );
@@ -156,13 +140,10 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 12,
-      paddingHorizontal: 4,
-      borderRadius: theme.borderRadius.sm,
-    },
-    leftSection: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      flex: 1,
+      minHeight: 64,
+      paddingHorizontal: theme.spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     assetImage: {
       width: 40,
@@ -182,50 +163,35 @@ const createStyles = (theme: Theme) =>
     },
     assetInfo: {
       flex: 1,
-      marginRight: 8,
-    },
-    assetNameRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      marginBottom: 2,
+      // Preserve the spoken name before the symbol.
+      flexDirection: 'column-reverse',
+      gap: 2,
+      marginRight: theme.spacing.sm,
     },
     assetName: {
-      fontSize: 16,
-      fontWeight: '500',
-      color: theme.colors.text,
-      flex: 1,
-    },
-    assetDetailsRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'flex-start',
+      fontSize: 13,
+      color: theme.colors.textMuted,
     },
     assetSymbol: {
-      fontSize: 14,
-      color: theme.colors.textSecondary,
-      flex: 1,
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.text,
     },
     balanceColumn: {
+      maxWidth: '52%',
       alignItems: 'flex-end',
+      gap: 2,
     },
     assetBalance: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
       color: theme.colors.text,
       textAlign: 'right',
     },
     assetUsdValue: {
-      fontSize: 12,
+      fontSize: 13,
       color: theme.colors.textMuted,
       textAlign: 'right',
-      marginTop: 1,
-    },
-    rightSection: {
-      justifyContent: 'center',
-      alignItems: 'center',
-      paddingLeft: 8,
-    },
-    chevron: {
-      color: theme.colors.textMuted,
     },
   });

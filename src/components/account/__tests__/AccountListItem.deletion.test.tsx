@@ -1,4 +1,5 @@
 import React from 'react';
+import { BlurView } from 'expo-blur';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import AccountListItem from '../AccountListItem';
@@ -15,7 +16,17 @@ jest.mock('@expo/vector-icons', () => {
   const { Text } = require('react-native');
   return { Ionicons: ({ name }: { name: string }) => <Text>{name}</Text> };
 });
-jest.mock('../AccountAvatar', () => () => null);
+jest.mock('expo-blur', () => ({ BlurView: jest.fn(() => null) }));
+jest.mock('../AccountAvatar', () => {
+  const { View } = require('react-native');
+  return function Avatar({
+    showActiveIndicator,
+  }: {
+    showActiveIndicator: boolean;
+  }) {
+    return showActiveIndicator ? <View testID="active-avatar" /> : null;
+  };
+});
 let mockRekeyState: object = { status: 'loading' };
 let mockStoreAccounts: AccountMetadata[] = [];
 jest.mock('@/store/walletStore', () => ({
@@ -309,4 +320,32 @@ describe('screen reader row actions', () => {
     );
     expect((await rowElement(view)).props.accessibilityHint).toBeUndefined();
   });
+});
+
+it('marks the active account and preserves labeled edit and delete actions without blur', async () => {
+  const onEdit = jest.fn();
+  const alert = jest.spyOn(Alert, 'alert');
+  const view = await render(
+    <AccountListItem
+      account={account()}
+      isActive
+      onEdit={onEdit}
+      onDelete={onDelete}
+      onSelect={jest.fn()}
+    />
+  );
+  expect(view.getByTestId('active-avatar')).toBeTruthy();
+  expect(BlurView).not.toHaveBeenCalled();
+  const edit = view.getByLabelText('Edit account');
+  await fireEvent.press(edit);
+  expect(onEdit).toHaveBeenCalledWith('rekeyed');
+  const remove = view.getByLabelText('Delete account');
+  await fireEvent.press(remove);
+  expect(onDelete).not.toHaveBeenCalled();
+  await act(async () => {
+    await alert.mock.calls[0][2]?.[1].onPress?.();
+  });
+  expect(onDelete).toHaveBeenCalledWith('rekeyed', EXPECTED);
+  for (const control of [edit, remove])
+    expect(control).toHaveStyle({ minWidth: 44, minHeight: 44 });
 });
