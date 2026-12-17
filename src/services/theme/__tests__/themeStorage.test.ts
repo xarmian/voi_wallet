@@ -88,3 +88,24 @@ it('keeps the last of two quick toggles in the stored pick', async () => {
   const stored = JSON.parse((await AsyncStorage.getItem(key))!);
   expect(stored.backgroundImageEnabled).toBe(true);
 });
+
+it('never writes an older pick over a newer one saved during a toggle', async () => {
+  await AsyncStorage.setItem(key, JSON.stringify(legacy));
+  const newer = {
+    ...nftData,
+    tokenId: '8',
+    imageUrl: 'https://example.test/new.png',
+  };
+  let picking: Promise<void> = Promise.resolve();
+  // The toggle's read of the pick; a new pick is saved while it is in flight.
+  jest.mocked(AsyncStorage.getItem).mockImplementationOnce(async () => {
+    const [[, value]] = await AsyncStorage.multiGet([key]);
+    picking = saveNFTTheme(newer, 'light', true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return value;
+  });
+  await saveBackgroundImageEnabled(false);
+  await picking;
+  const stored = JSON.parse((await AsyncStorage.getItem(key))!);
+  expect(stored.nftData).toEqual(newer);
+});

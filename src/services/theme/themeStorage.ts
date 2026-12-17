@@ -45,6 +45,15 @@ export function hasWallpaperImage(
   );
 }
 
+// Writes to the stored pick run one at a time, so a toggle's read-then-write
+// never interleaves with another toggle, a new pick or a clear.
+let pickWrites: Promise<unknown> = Promise.resolve();
+function serialPickWrite<T>(write: () => Promise<T>): Promise<T> {
+  const run = pickWrites.then(write, write);
+  pickWrites = run.catch(() => undefined);
+  return run;
+}
+
 export async function saveNFTTheme(
   nftData: NFTThemeData,
   preferredMode: 'light' | 'dark' = 'light',
@@ -56,9 +65,8 @@ export async function saveNFTTheme(
     preferredMode,
     backgroundImageEnabled,
   };
-  await AsyncStorage.setItem(
-    NFT_THEME_STORAGE_KEY,
-    JSON.stringify(storedTheme)
+  await serialPickWrite(() =>
+    AsyncStorage.setItem(NFT_THEME_STORAGE_KEY, JSON.stringify(storedTheme))
   );
 }
 
@@ -87,11 +95,13 @@ export async function loadNFTTheme(): Promise<StoredNFTTheme | null> {
  */
 export async function clearNFTTheme(): Promise<void> {
   try {
-    await AsyncStorage.multiRemove([
-      NFT_THEME_STORAGE_KEY,
-      NFT_THEME_COLORS_STORAGE_KEY,
-      NFT_THEME_PREFERRED_MODE_KEY,
-    ]);
+    await serialPickWrite(() =>
+      AsyncStorage.multiRemove([
+        NFT_THEME_STORAGE_KEY,
+        NFT_THEME_COLORS_STORAGE_KEY,
+        NFT_THEME_PREFERRED_MODE_KEY,
+      ])
+    );
   } catch (error) {
     console.error('Failed to clear NFT theme:', error);
     throw error;
@@ -188,23 +198,21 @@ export async function saveBackgroundImageEnabled(
   enabled: boolean
 ): Promise<void> {
   try {
-    await AsyncStorage.setItem(
-      NFT_THEME_BACKGROUND_ENABLED_KEY,
-      enabled ? 'true' : 'false'
-    );
-    // A wipe removes the stored pick; a read begun before or during one must
-    // not write it back. No await between the check and the write.
-    const epoch = wipeEpoch();
-    const stored = await loadNFTTheme();
-    if (wipedSince(epoch)) return;
-    // Always write, even when the value looks unchanged: two quick toggles
-    // read the pick before either writes, and the last write must win.
-    if (stored) {
+    await serialPickWrite(async () => {
+      await AsyncStorage.setItem(
+        NFT_THEME_BACKGROUND_ENABLED_KEY,
+        enabled ? 'true' : 'false'
+      );
+      // A wipe removes the stored pick; a read begun before or during one must
+      // not write it back. No await between the check and the write.
+      const epoch = wipeEpoch();
+      const stored = await loadNFTTheme();
+      if (wipedSince(epoch) || !stored) return;
       await AsyncStorage.setItem(
         NFT_THEME_STORAGE_KEY,
         JSON.stringify({ ...stored, backgroundImageEnabled: enabled })
       );
-    }
+    });
   } catch (error) {
     console.error('Failed to save background image enabled state:', error);
     throw error;
