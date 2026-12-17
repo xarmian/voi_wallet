@@ -37,11 +37,9 @@ it('limits fee text to 1.5x and composer text to 2x', () => {
 });
 
 describe.each([
-  {
-    fontScale: 3.1,
-    feeScale: FEE_LINE_MAX_FONT_SCALE,
-    composerScale: COMPOSER_MAX_FONT_SCALE,
-  },
+  // Literal values, so the test fails if the caps are dropped along with the
+  // constants.
+  { fontScale: 3.1, feeScale: 1.5, composerScale: 2 },
   { fontScale: 1, feeScale: undefined, composerScale: undefined },
   { fontScale: 0.85, feeScale: undefined, composerScale: undefined },
 ])('at font scale $fontScale', ({ fontScale, feeScale, composerScale }) => {
@@ -114,5 +112,5 @@ it('keeps the full chat key error readable at the largest text size', async () =
   const fee = view.getByText(error);
   expect(fee.props.numberOfLines).toBeUndefined();
   expect(fee.props.adjustsFontSizeToFit).toBeUndefined();
-  expect(fee.props.maxFontSizeMultiplier).toBe(FEE_LINE_MAX_FONT_SCALE);
+  expect(fee.props.maxFontSizeMultiplier).toBe(1.5);
 });
