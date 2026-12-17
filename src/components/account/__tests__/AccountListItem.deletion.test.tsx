@@ -19,8 +19,13 @@ jest.mock('@expo/vector-icons', () => {
 jest.mock('expo-blur', () => ({ BlurView: jest.fn(() => null) }));
 jest.mock('../AccountAvatar', () => {
   const { View } = require('react-native');
-  return ({ showActiveIndicator }: { showActiveIndicator: boolean }) =>
-    showActiveIndicator ? <View testID="active-avatar" /> : null;
+  return function Avatar({
+    showActiveIndicator,
+  }: {
+    showActiveIndicator: boolean;
+  }) {
+    return showActiveIndicator ? <View testID="active-avatar" /> : null;
+  };
 });
 let mockRekeyState: object = { status: 'loading' };
 let mockStoreAccounts: AccountMetadata[] = [];
