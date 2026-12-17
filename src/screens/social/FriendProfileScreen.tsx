@@ -347,7 +347,7 @@ export default function FriendProfileScreen() {
             showVerifiedBadge={false}
           />
 
-          {friend.nameAddress && (
+          {friend.nameAddress ? (
             <BlurredContainer
               style={styles.card}
               borderRadius={theme.borderRadius.lg}
@@ -369,14 +369,14 @@ export default function FriendProfileScreen() {
               </View>
               <View style={[styles.actionRow, buttonRow.row]}>
                 <GlassButton
-                  variant="secondary"
+                  variant="primary"
                   size="sm"
                   label="Keep saved address"
                   onPress={() => handleAddressChoice(keepSavedAddress)}
                   style={buttonRow.button}
                 />
                 <GlassButton
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   label="Switch to new address"
                   onPress={handleSwitchAddress}
@@ -384,7 +384,7 @@ export default function FriendProfileScreen() {
                 />
               </View>
             </BlurredContainer>
-          )}
+          ) : null}
 
           {/* Quick Actions */}
           <BlurredContainer
