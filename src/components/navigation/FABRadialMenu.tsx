@@ -27,6 +27,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -395,7 +396,7 @@ export const FABRadialMenu: React.FC = () => {
             style={[
               styles.fabButton,
               { backgroundColor: theme.colors.primary },
-              theme.shadows.md,
+              theme.glowShadows.md,
             ]}
             onPress={toggleMenu}
             activeOpacity={0.8}
@@ -407,39 +408,51 @@ export const FABRadialMenu: React.FC = () => {
             )}
             testID="fab-button"
           >
-            <Animated.View
-              style={buttonIconStyle}
+            <LinearGradient
+              pointerEvents="none"
+              colors={[theme.gradients.primary[0], theme.colors.primary]}
+              start={{ x: 0.2, y: 0 }}
+              end={{ x: 0.8, y: 1 }}
+              style={[
+                styles.fabButton,
+                {
+                  borderTopWidth: 1,
+                  borderTopColor: theme.glassLevels[1].highlight,
+                },
+              ]}
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
             >
-              {/* Compass icon (visible when closed) */}
-              <Animated.View style={compassOpacityStyle}>
+              <Animated.View style={buttonIconStyle}>
+                {/* Compass icon (visible when closed) */}
+                <Animated.View style={compassOpacityStyle}>
+                  <Ionicons
+                    name="compass"
+                    size={FAB_ICON_SIZE}
+                    color={theme.colors.buttonText}
+                  />
+                </Animated.View>
+                {/* Close icon (visible when open) */}
+                <Animated.View style={closeIconOpacityStyle}>
+                  <Ionicons
+                    name="close"
+                    size={FAB_ICON_SIZE}
+                    color={theme.colors.buttonText}
+                  />
+                </Animated.View>
+                {/* Hide the sizing placeholder with opacity: Android treats a
+                  transparent text colour as unset and draws default black. */}
                 <Ionicons
+                  testID="fab-compass-placeholder"
                   name="compass"
                   size={FAB_ICON_SIZE}
                   color={theme.colors.buttonText}
+                  style={{ opacity: 0 }}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
                 />
               </Animated.View>
-              {/* Close icon (visible when open) */}
-              <Animated.View style={closeIconOpacityStyle}>
-                <Ionicons
-                  name="close"
-                  size={FAB_ICON_SIZE}
-                  color={theme.colors.buttonText}
-                />
-              </Animated.View>
-              {/* Hide the sizing placeholder with opacity: Android treats a
-                  transparent text colour as unset and draws default black. */}
-              <Ionicons
-                testID="fab-compass-placeholder"
-                name="compass"
-                size={FAB_ICON_SIZE}
-                color={theme.colors.buttonText}
-                style={{ opacity: 0 }}
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              />
-            </Animated.View>
+            </LinearGradient>
           </TouchableOpacity>
 
           {/* Unread messages badge */}

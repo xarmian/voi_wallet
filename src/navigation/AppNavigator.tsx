@@ -81,6 +81,9 @@ import { ScannedAccount } from '@/utils/accountQRParser';
 import { NFTToken, ARC72Collection } from '@/types/nft';
 import { SerializableClaimableItem } from '@/types/claimable';
 import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassTabBar } from '@/components/navigation/GlassTabBar';
+import { useStackAnimation } from './useStackAnimation';
+import { useReducedMotion } from 'react-native-reanimated';
 import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { FAB_SIZE } from '@/components/navigation/fabGeometry';
 import { useUpdateStore } from '@/store/updateStore';
@@ -678,12 +681,13 @@ const AirgapStack = createNativeStackNavigator<AirgapStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
 
 function WalletStackNavigator() {
+  const { push } = useStackAnimation();
   return (
     <NFTBackground>
       <WalletStack.Navigator
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right', // Native iOS-style animation
+          animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
           contentStyle: { backgroundColor: 'transparent' },
@@ -754,12 +758,13 @@ function WalletStackNavigator() {
 }
 
 function NFTStackNavigator() {
+  const { push } = useStackAnimation();
   return (
     <NFTBackground>
       <NFTStack.Navigator
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right',
+          animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
           contentStyle: { backgroundColor: 'transparent' },
@@ -786,13 +791,14 @@ function NFTStackNavigator() {
 }
 
 function SettingsStackNavigator() {
+  const { push } = useStackAnimation();
   return (
     <NFTBackground>
       <SettingsStack.Navigator
         initialRouteName="SettingsMain"
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right',
+          animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
           contentStyle: { backgroundColor: 'transparent' },
@@ -890,13 +896,14 @@ function SettingsStackNavigator() {
 }
 
 function FriendsStackNavigator() {
+  const { push } = useStackAnimation();
   return (
     <NFTBackground>
       <FriendsStack.Navigator
         initialRouteName="FriendsList"
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right',
+          animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
           contentStyle: { backgroundColor: 'transparent' },
@@ -935,12 +942,13 @@ function FriendsStackNavigator() {
 
 // Airgap mode stack navigator - minimal screens for offline signing device
 function AirgapStackNavigator() {
+  const { push } = useStackAnimation();
   return (
     <NFTBackground>
       <AirgapStack.Navigator
         screenOptions={{
           headerShown: false,
-          animation: 'slide_from_right',
+          animation: push,
           gestureEnabled: true,
           gestureDirection: 'horizontal',
           contentStyle: { backgroundColor: 'transparent' },
@@ -995,6 +1003,7 @@ function AirgapStackNavigator() {
 }
 
 function MainTabNavigator() {
+  const reduced = useReducedMotion();
   const { updateActivity } = useAuth();
   const { theme, nftBackgroundEnabled } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -1030,7 +1039,9 @@ function MainTabNavigator() {
     return (
       <View style={{ flex: 1 }}>
         <Tab.Navigator
+          tabBar={(props) => <GlassTabBar {...props} />}
           screenOptions={({ route }) => ({
+            animation: reduced ? 'none' : 'fade',
             tabBarIcon: ({ focused, color, size }) => {
               let iconName: keyof typeof Ionicons.glyphMap;
 
@@ -1123,7 +1134,9 @@ function MainTabNavigator() {
   return (
     <View style={{ flex: 1 }}>
       <Tab.Navigator
+        tabBar={(props) => <GlassTabBar {...props} />}
         screenOptions={({ route }) => ({
+          animation: reduced ? 'none' : 'fade',
           tabBarIcon: ({ focused, color, size }) => {
             let iconName: keyof typeof Ionicons.glyphMap;
 
@@ -1254,6 +1267,7 @@ function MainTabNavigator() {
 }
 
 function AppStack() {
+  const { push, modal } = useStackAnimation();
   // Subscribe to the init-cascade gates this component (the splash readiness
   // owner) must cover, so it re-renders as each resolves:
   //   - remote-signer gate (MainTabNavigator's `isInitialized`) — gate 2,
@@ -1345,7 +1359,7 @@ function AppStack() {
       initialRouteName={initialRoute}
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
+        animation: push,
         gestureEnabled: true,
         gestureDirection: 'horizontal',
       }}
@@ -1396,7 +1410,7 @@ function AppStack() {
         options={{
           presentation: 'modal',
           headerShown: false,
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1407,7 +1421,7 @@ function AppStack() {
         options={{
           presentation: 'modal',
           headerShown: false,
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1425,7 +1439,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1437,7 +1451,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1448,7 +1462,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1474,7 +1488,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1485,7 +1499,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
@@ -1496,7 +1510,7 @@ function AppStack() {
         options={{
           headerShown: false,
           presentation: 'modal',
-          animation: 'slide_from_bottom',
+          animation: modal,
           gestureEnabled: true,
           gestureDirection: 'vertical',
         }}
