@@ -30,14 +30,14 @@ describe('lightTheme semantic text contrast (WCAG AA)', () => {
   );
 });
 
-describe('darkTheme semantic colours are unchanged', () => {
-  it('keeps warning, error and success and their tints at their original values', () => {
-    expect(darkTheme.colors.warning).toBe('#FF9F0A');
-    expect(darkTheme.colors.error).toBe('#FF453A');
-    expect(darkTheme.colors.success).toBe('#30D158');
-    expect(darkTheme.colors.warningLight).toBe('rgba(255, 159, 10, 0.22)');
-    expect(darkTheme.colors.errorLight).toBe('rgba(255, 69, 58, 0.22)');
-    expect(darkTheme.colors.successLight).toBe('rgba(48, 209, 88, 0.22)');
+describe('darkTheme semantic colors', () => {
+  it('uses the night warning, error and success colors and matching tints', () => {
+    expect(darkTheme.colors.warning).toBe('#ffbf77');
+    expect(darkTheme.colors.error).toBe('#ffadbc');
+    expect(darkTheme.colors.success).toBe('#69ecc1');
+    expect(darkTheme.colors.warningLight).toBe('#ffbf7724');
+    expect(darkTheme.colors.errorLight).toBe('#ffadbc24');
+    expect(darkTheme.colors.successLight).toBe('#69ecc124');
   });
 });
 
