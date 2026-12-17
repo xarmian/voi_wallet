@@ -2134,7 +2134,7 @@ export function TransactionReview({
                 </Text>
               </GlassSurface>
             ) : (
-              <GlassSurface level={2} style={styles.networkWarningContainer}>
+              <View style={styles.networkWarningContainer}>
                 <View style={styles.networkHeader}>
                   <Ionicons
                     name="alert-circle"
@@ -2151,7 +2151,7 @@ export function TransactionReview({
                   shown without a currency. Do not approve unless you know
                   exactly what you are signing.
                 </Text>
-              </GlassSurface>
+              </View>
             )}
 
             {renderTransactionSummary()}
@@ -2168,13 +2168,13 @@ export function TransactionReview({
 
             {renderSigners()}
 
-            <GlassSurface level={2} style={styles.warningContainer}>
+            <View style={styles.warningContainer}>
               <Ionicons name="warning" size={24} color={theme.colors.warning} />
               <Text style={styles.warningText}>
                 Carefully review all transaction details before signing. This
                 action cannot be undone.
               </Text>
-            </GlassSurface>
+            </View>
           </ScrollView>
 
           <View style={[styles.buttonContainer, buttonRow.row]}>

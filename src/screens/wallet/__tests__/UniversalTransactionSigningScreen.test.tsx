@@ -745,6 +745,34 @@ it.each(['Network', 'Transaction Summary', 'Signing Accounts', 'Reject'])(
   }
 );
 
+it('keeps the warning tint on the review warning instead of the glass fill', async () => {
+  const { lightTheme } = require('@/constants/themes');
+  const { GlassSurface } = require('@/components/common/GlassSurface');
+  const a = makeAccount('warning-tint').addr;
+  mockAccounts = [walletAccount('Alpha', a)];
+  mockRoutes[a] = { kind: 'software', signingAddress: a };
+  const screen = await renderScreen({
+    networkId: VOI,
+    entries: [{ txn: b64(pay(VOI, a, 1)) }],
+    approved: [a],
+    reviewedAccount: { address: a, label: 'Alpha' },
+  });
+
+  const warning = await screen.findByText(
+    /Carefully review all transaction details/
+  );
+  const style = StyleSheet.flatten(warning.parent!.props.style);
+  expect(style.backgroundColor).toBe(lightTheme.colors.warningLight);
+  // A glass surface paints its fill over the tint, so the warning must not
+  // sit inside one.
+  let fiber = (warning as unknown as { unstable_fiber: FiberLike | null })
+    .unstable_fiber;
+  while (fiber) {
+    expect(fiber.elementType).not.toBe(GlassSurface);
+    fiber = fiber.return;
+  }
+});
+
 describe('UniversalTransactionSigningScreen — reject button', () => {
   it('draws Reject in the body text colour, not the muted one that reads as disabled', async () => {
     const a = makeAccount('reject-colour').addr;
