@@ -23,11 +23,14 @@ import Animated, {
   useSharedValue,
   useAnimatedStyle,
   withSpring,
+  withTiming,
   interpolate,
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { LinearGradient } from 'expo-linear-gradient';
+import { motionTiming, useMotion } from '@/hooks/useMotion';
+import { buttonRotationFor, menuItemMotion } from './fabMotion';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -118,6 +121,7 @@ interface FABMenuItemProps {
   totalItems: number;
   menuProgress: SharedValue<number>;
   layout: FabMenuLayout;
+  reduced: boolean;
   onPress: () => void;
 }
 
@@ -127,6 +131,7 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
   totalItems,
   menuProgress,
   layout,
+  reduced,
   onPress,
 }) => {
   const { theme } = useTheme();
@@ -147,12 +152,10 @@ const FABMenuItem: React.FC<FABMenuItemProps> = ({
       'clamp'
     );
 
+    const motion = menuItemMotion(staggeredProgress, targetY, reduced);
     return {
-      transform: [
-        { translateY: interpolate(staggeredProgress, [0, 1], [0, targetY]) },
-        { scale: interpolate(staggeredProgress, [0, 0.5, 1], [0.5, 0.9, 1]) },
-      ],
-      opacity: interpolate(staggeredProgress, [0, 0.4, 1], [0, 0.7, 1]),
+      transform: [{ translateY: motion.translateY }, { scale: motion.scale }],
+      opacity: motion.opacity,
     };
   });
 
@@ -257,26 +260,35 @@ export const FABRadialMenu: React.FC = () => {
   const isOpen = useSharedValue(false);
 
   // Open menu animation
+  const { reduced, move } = useMotion();
   const openMenu = useCallback(() => {
     setMenuOpen(true);
     isOpen.value = true;
-    menuProgress.value = withSpring(1, springConfigs.bouncy);
-    buttonRotation.value = withSpring(180, springConfigs.snappy);
-  }, [menuProgress, buttonRotation, isOpen]);
+    menuProgress.value = reduced
+      ? withTiming(1, motionTiming(move))
+      : withSpring(1, springConfigs.bouncy);
+    buttonRotation.value = reduced
+      ? buttonRotationFor(true, true)
+      : withSpring(buttonRotationFor(true, false), springConfigs.snappy);
+  }, [menuProgress, buttonRotation, isOpen, reduced, move]);
 
   // Close menu animation with optional completion callback
   const closeMenu = useCallback(
     (onComplete?: () => void) => {
       setMenuOpen(false);
       isOpen.value = false;
-      menuProgress.value = withSpring(0, springConfigs.snappy, (finished) => {
+      const done = (finished?: boolean) => {
+        'worklet';
         if (finished && onComplete) {
           scheduleOnRN(onComplete);
         }
-      });
-      buttonRotation.value = withSpring(0, springConfigs.snappy);
+      };
+      menuProgress.value = reduced
+        ? withTiming(0, motionTiming(move), done)
+        : withSpring(0, springConfigs.snappy, done);
+      buttonRotation.value = reduced ? 0 : withSpring(0, springConfigs.snappy);
     },
-    [menuProgress, buttonRotation, isOpen]
+    [menuProgress, buttonRotation, isOpen, reduced, move]
   );
 
   // Toggle menu
@@ -386,6 +398,7 @@ export const FABRadialMenu: React.FC = () => {
             totalItems={visibleMenuItems.length}
             menuProgress={menuProgress}
             layout={layout}
+            reduced={reduced}
             onPress={() => handleItemPress(item)}
           />
         ))}
