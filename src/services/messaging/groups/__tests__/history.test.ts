@@ -759,6 +759,31 @@ it('saves removal and excludes the account from push when the first sync also fi
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
 });
+it('drops a cached push roster when one sync finds the removal and a closed list', async () => {
+  await setup();
+  install(bigger);
+  expect((await sync()).membership).toBe('member');
+  const subscribed = async () =>
+    (await readJoinedGroups([b.addr], true))?.get(b.addr);
+  expect(await subscribed()).toHaveLength(1);
+
+  const removal = {
+    ...bigger,
+    members: bigger.members.filter((m) => m.account !== b.addr),
+    threshold: 1,
+  };
+  const closed = { ...removal, threshold: 2 };
+  chain.push(
+    proposal(removal, bigger, 40, bytes(17)),
+    rekey(bigger, removal, 41),
+    rekey(removal, closed, 50)
+  );
+  signer(closed);
+  const live = await sync();
+  expect(live.historyStatus).toBe('ok');
+  expect(live.membership).toBe('removed');
+  expect(await subscribed()).toEqual([]);
+});
 it('shows the removal list details after two more closed changes', async () => {
   await setup();
   const removal = {

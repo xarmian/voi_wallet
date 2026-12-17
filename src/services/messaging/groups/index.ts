@@ -1182,6 +1182,8 @@ class Reader {
         ...local,
         member: live.membership === 'member',
       };
+      // Without a readable current list, the roster in force is unknown here.
+      if (!current) forgetMembership(group);
     }
     if (current && live.historyStatus === 'ok') {
       if (live.lists.changes.length)
