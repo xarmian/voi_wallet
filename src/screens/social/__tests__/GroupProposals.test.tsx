@@ -1032,6 +1032,21 @@ it('pairs the waiting clock with the proposer and shows synced approvals and mem
   });
 });
 
+it('omits the approvals count while the group threshold is unknown', async () => {
+  const { ProposalCard } = require('@/components/social/ProposalCard');
+  const v = await mount(
+    <ProposalCard
+      state={mockRow.proposals[0]}
+      row={{ ...mockRow, threshold: undefined }}
+      address={mockAccount}
+      name={mockNames}
+      balance={mockBalance}
+    />
+  );
+  expect(v.queryByText(/ approvals$/)).toBeNull();
+  expect(v.queryByText(/undefined/)).toBeNull();
+});
+
 it('opens a rejection sheet that Cancel closes without sending', async () => {
   const v = await card();
   await fireEvent.press(v.getByLabelText('Reject'));

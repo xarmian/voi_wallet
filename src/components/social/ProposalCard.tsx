@@ -273,7 +273,7 @@ export function ProposalCard({
   }[status];
   const tone = proposalStatusTone(status);
   const approvals =
-    status === 'waiting' && synced
+    status === 'waiting' && synced && row.threshold !== undefined
       ? `${synced.approvals.size} of ${row.threshold} approvals`
       : undefined;
   return (
