@@ -146,26 +146,12 @@ it('DEFECT rootPinResultAfterBackgroundClearsEntryAndIgnoresOtherEffects', async
   for (const digit of ['1', '2', '3', '4', '5', '6'])
     await fireEvent.press(view.getByText(digit));
   expect(mockUnlock).toHaveBeenCalledTimes(1);
-  const dots = () => {
-    const filled: unknown[] = [];
-    const visit = (node: unknown) => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) {
-        node.forEach(visit);
-        return;
-      }
-      const element = node as {
-        props?: { style?: unknown };
-        children?: unknown[];
-      };
-      const style = element.props?.style;
-      if (Array.isArray(style) && style.length === 2 && style[1] !== null)
-        filled.push(node);
-      element.children?.forEach(visit);
-    };
-    visit(view.toJSON());
-    return filled;
-  };
+  const dots = () =>
+    view
+      .getByTestId('pin-dots')
+      .children.filter(
+        (node) => typeof node !== 'string' && node.props.style[1] !== null
+      );
   expect(dots()).toHaveLength(6);
   await changeAppState('background');
   expect(mockUnlock.mock.calls[0][1]()).toBe(false);

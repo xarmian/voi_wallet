@@ -1,3 +1,6 @@
+import { LockTile } from '@/components/common/LockTile';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -9,7 +12,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { useNavigation } from '@react-navigation/native';
 import { AccountSecureStorage } from '@/services/secure';
 import type { SecretSource } from '@/services/secure/SessionKeyVault';
@@ -40,6 +43,7 @@ export default function ChangePinScreen() {
   const { theme } = useTheme();
   const themeColors = useThemeColors();
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const { recheckAuthState, lock } = useAuth();
   const [currentStep, setCurrentStep] = useState<PinStep>('current');
   const [currentPin, setCurrentPin] = useState('');
@@ -301,7 +305,7 @@ export default function ChangePinScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <CoastSafeArea style={styles.container} edges={['top']}>
         <UniversalHeader
           title="Security"
           showBackButton
@@ -310,19 +314,22 @@ export default function ChangePinScreen() {
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
-      </SafeAreaView>
+      </CoastSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <CoastSafeArea style={styles.container} edges={['top']}>
       <UniversalHeader
+        scrollY={scrollY}
         title={isInitialSetup ? 'Set Up Security' : 'Change PIN / Passphrase'}
         showBackButton
         onBackPress={handleBack}
       />
 
       <KeyboardAwareScrollView
+        scrollEventThrottle={16}
+        onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
         style={styles.scrollView}
         contentContainerStyle={styles.content}
       >
@@ -331,6 +338,7 @@ export default function ChangePinScreen() {
         </View>
 
         <View style={styles.headerContainer}>
+          <LockTile />
           <Text style={styles.title}>{getStepTitle()}</Text>
           <Text style={styles.message}>{getStepMessage()}</Text>
         </View>
@@ -427,7 +435,7 @@ export default function ChangePinScreen() {
           )}
         </TouchableOpacity>
       </KeyboardAwareScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -435,7 +443,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     loadingContainer: {
       flex: 1,
@@ -463,11 +470,11 @@ const createStyles = (theme: Theme) =>
     },
     headerContainer: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
+      marginBottom: theme.spacing.lg,
     },
     title: {
-      fontSize: 24,
-      fontWeight: 'bold',
+      ...theme.typography.heading1,
+      marginTop: theme.spacing.md,
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
       textAlign: 'center',
@@ -481,7 +488,9 @@ const createStyles = (theme: Theme) =>
     modeToggle: {
       flexDirection: 'row',
       gap: theme.spacing.xs,
-      backgroundColor: theme.colors.glassBorder,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].border,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.xs,
       width: '100%',
@@ -489,12 +498,15 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     modeOption: {
+      minHeight: 44,
+      justifyContent: 'center',
       flex: 1,
       paddingVertical: theme.spacing.sm,
       borderRadius: theme.borderRadius.md,
       alignItems: 'center',
     },
     modeOptionText: {
+      textAlign: 'center',
       fontSize: 15,
       fontWeight: '600',
     },
@@ -504,28 +516,30 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xl,
     },
     pinInput: {
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
       fontSize: 28,
       textAlign: 'center',
       letterSpacing: 8,
-      borderWidth: 2,
-      borderColor: theme.colors.inputBorder,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].highlight,
       fontWeight: '600',
       color: theme.colors.text,
     },
     passphraseInput: {
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
       fontSize: 18,
-      borderWidth: 2,
-      borderColor: theme.colors.inputBorder,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].highlight,
       fontWeight: '500',
       color: theme.colors.text,
     },
     nextButton: {
+      alignSelf: 'stretch',
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
       paddingVertical: theme.spacing.md,
       paddingHorizontal: theme.spacing.xxl,

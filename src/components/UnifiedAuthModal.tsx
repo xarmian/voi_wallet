@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
 import React, { useState, useEffect, useRef } from 'react';
@@ -438,7 +440,7 @@ export default function UnifiedAuthModal({
   ];
 
   const keypad = (
-    <View style={styles.keypad}>
+    <PinKeypad>
       {numbers.map((row, rowIndex) => (
         <View key={rowIndex} style={styles.keypadRow}>
           {row.map((item, itemIndex) => {
@@ -483,7 +485,7 @@ export default function UnifiedAuthModal({
           })}
         </View>
       ))}
-    </View>
+    </PinKeypad>
   );
 
   return (
@@ -499,7 +501,7 @@ export default function UnifiedAuthModal({
       }}
     >
       <View style={styles.overlay}>
-        <View style={styles.modal}>
+        <GlassSurface level={3} style={styles.modal}>
           {/* Scrolls when large text makes the content taller than the card;
               the buttons below stay fixed. */}
           <ScrollView
@@ -604,8 +606,8 @@ export default function UnifiedAuthModal({
                   >
                     <Ionicons
                       name="finger-print"
-                      size={24}
-                      color={theme.colors.primary}
+                      size={26}
+                      color={theme.colors.primaryDark}
                     />
                     <Text style={styles.biometricText}>Use Biometric</Text>
                   </TouchableOpacity>
@@ -685,7 +687,7 @@ export default function UnifiedAuthModal({
               Failed attempts: {attempts}/{MAX_ATTEMPTS}
             </Text>
           )}
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -693,6 +695,7 @@ export default function UnifiedAuthModal({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    ...pinStyles(theme),
     overlay: {
       flex: 1,
       backgroundColor: theme.colors.overlay,
@@ -701,8 +704,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     modal: {
-      backgroundColor: theme.colors.modalBackground,
-      borderRadius: theme.borderRadius.xl,
+      borderRadius: theme.borderRadius.xxl,
       padding: theme.spacing.lg,
       width: '100%',
       maxWidth: 400,
@@ -743,23 +745,12 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.md,
     },
     pinContainer: {
+      marginTop: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
       marginBottom: theme.spacing.lg,
       gap: theme.spacing.md,
-    },
-    pinDot: {
-      width: 12,
-      height: 12,
-      borderRadius: 6,
-      borderWidth: 2,
-      borderColor: theme.colors.border,
-      backgroundColor: 'transparent',
-    },
-    pinDotFilled: {
-      backgroundColor: theme.colors.primary,
-      borderColor: theme.colors.primary,
     },
     passphraseContainer: {
       marginBottom: theme.spacing.lg,
@@ -773,7 +764,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       fontSize: 18,
       color: theme.colors.text,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
     },
     passphraseSubmit: {
       backgroundColor: theme.colors.primary,
@@ -790,39 +781,21 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     biometricButton: {
-      alignItems: 'center',
-      marginBottom: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-    },
-    biometricText: {
-      fontSize: 14,
-      color: theme.colors.primary,
-      marginTop: 6,
-      fontWeight: '500',
-    },
-    keypad: {
-      alignItems: 'center',
-      marginBottom: theme.spacing.lg,
-    },
-    keypadRow: {
       flexDirection: 'row',
-      marginBottom: theme.spacing.lg,
-    },
-    keypadButton: {
-      width: 50,
-      height: 50,
-      borderRadius: 25,
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: theme.spacing.lg,
       justifyContent: 'center',
       alignItems: 'center',
+      gap: theme.spacing.sm,
+      minHeight: 56,
+      marginBottom: theme.spacing.md,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
-      borderColor: theme.colors.borderLight,
+      borderColor: theme.glassLevels[2].border,
     },
-    keypadButtonText: {
-      fontSize: 18,
-      fontWeight: '500',
-      color: theme.colors.text,
+    biometricText: {
+      ...theme.typography.body,
+      color: theme.colors.primaryDark,
+      flexShrink: 1,
     },
     lockoutContainer: {
       marginBottom: theme.spacing.lg,
@@ -880,6 +853,7 @@ const createStyles = (theme: Theme) =>
       fontStyle: 'italic',
     },
     buttonContainer: {
+      paddingTop: theme.spacing.sm,
       marginTop: theme.spacing.sm,
       flexDirection: 'row',
       gap: theme.spacing.md,
@@ -891,7 +865,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     cancelButton: {
-      backgroundColor: theme.colors.surface,
+      minHeight: 44,
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
       borderColor: theme.colors.border,
     },

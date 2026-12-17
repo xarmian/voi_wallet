@@ -69,6 +69,7 @@ jest.mock('@/hooks/useThemedStyles', () => ({
 jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({
     theme: {
+      ...require('@/constants/themes').lightTheme,
       colors: {
         error: '#f00',
         buttonText: '#fff',

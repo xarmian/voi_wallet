@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -9,7 +11,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -287,7 +289,7 @@ export default function SecureStorageUnavailableScreen({
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
       {/* Scrolls so long text never clips the header or the reset button. */}
       <ScrollView
         contentContainerStyle={styles.content}
@@ -295,7 +297,7 @@ export default function SecureStorageUnavailableScreen({
         bounces={false}
         alwaysBounceVertical={false}
       >
-        <View style={styles.header}>
+        <GlassSurface level={2} style={styles.header}>
           <Ionicons
             name="warning-outline"
             size={48}
@@ -307,7 +309,7 @@ export default function SecureStorageUnavailableScreen({
             was kept locked to protect your accounts. This is often temporary —
             try again first.
           </Text>
-        </View>
+        </GlassSurface>
 
         <TouchableOpacity
           style={[styles.retryButton, busy && styles.buttonDisabled]}
@@ -381,7 +383,7 @@ export default function SecureStorageUnavailableScreen({
           </Text>
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -389,7 +391,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     content: {
       flexGrow: 1,
@@ -400,11 +401,14 @@ const createStyles = (theme: Theme) =>
     },
     header: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
+      marginBottom: theme.spacing.lg,
+      padding: theme.spacing.lg,
+      borderRadius: theme.borderRadius.xl,
+      borderColor: theme.colors.error,
+      borderWidth: 1,
     },
     title: {
-      fontSize: 24,
-      fontWeight: 'bold',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
@@ -417,6 +421,8 @@ const createStyles = (theme: Theme) =>
       lineHeight: 22,
     },
     retryButton: {
+      alignSelf: 'stretch',
+      ...theme.glowShadows.md,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -444,6 +450,8 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     resetButton: {
+      minHeight: 48,
+      backgroundColor: theme.colors.errorLight,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -469,6 +477,8 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     resetInput: {
+      minHeight: 48,
+      backgroundColor: theme.glassLevels[1].fill,
       alignSelf: 'stretch',
       borderWidth: 1,
       borderColor: theme.colors.border,

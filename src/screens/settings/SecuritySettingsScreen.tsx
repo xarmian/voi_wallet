@@ -1,3 +1,7 @@
+import { GlassBanner } from '@/components/common/GlassBanner';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -8,7 +12,7 @@ import {
   TextInput,
   Switch,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { SettingsStackParamList } from '@/navigation/AppNavigator';
@@ -62,6 +66,7 @@ export default function SecuritySettingsScreen() {
   const { theme } = useTheme();
   const themeColors = useThemeColors();
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const [currentTimeout, setCurrentTimeout] = useState<number | 'never'>(5);
   const [selectedOption, setSelectedOption] = useState<
     number | 'never' | 'custom'
@@ -219,7 +224,7 @@ export default function SecuritySettingsScreen() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <CoastSafeArea style={styles.container} edges={['top']}>
         <UniversalHeader
           title="Security"
           showBackButton
@@ -230,13 +235,14 @@ export default function SecuritySettingsScreen() {
         <View style={styles.loadingContainer}>
           <Text style={styles.loadingText}>Loading...</Text>
         </View>
-      </SafeAreaView>
+      </CoastSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <CoastSafeArea style={styles.container} edges={['top']}>
       <UniversalHeader
+        scrollY={scrollY}
         title="Security"
         showBackButton
         showAccountSelector={false}
@@ -244,9 +250,13 @@ export default function SecuritySettingsScreen() {
         onBackPress={() => navigation.goBack()}
       />
 
-      <KeyboardAwareScrollView contentContainerStyle={styles.content}>
+      <KeyboardAwareScrollView
+        scrollEventThrottle={16}
+        onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
+        contentContainerStyle={styles.content}
+      >
         {/* PIN Settings Section */}
-        <View style={styles.section}>
+        <GlassSurface level={2} style={styles.section}>
           <Text style={styles.sectionTitle}>PIN Authentication</Text>
 
           <TouchableOpacity
@@ -267,6 +277,7 @@ export default function SecuritySettingsScreen() {
               Biometric Authentication
             </Text>
             <Switch
+              hitSlop={8}
               value={authState.biometricEnabled}
               onValueChange={handleBiometricToggle}
               disabled={!isBiometricAvailable}
@@ -277,10 +288,10 @@ export default function SecuritySettingsScreen() {
               thumbColor={theme.colors.buttonText}
             />
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Auto-Lock Settings Section */}
-        <View style={styles.section}>
+        <GlassSurface level={2} style={styles.section}>
           <Text style={styles.sectionTitle}>Auto-Lock Timeout</Text>
           <Text style={styles.sectionDescription}>
             {getCurrentTimeoutDescription()}
@@ -338,10 +349,10 @@ export default function SecuritySettingsScreen() {
               </Text>
             </View>
           )}
-        </View>
+        </GlassSurface>
 
         {/* Security Notice */}
-        <View style={styles.noticeContainer}>
+        <GlassBanner style={styles.noticeContainer}>
           <Text style={styles.noticeTitle}>Security Notice</Text>
           <Text style={styles.noticeText}>
             Auto-lock helps protect your wallet when you&apos;re not actively
@@ -354,9 +365,9 @@ export default function SecuritySettingsScreen() {
               you manually lock it or close the app.
             </Text>
           )}
-        </View>
+        </GlassBanner>
       </KeyboardAwareScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -364,7 +375,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     loadingContainer: {
       flex: 1,
@@ -381,27 +391,25 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
     },
     section: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       marginBottom: theme.spacing.md,
       overflow: 'hidden',
     },
     sectionTitle: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.textMuted,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
       paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.surface,
+      paddingTop: theme.spacing.md,
+      paddingBottom: theme.spacing.xs,
     },
     sectionDescription: {
       fontSize: 14,
       color: theme.colors.textSecondary,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: 10,
-      backgroundColor: theme.colors.surface,
+
       borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
+      borderBottomColor: theme.colors.border,
     },
     settingItem: {
       flexDirection: 'row',
@@ -410,9 +418,11 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
       borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
+      borderBottomColor: theme.colors.border,
     },
     settingText: {
+      flex: 1,
+      marginRight: theme.spacing.sm,
       fontSize: 16,
       color: theme.colors.text,
     },
@@ -437,7 +447,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
       borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
+      borderBottomColor: theme.colors.border,
     },
     timeoutOptionContent: {
       flex: 1,
@@ -470,7 +480,6 @@ const createStyles = (theme: Theme) =>
     customInputContainer: {
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.surface,
     },
     customInputLabel: {
       fontSize: 16,
@@ -485,19 +494,22 @@ const createStyles = (theme: Theme) =>
     },
     customInput: {
       flex: 1,
-      height: 40,
+      minHeight: 48,
+      color: theme.colors.text,
       borderWidth: 1,
       borderColor: theme.colors.border,
-      borderRadius: theme.borderRadius.sm,
+      borderRadius: theme.borderRadius.md,
       paddingHorizontal: 12,
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[1].fill,
       fontSize: 16,
     },
     customInputButton: {
+      minHeight: 48,
+      justifyContent: 'center',
       backgroundColor: theme.colors.primary,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: 10,
-      borderRadius: theme.borderRadius.sm,
+      borderRadius: theme.borderRadius.md,
     },
     customInputButtonText: {
       color: theme.colors.buttonText,
@@ -509,12 +521,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       marginTop: 8,
     },
-    noticeContainer: {
-      backgroundColor: theme.colors.card,
-      borderRadius: 15,
-      padding: 20,
-      marginTop: 10,
-    },
+    noticeContainer: { borderLeftWidth: 4, borderLeftColor: theme.colors.info },
     noticeTitle: {
       fontSize: 16,
       fontWeight: '600',
