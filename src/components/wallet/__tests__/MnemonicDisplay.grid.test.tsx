@@ -56,14 +56,16 @@ it('starts the grid at four columns', async () => {
   expect(cellWidth()).toBe('23%');
 });
 
-it('widens the whole grid one column at a time and stops at two', async () => {
+it('widens the whole grid one column at a time and stops at one', async () => {
   await render(<MnemonicDisplay layout="grid" mnemonic={PHRASE} />);
   await reportWrap(24);
   expect(cellWidth()).toBe('31%');
   await reportWrap(1);
   expect(cellWidth()).toBe('48%');
   await reportWrap(0);
-  expect(cellWidth(24)).toBe('48%');
+  expect(cellWidth(24)).toBe('100%');
+  await reportWrap(2);
+  expect(cellWidth(3)).toBe('100%');
 });
 
 it('steps down only once for multiple wraps in the same render', async () => {
@@ -97,14 +99,17 @@ it('resets only when the measured grid width changes', async () => {
   expect(cellWidth()).toBe('23%');
 });
 
-it('resets when the phrase changes', async () => {
+it('keeps the fit for a new phrase and still steps down on a wrap', async () => {
   await render(<MnemonicDisplay layout="grid" mnemonic={PHRASE} />);
   await reportWrap();
   expect(cellWidth()).toBe('31%');
   await screen.rerender(
     <MnemonicDisplay layout="grid" mnemonic={PHRASE.replace('pine', 'rose')} />
   );
-  expect(cellWidth()).toBe('23%');
+  expect(cellWidth()).toBe('31%');
+  expect(screen.getByText('rose')).toBeTruthy();
+  await reportWrap();
+  expect(cellWidth()).toBe('48%');
 });
 
 it('resets when the font scale changes', async () => {

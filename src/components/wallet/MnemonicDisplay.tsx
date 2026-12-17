@@ -14,13 +14,13 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 
-const gridWidths = { 4: '23%', 3: '31%', 2: '48%' } as const;
+// One column is the last step: a full-width cell fits any word at any text size.
+const gridWidths = { 4: '23%', 3: '31%', 2: '48%', 1: '100%' } as const;
 
-type GridState = {
-  key: string;
-  phrase: string;
-  columns: keyof typeof gridWidths;
-};
+type GridColumns = keyof typeof gridWidths;
+
+// Keyed by layout only: the phrase stays out of component state.
+type GridState = { key: string; columns: GridColumns };
 
 interface MnemonicDisplayProps {
   mnemonic: string;
@@ -55,18 +55,15 @@ export default function MnemonicDisplay({
   const { fontScale } = useWindowDimensions();
   const [gridWidth, setGridWidth] = React.useState(0);
   const gridKey = layout === 'grid' ? `${gridWidth}:${fontScale}` : '';
-  const gridPhrase = layout === 'grid' ? mnemonic : '';
   const [grid, setGrid] = React.useState<GridState>({
     key: gridKey,
-    phrase: gridPhrase,
     columns: 4,
   });
-  const gridCurrent = grid.key === gridKey && grid.phrase === gridPhrase;
-  const columns = gridCurrent ? grid.columns : 4;
+  const columns = grid.key === gridKey ? grid.columns : 4;
 
   // Discard the old fit even if the grid later returns to its previous width.
-  if (!gridCurrent) {
-    setGrid({ key: gridKey, phrase: gridPhrase, columns: 4 });
+  if (grid.key !== gridKey) {
+    setGrid({ key: gridKey, columns: 4 });
   }
 
   function measureGrid(event: LayoutChangeEvent) {
@@ -74,14 +71,12 @@ export default function MnemonicDisplay({
   }
 
   function measureWord(event: TextLayoutEvent) {
-    if (event.nativeEvent.lines.length <= 1 || columns === 2) return;
+    if (event.nativeEvent.lines.length <= 1 || columns === 1) return;
 
     // Several words can report wrapping before the next render.
     setGrid((current) =>
-      current.key === gridKey &&
-      current.phrase === gridPhrase &&
-      current.columns === columns
-        ? { ...current, columns: columns === 4 ? 3 : 2 }
+      current.key === gridKey && current.columns === columns
+        ? { key: gridKey, columns: (columns - 1) as GridColumns }
         : current
     );
   }
