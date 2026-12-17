@@ -22,6 +22,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { computePieSlices } from '@/utils/pieChartGeometry';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { FIT_ONE_LINE } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import {
   useActiveAccount,
@@ -567,10 +568,13 @@ export default function AccountInfoScreen() {
   // A figure read from the balance. Without one it is never drawn as 0.
   const renderBalanceStat = (
     value: string | number,
-    valueStyle: TextStyle = styles.statValue
+    valueStyle: TextStyle = styles.statValue,
+    fit?: typeof FIT_ONE_LINE
   ) =>
     accountBalance ? (
-      <Text style={valueStyle}>{value}</Text>
+      <Text style={valueStyle} {...fit}>
+        {value}
+      </Text>
     ) : isBalanceLoading ? (
       <ActivityIndicator size="small" color={theme.colors.primary} />
     ) : (
@@ -660,7 +664,11 @@ export default function AccountInfoScreen() {
                       </Text>
                       {isRefreshingStale && <BalanceRefreshIndicator />}
                     </View>
-                    {renderBalanceStat(totalValue, styles.portfolioValue)}
+                    {renderBalanceStat(
+                      totalValue,
+                      styles.portfolioValue,
+                      FIT_ONE_LINE
+                    )}
                   </View>
 
                   <View style={[styles.statCard, styles.dividedStat]}>
@@ -717,7 +725,7 @@ export default function AccountInfoScreen() {
                   <View style={styles.networkStats}>
                     <View style={styles.networkStatItem}>
                       <Text style={styles.networkStatLabel}>Balance</Text>
-                      <Text style={styles.networkStatValue}>
+                      <Text style={styles.networkStatValue} {...FIT_ONE_LINE}>
                         {(Number(network.nativeBalance) / 1_000_000).toFixed(2)}{' '}
                         {network.nativeSymbol}
                       </Text>
@@ -732,7 +740,7 @@ export default function AccountInfoScreen() {
                       style={[styles.networkStatItem, styles.networkStatEnd]}
                     >
                       <Text style={styles.networkStatLabel}>Value</Text>
-                      <Text style={styles.networkStatValue}>
+                      <Text style={styles.networkStatValue} {...FIT_ONE_LINE}>
                         {formatCurrency(network.usdValue)}
                       </Text>
                     </View>

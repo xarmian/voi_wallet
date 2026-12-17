@@ -904,18 +904,32 @@ describe('the Send / Receive / History row', () => {
   );
 });
 
-it.each([
-  [1, undefined, undefined],
-  [2, 1, true],
-])(
-  'at font scale %s the account value has numberOfLines %s and adjustsFontSizeToFit %s',
-  async (fontScale, numberOfLines, adjustsFontSizeToFit) => {
+it.each([1, 2])(
+  'fits the full account value on one line at font scale %s',
+  async (fontScale) => {
     mockFontScale = fontScale;
+    const state = useWalletStore.getState().accountStates[account.id];
+    useWalletStore.setState({
+      accountStates: {
+        [account.id]: {
+          ...state,
+          balance: {
+            ...state.balance!,
+            amount: 5_002_673_535_265_000n,
+            nativePrice: 2,
+          },
+        },
+      },
+    });
     const view = await render(<HomeScreen />);
     await flush();
-    const value = view.getByText(/^<?\$/);
-    expect(value.props.numberOfLines).toBe(numberOfLines);
-    expect(value.props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
+    const value = view.getByText(formatCurrency(10_005_347_070.53));
+    expect(value.props.numberOfLines).toBe(1);
+    expect(value.props.adjustsFontSizeToFit).toBe(true);
+    const fraction = view.getByText('.53');
+    expect(StyleSheet.flatten(fraction.props.style).fontSize).toBeLessThan(
+      StyleSheet.flatten(value.props.style).fontSize
+    );
   }
 );
 

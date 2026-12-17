@@ -1262,10 +1262,7 @@ export default function HomeScreen() {
                     )
                   ) : calculateTotalUsdValue === null ? null : (
                     <>
-                      <Text
-                        style={styles.balance}
-                        {...(enlarged && FIT_ONE_LINE)}
-                      >
+                      <Text style={styles.balance} {...FIT_ONE_LINE}>
                         {whole}
                         <Text style={styles.fraction}>{fraction}</Text>
                       </Text>

@@ -145,6 +145,32 @@ it('embeds the profile inside the account card', async () => {
   expect(jest.mocked(EnvoiProfileCard).mock.calls[0][0].embedded).toBe(true);
 });
 
+it('fits the portfolio amount on one line at the default text size', async () => {
+  const { total, count } = await show({
+    balance: balanceOf(5_002_673_535_265_000n),
+  });
+  const value = within(total).getByText(formatCurrency(10_005_347_070.53));
+  expect(value.props.numberOfLines).toBe(1);
+  expect(value.props.adjustsFontSizeToFit).toBe(true);
+  expect(
+    within(count).getByText('1').props.adjustsFontSizeToFit
+  ).toBeUndefined();
+});
+
+it('fits both network amounts on one line without shrinking the asset count', async () => {
+  const { screen } = await show({ balance: balanceOf(5_002_673_535_265_000n) });
+  const breakdown = within(screen.getByText('Network Breakdown').parent!);
+  for (const text of [
+    '5002673535.27 ALGO',
+    formatCurrency(10_005_347_070.53),
+  ]) {
+    const amount = breakdown.getByText(text);
+    expect(amount.props.numberOfLines).toBe(1);
+    expect(amount.props.adjustsFontSizeToFit).toBe(true);
+  }
+  expect(breakdown.getByText('1').props.adjustsFontSizeToFit).toBeUndefined();
+});
+
 it.each([true, false])(
   'keeps the known total while it is refreshed (marked as old: %s)',
   async (isRefreshingStale) => {
