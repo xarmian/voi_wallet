@@ -35,6 +35,7 @@ import {
   networkWithCapability,
 } from '@/services/network/config';
 import { useRecipientGroup } from '@/hooks/useRecipientGroup';
+import { useMessagingSession } from '@/screens/social/useMessagingSession';
 import { useGroupsStore } from '@/store/groupsStore';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { parseAmountToBaseUnits } from '@/utils/bigint';
@@ -107,16 +108,21 @@ export default function TransactionConfirmationScreen() {
     caution = `This is the address of the group "${groupName}" on ${networkName}. Its members manage it only on ${networkName}, so the group may not be able to use funds sent on ${networkConfig.name}.`;
   }
 
-  const needsGroupRefresh = React.useRef(onGroupsNetwork && !recipientGroup);
+  const session = useMessagingSession();
+  const refreshedSession = React.useRef<number | null>(null);
   useEffect(() => {
-    if (needsGroupRefresh.current) {
-      needsGroupRefresh.current = false;
-      useGroupsStore
-        .getState()
-        .refresh()
-        .catch(() => {});
-    }
-  }, []);
+    if (
+      recipientGroup ||
+      session === null ||
+      refreshedSession.current === session
+    )
+      return;
+    refreshedSession.current = session;
+    useGroupsStore
+      .getState()
+      .refresh()
+      .catch(() => {});
+  }, [recipientGroup, session]);
 
   const [envoiProfile, setEnvoiProfile] = useState<EnvoiNameInfo | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);

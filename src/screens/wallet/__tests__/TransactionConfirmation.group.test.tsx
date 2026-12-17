@@ -20,6 +20,10 @@ const mockParams = {
   fromAccount: { address: makeAddress(1) },
 };
 
+let mockSession: number | null = 1;
+jest.mock('@/screens/social/useMessagingSession', () => ({
+  useMessagingSession: () => mockSession,
+}));
 jest.mock('@/store/groupsStore', () => {
   const useGroupsStore = require('zustand').create(() => ({
     groups: {},
@@ -115,6 +119,7 @@ const member = {
 } as GroupRow;
 
 beforeEach(() => {
+  mockSession = 1;
   mockParams.networkId = VOI;
   useGroupsStore.setState({ groups: {} });
 });
@@ -190,10 +195,41 @@ it('refreshes an unmatched address once and recognizes a newly loaded unnamed gr
   expect(refresh).toHaveBeenCalledTimes(1);
 });
 
-it('skips refresh for an unmatched address on another network', async () => {
+it('refreshes an unmatched address on another network and warns when it matches', async () => {
   mockParams.networkId = ALGO;
   const view = await render(<TransactionConfirmationScreen />);
+  expect(refresh).toHaveBeenCalledTimes(1);
   expect(view.queryByText('Group')).toBeNull();
   expect(view.queryByText(/members manage it/)).toBeNull();
+  await act(() => {
+    useGroupsStore.setState({ groups: { [recipient]: member } });
+  });
+  expect(view.getByText(/members manage it/)).toBeTruthy();
+  expect(view.queryByText('Group')).toBeNull();
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it.each([VOI, ALGO])(
+  'refreshes an unmatched address once per unlocked session on %s',
+  async (networkId) => {
+    mockParams.networkId = networkId;
+    const view = await render(<TransactionConfirmationScreen />);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    mockSession = null;
+    await view.rerender(<TransactionConfirmationScreen />);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    mockSession = 2;
+    await view.rerender(<TransactionConfirmationScreen />);
+    await view.rerender(<TransactionConfirmationScreen />);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('waits for unlock before refreshing an unmatched address', async () => {
+  mockSession = null;
+  const view = await render(<TransactionConfirmationScreen />);
   expect(refresh).not.toHaveBeenCalled();
+  mockSession = 1;
+  await view.rerender(<TransactionConfirmationScreen />);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
