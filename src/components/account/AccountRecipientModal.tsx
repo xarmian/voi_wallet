@@ -27,7 +27,11 @@ import { AccountMetadata } from '@/types/wallet';
 import AccountAvatar from './AccountAvatar';
 import { formatAddress } from '@/utils/address';
 import { useSortedFriends, useFriendsStore } from '@/store/friendsStore';
-import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
+import {
+  useGroupRows,
+  useGroupsStore,
+  type GroupRow,
+} from '@/store/groupsStore';
 import { GroupAvatar } from '@/components/social/GroupAvatar';
 import { Friend } from '@/types/social';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -98,9 +102,9 @@ export default function AccountRecipientModal({
   if (activeTab.id === 'groups' && !showGroups) setActiveTab(tabs[0]);
 
   const listingGroups = showGroups && activeTab.id === 'groups';
-  const groups = useGroupsStore((state) =>
-    listingGroups ? state.groups : null
-  );
+  // The active account's visible (not hidden) groups.
+  const groupRows = useGroupRows(false);
+  const groups = listingGroups ? groupRows : null;
   const loadingGroups = useGroupsStore(
     (state) => listingGroups && state.isLoading
   );
@@ -166,11 +170,10 @@ export default function AccountRecipientModal({
   const filteredGroups = useMemo(() => {
     if (!groups) return [];
     const query = searchQuery.trim().toLowerCase();
-    return Object.values(groups)
+    return groups
       .filter(
         (row) =>
           row.membership === 'member' &&
-          row.hidden === false &&
           (groupName(row).toLowerCase().includes(query) ||
             row.group.toLowerCase().includes(query))
       )

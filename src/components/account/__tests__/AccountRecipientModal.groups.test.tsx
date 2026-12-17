@@ -15,6 +15,11 @@ jest.mock('@/store/groupsStore', () => ({
     (select: (state: typeof mockState) => unknown) => select(mockState),
     { getState: () => mockState }
   ),
+  // The store's own hook: the active account's rows, hidden or not.
+  useGroupRows: (hidden = false) =>
+    Object.values(mockState.groups).filter(
+      (row) => (row.hidden ?? false) === hidden
+    ),
 }));
 jest.mock('@/store/walletStore', () => ({
   useAccounts: () => [],

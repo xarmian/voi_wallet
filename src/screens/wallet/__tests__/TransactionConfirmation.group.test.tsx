@@ -20,12 +20,21 @@ const mockParams = {
   fromAccount: { address: makeAddress(1) },
 };
 
-jest.mock('@/store/groupsStore', () => ({
-  useGroupsStore: require('zustand').create(() => ({
+jest.mock('@/store/groupsStore', () => {
+  const useGroupsStore = require('zustand').create(() => ({
     groups: {},
     refresh: jest.fn(async () => {}),
-  })),
-}));
+  }));
+  return {
+    useGroupsStore,
+    // The store's own hook: the active account's row at this address.
+    useGroupThread: (group: string) =>
+      useGroupsStore(
+        (state: { groups: Record<string, unknown> }) =>
+          state.groups[group] ?? null
+      ),
+  };
+});
 jest.mock('@react-navigation/native', () => ({
   useRoute: () => ({ params: mockParams }),
   useNavigation: () => ({ replace: mockReplace }),
