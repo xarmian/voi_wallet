@@ -5,7 +5,8 @@ import { Alert, Text, View, TouchableOpacity, StyleSheet } from 'react-native';
 import { GlassButton } from '@/components/common/GlassButton';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { Ionicons } from '@/components/common/Ionicons';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { Theme } from '@/constants/themes';
@@ -40,33 +41,30 @@ export function GroupDetails({
   const { theme } = useTheme();
   return (
     <>
-      <View style={styles.heading}>
+      <GlassSurface level={2} style={styles.heading}>
         <GroupAvatar address={data.group} size={64} />
         <Text style={styles.title} accessibilityRole="header">
           {title}
         </Text>
-        {actions}
         {data.members && (
           <Text style={styles.center}>
             {data.threshold} of {data.members.length} people must approve
           </Text>
         )}
         {subtitle && <Text style={styles.muted}>{subtitle}</Text>}
-      </View>
+        {actions}
+      </GlassSurface>
       {children}
       {data.members && (
-        <BlurredContainer
-          style={styles.card}
-          borderRadius={theme.borderRadius.lg}
-        >
-          {data.members.map(({ account }) => {
+        <GlassSurface level={2} noBlur style={styles.card}>
+          {data.members.map(({ account }, index) => {
             const own = address === account;
             const detail = status(account);
             const row = (
               <>
                 <AccountAvatar
                   address={account}
-                  size={40}
+                  size={30}
                   useEnvoiAvatar={false}
                   showRekeyIndicator={false}
                   showActiveIndicator={false}
@@ -74,12 +72,14 @@ export function GroupDetails({
                 <View style={styles.expand}>
                   <Text style={styles.name}>{name(account)}</Text>
                   {own && <Text style={styles.you}>You</Text>}
-                  {detail && <Text style={styles.detail}>{detail}</Text>}
                 </View>
+                {detail && (
+                  <Text style={[styles.detail, styles.trailing]}>{detail}</Text>
+                )}
               </>
             );
             return (
-              <View key={account}>
+              <View key={account} style={index > 0 && styles.divider}>
                 {onPress && !own ? (
                   <TouchableOpacity
                     style={styles.row}
@@ -107,7 +107,7 @@ export function GroupDetails({
               </View>
             );
           })}
-        </BlurredContainer>
+        </GlassSurface>
       )}
     </>
   );
@@ -125,17 +125,37 @@ export const groupStyles = (theme: Theme) =>
       color: theme.colors.text,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderColor: theme.glassLevels[1].border,
       padding: theme.spacing.md,
       minHeight: 48,
     },
+    divider: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.glassLevels[2].border,
+    },
+    trailing: { maxWidth: '45%', textAlign: 'right' },
+    section: {
+      padding: theme.spacing.md,
+      gap: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+    },
+    amount: {
+      ...theme.typography.heading1,
+      fontSize: 30,
+      lineHeight: 36,
+      color: theme.colors.text,
+      textAlign: 'center',
+    },
     heading: {
+      borderRadius: theme.borderRadius.xl,
+      paddingHorizontal: theme.spacing.md,
       alignItems: 'center',
       gap: theme.spacing.sm,
-      paddingVertical: theme.spacing.sm,
+      paddingVertical: theme.spacing.lg,
     },
     title: {
-      ...theme.typography.heading3,
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
     },
@@ -152,11 +172,14 @@ export const groupStyles = (theme: Theme) =>
     warning: {
       ...theme.typography.bodySmall,
       color: theme.colors.text,
-      backgroundColor: theme.colors.warningLight,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
     },
     card: {
+      borderRadius: theme.borderRadius.xl,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.xs,
     },
@@ -168,10 +191,16 @@ export const groupStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
     },
     expand: { flex: 1 },
+    change: {
+      ...theme.typography.body,
+      fontSize: 15,
+      fontWeight: '700',
+      color: theme.colors.text,
+    },
     name: {
       ...theme.typography.body,
       color: theme.colors.text,
-      fontWeight: '600',
+      fontWeight: '700',
     },
     you: {
       ...theme.typography.caption,
@@ -185,6 +214,16 @@ export const groupStyles = (theme: Theme) =>
       flexGrow: 1,
       flexBasis: 190,
     },
+    banner: {
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+      gap: theme.spacing.sm,
+    },
+    bannerText: {
+      ...theme.typography.bodySmall,
+      color: theme.colors.warning,
+      flex: 1,
+    },
     stackedActions: { alignSelf: 'stretch', gap: theme.spacing.sm },
     actions: {
       gap: theme.spacing.md,
@@ -193,11 +232,15 @@ export const groupStyles = (theme: Theme) =>
       flexWrap: 'wrap',
       justifyContent: 'center',
     },
+    blockButton: {
+      backgroundColor: theme.glassLevels[1].fill,
+      borderRadius: theme.borderRadius.lg,
+    },
     block: { minHeight: 44, justifyContent: 'center' },
     danger: {
       ...theme.typography.body,
       color: theme.colors.error,
-      fontWeight: '600',
+      fontWeight: '700',
       textAlign: 'center',
     },
   });
@@ -207,7 +250,7 @@ export function GroupAddress({ group }: { group: string }) {
   const [show, setShow] = useState(false);
   const [copied, setCopied] = useState(false);
   return (
-    <View style={styles.heading}>
+    <GlassSurface level={2} style={styles.heading}>
       <Text style={styles.muted}>Group address</Text>
       <Text selectable style={styles.center}>
         {group}
@@ -229,6 +272,6 @@ export function GroupAddress({ group }: { group: string }) {
         />
       </View>
       {show && <PublicAddressQR address={group} />}
-    </View>
+    </GlassSurface>
   );
 }

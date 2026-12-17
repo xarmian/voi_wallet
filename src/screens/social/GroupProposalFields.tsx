@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
   View,
@@ -27,7 +28,7 @@ export function ApprovalStepper({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <View style={styles.stepper}>
+    <GlassSurface level={1} style={styles.stepper}>
       <StepButton
         increase={false}
         disabled={busy || k === 1}
@@ -39,7 +40,7 @@ export function ApprovalStepper({
         disabled={busy || k >= n}
         press={() => setEdited(k + 1)}
       />
-    </View>
+    </GlassSurface>
   );
 }
 function StepButton({
@@ -86,7 +87,7 @@ export function ProposalFields({
 }) {
   const styles = useThemedStyles(groupStyles);
   return (
-    <>
+    <GlassSurface level={2} style={styles.section}>
       <Text style={styles.name}>Window</Text>
       <View style={styles.actions}>
         <GlassButton
@@ -114,7 +115,7 @@ export function ProposalFields({
         }}
       />
       <Text style={styles.muted}>{byteCount(description)}/140 bytes</Text>
-    </>
+    </GlassSurface>
   );
 }
 function TimePicker({
@@ -170,6 +171,8 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     ...groupStyles(theme),
     stepper: {
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',

@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { Ionicons } from '@/components/common/Ionicons';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
@@ -44,10 +46,17 @@ export function MemberAlertBanner({ alert, group, name, showCard }: Props) {
       });
   };
   return (
-    <View style={styles.stackedActions}>
-      <Text accessibilityLiveRegion="polite" style={styles.warning}>
-        {copy}
-      </Text>
+    <GlassSurface level={2} noBlur style={styles.banner}>
+      <View style={styles.row}>
+        <Ionicons
+          name="warning-outline"
+          size={20}
+          color={styles.bannerText.color}
+        />
+        <Text accessibilityLiveRegion="polite" style={styles.bannerText}>
+          {copy}
+        </Text>
+      </View>
       {(proposalId || kind !== 'self') && (
         <GlassButton
           label={
@@ -60,6 +69,6 @@ export function MemberAlertBanner({ alert, group, name, showCard }: Props) {
           onPress={open}
         />
       )}
-    </View>
+    </GlassSurface>
   );
 }

@@ -1,3 +1,6 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useState } from 'react';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -10,7 +13,7 @@ import {
   useGroupBalance,
   voi,
 } from './useGroupProposals';
-import { Alert, ScrollView, View, Text, Switch } from 'react-native';
+import { Alert, View, Text, Switch } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -37,6 +40,7 @@ export default function GroupInfoScreen() {
 }
 function GroupInfo({ group, address, ready }: GroupProps) {
   const styles = useThemedStyles(groupStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<GroupNavigation>();
   const data = useGroupInfo(group);
   const reason = useApprovalReason(data, address, ready);
@@ -83,12 +87,17 @@ function GroupInfo({ group, address, ready }: GroupProps) {
   return (
     <>
       <UniversalHeader
+        scrollY={scrollY}
         title="Group info"
         showBackButton
         showAccountSelector={false}
         onBackPress={() => navigation.goBack()}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.content}
+      >
         {restriction && <Text style={styles.warning}>{restriction}</Text>}
         {data?.historyStatus === 'unchecked' && (
           <GlassButton label="Retry" onPress={retry} />
@@ -100,7 +109,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               title={data.name}
               actions={
                 <>
-                  <Text style={styles.title}>
+                  <Text style={styles.amount}>
                     {balance ? voi(balance.amount) : 'Balance unavailable'}
                   </Text>
                   {writable && (
@@ -233,7 +242,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
               />
             )}
             {data.membership !== 'removed' && (
-              <View style={styles.row}>
+              <GlassSurface level={2} style={[styles.section, styles.row]}>
                 <Text style={[styles.name, styles.expand]}>Notifications</Text>
                 <Switch
                   accessibilityRole="switch"
@@ -246,7 +255,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
                     )
                   }
                 />
-              </View>
+              </GlassSurface>
             )}
             <GlassButton
               variant="secondary"
@@ -285,7 +294,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
         ) : (
           <Text style={styles.muted}>Loading...</Text>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </>
   );
 }
