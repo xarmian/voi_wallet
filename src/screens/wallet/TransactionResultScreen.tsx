@@ -193,14 +193,16 @@ export default function TransactionResultScreen() {
               {getStatusMessage()}
             </Text>
           </GlassSurface>
-          <View
-            style={styles.scene}
-            pointerEvents="none"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-          >
-            <SailScene />
-          </View>
+          {params.isSuccess && !isPending && (
+            <View
+              style={styles.scene}
+              pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              <SailScene />
+            </View>
+          )}
 
           {/* Transaction Details */}
           <GlassSurface level={2} style={styles.detailsContainer}>

@@ -230,7 +230,10 @@ jest.mock('@/components/common/NFTBackground', () =>
 );
 jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
   __esModule: true,
-  default: ({ children }: { children: React.ReactNode }) => children,
+  default: (props: import('react-native').ScrollViewProps) => {
+    const { View } = require('react-native');
+    return <View testID="send-scroll" {...props} />;
+  },
 }));
 jest.mock('@/components/common/BlurredContainer', () =>
   passthrough('BlurredContainer')
@@ -299,7 +302,7 @@ jest.mock('@/components/send/NetworkAssetSelector', () => {
       onSelect: (networkId: string, assetId: number) => void;
       disabled?: boolean;
     }) => (
-      <View>
+      <View testID="asset-selector">
         {options.map((o) => (
           <Pressable
             key={`${o.networkId}-${o.assetId}`}
@@ -1285,8 +1288,9 @@ describe('WATCH accounts follow the signing route (TASK-425)', () => {
         metadata: { name: 'Test NFT' },
       },
     } as never;
-    await render(<SendScreen />);
+    const view = await render(<SendScreen />);
     await settle();
+    expect(view.queryByTestId('asset-selector')).toBeNull();
     expect(SecureKeyManager.resolveSigningRoute).toHaveBeenLastCalledWith(
       'WATCH',
       ALGO
@@ -1438,6 +1442,23 @@ jest.mock('expo-blur', () => ({
     return <View testID="native-blur" />;
   },
 }));
+
+it('gives the asset selector its own row above the amount label', async () => {
+  const view = await render(<SendScreen />);
+  const row = view.getByTestId('asset-selector').parent!;
+  const label = view.getByText('Amount (VOI)');
+  expect(row.children).toHaveLength(1);
+  const card = label.parent!;
+  expect(card.children[card.children.indexOf(label) - 1]).toBe(row);
+});
+
+it('requests scroll updates every 16 ms for the header frost', async () => {
+  const view = await render(<SendScreen />);
+  expect(view.getByTestId('send-scroll').props).toMatchObject({
+    onScroll: expect.any(Function),
+    scrollEventThrottle: 16,
+  });
+});
 
 it('keeps the asset list inside one glass surface with no blur in any row', async () => {
   mockShowAssets = true;

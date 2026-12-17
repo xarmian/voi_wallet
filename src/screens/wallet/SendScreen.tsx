@@ -1467,6 +1467,7 @@ function SendForm() {
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
@@ -1641,12 +1642,8 @@ function SendForm() {
             {/* Amount Input (hidden when NFT is present) */}
             {!contextNftToken && (
               <GlassSurface level={2} style={styles.amountCard}>
-                <View style={styles.amountHeader}>
-                  <Text style={styles.inputLabelInContainer}>
-                    Amount ({getAssetSymbol()})
-                  </Text>
-                  {/* Asset Selector - show all available versions of this asset or network tokens */}
-                  {!contextNftToken && assetOptions.length > 0 && (
+                {!contextNftToken && assetOptions.length > 0 && (
+                  <View style={styles.assetSelectorRow}>
                     <NetworkAssetSelector
                       tokenName={
                         hasNoContext
@@ -1666,8 +1663,11 @@ function SendForm() {
                       }}
                       disabled={isSending}
                     />
-                  )}
-                </View>
+                  </View>
+                )}
+                <Text style={styles.inputLabelInContainer}>
+                  Amount ({getAssetSymbol()})
+                </Text>
                 <View style={styles.amountRow}>
                   <TextInput
                     style={[
@@ -2076,12 +2076,9 @@ const createStyles = (theme: Theme) =>
       paddingTop: 12,
       paddingBottom: theme.spacing.xs,
     },
-    amountHeader: {
+    assetSelectorRow: {
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: theme.spacing.sm,
+      marginBottom: theme.spacing.sm,
     },
     amountRow: {
       flexDirection: 'row',

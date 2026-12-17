@@ -416,32 +416,30 @@ export default function TransactionConfirmationScreen() {
           </GlassSurface>
 
           {/* Unified Transaction Details + Verification */}
-          <GlassSurface level={2} style={styles.details}>
-            <TransactionVerification
-              fromAddress={params.fromAccount.address}
-              signingAddress={params.fromAccount.address} // Simplified for now
-              recipient={params.recipient}
-              recipientLabel={getDisplayName()}
-              amount={params.amount}
-              assetSymbol={params.assetSymbol}
-              assetId={params.assetId}
-              fee={confirmationFee}
-              total={getTotalAmount()}
-              note={params.note}
-              networkToken={networkConfig.nativeToken}
-              isVoiTransaction={
-                params.assetType !== 'arc72' &&
-                (params.assetId === 0 || !params.assetId)
-              }
-              isNftTransfer={params.assetType === 'arc72'}
-              nftToken={params.nftToken}
-              isLedgerSigner={false} // Will be handled by auth controller
-              canSign={true} // Will be validated by unified signer
-              networkName={params.networkId ? networkConfig.name : undefined}
-              networkColor={params.networkId ? networkConfig.color : undefined}
-              assetImageUrl={params.assetImageUrl}
-            />
-          </GlassSurface>
+          <TransactionVerification
+            fromAddress={params.fromAccount.address}
+            signingAddress={params.fromAccount.address} // Simplified for now
+            recipient={params.recipient}
+            recipientLabel={getDisplayName()}
+            amount={params.amount}
+            assetSymbol={params.assetSymbol}
+            assetId={params.assetId}
+            fee={confirmationFee}
+            total={getTotalAmount()}
+            note={params.note}
+            networkToken={networkConfig.nativeToken}
+            isVoiTransaction={
+              params.assetType !== 'arc72' &&
+              (params.assetId === 0 || !params.assetId)
+            }
+            isNftTransfer={params.assetType === 'arc72'}
+            nftToken={params.nftToken}
+            isLedgerSigner={false} // Will be handled by auth controller
+            canSign={true} // Will be validated by unified signer
+            networkName={params.networkId ? networkConfig.name : undefined}
+            networkColor={params.networkId ? networkConfig.color : undefined}
+            assetImageUrl={params.assetImageUrl}
+          />
         </Animated.ScrollView>
 
         {/* Action Buttons */}
@@ -489,7 +487,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       paddingBottom: theme.spacing.md,
     },
-    details: { borderRadius: theme.borderRadius.xl, padding: theme.spacing.sm },
     buttonContainer: {
       paddingHorizontal: theme.spacing.lg,
       paddingTop: theme.spacing.sm,

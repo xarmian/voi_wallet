@@ -48,24 +48,34 @@ it.each([
     sent,
     'Transaction Sent!',
     'Your transaction has been submitted to the network and will be confirmed shortly.',
+    true,
   ],
   [
     { ...sent, confirmed: false },
     'Transaction Pending',
     'Submitted — waiting for confirmation. It may still confirm; check your history.',
+    false,
   ],
   [
     { ...sent, isSuccess: false },
     'Transaction Failed',
     'An error occurred while processing your transaction.',
+    false,
   ],
-] as const)('keeps the status for %o', async (params, title, message) => {
-  mockParams = params;
-  const view = await render(<TransactionResultScreen />);
-  expect(view.getByText(title)).toBeTruthy();
-  expect(view.getByText(message)).toBeTruthy();
-  expect(view.getByText('Transaction Details')).toBeTruthy();
-});
+] as const)(
+  'keeps the status and shows the scene only for sent transactions: %o',
+  async (params, title, message, showScene) => {
+    mockParams = params;
+    const view = await render(<TransactionResultScreen />);
+    expect(view.getByText(title)).toBeTruthy();
+    expect(view.getByText(message)).toBeTruthy();
+    expect(view.getByText('Transaction Details')).toBeTruthy();
+    const scene = view.queryByTestId('sail-scene', {
+      includeHiddenElements: true,
+    });
+    expect(scene !== null).toBe(showScene);
+  }
+);
 
 it('keeps the sail scene decorative and preserves copy, explorer and home actions', async () => {
   mockParams = sent;
