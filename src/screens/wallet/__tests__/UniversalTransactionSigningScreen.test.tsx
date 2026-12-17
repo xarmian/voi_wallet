@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -28,6 +29,7 @@ import React from 'react';
 import {
   Alert,
   AppState,
+  Pressable,
   StyleSheet,
   TouchableOpacity,
   type AppStateStatus,
@@ -654,10 +656,11 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
   });
 });
 
-// The opacity of the style the screen gives a button's TouchableOpacity.
-// TouchableOpacity animates its host view toward that opacity with the
-// native driver, which never runs under jest, so the host view keeps its
-// mount-time opacity; read the style the screen passes instead.
+// The opacity of the style a button's touchable receives (TouchableOpacity
+// for Reject, the Pressable inside the hold button for Sign). TouchableOpacity
+// animates its host view toward that opacity with the native driver, which
+// never runs under jest, so the host view keeps its mount-time opacity; read
+// the style the touchable receives instead.
 type FiberLike = {
   elementType: unknown;
   memoizedProps: { style?: unknown } | null;
@@ -665,10 +668,14 @@ type FiberLike = {
 };
 const opacityOf = (button: object) => {
   let fiber = (button as { unstable_fiber: FiberLike | null }).unstable_fiber;
-  while (fiber && fiber.elementType !== TouchableOpacity) {
+  while (
+    fiber &&
+    fiber.elementType !== TouchableOpacity &&
+    fiber.elementType !== Pressable
+  ) {
     fiber = fiber.return;
   }
-  if (!fiber) throw new Error('not inside a TouchableOpacity');
+  if (!fiber) throw new Error('not inside a touchable');
   return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
 };
 
@@ -715,6 +722,55 @@ describe('UniversalTransactionSigningScreen — approve button', () => {
     await waitFor(() => expect(approveButton(screen)).toBeEnabled());
     expect(opacityOf(approveButton(screen))).toBeUndefined();
   });
+});
+
+it.each(['Network', 'Transaction Summary', 'Signing Accounts', 'Reject'])(
+  'keeps the %s glass container free of elevation',
+  async (label) => {
+    const a = makeAccount('glass-review').addr;
+    mockAccounts = [walletAccount('Alpha', a)];
+    mockRoutes[a] = { kind: 'software', signingAddress: a };
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, a, 1)) }],
+      approved: [a],
+      reviewedAccount: { address: a, label: 'Alpha' },
+    });
+
+    const parent = (await screen.findByText(label)).parent!;
+    const container = label === 'Network' ? parent.parent! : parent;
+    expect(StyleSheet.flatten(container.props.style)).not.toHaveProperty(
+      'elevation'
+    );
+  }
+);
+
+it('keeps the warning tint on the review warning instead of the glass fill', async () => {
+  const { lightTheme } = require('@/constants/themes');
+  const { GlassSurface } = require('@/components/common/GlassSurface');
+  const a = makeAccount('warning-tint').addr;
+  mockAccounts = [walletAccount('Alpha', a)];
+  mockRoutes[a] = { kind: 'software', signingAddress: a };
+  const screen = await renderScreen({
+    networkId: VOI,
+    entries: [{ txn: b64(pay(VOI, a, 1)) }],
+    approved: [a],
+    reviewedAccount: { address: a, label: 'Alpha' },
+  });
+
+  const warning = await screen.findByText(
+    /Carefully review all transaction details/
+  );
+  const style = StyleSheet.flatten(warning.parent!.props.style);
+  expect(style.backgroundColor).toBe(lightTheme.colors.warningLight);
+  // A glass surface paints its fill over the tint, so the warning must not
+  // sit inside one.
+  let fiber = (warning as unknown as { unstable_fiber: FiberLike | null })
+    .unstable_fiber;
+  while (fiber) {
+    expect(fiber.elementType).not.toBe(GlassSurface);
+    fiber = fiber.return;
+  }
 });
 
 describe('UniversalTransactionSigningScreen — reject button', () => {
@@ -1255,12 +1311,12 @@ it.each([true, false])(
         new RegExp(`Transaction 1: CHANGES THE CHAT KEY of ${sender}`)
       )
     ).toBeTruthy();
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
     expect(mockModalProps.visible).toBe(false);
     await fireEvent.press(
       view.getByLabelText('Acknowledge dangerous transaction warning')
     );
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
     expect(mockModalProps.visible).toBe(true);
   }
 );
@@ -1502,7 +1558,7 @@ it.each([false, true])(
 it('spentCapabilityNextApproveUsesFreshAuthentication', async () => {
   const view = await renderCapabilityScreen(true);
   await waitFor(() => expect(mockModalProps).toBeTruthy());
-  await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+  await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
   const req = mockModalProps.request;
   const digest = reviewBindingDigest({
     networkId: req.networkId,
@@ -1515,7 +1571,7 @@ it('spentCapabilityNextApproveUsesFreshAuthentication', async () => {
   await act(async () => {
     expect(reviewGrant.consume('topic-under-test:437', digest!)).toBe(true);
   });
-  await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+  await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
   expect(mockModalProps.request.reviewGrantKey).toBeUndefined();
 });
 // REGRESSION R3 screen side with a non-null matching session binding.
@@ -1528,7 +1584,7 @@ it.each([true, false])(
     mockRealController = new TransactionAuthController();
     const view = await renderCapabilityScreen(mint);
     await waitFor(() => expect(mockResolveSigningRoute).toHaveBeenCalled());
-    await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+    await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
     const req = mockModalProps.request;
     expect(req.walletConnectParams.sessionBinding).not.toBeNull();
     await mockRealController.initializeSigningFlow(req);
@@ -1566,7 +1622,7 @@ it.each(['authenticating', 'signing', 'processing'])(
     const cancel = jest.spyOn(mockRealController, 'cancel');
     const view = await renderCapabilityScreen(true);
     await waitFor(() => expect(mockResolveSigningRoute).toHaveBeenCalled());
-    await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+    await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
     await mockRealController.initializeSigningFlow(mockModalProps.request);
     mockRealController.updateState({ state });
     await act(async () => {

@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import React from 'react';
 import {
   Alert,
@@ -220,7 +221,7 @@ it.each([
       expect(
         await view.findByText(`${(Arc.groupCost(group) / 1e6).toFixed(6)} VOI`)
       ).toBeTruthy();
-      await fireEvent.press(
+      await (flow === 'send' ? activateApproval : fireEvent.press)(
         view.getByText(
           flow === 'send'
             ? 'Confirm & Send'
@@ -462,7 +463,7 @@ it.each(['send', 'claim', 'all'] as const)(
         ).toBeTruthy();
         const confirm = async () => {
           await act(async () => {
-            await fireEvent.press(
+            await (flow === 'send' ? activateApproval : fireEvent.press)(
               view.getByText(
                 flow === 'all'
                   ? `Claim ${mockParams.items.length} Token${mockParams.items.length > 1 ? 's' : ''}`
@@ -803,7 +804,7 @@ describe('send failure callback outcome', () => {
       `${(Arc.groupCost(makeGroup(false)) / 1e6).toFixed(6)} VOI`
     );
     await act(async () => {
-      await fireEvent.press(view.getByText('Confirm & Send'));
+      await activateApproval(view.getByText('Confirm & Send'));
     });
     await act(async () => {
       await mockAuthProps.onComplete(false, { error });
@@ -841,4 +842,54 @@ describe('send failure callback outcome', () => {
     expect(params.isSuccess).toBe(false);
     expect(params.errorMessage).toContain("doesn't have enough balance");
   });
+});
+
+it('requires a completed hold before opening authorization and preserves Cancel', async () => {
+  jest.useFakeTimers();
+  try {
+    mockParams = {
+      fromAccount: mockAccount,
+      recipient: makeAddress(2),
+      amount: '1',
+      assetSymbol: 'VOI',
+      estimatedFee: 1000,
+    };
+    const view = await render(<Send />);
+    const button = view.getByText('Confirm & Send');
+    await fireEvent.press(button);
+    expect(mockAuthProps.visible).toBe(false);
+    await fireEvent(button, 'pressIn');
+    await act(() => {
+      jest.advanceTimersByTime(950);
+    });
+    expect(mockAuthProps.visible).toBe(true);
+    expect(mockRequest.transferParams.to).toBe(mockParams.recipient);
+    await act(() => mockAuthProps.onCancel());
+    await fireEvent.press(view.getByText('Cancel'));
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+it('blocks approval while the ARC-200 group is being built', async () => {
+  mockParams = {
+    fromAccount: mockAccount,
+    recipient: makeAddress(2),
+    amount: '1',
+    assetSymbol: 'T',
+    estimatedFee: 1000,
+    assetType: 'arc200',
+    contractId: 123,
+  };
+  (Arc.buildArc200TransferGroup as jest.Mock).mockReturnValueOnce(
+    new Promise(() => {})
+  );
+  const view = await render(<Send />);
+  const button = view.getByRole('button', { name: 'Confirm & Send' });
+  expect(button).toBeDisabled();
+  await fireEvent(button, 'accessibilityAction', {
+    nativeEvent: { actionName: 'activate' },
+  });
+  expect(mockAuthProps.visible).toBe(false);
 });

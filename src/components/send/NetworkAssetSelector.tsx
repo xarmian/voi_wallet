@@ -25,7 +25,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import { formatAssetBalance } from '@/utils/bigint';
 import { normalizeAssetImageUrl } from '@/utils/assetImages';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   customNetworkTagColor,
   networkMark,
@@ -170,11 +170,7 @@ export default function NetworkAssetSelector({
     const config = getNetworkConfig(option.networkId);
 
     return (
-      <BlurredContainer
-        variant="light"
-        borderRadius={styles.singleOptionCard.borderRadius}
-        style={styles.singleOptionCard}
-      >
+      <View style={styles.singleOptionCard}>
         <AssetIcon
           option={option}
           styles={styles}
@@ -206,7 +202,7 @@ export default function NetworkAssetSelector({
             <Text style={styles.singleOptionAssetId}>ID: {option.assetId}</Text>
           )}
         </View>
-      </BlurredContainer>
+      </View>
     );
   }
 
@@ -322,11 +318,7 @@ export default function NetworkAssetSelector({
         }
         accessibilityState={{ disabled }}
       >
-        <BlurredContainer
-          variant="light"
-          borderRadius={styles.selectedRow.borderRadius}
-          style={styles.selectedRow}
-        >
+        <View style={styles.selectedRow}>
           {selected ? (
             <AssetIcon
               // A new selection starts without the previous image's failure.
@@ -349,7 +341,7 @@ export default function NetworkAssetSelector({
           <View style={styles.rowText}>
             {selected && selectedConfig ? (
               <>
-                <View style={styles.rowTitleLine}>
+                <View style={[styles.rowTitleLine, styles.selectedTitle]}>
                   <Text
                     style={styles.rowSymbol}
                     numberOfLines={1}
@@ -399,7 +391,7 @@ export default function NetworkAssetSelector({
             size={20}
             color={theme.colors.textSecondary}
           />
-        </BlurredContainer>
+        </View>
       </TouchableOpacity>
 
       <Modal
@@ -418,7 +410,7 @@ export default function NetworkAssetSelector({
               onPress={closePicker}
               accessible={false}
             />
-            <View style={styles.sheet}>
+            <GlassSurface level={3} style={styles.sheet}>
               <View style={styles.sheetHeader}>
                 <Text style={styles.sheetTitle}>Select Token</Text>
                 <TouchableOpacity
@@ -452,6 +444,7 @@ export default function NetworkAssetSelector({
                 />
                 {query.length > 0 && (
                   <TouchableOpacity
+                    style={styles.clearButton}
                     onPress={() => setQuery('')}
                     hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                     accessibilityRole="button"
@@ -483,7 +476,7 @@ export default function NetworkAssetSelector({
                   )}
                 />
               )}
-            </View>
+            </GlassSurface>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -494,20 +487,16 @@ export default function NetworkAssetSelector({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      marginBottom: theme.spacing.lg,
+      flexGrow: 1,
+      flexBasis: 200,
+      maxWidth: '100%',
     },
     label: {
-      fontSize: 16,
+      ...theme.typography.caption,
       fontWeight: '600',
-      color: theme.colors.text,
-      marginBottom: theme.spacing.sm,
-      // Text shadow for readability over NFT backgrounds
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.8)'
-          : 'rgba(255, 255, 255, 0.9)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 10,
+      textAlign: 'right',
+      color: theme.colors.textSecondary,
+      marginBottom: theme.spacing.xs,
     },
     cardDisabled: {
       opacity: 0.5,
@@ -521,25 +510,22 @@ const createStyles = (theme: Theme) =>
     selectedRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      borderRadius: theme.borderRadius.md,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      minHeight: 64,
-      gap: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.surfaceVariant,
+      minHeight: 48,
+      gap: theme.spacing.xs,
     },
     rowImage: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
     },
     rowPlaceholder: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.12)'
-          : 'rgba(255, 255, 255, 0.6)',
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: theme.glassLevels[2].fill,
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -548,6 +534,7 @@ const createStyles = (theme: Theme) =>
       minWidth: 0,
       gap: 2,
     },
+    selectedTitle: { flexWrap: 'wrap' },
     rowTitleLine: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -560,14 +547,13 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     rowNetworkChip: {
+      maxWidth: '100%',
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       flexShrink: 0,
       gap: theme.spacing.xs,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.12)'
-          : 'rgba(255, 255, 255, 0.6)',
+      backgroundColor: theme.glassLevels[2].fill,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: 2,
       borderRadius: theme.borderRadius.sm,
@@ -603,13 +589,12 @@ const createStyles = (theme: Theme) =>
     },
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'flex-end',
     },
     sheet: {
-      backgroundColor: theme.colors.modalBackground,
-      borderTopLeftRadius: theme.borderRadius.xl,
-      borderTopRightRadius: theme.borderRadius.xl,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingTop: theme.spacing.lg,
       paddingBottom: theme.spacing.xxl,
@@ -630,7 +615,17 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
     },
+    clearButton: {
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
     closeButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
       padding: theme.spacing.xs,
     },
     searchContainer: {
@@ -648,6 +643,7 @@ const createStyles = (theme: Theme) =>
       marginRight: theme.spacing.sm,
     },
     searchInput: {
+      minHeight: 44,
       flex: 1,
       fontSize: 16,
       color: theme.colors.text,
@@ -657,6 +653,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     pickerRow: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: theme.spacing.md,
@@ -690,24 +687,24 @@ const createStyles = (theme: Theme) =>
     singleOptionCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.md,
-      marginBottom: theme.spacing.lg,
-      gap: theme.spacing.md,
+      flexGrow: 1,
+      flexBasis: 200,
+      maxWidth: '100%',
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.surfaceVariant,
+      gap: theme.spacing.sm,
     },
     singleOptionImage: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
+      width: 28,
+      height: 28,
+      borderRadius: 14,
     },
     singleOptionPlaceholder: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.12)'
-          : 'rgba(255, 255, 255, 0.6)',
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: theme.glassLevels[2].fill,
       justifyContent: 'center',
       alignItems: 'center',
       color: theme.colors.primary,
@@ -716,6 +713,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     singleOptionHeader: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
@@ -725,16 +723,16 @@ const createStyles = (theme: Theme) =>
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
-      flex: 1,
+      flexGrow: 1,
+      maxWidth: '100%',
     },
     singleOptionNetworkBadge: {
+      maxWidth: '100%',
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.12)'
-          : 'rgba(255, 255, 255, 0.6)',
+      backgroundColor: theme.glassLevels[2].fill,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: 4,
       borderRadius: theme.borderRadius.sm,
@@ -753,6 +751,7 @@ const createStyles = (theme: Theme) =>
       color: customNetworkTagColor(theme),
     },
     singleOptionBalanceRow: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
@@ -763,7 +762,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     singleOptionBalance: {
-      fontSize: 16,
+      fontSize: 14,
       fontWeight: 'bold',
       color: theme.colors.text,
     },

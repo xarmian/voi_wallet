@@ -2,7 +2,7 @@
  * The signing review shows WalletConnect Verify's verdict on the
  * request's own website, and a scam report blocks Sign until it is ticked.
  */
-import { TouchableOpacity } from 'react-native';
+import { activateApproval } from './helpers/activateApproval';
 import {
   setupOutcomeHarness,
   openOutcome,
@@ -47,23 +47,23 @@ const expectNoVerdict = (h: Review) => {
 };
 
 /**
- * Runs Sign's own onPress, bypassing the disabled button, so approve()'s own
+ * Runs Sign's own onConfirm, bypassing the disabled button, so approve()'s own
  * gate is what refuses (the path the post-quantum warning's Continue takes).
  */
 type FiberLike = {
   elementType: unknown;
-  memoizedProps: { onPress?: () => Promise<void> } | null;
+  memoizedProps: { onConfirm?: () => Promise<void> } | null;
   return: FiberLike | null;
 };
 const pressSignHandler = async (h: Review) => {
   let fiber = (
     h.signButton() as unknown as { unstable_fiber: FiberLike | null }
   ).unstable_fiber;
-  while (fiber && fiber.elementType !== TouchableOpacity) fiber = fiber.return;
-  const onPress = fiber?.memoizedProps?.onPress;
-  if (!onPress) throw new Error('Sign is not a TouchableOpacity');
+  while (fiber && !fiber.memoizedProps?.onConfirm) fiber = fiber.return;
+  const onConfirm = fiber?.memoizedProps?.onConfirm;
+  if (!onConfirm) throw new Error('Missing approval handler');
   await act(async () => {
-    await onPress();
+    await onConfirm();
   });
 };
 
@@ -90,7 +90,7 @@ it.each([
   expectNoVerdict(h);
   expect(h.view.queryAllByRole('checkbox')).toHaveLength(0);
   expect(h.signButton()).toBeEnabled();
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(h.modal().props.visible).toBe(true);
 });
 
@@ -105,7 +105,7 @@ it('INVALID shows the mismatch card with sign copy and Sign stays enabled', asyn
   expect(h.view.queryByText('Reported as a scam')).toBeNull();
   expect(h.view.queryAllByRole('checkbox')).toHaveLength(0);
   expect(h.signButton()).toBeEnabled();
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(h.modal().props.visible).toBe(true);
 });
 
@@ -124,7 +124,7 @@ it.each(['VALID', 'INVALID', 'UNKNOWN'] as const)(
     expect(h.view.queryByText("Website doesn't match")).toBeNull();
     expect(h.view.queryByText(/^Domain verified/)).toBeNull();
     expect(h.signButton()).toBeDisabled();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     await pressSignHandler(h);
     expect(h.modal().props.visible).toBe(false);
     expect(h.signer).not.toHaveBeenCalled();
@@ -132,7 +132,7 @@ it.each(['VALID', 'INVALID', 'UNKNOWN'] as const)(
     await fireEvent.press(scamBox(h));
     expect(checked(scamBox(h))).toBe(true);
     expect(h.signButton()).toBeEnabled();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(h.modal().props.visible).toBe(true);
   }
 );
@@ -162,7 +162,7 @@ it('scam plus a rekey danger needs both ticks', async () => {
 
   await fireEvent.press(scamBox(h));
   expect(h.signButton()).toBeEnabled();
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(h.modal().props.visible).toBe(true);
 });
 
@@ -197,7 +197,7 @@ it('the scam tick clears when the person cancels authentication', async () => {
     ledger: true,
   });
   await fireEvent.press(scamBox(h));
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(h.modal().props.visible).toBe(true);
   await fireEvent.press(h.view.getByText('Cancel'));
   expect(h.modal().props.visible).toBe(false);
@@ -229,11 +229,11 @@ describe.each([
     expect(h.view.queryAllByRole('checkbox')).toHaveLength(1);
     expect(checked(dangerBox(h))).toBe(false);
     expect(h.signButton()).toBeDisabled();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(h.modal().props.visible).toBe(false);
     await fireEvent.press(dangerBox(h));
     expect(h.signButton()).toBeEnabled();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(h.modal().props.visible).toBe(true);
   });
 });

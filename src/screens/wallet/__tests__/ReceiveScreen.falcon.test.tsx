@@ -203,3 +203,24 @@ it('a result for one account never unlocks another', async () => {
   expect(view.getByText("Checking this account's key…")).toBeTruthy();
   expect(check).toHaveBeenLastCalledWith('pq2', 'PQ2_ADDRESS');
 });
+
+it('uses the active address for the QR code, both copy targets and Share', async () => {
+  mockActiveAccount = STANDARD;
+  const view = await render(<ReceiveScreen />);
+  expect(view.getByText('qr:STD_ADDRESS')).toBeTruthy();
+  const address = view.getByLabelText('Your address, STD_ADDRESS');
+  expect(address.props.accessibilityHint).toBe(
+    'Copies the address to the clipboard'
+  );
+  await fireEvent.press(view.getByText('Tap to copy'));
+  await fireEvent.press(view.getByText('Copy Address'));
+  expect(jest.mocked(Clipboard.setStringAsync).mock.calls).toEqual([
+    ['STD_ADDRESS'],
+    ['STD_ADDRESS'],
+  ]);
+  await fireEvent.press(view.getByText('Share Address'));
+  expect(Share.share).toHaveBeenCalledWith({
+    message: 'My Voi wallet address: STD_ADDRESS',
+    title: 'Voi Wallet Address',
+  });
+});

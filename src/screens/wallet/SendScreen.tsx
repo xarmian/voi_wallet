@@ -76,7 +76,8 @@ import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { redactError } from '@/utils/logRedaction';
 
 interface SendScreenRouteParams {
@@ -124,6 +125,7 @@ export default function SendScreen() {
 function SendForm() {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
+  const { scrollY } = useHeaderFrost();
   const navigation = useNavigation();
   const currentNetwork = useCurrentNetwork();
   const currentNetworkConfig = useCurrentNetworkConfig();
@@ -1445,6 +1447,7 @@ function SendForm() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={
             contextNftToken
               ? 'Send NFT'
@@ -1461,6 +1464,10 @@ function SendForm() {
         />
 
         <KeyboardAwareScrollView
+          onScroll={(event) => {
+            scrollY.set(event.nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
         >
@@ -1500,32 +1507,7 @@ function SendForm() {
               </View>
             )}
 
-            {/* Asset Selector - show all available versions of this asset or network tokens */}
-            {!contextNftToken && assetOptions.length > 0 && (
-              <NetworkAssetSelector
-                tokenName={
-                  hasNoContext ? 'Network Tokens' : contextAssetName || 'Asset'
-                }
-                options={assetOptions}
-                selectedAssetId={selectedAsset?.assetId}
-                selectedNetworkId={selectedAsset?.networkId}
-                onSelect={(networkId, assetId) => {
-                  setManualPick({
-                    routeKey: optionRouteKey,
-                    option: { networkId, assetId },
-                  });
-                  setAmount(''); // Clear amount when switching assets
-                  clearFeeEstimate();
-                }}
-                disabled={isSending}
-              />
-            )}
-
-            <BlurredContainer
-              variant="light"
-              borderRadius={theme.borderRadius.md}
-              style={styles.inputContainer}
-            >
+            <GlassSurface level={2} style={styles.inputContainer}>
               <Text style={styles.inputLabelInContainer}>
                 Recipient Address or Name
               </Text>
@@ -1655,37 +1637,66 @@ function SendForm() {
                   ))}
                 </View>
               )}
-            </BlurredContainer>
+            </GlassSurface>
 
             {/* Amount Input (hidden when NFT is present) */}
             {!contextNftToken && (
-              <BlurredContainer
-                variant="light"
-                borderRadius={theme.borderRadius.md}
-                style={styles.inputContainer}
-              >
+              <GlassSurface level={2} style={styles.amountCard}>
+                {!contextNftToken && assetOptions.length > 0 && (
+                  <View style={styles.assetSelectorRow}>
+                    <NetworkAssetSelector
+                      tokenName={
+                        hasNoContext
+                          ? 'Network Tokens'
+                          : contextAssetName || 'Asset'
+                      }
+                      options={assetOptions}
+                      selectedAssetId={selectedAsset?.assetId}
+                      selectedNetworkId={selectedAsset?.networkId}
+                      onSelect={(networkId, assetId) => {
+                        setManualPick({
+                          routeKey: optionRouteKey,
+                          option: { networkId, assetId },
+                        });
+                        setAmount(''); // Clear amount when switching assets
+                        clearFeeEstimate();
+                      }}
+                      disabled={isSending}
+                    />
+                  </View>
+                )}
                 <Text style={styles.inputLabelInContainer}>
                   Amount ({getAssetSymbol()})
                 </Text>
-                <TextInput
-                  style={[
-                    styles.textInputInContainer,
-                    amountError && styles.textInputError,
-                  ]}
-                  placeholder={`0.${'0'.repeat(getAssetDecimals())}`}
-                  placeholderTextColor={themeColors.placeholder}
-                  value={amount}
-                  onChangeText={(t) =>
-                    setAmount((prev) => sanitizeAmountInput(t) ?? prev)
-                  }
-                  keyboardType="decimal-pad"
-                  editable={!isSending}
-                />
+                <View style={styles.amountRow}>
+                  <TextInput
+                    style={[
+                      styles.amountInput,
+                      amountError && styles.textInputError,
+                    ]}
+                    placeholder={`0.${'0'.repeat(getAssetDecimals())}`}
+                    placeholderTextColor={themeColors.placeholder}
+                    value={amount}
+                    onChangeText={(t) =>
+                      setAmount((prev) => sanitizeAmountInput(t) ?? prev)
+                    }
+                    keyboardType="decimal-pad"
+                    editable={!isSending}
+                  />
+                  <Text
+                    style={styles.unit}
+                    accessible={false}
+                    importantForAccessibility="no"
+                  >
+                    {getAssetSymbol()}
+                  </Text>
+                </View>
                 {amountError && (
                   <Text style={styles.errorText}>{amountError}</Text>
                 )}
                 {getSpendableBase() > 0n && (
                   <TouchableOpacity
+                    style={styles.maxTarget}
                     onPress={() =>
                       setAmount(
                         formatBaseUnitsToAmount(
@@ -1709,17 +1720,15 @@ function SendForm() {
                     </Text>
                   </TouchableOpacity>
                 )}
-              </BlurredContainer>
+              </GlassSurface>
             )}
 
-            <BlurredContainer
-              variant="light"
-              borderRadius={theme.borderRadius.md}
-              style={styles.inputContainer}
-            >
-              <Text style={styles.inputLabelInContainer}>
-                Note (Optional){isNoteReadOnly ? ' - Fixed' : ''}
-              </Text>
+            <GlassSurface level={2} style={styles.note}>
+              <Ionicons
+                name="document-text-outline"
+                size={20}
+                color={theme.colors.textSecondary}
+              />
               <TextInput
                 style={[
                   styles.textInputInContainer,
@@ -1733,14 +1742,13 @@ function SendForm() {
                 numberOfLines={3}
                 editable={!isSending && !isNoteReadOnly}
               />
-            </BlurredContainer>
+              <Text style={styles.noteLabel}>
+                Note (Optional){isNoteReadOnly ? ' - Fixed' : ''}
+              </Text>
+            </GlassSurface>
 
             {estimatedFee > 0 && (
-              <BlurredContainer
-                variant="light"
-                borderRadius={theme.borderRadius.md}
-                style={styles.feeContainer}
-              >
+              <GlassSurface level={2} style={styles.feeContainer}>
                 <Text style={styles.feeLabel}>
                   Estimated Fee: {formatBalance(estimatedFee)}{' '}
                   {transactionNetworkConfig.nativeToken}
@@ -1783,12 +1791,12 @@ function SendForm() {
                     }
                   })()
                 ) : null}
-              </BlurredContainer>
+              </GlassSurface>
             )}
 
             {/* Watch Account Status */}
             {activeAccount?.type === AccountType.WATCH && (
-              <View style={styles.watchAccountWarning}>
+              <GlassSurface level={2} style={styles.watchAccountWarning}>
                 {signingLoading ? (
                   <ActivityIndicator />
                 ) : signingError ? (
@@ -1797,6 +1805,7 @@ function SendForm() {
                       {"Couldn't check signing authority"}
                     </Text>
                     <TouchableOpacity
+                      style={styles.retry}
                       accessibilityRole="button"
                       onPress={() =>
                         setSigningAttempt((attempt) => attempt + 1)
@@ -1826,31 +1835,33 @@ function SendForm() {
                     transactions from this account.
                   </Text>
                 )}
-              </View>
+              </GlassSurface>
             )}
 
-            <GlassButton
-              variant={
-                activeAccount?.type === AccountType.WATCH && !watchCanSign
-                  ? 'secondary'
-                  : 'primary'
-              }
-              label={isSending ? 'Sending...' : 'Send Transaction'}
-              icon={isSending ? undefined : 'paper-plane'}
-              loading={isSending}
-              disabled={
-                !recipientAddress ||
-                (!contextNftToken && !amount) ||
-                !!amountError ||
-                isSending ||
-                (activeAccount?.type === AccountType.WATCH &&
-                  (signingLoading || signingError || !watchCanSign))
-              }
-              onPress={handleSend}
-              fullWidth
-              glow
-              size="lg"
-            />
+            <View style={styles.sendAction}>
+              <GlassButton
+                variant={
+                  activeAccount?.type === AccountType.WATCH && !watchCanSign
+                    ? 'secondary'
+                    : 'primary'
+                }
+                label={isSending ? 'Sending...' : 'Send Transaction'}
+                icon={isSending ? undefined : 'paper-plane'}
+                loading={isSending}
+                disabled={
+                  !recipientAddress ||
+                  (!contextNftToken && !amount) ||
+                  !!amountError ||
+                  isSending ||
+                  (activeAccount?.type === AccountType.WATCH &&
+                    (signingLoading || signingError || !watchCanSign))
+                }
+                onPress={handleSend}
+                fullWidth
+                glow
+                size="lg"
+              />
+            </View>
           </View>
         </KeyboardAwareScrollView>
 
@@ -1922,7 +1933,7 @@ function SendForm() {
           onRequestClose={() => setShowAssetSelector(false)}
         >
           <View style={styles.modalOverlay}>
-            <View style={styles.assetSelectorModal}>
+            <GlassSurface level={3} style={styles.assetSelectorModal}>
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>Select Asset</Text>
                 <TouchableOpacity
@@ -1979,7 +1990,7 @@ function SendForm() {
                   </TouchableOpacity>
                 ))}
               </ScrollView>
-            </View>
+            </GlassSurface>
           </View>
         </Modal>
       </SafeAreaView>
@@ -1999,9 +2010,13 @@ const createStyles = (theme: Theme) =>
       flexGrow: 1,
     },
     content: {
-      paddingHorizontal: theme.spacing.sm,
-      paddingVertical: theme.spacing.md,
+      flexGrow: 1,
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: theme.spacing.sm,
+      paddingBottom: theme.spacing.lg,
+      gap: 12,
     },
+    sendAction: { marginTop: 'auto', paddingTop: theme.spacing.sm },
     loadingContainer: {
       flex: 1,
       justifyContent: 'center',
@@ -2040,110 +2055,89 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     inputContainer: {
-      marginBottom: theme.spacing.lg,
-      padding: theme.spacing.md,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 12,
+      borderRadius: theme.borderRadius.lg,
     },
     inputLabel: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
-      // Text shadow for readability over NFT backgrounds
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 1.0)'
-          : 'rgba(255, 255, 255, 1.0)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 16,
     },
-    // Label style for inside BlurredContainer (no shadow needed)
     inputLabelInContainer: {
-      fontSize: 16,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
       fontWeight: '600',
-      color: theme.colors.text,
+    },
+    amountCard: {
+      borderRadius: theme.borderRadius.xl,
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: 12,
+      paddingBottom: theme.spacing.xs,
+    },
+    assetSelectorRow: {
+      flexDirection: 'row',
       marginBottom: theme.spacing.sm,
     },
-    textInput: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(255, 255, 255, 0.4)',
+    amountRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: theme.spacing.sm,
+      minHeight: 80,
+    },
+    amountInput: {
+      minHeight: 56,
+      minWidth: 44,
+      flexShrink: 1,
+      fontSize: theme.typography.display.fontSize,
+      fontWeight: '700',
+      letterSpacing: -1.5,
       borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.md,
-      fontSize: 16,
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
+      paddingVertical: theme.spacing.xs,
       color: theme.colors.text,
+      textAlign: 'center',
     },
-    // TextInput style for inside BlurredContainer (subtle inner styling)
+    unit: {
+      ...theme.typography.heading2,
+      color: theme.colors.textSecondary,
+      maxWidth: '35%',
+    },
+    note: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
+      borderRadius: theme.borderRadius.lg,
+    },
+    noteLabel: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      maxWidth: '40%',
+    },
     textInputInContainer: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.2)'
-          : 'rgba(255, 255, 255, 0.3)',
-      borderRadius: theme.borderRadius.sm,
-      padding: theme.spacing.md,
+      flex: 1,
+      minHeight: 44,
+      paddingVertical: theme.spacing.sm,
       fontSize: 16,
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(0, 0, 0, 0.05)',
       color: theme.colors.text,
     },
-    // Style for read-only inputs (e.g., xnote from ARC-0090)
-    readOnlyInput: {
-      backgroundColor:
-        theme.mode === 'dark' ? 'rgba(0, 0, 0, 0.3)' : 'rgba(0, 0, 0, 0.05)',
-      opacity: 0.8,
-    },
+    readOnlyInput: { color: theme.colors.textSecondary },
     inputWithButton: {
       flexDirection: 'row',
       alignItems: 'center',
-      position: 'relative',
     },
-    textInputWithButton: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(255, 255, 255, 0.4)',
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.md,
-      paddingRight: 100, // Make room for both buttons
-      fontSize: 16,
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
-      flex: 1,
-      color: theme.colors.text,
-    },
-    // TextInput with button style for inside BlurredContainer
     textInputWithButtonInContainer: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.2)'
-          : 'rgba(255, 255, 255, 0.3)',
-      borderRadius: theme.borderRadius.sm,
-      padding: theme.spacing.md,
-      // Room for the absolute button cluster: right:16 + (44 + 4)*2 = 112.
-      paddingRight: 112,
+      borderRadius: theme.borderRadius.md,
+      minHeight: 44,
+      paddingHorizontal: theme.spacing.xs,
       fontSize: 16,
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(0, 0, 0, 0.05)',
       flex: 1,
       color: theme.colors.text,
     },
     inputButtonsContainer: {
-      position: 'absolute',
-      right: theme.spacing.md,
       flexDirection: 'row',
       alignItems: 'center',
     },
@@ -2157,16 +2151,22 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
     },
+    maxTarget: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+    },
     maxButton: {
-      fontSize: 12,
-      color: theme.colors.primary,
-      marginTop: theme.spacing.xs,
+      ...theme.typography.bodySmall,
+      color: theme.colors.secondary,
+      fontWeight: '600',
       textAlign: 'right',
     },
     feeContainer: {
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.lg,
     },
     feeLabel: {
       fontSize: 14,
@@ -2184,19 +2184,10 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     watchAccountWarning: {
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.08)'
-          : 'rgba(255, 255, 255, 0.35)',
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.12)'
-          : 'rgba(255, 255, 255, 0.45)',
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.lg,
     },
+    retry: { minHeight: 44, justifyContent: 'center' },
     watchAccountWarningText: {
       fontSize: 14,
       color: theme.colors.textMuted,
@@ -2218,7 +2209,7 @@ const createStyles = (theme: Theme) =>
     },
     resolutionText: {
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
       marginLeft: theme.spacing.xs,
     },
     searchStatus: {
@@ -2228,7 +2219,7 @@ const createStyles = (theme: Theme) =>
     },
     searchStatusText: {
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
       marginLeft: theme.spacing.xs,
     },
     errorText: {
@@ -2250,24 +2241,15 @@ const createStyles = (theme: Theme) =>
     },
     searchResults: {
       marginTop: theme.spacing.sm,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(30, 30, 40, 0.9)'
-          : 'rgba(255, 255, 255, 0.85)',
-      borderRadius: theme.borderRadius.md,
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : 'rgba(255, 255, 255, 0.5)',
-      overflow: 'hidden',
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     searchResultItem: {
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.sm,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.borderLight,
     },
     searchResultItemLast: {
@@ -2292,7 +2274,7 @@ const createStyles = (theme: Theme) =>
     searchResultFallbackText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
     },
     searchResultContent: {
       flex: 1,
@@ -2333,13 +2315,13 @@ const createStyles = (theme: Theme) =>
     },
     modalOverlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'flex-end',
     },
     assetSelectorModal: {
-      backgroundColor: theme.colors.card,
-      borderTopLeftRadius: theme.borderRadius.lg,
-      borderTopRightRadius: theme.borderRadius.lg,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      paddingBottom: theme.spacing.lg,
       maxHeight: '70%',
     },
     modalHeader: {
@@ -2347,7 +2329,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       padding: theme.spacing.lg,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     modalTitle: {
@@ -2356,6 +2338,12 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     modalCloseButton: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[1].fill,
+      borderRadius: theme.borderRadius.pill,
       padding: theme.spacing.xs,
     },
     assetList: {
@@ -2369,12 +2357,11 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       marginVertical: theme.spacing.xs,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.surface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
     assetOptionSelected: {
-      backgroundColor: theme.colors.surface,
-      borderWidth: 2,
-      borderColor: theme.colors.primary,
+      backgroundColor: theme.colors.primaryLight,
     },
     assetOptionContent: {
       flex: 1,

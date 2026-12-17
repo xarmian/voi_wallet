@@ -1,7 +1,9 @@
+import { activateApproval } from './helpers/activateApproval';
 import React from 'react';
 import { Text as MockText } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { getNetworkConfig } from '@/services/network/config';
 import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
 import { formatAddress } from '@/utils/address';
 import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
@@ -82,13 +84,23 @@ jest.mock(
       ) : null;
     }
 );
+const mockVerification = jest.fn(
+  ({ recipientLabel }: { recipientLabel: string }) => (
+    <MockText>Verified recipient: {recipientLabel}</MockText>
+  )
+);
 jest.mock(
   '@/components/ledger/TransactionVerification',
-  () =>
-    function MockVerification({ recipientLabel }: { recipientLabel: string }) {
-      return <MockText>Verified recipient: {recipientLabel}</MockText>;
-    }
+  () => (props: { recipientLabel: string }) => mockVerification(props)
 );
+jest.mock('@/components/common/GlassSurface', () => {
+  const { View } = require('react-native');
+  return {
+    GlassSurface: ({ children }: { children: React.ReactNode }) => (
+      <View testID="glass-surface">{children}</View>
+    ),
+  };
+});
 jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/common/ErrorStateView', () => ({
   ErrorStateView: () => null,
@@ -129,6 +141,36 @@ beforeEach(() => {
   useGroupsStore.setState({ groups: {} });
 });
 
+it('passes the transaction details to verification without an outer glass surface', async () => {
+  const view = await render(<TransactionConfirmationScreen />);
+  const network = getNetworkConfig(VOI);
+  expect(mockVerification).toHaveBeenLastCalledWith({
+    fromAddress: mockParams.fromAccount.address,
+    signingAddress: mockParams.fromAccount.address,
+    recipient,
+    recipientLabel: mockParams.recipientName,
+    amount: mockParams.amount,
+    assetSymbol: mockParams.assetSymbol,
+    assetId: undefined,
+    fee: mockParams.estimatedFee,
+    total: '1.001000',
+    note: undefined,
+    networkToken: network.nativeToken,
+    isVoiTransaction: true,
+    isNftTransfer: false,
+    nftToken: undefined,
+    isLedgerSigner: false,
+    canSign: true,
+    networkName: network.name,
+    networkColor: network.color,
+    assetImageUrl: undefined,
+  });
+  expect(view.getByText('Verified recipient: Saved name')).toBeTruthy();
+  for (const surface of view.getAllByTestId('glass-surface')) {
+    expect(within(surface).queryByText(/Verified recipient:/)).toBeNull();
+  }
+});
+
 it('identifies a member group even when hidden and passes its name to verification', async () => {
   useGroupsStore.setState({ groups: { [recipient]: member } });
   const view = await render(<TransactionConfirmationScreen />);
@@ -143,7 +185,7 @@ it('identifies a member group even when hidden and passes its name to verificati
 it('uses the group name for authorization and the transaction result', async () => {
   useGroupsStore.setState({ groups: { [recipient]: member } });
   const view = await render(<TransactionConfirmationScreen />);
-  await fireEvent.press(view.getByText('Confirm & Send'));
+  await activateApproval(view.getByText('Confirm & Send'));
   await fireEvent.press(
     view.getByText('Authenticate to send 1 VOI to Trip fund')
   );

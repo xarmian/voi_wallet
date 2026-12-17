@@ -2,6 +2,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
+import { activateApproval } from './helpers/activateApproval';
 import {
   currentController,
   setupOutcomeHarness,
@@ -308,7 +309,7 @@ it.each(
     await fireEvent.press(h.view.getByText('Cancel'));
     if (site === 'newFlow-while-old-loop-alive') {
       await h.freshUnlock();
-      await fireEvent.press(h.signButton());
+      await activateApproval(h.signButton());
       await h.ready();
       // Cancel after the signer was entered ended the request (answered to the
       // dApp), so this screen no longer starts a second run: the press is

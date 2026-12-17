@@ -1,3 +1,4 @@
+import { activateApproval } from './activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 import React from 'react';
 import { Alert, AppState, type AppStateStatus } from 'react-native';
@@ -583,7 +584,7 @@ export async function openOutcome(
     await fireEvent.press(view.getByRole('checkbox'));
   options.beforeSign?.();
   if (sign) {
-    await fireEvent.press(signButton());
+    await activateApproval(signButton());
     if (options.inApp && !ledger && !remote) {
       for (const digit of '123456')
         await fireEvent.press(view.getByText(digit));

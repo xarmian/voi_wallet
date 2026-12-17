@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -272,7 +273,7 @@ async function renderScreen(
 
 const pressSign = async (view: Awaited<ReturnType<typeof renderScreen>>) => {
   await act(async () => {
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
   });
 };
 
@@ -500,8 +501,8 @@ describe('post-quantum fees on the review', () => {
     );
 
     await act(async () => {
-      fireEvent.press(view.getByText('Sign with PIN'));
-      fireEvent.press(view.getByText('Sign with PIN'));
+      activateApproval(view.getByText('Sign with PIN'));
+      activateApproval(view.getByText('Sign with PIN'));
     });
     for (const resolve of [...reads]) {
       await act(async () => resolve(true));
@@ -524,7 +525,7 @@ describe('post-quantum fees on the review', () => {
       expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
     );
     await act(async () => {
-      fireEvent.press(view.getByText('Sign with PIN'));
+      activateApproval(view.getByText('Sign with PIN'));
     });
     // The inactivity lock fires during the read; the review grant is not valid.
     AppLockSignal.setUnlocked(false);
@@ -547,7 +548,7 @@ describe('post-quantum fees on the review', () => {
       expect(view.queryByText('Checking the post-quantum fee…')).toBeNull()
     );
     await act(async () => {
-      fireEvent.press(view.getByText('Sign with PIN'));
+      activateApproval(view.getByText('Sign with PIN'));
     });
     // The inactivity lock fires during the read; the review grant is not valid.
     AppLockSignal.setUnlocked(false);
@@ -679,7 +680,7 @@ describe.each([
         await fireEvent.press(view.getByLabelText(label));
       });
       await act(async () => {
-        fireEvent.press(view.getByText('Sign with PIN'));
+        activateApproval(view.getByText('Sign with PIN'));
       });
       expect(reads).toHaveLength(1);
       if (untick) {

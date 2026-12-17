@@ -1,13 +1,11 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import Animated from 'react-native-reanimated';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, useNavigation, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -85,6 +83,7 @@ export default function TransactionConfirmationScreen() {
   // rather than the legacy `WalletAccount`), so assert through `unknown`.
   const params = route.params as unknown as TransactionConfirmationParams;
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const currentNetwork = useCurrentNetwork();
 
   // Get network configuration
@@ -377,141 +376,141 @@ export default function TransactionConfirmationScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="Confirm Transaction"
-        subtitle="Review transaction details before sending"
-        showBackButton
-        onBackPress={handleCancel}
-        rightAction={<NetworkBadge networkId={selectedNetworkId} compact />}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Confirm Transaction"
+          subtitle="Review transaction details before sending"
+          showBackButton
+          onBackPress={handleCancel}
+          rightAction={<NetworkBadge networkId={selectedNetworkId} compact />}
+        />
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {!!buildError && (
-          <ErrorStateView
-            error={buildError}
-            onRetry={retry}
-            variant="inline"
-            fallbackMessage="Unable to prepare transaction. Please retry."
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.cards}
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {!!buildError && (
+            <ErrorStateView
+              error={buildError}
+              onRetry={retry}
+              variant="inline"
+              fallbackMessage="Unable to prepare transaction. Please retry."
+            />
+          )}
+          {/* Recipient Profile */}
+          <GlassSurface level={2} style={styles.recipient}>
+            <EnvoiProfileCard
+              embedded
+              address={params.recipient}
+              name={params.recipientName}
+              group={sendingToGroup ? { name: groupName } : undefined}
+              caution={caution}
+              envoiProfile={envoiProfile}
+              isLoading={isLoadingProfile}
+            />
+          </GlassSurface>
+
+          {/* Unified Transaction Details + Verification */}
+          <TransactionVerification
+            fromAddress={params.fromAccount.address}
+            signingAddress={params.fromAccount.address} // Simplified for now
+            recipient={params.recipient}
+            recipientLabel={getDisplayName()}
+            amount={params.amount}
+            assetSymbol={params.assetSymbol}
+            assetId={params.assetId}
+            fee={confirmationFee}
+            total={getTotalAmount()}
+            note={params.note}
+            networkToken={networkConfig.nativeToken}
+            isVoiTransaction={
+              params.assetType !== 'arc72' &&
+              (params.assetId === 0 || !params.assetId)
+            }
+            isNftTransfer={params.assetType === 'arc72'}
+            nftToken={params.nftToken}
+            isLedgerSigner={false} // Will be handled by auth controller
+            canSign={true} // Will be validated by unified signer
+            networkName={params.networkId ? networkConfig.name : undefined}
+            networkColor={params.networkId ? networkConfig.color : undefined}
+            assetImageUrl={params.assetImageUrl}
           />
-        )}
-        {/* Recipient Profile */}
-        <EnvoiProfileCard
-          address={params.recipient}
-          name={params.recipientName}
-          group={sendingToGroup ? { name: groupName } : undefined}
-          caution={caution}
-          envoiProfile={envoiProfile}
-          isLoading={isLoadingProfile}
-        />
+        </Animated.ScrollView>
 
-        {/* Unified Transaction Details + Verification */}
-        <TransactionVerification
-          fromAddress={params.fromAccount.address}
-          signingAddress={params.fromAccount.address} // Simplified for now
-          recipient={params.recipient}
-          recipientLabel={getDisplayName()}
-          amount={params.amount}
-          assetSymbol={params.assetSymbol}
-          assetId={params.assetId}
-          fee={confirmationFee}
-          total={getTotalAmount()}
-          note={params.note}
-          networkToken={networkConfig.nativeToken}
-          isVoiTransaction={
-            params.assetType !== 'arc72' &&
-            (params.assetId === 0 || !params.assetId)
+        {/* Action Buttons */}
+        <View style={styles.buttonContainer}>
+          <HoldToApproveButton
+            accessibilityLabel="Confirm & Send"
+            style={styles.confirmButton}
+            onConfirm={handleConfirm}
+            holdKey={params}
+            disabled={params.assetType === 'arc200' && !group}
+          >
+            <Text style={styles.confirmButtonText}>Confirm & Send</Text>
+          </HoldToApproveButton>
+          <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+
+        <UnifiedTransactionAuthModal
+          visible={showAuthModal}
+          controller={authController}
+          request={currentRequest}
+          onComplete={handleAuthComplete}
+          formatErrorMessage={(error) =>
+            group &&
+            (isArc200MbrRace(error, group) ||
+              isArc200ExpiredGroup(error, group))
+              ? ARC200_RECONFIRM_MESSAGE
+              : undefined
           }
-          isNftTransfer={params.assetType === 'arc72'}
-          nftToken={params.nftToken}
-          isLedgerSigner={false} // Will be handled by auth controller
-          canSign={true} // Will be validated by unified signer
-          networkName={params.networkId ? networkConfig.name : undefined}
-          networkColor={params.networkId ? networkConfig.color : undefined}
-          assetImageUrl={params.assetImageUrl}
+          onCancel={handleAuthCancel}
+          title="Authorize Transaction"
+          message={`Authenticate to send ${params.amount} ${params.assetSymbol} to ${getDisplayName()}`}
         />
-      </ScrollView>
-
-      {/* Action Buttons */}
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity
-          style={[styles.button, styles.cancelButton]}
-          onPress={handleCancel}
-        >
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.button, styles.confirmButton]}
-          onPress={handleConfirm}
-          disabled={params.assetType === 'arc200' && !group}
-        >
-          <Text style={styles.confirmButtonText}>Confirm & Send</Text>
-        </TouchableOpacity>
-      </View>
-
-      <UnifiedTransactionAuthModal
-        visible={showAuthModal}
-        controller={authController}
-        request={currentRequest}
-        onComplete={handleAuthComplete}
-        formatErrorMessage={(error) =>
-          group &&
-          (isArc200MbrRace(error, group) || isArc200ExpiredGroup(error, group))
-            ? ARC200_RECONFIRM_MESSAGE
-            : undefined
-        }
-        onCancel={handleAuthCancel}
-        title="Authorize Transaction"
-        message={`Authenticate to send ${params.amount} ${params.assetSymbol} to ${getDisplayName()}`}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.colors.background,
-    },
-    content: {
-      flex: 1,
-      paddingHorizontal: theme.spacing.md,
+    container: { flex: 1 },
+    content: { flex: 1 },
+    cards: { padding: theme.spacing.md, gap: 12 },
+    recipient: {
+      borderRadius: theme.borderRadius.xl,
+      paddingBottom: theme.spacing.md,
     },
     buttonContainer: {
-      flexDirection: 'row',
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      gap: theme.spacing.sm,
-    },
-    button: {
-      flex: 1,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      alignItems: 'center',
+      paddingTop: theme.spacing.sm,
+      backgroundColor: theme.glassLevels[3].fill,
+      borderTopLeftRadius: theme.borderRadius.xl,
+      borderTopRightRadius: theme.borderRadius.xl,
     },
     cancelButton: {
-      backgroundColor: theme.colors.card,
-      borderWidth: 2,
-      borderColor: theme.colors.border,
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
-    confirmButton: {
-      backgroundColor: theme.colors.primary,
-    },
+    confirmButton: { padding: theme.spacing.md, ...theme.glowShadows.md },
     cancelButtonText: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.textSecondary,
+      color: theme.colors.secondary,
     },
     confirmButtonText: {
-      fontSize: 16,
+      fontSize: 17,
       fontWeight: '600',
       color: theme.colors.buttonText,
-    },
-    sendingContainer: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.xs,
+      flexShrink: 1,
+      textAlign: 'center',
     },
   });

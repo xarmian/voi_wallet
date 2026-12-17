@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import RequestAgeLabel from '@/components/walletconnect/RequestAgeLabel';
 import DappVerifyNotice from '@/components/walletconnect/DappVerifyNotice';
 import { verifyVerdict } from '@/services/walletconnect/verifyContext';
@@ -1768,7 +1770,7 @@ export function TransactionReview({
   };
 
   const renderTransactionSummary = () => (
-    <View style={styles.summaryContainer}>
+    <GlassSurface level={2} style={styles.summaryContainer}>
       <Text style={styles.sectionTitle}>Transaction Summary</Text>
 
       {walletBuilt && parsedTransactions.length > 1 && (
@@ -1783,7 +1785,12 @@ export function TransactionReview({
       )}
 
       {parsedTransactions.map((txn, index) => (
-        <View key={index} style={styles.transactionItem}>
+        <GlassSurface
+          key={index}
+          level={2}
+          noBlur
+          style={styles.transactionItem}
+        >
           <Text style={styles.transactionTitle}>Transaction {index + 1}</Text>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Type:</Text>
@@ -1837,14 +1844,14 @@ export function TransactionReview({
             </View>
           )}
           {renderEntrySigner(entrySigners[index] ?? { kind: 'pending' })}
-        </View>
+        </GlassSurface>
       ))}
       {showChatKeyChange && (
         <Text style={styles.networkCurrency}>
           This changes the key others use to send you messages.
         </Text>
       )}
-    </View>
+    </GlassSurface>
   );
 
   /** The post-quantum fee state, when a Falcon signer needs one. */
@@ -1852,16 +1859,16 @@ export function TransactionReview({
     if (!needsFeeQuote) return null;
     if (feeState.status === 'pending') {
       return (
-        <View style={styles.accountContainer}>
+        <GlassSurface level={2} style={styles.accountContainer}>
           <Text style={styles.signerPending}>
             Checking the post-quantum fee…
           </Text>
-        </View>
+        </GlassSurface>
       );
     }
     if (feeState.status === 'error') {
       return (
-        <View style={styles.accountContainer}>
+        <GlassSurface level={2} style={styles.accountContainer}>
           <Text style={styles.signerDeclined}>
             {POST_QUANTUM_FEE_QUOTE_FAILED_COPY}
           </Text>
@@ -1871,7 +1878,7 @@ export function TransactionReview({
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
-        </View>
+        </GlassSurface>
       );
     }
     if (feeState.status === 'belowFloor') {
@@ -1938,7 +1945,7 @@ export function TransactionReview({
   };
 
   const renderSigners = () => (
-    <View style={styles.accountContainer}>
+    <GlassSurface level={2} style={styles.accountContainer}>
       <Text style={styles.sectionTitle}>Signing Accounts</Text>
 
       {!signersResolved && (
@@ -1994,7 +2001,7 @@ export function TransactionReview({
           </Text>
         </View>
       ))}
-    </View>
+    </GlassSurface>
   );
 
   const usesLedger = signingAccounts.some(
@@ -2086,7 +2093,7 @@ export function TransactionReview({
             showsVerticalScrollIndicator={false}
           >
             {!!verifiedDomain && (
-              <View style={styles.verifiedRow}>
+              <GlassSurface level={2} style={styles.verifiedRow}>
                 <Ionicons
                   name="checkmark-circle"
                   size={14}
@@ -2095,7 +2102,7 @@ export function TransactionReview({
                 <Text style={styles.verifiedText}>
                   {`Domain verified: ${verifiedDomain}`}
                 </Text>
-              </View>
+              </GlassSurface>
             )}
             {walletConnect && (
               <DappVerifyNotice
@@ -2112,7 +2119,7 @@ export function TransactionReview({
               <RequestAgeLabel requestRef={walletConnect.ref} />
             )}
             {networkInfo.known ? (
-              <View style={styles.networkContainer}>
+              <GlassSurface level={2} style={styles.networkContainer}>
                 <View style={styles.networkHeader}>
                   <Ionicons
                     name="globe"
@@ -2125,7 +2132,7 @@ export function TransactionReview({
                 <Text style={styles.networkCurrency}>
                   Currency: {networkInfo.currency}
                 </Text>
-              </View>
+              </GlassSurface>
             ) : (
               <View style={styles.networkWarningContainer}>
                 <View style={styles.networkHeader}>
@@ -2187,8 +2194,8 @@ export function TransactionReview({
               <Text style={styles.rejectButtonText}>Reject</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              accessibilityRole="button"
+            <HoldToApproveButton
+              icon={null}
               accessibilityLabel={signLabel}
               accessibilityState={{ disabled: signDisabled, busy: submitting }}
               style={[
@@ -2198,7 +2205,8 @@ export function TransactionReview({
                 styles.approveButton,
                 signDisabled && styles.buttonDisabled,
               ]}
-              onPress={handleApprove}
+              onConfirm={handleApprove}
+              holdKey={walletConnect?.requestKey ?? transactions}
               disabled={signDisabled}
             >
               {enlarged && signLabel !== longestSignLabel ? (
@@ -2231,7 +2239,7 @@ export function TransactionReview({
                   {signLabel}
                 </Text>
               )}
-            </TouchableOpacity>
+            </HoldToApproveButton>
           </View>
         </>
       )}
@@ -2272,6 +2280,8 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xl + 96,
     },
     verifiedRow: {
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 12,
@@ -2282,20 +2292,15 @@ const createStyles = (theme: Theme) =>
       marginLeft: 4,
     },
     networkContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     networkWarningContainer: {
-      backgroundColor:
-        theme.mode === 'light'
-          ? 'rgba(255,149,0,0.1)'
-          : 'rgba(255,159,10,0.15)',
+      backgroundColor: theme.colors.warningLight,
       borderWidth: 1,
       borderColor: theme.colors.warning + '40',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
     },
@@ -2323,7 +2328,7 @@ const createStyles = (theme: Theme) =>
         theme.mode === 'light' ? 'rgba(255,59,48,0.1)' : 'rgba(255,69,58,0.15)',
       borderWidth: 1,
       borderColor: theme.colors.error + '40',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
     },
@@ -2348,7 +2353,7 @@ const createStyles = (theme: Theme) =>
     networkName: {
       fontSize: 18,
       fontWeight: '700',
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
       marginBottom: 4,
     },
     networkCurrency: {
@@ -2356,11 +2361,9 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textMuted,
     },
     summaryContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     sectionTitle: {
       fontSize: 16,
@@ -2369,15 +2372,14 @@ const createStyles = (theme: Theme) =>
       marginBottom: 12,
     },
     transactionItem: {
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-      paddingBottom: 12,
+      borderRadius: theme.borderRadius.lg,
+      padding: 12,
       marginBottom: 12,
     },
     transactionTitle: {
       fontSize: 14,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
       marginBottom: 8,
     },
     detailRow: {
@@ -2447,6 +2449,8 @@ const createStyles = (theme: Theme) =>
       marginLeft: 6,
     },
     retryButton: {
+      minHeight: 44,
+      justifyContent: 'center',
       alignSelf: 'flex-start',
       marginTop: 12,
       paddingHorizontal: 16,
@@ -2458,14 +2462,12 @@ const createStyles = (theme: Theme) =>
     retryButtonText: {
       fontSize: 13,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.secondary,
     },
     accountContainer: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     selectedAccount: {
       flexDirection: 'row',
@@ -2498,13 +2500,10 @@ const createStyles = (theme: Theme) =>
     },
     warningContainer: {
       flexDirection: 'row',
-      backgroundColor:
-        theme.mode === 'light'
-          ? 'rgba(255,149,0,0.1)'
-          : 'rgba(255,159,10,0.15)',
+      backgroundColor: theme.colors.warningLight,
       borderWidth: 1,
       borderColor: theme.colors.warning + '40',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       padding: 16,
       marginBottom: 16,
     },
@@ -2520,13 +2519,13 @@ const createStyles = (theme: Theme) =>
       rowGap: 8,
       padding: 16,
       paddingTop: 8,
-      backgroundColor: theme.colors.surface,
-      borderTopWidth: 1,
+      backgroundColor: theme.glassLevels[3].fill,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
     },
     button: {
       minHeight: 48,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       justifyContent: 'center',
       alignItems: 'center',
       marginHorizontal: 8,
@@ -2536,9 +2535,10 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 8,
     },
     rejectButton: {
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
     },
     rejectButtonText: {
       fontSize: 16,
@@ -2547,7 +2547,8 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     approveButton: {
-      backgroundColor: theme.colors.primary,
+      flexDirection: 'column',
+      ...theme.glowShadows.sm,
     },
     buttonDisabled: {
       opacity: 0.5,
