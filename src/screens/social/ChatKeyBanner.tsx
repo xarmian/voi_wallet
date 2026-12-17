@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -60,16 +61,18 @@ export function ChatKeyBanner({
   ) {
     const owner = sender === 'unchecked' ? 'Your' : `${contactName}'s`;
     return (
-      <View style={styles.warning}>
-        <Ionicons name="warning" size={16} color={theme.colors.onError} />
-        <Text style={styles.warningText}>
-          {problem === 'unchecked'
-            ? `${owner} chat key can't be checked on this device, so messages can't be sent.`
-            : problem === 'none'
-              ? `${contactName} hasn't enabled encrypted messaging yet`
-              : `${contactName} changed keys and hasn't updated chat yet.`}
-        </Text>
-      </View>
+      <GlassSurface level={2} style={styles.errorCard}>
+        <View style={styles.warning}>
+          <Ionicons name="warning" size={16} color={theme.colors.onError} />
+          <Text style={styles.warningText}>
+            {problem === 'unchecked'
+              ? `${owner} chat key can't be checked on this device, so messages can't be sent.`
+              : problem === 'none'
+                ? `${contactName} hasn't enabled encrypted messaging yet`
+                : `${contactName} changed keys and hasn't updated chat yet.`}
+          </Text>
+        </View>
+      </GlassSurface>
     );
   }
 
@@ -112,7 +115,7 @@ export function ChatKeyBanner({
   }[problem];
   const isBusy = problem === 'none' && isEnabling;
   return (
-    <View style={styles.banner}>
+    <GlassSurface level={2} style={styles.banner}>
       <View style={styles.content}>
         <Ionicons
           name={icon}
@@ -142,14 +145,20 @@ export function ChatKeyBanner({
           <Text style={styles.buttonText}>{action}</Text>
         )}
       </TouchableOpacity>
-    </View>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    errorCard: {
+      padding: theme.spacing.xs,
+      margin: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+    },
     warning: {
       backgroundColor: theme.colors.error,
+      borderRadius: theme.borderRadius.md,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -164,9 +173,8 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     banner: {
-      backgroundColor: theme.colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
+      borderRadius: theme.borderRadius.lg,
+      margin: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -198,6 +206,8 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xs,
       borderRadius: theme.borderRadius.sm,
       minWidth: 70,
+      minHeight: 44,
+      justifyContent: 'center',
       alignItems: 'center',
     },
     buttonText: {

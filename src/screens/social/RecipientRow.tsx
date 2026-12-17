@@ -14,7 +14,12 @@ import type { Theme } from '@/constants/themes';
 import { safeDappText } from '@/utils/dappText';
 import { formatAddress } from '@/utils/address';
 import AccountAvatar from '@/components/account/AccountAvatar';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import {
+  SocialListRow,
+  type RowPosition,
+} from '@/components/social/SocialListRow';
+
 import { useTheme } from '@/contexts/ThemeContext';
 import type { RecipientOption, useRecipientSearch } from './useRecipientSearch';
 
@@ -29,7 +34,7 @@ export function RecipientSearchField({
   const styles = useThemedStyles(createStyles);
   const { searchQuery, setSearchQuery, isLoading } = search;
   return (
-    <BlurredContainer style={styles.inputContainer} borderRadius={0}>
+    <GlassSurface level={1} style={styles.inputContainer}>
       <Text style={styles.inputLabel}>To:</Text>
       <TextInput
         style={styles.input}
@@ -59,7 +64,7 @@ export function RecipientSearchField({
           />
         </TouchableOpacity>
       )}
-    </BlurredContainer>
+    </GlassSurface>
   );
 }
 export function RecipientRow({
@@ -69,6 +74,8 @@ export function RecipientRow({
   status,
   reason,
   group = false,
+  first,
+  last,
 }: {
   recipient: RecipientOption;
   disabled: boolean;
@@ -76,16 +83,13 @@ export function RecipientRow({
   status?: 'Checking' | 'Ready';
   reason?: string;
   group?: boolean;
-}) {
+} & RowPosition) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const label = group ? safeDappText(recipient.name) : recipient.name;
   const name = label || formatAddress(recipient.address);
   return (
-    <BlurredContainer
-      style={styles.recipientItem}
-      borderRadius={theme.borderRadius.lg}
-    >
+    <SocialListRow first={first} last={last}>
       <TouchableOpacity
         style={styles.recipientTouchable}
         disabled={disabled}
@@ -148,7 +152,10 @@ export function RecipientRow({
             ]}
           >
             <Text
-              style={[styles.friendBadgeText, { color: theme.colors.primary }]}
+              style={[
+                styles.friendBadgeText,
+                { color: theme.colors.primaryDark },
+              ]}
             >
               Friend
             </Text>
@@ -180,7 +187,7 @@ export function RecipientRow({
         )}
       </TouchableOpacity>
       {reason && <Text style={styles.reason}>{reason}</Text>}
-    </BlurredContainer>
+    </SocialListRow>
   );
 }
 const createStyles = (theme: Theme) =>
@@ -195,24 +202,18 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
       gap: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
+      margin: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
     },
     inputLabel: {
       fontSize: 16,
-      fontWeight: '500',
+      fontWeight: '600',
       color: theme.colors.textMuted,
     },
-    input: {
-      flex: 1,
-      fontSize: 16,
-      color: theme.colors.text,
-    },
-    recipientItem: {
-      marginBottom: theme.spacing.sm,
-    },
+    input: { minHeight: 44, flex: 1, fontSize: 16, color: theme.colors.text },
+
     recipientTouchable: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -233,7 +234,7 @@ const createStyles = (theme: Theme) =>
     },
     recipientName: {
       fontSize: 16,
-      fontWeight: '500',
+      fontWeight: '600',
       color: theme.colors.text,
     },
     recipientAddress: {

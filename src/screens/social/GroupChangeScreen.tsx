@@ -1,3 +1,5 @@
+import { SocialRowButton } from '@/components/social/SocialListRow';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -80,12 +82,17 @@ function ChangeMembers(props: GroupProps) {
                 const update = form.updates.includes(account);
                 const label = removed ? 'Keep' : 'Remove';
                 return (
-                  <View style={styles.stackedActions} key={account}>
+                  <GlassSurface
+                    level={2}
+                    noBlur
+                    style={styles.card}
+                    key={account}
+                  >
                     <View style={styles.row}>
                       <Text style={[styles.name, styles.expand]}>
                         {name(account)}
                       </Text>
-                      <GlassButton
+                      <SocialRowButton
                         label={label}
                         accessibilityLabel={label + ' ' + name(account)}
                         disabled={busy || (removed ? full : n <= 2)}
@@ -97,7 +104,7 @@ function ChangeMembers(props: GroupProps) {
                       form.alerts?.some(
                         (a) => a.account === account && a.kind === 'changed'
                       ) && (
-                        <GlassButton
+                        <SocialRowButton
                           label={update ? 'Undo key update' : 'Update key'}
                           accessibilityLabel={
                             update
@@ -109,16 +116,21 @@ function ChangeMembers(props: GroupProps) {
                           onPress={() => form.toggleUpdate(account)}
                         />
                       )}
-                  </View>
+                  </GlassSurface>
                 );
               })}
               {additions.people.map((person) => (
-                <View key={person.address} style={styles.stackedActions}>
+                <GlassSurface
+                  level={2}
+                  noBlur
+                  key={person.address}
+                  style={styles.section}
+                >
                   <Text style={styles.name}>{person.name}</Text>
                   {person.checking && (
                     <Text style={styles.muted}>Checking chat keys...</Text>
                   )}
-                  <GlassButton
+                  <SocialRowButton
                     label="Remove"
                     accessibilityLabel={'Remove ' + person.name}
                     disabled={busy}
@@ -126,12 +138,12 @@ function ChangeMembers(props: GroupProps) {
                     onPress={() => additions.remove(person.address)}
                   />
                   {person.error?.reason === 'failed' && (
-                    <GlassButton
+                    <SocialRowButton
                       label="Retry"
                       onPress={() => additions.retry(person.address)}
                     />
                   )}
-                </View>
+                </GlassSurface>
               ))}
               <GlassButton
                 label="Add people"
@@ -145,8 +157,10 @@ function ChangeMembers(props: GroupProps) {
               {adding && !full && (
                 <>
                   <RecipientSearchField search={search} />
-                  {options.map((option) => (
+                  {options.map((option, index) => (
                     <RecipientRow
+                      first={index === 0}
+                      last={index === options.length - 1}
                       key={option.address}
                       group
                       recipient={option}

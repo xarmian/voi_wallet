@@ -24,7 +24,10 @@ import {
 } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
-import { BlurView } from 'expo-blur';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import AccountAvatar from '@/components/account/AccountAvatar';
+import { EncryptedMessages } from '@/components/social/EncryptedMessages';
+
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import {
@@ -523,6 +526,15 @@ function Chat() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <LedgerPromptHost />
       <UniversalHeader
+        leading={
+          <AccountAvatar
+            address={friendAddress}
+            size={40}
+            showActiveIndicator={false}
+            showRekeyIndicator={false}
+            useEnvoiAvatar={false}
+          />
+        }
         title={displayName}
         subtitle={
           displayName !== formatAddress(friendAddress)
@@ -574,7 +586,12 @@ function Chat() {
           onEndReached={onEndReached}
           onEndReachedThreshold={0.3}
           onScrollBeginDrag={onScrollBeginDrag}
-          ListFooterComponent={<ListFooterSpinner visible={isLoadingMore} />}
+          ListFooterComponent={
+            <>
+              <ListFooterSpinner visible={isLoadingMore} />
+              {canSend && <EncryptedMessages />}
+            </>
+          }
           ListEmptyComponent={
             <View style={styles.emptyState}>
               <View style={styles.emptyStateInner}>
@@ -624,7 +641,11 @@ function Chat() {
         contentFit="cover"
         cachePolicy="memory-disk"
       >
-        <BlurView
+        <GlassSurface
+          level={1}
+          fill="transparent"
+          edgeColor="transparent"
+          highlight={false}
           intensity={80}
           tint={theme.mode === 'dark' ? 'dark' : 'light'}
           style={StyleSheet.absoluteFill}

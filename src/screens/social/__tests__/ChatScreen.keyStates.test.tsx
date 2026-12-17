@@ -358,3 +358,12 @@ describe('offline', () => {
     expect(retries(view)).toBe(1);
   });
 });
+
+it.each(['current', 'none'])(
+  'shows the encryption label only with usable keys when the contact key is %s',
+  async (kind) => {
+    mockContact.mockResolvedValue({ kind });
+    const view = await render(<ChatScreen />);
+    expect(!!view.queryByText('Encrypted messages')).toBe(kind === 'current');
+  }
+);

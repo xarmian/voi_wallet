@@ -14,7 +14,8 @@ import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { ChromeGlass } from '@/components/common/ChromeGlass';
 
 interface MessagingInfoModalProps {
   visible: boolean;
@@ -34,7 +35,7 @@ function InfoItem({ icon, title, description, iconColor }: InfoItemProps) {
   const { theme } = useTheme();
 
   return (
-    <View style={styles.infoItem}>
+    <GlassSurface level={2} style={styles.infoItem}>
       <View
         style={[
           styles.iconContainer,
@@ -51,7 +52,7 @@ function InfoItem({ icon, title, description, iconColor }: InfoItemProps) {
         <Text style={styles.infoTitle}>{title}</Text>
         <Text style={styles.infoDescription}>{description}</Text>
       </View>
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -63,8 +64,7 @@ export default function MessagingInfoModal({
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
 
-  // The container doesn't shrink what is in it, so the space that is left
-  // between the overlay's padding and the modal's own is worked out here.
+  // Keep both dismissal controls outside the scrolling cards on short screens.
   const { height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
   const maxHeight = height - top - bottom - 4 * theme.spacing.lg;
@@ -86,16 +86,18 @@ export default function MessagingInfoModal({
         >
           <View style={StyleSheet.absoluteFill} />
         </TouchableWithoutFeedback>
-        <BlurredContainer
-          style={styles.modal}
-          borderRadius={theme.borderRadius.xl}
-          // Solid, so that the chat behind doesn't show through the text.
-          backgroundColor={theme.colors.modalBackground}
+        <ChromeGlass
+          level={3}
+          solidWithoutBlur
+          style={[styles.modal, { paddingBottom: bottom + theme.spacing.lg }]}
         >
-          <View style={{ maxHeight }}>
+          <View accessibilityViewIsModal style={{ maxHeight }}>
+            <View style={styles.grabber} />
             {/* Header */}
             <View style={styles.header}>
-              <Text style={styles.title}>How Messaging Works</Text>
+              <Text accessibilityRole="header" style={styles.title}>
+                How Messaging Works
+              </Text>
               <TouchableOpacity
                 onPress={onClose}
                 style={styles.closeButton}
@@ -182,7 +184,7 @@ export default function MessagingInfoModal({
               <Text style={styles.doneButtonText}>Got it</Text>
             </TouchableOpacity>
           </View>
-        </BlurredContainer>
+        </ChromeGlass>
       </View>
     </Modal>
   );
@@ -192,15 +194,24 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.6)',
-      justifyContent: 'center',
-      alignItems: 'center',
-      padding: theme.spacing.lg,
+      backgroundColor: theme.colors.overlay,
+      justifyContent: 'flex-end',
     },
     modal: {
-      width: '100%',
-      maxWidth: 400,
-      padding: theme.spacing.lg,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      paddingHorizontal: 20,
+      paddingTop: 9,
+      overflow: 'hidden',
+    },
+    grabber: {
+      width: 38,
+      height: 5,
+      borderRadius: 12,
+      opacity: 0.45,
+      backgroundColor: theme.colors.textMuted,
+      alignSelf: 'center',
+      marginBottom: 9,
     },
     header: {
       flexDirection: 'row',
@@ -210,17 +221,26 @@ const createStyles = (theme: Theme) =>
     },
     title: {
       flex: 1,
-      fontSize: 20,
+      fontSize: 24,
       fontWeight: '700',
       color: theme.colors.text,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      height: 44,
+      width: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderColor: theme.glassLevels[1].border,
+      borderWidth: 1,
     },
     content: {
       gap: theme.spacing.md,
     },
     infoItem: {
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.md,
@@ -247,6 +267,7 @@ const createStyles = (theme: Theme) =>
       lineHeight: 18,
     },
     doneButton: {
+      minHeight: 44,
       marginTop: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,

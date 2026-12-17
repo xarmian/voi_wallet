@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import type { RowPosition } from '@/components/social/SocialListRow';
 import React, { useCallback, useState } from 'react';
 import { Alert, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -148,12 +150,14 @@ function useGroupInbox(
   }
   function render(
     item: Exclude<Entry, { kind: 'chat' }>,
-    timestamp: (value: number) => string
+    timestamp: (value: number) => string,
+    position: RowPosition
   ) {
     switch (item.kind) {
       case 'group':
         return (
           <GroupRow
+            position={position}
             row={item.row}
             time={activity(item.row) ? timestamp(activity(item.row)) : ''}
             name={(account) => name(account, { bare: true })}
@@ -167,6 +171,7 @@ function useGroupInbox(
         return (
           <>
             <GroupInviteRow
+              position={position}
               invite={item.invite}
               creator={name(item.invite.creator)}
               onOpen={() =>
@@ -185,23 +190,32 @@ function useGroupInbox(
       case 'invites-toggle': {
         const label = `Invites from people you don't know (${count})`;
         return (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={label}
-            accessibilityState={{ expanded }}
-            style={styles.row}
-            onPress={() => {
-              setExpanded(!expanded);
-              if (!expanded) void run(() => reload(true));
+          <GlassSurface
+            level={2}
+            noBlur
+            style={{
+              borderRadius: theme.borderRadius.xl,
+              marginVertical: theme.spacing.sm,
             }}
           >
-            <Text style={[styles.link, styles.flex]}>{label}</Text>
-            <Ionicons
-              name={expanded ? 'chevron-up' : 'chevron-down'}
-              size={20}
-              color={theme.colors.textMuted}
-            />
-          </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={label}
+              accessibilityState={{ expanded }}
+              style={styles.row}
+              onPress={() => {
+                setExpanded(!expanded);
+                if (!expanded) void run(() => reload(true));
+              }}
+            >
+              <Text style={[styles.link, styles.flex]}>{label}</Text>
+              <Ionicons
+                name={expanded ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={theme.colors.textMuted}
+              />
+            </TouchableOpacity>
+          </GlassSurface>
         );
       }
     }
@@ -210,7 +224,7 @@ function useGroupInbox(
     ? blocked.filter((a) => name(a).toLowerCase().includes(query))
     : [];
   const footer = senders.length ? (
-    <View style={styles.item}>
+    <GlassSurface level={2} noBlur style={styles.item}>
       <Text style={styles.link}>Blocked from inviting you</Text>
       {senders.map((a) => (
         <View key={a} style={styles.line}>
@@ -225,7 +239,7 @@ function useGroupInbox(
           </TouchableOpacity>
         </View>
       ))}
-    </View>
+    </GlassSurface>
   ) : null;
   return {
     data,

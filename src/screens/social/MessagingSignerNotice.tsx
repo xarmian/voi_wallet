@@ -1,5 +1,6 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useState } from 'react';
-import { Alert, Text, View } from 'react-native';
+import { Alert, Text } from 'react-native';
 import { GlassButton } from '@/components/common/GlassButton';
 import { useTheme } from '@/contexts/ThemeContext';
 import { POST_QUANTUM_UNAVAILABLE_COPY } from '@/services/secure/falcon/postQuantum';
@@ -46,7 +47,15 @@ export function MessagingSignerNotice({
   }
   if (signer.status === 'loading' || signer.canUseMessaging) return null;
   return (
-    <View style={{ padding: theme.spacing.md }}>
+    <GlassSurface
+      level={2}
+      style={{
+        margin: theme.spacing.md,
+        borderRadius: theme.borderRadius.lg,
+        gap: theme.spacing.sm,
+        padding: theme.spacing.md,
+      }}
+    >
       <Text style={{ color: theme.colors.text }}>
         {signer.status === 'error'
           ? 'Unable to verify messaging signer. Please try again.'
@@ -66,6 +75,6 @@ export function MessagingSignerNotice({
       {signer.status === 'error' && (
         <GlassButton label="Retry" onPress={signer.retry} />
       )}
-    </View>
+    </GlassSurface>
   );
 }

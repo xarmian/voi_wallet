@@ -25,6 +25,7 @@ jest.mock('@/contexts/ThemeContext', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetworkConfig: () => undefined,
 }));
+jest.mock('@/components/account/AccountAvatar', () => () => null);
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 

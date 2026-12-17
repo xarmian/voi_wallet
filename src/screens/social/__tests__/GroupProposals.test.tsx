@@ -10,7 +10,7 @@ import type { MemberAlert } from '@/services/messaging/groups/members';
 
 import React from 'react';
 import { AccountType, LedgerUserRejectedError } from '@/types/wallet';
-import { Alert } from 'react-native';
+import { Alert, KeyboardAvoidingView } from 'react-native';
 import algosdk from 'algosdk';
 import * as pqFees from '@/services/transactions/pqFees';
 import { proposalBytes } from '@/services/messaging/groups/groupKeys';
@@ -54,7 +54,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
 jest.mock('react-native-reanimated', () =>
   require('react-native-reanimated/mock')
 );
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Ionicons' }));
 jest.mock('@/components/account/AccountAvatar', () => () => null);
 const mockNav = {
   navigate: jest.fn(),
@@ -1010,4 +1010,97 @@ it('dismisses a canceled Ledger approval without an alert', () => {
   } finally {
     alert.mockRestore();
   }
+});
+
+it('pairs the waiting clock with the proposer and shows synced approvals and member labels', async () => {
+  const v = await card();
+  const clock = v.getByText(/Expires in about/);
+  expect(clock.parent?.parent).toBe(v.getByText('Garden proposed').parent);
+  expect(v.getByLabelText('1 of 2 approvals')).toHaveTextContent(
+    '1 of 2 approvals'
+  );
+  const approved = v.getByLabelText('Garden (old key), approved');
+  expect(approved.queryAll((n) => n.props.name === 'checkmark')).toHaveLength(
+    1
+  );
+  expect(v.getByLabelText('Me, no approval')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Approve'));
+  expect(mockNav.navigate).toHaveBeenCalledWith('GroupProposalReview', {
+    groupAddress: group,
+    mode: 'approve',
+    proposalId: mockRow.proposals[0].view.id,
+  });
+});
+
+it('omits the approvals count while the group threshold is unknown', async () => {
+  const { ProposalCard } = require('@/components/social/ProposalCard');
+  const v = await mount(
+    <ProposalCard
+      state={mockRow.proposals[0]}
+      row={{ ...mockRow, threshold: undefined }}
+      address={mockAccount}
+      name={mockNames}
+      balance={mockBalance}
+    />
+  );
+  expect(v.queryByText(/ approvals$/)).toBeNull();
+  expect(v.queryByText(/undefined/)).toBeNull();
+});
+
+it('opens a rejection sheet that Cancel closes without sending', async () => {
+  const v = await card();
+  await fireEvent.press(v.getByLabelText('Reject'));
+  expect(v.getByRole('header', { name: 'Reject proposal' })).toBeTruthy();
+  expect(v.getByTestId('sheet-grabber')).toBeTruthy();
+  await fireEvent.press(v.getByLabelText('Cancel'));
+  expect(v.queryByText('Reject proposal')).toBeNull();
+  expect(mockReject).not.toHaveBeenCalled();
+});
+
+it('avoids the keyboard around the entire rejection sheet', async () => {
+  const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+  try {
+    const v = await card();
+    await fireEvent.press(v.getByLabelText('Reject'));
+    expect(view.mock.contexts.at(-1)).toMatchObject({
+      props: { style: { flex: 1, justifyContent: 'flex-end' } },
+    });
+  } finally {
+    view.mockRestore();
+  }
+});
+
+describe.each(['close button', 'scrim'])('rejection sheet %s', (control) => {
+  async function openSheet() {
+    const v = await card();
+    await fireEvent.press(v.getByLabelText('Reject'));
+    const dismiss = () =>
+      fireEvent.press(
+        control === 'close button'
+          ? v.getByRole('button', { name: 'Close' })
+          : v.getByTestId('sheet-scrim', { includeHiddenElements: true })
+      );
+    return { v, dismiss };
+  }
+
+  it('closes the sheet before sending', async () => {
+    const { v, dismiss } = await openSheet();
+    await dismiss();
+    expect(v.queryByText('Reject proposal')).toBeNull();
+    expect(mockReject).not.toHaveBeenCalled();
+  });
+
+  it('keeps the sheet open while sending', async () => {
+    const { promise, resolve } = Promise.withResolvers<{
+      confirmed: boolean;
+    }>();
+    mockReject.mockReturnValueOnce(promise);
+    const { v, dismiss } = await openSheet();
+    await fireEvent.press(v.getByLabelText('Send rejection'));
+    expect(mockReject).toHaveBeenCalledTimes(1);
+    await dismiss();
+    expect(v.queryByText('Reject proposal')).toBeTruthy();
+    await act(async () => resolve({ confirmed: true }));
+    expect(v.queryByText('Reject proposal')).toBeNull();
+  });
 });

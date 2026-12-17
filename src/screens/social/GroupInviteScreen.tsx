@@ -1,5 +1,8 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useRef, useState } from 'react';
-import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Text, TouchableOpacity } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { GroupDetails, groupStyles } from '@/components/social/GroupDetails';
 import { formatMessageFee } from '@/components/social/messageFee';
@@ -53,6 +56,7 @@ export default function GroupInviteScreen() {
 function GroupInvite({ group, address, ready }: GroupProps) {
   const navigation = useNavigation<GroupNavigation>();
   const styles = useThemedStyles(groupStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const invite = useGroupInvite(group);
   const joined = !!useGroupThread(group);
   const run = useGroupAction(address);
@@ -189,12 +193,17 @@ function GroupInvite({ group, address, ready }: GroupProps) {
   return (
     <>
       <UniversalHeader
+        scrollY={scrollY}
         title="Group invite"
         showBackButton
         showAccountSelector={false}
         onBackPress={leave}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.content}
+      >
         {invite && (
           <GroupDetails
             data={invite}
@@ -222,7 +231,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
         {waiting ? (
           <Text style={styles.center}>Waiting for confirmation</Text>
         ) : check?.kind === 'allowed' && invite?.members ? (
-          <View style={styles.actions}>
+          <GlassSurface level={2} style={[styles.section, styles.actions]}>
             <Text
               style={styles.joinCost}
             >{`If you join, your account's key is one of the ${invite.members.length} that can approve for this group. Joining costs ${formatMessageFee(check.fee)}.`}</Text>
@@ -233,7 +242,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
               disabled={invite.joining}
               onPress={() => void join()}
             />
-          </View>
+          </GlassSurface>
         ) : check && check.kind !== 'allowed' ? (
           <>
             <Text style={styles.warning}>
@@ -259,7 +268,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
               />
             )}
             <TouchableOpacity
-              style={styles.block}
+              style={[styles.block, styles.blockButton]}
               accessibilityRole="button"
               accessibilityLabel={`Block ${creator}`}
               onPress={block}
@@ -268,7 +277,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
             </TouchableOpacity>
           </>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </>
   );
 }

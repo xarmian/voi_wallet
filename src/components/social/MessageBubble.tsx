@@ -1,3 +1,6 @@
+import AccountAvatar from '@/components/account/AccountAvatar';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { LinearGradient } from 'expo-linear-gradient';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, { useState, useCallback } from 'react';
 import {
@@ -23,6 +26,7 @@ interface MessageBubbleProps {
   message: Message;
   isOwn: boolean;
   senderName?: string;
+  senderAddress?: string;
   onRetry?: (message: Message) => void;
   /** False while nothing can be sent. */
   canRetry?: boolean;
@@ -34,6 +38,7 @@ export default function MessageBubble({
   onRetry,
   canRetry = true,
   senderName,
+  senderAddress,
 }: MessageBubbleProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
@@ -154,6 +159,18 @@ export default function MessageBubble({
   const formatFee = (fee: number): string =>
     `${(fee / 1_000_000).toFixed(6)} VOI`;
 
+  const timestamp = (
+    <Text
+      style={[
+        styles.timestamp,
+        group && styles.groupTime,
+        isOwn ? styles.timestampOwn : styles.timestampOther,
+        isOwn && isFailed && styles.timestampFailed,
+      ]}
+    >
+      {formatTime(message.timestamp)}
+    </Text>
+  );
   return (
     <View
       style={[
@@ -164,7 +181,7 @@ export default function MessageBubble({
       {/* Failed message indicator with retry button */}
       {isFailed && isOwn && canRetry && (
         <TouchableOpacity
-          style={[styles.retryButton, group && styles.target]}
+          style={[styles.retryButton, styles.target]}
           onPress={handleRetry}
           activeOpacity={0.7}
           accessibilityRole="button"
@@ -175,84 +192,109 @@ export default function MessageBubble({
       )}
 
       <View style={[styles.bubbleWrapper, group && !isOwn && styles.received]}>
-        {group && !isOwn && (
-          <Text
-            style={styles.sender}
-            numberOfLines={enlarged ? undefined : 1}
-            ellipsizeMode="head"
-          >
-            {senderName}
-          </Text>
-        )}
-        <Pressable
-          accessibilityRole={
-            group
-              ? isConfirmed || (isFailed && canRetry)
-                ? 'button'
-                : 'text'
-              : undefined
-          }
-          accessibilityLabel={
-            group
-              ? `${senderName}: ${message.content}, ${message.unsettled ? 'unsettled' : message.status}, ${formatTime(message.timestamp)}`
-              : undefined
-          }
-          onPress={
-            group && isFailed && canRetry ? handleRetry : handleBubblePress
-          }
-          style={[
-            styles.bubble,
-            group && styles.targetBubble,
-            isOwn
-              ? [
-                  styles.bubbleOwn,
-                  {
-                    backgroundColor: isFailed
-                      ? errorColor
-                      : theme.colors.primary,
-                  },
-                ]
-              : [
-                  styles.bubbleOther,
-                  { backgroundColor: theme.colors.surface + 'E0' },
-                ],
-          ]}
-        >
-          <Text
+        <View style={[styles.bubbleRow, isOwn && styles.containerOwn]}>
+          {group && !isOwn && senderAddress && (
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+            >
+              <AccountAvatar
+                address={senderAddress}
+                size={32}
+                showActiveIndicator={false}
+                showRekeyIndicator={false}
+                useEnvoiAvatar={false}
+              />
+            </View>
+          )}
+          <Pressable
+            accessibilityRole={
+              group
+                ? isConfirmed || (isFailed && canRetry)
+                  ? 'button'
+                  : 'text'
+                : undefined
+            }
+            accessibilityLabel={
+              group
+                ? `${senderName}: ${message.content}, ${message.unsettled ? 'unsettled' : message.status}, ${formatTime(message.timestamp)}`
+                : undefined
+            }
+            onPress={
+              group && isFailed && canRetry ? handleRetry : handleBubblePress
+            }
             style={[
-              styles.messageText,
-              isOwn ? styles.messageTextOwn : styles.messageTextOther,
-              isOwn && isFailed && styles.messageTextFailed,
+              styles.bubble,
+              group && styles.groupBubble,
+              group && !isOwn && styles.incoming,
+              isOwn ? styles.bubbleOwn : styles.bubbleOther,
+              isOwn && isFailed && styles.failed,
             ]}
           >
-            {message.content}
-          </Text>
-          <View style={styles.footer}>
+            {isOwn ? (
+              !isFailed && (
+                <LinearGradient
+                  colors={theme.gradients.chat}
+                  style={StyleSheet.absoluteFill}
+                  pointerEvents="none"
+                />
+              )
+            ) : (
+              <GlassSurface
+                level={2}
+                noBlur
+                style={StyleSheet.absoluteFill}
+                pointerEvents="none"
+              />
+            )}
+            {group && (
+              <View style={styles.byline}>
+                <Text
+                  style={[
+                    styles.sender,
+                    isOwn && styles.messageTextOwn,
+                    isOwn && isFailed && styles.messageTextFailed,
+                  ]}
+                  numberOfLines={enlarged ? undefined : 1}
+                  ellipsizeMode="head"
+                >
+                  {senderName}
+                </Text>
+                {timestamp}
+              </View>
+            )}
             <Text
               style={[
-                styles.timestamp,
-                isOwn ? styles.timestampOwn : styles.timestampOther,
-                isOwn && isFailed && styles.timestampFailed,
+                styles.messageText,
+                isOwn ? styles.messageTextOwn : styles.messageTextOther,
+                isOwn && isFailed && styles.messageTextFailed,
               ]}
             >
-              {formatTime(message.timestamp)}
+              {message.content}
             </Text>
-            {renderStatusIcon()}
-          </View>
-          {isFailed && isOwn && (
-            <Text style={styles.failedText}>
-              Failed to send.{canRetry && ' Tap to retry.'}
-            </Text>
-          )}
-        </Pressable>
+            {(!group || isOwn) && (
+              <View style={styles.footer}>
+                {!group && timestamp}
+                {renderStatusIcon()}
+              </View>
+            )}
+            {isFailed && isOwn && (
+              <Text style={styles.failedText}>
+                Failed to send.{canRetry && ' Tap to retry.'}
+              </Text>
+            )}
+          </Pressable>
+        </View>
 
         {/* Details panel */}
         {showDetails && isConfirmed && (
-          <View
+          <GlassSurface
+            level={1}
+            noBlur
             style={[
               styles.detailsPanel,
+              group && !isOwn && styles.incomingDetails,
               isOwn ? styles.detailsPanelOwn : styles.detailsPanelOther,
-              { backgroundColor: theme.colors.surface + 'F0' },
             ]}
           >
             {/* Metadata */}
@@ -308,7 +350,7 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  group && styles.target,
+                  styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
                 accessibilityRole="button"
@@ -318,12 +360,12 @@ export default function MessageBubble({
                 <Ionicons
                   name="open-outline"
                   size={14}
-                  color={theme.colors.primary}
+                  color={theme.colors.primaryDark}
                 />
                 <Text
                   style={[
                     styles.detailsButtonText,
-                    { color: theme.colors.primary },
+                    { color: theme.colors.primaryDark },
                   ]}
                 >
                   Explorer
@@ -333,7 +375,7 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  group && styles.target,
+                  styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
                 accessibilityRole="button"
@@ -343,12 +385,12 @@ export default function MessageBubble({
                 <Ionicons
                   name="copy-outline"
                   size={14}
-                  color={theme.colors.primary}
+                  color={theme.colors.primaryDark}
                 />
                 <Text
                   style={[
                     styles.detailsButtonText,
-                    { color: theme.colors.primary },
+                    { color: theme.colors.primaryDark },
                   ]}
                 >
                   Copy TX ID
@@ -358,7 +400,7 @@ export default function MessageBubble({
               <TouchableOpacity
                 style={[
                   styles.detailsButton,
-                  group && styles.target,
+                  styles.target,
                   { backgroundColor: theme.colors.primary + '20' },
                 ]}
                 accessibilityRole="button"
@@ -368,19 +410,19 @@ export default function MessageBubble({
                 <Ionicons
                   name="document-outline"
                   size={14}
-                  color={theme.colors.primary}
+                  color={theme.colors.primaryDark}
                 />
                 <Text
                   style={[
                     styles.detailsButtonText,
-                    { color: theme.colors.primary },
+                    { color: theme.colors.primaryDark },
                   ]}
                 >
                   Copy Text
                 </Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </GlassSurface>
         )}
       </View>
     </View>
@@ -390,7 +432,7 @@ export default function MessageBubble({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      marginVertical: 2,
+      marginVertical: 5,
       paddingHorizontal: theme.spacing.md,
       flexDirection: 'row',
       alignItems: 'flex-start',
@@ -406,15 +448,25 @@ const createStyles = (theme: Theme) =>
       marginRight: theme.spacing.xs,
       marginTop: theme.spacing.xs,
     },
-    targetBubble: { minWidth: 44, minHeight: 44 },
-    received: { width: '80%', alignItems: 'flex-start' },
-    sender: {
-      ...theme.typography.caption,
-      maxWidth: '95%',
-      color: theme.colors.textSecondary,
-      marginLeft: theme.spacing.sm,
-      marginBottom: theme.spacing.xs,
+    bubbleRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+    groupBubble: { minWidth: 164 },
+    received: { width: '100%', maxWidth: '100%' },
+    incoming: { maxWidth: '80%' },
+    byline: {
+      flexDirection: 'row',
+      alignItems: 'baseline',
+      justifyContent: 'space-between',
+      gap: 8,
+      marginBottom: 3,
     },
+    sender: {
+      fontSize: 13,
+      fontWeight: '700',
+      flexShrink: 1,
+      color:
+        theme.mode === 'dark' ? theme.colors.primaryDark : theme.colors.primary,
+    },
+    groupTime: { fontSize: 11 },
     target: {
       minWidth: 44,
       minHeight: 44,
@@ -423,18 +475,20 @@ const createStyles = (theme: Theme) =>
     },
     bubbleWrapper: {
       maxWidth: '80%',
+      flexShrink: 1,
     },
     bubble: {
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
-      borderRadius: 18,
+      minWidth: 44,
+      minHeight: 44,
+      flexShrink: 1,
+      overflow: 'hidden',
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      borderRadius: 20,
     },
-    bubbleOwn: {
-      borderBottomRightRadius: 4,
-    },
-    bubbleOther: {
-      borderBottomLeftRadius: 4,
-    },
+    bubbleOwn: { borderBottomRightRadius: 5 },
+    bubbleOther: { borderBottomLeftRadius: 5 },
+    failed: { backgroundColor: theme.colors.error },
     messageText: {
       fontSize: 15,
       lineHeight: 20,
@@ -442,8 +496,7 @@ const createStyles = (theme: Theme) =>
     messageTextOwn: {
       color: theme.colors.buttonText,
     },
-    // A failed own message sits on the error colour, not on primary. Its small
-    // text uses the ink at full opacity: a faded ink falls under 4.5:1 there.
+    // Use full opacity on the error fill to keep small text readable.
     messageTextFailed: {
       color: theme.colors.onError,
     },
@@ -488,6 +541,7 @@ const createStyles = (theme: Theme) =>
     detailsPanelOwn: {
       borderTopRightRadius: 4,
     },
+    incomingDetails: { maxWidth: '80%', marginLeft: 40 },
     detailsPanelOther: {
       borderTopLeftRadius: 4,
     },

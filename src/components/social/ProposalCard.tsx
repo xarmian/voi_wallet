@@ -1,12 +1,14 @@
+import { SocialRowButton } from './SocialListRow';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { GlassSheet } from '@/components/common/GlassSheet';
+import { Ionicons } from '@/components/common/Ionicons';
+import { proposalStatusTone } from './proposalStatusTone';
 import { stripDappText } from '@/utils/dappText';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  KeyboardAvoidingView,
   Linking,
-  Modal,
-  Platform,
-  ScrollView,
+  ActivityIndicator,
   StyleSheet,
   Text,
   TextInput,
@@ -267,78 +269,146 @@ export function ProposalCard({
     expired: 'Expired',
     withdrawn: `Withdrawn. Approvals already given could still be used until ${clock.end}.`,
   }[status];
+  const tone = proposalStatusTone(status);
+  const approvals =
+    status === 'waiting' && synced && row.threshold !== undefined
+      ? `${synced.approvals.size} of ${row.threshold} approvals`
+      : undefined;
   return (
     <View style={styles.wrap}>
-      <View style={styles.card}>
-        <Text style={styles.muted}>{name(proposer)} proposed</Text>
-        {view.kind === 'change' ? (
-          <ChangeLines view={view} name={name} />
-        ) : (
-          <>
-            <Text style={styles.heading}>{paymentAmount(view, balance)}</Text>
-            {view.kind !== 'optIn' && (
-              <Text style={styles.body}>To {name(view.receiver)}</Text>
-            )}
-          </>
-        )}
-        {!!proposal.description && (
-          <Text style={styles.body}>
-            “{stripDappText(proposal.description)}”
-          </Text>
-        )}
-        <View style={styles.row}>
-          {row.members?.map(({ account }) => {
-            const credit = synced?.approvals.get(account);
-            const checked = !!credit || (account === address && approved);
-            const label = name(account) + (credit?.oldKey ? ' (old key)' : '');
-            return (
-              <View
-                key={account}
-                style={styles.member}
-                accessible
-                accessibilityLabel={
-                  label + (checked ? ', approved' : ', no approval')
-                }
-              >
-                <View style={!checked && styles.empty}>
-                  <AccountAvatar
-                    address={account}
-                    size={30}
-                    showActiveIndicator={false}
-                    showRekeyIndicator={false}
-                    useEnvoiAvatar={false}
-                  />
-                </View>
-                <Text style={styles.muted}>{label}</Text>
-                {checked && <Text style={styles.check}>✓</Text>}
+      <GlassSurface level={2} noBlur style={styles.card}>
+        <View style={[styles.content, tone === 'muted' && styles.dim]}>
+          <View style={styles.between}>
+            <Text style={[styles.muted, tone === 'muted' && styles.inactive]}>
+              {name(proposer)} proposed
+            </Text>
+            {status === 'waiting' && (
+              <View style={styles.inline}>
+                <Ionicons
+                  name="time-outline"
+                  size={16}
+                  color={styles.clock.color}
+                />
+                <Text style={styles.clock}>
+                  {proposal.window === 1 ? clock.countdown : clock.range}
+                </Text>
               </View>
-            );
-          })}
-        </View>
-        <Text style={styles.status}>{copy}</Text>
-        {status === 'changed' && view.kind === 'change' && (
-          <Text style={styles.body}>
-            {view.threshold[1]} of {view.size[1]} must approve
-          </Text>
-        )}
-        {local && delayed && (
-          <Text style={styles.muted}>Still waiting for the network...</Text>
-        )}
-        {local?.status === 'failed' && (
-          <Text style={styles.muted}>Note fee: {voi(local.maxFee)}</Text>
-        )}
-        {status === 'waiting' && (
-          <Text style={styles.muted}>
-            {proposal.window === 1 ? clock.countdown : clock.range}
-          </Text>
-        )}
-        {(open || status === 'sending' || status === 'sent') &&
-          reason === 'approved' && (
-            <Text style={styles.body}>{approvalCopy.approved}</Text>
+            )}
+          </View>
+          {view.kind === 'change' ? (
+            <ChangeLines view={view} name={name} />
+          ) : (
+            <>
+              <Text style={styles.heading}>{paymentAmount(view, balance)}</Text>
+              {view.kind !== 'optIn' && (
+                <Text style={styles.status}>To {name(view.receiver)}</Text>
+              )}
+            </>
           )}
-        {open && reason && reason !== 'approved' && (
-          <Text style={styles.body}>{approvalCopy[reason]}</Text>
-        )}
+          {!!proposal.description && (
+            <Text style={styles.body}>
+              “{stripDappText(proposal.description)}”
+            </Text>
+          )}
+          <View style={[styles.row, styles.members]}>
+            {row.members?.map(({ account }) => {
+              const credit = synced?.approvals.get(account);
+              const checked = !!credit || (account === address && approved);
+              const label =
+                name(account) + (credit?.oldKey ? ' (old key)' : '');
+              return (
+                <View
+                  key={account}
+                  style={styles.member}
+                  accessible
+                  accessibilityLabel={
+                    label + (checked ? ', approved' : ', no approval')
+                  }
+                >
+                  <View style={!checked && styles.empty}>
+                    <AccountAvatar
+                      address={account}
+                      size={30}
+                      showActiveIndicator={false}
+                      showRekeyIndicator={false}
+                      useEnvoiAvatar={false}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.muted,
+                      checked && styles.approved,
+                      tone === 'muted' && styles.inactive,
+                    ]}
+                  >
+                    {label}
+                  </Text>
+                  {checked && (
+                    <Ionicons
+                      name="checkmark"
+                      size={16}
+                      color={styles.clock.color}
+                    />
+                  )}
+                </View>
+              );
+            })}
+          </View>
+          <View style={styles.between}>
+            <View style={styles.inline}>
+              {tone === 'busy' && (
+                <ActivityIndicator size="small" color={styles.clock.color} />
+              )}
+              {tone === 'success' && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={18}
+                  color={styles.success.color}
+                />
+              )}
+              {tone === 'error' && (
+                <Ionicons
+                  name="close-circle"
+                  size={18}
+                  color={styles.error.color}
+                />
+              )}
+              {tone === 'muted' && (
+                <Ionicons
+                  name="remove-circle-outline"
+                  size={18}
+                  color={styles.muted.color}
+                />
+              )}
+              <Text style={[styles.status, tone === 'error' && styles.error]}>
+                {copy}
+              </Text>
+            </View>
+            {approvals && (
+              <Text style={styles.muted} accessibilityLabel={approvals}>
+                {approvals}
+              </Text>
+            )}
+          </View>
+          {status === 'changed' && view.kind === 'change' && (
+            <Text style={styles.body}>
+              {view.threshold[1]} of {view.size[1]} must approve
+            </Text>
+          )}
+          {local && delayed && (
+            <Text style={styles.muted}>Still waiting for the network...</Text>
+          )}
+          {local?.status === 'failed' && (
+            <Text style={styles.muted}>Note fee: {voi(local.maxFee)}</Text>
+          )}
+          {(open || status === 'sending' || status === 'sent') &&
+            reason === 'approved' && (
+              <Text style={styles.body}>{approvalCopy.approved}</Text>
+            )}
+          {open && reason && reason !== 'approved' && (
+            <Text style={styles.body}>{approvalCopy[reason]}</Text>
+          )}
+        </View>
         {actionable && (
           <View style={styles.row}>
             {status === 'changed' &&
@@ -366,7 +436,7 @@ export function ProposalCard({
             )}
             {(local?.status === 'failed' ||
               (local?.status === 'posting' && delayed)) && (
-              <GlassButton
+              <SocialRowButton
                 label="Discard"
                 variant="secondary"
                 onPress={() =>
@@ -376,6 +446,11 @@ export function ProposalCard({
             )}
             {synced && open && !reason && (
               <GlassButton
+                icon="checkmark"
+                iconPosition="right"
+                style={[styles.decision, pending && styles.longDecision]}
+                size="sm"
+                labelStyle={styles.decisionLabel}
                 label={pending ? 'Send approval again' : 'Approve'}
                 disabled={busy || synced.unconfirmedWithdraw}
                 onPress={() =>
@@ -388,8 +463,11 @@ export function ProposalCard({
               />
             )}
             {synced && open && !synced.rejects.has(address) && (
-              <GlassButton
+              <SocialRowButton
                 label="Reject"
+                size="sm"
+                style={styles.decision}
+                labelStyle={[styles.decisionLabel, styles.error]}
                 variant="secondary"
                 disabled={busy}
                 onPress={() => void prepare(false)}
@@ -398,6 +476,7 @@ export function ProposalCard({
             {canWithdraw && (
               <GlassButton
                 label="Withdraw"
+                fullWidth
                 variant="ghost"
                 disabled={busy}
                 onPress={() => void prepare(true)}
@@ -418,7 +497,7 @@ export function ProposalCard({
               />
             )}
             {status === 'sent' && (
-              <GlassButton
+              <SocialRowButton
                 label="View in explorer"
                 variant="secondary"
                 onPress={() =>
@@ -430,7 +509,7 @@ export function ProposalCard({
             )}
           </View>
         )}
-      </View>
+      </GlassSurface>
       {synced &&
         [...synced.rejects].map(([member, reply]) => (
           <Text style={styles.reply} key={member}>
@@ -439,51 +518,45 @@ export function ProposalCard({
           </Text>
         ))}
       {rejecting && open && (
-        <Modal
-          transparent
-          animationType="slide"
-          onRequestClose={() => setRejecting(false)}
+        <GlassSheet
+          visible={rejecting && open}
+          onClose={() => {
+            if (!busy) setRejecting(false);
+          }}
+          title="Reject proposal"
+          scrollable
+          keyboardAvoiding
         >
-          <KeyboardAvoidingView
-            style={styles.overlay}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          >
-            <ScrollView
-              style={styles.sheet}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.content}
-            >
-              <Text style={styles.heading}>Reject proposal</Text>
-              <Text style={styles.body}>Reason (optional)</Text>
-              <TextInput
-                accessibilityLabel="Reason (optional)"
-                style={styles.input}
-                multiline
-                editable={!busy}
-                value={text}
-                onChangeText={(value) => {
-                  if (byteCount(value) <= 140) setText(value);
-                }}
-              />
-              <Text style={styles.muted}>{count}/140 bytes</Text>
-              {quote && (
-                <Text style={styles.body}>Note fee: {voi(quote.fee)}</Text>
-              )}
-              <GlassButton
-                label="Send rejection"
-                loading={busy}
-                disabled={busy || quotedFee === undefined}
-                onPress={() => void respond()}
-              />
-              <GlassButton
-                label="Cancel"
-                variant="ghost"
-                disabled={busy}
-                onPress={() => setRejecting(false)}
-              />
-            </ScrollView>
-          </KeyboardAvoidingView>
-        </Modal>
+          <View style={styles.content}>
+            <Text style={styles.body}>Reason (optional)</Text>
+            <TextInput
+              accessibilityLabel="Reason (optional)"
+              style={styles.input}
+              multiline
+              editable={!busy}
+              value={text}
+              onChangeText={(value) => {
+                if (byteCount(value) <= 140) setText(value);
+              }}
+            />
+            <Text style={styles.muted}>{count}/140 bytes</Text>
+            {quote && (
+              <Text style={styles.body}>Note fee: {voi(quote.fee)}</Text>
+            )}
+            <GlassButton
+              label="Send rejection"
+              loading={busy}
+              disabled={busy || quotedFee === undefined}
+              onPress={() => void respond()}
+            />
+            <GlassButton
+              label="Cancel"
+              variant="ghost"
+              disabled={busy}
+              onPress={() => setRejecting(false)}
+            />
+          </View>
+        </GlassSheet>
       )}
     </View>
   );
@@ -492,21 +565,74 @@ const createStyles = (t: Theme) =>
   StyleSheet.create({
     wrap: { margin: t.spacing.md, gap: t.spacing.sm },
     card: {
-      padding: t.spacing.md,
-      gap: t.spacing.sm,
-      borderRadius: t.borderRadius.lg,
-      backgroundColor: t.colors.surface,
-      borderWidth: 1,
-      borderColor: t.colors.border,
+      paddingTop: 17,
+      paddingHorizontal: 19,
+      paddingBottom: 18,
+      borderRadius: 28,
+      gap: t.spacing.md,
     },
-    heading: { ...t.typography.heading3, color: t.colors.text },
-    status: { ...t.typography.body, color: t.colors.text, fontWeight: '700' },
-    body: { ...t.typography.body, color: t.colors.text },
+    content: { gap: t.spacing.sm },
+    dim: { opacity: 0.7 },
+    heading: {
+      ...t.typography.heading1,
+      fontSize: 30,
+      lineHeight: 36,
+      color: t.colors.text,
+    },
+    status: {
+      ...t.typography.body,
+      fontSize: 15,
+      color: t.colors.text,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    body: { ...t.typography.body, fontSize: 15, color: t.colors.text },
     muted: {
       ...t.typography.bodySmall,
+      fontSize: 13,
       color: t.colors.textMuted,
       flexShrink: 1,
     },
+    clock: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: t.mode === 'dark' ? t.colors.primaryDark : t.colors.primary,
+      flexShrink: 1,
+    },
+    approved: { color: t.colors.text, fontWeight: '700' },
+    success: { color: t.colors.success },
+    error: { color: t.colors.error },
+    // The parent opacity mutes the ink once for the whole card.
+    inactive: { color: t.colors.text },
+    between: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    inline: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      flexShrink: 1,
+    },
+    members: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: t.glassLevels[2].border,
+      paddingTop: 14,
+      marginTop: 6,
+      columnGap: 16,
+    },
+    decision: {
+      flex: 1,
+      paddingVertical: 8,
+      minWidth: 120,
+      minHeight: 44,
+      borderRadius: t.borderRadius.md,
+    },
+    longDecision: { minWidth: 200 },
+    decisionLabel: { fontWeight: '700', flexShrink: 1 },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -519,37 +645,21 @@ const createStyles = (t: Theme) =>
       gap: t.spacing.xs,
       maxWidth: '100%',
     },
-    check: { color: t.colors.primary, fontWeight: 'bold' },
-    empty: { opacity: 0.35 },
+    empty: { opacity: 0.4 },
     reply: {
       ...t.typography.bodySmall,
       color: t.colors.text,
       marginLeft: t.spacing.md,
       paddingLeft: t.spacing.sm,
       borderLeftWidth: 2,
-      borderColor: t.colors.border,
-    },
-    overlay: {
-      flex: 1,
-      backgroundColor: 'rgba(0,0,0,0.45)',
-      justifyContent: 'flex-end',
-    },
-    sheet: {
-      backgroundColor: t.colors.surface,
-      flexGrow: 0,
-      borderTopLeftRadius: t.borderRadius.lg,
-      borderTopRightRadius: t.borderRadius.lg,
-    },
-    content: {
-      padding: t.spacing.lg,
-      paddingBottom: t.spacing.xxl,
-      gap: t.spacing.md,
+      borderColor: t.glassLevels[2].border,
     },
     input: {
       ...t.typography.body,
       color: t.colors.text,
       borderWidth: 1,
-      borderColor: t.colors.border,
+      borderColor: t.glassLevels[1].border,
+      backgroundColor: t.glassLevels[1].fill,
       padding: t.spacing.sm,
       borderRadius: t.borderRadius.md,
       minHeight: 68,

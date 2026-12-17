@@ -123,3 +123,17 @@ it('does not close when what it says is touched', async () => {
   await fireEvent.press(view.getByText(ITEMS[0][0]));
   expect(onClose).not.toHaveBeenCalled();
 });
+
+it('presents the messaging title and dismissal button in a glass sheet', async () => {
+  const view = await open();
+  expect(
+    view.getByRole('header', { name: 'How Messaging Works' })
+  ).toBeTruthy();
+  expect(
+    around(view.getByText('Got it')).some(
+      ({ props }) => props.accessibilityViewIsModal
+    )
+  ).toBe(true);
+  await fireEvent.press(view.getByRole('button', { name: 'Got it' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

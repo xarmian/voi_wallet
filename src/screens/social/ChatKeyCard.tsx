@@ -1,6 +1,8 @@
+import { SocialRowButton } from '@/components/social/SocialListRow';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+
 import { GlassButton } from '@/components/common/GlassButton';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -78,7 +80,11 @@ export function ChatKeyCard({
   const { theme } = useTheme();
   return (
     // It is shown inside a list, where a BlurView must not be mounted.
-    <BlurredContainer borderRadius={theme.borderRadius.lg} disableBlur>
+    <GlassSurface
+      level={2}
+      style={{ borderRadius: theme.borderRadius.xl }}
+      noBlur
+    >
       <View style={styles.content}>
         <Text style={styles.title} accessibilityRole="header">
           {title}
@@ -89,7 +95,7 @@ export function ChatKeyCard({
           </Text>
         ))}
         {action === 'check' ? (
-          <GlassButton
+          <SocialRowButton
             variant="secondary"
             label="Check again"
             onPress={onCheckAgain}
@@ -105,7 +111,7 @@ export function ChatKeyCard({
           />
         )}
       </View>
-    </BlurredContainer>
+    </GlassSurface>
   );
 }
 
@@ -117,7 +123,7 @@ const createStyles = (theme: Theme) =>
     },
     title: {
       fontSize: 16,
-      fontWeight: '600',
+      fontWeight: '700',
       color: theme.colors.text,
     },
     text: {

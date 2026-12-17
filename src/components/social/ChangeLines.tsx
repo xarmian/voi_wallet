@@ -25,21 +25,21 @@ export function ChangeLines({
   return (
     <>
       {added.map((m) => (
-        <Text style={styles.name} key={m.account}>
+        <Text style={styles.change} key={m.account}>
           Add {name(m.account)}
         </Text>
       ))}
       {removed.map((m) => (
-        <Text style={styles.name} key={m.account}>
+        <Text style={styles.change} key={m.account}>
           Remove {name(m.account)}
         </Text>
       ))}
       {updated.map(({ after }) => (
-        <Text style={styles.name} key={after.account}>
+        <Text style={styles.change} key={after.account}>
           Update {name(after.account)}&apos;s key
         </Text>
       ))}
-      <Text style={styles.name}>
+      <Text style={styles.change}>
         Approvals needed: {old} of {before} → {k} of {n}
       </Text>
     </>

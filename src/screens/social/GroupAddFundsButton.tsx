@@ -10,6 +10,7 @@ export function GroupAddFundsButton({ group }: { group: string }) {
   return (
     <GlassButton
       label="Add funds"
+      icon="add"
       variant="secondary"
       onPress={() =>
         navigation

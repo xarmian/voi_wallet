@@ -1,5 +1,5 @@
 import React from 'react';
-import { View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 
@@ -25,7 +25,10 @@ export function GroupAvatar({
     0
   );
   return (
-    <View
+    <LinearGradient
+      colors={[colors.buttonText + '35', colors.buttonText + '00']}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
       style={{
         width: size,
         height: size,
@@ -36,6 +39,6 @@ export function GroupAvatar({
       }}
     >
       <Ionicons name="people" size={size / 2} color={colors.text} />
-    </View>
+    </LinearGradient>
   );
 }

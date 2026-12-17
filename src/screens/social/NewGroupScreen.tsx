@@ -13,7 +13,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import AccountAvatar from '@/components/account/AccountAvatar';
+
 import { GlassButton } from '@/components/common/GlassButton';
 import { Ionicons } from '@/components/common/Ionicons';
 import { NameSearchFailed } from '@/components/common/NameSearchFailed';
@@ -106,10 +108,7 @@ function Draft({
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={styles.content}
           >
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
+            <GlassSurface level={2} style={styles.section}>
               <Text style={styles.name}>Group name</Text>
               <TextInput
                 accessibilityLabel="Group name"
@@ -134,36 +133,33 @@ function Draft({
                     : 'Use letters, numbers or emoji.'}
                 </Text>
               )}
-            </BlurredContainer>
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
+            </GlassSurface>
+            <GlassSurface level={2} style={styles.section}>
               <Text style={styles.name}>How many must approve?</Text>
               <ApprovalStepper k={k} n={n} setEdited={setEdited} busy={busy} />
               <Text
                 style={styles.detail}
               >{`${k} of ${n} people must approve anything the group does with its funds. Members can change this later, if enough of them approve.`}</Text>
               {k === n && (
-                <Text style={styles.warning}>
+                <GroupWarning>
                   {
                     "Everyone must approve. If one person loses their key, the group's funds are locked for good."
                   }
-                </Text>
+                </GroupWarning>
               )}
               {k === 1 && (
-                <Text style={styles.warning}>
+                <GroupWarning>
                   Any one person can act for the group alone.
-                </Text>
+                </GroupWarning>
               )}
-            </BlurredContainer>
+            </GlassSurface>
             <Text style={styles.detail}>
               Everyone you invite can read this chat from the start, even before
               they join. Who is in the group is visible on the blockchain.
             </Text>
-            <Text style={styles.warning}>
+            <GroupWarning>
               {'Funds in a group move only when enough members approve.'}
-            </Text>
+            </GroupWarning>
             <Fee
               account={account.address}
               count={n}
@@ -281,10 +277,12 @@ function Picker({
           : undefined);
   const results = (
     <>
-      {options.map((option) => {
+      {options.map((option, index) => {
         const person = people.find((p) => p.address === option.address);
         return (
           <RecipientRow
+            first={index === 0}
+            last={index === options.length - 1}
             group
             key={option.address}
             recipient={option}
@@ -333,28 +331,39 @@ function Picker({
                 accessibilityHint={
                   person.reason ?? (person.checking ? 'Checking' : 'Ready')
                 }
-                style={styles.chip}
+                style={styles.chipTarget}
                 onPress={() => remove(person.address)}
               >
-                {person.checking ? (
-                  <ActivityIndicator size="small" />
-                ) : (
-                  <Ionicons
-                    name={person.reason ? 'alert-circle' : 'checkmark-circle'}
-                    size={18}
-                    color={
-                      person.reason ? theme.colors.error : theme.colors.primary
-                    }
+                <GlassSurface level={1} noBlur style={styles.chip}>
+                  <AccountAvatar
+                    address={person.address}
+                    size={24}
+                    showActiveIndicator={false}
+                    showRekeyIndicator={false}
+                    useEnvoiAvatar={false}
                   />
-                )}
-                <Text style={styles.chipText}>{person.name}</Text>
-                <Ionicons name="close" size={18} color={theme.colors.text} />
+                  {person.checking ? (
+                    <ActivityIndicator size="small" />
+                  ) : (
+                    <Ionicons
+                      name={person.reason ? 'alert-circle' : 'checkmark-circle'}
+                      size={18}
+                      color={
+                        person.reason
+                          ? theme.colors.error
+                          : theme.colors.primary
+                      }
+                    />
+                  )}
+                  <Text style={styles.chipText}>{person.name}</Text>
+                  <Ionicons name="close" size={18} color={theme.colors.text} />
+                </GlassSurface>
               </TouchableOpacity>
             ))}
           </View>
         )}
         {!query && !!options.length && (
-          <Text style={styles.section}>Friends</Text>
+          <Text style={styles.sectionLabel}>Friends</Text>
         )}
         {!query && results}
       </ScrollView>
@@ -366,9 +375,11 @@ function Picker({
             key={problem}
             contentContainerStyle={styles.noticeContent}
           >
-            <Text accessibilityLiveRegion="polite" style={styles.center}>
-              {problem}
-            </Text>
+            <GlassSurface level={2} style={styles.banner}>
+              <Text accessibilityLiveRegion="polite" style={styles.center}>
+                {problem}
+              </Text>
+            </GlassSurface>
             {blocking?.error?.reason === 'failed' && (
               <GlassButton
                 variant="secondary"
@@ -406,20 +417,28 @@ function Picker({
   );
 }
 
+function GroupWarning({ children }: { children: React.ReactNode }) {
+  const styles = useThemedStyles(createStyles);
+  return (
+    <GlassSurface level={2} style={styles.banner}>
+      <View style={styles.row}>
+        <Ionicons
+          name="warning-outline"
+          color={styles.bannerText.color}
+          size={20}
+        />
+        <Text style={styles.bannerText}>{children}</Text>
+      </View>
+    </GlassSurface>
+  );
+}
+
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     ...groupStyles(theme),
-    card: { padding: theme.spacing.md, gap: theme.spacing.sm },
-    input: {
-      ...theme.typography.body,
-      color: theme.colors.text,
-      minHeight: 44,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.colors.border,
-    },
     validation: { ...theme.typography.bodySmall, color: theme.colors.error },
     list: { padding: theme.spacing.md },
-    section: {
+    sectionLabel: {
       ...theme.typography.caption,
       color: theme.colors.textMuted,
       fontWeight: '600',
@@ -432,13 +451,13 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
       marginBottom: theme.spacing.md,
     },
+    chipTarget: { maxWidth: '100%', minHeight: 44, minWidth: 44 },
     chip: {
       flexDirection: 'row',
       alignItems: 'center',
       minHeight: 44,
       maxWidth: '100%',
-      borderRadius: theme.borderRadius.lg,
-      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.pill,
       gap: theme.spacing.xs,
       paddingHorizontal: theme.spacing.sm,
     },
