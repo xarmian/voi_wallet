@@ -20,6 +20,10 @@ const mockParams = {
   fromAccount: { address: makeAddress(1) },
 };
 
+let mockMessagingEnabled = true;
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => mockMessagingEnabled,
+}));
 let mockSession: number | null = 1;
 jest.mock('@/screens/social/useMessagingSession', () => ({
   useMessagingSession: () => mockSession,
@@ -120,6 +124,7 @@ const member = {
 
 beforeEach(() => {
   mockSession = 1;
+  mockMessagingEnabled = true;
   mockParams.networkId = VOI;
   useGroupsStore.setState({ groups: {} });
 });
@@ -208,6 +213,16 @@ it('refreshes an unmatched address on another network and warns when it matches'
   expect(view.queryByText('Group')).toBeNull();
   expect(refresh).toHaveBeenCalledTimes(1);
 });
+
+it.each([VOI, ALGO])(
+  'does not refresh groups on %s while messaging is turned off',
+  async (network) => {
+    mockMessagingEnabled = false;
+    mockParams.networkId = network;
+    await render(<TransactionConfirmationScreen />);
+    expect(refresh).not.toHaveBeenCalled();
+  }
+);
 
 it.each([VOI, ALGO])(
   'refreshes an unmatched address once per unlocked session on %s',

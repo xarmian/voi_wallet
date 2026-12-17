@@ -268,6 +268,10 @@ jest.mock('@/components/account/AddAccountModal', () => ({
   __esModule: true,
   default: () => null,
 }));
+let mockMessagingEnabled = true;
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => mockMessagingEnabled,
+}));
 const mockRecipientPicker = jest.fn((_props: { showGroups?: boolean }) => null);
 jest.mock('@/components/account/AccountRecipientModal', () => ({
   __esModule: true,
@@ -407,6 +411,19 @@ it('offers Groups only on the messaging network', async () => {
   expect(mockRecipientPicker).toHaveBeenLastCalledWith(
     expect.objectContaining({ showGroups: false })
   );
+});
+
+it('offers no Groups while messaging is turned off', async () => {
+  mockMessagingEnabled = false;
+  try {
+    await render(<SendScreen />);
+    await settle();
+    expect(mockRecipientPicker).toHaveBeenLastCalledWith(
+      expect.objectContaining({ showGroups: false })
+    );
+  } finally {
+    mockMessagingEnabled = true;
+  }
 });
 
 describe('SendScreen native minimum-balance math (TASK-239)', () => {

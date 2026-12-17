@@ -98,6 +98,9 @@ jest.mock('@/store/groupsStore', () => {
       ),
   };
 });
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => true,
+}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
   useCurrentNetworkConfig: () => ({}),

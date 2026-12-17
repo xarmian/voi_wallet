@@ -170,6 +170,9 @@ jest.mock('@/store/walletStore', () => ({
   ) => selector({ loadAccountBalance: mockLoadAccountBalance }),
 }));
 
+jest.mock('@/store/experimentalStore', () => ({
+  useIsMessagingEnabled: () => true,
+}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => mockCurrentNetwork,
   useCurrentNetworkConfig: () => mockNetworkConfigs[mockCurrentNetwork],

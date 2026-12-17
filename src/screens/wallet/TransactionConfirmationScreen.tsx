@@ -38,6 +38,7 @@ import { useRecipientGroup } from '@/hooks/useRecipientGroup';
 import { useMessagingSession } from '@/screens/social/useMessagingSession';
 import { useGroupsStore } from '@/store/groupsStore';
 import { useCurrentNetwork } from '@/store/networkStore';
+import { useIsMessagingEnabled } from '@/store/experimentalStore';
 import { parseAmountToBaseUnits } from '@/utils/bigint';
 import {
   toErrorAlert,
@@ -109,10 +110,13 @@ export default function TransactionConfirmationScreen() {
   }
 
   const session = useMessagingSession();
+  // Groups are part of messaging, which is behind an experimental flag.
+  const messagingEnabled = useIsMessagingEnabled();
   const refreshedSession = React.useRef<number | null>(null);
   useEffect(() => {
     if (
       recipientGroup ||
+      !messagingEnabled ||
       session === null ||
       refreshedSession.current === session
     )
@@ -122,7 +126,7 @@ export default function TransactionConfirmationScreen() {
       .getState()
       .refresh()
       .catch(() => {});
-  }, [recipientGroup, session]);
+  }, [recipientGroup, messagingEnabled, session]);
 
   const [envoiProfile, setEnvoiProfile] = useState<EnvoiNameInfo | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
