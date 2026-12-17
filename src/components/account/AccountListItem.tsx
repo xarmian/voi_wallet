@@ -9,6 +9,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import {
+  FIT_ONE_LINE,
+  useEnlargedText,
+  wordFitMultiplier,
+  WRAPPED_ROW_ITEM,
+} from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -70,6 +76,8 @@ export default function AccountListItem({
 }: AccountListItemProps) {
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
+  const enlarged = useEnlargedText();
+  const [nameWidth, setNameWidth] = useState(0);
   const setActiveAccount = useWalletStore((state) => state.setActiveAccount);
   const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
   const accountBalanceData = useAccountBalance(account.id);
@@ -258,6 +266,7 @@ export default function AccountListItem({
     }
   };
 
+  const name = account.label || 'Account';
   const typeLabel = getAccountTypeLabel(account);
   const amountText = formatBalance(displayBalance);
   const balanceText =
@@ -274,7 +283,7 @@ export default function AccountListItem({
   // labels as if the row performed them. Name the row from what it shows and
   // expose the nested buttons as custom actions instead.
   const rowAccessibilityLabel = [
-    account.label || 'Account',
+    name,
     typeLabel,
     formatAddress(account.address),
     hideBalance ? '' : balanceText,
@@ -317,7 +326,11 @@ export default function AccountListItem({
       accessibilityActions={rowAccessibilityActions}
       onAccessibilityAction={handleAccessibilityAction}
     >
-      <View style={styles.content}>
+      <View
+        style={
+          enlarged ? [styles.content, styles.wrappedContent] : styles.content
+        }
+      >
         <AccountAvatar
           address={account.address}
           size={40}
@@ -327,31 +340,71 @@ export default function AccountListItem({
         />
 
         <View style={styles.accountInfo}>
-          <View style={styles.nameRow}>
+          <View
+            style={enlarged ? styles.stackedName : styles.nameRow}
+            onLayout={
+              enlarged
+                ? (event) => setNameWidth(event.nativeEvent.layout.width)
+                : undefined
+            }
+          >
             <Text
-              style={[styles.accountName, isActive && styles.activeText]}
-              numberOfLines={1}
+              style={[
+                enlarged
+                  ? [styles.accountName, styles.wrappedName]
+                  : styles.accountName,
+                isActive && styles.activeText,
+              ]}
+              numberOfLines={enlarged ? undefined : 1}
+              maxFontSizeMultiplier={
+                enlarged
+                  ? wordFitMultiplier(
+                      name,
+                      styles.accountName.fontSize,
+                      nameWidth
+                    )
+                  : undefined
+              }
             >
-              {account.label || 'Account'}
+              {name}
             </Text>
-            {typeLabel && <Text style={styles.typeLabel}>{typeLabel}</Text>}
+            {typeLabel && (
+              <Text
+                style={
+                  enlarged
+                    ? [styles.typeLabel, styles.stackedType]
+                    : styles.typeLabel
+                }
+              >
+                {typeLabel}
+              </Text>
+            )}
           </View>
           <Text
             style={[
               styles.accountAddress,
               isActive && styles.activeAddressText,
             ]}
-            numberOfLines={1}
+            {...(enlarged ? FIT_ONE_LINE : { numberOfLines: 1 })}
           >
             {formatAddress(account.address)}
           </Text>
         </View>
 
-        <View style={styles.balanceContainer}>
+        <View
+          style={
+            enlarged
+              ? [styles.balanceContainer, styles.wrappedBalance]
+              : styles.balanceContainer
+          }
+        >
           {!hideBalance && (
             <View style={styles.balanceRow}>
               {isBalanceUpdating && <BalanceRefreshIndicator />}
-              <Text style={[styles.balance, isActive && styles.activeText]}>
+              <Text
+                style={[styles.balance, isActive && styles.activeText]}
+                {...(enlarged && FIT_ONE_LINE)}
+              >
                 {balanceText}
               </Text>
             </View>
@@ -421,6 +474,9 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
     },
+    wrappedContent: {
+      flexWrap: 'wrap',
+    },
     accountInfo: {
       flex: 1,
       marginLeft: theme.spacing.sm + 4,
@@ -430,6 +486,17 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: theme.spacing.xs,
+    },
+    stackedName: {
+      flexDirection: 'column',
+      marginBottom: theme.spacing.xs,
+    },
+    wrappedName: {
+      flex: 0,
+    },
+    stackedType: {
+      alignSelf: 'flex-start',
+      marginLeft: 0,
     },
     accountName: {
       fontSize: 16,
@@ -469,6 +536,11 @@ const createStyles = (theme: Theme) =>
     },
     balanceContainer: {
       alignItems: 'flex-end',
+    },
+    wrappedBalance: {
+      ...WRAPPED_ROW_ITEM,
+      width: '100%',
+      marginTop: theme.spacing.xs,
     },
     balanceRow: {
       flexDirection: 'row',
