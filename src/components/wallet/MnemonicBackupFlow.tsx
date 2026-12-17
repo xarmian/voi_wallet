@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Alert,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -13,6 +14,7 @@ import * as Clipboard from 'expo-clipboard';
 import MnemonicDisplay from './MnemonicDisplay';
 import MnemonicVerification from './MnemonicVerification';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import {
   scheduleClipboardClear,
@@ -59,6 +61,8 @@ export default function MnemonicBackupFlow({
   const [hasCopied, setHasCopied] = useState(false);
   const [isVerificationStep, setIsVerificationStep] = useState(false);
   const { theme } = useTheme();
+  const enlarged = useEnlargedText();
+  const { width } = useWindowDimensions();
   const clipboardClearRef = useRef<ClipboardClearHandle | null>(null);
   const mountedRef = useRef(true);
   // Monotonic per-copy token: only the latest tap's continuation is allowed to
@@ -259,6 +263,11 @@ export default function MnemonicBackupFlow({
   }
 
   // Main backup flow UI
+  const titleWidth =
+    width -
+    2 * styles.header.paddingHorizontal -
+    styles.placeholder.width -
+    (onBack ? 24 + 2 * styles.backButton.padding : 0);
   return (
     <SafeAreaView
       style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -287,7 +296,23 @@ export default function MnemonicBackupFlow({
             />
           </TouchableOpacity>
         )}
-        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+        <Text
+          style={[
+            enlarged
+              ? [styles.headerTitle, styles.shrinkTitle]
+              : styles.headerTitle,
+            { color: theme.colors.text },
+          ]}
+          maxFontSizeMultiplier={
+            enlarged
+              ? wordFitMultiplier(
+                  title,
+                  styles.headerTitle.fontSize,
+                  titleWidth
+                )
+              : undefined
+          }
+        >
           {title}
         </Text>
         <View style={styles.placeholder} />
@@ -401,6 +426,9 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
+  },
+  shrinkTitle: {
+    flexShrink: 1,
   },
   placeholder: {
     width: 40,

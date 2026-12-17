@@ -1,5 +1,12 @@
 import React, { useCallback } from 'react';
-import { View, Text, StyleSheet, Pressable, ScrollView } from 'react-native';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Pressable,
+  ScrollView,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,6 +20,7 @@ import Animated, {
 import { RootStackParamList } from '@/navigation/AppNavigator';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassCard } from '@/components/common/GlassCard';
@@ -47,11 +55,11 @@ function OptionCardWithAnimation({
   const translateY = useSharedValue(20);
 
   const handlePressIn = useCallback(() => {
-    scale.value = withSpring(0.97, springConfigs.snappy);
+    scale.set(withSpring(0.97, springConfigs.snappy));
   }, [scale]);
 
   const handlePressOut = useCallback(() => {
-    scale.value = withSpring(1, springConfigs.snappy);
+    scale.set(withSpring(1, springConfigs.snappy));
   }, [scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -120,9 +128,13 @@ interface Props {
   navigation: OnboardingScreenNavigationProp;
 }
 
+const WELCOME_TITLE = 'Welcome to Voi Wallet';
+
 export default function OnboardingScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
+  const { width } = useWindowDimensions();
 
   // Header entrance animation
   const headerOpacity = useSharedValue(0);
@@ -134,11 +146,13 @@ export default function OnboardingScreen({ navigation }: Props) {
   }));
 
   React.useEffect(() => {
-    headerOpacity.value = withTiming(1, {
-      duration: 500,
-      easing: Easing.out(Easing.ease),
-    });
-    headerTranslateY.value = withSpring(0, springConfigs.smooth);
+    headerOpacity.set(
+      withTiming(1, {
+        duration: 500,
+        easing: Easing.out(Easing.ease),
+      })
+    );
+    headerTranslateY.set(withSpring(0, springConfigs.smooth));
   }, [headerOpacity, headerTranslateY]);
 
   const accountOptions = [
@@ -191,8 +205,19 @@ export default function OnboardingScreen({ navigation }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <Animated.View style={[styles.header, headerAnimatedStyle]}>
-            <Text style={[styles.title, { color: theme.colors.text }]}>
-              Welcome to Voi Wallet
+            <Text
+              style={[styles.title, { color: theme.colors.text }]}
+              maxFontSizeMultiplier={
+                enlarged
+                  ? wordFitMultiplier(
+                      WELCOME_TITLE,
+                      styles.title.fontSize,
+                      width - 2 * styles.content.padding
+                    )
+                  : undefined
+              }
+            >
+              {WELCOME_TITLE}
             </Text>
             <Text style={[styles.subtitle, { color: theme.colors.textMuted }]}>
               Your secure gateway to the Voi Network. Choose how you want to get

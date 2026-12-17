@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
-import { Alert, View, Text, StyleSheet, Platform } from 'react-native';
+import {
+  Alert,
+  View,
+  Text,
+  StyleSheet,
+  Platform,
+  useWindowDimensions,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -13,6 +20,7 @@ import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -28,9 +36,13 @@ interface Props {
   navigation: CreateWalletScreenNavigationProp;
 }
 
+const RECOVERY_TITLE = 'Your Recovery Phrase';
+
 export default function CreateWalletScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const enlarged = useEnlargedText();
+  const { width } = useWindowDimensions();
 
   // Block OS screenshots / screen recordings while the new wallet's recovery
   // phrase is displayed (no-op on the web/extension target).
@@ -155,8 +167,19 @@ export default function CreateWalletScreen({ navigation }: Props) {
             />
           ) : (
             <>
-              <Text style={[styles.title, { color: theme.colors.text }]}>
-                Your Recovery Phrase
+              <Text
+                style={[styles.title, { color: theme.colors.text }]}
+                maxFontSizeMultiplier={
+                  enlarged
+                    ? wordFitMultiplier(
+                        RECOVERY_TITLE,
+                        styles.title.fontSize,
+                        width - 2 * styles.content.padding
+                      )
+                    : undefined
+                }
+              >
+                {RECOVERY_TITLE}
               </Text>
               <Text
                 style={[styles.subtitle, { color: theme.colors.textMuted }]}
