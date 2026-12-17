@@ -448,6 +448,7 @@ export default function TransactionConfirmationScreen() {
             accessibilityLabel="Confirm & Send"
             style={styles.confirmButton}
             onConfirm={handleConfirm}
+            holdKey={params}
             disabled={params.assetType === 'arc200' && !group}
           >
             <Text style={styles.confirmButtonText}>Confirm & Send</Text>

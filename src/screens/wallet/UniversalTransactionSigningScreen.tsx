@@ -2206,6 +2206,7 @@ export function TransactionReview({
                 signDisabled && styles.buttonDisabled,
               ]}
               onConfirm={handleApprove}
+              holdKey={walletConnect?.requestKey ?? transactions}
               disabled={signDisabled}
             >
               {enlarged && signLabel !== longestSignLabel ? (

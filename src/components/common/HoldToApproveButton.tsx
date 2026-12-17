@@ -2,11 +2,12 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
   type AccessibilityState,
+  type GestureResponderEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -23,6 +24,7 @@ import { Ionicons } from './Ionicons';
 
 interface HoldToApproveButtonProps {
   onConfirm: () => void;
+  holdKey?: unknown;
   disabled?: boolean;
   children: React.ReactNode;
   accessibilityLabel: string;
@@ -36,6 +38,7 @@ const hint = 'Hold to approve';
 
 export function HoldToApproveButton({
   onConfirm,
+  holdKey,
   disabled = false,
   children,
   accessibilityLabel,
@@ -55,9 +58,10 @@ export function HoldToApproveButton({
   );
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pressing = useRef(false);
+  const touchPending = useRef(false);
   const confirm = useRef(onConfirm);
 
-  // A review can change while the finger stays down.
+  // Keep the latest handler without restarting a hold on the same request.
   useLayoutEffect(() => {
     confirm.current = onConfirm;
   }, [onConfirm]);
@@ -72,10 +76,11 @@ export function HoldToApproveButton({
       cancelAnimation(progress);
       progress.set(0);
     };
-  }, [disabled, progress]);
+  }, [disabled, holdKey, progress]);
 
   const start = () => {
     if (disabled || pressing.current) return;
+    touchPending.current = true;
     pressing.current = true;
     clearTimeout(hintTimer.current);
     setShowHint(false);
@@ -114,22 +119,39 @@ export function HoldToApproveButton({
     return onConfirm();
   };
 
+  const pressOut = () => {
+    release();
+    // A touch can dispatch press immediately after press-out. A canceled
+    // touch sends no press, so let the next keyboard click through.
+    queueMicrotask(() => {
+      if (!pressing.current) touchPending.current = false;
+    });
+  };
+
+  const press = (event: GestureResponderEvent) => {
+    if (touchPending.current || event?.nativeEvent?.touches) {
+      touchPending.current = false;
+      return release();
+    }
+    return activate();
+  };
+
   return (
-    <TouchableOpacity
+    <Pressable
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ ...accessibilityState, disabled }}
       accessibilityHint="Press and hold to approve"
       accessibilityActions={[{ name: 'activate' }]}
+      onAccessibilityTap={activate}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'activate') return activate();
       }}
-      activeOpacity={1}
       disabled={disabled}
       onPressIn={web ? undefined : start}
-      onPressOut={web ? undefined : release}
-      onPress={web ? activate : release}
+      onPressOut={web ? undefined : pressOut}
+      onPress={web ? activate : press}
       style={[
         styles.button,
         {
@@ -168,7 +190,7 @@ export function HoldToApproveButton({
           </Text>
         </View>
       )}
-    </TouchableOpacity>
+    </Pressable>
   );
 }
 

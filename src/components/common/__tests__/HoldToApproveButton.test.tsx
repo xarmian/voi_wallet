@@ -27,12 +27,13 @@ jest.mock('react-native-reanimated', () => {
 });
 
 const confirm = jest.fn();
-const button = (disabled = false) => (
+const button = (disabled = false, holdKey?: unknown, onConfirm = confirm) => (
   <HoldToApproveButton
     testID="approval"
     accessibilityLabel="Sign"
     accessibilityState={{ disabled, busy: disabled }}
-    onConfirm={confirm}
+    onConfirm={onConfirm}
+    holdKey={holdKey}
     disabled={disabled}
   >
     <Text>Sign</Text>
@@ -160,4 +161,89 @@ it('does not repeat an activation when the pending hold would finish', async () 
   await advance(950);
   await fireEvent(target(), 'pressOut');
   expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('handles an accessibility tap on the native view once', async () => {
+  await render(button());
+  expect(target().props.onAccessibilityTap).toEqual(expect.any(Function));
+  await fireEvent(target(), 'accessibilityTap');
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('ignores an accessibility tap while disabled', async () => {
+  await render(button(true));
+  await fireEvent(target(), 'accessibilityTap');
+  expect(confirm).not.toHaveBeenCalled();
+});
+
+it('confirms only once when an accessibility tap completes a pending hold', async () => {
+  await render(button());
+  await fireEvent(target(), 'pressIn');
+  await advance(500);
+  await fireEvent(target(), 'accessibilityTap');
+  expect(confirm).toHaveBeenCalledTimes(1);
+  await advance(950);
+  await fireEvent(target(), 'pressOut');
+  await fireEvent(target(), 'press');
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('confirms a native keyboard press without a preceding press-in', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await render(button());
+  await fireEvent(target(), 'press');
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('accepts a keyboard click after a canceled touch with no press', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await render(button());
+  await fireEvent(target(), 'pressIn');
+  await fireEvent(target(), 'pressOut');
+  await advance(1);
+  await fireEvent(target(), 'click', { nativeEvent: {} });
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it.each(['before', 'after'])(
+  'treats a short touch press %s press-out as an early release',
+  async (order) => {
+    await render(button());
+    await fireEvent(target(), 'pressIn');
+    await advance(500);
+    if (order === 'after') await fireEvent(target(), 'pressOut');
+    await fireEvent(target(), 'press');
+    expect(screen.getByText('Hold to approve')).toBeTruthy();
+    await advance(950);
+    expect(confirm).not.toHaveBeenCalled();
+  }
+);
+
+it('cancels a hold when the request changes and accepts a fresh hold', async () => {
+  const view = await render(button(false, 'first'));
+  await fireEvent(target(), 'pressIn');
+  await advance(500);
+  await view.rerender(button(false, 'second'));
+  await advance(950);
+  expect(confirm).not.toHaveBeenCalled();
+  await fireEvent(target(), 'pressOut');
+  await fireEvent(target(), 'press');
+  expect(confirm).not.toHaveBeenCalled();
+  await fireEvent(target(), 'pressIn');
+  await advance(950);
+  expect(confirm).toHaveBeenCalledTimes(1);
+});
+
+it('uses the latest handler at 950 ms for the same request', async () => {
+  const holdKey = {};
+  const latest = jest.fn();
+  const view = await render(button(false, holdKey));
+  await fireEvent(target(), 'pressIn');
+  await advance(500);
+  await view.rerender(button(false, holdKey, latest));
+  await advance(449);
+  expect(latest).not.toHaveBeenCalled();
+  await advance(1);
+  expect(latest).toHaveBeenCalledTimes(1);
+  expect(confirm).not.toHaveBeenCalled();
 });
