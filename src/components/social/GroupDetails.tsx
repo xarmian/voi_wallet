@@ -172,7 +172,7 @@ export const groupStyles = (theme: Theme) =>
     warning: {
       ...theme.typography.bodySmall,
       color: theme.colors.text,
-      backgroundColor: theme.glassLevels[2].fill,
+      backgroundColor: theme.colors.warningLight,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
       padding: theme.spacing.md,
