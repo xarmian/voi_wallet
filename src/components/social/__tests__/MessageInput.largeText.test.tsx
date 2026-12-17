@@ -2,7 +2,7 @@ import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { MAX_GROUP_TEXT_BYTES } from '@/services/messaging/groups/types';
-import { MAX_MESSAGE_LENGTH } from '@/services/messaging/types';
+import { MAX_MESSAGE_BYTES } from '@/services/messaging/types';
 import MessageInput, {
   COMPOSER_MAX_FONT_SCALE,
   FEE_LINE_MAX_FONT_SCALE,
@@ -84,9 +84,9 @@ describe.each([
     const fee = view.getByText("Couldn't check the message fee.");
     const retry = view.getByText('Try again');
     const input = view.getByPlaceholderText('Type a message...');
-    const length = MAX_MESSAGE_LENGTH - 99;
+    const length = MAX_MESSAGE_BYTES - 99;
     await fireEvent.changeText(input, 'a'.repeat(length));
-    const counter = view.getByText(`${length}/${MAX_MESSAGE_LENGTH}`);
+    const counter = view.getByText('99 bytes left');
     expect(fee.props.maxFontSizeMultiplier).toBe(feeScale);
     expect(retry.props.maxFontSizeMultiplier).toBe(feeScale);
     expect(input.props.maxFontSizeMultiplier).toBe(composerScale);

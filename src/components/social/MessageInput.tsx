@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
-import { MAX_MESSAGE_LENGTH } from '@/services/messaging/types';
+import { MAX_MESSAGE_BYTES } from '@/services/messaging/types';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import { formatMessageFee, type MessageFee } from './messageFee';
 
@@ -226,6 +226,7 @@ interface MessageInputProps {
   isSending: boolean;
   /** Nothing can be sent until it is known. */
   fee: MessageFee;
+  feeFor?: (text: string) => bigint;
   /** Not given while another retry on the screen covers the fee. */
   onRetryFee?: () => void;
   disabled?: boolean;
@@ -239,6 +240,7 @@ export default function MessageInput({
   onSend,
   isSending,
   fee,
+  feeFor,
   onRetryFee,
   disabled = false,
   onInfoPress,
@@ -254,14 +256,24 @@ export default function MessageInput({
   const [selectedCategory, setSelectedCategory] = useState(0);
   const inputRef = useRef<TextInputInstance>(null);
 
+  const feeNotice = useMemo(() => {
+    if (feeNote !== undefined) return feeNote;
+    if (fee === 'checking') return 'Checking the message fee...';
+    if (fee === 'unavailable') return "Couldn't check the message fee.";
+    const draftFee = feeFor?.(message) ?? fee;
+    return draftFee > fee
+      ? `This message costs ${formatMessageFee(draftFee)}`
+      : `Each message costs ${formatMessageFee(fee)}`;
+  }, [fee, feeNote, feeFor, message]);
+
   const canSend =
     message.trim().length > 0 &&
     !isSending &&
     !disabled &&
     typeof fee === 'bigint';
-  const remaining =
-    (limit?.max ?? MAX_MESSAGE_LENGTH) -
-    (limit ? limit.measure(message) : message.length);
+  const remaining = limit
+    ? limit.max - limit.measure(message)
+    : MAX_MESSAGE_BYTES - new TextEncoder().encode(message).length;
   const isOverLimit = remaining < 0;
   const showCharCounter = remaining < 100;
 
@@ -301,12 +313,7 @@ export default function MessageInput({
           style={[styles.feeText, limit && theme.typography.caption]}
           maxFontSizeMultiplier={enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined}
         >
-          {feeNote ??
-            (fee === 'checking'
-              ? 'Checking the message fee...'
-              : fee === 'unavailable'
-                ? "Couldn't check the message fee."
-                : `Each message costs ${formatMessageFee(fee)}`)}
+          {feeNotice}
         </Text>
         {fee === 'unavailable' && onRetryFee && (
           <TouchableOpacity
@@ -377,7 +384,7 @@ export default function MessageInput({
             onChangeText={setMessage}
             onFocus={handleInputFocus}
             multiline
-            maxLength={limit ? undefined : MAX_MESSAGE_LENGTH + 50} // Allow slight overage to show error
+            maxLength={limit ? undefined : MAX_MESSAGE_BYTES + 50} // Allow slight overage to show error
             editable={!disabled}
           />
           {showCharCounter && (
@@ -390,9 +397,7 @@ export default function MessageInput({
                 enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
               }
             >
-              {limit
-                ? `${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`
-                : `${message.length}/${MAX_MESSAGE_LENGTH}`}
+              {`${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`}
             </Text>
           )}
         </View>

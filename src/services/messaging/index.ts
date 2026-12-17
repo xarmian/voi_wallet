@@ -55,6 +55,7 @@ import {
   ChatKeyUncheckedError,
   EncryptedMessagePayloadV2,
   Message,
+  type MessageFeeQuote,
   OwnChatKeyStatus,
   RegistrationPendingError,
   SendMessageRequest,
@@ -393,21 +394,20 @@ export class MessagingService {
   }
 
   /**
-   * What a message costs `address` now, in microVOI. When the network charges
-   * by size this is the minimum: the size is known only once a message is
-   * built, and `sendMessage` then gives the exact fee.
+   * Base fee and network minimum for pricing a message before encryption.
+   * A per-byte transaction fee can raise the base once the payment is built.
    *
    * @throws Error if the fee could not be read
    */
-  async getMessageFee(address: string): Promise<bigint> {
+  async getMessageFee(address: string): Promise<MessageFeeQuote> {
     const networkId = messagingNetworkId();
     const { params } = await senderFeeParams(
       NetworkService.getInstance(networkId),
       address,
       networkId
     );
-    // Otherwise `fee` is the rate per byte.
-    return BigInt(params.flatFee ? params.fee : params.minFee);
+    const minFee = BigInt(params.minFee);
+    return { fee: params.flatFee ? BigInt(params.fee) : minFee, minFee };
   }
 
   /**
@@ -491,6 +491,7 @@ export class MessagingService {
       to: recipientAddress,
       amount: 0,
       note: createMessageNoteV2(encryptedPayload),
+      payForNoteSize: true as const,
       assetType: 'voi' as const,
       networkId,
     };

@@ -80,6 +80,12 @@ export interface MessageThread {
   messages: Message[];
 }
 
+/** Base message fee and network minimum in microVOI for the same account quote. */
+export interface MessageFeeQuote {
+  fee: bigint;
+  minFee: bigint;
+}
+
 /**
  * Request to send a new message
  */
@@ -203,8 +209,8 @@ export const CHAT_KEY_NOTE_PREFIX = 'voi-msg-key:';
 /** Key registration note prefix */
 export const KEY_REGISTRATION_PREFIX = 'voi-msg-key:v1:';
 
-/** Maximum message length (accounting for encryption overhead) */
-export const MAX_MESSAGE_LENGTH = 850;
+/** Maximum number of UTF-8 bytes in the text of a 1:1 message. */
+export const MAX_MESSAGE_BYTES = 850;
 
 // ============================================================================
 // V2 Signature-Derived Encryption Constants
