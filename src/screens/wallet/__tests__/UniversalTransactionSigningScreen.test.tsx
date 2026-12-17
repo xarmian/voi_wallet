@@ -29,6 +29,7 @@ import React from 'react';
 import {
   Alert,
   AppState,
+  Pressable,
   StyleSheet,
   TouchableOpacity,
   type AppStateStatus,
@@ -655,10 +656,11 @@ describe('UniversalTransactionSigningScreen — signer list', () => {
   });
 });
 
-// The opacity of the style the screen gives a button's TouchableOpacity.
-// TouchableOpacity animates its host view toward that opacity with the
-// native driver, which never runs under jest, so the host view keeps its
-// mount-time opacity; read the style the screen passes instead.
+// The opacity of the style a button's touchable receives (TouchableOpacity
+// for Reject, the Pressable inside the hold button for Sign). TouchableOpacity
+// animates its host view toward that opacity with the native driver, which
+// never runs under jest, so the host view keeps its mount-time opacity; read
+// the style the touchable receives instead.
 type FiberLike = {
   elementType: unknown;
   memoizedProps: { style?: unknown } | null;
@@ -666,10 +668,14 @@ type FiberLike = {
 };
 const opacityOf = (button: object) => {
   let fiber = (button as { unstable_fiber: FiberLike | null }).unstable_fiber;
-  while (fiber && fiber.elementType !== TouchableOpacity) {
+  while (
+    fiber &&
+    fiber.elementType !== TouchableOpacity &&
+    fiber.elementType !== Pressable
+  ) {
     fiber = fiber.return;
   }
-  if (!fiber) throw new Error('not inside a TouchableOpacity');
+  if (!fiber) throw new Error('not inside a touchable');
   return StyleSheet.flatten(fiber.memoizedProps?.style as never)?.opacity;
 };
 
