@@ -2,6 +2,7 @@ jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
 );
 
+import { activateApproval } from './helpers/activateApproval';
 import {
   setupOutcomeHarness,
   openOutcome,
@@ -87,7 +88,7 @@ it.each(
         })
     );
     if (ledger) await h.ready();
-    else await fireEvent.press(h.signButton());
+    else await activateApproval(h.signButton());
     await waitFor(() =>
       expect(h.deviceSign).toHaveBeenCalledTimes(ledger ? 1 : 3)
     );
@@ -230,7 +231,7 @@ it.each(
     // Hold the software authentication handoff before signer entry, as Ledger discovery does.
     if (!ledger)
       jest.spyOn(inside(h.controller), 'startSigning').mockResolvedValue();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(h.modal().props.visible).toBe(true);
     expect(reviewGrant.isValid(key)).toBe(true);
     if (route === 'idle')

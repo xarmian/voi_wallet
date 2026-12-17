@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import {
   setupOutcomeHarness,
   openOutcome,
@@ -148,7 +149,7 @@ it('lapseAbortsLoopWhenLedgerLookupFailed', async () => {
       })
   );
   h.deviceSign.mockResolvedValue(new Uint8Array([1]));
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   await waitFor(() => expect(h.deviceSign).toHaveBeenCalledTimes(1));
   expect(SecureKeyManager.getLedgerSigningInfo).toHaveBeenCalled();
   expect(h.controller.getState().isLedgerFlow).toBe(false);
@@ -420,7 +421,7 @@ it('lapseSubscriptionEndsOnEveryExit:pause failed', async () => {
     expect(listeners.size).toBe(before + 1);
     return new Uint8Array([1]);
   });
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   await h.ready();
   await act(async () => {
     await Promise.all(h.signerRuns);
@@ -439,7 +440,7 @@ it('lapseOnOtherKeyDoesNotAbort', async () => {
     sign: false,
     waitingKeys: [key, 'other'],
   });
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   let finish!: (bytes: Uint8Array) => void;
   h.deviceSign.mockImplementationOnce(
     () =>
@@ -558,7 +559,7 @@ it.each([true, false])('rejectBlocksLaterSign:locked=%s', async (locked) => {
     rejection = fireEvent.press(h.view.getByText('Reject'));
   });
   expect(h.onReject).toHaveBeenCalledTimes(1);
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(initialize).not.toHaveBeenCalled();
   expect(h.modal().props.visible).toBe(false);
   expect(h.signer).not.toHaveBeenCalled();
@@ -615,7 +616,7 @@ it('abortBeforeParallelStartSignsNothing', async () => {
     });
   h.deviceSign.mockResolvedValue(new Uint8Array([1]));
   try {
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     await act(async () => {
       await Promise.all(h.signerRuns);
     });

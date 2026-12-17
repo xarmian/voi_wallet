@@ -1,3 +1,4 @@
+import { activateApproval } from '@/screens/wallet/__tests__/helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -324,7 +325,7 @@ it('DEFECT real TransactionReview and scanner mount with no NavigationContainer 
   const view = await render(<WalletConnectHost />);
   await waitDetails(view);
   const before = jest.mocked(AnimatedQRService.createDecoder).mock.calls.length;
-  await fireEvent.press(view.getByText('Sign with PIN'));
+  await activateApproval(view.getByText('Sign with PIN'));
   expect(view.getByTestId('host-camera')).toBeTruthy();
   // Scanner mount initializes once, and real useFocusEffect resets once.
   expect(
@@ -385,7 +386,7 @@ it('DEFECT entered-signer lapse follows the real TransactionReview grant subscri
   reviewGrant.mintForWaiting(['fixture-key']);
   const view = await render(<WalletConnectHost />);
   await waitDetails(view);
-  await fireEvent.press(view.getByText('Sign'));
+  await activateApproval(view.getByText('Sign'));
   mockAuthController.hasEnteredSigner.mockReturnValue(true);
   const settle = jest.spyOn(coordinator, 'settle');
   await act(async () => {

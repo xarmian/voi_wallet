@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import React from 'react';
 import { Text as MockText } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -143,7 +144,7 @@ it('identifies a member group even when hidden and passes its name to verificati
 it('uses the group name for authorization and the transaction result', async () => {
   useGroupsStore.setState({ groups: { [recipient]: member } });
   const view = await render(<TransactionConfirmationScreen />);
-  await fireEvent.press(view.getByText('Confirm & Send'));
+  await activateApproval(view.getByText('Confirm & Send'));
   await fireEvent.press(
     view.getByText('Authenticate to send 1 VOI to Trip fund')
   );

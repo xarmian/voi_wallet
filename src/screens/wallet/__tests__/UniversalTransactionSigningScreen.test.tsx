@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
   require('@react-native-async-storage/async-storage/jest/async-storage-mock')
@@ -1255,12 +1256,12 @@ it.each([true, false])(
         new RegExp(`Transaction 1: CHANGES THE CHAT KEY of ${sender}`)
       )
     ).toBeTruthy();
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
     expect(mockModalProps.visible).toBe(false);
     await fireEvent.press(
       view.getByLabelText('Acknowledge dangerous transaction warning')
     );
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
     expect(mockModalProps.visible).toBe(true);
   }
 );
@@ -1502,7 +1503,7 @@ it.each([false, true])(
 it('spentCapabilityNextApproveUsesFreshAuthentication', async () => {
   const view = await renderCapabilityScreen(true);
   await waitFor(() => expect(mockModalProps).toBeTruthy());
-  await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+  await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
   const req = mockModalProps.request;
   const digest = reviewBindingDigest({
     networkId: req.networkId,
@@ -1515,7 +1516,7 @@ it('spentCapabilityNextApproveUsesFreshAuthentication', async () => {
   await act(async () => {
     expect(reviewGrant.consume('topic-under-test:437', digest!)).toBe(true);
   });
-  await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+  await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
   expect(mockModalProps.request.reviewGrantKey).toBeUndefined();
 });
 // REGRESSION R3 screen side with a non-null matching session binding.
@@ -1528,7 +1529,7 @@ it.each([true, false])(
     mockRealController = new TransactionAuthController();
     const view = await renderCapabilityScreen(mint);
     await waitFor(() => expect(mockResolveSigningRoute).toHaveBeenCalled());
-    await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+    await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
     const req = mockModalProps.request;
     expect(req.walletConnectParams.sessionBinding).not.toBeNull();
     await mockRealController.initializeSigningFlow(req);
@@ -1566,7 +1567,7 @@ it.each(['authenticating', 'signing', 'processing'])(
     const cancel = jest.spyOn(mockRealController, 'cancel');
     const view = await renderCapabilityScreen(true);
     await waitFor(() => expect(mockResolveSigningRoute).toHaveBeenCalled());
-    await fireEvent.press(view.getByText(/^Sign(?: with .+)?$/));
+    await activateApproval(view.getByText(/^Sign(?: with .+)?$/));
     await mockRealController.initializeSigningFlow(mockModalProps.request);
     mockRealController.updateState({ state });
     await act(async () => {

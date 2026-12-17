@@ -1,3 +1,4 @@
+import { activateApproval } from './helpers/activateApproval';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 import { makeAccount, paymentTxn } from '@/__tests__/fixtures/algorand';
@@ -194,7 +195,7 @@ it.each(['lapse', 'Cancel', 'failure', 'success'] as const)(
       await h.freshUnlock();
       await fireEvent.press(h.view.getByRole('checkbox'));
       const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
-      await fireEvent.press(h.signButton());
+      await activateApproval(h.signButton());
       expect(initialize).not.toHaveBeenCalled();
       return;
     }
@@ -217,7 +218,7 @@ it.each(['lapse', 'Cancel', 'failure', 'success'] as const)(
     expect(h.signButton()).toBeDisabled();
     // The review-only lapse is quiet; lapses while the modal is open alert.
     await fireEvent.press(h.view.getByRole('checkbox'));
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     await act(async () => jest.advanceTimersByTime(61_000));
     expect(h.alert).toHaveBeenCalledTimes(firstAlerts + 1);
     expect(h.alert).toHaveBeenLastCalledWith('Approval ended', texts.idle);
@@ -230,7 +231,7 @@ it('userCancelStillQuietAcrossSittings', async () => {
   await act(async () => jest.advanceTimersByTime(61_000));
   expect(h.alert).toHaveBeenCalledTimes(1);
   await h.freshUnlock();
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   await fireEvent.press(h.view.getByText('Cancel'));
   expect(h.alert).toHaveBeenCalledTimes(1);
   expect(h.modal().props.visible).toBe(false);
@@ -548,7 +549,7 @@ it.each([false, true])(
     });
     expect(h.controller.getState().state).toBe('idle');
     if (reject) {
-      await fireEvent.press(h.signButton());
+      await activateApproval(h.signButton());
       h.onSuccess.mockRejectedValueOnce(new Error('submit failed'));
       // Modal completion consumes the returned promise; exercise the screen callback directly to observe rejection.
       await act(async () => {
@@ -730,7 +731,7 @@ it.each([true, false])(
     expectEnd('declined');
     await h.freshUnlock();
     const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(initialize).not.toHaveBeenCalled();
     expect(h.alert).not.toHaveBeenCalled();
     expect(h.deviceSign).toHaveBeenCalledTimes(1);
@@ -740,7 +741,7 @@ it.each([true, false])(
       await h.signerRuns[0];
     });
     await h.freshUnlock();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(initialize).not.toHaveBeenCalled();
     expect(h.deviceSign).toHaveBeenCalledTimes(1);
     expect(h.onSuccess).not.toHaveBeenCalled();
@@ -811,7 +812,7 @@ it.each(['lock', 'rotation'] as const)(
     expect(coordinator.isOpen(mockRequestRef)).toBe(true);
     const deadline = coordinator.describe(mockRequestRef)?.deadlineMs;
     await h.freshUnlock();
-    await fireEvent.press(h.signButton());
+    await activateApproval(h.signButton());
     expect(h.modal().props.visible).toBe(true);
     expect(coordinator.describe(mockRequestRef)?.deadlineMs).toBe(deadline);
   }
@@ -989,7 +990,7 @@ it('DEFECT late Sign refuses before auth initialization or signer and hands the 
   const initialize = jest.spyOn(h.controller, 'initializeSigningFlow');
   // Move wall time alone: the expiry timer has not fired yet.
   jest.setSystemTime(Date.now() + 300_000);
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(h.modal().props.visible).toBe(false);
   expect(initialize).not.toHaveBeenCalled();
   expect(h.signer).not.toHaveBeenCalled();
@@ -1035,7 +1036,7 @@ it('U6 retained route after signer entry and failed publish never claims nothing
   // Safety net: keep the route mounted as if Error -> Close exposed it.
   await h.freshUnlock();
   jest.spyOn(coordinator, 'isLive').mockReturnValue(false);
-  await fireEvent.press(h.signButton());
+  await activateApproval(h.signButton());
   expect(Toast.show).not.toHaveBeenCalledWith(
     expect.objectContaining({
       text2: expect.stringContaining('Nothing was signed'),
@@ -1078,7 +1079,7 @@ it.each(['Cancel', 'failure', 'background', 'late Sign'] as const)(
       await waitFor(() => expectEnd('lapsed'));
     } else {
       jest.spyOn(coordinator, 'isLive').mockReturnValue(false);
-      await fireEvent.press(h.signButton());
+      await activateApproval(h.signButton());
       expect(
         require('react-native-toast-message').default.show
       ).not.toHaveBeenCalledWith(

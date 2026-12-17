@@ -9,9 +9,10 @@ jest.mock('@react-native-async-storage/async-storage', () =>
  * Falcon floor. Without a registration, or for a dApp request, the flag
  * changes nothing.
  */
+import { activateApproval } from './helpers/activateApproval';
 import React from 'react';
 import { Alert } from 'react-native';
-import { render, waitFor, fireEvent, act } from '@testing-library/react-native';
+import { render, waitFor, act } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
@@ -219,7 +220,7 @@ async function renderScreen(
 
 const pressSign = async (view: Awaited<ReturnType<typeof renderScreen>>) => {
   await act(async () => {
-    await fireEvent.press(view.getByText('Sign with PIN'));
+    await activateApproval(view.getByText('Sign with PIN'));
   });
 };
 
