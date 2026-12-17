@@ -74,11 +74,15 @@ const createStyles = (theme: Theme) =>
     },
     address: {
       flexShrink: 1,
-      fontSize: theme.typography.caption.fontSize,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.bodySmall.fontSize,
+      fontWeight: '600',
+      color: theme.colors.textSecondary,
     },
     copyButton: {
       flexShrink: 0,
-      padding: theme.spacing.xs,
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
   });

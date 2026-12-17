@@ -6,7 +6,6 @@ import {
   Text,
   StyleSheet,
   RefreshControl,
-  ScrollView,
   Pressable,
   Alert,
   ActivityIndicator,
@@ -62,7 +61,14 @@ import { Theme } from '@/constants/themes';
 import AssetOptInModal from '@/components/assets/AssetOptInModal';
 import AssetFilterModal from '@/components/assets/AssetFilterModal';
 import type { AssetFilterSettings } from '@/components/assets/AssetFilterModal';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { SailScene } from '@/components/wallet/SailScene';
+import {
+  balanceDecimalSeparator,
+  splitBalanceForDisplay,
+} from '@/utils/splitBalanceForDisplay';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { useMotion } from '@/hooks/useMotion';
 import { GlassButton } from '@/components/common/GlassButton';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -222,6 +228,8 @@ export default function HomeScreen() {
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
+  const { scrollY, onScroll } = useHeaderFrost();
+  const { reduced, move, tap } = useMotion();
   const { theme } = useTheme();
 
   // The optional total across the mainnets ("Show total across networks").
@@ -294,11 +302,11 @@ export default function HomeScreen() {
 
   // Entrance animations
   const balanceOpacity = useSharedValue(0);
-  const balanceTranslateY = useSharedValue(20);
+  const balanceTranslateY = useSharedValue(reduced ? 0 : 20);
   const actionsOpacity = useSharedValue(0);
-  const actionsTranslateY = useSharedValue(20);
+  const actionsTranslateY = useSharedValue(reduced ? 0 : 20);
   const assetsOpacity = useSharedValue(0);
-  const assetsTranslateY = useSharedValue(20);
+  const assetsTranslateY = useSharedValue(reduced ? 0 : 20);
 
   // Trigger entrance animations. TASK-318: this effect sits ABOVE the
   // useAnimatedStyle calls and writes the shared values directly in its body
@@ -310,10 +318,10 @@ export default function HomeScreen() {
   useEffect(() => {
     // Balance card - immediate
     balanceOpacity.value = withTiming(1, {
-      duration: 400,
+      duration: move,
       easing: Easing.out(Easing.ease),
     });
-    balanceTranslateY.value = withSpring(0, springConfigs.smooth);
+    balanceTranslateY.value = reduced ? 0 : withSpring(0, springConfigs.smooth);
 
     // Actions - slight delay; assets - more delay. TASK-318: withDelay
     // replaces the setTimeout staggering — mutating a shared value from a
@@ -321,32 +329,29 @@ export default function HomeScreen() {
     // this component, and withDelay runs the stagger on the UI thread instead
     // of a JS timer (same visual result, no timer on the JS thread).
     actionsOpacity.value = withDelay(
-      100,
+      reduced ? 0 : tap,
       withTiming(1, {
-        duration: 400,
+        duration: move,
         easing: Easing.out(Easing.ease),
       })
     );
-    actionsTranslateY.value = withDelay(
-      100,
-      withSpring(0, springConfigs.smooth)
-    );
+    actionsTranslateY.value = reduced
+      ? 0
+      : withDelay(tap, withSpring(0, springConfigs.smooth));
     assetsOpacity.value = withDelay(
-      200,
+      reduced ? 0 : tap * 2,
       withTiming(1, {
-        duration: 400,
+        duration: move,
         easing: Easing.out(Easing.ease),
       })
     );
-    assetsTranslateY.value = withDelay(
-      200,
-      withSpring(0, springConfigs.smooth)
-    );
-    // The shared-value handles are stable (useSharedValue identity never
-    // changes), so listing them keeps this effect run-once while letting the
-    // React Compiler see the mutated values as declared deps (TASK-318 — an
-    // empty array with captured mutations was a compilation bailout).
+    assetsTranslateY.value = reduced
+      ? 0
+      : withDelay(tap * 2, withSpring(0, springConfigs.smooth));
   }, [
+    reduced,
+    move,
+    tap,
     balanceOpacity,
     balanceTranslateY,
     actionsOpacity,
@@ -1094,6 +1099,14 @@ export default function HomeScreen() {
     return formatCurrency(totalUsdValue);
   }, [accountBalance]);
 
+  const formattedBalance = calculateTotalUsdValue ?? '';
+  const { whole, fraction } = splitBalanceForDisplay(
+    formattedBalance,
+    balanceDecimalSeparator(formattedBalance)
+  );
+  const subduedScene =
+    enlarged || formattedBalance.length > 7 || !!activeBalanceError;
+
   // Show the placeholder only while the wallet store has NOT yet hydrated its
   // cached balances. Once `isWalletInitialized` is true the cached balances are
   // in state and real content is renderable, so we skip the placeholder even if
@@ -1113,12 +1126,15 @@ export default function HomeScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Voi Wallet"
           onAccountSelectorPress={handleAccountSelectorPress}
           rightAction={<NetworkPill />}
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -1177,13 +1193,20 @@ export default function HomeScreen() {
               <Animated.View
                 style={[styles.balanceContainerWrapper, balanceAnimatedStyle]}
               >
-                <GlassCard
-                  variant="medium"
-                  style={styles.balanceContainer}
-                  borderRadius={theme.borderRadius.xl}
-                  padding="lg"
+                <GlassSurface
+                  level={2}
+                  style={[
+                    styles.balanceContainer,
+                    !subduedScene && styles.besideSails,
+                  ]}
                 >
-                  <View style={styles.balanceHeader}>
+                  <SailScene subdued={subduedScene} />
+                  <View
+                    style={[
+                      styles.balanceHeader,
+                      subduedScene && styles.clearQrButton,
+                    ]}
+                  >
                     <View style={styles.balanceHeaderLeft}>
                       <Text style={styles.balanceLabel}>Account Value</Text>
                       <Pressable
@@ -1195,7 +1218,7 @@ export default function HomeScreen() {
                         <Ionicons
                           name="information-circle-outline"
                           size={18}
-                          color={theme.colors.primary}
+                          color={theme.colors.primaryDark}
                         />
                       </Pressable>
                       {isRefreshingStale && <BalanceRefreshIndicator />}
@@ -1243,7 +1266,8 @@ export default function HomeScreen() {
                         style={styles.balance}
                         {...(enlarged && FIT_ONE_LINE)}
                       >
-                        {calculateTotalUsdValue}
+                        {whole}
+                        <Text style={styles.fraction}>{fraction}</Text>
                       </Text>
                       {crossNetworkTotalEnabled &&
                         crossNetworkTotal.total !== null && (
@@ -1276,26 +1300,21 @@ export default function HomeScreen() {
                       />
                     )}
                   </StatusRegion>
-                </GlassCard>
-                <GlassCard
-                  variant="light"
+                </GlassSurface>
+                <Pressable
+                  accessibilityRole="button"
                   onPress={handleQRScan}
                   accessibilityLabel="Scan QR code"
                   style={styles.qrButtonTopRight}
-                  borderRadius={theme.borderRadius.md}
-                  padding="none"
-                  borderGlow
-                  glowColor={theme.colors.primary}
-                  borderColor={theme.colors.primary}
                 >
-                  <View style={styles.qrButtonInner}>
+                  <GlassSurface level={2} style={styles.qrButtonInner}>
                     <Ionicons
                       name="qr-code-outline"
                       size={20}
                       color={theme.colors.text}
                     />
-                  </View>
-                </GlassCard>
+                  </GlassSurface>
+                </Pressable>
               </Animated.View>
 
               {false && (
@@ -1342,14 +1361,12 @@ export default function HomeScreen() {
                 ]}
               >
                 <GlassButton
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   icon="send"
                   label="Send"
                   onPress={handleSend}
                   style={buttonRow.button}
-                  tint={theme.colors.primary}
-                  pill
                 />
                 <GlassButton
                   variant="secondary"
@@ -1358,8 +1375,6 @@ export default function HomeScreen() {
                   label="Receive"
                   onPress={handleReceive}
                   style={buttonRow.button}
-                  tint={theme.colors.success}
-                  pill
                 />
                 <GlassButton
                   variant="secondary"
@@ -1368,9 +1383,6 @@ export default function HomeScreen() {
                   label="History"
                   onPress={handleHistory}
                   style={buttonRow.button}
-                  // Accent purple: no semantic theme role maps to it
-                  tint="#AF52DE"
-                  pill
                 />
               </Animated.View>
 
@@ -1411,56 +1423,37 @@ export default function HomeScreen() {
               )}
 
               <Animated.View style={assetsAnimatedStyle}>
-                <GlassCard
-                  variant="medium"
-                  style={styles.assetsContainer}
-                  borderRadius={theme.borderRadius.xl}
-                  padding="md"
-                >
+                <GlassSurface level={2} style={styles.assetsContainer}>
                   <View style={styles.assetsHeader}>
                     <View style={styles.assetsHeaderLeft}>
                       <Text style={styles.assetsTitle}>Assets</Text>
                     </View>
                     <View style={styles.assetsHeaderCenter} />
                     <View style={styles.assetsHeaderRight}>
-                      <GlassCard
-                        variant="light"
+                      <Pressable
+                        accessibilityRole="button"
                         onPress={handleOpenAssetFilter}
                         accessibilityLabel="Filter assets"
                         style={styles.headerIconButton}
-                        borderRadius={theme.borderRadius.md}
-                        padding="none"
-                        borderGlow
-                        glowColor={theme.colors.primary}
-                        borderColor={theme.colors.secondary}
                       >
-                        <View style={styles.headerIconButtonInner}>
-                          <Ionicons
-                            name="filter-outline"
-                            size={20}
-                            color={theme.colors.text}
-                          />
-                        </View>
-                      </GlassCard>
-                      <GlassCard
-                        variant="light"
+                        <Ionicons
+                          name="filter-outline"
+                          size={22}
+                          color={theme.colors.primaryDark}
+                        />
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
                         onPress={handleAddAsset}
                         accessibilityLabel="Add asset"
                         style={styles.headerIconButton}
-                        borderRadius={theme.borderRadius.md}
-                        padding="none"
-                        borderGlow
-                        glowColor={theme.colors.primary}
-                        borderColor={theme.colors.secondary}
                       >
-                        <View style={styles.headerIconButtonInner}>
-                          <Ionicons
-                            name="add-circle-outline"
-                            size={20}
-                            color={theme.colors.text}
-                          />
-                        </View>
-                      </GlassCard>
+                        <Ionicons
+                          name="add-circle-outline"
+                          size={22}
+                          color={theme.colors.primaryDark}
+                        />
+                      </Pressable>
                     </View>
                   </View>
 
@@ -1484,7 +1477,7 @@ export default function HomeScreen() {
                   ) : (
                     singleNetworkAssetList
                   )}
-                </GlassCard>
+                </GlassSurface>
               </Animated.View>
             </>
           )}
@@ -1497,7 +1490,7 @@ export default function HomeScreen() {
               }}
             />
           )}
-        </ScrollView>
+        </Animated.ScrollView>
 
         {/* Account List Modal */}
         <AccountListModal
@@ -1613,7 +1606,7 @@ const createStyles = (theme: Theme) =>
     },
     content: {
       flexGrow: 1,
-      paddingHorizontal: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.md,
       paddingBottom: theme.spacing.xxl + 20,
     },
@@ -1657,11 +1650,17 @@ const createStyles = (theme: Theme) =>
     // Balance Section
     balanceContainerWrapper: {
       position: 'relative',
+      ...theme.shadows.md,
       marginBottom: theme.spacing.md,
     },
     balanceContainer: {
-      alignItems: 'center',
-      width: '100%',
+      borderRadius: theme.borderRadius.xl,
+      minHeight: 196,
+      justifyContent: 'center',
+      padding: theme.spacing.md,
+    },
+    besideSails: {
+      paddingRight: '48%',
     },
     balanceHeader: {
       flexDirection: 'row',
@@ -1670,21 +1669,24 @@ const createStyles = (theme: Theme) =>
       width: '100%',
       marginBottom: theme.spacing.sm,
     },
+    clearQrButton: { paddingRight: 44 },
     balanceHeaderLeft: {
+      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
     infoButtonInline: {
-      padding: 4,
-      marginLeft: 2,
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     balanceLabel: {
       fontSize: theme.typography.bodySmall.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
+      flexShrink: 1,
     },
     balance: {
       fontSize: theme.typography.display.fontSize,
@@ -1693,6 +1695,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginVertical: theme.spacing.xs,
     },
+    fraction: { fontSize: theme.typography.display.fontSize * 0.75 },
     // QR Button
     qrButtonTopRight: {
       position: 'absolute',
@@ -1701,8 +1704,9 @@ const createStyles = (theme: Theme) =>
       zIndex: 10,
     },
     qrButtonInner: {
-      width: 40,
-      height: 40,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1776,21 +1780,22 @@ const createStyles = (theme: Theme) =>
     },
     // Assets Section
     assetsContainer: {
+      borderRadius: theme.borderRadius.xl,
+      paddingVertical: theme.spacing.xs,
       marginBottom: theme.spacing.md,
     },
     assetsHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      marginBottom: theme.spacing.md,
+      minHeight: 52,
+      paddingLeft: theme.spacing.md,
+      paddingRight: theme.spacing.sm,
     },
     assetsTitle: {
-      fontSize: theme.typography.heading3.fontSize,
-      fontWeight: theme.typography.heading3.fontWeight,
+      ...theme.typography.heading2,
       color: theme.colors.text,
     },
-    assetsHeaderLeft: {
-      flexShrink: 0,
-    },
+    assetsHeaderLeft: { flexShrink: 1 },
     assetsHeaderCenter: {
       flex: 1,
       alignItems: 'center',
@@ -1802,17 +1807,10 @@ const createStyles = (theme: Theme) =>
       marginLeft: 'auto',
     },
     headerIconButton: {
-      width: 36,
-      height: 36,
-    },
-    headerIconButtonInner: {
-      width: 36,
-      height: 36,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
       alignItems: 'center',
       justifyContent: 'center',
     },
-    addAssetButton: {
-      padding: theme.spacing.xs,
-    },
-    // Empty State (no account)
   });

@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
-import { Ionicons } from '@/components/common/Ionicons';
-import { GlassCard } from '@/components/common/GlassCard';
+import { SailScene } from './SailScene';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -21,18 +21,9 @@ export default function HomeEmptyState({
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.emptyStateContainer}>
-      <GlassCard
-        variant="medium"
-        style={styles.emptyStateCard}
-        borderRadius={theme.borderRadius.xl}
-        padding="lg"
-      >
+      <GlassSurface level={2} style={styles.emptyStateCard}>
         <View style={styles.emptyStateIconContainer}>
-          <Ionicons
-            name="wallet-outline"
-            size={64}
-            color={theme.colors.primary}
-          />
+          <SailScene />
         </View>
         <Text style={styles.emptyStateTitle}>
           {walletLoadFailed
@@ -56,7 +47,7 @@ export default function HomeEmptyState({
             {walletLoadFailed ? 'Try again' : 'Get Started'}
           </Text>
         </Pressable>
-      </GlassCard>
+      </GlassSurface>
     </View>
   );
 }
@@ -70,16 +61,16 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xxl,
     },
     emptyStateCard: {
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.lg,
       alignItems: 'center',
       width: '100%',
     },
     emptyStateIconContainer: {
-      width: 120,
-      height: 120,
-      borderRadius: 60,
-      backgroundColor: `${theme.colors.primary}15`,
-      justifyContent: 'center',
-      alignItems: 'center',
+      width: 112,
+      height: 112,
+      borderRadius: theme.borderRadius.pill,
+      overflow: 'hidden',
       marginBottom: theme.spacing.lg,
     },
     emptyStateTitle: {
@@ -98,11 +89,15 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
     },
     emptyStateButton: {
+      width: '100%',
+      alignItems: 'center',
+      minHeight: 44,
       paddingVertical: theme.spacing.md,
       paddingHorizontal: theme.spacing.xxl,
       borderRadius: theme.borderRadius.lg,
     },
     emptyStateButtonText: {
+      textAlign: 'center',
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
