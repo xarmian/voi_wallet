@@ -14,7 +14,6 @@ import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
   withTiming,
   withRepeat,
   withSequence,
@@ -22,8 +21,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassSurface } from './GlassSurface';
-import { springConfigs, timingConfigs } from '@/utils/animations';
+import { timingConfigs } from '@/utils/animations';
 import { hapticImpact } from '@/utils/haptics';
+import { usePressFeedback } from '@/hooks/usePressFeedback';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
@@ -100,9 +100,11 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   const { theme } = useTheme();
   const reducedMotion = useReducedMotion();
 
-  // Animation values
-  const scale = useSharedValue(1);
-  const pressOpacity = useSharedValue(1);
+  const { animatedStyle, onPressIn, onPressOut } = usePressFeedback({
+    disabled,
+    loading,
+    dimOnPress: true,
+  });
   const glowOpacity = useSharedValue(glow ? 0.4 : 0);
 
   // Start glow pulse if enabled
@@ -177,17 +179,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     StyleSheet.flatten(style)?.borderRadius ?? sizeConfig.borderRadius;
 
   // Press handlers
-  const handlePressIn = useCallback(() => {
-    if (disabled || loading) return;
-    scale.value = withSpring(0.97, springConfigs.snappy);
-    pressOpacity.value = withTiming(0.85, timingConfigs.instant);
-  }, [disabled, loading, scale, pressOpacity]);
-
-  const handlePressOut = useCallback(() => {
-    scale.value = withSpring(1, springConfigs.snappy);
-    pressOpacity.value = withTiming(1, timingConfigs.fast);
-  }, [scale, pressOpacity]);
-
   const handlePress = useCallback(() => {
     if (disabled || loading) return;
     // Light tactile confirmation on every primary/secondary/ghost press;
@@ -197,11 +188,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   }, [disabled, loading, onPress]);
 
   // Animated styles
-  const animatedContainerStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-    opacity: disabled && !loading ? 0.5 : pressOpacity.value,
-  }));
-
   const animatedGlowStyle = useAnimatedStyle(() => ({
     opacity: glowOpacity.value,
   }));
@@ -350,10 +336,10 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     <AnimatedPressable
       onPress={handlePress}
       onLongPress={onLongPress}
-      onPressIn={handlePressIn}
-      onPressOut={handlePressOut}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       disabled={disabled || loading}
-      style={[containerStyles, animatedContainerStyle]}
+      style={[containerStyles, animatedStyle]}
       testID={testID}
       accessible
       accessibilityRole={accessibilityRole}
