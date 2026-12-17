@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking } from 'react-native';
+import { Linking, StyleSheet } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { copyToClipboard } from '@/utils/clipboard';
 import { getTransactionUrl } from '@/utils/blockExplorer';
@@ -18,7 +18,12 @@ jest.mock('@/components/common/UniversalHeader', () => () => null);
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: require('react-native').View,
 }));
-jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@expo/vector-icons', () => ({
+  Ionicons: ({ name }: { name: string }) => {
+    const { View } = require('react-native');
+    return <View testID={name} />;
+  },
+}));
 jest.mock('@/store/walletStore', () => ({}));
 jest.mock('@/utils/address', () => ({
   formatAddress: (address: string) => address,
@@ -76,6 +81,13 @@ it.each([
     expect(scene !== null).toBe(showScene);
   }
 );
+
+it('keeps the glass status ring free of elevation', async () => {
+  mockParams = sent;
+  const view = await render(<TransactionResultScreen />);
+  const ring = view.getByTestId('checkmark').parent!.parent!;
+  expect(StyleSheet.flatten(ring.props.style)).not.toHaveProperty('elevation');
+});
 
 it('keeps the sail scene decorative and preserves copy, explorer and home actions', async () => {
   mockParams = sent;

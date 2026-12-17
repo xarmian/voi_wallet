@@ -2294,7 +2294,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     networkWarningContainer: {
       backgroundColor: theme.colors.warningLight,
@@ -2364,7 +2363,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     sectionTitle: {
       fontSize: 16,
@@ -2469,7 +2467,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
-      ...theme.shadows.sm,
     },
     selectedAccount: {
       flexDirection: 'row',
@@ -2541,7 +2538,6 @@ const createStyles = (theme: Theme) =>
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
       borderTopColor: theme.glassLevels[2].highlight,
-      ...theme.shadows.sm,
     },
     rejectButtonText: {
       fontSize: 16,

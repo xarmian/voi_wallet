@@ -718,6 +718,27 @@ describe('UniversalTransactionSigningScreen — approve button', () => {
   });
 });
 
+it.each(['Network', 'Transaction Summary', 'Signing Accounts', 'Reject'])(
+  'keeps the %s glass container free of elevation',
+  async (label) => {
+    const a = makeAccount('glass-review').addr;
+    mockAccounts = [walletAccount('Alpha', a)];
+    mockRoutes[a] = { kind: 'software', signingAddress: a };
+    const screen = await renderScreen({
+      networkId: VOI,
+      entries: [{ txn: b64(pay(VOI, a, 1)) }],
+      approved: [a],
+      reviewedAccount: { address: a, label: 'Alpha' },
+    });
+
+    const parent = (await screen.findByText(label)).parent!;
+    const container = label === 'Network' ? parent.parent! : parent;
+    expect(StyleSheet.flatten(container.props.style)).not.toHaveProperty(
+      'elevation'
+    );
+  }
+);
+
 describe('UniversalTransactionSigningScreen — reject button', () => {
   it('draws Reject in the body text colour, not the muted one that reads as disabled', async () => {
     const a = makeAccount('reject-colour').addr;

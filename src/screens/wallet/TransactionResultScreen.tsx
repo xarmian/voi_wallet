@@ -338,7 +338,6 @@ const createStyles = (theme: Theme) =>
       borderWidth: 1,
       borderColor: theme.glassLevels[1].highlight,
       borderRadius: theme.borderRadius.pill,
-      ...theme.shadows.sm,
     },
     statusIconContainer: {
       width: 56,
