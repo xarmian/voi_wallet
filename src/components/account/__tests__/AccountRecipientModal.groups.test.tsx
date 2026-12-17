@@ -147,7 +147,13 @@ it.each([false, true])(
     const labels = showGroups
       ? ['Accounts', 'Friends', 'Groups']
       : ['Accounts', 'Friends'];
-    const width = (mockWindowWidth - 2 * lightTheme.spacing.lg) / labels.length;
+    // Three tabs stack the icon above the label; two put the 20 pt icon and
+    // its xs margin beside it.
+    const width = showGroups
+      ? (mockWindowWidth - 2 * lightTheme.spacing.lg) / 3
+      : (mockWindowWidth - 2 * lightTheme.spacing.lg) / 2 -
+        20 -
+        lightTheme.spacing.xs;
     const view = await render(picker(showGroups));
     for (const label of labels) {
       const { props } = view.getByText(label);

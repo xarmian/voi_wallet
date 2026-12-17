@@ -69,6 +69,7 @@ const tabs = [
 ] as const;
 
 const groupName = (row: GroupRow) => row.name ?? 'Group chat';
+const TAB_ICON_SIZE = 20;
 
 interface AccountRecipientModalProps {
   isVisible: boolean;
@@ -95,10 +96,14 @@ export default function AccountRecipientModal({
   const friendsInitialized = useFriendsStore((state) => state.isInitialized);
   const initializeFriends = useFriendsStore((state) => state.initialize);
   const insets = useSafeAreaInsets();
-  const { lg: spacingLg } = useThemeSpacing();
+  const { lg: spacingLg, xs: spacingXs } = useThemeSpacing();
   const enlarged = useEnlargedText();
   const { width } = useWindowDimensions();
-  const tabWidth = (width - 2 * spacingLg) / (showGroups ? 3 : 2);
+  // The width a tab label has: with three tabs the icon sits above it; with
+  // two it sits beside it (TAB_ICON_SIZE plus the icon's right margin).
+  const tabLabelWidth = showGroups
+    ? (width - 2 * spacingLg) / 3
+    : (width - 2 * spacingLg) / 2 - TAB_ICON_SIZE - spacingXs;
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [activeTab, setActiveTab] = React.useState<(typeof tabs)[number]>(
@@ -419,7 +424,7 @@ export default function AccountRecipientModal({
                   >
                     <Ionicons
                       name={tab.icon}
-                      size={20}
+                      size={TAB_ICON_SIZE}
                       color={
                         selected
                           ? themeColors.primary
@@ -438,7 +443,7 @@ export default function AccountRecipientModal({
                           ? wordFitMultiplier(
                               tab.label,
                               styles.tabText.fontSize,
-                              tabWidth
+                              tabLabelWidth
                             )
                           : undefined
                       }
