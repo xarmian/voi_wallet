@@ -58,9 +58,9 @@ export default function PhraseImportChoice({
           style={[
             styles.card,
             {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.borderRadius.lg,
+              backgroundColor: theme.glassLevels[3].fill,
+              borderColor: theme.glassLevels[3].highlight,
+              borderRadius: theme.borderRadius.xxl,
               padding: theme.spacing.lg,
             },
           ]}
@@ -80,7 +80,8 @@ export default function PhraseImportChoice({
                 styles.option,
                 {
                   borderColor: theme.colors.border,
-                  borderRadius: theme.borderRadius.md,
+                  borderRadius: theme.borderRadius.lg,
+                  backgroundColor: theme.glassLevels[1].fill,
                 },
               ]}
               onPress={() => onChoose(option.plan)}
@@ -107,7 +108,9 @@ export default function PhraseImportChoice({
             accessibilityRole="button"
             accessibilityLabel="Cancel"
           >
-            <Text style={[styles.cancelText, { color: theme.colors.primary }]}>
+            <Text
+              style={[styles.cancelText, { color: theme.colors.primaryDark }]}
+            >
               Cancel
             </Text>
           </TouchableOpacity>
@@ -150,6 +153,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   cancel: {
+    minHeight: 44,
+    justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 12,
   },

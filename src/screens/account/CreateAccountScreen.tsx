@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -8,7 +10,7 @@ import {
   TextInput,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -323,7 +325,7 @@ export default function CreateAccountScreen() {
   }
 
   return (
-    <SafeAreaView
+    <CoastSafeArea
       style={styles.container}
       edges={['top']}
       onTouchStart={reportUserActivity}
@@ -356,7 +358,7 @@ export default function CreateAccountScreen() {
           account has independent assets and transaction history.
         </Text>
 
-        <View style={styles.infoContainer}>
+        <GlassSurface level={2} style={styles.infoContainer}>
           <View style={styles.infoItem}>
             <Ionicons
               name="shield-checkmark"
@@ -392,7 +394,7 @@ export default function CreateAccountScreen() {
               </Text>
             </View>
           </View>
-        </View>
+        </GlassSurface>
 
         <View style={styles.nameInputSection}>
           <Text style={styles.nameInputLabel}>Account Name (optional)</Text>
@@ -534,7 +536,7 @@ export default function CreateAccountScreen() {
           </Text>
         </View>
       </KeyboardAwareScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -542,7 +544,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     touchArea: {
       flex: 1,
@@ -553,36 +554,38 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 15,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[1].fill,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.border,
     },
     backButton: {
-      padding: theme.spacing.sm,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.pill,
     },
     headerTitle: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
     },
-    placeholder: {
-      width: 40,
-    },
+    placeholder: { width: 44 },
     scrollContainer: {
       flex: 1,
     },
     content: {
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: 40,
+      paddingVertical: theme.spacing.lg,
       paddingBottom: 60,
     },
     iconContainer: {
       alignItems: 'center',
-      marginBottom: 30,
+      marginBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 28,
-      fontWeight: 'bold',
+      ...theme.typography.heading1,
       color: theme.colors.text,
       marginBottom: 10,
       textAlign: 'center',
@@ -590,15 +593,14 @@ const createStyles = (theme: Theme) =>
     subtitle: {
       fontSize: 16,
       color: theme.colors.textSecondary,
-      marginBottom: 40,
+      marginBottom: theme.spacing.lg,
       textAlign: 'center',
       lineHeight: 22,
     },
     infoContainer: {
-      backgroundColor: theme.colors.card,
-      borderRadius: 15,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
-      marginBottom: 30,
+      marginBottom: theme.spacing.md,
     },
     infoItem: {
       flexDirection: 'row',
@@ -631,17 +633,20 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     nameInput: {
+      minHeight: 48,
+      justifyContent: 'center',
       width: '100%',
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
       borderColor: theme.colors.borderLight,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[2].fill,
       fontSize: 16,
       color: theme.colors.text,
     },
     generateButton: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
       paddingVertical: 15,
       paddingHorizontal: 30,
@@ -660,13 +665,15 @@ const createStyles = (theme: Theme) =>
     },
     accountTypeToggle: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[2].fill,
       borderColor: theme.colors.borderLight,
       borderWidth: 1,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.xs,
     },
     accountTypeSegment: {
+      minHeight: 48,
+      justifyContent: 'center',
       flex: 1,
       alignItems: 'center',
       paddingVertical: theme.spacing.sm,
@@ -685,6 +692,8 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText,
     },
     detailsToggle: {
+      minHeight: 48,
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       alignSelf: 'flex-start',
@@ -693,7 +702,7 @@ const createStyles = (theme: Theme) =>
     },
     detailsToggleText: {
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     limits: {
       gap: theme.spacing.xs,
@@ -709,17 +718,17 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[2].fill,
       padding: 15,
       borderRadius: theme.borderRadius.md,
       borderLeftWidth: 4,
-      borderLeftColor: theme.colors.primary,
+      borderLeftColor: theme.colors.warning,
     },
     warningText: {
       flex: 1,
       marginLeft: 10,
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.warning,
       lineHeight: 20,
     },
     // no non-style color constants here; use themeColors in component where needed

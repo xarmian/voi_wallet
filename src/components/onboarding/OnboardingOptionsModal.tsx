@@ -90,7 +90,13 @@ export default function OnboardingOptionsModal({
         <View
           style={[
             styles.modalContainer,
-            { backgroundColor: theme.colors.card },
+            {
+              backgroundColor: theme.glassLevels[3].fill,
+              borderTopWidth: 1,
+              borderTopColor: theme.glassLevels[3].highlight,
+              borderTopLeftRadius: theme.borderRadius.xxl,
+              borderTopRightRadius: theme.borderRadius.xxl,
+            },
           ]}
         >
           {/* Header */}
@@ -119,7 +125,7 @@ export default function OnboardingOptionsModal({
             style={[
               styles.subtitleContainer,
               {
-                backgroundColor: theme.colors.background,
+                backgroundColor: theme.glassLevels[1].fill,
                 borderBottomColor: theme.colors.border,
               },
             ]}
@@ -152,7 +158,7 @@ export default function OnboardingOptionsModal({
                   <Ionicons
                     name={option.icon}
                     size={24}
-                    color={theme.colors.primary}
+                    color={theme.colors.primaryDark}
                   />
                 </View>
                 <View style={styles.optionContent}>
@@ -196,8 +202,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalContainer: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    overflow: 'hidden',
     maxHeight: height * 0.7,
     minHeight: height * 0.5,
   },
@@ -214,7 +219,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   closeButton: {
-    padding: 4,
+    padding: 10,
   },
   subtitleContainer: {
     paddingHorizontal: 20,
@@ -239,7 +244,7 @@ const styles = StyleSheet.create({
   optionIcon: {
     width: 40,
     height: 40,
-    borderRadius: 20,
+    borderRadius: 13,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 16,

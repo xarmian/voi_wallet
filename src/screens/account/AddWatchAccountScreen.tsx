@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
@@ -9,7 +11,7 @@ import {
   ActivityIndicator,
   Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   RouteProp,
@@ -205,7 +207,7 @@ export default function AddWatchAccountScreen() {
   const isAddressValid = validateAddress(address);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -225,11 +227,11 @@ export default function AddWatchAccountScreen() {
         contentContainerStyle={styles.scrollContent}
       >
         {/* Information Card */}
-        <View style={styles.infoCard}>
+        <GlassSurface level={2} style={styles.infoCard}>
           <Ionicons
             name="eye-outline"
             size={24}
-            color={theme.colors.primary}
+            color={theme.colors.primaryDark}
             style={styles.infoIcon}
           />
           <View style={styles.infoContent}>
@@ -240,7 +242,7 @@ export default function AddWatchAccountScreen() {
               history, but cannot send transactions.
             </Text>
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Address Input */}
         <View style={styles.inputSection}>
@@ -269,7 +271,7 @@ export default function AddWatchAccountScreen() {
               <Ionicons
                 name="clipboard-outline"
                 size={20}
-                color={theme.colors.primary}
+                color={theme.colors.primaryDark}
               />
               <Text style={styles.pasteText}>Paste</Text>
             </TouchableOpacity>
@@ -335,7 +337,7 @@ export default function AddWatchAccountScreen() {
           </TouchableOpacity>
         </View>
       </KeyboardAwareScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -343,7 +345,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
     },
     scrollContent: {
       flexGrow: 1,
@@ -354,21 +355,24 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[1].fill,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.border,
     },
     backButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.pill,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
     },
-    placeholder: {
-      width: 32,
-    },
+    placeholder: { width: 44 },
     content: {
       flex: 1,
       paddingHorizontal: theme.spacing.lg,
@@ -376,8 +380,7 @@ const createStyles = (theme: Theme) =>
     },
     infoCard: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.surface,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
       borderWidth: 1,
@@ -393,7 +396,7 @@ const createStyles = (theme: Theme) =>
     infoTitle: {
       fontSize: 16,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: 4,
     },
     infoDescription: {
@@ -421,9 +424,9 @@ const createStyles = (theme: Theme) =>
       position: 'relative',
     },
     addressInput: {
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.colors.inputBorder,
+      borderColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,
@@ -435,16 +438,17 @@ const createStyles = (theme: Theme) =>
     },
     validInput: {
       borderColor: theme.colors.success,
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[2].fill,
     },
     invalidInput: {
       borderColor: theme.colors.error,
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[2].fill,
     },
     pasteButton: {
+      minHeight: 44,
       position: 'absolute',
-      top: theme.spacing.lg,
-      right: theme.spacing.lg,
+      top: theme.spacing.md,
+      right: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.colors.surface,
@@ -454,14 +458,15 @@ const createStyles = (theme: Theme) =>
     },
     pasteText: {
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginLeft: theme.spacing.xs,
       fontWeight: '500',
     },
     textInput: {
-      backgroundColor: theme.colors.inputBackground,
+      minHeight: 48,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.colors.inputBorder,
+      borderColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,
@@ -477,14 +482,9 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
       marginTop: theme.spacing.xs,
     },
-    buttonContainer: {
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
-    },
+    buttonContainer: { paddingVertical: theme.spacing.lg },
     addButton: {
+      ...theme.glowShadows.md,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',

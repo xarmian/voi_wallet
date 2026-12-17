@@ -1,3 +1,4 @@
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, {
   createContext,
   useCallback,
@@ -22,10 +23,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from 'react-native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   CommonActions,
@@ -801,7 +799,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
           style={[
             styles.wordInputContainer,
             {
-              backgroundColor: theme.colors.card,
+              backgroundColor: `${theme.colors.card}B3`,
               borderColor: theme.colors.border,
             },
             validationState === 'invalid' && {
@@ -985,23 +983,27 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
       : 0;
 
   return (
-    <View
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-    >
-      <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <View style={styles.container}>
+      <CoastSafeArea style={styles.safeArea} edges={['top']}>
         <View style={styles.content}>
           {/* Header */}
           <View
             style={[
               styles.header,
               {
-                backgroundColor: theme.colors.card,
+                backgroundColor: theme.glassLevels[2].fill,
                 borderBottomColor: theme.colors.border,
               },
             ]}
           >
             <TouchableOpacity
-              style={styles.backButton}
+              style={[
+                styles.backButton,
+                {
+                  backgroundColor: theme.glassLevels[2].fill,
+                  borderRadius: theme.borderRadius.pill,
+                },
+              ]}
               onPress={() => navigation.goBack()}
               accessibilityRole="button"
               accessibilityLabel="Go back"
@@ -1031,7 +1033,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                     color:
                       !isValidMnemonic() || isImporting
                         ? theme.colors.textSecondary
-                        : theme.colors.background,
+                        : theme.colors.buttonText,
                   },
                 ]}
               >
@@ -1049,7 +1051,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             style={[
               styles.instructionsContainer,
               {
-                backgroundColor: theme.colors.card,
+                backgroundColor: theme.glassLevels[2].fill,
                 borderBottomColor: theme.colors.border,
               },
             ]}
@@ -1068,7 +1070,10 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             </Text>
             {isResolving && (
               <Text
-                style={[styles.instructions, { color: theme.colors.primary }]}
+                style={[
+                  styles.instructions,
+                  { color: theme.colors.primaryDark },
+                ]}
                 accessibilityLiveRegion="polite"
               >
                 {PHRASE_RESOLVING_COPY}
@@ -1099,6 +1104,13 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             <WordRowLayoutContext.Provider value={recordRowLayout}>
               <FlatList
                 testID="mnemonic-word-grid"
+                style={{
+                  backgroundColor: theme.glassLevels[2].fill,
+                  borderRadius: theme.borderRadius.xl,
+                  borderWidth: 1,
+                  borderColor: theme.glassLevels[2].highlight,
+                  marginHorizontal: theme.spacing.sm,
+                }}
                 data={Array.from({ length: 25 }, (_, i) => i)}
                 renderItem={renderWordInput}
                 numColumns={2}
@@ -1130,7 +1142,14 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                 Account Name (optional)
               </Text>
               <TextInput
-                style={[styles.accountNameInput, { color: theme.colors.text }]}
+                style={[
+                  styles.accountNameInput,
+                  {
+                    color: theme.colors.text,
+                    backgroundColor: theme.glassLevels[2].fill,
+                    borderColor: theme.glassLevels[2].highlight,
+                  },
+                ]}
                 value={accountLabel}
                 onChangeText={setAccountLabel}
                 onFocus={() => {
@@ -1173,7 +1192,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
                       color:
                         !isValidMnemonic() || isImporting
                           ? theme.colors.textSecondary
-                          : theme.colors.background,
+                          : theme.colors.buttonText,
                     },
                   ]}
                 >
@@ -1203,7 +1222,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
               style={[
                 styles.suggestionsContainer,
                 {
-                  backgroundColor: theme.colors.card,
+                  backgroundColor: theme.glassLevels[2].fill,
                   borderTopColor: theme.colors.border,
                   position: 'absolute',
                   left: 0,
@@ -1229,7 +1248,7 @@ export default function MnemonicImportScreen({ navigation, route }: Props) {
             </View>
           )}
         </View>
-      </SafeAreaView>
+      </CoastSafeArea>
       {choice && (
         <PhraseImportChoice
           visible
@@ -1262,16 +1281,21 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   backButton: {
-    padding: 4,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   title: {
     fontSize: 18,
     fontWeight: '600',
   },
   headerImportButton: {
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 16,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 13,
   },
   headerImportButtonText: {
     fontSize: 14,
@@ -1294,11 +1318,9 @@ const styles = StyleSheet.create({
   scrollView: {
     flex: 1,
   },
-  scrollContent: {
-    paddingBottom: 32,
-  },
+  scrollContent: { paddingTop: 12, paddingBottom: 32 },
   wordsGrid: {
-    padding: 20,
+    padding: 12,
   },
   row: {
     justifyContent: 'space-between',
@@ -1313,8 +1335,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 14,
-    marginHorizontal: 4,
+    paddingVertical: 6,
+    marginHorizontal: 2,
     minHeight: 56,
   },
   wordNumber: {
@@ -1324,6 +1346,7 @@ const styles = StyleSheet.create({
     minWidth: 20,
   },
   wordInput: {
+    minHeight: 44,
     flex: 1,
     fontSize: 16,
     paddingVertical: Platform.select({ ios: 10, default: 8 }),
@@ -1345,9 +1368,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   suggestionItem: {
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 13,
     marginRight: 8,
     borderWidth: 1,
     justifyContent: 'center',
@@ -1371,6 +1395,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   accountNameInput: {
+    minHeight: 48,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 14,
@@ -1382,6 +1407,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   importButton: {
+    minHeight: 52,
+    justifyContent: 'center',
     paddingVertical: 14,
     borderRadius: 12,
     alignItems: 'center',

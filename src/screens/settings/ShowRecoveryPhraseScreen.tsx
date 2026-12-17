@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -11,7 +13,7 @@ import {
   Share,
   AppState,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { Ionicons } from '@/components/common/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -296,7 +298,7 @@ export default function ShowRecoveryPhraseScreen() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <CoastSafeArea style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
@@ -304,42 +306,46 @@ export default function ShowRecoveryPhraseScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.primary} />
+          <Ionicons
+            name="arrow-back"
+            size={24}
+            color={theme.colors.primaryDark}
+          />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Recovery Phrase</Text>
         <View style={styles.placeholder} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.warningContainer}>
+        <GlassSurface level={2} style={styles.warningContainer}>
           <Ionicons name="warning" size={24} color={theme.colors.warning} />
           <Text style={styles.warningText}>
             Your recovery phrase is the master key to your wallet. Never share
             it with anyone.
           </Text>
-        </View>
+        </GlassSurface>
 
         {targetAccount?.type === AccountType.FALCON && (
-          <View style={styles.warningContainer}>
+          <GlassSurface level={2} style={styles.warningContainer}>
             <Text style={styles.warningText}>
               {POST_QUANTUM_PHRASE_RESTORE_COPY}
             </Text>
-          </View>
+          </GlassSurface>
         )}
 
         {rekeyedSomewhere && (
-          <View style={styles.warningContainer}>
+          <GlassSurface level={2} style={styles.warningContainer}>
             <Text style={styles.warningText}>
               {
                 "This phrase restores this account's original key. It does not recover the current signing authority on networks where the account is rekeyed."
               }
             </Text>
-          </View>
+          </GlassSurface>
         )}
 
         {isLoading ? (
           <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text style={styles.loadingText}>Loading recovery phrase...</Text>
           </View>
         ) : (
@@ -389,7 +395,7 @@ export default function ShowRecoveryPhraseScreen() {
                   <Ionicons
                     name="share"
                     size={20}
-                    color={theme.colors.primary}
+                    color={theme.colors.primaryDark}
                   />
                   <Text
                     style={[styles.actionButtonText, styles.shareButtonText]}
@@ -400,7 +406,7 @@ export default function ShowRecoveryPhraseScreen() {
               </View>
             )}
 
-            <View style={styles.securityTipsContainer}>
+            <GlassSurface level={2} style={styles.securityTipsContainer}>
               <Text style={styles.securityTipsTitle}>Security Tips:</Text>
               <Text style={styles.securityTip}>
                 • Write down your phrase on paper and store it safely
@@ -414,11 +420,11 @@ export default function ShowRecoveryPhraseScreen() {
               <Text style={styles.securityTip}>
                 • Never share your phrase with anyone
               </Text>
-            </View>
+            </GlassSurface>
           </>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -426,7 +432,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     header: {
       flexDirection: 'row',
@@ -434,11 +439,17 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[2].fill,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.borderLight,
     },
     backButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
       padding: theme.spacing.sm,
     },
     headerTitle: {
@@ -447,7 +458,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     placeholder: {
-      width: 40,
+      width: 44,
     },
     content: {
       padding: theme.spacing.lg,
@@ -455,7 +466,7 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.warningLight,
+
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
@@ -466,7 +477,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       marginLeft: theme.spacing.sm,
       fontSize: 14,
-      color: theme.colors.text,
+      color: theme.colors.warning,
       fontWeight: '500',
     },
     loadingContainer: {
@@ -487,6 +498,8 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     actionButton: {
+      minHeight: 52,
+      paddingHorizontal: theme.spacing.sm,
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
@@ -502,21 +515,22 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.onSuccess,
     },
     shareButton: {
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.colors.primary,
     },
     actionButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       marginLeft: theme.spacing.sm,
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
     },
     shareButtonText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     securityTipsContainer: {
-      backgroundColor: theme.colors.card,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
     },
