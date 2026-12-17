@@ -232,3 +232,22 @@ it('drops the figures when the viewed account stops being the active one', async
   await act(async () => {});
   expectNoBalance(screen);
 });
+
+it('groups the portfolio, asset count and age on the active profile', async () => {
+  const { screen, count } = await show({ balance: holdings });
+  expect(within(count).getByText('2')).toBeTruthy();
+  const profile = screen
+    .getAllByTestId('card')
+    .find((node) => within(node).queryByText('Account Age'))!;
+  expect(within(profile).getByText('Unable to determine')).toBeTruthy();
+  expect(within(profile).getByText('Total Assets')).toBeTruthy();
+  expect(within(profile).getByText('Total Portfolio')).toBeTruthy();
+  expect(within(profile).getByText(formatCurrency(16))).toBeTruthy();
+});
+
+it('keeps age alone when viewing another profile', async () => {
+  mockRouteParams = { address: mockOtherAccount.address };
+  const { screen } = await show({ balance: holdings });
+  expect(screen.getByText('Unable to determine')).toBeTruthy();
+  expectNoBalance(screen);
+});

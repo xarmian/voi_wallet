@@ -150,8 +150,9 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
     fontScale: mockFontScale,
   }),
 }));
+const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
-  useNavigation: () => ({ navigate: jest.fn(), dispatch: jest.fn() }),
+  useNavigation: () => ({ navigate: mockNavigate, dispatch: jest.fn() }),
   CommonActions: { navigate: jest.fn() },
   NavigationContext: require('react').createContext(undefined),
 }));
@@ -161,11 +162,12 @@ jest.mock('react-native-safe-area-context', () => ({
   initialWindowMetrics: null,
 }));
 jest.mock('react-native-reanimated', () => {
-  const { View } = require('react-native');
+  const { View, ScrollView } = require('react-native');
   const same = (value: unknown) => value;
   return {
     __esModule: true,
-    default: { View },
+    default: { View, ScrollView },
+    useAnimatedScrollHandler: () => jest.fn(),
     useSharedValue: (value: unknown) => ({ value }),
     useAnimatedStyle: () => ({}),
     withDelay: (_delay: number, value: unknown) => value,
@@ -258,10 +260,27 @@ jest.mock('@/components/common/NFTBackground', () =>
   passthrough('NFTBackground')
 );
 jest.mock('@/components/common/GlassButton', () => {
-  const { View } = require('react-native');
+  const { Pressable } = require('react-native');
   return {
-    GlassButton: ({ label, style }: { label: string; style: unknown }) => (
-      <View testID={`button-${label}`} style={style} />
+    GlassButton: ({
+      label,
+      style,
+      variant,
+      onPress,
+    }: {
+      label: string;
+      style: unknown;
+      variant: string;
+      onPress: () => void;
+    }) => (
+      <Pressable
+        testID={`button-${label}`}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        style={style}
+        variant={variant}
+        onPress={onPress}
+      />
     ),
   };
 });
@@ -899,3 +918,34 @@ it.each([
     expect(value.props.adjustsFontSizeToFit).toBe(adjustsFontSizeToFit);
   }
 );
+
+it('keeps the formatted balance intact and the sail scene decorative', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+  expect(view.getByText(formatCurrency(0))).toBeTruthy();
+  const scene = view.getByTestId('sail-scene', { includeHiddenElements: true });
+  expect(scene.props).toMatchObject({
+    accessible: false,
+    accessibilityElementsHidden: true,
+    importantForAccessibility: 'no-hide-descendants',
+    pointerEvents: 'none',
+  });
+});
+
+it('keeps all five destinations and emphasizes Send', async () => {
+  const view = await render(<HomeScreen />);
+  await flush();
+  for (const [label, route] of [
+    ['Send', 'Send'],
+    ['Receive', 'Receive'],
+    ['History', 'TransactionHistory'],
+    ['Show account info', 'AccountInfo'],
+    ['Scan QR code', 'QRScanner'],
+  ]) {
+    await fireEvent.press(view.getByLabelText(label));
+    expect(mockNavigate).toHaveBeenLastCalledWith(route);
+  }
+  expect(view.getByLabelText('Send').props.variant).toBe('primary');
+  for (const label of ['Receive', 'History'])
+    expect(view.getByLabelText(label).props.variant).toBe('secondary');
+});
