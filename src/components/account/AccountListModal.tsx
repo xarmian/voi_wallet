@@ -32,6 +32,7 @@ import {
   AccountMetadata,
   AccountType,
 } from '@/types/wallet';
+import { SocialListRow } from '@/components/social/SocialListRow';
 import AccountListItem from './AccountListItem';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -278,9 +279,22 @@ export default function AccountListModal({
       <BottomSheetFlatList
         data={filteredAccounts}
         keyExtractor={(item: AccountMetadata) => item.id}
-        renderItem={renderAccountItem}
+        renderItem={({
+          item,
+          index,
+        }: {
+          item: AccountMetadata;
+          index: number;
+        }) => (
+          <SocialListRow
+            first={index === 0}
+            last={index === filteredAccounts.length - 1}
+            style={styles.row}
+          >
+            {renderAccountItem({ item })}
+          </SocialListRow>
+        )}
         showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={() => <View style={styles.separator} />}
         ListHeaderComponent={listHeaderComponent}
         ListEmptyComponent={renderEmptyComponent}
         contentContainerStyle={[
@@ -327,16 +341,18 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     closeButton: {
-      width: 36,
-      height: 36,
-      borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.glass.light.backgroundColor,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.colors.glassBorder,
       alignItems: 'center',
       justifyContent: 'center',
     },
     headerTitleRow: {
+      flex: 1,
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.md,
@@ -344,7 +360,7 @@ const createStyles = (theme: Theme) =>
     searchContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       height: 48,
@@ -372,10 +388,9 @@ const createStyles = (theme: Theme) =>
       flexGrow: 1,
       paddingHorizontal: theme.spacing.sm,
     },
-    separator: {
-      height: 1,
-      backgroundColor: theme.colors.glassBorder,
-      marginHorizontal: theme.spacing.md,
+    row: {
+      borderColor: theme.colors.border,
+      marginHorizontal: theme.spacing.sm,
     },
     emptyContainer: {
       flex: 1,
@@ -389,6 +404,7 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     compactAddButton: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: theme.colors.primary,

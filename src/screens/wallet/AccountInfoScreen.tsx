@@ -7,6 +7,7 @@ import {
   View,
   Text,
   StyleSheet,
+  type TextStyle,
   ScrollView,
   RefreshControl,
   ActivityIndicator,
@@ -55,7 +56,10 @@ import type { AssetBalance } from '@/types/wallet';
 import { EnvoiService } from '@/services/envoi';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 
@@ -208,6 +212,7 @@ export default function AccountInfoScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
 
   const activeAccount = useActiveAccount();
@@ -560,13 +565,16 @@ export default function AccountInfoScreen() {
   const totalValue = getTotalUsdValue();
   const networkStats = getNetworkBreakdown();
   // A figure read from the balance. Without one it is never drawn as 0.
-  const renderBalanceStat = (value: string | number) =>
+  const renderBalanceStat = (
+    value: string | number,
+    valueStyle: TextStyle = styles.statValue
+  ) =>
     accountBalance ? (
-      <Text style={styles.statValue}>{value}</Text>
+      <Text style={valueStyle}>{value}</Text>
     ) : isBalanceLoading ? (
       <ActivityIndicator size="small" color={theme.colors.primary} />
     ) : (
-      <Text style={styles.statValue}>—</Text>
+      <Text style={valueStyle}>—</Text>
     );
 
   if (!displayAddress) {
@@ -592,6 +600,7 @@ export default function AccountInfoScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={isOwnAccount ? 'Account Information' : 'User Profile'}
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -608,14 +617,16 @@ export default function AccountInfoScreen() {
                 <Ionicons
                   name="person"
                   size={24}
-                  color={theme.colors.primary}
+                  color={theme.colors.primaryDark}
                 />
               </TouchableOpacity>
             ) : undefined
           }
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -627,19 +638,48 @@ export default function AccountInfoScreen() {
           }
         >
           {/* Account Profile */}
-          <EnvoiProfileCard
-            address={displayAddress}
-            name={displayEnvoiInfo?.name}
-            envoiProfile={displayEnvoiInfo}
-            isLoading={displayEnvoiLoading}
-            title={isOwnAccount ? 'Account Information' : 'User Profile'}
-            showVerifiedBadge={false}
-          />
+          <GlassSurface level={2} style={styles.profile}>
+            <EnvoiProfileCard
+              address={displayAddress}
+              name={displayEnvoiInfo?.name}
+              envoiProfile={displayEnvoiInfo}
+              isLoading={displayEnvoiLoading}
+              title={isOwnAccount ? 'Account Information' : 'User Profile'}
+              showVerifiedBadge={false}
+            />
 
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+            {/* Account Stats */}
+            <View style={styles.statsContainer}>
+              {isOwnAccount && (
+                <>
+                  <View style={styles.portfolio}>
+                    <View style={styles.statLabelRow}>
+                      <Text style={[styles.statLabel, styles.statLabelInRow]}>
+                        Total Portfolio
+                      </Text>
+                      {isRefreshingStale && <BalanceRefreshIndicator />}
+                    </View>
+                    {renderBalanceStat(totalValue, styles.portfolioValue)}
+                  </View>
+
+                  <View style={[styles.statCard, styles.dividedStat]}>
+                    <Text style={styles.statLabel}>Total Assets</Text>
+                    {/* The native token plus every held asset. */}
+                    {renderBalanceStat(
+                      1 + (accountBalance?.assets?.length ?? 0)
+                    )}
+                  </View>
+                </>
+              )}
+
+              <View style={styles.statCard}>
+                <Text style={styles.statLabel}>Account Age</Text>
+                <Text style={styles.statValue}>{accountAge}</Text>
+              </View>
+            </View>
+          </GlassSurface>
+
+          <GlassSurface level={2} style={styles.card}>
             <Text style={styles.statLabel}>{currentNetworkConfig.name}</Text>
             {keyTypeLabel ? (
               <Text style={styles.statValue}>{keyTypeLabel}</Text>
@@ -651,55 +691,19 @@ export default function AccountInfoScreen() {
                 {line.text}
               </Text>
             ))}
-          </BlurredContainer>
-
-          {/* Account Stats */}
-          <View style={styles.statsContainer}>
-            {isOwnAccount && (
-              <>
-                <BlurredContainer
-                  style={styles.statCard}
-                  borderRadius={theme.borderRadius.lg}
-                >
-                  <View style={styles.statLabelRow}>
-                    <Text style={[styles.statLabel, styles.statLabelInRow]}>
-                      Total Portfolio
-                    </Text>
-                    {isRefreshingStale && <BalanceRefreshIndicator />}
-                  </View>
-                  {renderBalanceStat(totalValue)}
-                </BlurredContainer>
-
-                <BlurredContainer
-                  style={styles.statCard}
-                  borderRadius={theme.borderRadius.lg}
-                >
-                  <Text style={styles.statLabel}>Total Assets</Text>
-                  {/* The native token plus every held asset. */}
-                  {renderBalanceStat(1 + (accountBalance?.assets?.length ?? 0))}
-                </BlurredContainer>
-              </>
-            )}
-
-            <BlurredContainer
-              style={styles.statCard}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <Text style={styles.statLabel}>Account Age</Text>
-              <Text style={styles.statValue}>{accountAge}</Text>
-            </BlurredContainer>
-          </View>
+          </GlassSurface>
 
           {/* Network Breakdown */}
           {networkStats.length > 0 && (
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
+            <GlassSurface level={2} style={styles.card}>
               <Text style={styles.cardTitle}>Network Breakdown</Text>
               {networkStats.map((network) => (
                 <View key={network.networkId} style={styles.networkRow}>
                   <View style={styles.networkHeader}>
+                    <NativeTokenIcon
+                      config={currentNetworkConfig}
+                      style={styles.networkIcon}
+                    />
                     <View style={styles.networkBadge}>
                       <Text style={styles.networkBadgeText}>
                         {network.nativeSymbol}
@@ -717,13 +721,15 @@ export default function AccountInfoScreen() {
                         {network.nativeSymbol}
                       </Text>
                     </View>
-                    <View style={styles.networkStatItem}>
+                    <View style={styles.networkStatCenter}>
                       <Text style={styles.networkStatLabel}>Assets</Text>
                       <Text style={styles.networkStatValue}>
                         {network.assetCount}
                       </Text>
                     </View>
-                    <View style={styles.networkStatItem}>
+                    <View
+                      style={[styles.networkStatItem, styles.networkStatEnd]}
+                    >
                       <Text style={styles.networkStatLabel}>Value</Text>
                       <Text style={styles.networkStatValue}>
                         {formatCurrency(network.usdValue)}
@@ -732,16 +738,27 @@ export default function AccountInfoScreen() {
                   </View>
                 </View>
               ))}
-            </BlurredContainer>
+            </GlassSurface>
           )}
 
           {/* Consensus participation on the active network */}
           {accountInfo && (
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
-              <Text style={styles.cardTitle}>Consensus Participation</Text>
+            <GlassSurface level={2} style={styles.card}>
+              <View style={styles.consensusHeader}>
+                <View style={styles.consensusIcon}>
+                  <Ionicons
+                    name="globe-outline"
+                    size={22}
+                    color={theme.colors.primaryDark}
+                  />
+                </View>
+                <Text style={styles.consensusTitle}>
+                  Consensus Participation
+                </Text>
+                <Text style={styles.consensusStatus}>
+                  Status: {getConsensusStatus(accountInfo)}
+                </Text>
+              </View>
               <View style={styles.networkParticipationSection}>
                 <View style={styles.networkHeader}>
                   <View style={styles.networkBadge}>
@@ -753,9 +770,6 @@ export default function AccountInfoScreen() {
                     {currentNetworkConfig.name}
                   </Text>
                 </View>
-                <Text style={styles.consensusStatus}>
-                  Status: {getConsensusStatus(accountInfo)}
-                </Text>
                 {(() => {
                   const keyExpiration = getKeyExpirationInfo(accountInfo);
                   return (
@@ -787,15 +801,12 @@ export default function AccountInfoScreen() {
                   );
                 })()}
               </View>
-            </BlurredContainer>
+            </GlassSurface>
           )}
 
           {/* Asset Distribution Chart */}
           {assetDistribution.length > 0 && (
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
+            <GlassSurface level={2} style={styles.card}>
               <Text style={styles.cardTitle}>Asset Distribution</Text>
               <View style={styles.pieChartWrapper}>
                 <AssetDistributionPie data={assetDistribution} />
@@ -823,9 +834,9 @@ export default function AccountInfoScreen() {
                   ))}
                 </View>
               </ScrollView>
-            </BlurredContainer>
+            </GlassSurface>
           )}
-        </ScrollView>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -840,7 +851,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     content: {
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       paddingBottom: theme.spacing.xxl,
     },
     loadingContainer: {
@@ -892,17 +903,37 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textMuted,
       marginLeft: theme.spacing.sm,
     },
+    profile: {
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.md,
+      paddingBottom: theme.spacing.md,
+    },
     statsContainer: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      justifyContent: 'space-between',
-      marginBottom: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+    },
+    portfolio: {
+      width: '100%',
+      alignItems: 'center',
+      paddingVertical: theme.spacing.md,
+    },
+    portfolioValue: {
+      fontSize: 40,
+      fontWeight: '800',
+      letterSpacing: theme.typography.heading1.letterSpacing,
+      color: theme.colors.text,
+      textAlign: 'center',
     },
     statCard: {
-      padding: theme.spacing.sm,
-      width: '48%',
-      marginBottom: theme.spacing.sm,
+      flexGrow: 1,
+      flexBasis: '50%',
+      paddingHorizontal: theme.spacing.sm,
       alignItems: 'center',
+    },
+    dividedStat: {
+      borderRightWidth: StyleSheet.hairlineWidth,
+      borderRightColor: theme.colors.border,
     },
     statLabelRow: {
       flexDirection: 'row',
@@ -913,7 +944,7 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     statLabel: {
-      fontSize: 12,
+      fontSize: 13,
       color: theme.colors.textMuted,
       marginBottom: 4,
       textAlign: 'center',
@@ -931,20 +962,40 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.xs,
     },
     card: {
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.sm,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
     },
     cardTitle: {
-      fontSize: 18,
+      ...theme.typography.heading2,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.md,
+    },
+    consensusHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
+    },
+    consensusIcon: {
+      width: 36,
+      height: 36,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.colors.primaryLight,
+    },
+    consensusTitle: {
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: theme.spacing.sm,
+      flexGrow: 1,
+      flexBasis: 145,
     },
     consensusStatus: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: theme.typography.bodySmall.fontSize,
+      fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: theme.spacing.sm,
     },
     participationDetails: {
       marginTop: theme.spacing.sm,
@@ -977,6 +1028,9 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
     },
     legendItem: {
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: theme.spacing.sm,
@@ -1052,8 +1106,12 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.sm,
     },
     searchButton: {
-      padding: theme.spacing.xs,
-      borderRadius: theme.borderRadius.sm,
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[1].fill,
+      borderRadius: theme.borderRadius.pill,
     },
     headerTitle: {
       fontSize: 18,
@@ -1069,10 +1127,13 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     networkRow: {
-      marginBottom: theme.spacing.sm,
-      paddingBottom: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.glassBackground,
+      paddingVertical: theme.spacing.xs,
+    },
+    networkIcon: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      marginRight: theme.spacing.sm,
     },
     networkHeader: {
       flexDirection: 'row',
@@ -1092,6 +1153,7 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     networkName: {
+      flexShrink: 1,
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
@@ -1103,21 +1165,31 @@ const createStyles = (theme: Theme) =>
     },
     networkStatItem: {
       flex: 1,
+      paddingRight: theme.spacing.xs,
+    },
+    networkStatCenter: {
+      width: '25%',
+      alignItems: 'center',
+      borderColor: theme.colors.border,
+      borderLeftWidth: StyleSheet.hairlineWidth,
+      borderRightWidth: StyleSheet.hairlineWidth,
+    },
+    networkStatEnd: {
+      alignItems: 'flex-end',
+      paddingLeft: theme.spacing.xs,
+      paddingRight: 0,
     },
     networkStatLabel: {
-      fontSize: 12,
+      fontSize: 13,
       color: theme.colors.textMuted,
       marginBottom: 2,
     },
     networkStatValue: {
-      fontSize: 14,
-      fontWeight: '500',
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
       color: theme.colors.text,
     },
     networkParticipationSection: {
-      marginBottom: theme.spacing.sm,
-      paddingBottom: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.glassBackground,
+      marginTop: theme.spacing.sm,
     },
   });

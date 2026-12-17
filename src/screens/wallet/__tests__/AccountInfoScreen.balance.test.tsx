@@ -71,10 +71,10 @@ jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
 }));
-jest.mock('@/components/common/BlurredContainer', () => {
+jest.mock('@/components/common/GlassSurface', () => {
   const { View } = require('react-native');
   return {
-    BlurredContainer: ({ children }: { children: React.ReactNode }) => (
+    GlassSurface: ({ children }: { children: React.ReactNode }) => (
       <View testID="card">{children}</View>
     ),
   };
@@ -99,14 +99,10 @@ const show = async (view: Record<string, unknown>) => {
   };
   const screen = await render(<AccountInfoScreen />);
   await act(async () => {});
-  const card = (label: string) =>
-    screen
-      .getAllByTestId('card')
-      .find((node) => within(node).queryByText(label) !== null)!;
   return {
     screen,
-    total: card('Total Portfolio'),
-    count: card('Total Assets'),
+    total: screen.queryByText('Total Portfolio')?.parent?.parent!,
+    count: screen.queryByText('Total Assets')?.parent!,
   };
 };
 type Card = Awaited<ReturnType<typeof show>>['total'];
