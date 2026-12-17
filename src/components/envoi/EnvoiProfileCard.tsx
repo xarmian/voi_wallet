@@ -42,6 +42,7 @@ interface EnvoiProfileCardProps {
   isLoading?: boolean;
   title?: string;
   showVerifiedBadge?: boolean;
+  embedded?: boolean;
 }
 
 interface SocialLinkProps {
@@ -231,6 +232,7 @@ export default function EnvoiProfileCard({
   isLoading = false,
   title = 'Sending to',
   showVerifiedBadge = true,
+  embedded = false,
 }: EnvoiProfileCardProps) {
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
@@ -325,8 +327,8 @@ export default function EnvoiProfileCard({
     }
   };
 
-  return (
-    <GlassCard style={styles.container} variant="medium">
+  const content = (
+    <>
       {title && <Text style={styles.title}>{title}</Text>}
 
       <View
@@ -410,6 +412,14 @@ export default function EnvoiProfileCard({
       {!group && renderBio()}
 
       {!group && renderSocialLinks()}
+    </>
+  );
+
+  return embedded ? (
+    <View style={styles.embedded}>{content}</View>
+  ) : (
+    <GlassCard style={styles.container} variant="medium">
+      {content}
     </GlassCard>
   );
 }
@@ -419,6 +429,10 @@ const createStyles = (theme: Theme) =>
     container: {
       padding: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
+    },
+    embedded: {
+      paddingTop: theme.spacing.md,
+      paddingHorizontal: theme.spacing.md,
     },
     title: {
       fontSize: 16,

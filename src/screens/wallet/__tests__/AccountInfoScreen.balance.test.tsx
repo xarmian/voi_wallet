@@ -4,6 +4,7 @@
 import React from 'react';
 import { act, render, within } from '@testing-library/react-native';
 import AccountInfoScreen from '../AccountInfoScreen';
+import EnvoiProfileCard from '@/components/envoi/EnvoiProfileCard';
 import { getNetworkConfig } from '@/services/network/config';
 import { formatCurrency } from '@/utils/formatting';
 
@@ -66,7 +67,7 @@ jest.mock('@/services/envoi', () => ({
 }));
 jest.mock('@/components/envoi/EnvoiProfileCard', () => ({
   __esModule: true,
-  default: () => null,
+  default: jest.fn(() => null),
 }));
 jest.mock('@/components/common/NFTBackground', () => ({
   NFTBackground: ({ children }: { children: React.ReactNode }) => children,
@@ -137,6 +138,11 @@ it('shows the zero of a balance that loaded as one', async () => {
   const { total, count } = await show({ balance: balanceOf(0n) });
   expect(within(total).getByText(formatCurrency(0))).toBeTruthy();
   expect(within(count).getByText('1')).toBeTruthy();
+});
+
+it('embeds the profile inside the account card', async () => {
+  await show({ balance: balanceOf(0n) });
+  expect(jest.mocked(EnvoiProfileCard).mock.calls[0][0].embedded).toBe(true);
 });
 
 it.each([true, false])(

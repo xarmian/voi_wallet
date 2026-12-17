@@ -640,6 +640,7 @@ export default function AccountInfoScreen() {
           {/* Account Profile */}
           <GlassSurface level={2} style={styles.profile}>
             <EnvoiProfileCard
+              embedded
               address={displayAddress}
               name={displayEnvoiInfo?.name}
               envoiProfile={displayEnvoiInfo}
