@@ -29,7 +29,7 @@
 
 import React from 'react';
 import { SecureKeyManager } from '@/services/secure/keyManager';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent, act, within } from '@testing-library/react-native';
 import type { AccountBalance } from '@/types/wallet';
 
 const VOI = 'voi-mainnet';
@@ -1418,4 +1418,88 @@ it('passes its route and navigator keys when scanning a recipient', async () => 
   expect(mockNavigate).toHaveBeenCalledWith('QRScanner', {
     returnTo: { routeKey: 'send-route', navigatorKey: 'home-stack' },
   });
+});
+
+// The inline picker has no opener. Mount its contents only in the row test.
+let mockShowAssets = false;
+jest.mock('react-native/Libraries/Modal/Modal', () => ({
+  __esModule: true,
+  default: ({
+    children,
+    visible,
+  }: {
+    children: React.ReactNode;
+    visible: boolean;
+  }) => (visible || mockShowAssets ? children : null),
+}));
+jest.mock('expo-blur', () => ({
+  BlurView: () => {
+    const { View } = require('react-native');
+    return <View testID="native-blur" />;
+  },
+}));
+
+it('keeps the asset list inside one glass surface with no blur in any row', async () => {
+  mockShowAssets = true;
+  try {
+    const view = await render(<SendScreen />);
+    const modal = within(view.getByText('Select Asset').parent!.parent!);
+    expect(
+      modal.getByTestId('native-blur', { includeHiddenElements: true })
+    ).toBeTruthy();
+    const rows = modal.getAllByRole('radio');
+    for (const row of rows)
+      expect(
+        within(row).queryByTestId('native-blur', {
+          includeHiddenElements: true,
+        })
+      ).toBeNull();
+  } finally {
+    mockShowAssets = false;
+  }
+});
+
+it('keeps the recipient, decimal input, Max and Send connected to confirmation', async () => {
+  jest.useFakeTimers();
+  try {
+    mockActiveAccount = { id: 'a1', address: 'ADDR_VOI', type: 'standard' };
+    mockBalances[VOI] = bal(VOI, 5_000_000n, 900_000n);
+    mockAlgodAmounts[VOI] = 5_000_000n;
+    const recipient = require('algosdk').generateAccount().addr.toString();
+    jest
+      .mocked(require('@/utils/address').resolveAddressOrName)
+      .mockResolvedValueOnce(recipient);
+    const view = await render(<SendScreen />);
+    expect(view.getByText('Recipient Address or Name')).toBeTruthy();
+    await fireEvent.changeText(
+      view.getByPlaceholderText('Enter address'),
+      recipient
+    );
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(600);
+    });
+    const amount = view.getByPlaceholderText(AMOUNT_PLACEHOLDER);
+    expect(amount.props.keyboardType).toBe('decimal-pad');
+    expect(view.getByText('Amount (VOI)')).toBeTruthy();
+    await fireEvent.changeText(amount, '1.5');
+    expect(amount.props.value).toBe('1.5');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(600);
+    });
+    await fireEvent.press(view.getByLabelText(MAX_LABEL));
+    expect(amount.props.value).toBe('4.099');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(600);
+    });
+    expect(view.getByText('Send Transaction')).toBeEnabled();
+    await act(async () => {
+      await mockButtonPress.get('Send Transaction')!();
+    });
+    expect(mockNavigate).toHaveBeenCalledWith(
+      'TransactionConfirmation',
+      expect.objectContaining({ recipient, amount: '4.099' })
+    );
+  } finally {
+    jest.useRealTimers();
+  }
 });
