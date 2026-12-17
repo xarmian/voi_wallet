@@ -264,8 +264,7 @@ export default function MnemonicBackupFlow({
             <MnemonicVerification
               mnemonic={mnemonic}
               onVerified={handleVerified}
-              // TASK-226: too many wrong answers restarts the challenge; send the
-              // user back to the phrase instead of letting them grind guesses.
+              // Return to the phrase when the challenge restarts.
               onFailed={() => setIsVerificationStep(false)}
               onSkip={
                 allowSkipVerification ? handleSkipVerification : undefined

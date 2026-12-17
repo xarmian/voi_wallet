@@ -3,7 +3,6 @@ import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  View,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -437,6 +436,8 @@ const createStyles = (theme: Theme) =>
       opacity: 0.6,
     },
     retryButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: theme.colors.buttonText,
       fontSize: 16,
       fontWeight: '600',
@@ -464,6 +465,8 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.lg,
     },
     resetButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: theme.colors.error,
       fontSize: 14,
       fontWeight: '600',

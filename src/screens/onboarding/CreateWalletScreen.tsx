@@ -166,9 +166,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
               <MnemonicVerification
                 mnemonic={mnemonic}
                 onVerified={goToSecuritySetup}
-                // TASK-226: the challenge restarts itself after too many wrong
-                // answers; put the phrase back on screen so the user can actually
-                // write it down rather than grinding guesses against the board.
+                // Return to the phrase when the challenge restarts.
                 onFailed={() => setStep('display')}
                 testIDPrefix="create-wallet-verification"
               />

@@ -337,7 +337,11 @@ export default function CreateAccountScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={themeColors.primary} />
+          <Ionicons
+            name="arrow-back"
+            size={24}
+            color={themeColors.primaryDark}
+          />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Create New Account</Text>
         <View style={styles.placeholder} />
@@ -349,7 +353,11 @@ export default function CreateAccountScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.iconContainer}>
-          <Ionicons name="add-circle" size={80} color={themeColors.primary} />
+          <Ionicons
+            name="add-circle"
+            size={80}
+            color={themeColors.primaryDark}
+          />
         </View>
 
         <Text style={styles.title}>Create New Account</Text>
@@ -375,7 +383,7 @@ export default function CreateAccountScreen() {
           </View>
 
           <View style={styles.infoItem}>
-            <Ionicons name="key" size={24} color={themeColors.primary} />
+            <Ionicons name="key" size={24} color={themeColors.primaryDark} />
             <View style={styles.infoTextContainer}>
               <Text style={styles.infoTitle}>Unique Recovery Phrase</Text>
               <Text style={styles.infoText}>
@@ -473,7 +481,7 @@ export default function CreateAccountScreen() {
                         showPostQuantumDetails ? 'chevron-up' : 'chevron-down'
                       }
                       size={16}
-                      color={themeColors.primary}
+                      color={themeColors.primaryDark}
                     />
                   </TouchableOpacity>
                   {showPostQuantumDetails && (
@@ -527,7 +535,7 @@ export default function CreateAccountScreen() {
           <Ionicons
             name="information-circle"
             size={20}
-            color={themeColors.primary}
+            color={themeColors.warning}
           />
           <Text style={styles.warningText}>
             This will create a completely new account separate from your

@@ -93,15 +93,8 @@ function OptionCardWithAnimation({
       onPressOut={handlePressOut}
       style={[primary && theme.glowShadows.md, animatedStyle]}
     >
-      <GlassSurface
-        level={2}
-        noBlur
-        fill={primary ? theme.colors.primary : undefined}
-        highlight={!primary}
-        edgeColor={primary ? theme.colors.primary : undefined}
-        style={styles.optionCard}
-      >
-        <View style={styles.optionButton}>
+      <GlassSurface level={2} noBlur style={styles.optionCard}>
+        <View style={[styles.optionButton, primary && styles.primaryOption]}>
           <View
             style={[
               styles.optionIcon,
@@ -360,8 +353,13 @@ const createStyles = (theme: Theme) =>
     optionButton: {
       padding: theme.spacing.md,
       flexDirection: 'row',
-      alignItems: 'flex-start',
-      borderRadius: theme.borderRadius.xl,
+      alignItems: 'center',
+      borderRadius: theme.borderRadius.lg,
+    },
+    primaryOption: {
+      backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.glassLevels[1].highlight,
     },
     optionIcon: {
       width: 44,

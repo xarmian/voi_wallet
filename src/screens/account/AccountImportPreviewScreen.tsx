@@ -291,16 +291,19 @@ export default function AccountImportPreviewScreen({
       level={2}
       noBlur
       style={{
-        borderRadius: theme.borderRadius.lg,
-        marginBottom: theme.spacing.sm,
+        borderRadius: theme.borderRadius.xl,
+        padding: theme.spacing.sm,
+        marginBottom: theme.spacing.md,
       }}
     >
-      <AccountImportItem
-        account={item}
-        isSelected={selectedAccountIds.has(item.id)}
-        onToggleSelection={handleToggleSelection}
-        onNameChange={handleNameChange}
-      />
+      <View style={{ marginBottom: -theme.spacing.lg }}>
+        <AccountImportItem
+          account={item}
+          isSelected={selectedAccountIds.has(item.id)}
+          onToggleSelection={handleToggleSelection}
+          onNameChange={handleNameChange}
+        />
+      </View>
     </GlassSurface>
   );
 
