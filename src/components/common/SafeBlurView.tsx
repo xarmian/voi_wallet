@@ -1,55 +1,45 @@
-import React, { forwardRef } from 'react';
-import { Platform, View, type ViewProps } from 'react-native';
-import { BlurView } from 'expo-blur';
+import React, { createContext, forwardRef, useContext } from 'react';
+import { Platform, StyleSheet, View, type ViewProps } from 'react-native';
+import { BlurView, type BlurViewProps } from 'expo-blur';
 
-type SafeBlurViewProps = {
-  /** Blur intensity (0-100) */
+type SafeBlurViewProps = ViewProps & {
+  blur?: boolean;
   intensity?: number;
-  /** Blur tint ('light' | 'dark' | 'default') */
   tint?: 'light' | 'dark' | 'default';
-  /** Children content */
-  children?: React.ReactNode;
-  /** Style prop */
-  style?: ViewProps['style'];
-} & Omit<ViewProps, 'style'>;
+};
 
-/**
- * SafeBlurView - Cross-platform blur view component
- *
- * Wraps expo-blur BlurView with consistent API across platforms.
- * On Android, uses experimentalBlurMethod='dimezisBlurView' to enable
- * native blur rendering.
- *
- * NOTE: Do not use inside FlatList/VirtualizedList components on Android
- * as it can cause crashes due to view recycling issues.
- */
-export const SafeBlurView = forwardRef<View, SafeBlurViewProps>(
-  ({ intensity = 10, tint = 'light', children, style, ...viewProps }, ref) => {
+export const BackdropTarget =
+  createContext<BlurViewProps['blurTarget']>(undefined);
+
+export const isBlurViewAvailable = () =>
+  Platform.OS === 'ios' ||
+  (Platform.OS === 'android' && Platform.Version >= 31);
+
+// Only large surfaces opt into Android blur. Recycled list rows use the fill alone.
+export const SafeBlurView = forwardRef<
+  React.ComponentRef<typeof View>,
+  SafeBlurViewProps
+>(
+  (
+    { blur = false, intensity = 10, tint = 'light', children, ...props },
+    ref
+  ) => {
+    const target = useContext(BackdropTarget);
+    const android = Platform.OS === 'android';
     return (
-      <BlurView
-        // forwardRef exposes a View ref for callers, but the underlying element
-        // is a BlurView instance; bridge the two ref types here.
-        ref={ref as React.Ref<BlurView>}
-        intensity={intensity}
-        tint={tint}
-        experimentalBlurMethod={
-          Platform.OS === 'android' ? 'dimezisBlurView' : undefined
-        }
-        style={style}
-        {...viewProps}
-      >
+      <View ref={ref} {...props}>
+        {isBlurViewAvailable() && (!android || blur) && (
+          <BlurView
+            style={StyleSheet.absoluteFill}
+            intensity={intensity}
+            tint={tint}
+            blurMethod={android ? 'dimezisBlurViewSdk31Plus' : undefined}
+            blurTarget={android ? target : undefined}
+          />
+        )}
         {children}
-      </BlurView>
+      </View>
     );
   }
 );
-
 SafeBlurView.displayName = 'SafeBlurView';
-
-/**
- * Check if blur view is available
- * Always returns true as expo-blur is a dependency
- */
-export const isBlurViewAvailable = (): boolean => {
-  return true;
-};

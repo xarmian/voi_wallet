@@ -1,10 +1,3 @@
-/**
- * GlassButton - Premium liquid-glass button component
- *
- * A sophisticated button with glass morphism effects, animated press states,
- * and optional glow effects. Supports multiple variants and sizes.
- */
-
 import React, { useMemo, useCallback, useEffect } from 'react';
 import {
   View,
@@ -17,7 +10,6 @@ import {
   AccessibilityRole,
   useWindowDimensions,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
   useAnimatedStyle,
@@ -29,7 +21,7 @@ import Animated, {
   Easing,
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
-import { SafeBlurView } from './SafeBlurView';
+import { GlassSurface } from './GlassSurface';
 import { springConfigs, timingConfigs } from '@/utils/animations';
 import { hapticImpact } from '@/utils/haptics';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -106,7 +98,6 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   accessibilityRole = 'button',
 }) => {
   const { theme } = useTheme();
-  const hasNFTBackground = !!theme.backgroundImageUrl;
   const reducedMotion = useReducedMotion();
 
   // Animation values
@@ -176,75 +167,14 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
     }
   }, [size, pill, theme.spacing, theme.borderRadius]);
 
-  // Variant styles
-  const variantConfig = useMemo(() => {
-    // Parse tint color to get rgba values for blending
-    const getTintedBackground = () => {
-      if (!tint || variant !== 'secondary') {
-        return theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.1)'
-          : 'rgba(255, 255, 255, 0.2)';
-      }
-      return theme.mode === 'dark'
-        ? 'rgba(255, 255, 255, 0.1)'
-        : 'rgba(255, 255, 255, 0.2)';
-    };
-
-    const getTintGradient = (): [string, string] => {
-      if (!tint || variant !== 'secondary') {
-        return ['transparent', 'transparent'];
-      }
-      // Create a subtle tint gradient overlay
-      const tintOpacity = theme.mode === 'dark' ? 0.25 : 0.15;
-      // Extract color and apply opacity
-      if (tint.startsWith('rgba')) {
-        return [tint, tint];
-      }
-      // Convert hex to rgba with opacity
-      const hexToRgba = (hex: string, opacity: number) => {
-        const r = parseInt(hex.slice(1, 3), 16);
-        const g = parseInt(hex.slice(3, 5), 16);
-        const b = parseInt(hex.slice(5, 7), 16);
-        return `rgba(${r}, ${g}, ${b}, ${opacity})`;
-      };
-      const tintColor = hexToRgba(tint, tintOpacity);
-      return [tintColor, tintColor];
-    };
-
-    const configs = {
-      primary: {
-        backgroundColor: theme.colors.primary,
-        textColor: theme.colors.buttonText,
-        borderColor: 'transparent',
-        glowColor: theme.colors.glowPrimary,
-        gradientColors: theme.gradients.primary as [string, string],
-        useGradient: true,
-        tintGradient: null as [string, string] | null,
-      },
-      secondary: {
-        backgroundColor: getTintedBackground(),
-        textColor: theme.colors.text,
-        borderColor:
-          theme.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.2)'
-            : 'rgba(0, 0, 0, 0.1)',
-        glowColor: tint || theme.colors.glowPrimary,
-        gradientColors: ['transparent', 'transparent'] as [string, string],
-        useGradient: false,
-        tintGradient: getTintGradient(),
-      },
-      ghost: {
-        backgroundColor: 'transparent',
-        textColor: theme.colors.primary,
-        borderColor: theme.colors.primary,
-        glowColor: theme.colors.glowPrimary,
-        gradientColors: ['transparent', 'transparent'] as [string, string],
-        useGradient: false,
-        tintGradient: null as [string, string] | null,
-      },
-    };
-    return configs[variant];
-  }, [variant, theme.colors, theme.gradients, theme.mode, tint]);
+  const textColor =
+    variant === 'primary'
+      ? theme.colors.buttonText
+      : variant === 'ghost'
+        ? theme.colors.primaryDark
+        : theme.colors.text;
+  const radius =
+    StyleSheet.flatten(style)?.borderRadius ?? sizeConfig.borderRadius;
 
   // Press handlers
   const handlePressIn = useCallback(() => {
@@ -281,32 +211,23 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   // layout, so a grown button drops minHeight when the caller sets a height.
   const callerSetsHeight = StyleSheet.flatten(style)?.height !== undefined;
 
-  // Container styles
-  const containerStyles = useMemo(
-    (): StyleProp<ViewStyle> =>
-      [
-        styles.container,
-        !grown && { height: sizeConfig.height },
-        grown && !callerSetsHeight && { minHeight: sizeConfig.height },
-        {
-          borderRadius: sizeConfig.borderRadius,
-          borderColor: variantConfig.borderColor,
-          borderWidth:
-            variant === 'ghost' ? 1.5 : variant === 'secondary' ? 1 : 0,
-        },
-        fullWidth && styles.fullWidth,
-        style as ViewStyle,
-      ].filter(Boolean),
-    [
-      sizeConfig,
-      variantConfig,
-      variant,
-      fullWidth,
-      style,
-      grown,
-      callerSetsHeight,
-    ]
-  );
+  const containerStyles: StyleProp<ViewStyle> = [
+    styles.container,
+    !grown && { height: sizeConfig.height },
+    grown && !callerSetsHeight && { minHeight: sizeConfig.height },
+    {
+      borderRadius: radius,
+      borderColor:
+        variant === 'ghost' ? theme.colors.primaryDark : 'transparent',
+      borderWidth: variant === 'ghost' ? 1.5 : 0,
+    },
+    variant === 'primary' && {
+      backgroundColor: theme.colors.primary,
+      ...theme.glowShadows.md,
+    },
+    fullWidth && styles.fullWidth,
+    style,
+  ];
 
   // Text styles
   const textStyles = useMemo(
@@ -316,13 +237,13 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         grown && styles.labelGrow,
         {
           fontSize: sizeConfig.fontSize,
-          color: variantConfig.textColor,
+          color: textColor,
           fontWeight: '600' as const,
-          letterSpacing: 0.3,
+          letterSpacing: -0.018 * sizeConfig.fontSize,
         },
         labelStyle as TextStyle,
       ].filter(Boolean),
-    [sizeConfig.fontSize, variantConfig.textColor, labelStyle, grown]
+    [sizeConfig.fontSize, textColor, labelStyle, grown]
   );
 
   // When grown, the label fits to at most one line per word, so a word wider
@@ -343,7 +264,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       <Ionicons
         name={icon}
         size={sizeConfig.iconSize}
-        color={variantConfig.textColor}
+        color={textColor}
         style={iconPosition === 'left' ? styles.iconLeft : styles.iconRight}
       />
     );
@@ -352,77 +273,55 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   // Render button content
   const renderContent = () => (
     <>
-      {/* Glow layer */}
+      {variant === 'secondary' && (
+        <GlassSurface
+          level={1}
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+        >
+          {tint && (
+            <View
+              style={[
+                StyleSheet.absoluteFill,
+                {
+                  backgroundColor: tint,
+                  opacity: tint.startsWith('rgba')
+                    ? 1
+                    : theme.mode === 'dark'
+                      ? 0.25
+                      : 0.15,
+                },
+              ]}
+            />
+          )}
+        </GlassSurface>
+      )}
+      {variant === 'primary' && (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              borderRadius: radius,
+              borderTopWidth: 1,
+              borderTopColor: '#ffffff5c',
+            },
+          ]}
+        />
+      )}
       {glow && (
         <Animated.View
           style={[
-            styles.glowLayer,
+            StyleSheet.absoluteFill,
             {
-              backgroundColor: variantConfig.glowColor,
-              borderRadius: sizeConfig.borderRadius,
+              backgroundColor: tint ?? theme.colors.glowPrimary,
+              borderRadius: radius,
             },
             animatedGlowStyle,
           ]}
           pointerEvents="none"
         />
       )}
-
-      {/* Background - Gradient or solid */}
-      {variantConfig.useGradient ? (
-        <LinearGradient
-          colors={variantConfig.gradientColors}
-          style={StyleSheet.absoluteFill}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-        />
-      ) : (
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: variantConfig.backgroundColor },
-          ]}
-        />
-      )}
-
-      {/* Glass blur for secondary variant with NFT background */}
-      {variant === 'secondary' && hasNFTBackground && (
-        <SafeBlurView
-          intensity={theme.glass.light.blur}
-          tint={theme.mode === 'dark' ? 'dark' : 'light'}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
-
-      {/* Tint overlay for secondary buttons */}
-      {variantConfig.tintGradient &&
-        variantConfig.tintGradient[0] !== 'transparent' && (
-          <LinearGradient
-            colors={variantConfig.tintGradient}
-            style={StyleSheet.absoluteFill}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            pointerEvents="none"
-          />
-        )}
-
-      {/* Top highlight for depth */}
-      <LinearGradient
-        colors={
-          theme.mode === 'dark'
-            ? ['rgba(255, 255, 255, 0.15)', 'rgba(255, 255, 255, 0)']
-            : ['rgba(255, 255, 255, 0.4)', 'rgba(255, 255, 255, 0)']
-        }
-        style={[
-          styles.highlight,
-          {
-            borderTopLeftRadius: sizeConfig.borderRadius,
-            borderTopRightRadius: sizeConfig.borderRadius,
-          },
-        ]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        pointerEvents="none"
-      />
 
       {/* Content */}
       <View
@@ -433,7 +332,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         ]}
       >
         {loading ? (
-          <ActivityIndicator size="small" color={variantConfig.textColor} />
+          <ActivityIndicator size="small" color={textColor} />
         ) : (
           <>
             {icon && iconPosition === 'left' && renderIcon()}
@@ -471,7 +370,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    overflow: 'hidden',
+    overflow: 'visible',
     position: 'relative',
     justifyContent: 'center',
     alignItems: 'center',
@@ -496,17 +395,6 @@ const styles = StyleSheet.create({
   },
   iconRight: {
     marginLeft: 8,
-  },
-  highlight: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: '50%',
-  },
-  glowLayer: {
-    ...StyleSheet.absoluteFill,
-    transform: [{ scale: 1.15 }],
   },
 });
 

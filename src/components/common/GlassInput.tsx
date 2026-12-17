@@ -1,10 +1,3 @@
-/**
- * GlassInput - Premium liquid-glass text input component
- *
- * A sophisticated text input with glass morphism effects, animated focus states,
- * and optional floating labels. Works seamlessly with NFT background theming.
- */
-
 import React, { useMemo, useCallback, useRef } from 'react';
 import {
   View,
@@ -27,7 +20,7 @@ import Animated, {
   interpolateColor,
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
-import { SafeBlurView } from './SafeBlurView';
+import { GlassSurface } from './GlassSurface';
 import { springConfigs } from '@/utils/animations';
 
 export type InputSize = 'sm' | 'md' | 'lg';
@@ -89,10 +82,7 @@ export const GlassInput: React.FC<GlassInputProps> = ({
   ...textInputProps
 }) => {
   const { theme } = useTheme();
-  const hasNFTBackground = !!theme.backgroundImageUrl;
   const inputRef = useRef<TextInputInstance>(null);
-
-  // State
 
   // Animation values
   const focusProgress = useSharedValue(0);
@@ -166,15 +156,12 @@ export const GlassInput: React.FC<GlassInputProps> = ({
     const borderColor = interpolateColor(
       focusProgress.value,
       [0, 1],
-      [
-        theme.colors.glassBorder,
-        error ? theme.colors.error : theme.colors.primary,
-      ]
+      ['transparent', error ? theme.colors.error : theme.colors.primary]
     );
 
     return {
       borderColor,
-      borderWidth: interpolate(focusProgress.value, [0, 1], [1, 1.5]),
+      borderWidth: interpolate(focusProgress.value, [0, 1], [0, 2]),
     };
   });
 
@@ -239,7 +226,15 @@ export const GlassInput: React.FC<GlassInputProps> = ({
       )}
 
       <Pressable onPress={() => inputRef.current?.focus()} accessible={false}>
-        <AnimatedView style={[containerStyles, animatedContainerStyle]}>
+        <AnimatedView style={containerStyles}>
+          <GlassSurface
+            level={1}
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { borderRadius: sizeConfig.borderRadius },
+            ]}
+          />
           {/* Glow effect on focus */}
           <AnimatedView
             style={[
@@ -255,33 +250,14 @@ export const GlassInput: React.FC<GlassInputProps> = ({
             pointerEvents="none"
           />
 
-          {/* Glass background */}
-          {hasNFTBackground ? (
-            <SafeBlurView
-              intensity={theme.glass.light.blur}
-              tint={theme.mode === 'dark' ? 'dark' : 'light'}
-              style={[
-                StyleSheet.absoluteFill,
-                { borderRadius: sizeConfig.borderRadius },
-              ]}
-            />
-          ) : null}
-
-          {/* Background overlay */}
-          <View
+          <AnimatedView
+            pointerEvents="none"
             style={[
-              styles.background,
-              {
-                backgroundColor: hasNFTBackground
-                  ? theme.mode === 'dark'
-                    ? 'rgba(0, 0, 0, 0.35)'
-                    : 'rgba(255, 255, 255, 0.4)'
-                  : theme.colors.inputBackground,
-                borderRadius: sizeConfig.borderRadius,
-              },
+              StyleSheet.absoluteFill,
+              { borderRadius: sizeConfig.borderRadius },
+              animatedContainerStyle,
             ]}
           />
-
           {/* Content row */}
           <View
             style={[
@@ -408,9 +384,6 @@ const styles = StyleSheet.create({
   container: {
     overflow: 'hidden',
     position: 'relative',
-  },
-  background: {
-    ...StyleSheet.absoluteFill,
   },
   glowLayer: {
     ...StyleSheet.absoluteFill,
