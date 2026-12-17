@@ -1177,12 +1177,13 @@ class Reader {
       this.data.groups[group] = { ...local, member: false };
       forgetMembership(group);
     }
+    if (live.historyStatus === 'ok' && live.membership !== 'unknown') {
+      this.data.groups[group] = {
+        ...local,
+        member: live.membership === 'member',
+      };
+    }
     if (current && live.historyStatus === 'ok') {
-      if (live.membership !== 'unknown')
-        this.data.groups[group] = {
-          ...local,
-          member: live.membership === 'member',
-        };
       if (live.lists.changes.length)
         updateMembership(
           group,
