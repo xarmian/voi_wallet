@@ -42,12 +42,13 @@ import {
   encryptMessageV2,
   decryptMessageV2,
   createMessageNoteV2,
+  messageNoteLength,
 } from '../crypto';
 import { deriveSignatureKey } from '../keyDerivation';
 import {
   EncryptedMessagePayload,
   EncryptedMessagePayloadV2,
-  MAX_MESSAGE_LENGTH,
+  MAX_MESSAGE_BYTES,
   MESSAGE_NOTE_PREFIX,
 } from '../types';
 import { AppLockSignal } from '@/services/secure/appLockState';
@@ -193,7 +194,7 @@ describe('messaging crypto v1: encrypt -> decrypt round-trip', () => {
     ['empty string', ''],
     ['unicode + emoji', 'héllo 🌍 — Vøi ✅ 日本語'],
     ['whitespace only', '   \n\t  '],
-    ['max length', 'x'.repeat(MAX_MESSAGE_LENGTH)],
+    ['max length', 'x'.repeat(MAX_MESSAGE_BYTES)],
   ])('round-trips %s', async (_label, plaintext) => {
     const payload = await encryptMessage(plaintext, alice.sk, bob.addr);
     expect(decryptMessage(payload, bob.sk)).toBe(plaintext);
@@ -221,10 +222,19 @@ describe('messaging crypto v1: encrypt -> decrypt round-trip', () => {
     expect(decryptMessage(b, bob.sk)).toBe('same message');
   });
 
-  it('rejects a message longer than MAX_MESSAGE_LENGTH', async () => {
+  it('accepts 850 UTF-8 bytes and rejects 851 with multibyte text', async () => {
+    const text = 'é'.repeat(425);
+    const payload = await encryptMessage(text, alice.sk, bob.addr);
+    expect(decryptMessage(payload, bob.sk)).toBe(text);
     await expect(
-      encryptMessage('x'.repeat(MAX_MESSAGE_LENGTH + 1), alice.sk, bob.addr)
-    ).rejects.toThrow(/too long/i);
+      encryptMessage(text + 'a', alice.sk, bob.addr)
+    ).rejects.toThrow('Message too long: 851 bytes (max 850)');
+  });
+
+  it('reports the byte count for oversized ASCII text', async () => {
+    await expect(
+      encryptMessage('x'.repeat(851), alice.sk, bob.addr)
+    ).rejects.toThrow('Message too long: 851 bytes (max 850)');
   });
 
   it('round-trips through the ARC-2 note encoder/parser', async () => {
@@ -424,15 +434,50 @@ describe('messaging crypto v2: ephemeral encrypt -> decrypt round-trip', () => {
     ).rejects.toThrow(/expected 32 bytes/);
   });
 
-  it('rejects a message longer than MAX_MESSAGE_LENGTH', async () => {
+  it('accepts 850 UTF-8 bytes and rejects 851 with multibyte text', async () => {
     const bobKeys = bobMessagingKeyPair();
+    const text = 'é'.repeat(425);
+    const payload = await encryptMessageV2(text, alice.pk, bobKeys.publicKey);
+    expect(decryptMessageV2(payload, bobKeys.secretKey)).toBe(text);
+    await expect(
+      encryptMessageV2(text + 'a', alice.pk, bobKeys.publicKey)
+    ).rejects.toThrow('Message too long: 851 bytes (max 850)');
+  });
+
+  it('reports the byte count for oversized ASCII text', async () => {
     await expect(
       encryptMessageV2(
-        'x'.repeat(MAX_MESSAGE_LENGTH + 1),
+        'x'.repeat(851),
         alice.pk,
-        bobKeys.publicKey
+        bobMessagingKeyPair().publicKey
       )
-    ).rejects.toThrow(/too long/i);
+    ).rejects.toThrow('Message too long: 851 bytes (max 850)');
+  });
+
+  it.each([
+    ...[0, 1, 2, 3, 418, 419, 420, 421, 849, 850].map((bytes) => ({
+      bytes,
+      text: 'x'.repeat(bytes),
+    })),
+    { bytes: 600, text: 'é'.repeat(300) },
+    { bytes: 848, text: '😀'.repeat(212) },
+  ])(
+    'matches the encrypted note length for $bytes text bytes',
+    async ({ bytes, text }) => {
+      const payload = await encryptMessageV2(
+        text,
+        alice.pk,
+        bobMessagingKeyPair().publicKey
+      );
+      const noteBytes = new TextEncoder().encode(createMessageNoteV2(payload));
+      expect(messageNoteLength(bytes)).toBe(noteBytes.length);
+    }
+  );
+
+  it('counts note bytes at the surcharge threshold and text limit', () => {
+    expect(messageNoteLength(419)).toBe(1023);
+    expect(messageNoteLength(420)).toBe(1027);
+    expect(messageNoteLength(850)).toBe(1791);
   });
 });
 

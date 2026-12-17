@@ -20,7 +20,7 @@ import {
   EncryptedMessagePayloadV2,
   MESSAGE_NOTE_PREFIX,
   MESSAGE_NOTE_PREFIX_V1,
-  MAX_MESSAGE_LENGTH,
+  MAX_MESSAGE_BYTES,
   KDF_DOMAIN_SHARED_SECRET,
 } from './types';
 
@@ -108,6 +108,16 @@ export async function generateNonce(): Promise<Uint8Array> {
   return await platformCrypto.getRandomBytes(nacl.box.nonceLength); // 24 bytes
 }
 
+function encodeMessageText(plaintext: string): Uint8Array {
+  const bytes = new TextEncoder().encode(plaintext);
+  if (bytes.length > MAX_MESSAGE_BYTES) {
+    throw new Error(
+      `Message too long: ${bytes.length} bytes (max ${MAX_MESSAGE_BYTES})`
+    );
+  }
+  return bytes;
+}
+
 /**
  * Encrypt a message for a specific recipient.
  *
@@ -122,12 +132,7 @@ export async function encryptMessage(
   senderSecretKey: Uint8Array,
   recipientAddress: string
 ): Promise<EncryptedMessagePayload> {
-  // Validate message length
-  if (plaintext.length > MAX_MESSAGE_LENGTH) {
-    throw new Error(
-      `Message too long: ${plaintext.length} characters (max ${MAX_MESSAGE_LENGTH})`
-    );
-  }
+  const messageBytes = encodeMessageText(plaintext);
 
   // Convert sender's Ed25519 secret to Curve25519
   const senderCurveSecret = ed25519SecretToCurve25519(senderSecretKey);
@@ -140,9 +145,6 @@ export async function encryptMessage(
 
   // Generate random nonce
   const nonce = await generateNonce();
-
-  // Encode message as UTF-8 bytes
-  const messageBytes = new TextEncoder().encode(plaintext);
 
   // Encrypt using NaCl box (authenticated encryption)
   const ciphertext = nacl.box(
@@ -370,12 +372,7 @@ export async function encryptMessageV2(
   senderPublicKey: Uint8Array,
   recipientMessagingPublicKey: Uint8Array
 ): Promise<EncryptedMessagePayloadV2> {
-  // Validate message length
-  if (plaintext.length > MAX_MESSAGE_LENGTH) {
-    throw new Error(
-      `Message too long: ${plaintext.length} characters (max ${MAX_MESSAGE_LENGTH})`
-    );
-  }
+  const messageBytes = encodeMessageText(plaintext);
 
   // Validate recipient public key
   if (recipientMessagingPublicKey.length !== 32) {
@@ -402,9 +399,6 @@ export async function encryptMessageV2(
 
   // Generate random nonce
   const nonce = await generateNonce();
-
-  // Encode message as UTF-8 bytes
-  const messageBytes = new TextEncoder().encode(plaintext);
 
   // Encrypt using NaCl secretbox (symmetric authenticated encryption)
   const ciphertext = nacl.secretbox(messageBytes, nonce, encryptionKey);
@@ -497,6 +491,27 @@ export function decryptMessageV2(
   }
 
   return new TextDecoder().decode(decrypted);
+}
+
+const base64Length = (bytes: number) => 4 * Math.ceil(bytes / 3);
+
+// The JSON and prefix are ASCII. Only the ciphertext varies in length
+// while millisecond timestamps have 13 digits.
+const fixedPayloadBytes = JSON.stringify({
+  v: 2,
+  from: 'A'.repeat(base64Length(nacl.sign.publicKeyLength)),
+  epk: 'A'.repeat(base64Length(nacl.box.publicKeyLength)),
+  n: 'A'.repeat(base64Length(nacl.secretbox.nonceLength)),
+  c: '',
+  t: 1_000_000_000_000,
+} satisfies EncryptedMessagePayloadV2).length;
+
+/** Byte length of the v2 transaction note for this many UTF-8 text bytes. */
+export function messageNoteLength(textBytes: number): number {
+  const ciphertext = base64Length(textBytes + nacl.secretbox.overheadLength);
+  return (
+    MESSAGE_NOTE_PREFIX.length + base64Length(fixedPayloadBytes + ciphertext)
+  );
 }
 
 /**
