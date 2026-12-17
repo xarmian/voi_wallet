@@ -396,14 +396,14 @@ describe('a saved address and its Envoi name', () => {
 
   test('keepSavedAddress dismisses the current address without changing the profile', async () => {
     seed(pending);
-    await store().keepSavedAddress('alice');
+    await store().keepSavedAddress('alice', pending.nameAddress!);
     expectSaved({ ...saved, dismissedNameAddress: pending.nameAddress });
   });
 
   test('switchToNameAddress saves the new address without the old profile before refreshing it', async () => {
     seed(pending);
     mockGetAddress.mockResolvedValue(profile);
-    await store().switchToNameAddress('alice');
+    await store().switchToNameAddress('alice', pending.nameAddress!);
     expect(JSON.parse(setItem.mock.calls[0][1])).toStrictEqual([
       { ...friend('alice'), address: pending.nameAddress },
     ]);
@@ -424,15 +424,27 @@ describe('a saved address and its Envoi name', () => {
     '%s leaves a friend without a pending address alone',
     async (action) => {
       seed(saved);
-      await store()[action]('alice');
+      await store()[action]('alice', 'NEW-alice');
       expectSaved(saved);
+      expect(mockGetAddress).not.toHaveBeenCalled();
+    }
+  );
+
+  test.each(choices)(
+    '%s leaves the friend alone when the pending address is no longer the one shown',
+    async (action) => {
+      seed(pending);
+      await store()[action]('alice', 'SHOWN-EARLIER');
+      expectSaved(pending);
       expect(mockGetAddress).not.toHaveBeenCalled();
     }
   );
 
   test.each(choices)('%s rejects an unknown friend', async (action) => {
     seed(pending);
-    await expect(store()[action]('bob')).rejects.toThrow(FriendNotFoundError);
+    await expect(store()[action]('bob', 'NEW-bob')).rejects.toThrow(
+      FriendNotFoundError
+    );
     expectSaved(pending);
   });
 
@@ -441,9 +453,9 @@ describe('a saved address and its Envoi name', () => {
     async (action) => {
       seed(pending);
       setItem.mockRejectedValueOnce(new Error('disk full'));
-      await expect(store()[action]('alice')).rejects.toThrow(
-        FriendStorageError
-      );
+      await expect(
+        store()[action]('alice', pending.nameAddress!)
+      ).rejects.toThrow(FriendStorageError);
       expect(store().lastError).toBe('disk full');
       expectSaved(pending);
       expect(mockGetAddress).not.toHaveBeenCalled();
@@ -513,7 +525,7 @@ describe('changes that overlap', () => {
       await store().initialize();
       mockGetAddress.mockResolvedValue({ name: 'alice', address: 'NEW-alice' });
       const finish = await holdAtLookup(refresh);
-      await store().switchToNameAddress('alice');
+      await store().switchToNameAddress('alice', 'NEW-alice');
       await finish();
       expect(named('alice')).toMatchObject({
         address: 'NEW-alice',

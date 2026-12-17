@@ -134,8 +134,13 @@ interface FriendsState {
   removeFriend: (envoiName: string) => Promise<void>;
   getFriend: (envoiName: string) => Friend | null;
   toggleFavorite: (envoiName: string) => Promise<void>;
-  keepSavedAddress: (envoiName: string) => Promise<void>;
-  switchToNameAddress: (envoiName: string) => Promise<void>;
+  /** `nameAddress` is the address the user was shown; a newer one is left alone. */
+  keepSavedAddress: (envoiName: string, nameAddress: string) => Promise<void>;
+  /** `nameAddress` is the address the user confirmed; a newer one is left alone. */
+  switchToNameAddress: (
+    envoiName: string,
+    nameAddress: string
+  ) => Promise<void>;
   updateFriendNotes: (envoiName: string, notes: string) => Promise<void>;
   refreshFriendProfile: (envoiName: string) => Promise<void>;
   refreshAllProfiles: () => Promise<void>;
@@ -149,7 +154,8 @@ interface FriendsState {
 
 async function saveAddressChoice(
   envoiName: string,
-  choice: 'keep' | 'switch'
+  choice: 'keep' | 'switch',
+  shownAddress: string
 ): Promise<boolean> {
   const epoch = wipeEpoch();
   if (!(await ensureFriendsLoaded(epoch))) return false;
@@ -160,7 +166,10 @@ async function saveAddressChoice(
     return await changeFriends(epoch, (friends) => {
       const index = friends.findIndex((f) => f.id === friend.id);
       const current = friends[index];
-      if (!current?.nameAddress) return friends;
+      // A refresh may have replaced the address the user decided on.
+      if (!current?.nameAddress || current.nameAddress !== shownAddress) {
+        return friends;
+      }
 
       const { nameAddress, ...saved } = current;
       const updated = [...friends];
@@ -357,12 +366,12 @@ export const useFriendsStore = create<FriendsState>()(
       }
     },
 
-    keepSavedAddress: async (envoiName) => {
-      await saveAddressChoice(envoiName, 'keep');
+    keepSavedAddress: async (envoiName, nameAddress) => {
+      await saveAddressChoice(envoiName, 'keep', nameAddress);
     },
 
-    switchToNameAddress: async (envoiName) => {
-      if (await saveAddressChoice(envoiName, 'switch')) {
+    switchToNameAddress: async (envoiName, nameAddress) => {
+      if (await saveAddressChoice(envoiName, 'switch', nameAddress)) {
         await get().refreshFriendProfile(envoiName);
       }
     },

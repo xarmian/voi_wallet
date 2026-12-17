@@ -158,10 +158,13 @@ export default function FriendProfileScreen() {
   }, [envoiName, toggleFavorite]);
 
   const handleAddressChoice = useCallback(
-    async (action: (name: string) => Promise<void>) => {
+    async (
+      action: (name: string, nameAddress: string) => Promise<void>,
+      nameAddress: string
+    ) => {
       if (!friend) return;
       try {
-        await action(friend.envoiName);
+        await action(friend.envoiName, nameAddress);
       } catch (error) {
         console.error('Failed to update friend address:', error);
         Alert.alert('Error', 'Unable to update this friend right now.');
@@ -171,15 +174,16 @@ export default function FriendProfileScreen() {
   );
 
   const handleSwitchAddress = useCallback(() => {
-    if (!friend?.nameAddress) return;
+    const shownAddress = friend?.nameAddress;
+    if (!friend || !shownAddress) return;
     Alert.alert(
       'Switch address?',
-      `Chats, payments and groups will use ${friend.nameAddress} for ${friend.envoiName} from now on.`,
+      `Chats, payments and groups will use ${shownAddress} for ${friend.envoiName} from now on.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Switch',
-          onPress: () => handleAddressChoice(switchToNameAddress),
+          onPress: () => handleAddressChoice(switchToNameAddress, shownAddress),
         },
       ]
     );
@@ -301,6 +305,8 @@ export default function FriendProfileScreen() {
     );
   }
 
+  const pendingNameAddress = friend.nameAddress;
+
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
@@ -347,7 +353,7 @@ export default function FriendProfileScreen() {
             showVerifiedBadge={false}
           />
 
-          {friend.nameAddress ? (
+          {pendingNameAddress ? (
             <BlurredContainer
               style={styles.card}
               borderRadius={theme.borderRadius.lg}
@@ -364,7 +370,7 @@ export default function FriendProfileScreen() {
                   </Text>
                 </View>
                 <Text style={styles.noticeBody}>
-                  {`${friend.envoiName} now points to ${formatAddress(friend.nameAddress)}. Chats, payments and groups still use the saved address, ${formatAddress(friend.address)}. Switch only if you know the new address is your friend's.`}
+                  {`${friend.envoiName} now points to ${formatAddress(pendingNameAddress)}. Chats, payments and groups still use the saved address, ${formatAddress(friend.address)}. Switch only if you know the new address is your friend's.`}
                 </Text>
               </View>
               <View style={[styles.actionRow, buttonRow.row]}>
@@ -372,7 +378,9 @@ export default function FriendProfileScreen() {
                   variant="primary"
                   size="sm"
                   label="Keep saved address"
-                  onPress={() => handleAddressChoice(keepSavedAddress)}
+                  onPress={() =>
+                    handleAddressChoice(keepSavedAddress, pendingNameAddress)
+                  }
                   style={buttonRow.button}
                 />
                 <GlassButton

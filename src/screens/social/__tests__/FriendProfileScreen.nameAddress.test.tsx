@@ -104,7 +104,7 @@ it('shows an alert with both shortened addresses and explains which one is used'
 it('keeps the saved address for the displayed name', async () => {
   const view = await render(<FriendProfileScreen />);
   await fireEvent.press(view.getByText('Keep saved address'));
-  expect(keepSavedAddress).toHaveBeenCalledWith(saved.envoiName);
+  expect(keepSavedAddress).toHaveBeenCalledWith(saved.envoiName, nameAddress);
   expect(switchToNameAddress).not.toHaveBeenCalled();
 });
 
@@ -122,5 +122,8 @@ it('switches only after confirmation showing the full new address', async () => 
   );
   const buttons = jest.mocked(Alert.alert).mock.calls[0][2];
   await buttons?.find((button) => button.text === 'Switch')?.onPress?.();
-  expect(switchToNameAddress).toHaveBeenCalledWith(saved.envoiName);
+  expect(switchToNameAddress).toHaveBeenCalledWith(
+    saved.envoiName,
+    nameAddress
+  );
 });
