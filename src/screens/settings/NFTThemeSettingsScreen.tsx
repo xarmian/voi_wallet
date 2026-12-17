@@ -1,11 +1,3 @@
-/**
- * NFT Theme Screen
- *
- * Pushed from the Theme screen to pick the NFT that themes the app (TASK-435:
- * was a slide-up modal chained off the Theme modal with timers). Selecting an
- * NFT applies it live and stays here.
- */
-
 import React, {
   useState,
   useEffect,
@@ -219,21 +211,6 @@ export default function NFTThemeSettingsScreen() {
     setProcessingNFT(nftKey);
 
     try {
-      // Pre-validate image URL
-      try {
-        const imageResponse = await fetch(nft.imageUrl, { method: 'HEAD' });
-        if (!imageResponse.ok) {
-          throw new Error('Image URL is not accessible');
-        }
-      } catch (fetchError) {
-        console.error('Image URL validation failed:', fetchError);
-        Alert.alert(
-          'Error',
-          'Unable to load NFT image. Please check your network connection and try another NFT.'
-        );
-        return;
-      }
-
       await setNFTTheme({
         contractId: nft.contractId,
         tokenId: nft.tokenId,
@@ -244,7 +221,7 @@ export default function NFTThemeSettingsScreen() {
       console.error('Failed to set NFT theme:', error);
       Alert.alert(
         'Error',
-        'Failed to extract colors from NFT image. Please try another NFT.'
+        'Unable to set this NFT as your wallpaper. Please try another NFT.'
       );
     } finally {
       setProcessingNFT(null);
@@ -446,7 +423,7 @@ export default function NFTThemeSettingsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
-          title="NFT Theme"
+          title="NFT Wallpaper"
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}

@@ -1,11 +1,3 @@
-/**
- * GlassCard - Premium liquid-glass container component
- *
- * A sophisticated card component with frosted glass effects, subtle borders,
- * and optional glow/animation effects. Works seamlessly with NFT background
- * theming and adapts to light/dark modes.
- */
-
 import React, { useMemo, useCallback } from 'react';
 import {
   View,
@@ -18,7 +10,6 @@ import {
   AccessibilityRole,
   AccessibilityState,
 } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   useAnimatedStyle,
   withSpring,
@@ -26,21 +17,10 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
-import { SafeBlurView } from './SafeBlurView';
+import { GlassSurface, glassLevelByVariant } from './GlassSurface';
 import { springConfigs, timingConfigs } from '@/utils/animations';
 
 export type GlassVariant = 'light' | 'medium' | 'heavy' | 'chromatic';
-
-/**
- * Decorative glass layers (tint overlay, top highlight, inner edge) carry no
- * information and are non-interactive, so they are removed from the a11y tree
- * (TASK-42). The `content` wrapper holding the caller's children is untouched.
- */
-const DECORATIVE_LAYER_PROPS = {
-  pointerEvents: 'none' as const,
-  accessibilityElementsHidden: true,
-  importantForAccessibility: 'no-hide-descendants' as const,
-};
 
 interface GlassCardProps {
   /** Glass intensity variant */
@@ -65,7 +45,7 @@ interface GlassCardProps {
   padding?: 'none' | 'sm' | 'md' | 'lg';
   /** Disable the top highlight gradient */
   noHighlight?: boolean;
-  /** Border color (no border when undefined) */
+  /** Override the glass edge color */
   borderColor?: string;
   /** Test ID for testing */
   testID?: string;
@@ -129,16 +109,15 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   onAccessibilityAction,
 }) => {
   const { theme } = useTheme();
-  const hasNFTBackground = !!theme.backgroundImageUrl;
 
   // Animation values
   const scale = useSharedValue(1);
   const pressOpacity = useSharedValue(1);
 
-  // Get glass config from theme
-  const glassConfig = theme.glass[variant];
-  const resolvedBorderRadius = borderRadius ?? theme.borderRadius.lg;
-  const resolvedGlowColor = glowColor ?? theme.colors.primary;
+  const resolvedBorderRadius =
+    borderRadius ??
+    StyleSheet.flatten(style)?.borderRadius ??
+    theme.borderRadius.xl;
 
   // Padding values based on preset
   const paddingValue = useMemo(() => {
@@ -175,108 +154,30 @@ export const GlassCard: React.FC<GlassCardProps> = ({
     opacity: pressOpacity.value,
   }));
 
-  // Glow shadow style
-  const glowShadowStyle = useMemo((): ViewStyle => {
-    if (!borderGlow) return {};
+  const containerStyles = [
+    styles.container,
+    borderGlow
+      ? {
+          ...theme.glowShadows.md,
+          shadowColor: glowColor ?? theme.glowShadows.md.shadowColor,
+        }
+      : theme.shadows.md,
+    style,
+    { borderRadius: resolvedBorderRadius },
+  ];
 
-    return {
-      shadowColor: resolvedGlowColor,
-      shadowOffset: { width: 0, height: 0 },
-      shadowOpacity: theme.mode === 'dark' ? 0.5 : 0.35,
-      shadowRadius: 16,
-      elevation: 4,
-    };
-  }, [borderGlow, resolvedGlowColor, theme.mode]);
-
-  // Container styles
-  const containerStyles = useMemo(
-    () => [
-      styles.container,
-      {
-        borderRadius: resolvedBorderRadius,
-        ...(borderColor && {
-          borderWidth: 1,
-          borderColor,
-        }),
-      },
-      glowShadowStyle,
-      style,
-    ],
-    [resolvedBorderRadius, borderColor, glowShadowStyle, style]
-  );
-
-  // Blur tint based on variant and theme mode
-  const blurTint = useMemo(() => {
-    if (variant === 'chromatic') {
-      return theme.mode === 'dark' ? 'dark' : 'light';
-    }
-    return theme.mode === 'dark' ? 'dark' : 'light';
-  }, [variant, theme.mode]);
-
-  // Background overlay color (for when blur is not available or NFT theme)
-  const overlayBackgroundColor = useMemo(() => {
-    if (hasNFTBackground) {
-      // Light overlay on top of blur for glass tint effect
-      return theme.mode === 'dark'
-        ? 'rgba(0, 0, 0, 0.25)'
-        : 'rgba(255, 255, 255, 0.05)';
-    }
-    return theme.colors.glassBackground;
-  }, [hasNFTBackground, theme.mode, theme.colors.glassBackground]);
-
-  // Highlight gradient colors (subtle top edge highlight for depth)
-  const highlightGradientColors = useMemo(() => {
-    if (noHighlight) return ['transparent', 'transparent'];
-    return theme.mode === 'dark'
-      ? ['rgba(255, 255, 255, 0.12)', 'rgba(255, 255, 255, 0)']
-      : ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'];
-  }, [noHighlight, theme.mode]);
-
-  // Render the card content with glass effect
   const renderContent = () => (
     <>
-      {/* Blur layer (only when NFT background is present) */}
-      {hasNFTBackground && (
-        <SafeBlurView
-          intensity={glassConfig.blur}
-          tint={blurTint}
-          style={StyleSheet.absoluteFill}
-        />
-      )}
-
-      {/* Semi-transparent overlay for consistent glass effect */}
-      <View
-        style={[styles.overlay, { backgroundColor: overlayBackgroundColor }]}
-        {...DECORATIVE_LAYER_PROPS}
-      />
-
-      {/* Top highlight gradient for glass depth effect */}
-      <LinearGradient
-        colors={highlightGradientColors as [string, string]}
+      <GlassSurface
+        level={glassLevelByVariant[variant]}
         style={[
-          styles.highlightGradient,
-          {
-            borderTopLeftRadius: resolvedBorderRadius - 1,
-            borderTopRightRadius: resolvedBorderRadius - 1,
-          },
+          StyleSheet.absoluteFill,
+          { borderRadius: resolvedBorderRadius },
         ]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0, y: 1 }}
-        {...DECORATIVE_LAYER_PROPS}
+        edgeColor={borderColor}
+        highlight={!noHighlight}
+        pointerEvents="none"
       />
-
-      {/* Inner border highlight for glass edge effect */}
-      <View
-        style={[
-          {
-            borderRadius: resolvedBorderRadius - 1,
-            borderColor: theme.colors.glassHighlight,
-          },
-        ]}
-        {...DECORATIVE_LAYER_PROPS}
-      />
-
-      {/* Content */}
       <View style={[styles.content, { padding: paddingValue }]}>
         {children}
       </View>
@@ -343,18 +244,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    overflow: 'hidden',
     position: 'relative',
-  },
-  overlay: {
-    ...StyleSheet.absoluteFill,
-  },
-  highlightGradient: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 48,
   },
   content: {
     position: 'relative',

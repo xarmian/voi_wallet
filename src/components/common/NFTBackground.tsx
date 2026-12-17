@@ -1,5 +1,8 @@
-import React, { useMemo } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import { BlurTargetView } from 'expo-blur';
+import { BackdropTarget, isBlurViewAvailable } from './SafeBlurView';
+import { CoastBackdrop } from './CoastBackdrop';
+import { Platform, View, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -18,61 +21,54 @@ interface NFTBackgroundProps {
   showBottomFade?: boolean;
 }
 
-/**
- * NFTBackground - Premium full-screen background with liquid-glass effects
- *
- * Displays the NFT image with optional vignette, overlay, and gradient effects
- * for a sophisticated, premium aesthetic. Falls back to solid color if no
- * NFT theme is active or background is disabled.
- */
 export const NFTBackground: React.FC<NFTBackgroundProps> = ({
   children,
   showVignette = true,
   vignetteIntensity = 0.65,
   showOverlay = true,
-  overlayOpacity = 0.15,
+  overlayOpacity,
   showBottomFade = true,
 }) => {
   const { theme, nftBackgroundEnabled, nftOverlayIntensity } = useTheme();
   const isDark = theme.mode === 'dark';
+  const target = useRef<React.ComponentRef<typeof View>>(null);
+  const needsTarget = Platform.OS === 'android' && isBlurViewAvailable();
+  const Background = needsTarget ? BlurTargetView : View;
 
-  // Show background only if theme has backgroundImageUrl (which is already conditional on nftBackgroundEnabled)
   const hasNFTBackground = !!theme.backgroundImageUrl && nftBackgroundEnabled;
 
   // Overlay color based on theme mode and user-configured intensity
-  // Dark mode: darken the image (black overlay, max 0.8 opacity)
-  // Light mode: lighten the image (white overlay, max 0.7 opacity)
   const overlayColor = useMemo(() => {
     if (!showOverlay) return 'transparent';
-    const intensity = nftOverlayIntensity;
+    const intensity = overlayOpacity ?? nftOverlayIntensity;
     return isDark
-      ? `rgba(10, 10, 15, ${intensity * 0.8})`
+      ? `rgba(12, 24, 51, ${intensity * 0.8})`
       : `rgba(255, 255, 255, ${intensity * 0.7})`;
-  }, [showOverlay, isDark, nftOverlayIntensity]);
+  }, [showOverlay, isDark, nftOverlayIntensity, overlayOpacity]);
 
   // Vignette gradient colors (radial effect simulated with linear gradients)
   const vignetteColors = useMemo((): [string, string, string] => {
     if (!showVignette) return ['transparent', 'transparent', 'transparent'];
-    const baseColor = isDark ? '0, 0, 0' : '0, 0, 0';
+    const baseColor = '1, 7, 29';
     return [
       `rgba(${baseColor}, 0)`,
       `rgba(${baseColor}, ${vignetteIntensity * 0.3})`,
       `rgba(${baseColor}, ${vignetteIntensity})`,
     ];
-  }, [showVignette, isDark, vignetteIntensity]);
+  }, [showVignette, vignetteIntensity]);
 
   // Bottom fade gradient colors for navigation area
   const bottomFadeColors = useMemo((): [string, string] => {
     if (!showBottomFade) return ['transparent', 'transparent'];
     return isDark
-      ? ['rgba(10, 10, 15, 0)', 'rgba(10, 10, 15, 0.9)']
-      : ['rgba(245, 245, 247, 0)', 'rgba(245, 245, 247, 0.85)'];
+      ? ['rgba(12, 24, 51, 0)', 'rgba(12, 24, 51, 0.9)']
+      : ['rgba(219, 234, 255, 0)', 'rgba(219, 234, 255, 0.85)'];
   }, [showBottomFade, isDark]);
 
   // Top fade gradient for header area
   const topFadeColors = useMemo((): [string, string] => {
     return isDark
-      ? ['rgba(10, 10, 15, 0.7)', 'rgba(10, 10, 15, 0)']
+      ? ['rgba(12, 24, 51, 0.7)', 'rgba(12, 24, 51, 0)']
       : ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'];
   }, [isDark]);
 
@@ -80,110 +76,118 @@ export const NFTBackground: React.FC<NFTBackgroundProps> = ({
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      {/* NFT Background Image - only render if enabled and available.
-          Purely decorative chrome: the image and every gradient/vignette layer
-          are grouped in one a11y-hidden, non-interactive layer so VoiceOver /
-          TalkBack never stop on them (they carry no information and are already
-          `pointerEvents="none"`). The `content` sibling below is untouched. */}
-      {hasNFTBackground && (
-        <View
+      <BackdropTarget.Provider value={needsTarget ? target : undefined}>
+        <Background
+          ref={target}
           style={StyleSheet.absoluteFill}
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <Image
-            source={{ uri: theme.backgroundImageUrl }}
-            style={styles.backgroundImage}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            recyclingKey={theme.backgroundImageUrl}
-          />
-
-          {/* Color overlay for better readability */}
-          <View
-            style={[styles.colorOverlay, { backgroundColor: overlayColor }]}
-            pointerEvents="none"
-          />
-
-          {/* Top vignette gradient (for header area) */}
-          <LinearGradient
-            colors={topFadeColors}
-            style={styles.topGradient}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            pointerEvents="none"
-          />
-
-          {/* Left vignette edge */}
-          {showVignette && (
-            <LinearGradient
-              colors={[vignetteColors[2], vignetteColors[1], vignetteColors[0]]}
-              style={styles.leftVignette}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              pointerEvents="none"
-            />
-          )}
-
-          {/* Right vignette edge */}
-          {showVignette && (
-            <LinearGradient
-              colors={[vignetteColors[0], vignetteColors[1], vignetteColors[2]]}
-              style={styles.rightVignette}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              pointerEvents="none"
-            />
-          )}
-
-          {/* Bottom vignette/fade for navigation */}
-          <LinearGradient
-            colors={bottomFadeColors}
-            style={styles.bottomGradient}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            pointerEvents="none"
-          />
-
-          {/* Corner vignettes for extra depth */}
-          {showVignette && (
+          {hasNFTBackground ? (
             <>
-              <LinearGradient
-                colors={[vignetteColors[2], 'transparent']}
-                style={styles.topLeftCorner}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                pointerEvents="none"
+              <Image
+                source={{ uri: theme.backgroundImageUrl }}
+                style={styles.backgroundImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={theme.backgroundImageUrl}
               />
-              <LinearGradient
-                colors={[vignetteColors[2], 'transparent']}
-                style={styles.topRightCorner}
-                start={{ x: 1, y: 0 }}
-                end={{ x: 0, y: 1 }}
-                pointerEvents="none"
-              />
-              <LinearGradient
-                colors={['transparent', vignetteColors[2]]}
-                style={styles.bottomLeftCorner}
-                start={{ x: 1, y: 0 }}
-                end={{ x: 0, y: 1 }}
-                pointerEvents="none"
-              />
-              <LinearGradient
-                colors={['transparent', vignetteColors[2]]}
-                style={styles.bottomRightCorner}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                pointerEvents="none"
-              />
-            </>
-          )}
-        </View>
-      )}
 
-      {/* Content */}
-      <View style={styles.content}>{children}</View>
+              {/* Color overlay for better readability */}
+              <View
+                style={[styles.colorOverlay, { backgroundColor: overlayColor }]}
+                pointerEvents="none"
+              />
+
+              {/* Top vignette gradient (for header area) */}
+              <LinearGradient
+                colors={topFadeColors}
+                style={styles.topGradient}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                pointerEvents="none"
+              />
+
+              {/* Left vignette edge */}
+              {showVignette && (
+                <LinearGradient
+                  colors={[
+                    vignetteColors[2],
+                    vignetteColors[1],
+                    vignetteColors[0],
+                  ]}
+                  style={styles.leftVignette}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Right vignette edge */}
+              {showVignette && (
+                <LinearGradient
+                  colors={[
+                    vignetteColors[0],
+                    vignetteColors[1],
+                    vignetteColors[2],
+                  ]}
+                  style={styles.rightVignette}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  pointerEvents="none"
+                />
+              )}
+
+              {/* Bottom vignette/fade for navigation */}
+              <LinearGradient
+                colors={bottomFadeColors}
+                style={styles.bottomGradient}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                pointerEvents="none"
+              />
+
+              {/* Corner vignettes for extra depth */}
+              {showVignette && (
+                <>
+                  <LinearGradient
+                    colors={[vignetteColors[2], 'transparent']}
+                    style={styles.topLeftCorner}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    pointerEvents="none"
+                  />
+                  <LinearGradient
+                    colors={[vignetteColors[2], 'transparent']}
+                    style={styles.topRightCorner}
+                    start={{ x: 1, y: 0 }}
+                    end={{ x: 0, y: 1 }}
+                    pointerEvents="none"
+                  />
+                  <LinearGradient
+                    colors={['transparent', vignetteColors[2]]}
+                    style={styles.bottomLeftCorner}
+                    start={{ x: 1, y: 0 }}
+                    end={{ x: 0, y: 1 }}
+                    pointerEvents="none"
+                  />
+                  <LinearGradient
+                    colors={['transparent', vignetteColors[2]]}
+                    style={styles.bottomRightCorner}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    pointerEvents="none"
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <CoastBackdrop variant="world" />
+          )}
+        </Background>
+        <View style={styles.content}>{children}</View>
+      </BackdropTarget.Provider>
     </View>
   );
 };

@@ -24,6 +24,7 @@ import FriendProfileScreen from '../social/FriendProfileScreen';
 import MyProfileScreen from '../social/MyProfileScreen';
 import AssetDetailScreen from '../wallet/AssetDetailScreen';
 import ReceiveScreen from '../wallet/ReceiveScreen';
+import { lightTheme } from '@/constants/themes';
 
 let mockFontScale = 1;
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
@@ -211,7 +212,7 @@ const ROWS: {
     row: { flexDirection: 'row', gap: 16 },
     wrapper: {
       base: {
-        borderRadius: 16,
+        borderRadius: lightTheme.borderRadius.lg,
         backgroundColor: 'rgba(255, 255, 255, 0.85)',
         overflow: 'hidden',
       },

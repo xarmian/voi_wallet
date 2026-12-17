@@ -177,7 +177,9 @@ describe('GlassButton layout', () => {
         const { container } = await renderStyles(size);
 
         expect(container).toStrictEqual({
-          overflow: 'hidden',
+          overflow: 'visible',
+          backgroundColor: lightTheme.colors.primary,
+          ...lightTheme.glowShadows.md,
           position: 'relative',
           justifyContent: 'center',
           alignItems: 'center',
@@ -216,7 +218,7 @@ describe('GlassButton layout', () => {
           fontSize,
           color: lightTheme.colors.buttonText,
           fontWeight: '600',
-          letterSpacing: 0.3,
+          letterSpacing: -0.018 * fontSize,
         });
       }
     );

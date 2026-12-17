@@ -1,6 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Theme } from '@/constants/themes';
-import { ExtractedColors, ColorPalette } from './colorExtraction';
+import { wipeEpoch, wipedSince } from '@/services/wipe/gate';
 
 const NFT_THEME_STORAGE_KEY = '@voi_wallet_nft_theme';
 const NFT_THEME_COLORS_STORAGE_KEY = '@voi_wallet_nft_theme_colors';
@@ -21,47 +20,54 @@ export interface NFTThemeData {
 
 export interface StoredNFTTheme {
   nftData: NFTThemeData;
-  extractedColors: ExtractedColors;
-  theme: Theme;
-  preferredMode: 'light' | 'dark'; // Kept for migration purposes
   timestamp: number;
-  palettes?: ColorPalette[]; // Available color palettes
-  selectedPaletteIndex?: number; // Currently selected palette (0-2)
-  backgroundImageEnabled?: boolean; // Whether to show background image
+  preferredMode?: 'light' | 'dark';
+  backgroundImageEnabled?: boolean;
 }
 
+const isIdPart = (value: unknown): boolean =>
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (typeof value === 'string' && value.length > 0);
+
 /**
- * Save NFT theme data to storage
+ * A pick is usable only with a non-empty image URL and primitive token ids:
+ * stored and restored values come from storage or a backup file, and the
+ * settings screens render the ids as text.
  */
+export function hasWallpaperImage(
+  data: NFTThemeData | null | undefined
+): boolean {
+  return (
+    typeof data?.imageUrl === 'string' &&
+    data.imageUrl.trim().length > 0 &&
+    isIdPart(data.contractId) &&
+    isIdPart(data.tokenId)
+  );
+}
+
+// Writes to the stored pick run one at a time, so a toggle's read-then-write
+// never interleaves with another toggle, a new pick or a clear.
+let pickWrites: Promise<unknown> = Promise.resolve();
+function serialPickWrite<T>(write: () => Promise<T>): Promise<T> {
+  const run = pickWrites.then(write, write);
+  pickWrites = run.catch(() => undefined);
+  return run;
+}
+
 export async function saveNFTTheme(
   nftData: NFTThemeData,
-  extractedColors: ExtractedColors,
-  theme: Theme,
   preferredMode: 'light' | 'dark' = 'light',
-  palettes?: ColorPalette[],
-  selectedPaletteIndex?: number,
-  backgroundImageEnabled?: boolean
+  backgroundImageEnabled = true
 ): Promise<void> {
-  try {
-    const storedTheme: StoredNFTTheme = {
-      nftData,
-      extractedColors,
-      theme,
-      preferredMode,
-      timestamp: Date.now(),
-      palettes,
-      selectedPaletteIndex,
-      backgroundImageEnabled,
-    };
-
-    await AsyncStorage.setItem(
-      NFT_THEME_STORAGE_KEY,
-      JSON.stringify(storedTheme)
-    );
-  } catch (error) {
-    console.error('Failed to save NFT theme:', error);
-    throw error;
-  }
+  const storedTheme: StoredNFTTheme = {
+    nftData,
+    timestamp: Date.now(),
+    preferredMode,
+    backgroundImageEnabled,
+  };
+  await serialPickWrite(() =>
+    AsyncStorage.setItem(NFT_THEME_STORAGE_KEY, JSON.stringify(storedTheme))
+  );
 }
 
 /**
@@ -74,22 +80,12 @@ export async function loadNFTTheme(): Promise<StoredNFTTheme | null> {
       return null;
     }
 
-    const storedTheme: StoredNFTTheme = JSON.parse(storedData);
-
-    // Validate the stored theme has all required fields
-    if (
-      !storedTheme.nftData ||
-      !storedTheme.extractedColors ||
-      !storedTheme.theme
-    ) {
-      console.warn('Invalid NFT theme data in storage, clearing it');
-      await clearNFTTheme();
-      return null;
-    }
-
-    return storedTheme;
+    const stored: StoredNFTTheme | null = JSON.parse(storedData);
+    return hasWallpaperImage(stored?.nftData) ? stored : null;
   } catch (error) {
-    console.error('Failed to load NFT theme:', error);
+    if (!(error instanceof SyntaxError)) {
+      console.error('Failed to load NFT theme:', error);
+    }
     return null;
   }
 }
@@ -99,11 +95,13 @@ export async function loadNFTTheme(): Promise<StoredNFTTheme | null> {
  */
 export async function clearNFTTheme(): Promise<void> {
   try {
-    await AsyncStorage.multiRemove([
-      NFT_THEME_STORAGE_KEY,
-      NFT_THEME_COLORS_STORAGE_KEY,
-      NFT_THEME_PREFERRED_MODE_KEY,
-    ]);
+    await serialPickWrite(() =>
+      AsyncStorage.multiRemove([
+        NFT_THEME_STORAGE_KEY,
+        NFT_THEME_COLORS_STORAGE_KEY,
+        NFT_THEME_PREFERRED_MODE_KEY,
+      ])
+    );
   } catch (error) {
     console.error('Failed to clear NFT theme:', error);
     throw error;
@@ -114,26 +112,11 @@ export async function clearNFTTheme(): Promise<void> {
  * Check if an NFT theme is currently stored
  */
 export async function hasNFTTheme(): Promise<boolean> {
-  try {
-    const storedData = await AsyncStorage.getItem(NFT_THEME_STORAGE_KEY);
-    return storedData !== null;
-  } catch (error) {
-    console.error('Failed to check NFT theme:', error);
-    return false;
-  }
+  return (await loadNFTTheme()) !== null;
 }
 
-/**
- * Get the stored NFT theme data without loading the full theme
- */
 export async function getNFTThemeData(): Promise<NFTThemeData | null> {
-  try {
-    const storedTheme = await loadNFTTheme();
-    return storedTheme?.nftData || null;
-  } catch (error) {
-    console.error('Failed to get NFT theme data:', error);
-    return null;
-  }
+  return (await loadNFTTheme())?.nftData ?? null;
 }
 
 /**
@@ -190,13 +173,17 @@ export async function saveSelectedPaletteIndex(index: number): Promise<void> {
 }
 
 /**
- * Load background image enabled state from storage
+ * Load background image enabled state from storage. The preference saved with
+ * the pick wins over the separate key, as it always has; the key covers picks
+ * saved without one.
  */
-export async function loadBackgroundImageEnabled(): Promise<boolean> {
+export async function loadBackgroundImageEnabled(
+  savedWithPick?: boolean
+): Promise<boolean> {
+  if (typeof savedWithPick === 'boolean') return savedWithPick;
   try {
     const value = await AsyncStorage.getItem(NFT_THEME_BACKGROUND_ENABLED_KEY);
-    // Default to true if not set
-    return value === null ? true : value === 'true';
+    return value !== 'false';
   } catch (error) {
     console.error('Failed to load background image enabled state:', error);
     return true;
@@ -204,16 +191,28 @@ export async function loadBackgroundImageEnabled(): Promise<boolean> {
 }
 
 /**
- * Save background image enabled state to storage
+ * Save background image enabled state to storage, in the separate key and in
+ * the stored pick, so the toggle survives a relaunch.
  */
 export async function saveBackgroundImageEnabled(
   enabled: boolean
 ): Promise<void> {
   try {
-    await AsyncStorage.setItem(
-      NFT_THEME_BACKGROUND_ENABLED_KEY,
-      enabled ? 'true' : 'false'
-    );
+    await serialPickWrite(async () => {
+      await AsyncStorage.setItem(
+        NFT_THEME_BACKGROUND_ENABLED_KEY,
+        enabled ? 'true' : 'false'
+      );
+      // A wipe removes the stored pick; a read begun before or during one must
+      // not write it back. No await between the check and the write.
+      const epoch = wipeEpoch();
+      const stored = await loadNFTTheme();
+      if (wipedSince(epoch) || !stored) return;
+      await AsyncStorage.setItem(
+        NFT_THEME_STORAGE_KEY,
+        JSON.stringify({ ...stored, backgroundImageEnabled: enabled })
+      );
+    });
   } catch (error) {
     console.error('Failed to save background image enabled state:', error);
     throw error;

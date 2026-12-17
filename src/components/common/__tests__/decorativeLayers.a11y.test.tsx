@@ -63,6 +63,14 @@ describe('NFTBackground decorative layers', () => {
       </NFTBackground>
     );
 
+    expect(
+      container.queryAll(
+        (node) => node.props.source?.uri === 'https://example.test/nft.png'
+      )
+    ).toHaveLength(1);
+    expect(
+      container.queryAll((node) => node.props.vbHeight === 844)
+    ).toHaveLength(0);
     const hidden = hiddenNodes(container);
     expect(hidden.length).toBeGreaterThan(0);
     expect(
@@ -85,14 +93,22 @@ describe('NFTBackground decorative layers', () => {
     expect(getByText('Balance')).toBeTruthy();
   });
 
-  it('renders no decorative layers at all without an NFT theme', async () => {
+  it('hides the decorative coast behind accessible content without a wallpaper', async () => {
     const { container, getByText } = await render(
       <NFTBackground>
         <Text>Balance</Text>
       </NFTBackground>
     );
 
-    expect(hiddenNodes(container)).toHaveLength(0);
+    expect(hiddenNodes(container).length).toBeGreaterThan(0);
+    expect(
+      container.queryAll(
+        (node) =>
+          node.props.vbWidth === 390 &&
+          node.props.vbHeight === 844 &&
+          node.props.align === 'none'
+      ).length
+    ).toBeGreaterThan(0);
     expect(getByText('Balance')).toBeTruthy();
   });
 });

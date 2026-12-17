@@ -112,9 +112,6 @@ export default function ThemeSettingsScreen() {
     nftThemeData,
     nftThemeEnabled,
     setNFTThemeEnabled,
-    nftPalettes,
-    selectedPaletteIndex,
-    setSelectedPaletteIndex,
     nftBackgroundEnabled,
     setNFTBackgroundEnabled,
   } = useTheme();
@@ -126,14 +123,6 @@ export default function ThemeSettingsScreen() {
 
   const handleNFTButtonPress = () => {
     navigation.navigate('NFTThemeSettings');
-  };
-
-  const handlePaletteSelect = async (index: number) => {
-    try {
-      await setSelectedPaletteIndex(index);
-    } catch (error) {
-      console.error('Failed to set palette:', error);
-    }
   };
 
   const handleBackgroundToggle = async (value: boolean) => {
@@ -238,7 +227,7 @@ export default function ThemeSettingsScreen() {
                   </TouchableOpacity>
 
                   {/* Theme Options - Only show if NFT is selected */}
-                  {nftThemeData && nftPalettes.length > 0 && (
+                  {nftThemeData && (
                     <>
                       {/* Divider */}
                       <View style={styles.divider} />
@@ -264,48 +253,6 @@ export default function ThemeSettingsScreen() {
                           }}
                           thumbColor={theme.colors.card}
                         />
-                      </View>
-
-                      {/* Color Palette Selector */}
-                      <View style={styles.paletteContainer}>
-                        <View style={styles.optionLabel}>
-                          <Ionicons
-                            name="color-palette"
-                            size={18}
-                            color={theme.colors.textSecondary}
-                          />
-                          <Text style={styles.optionText}>Color Palette</Text>
-                        </View>
-                        <View style={styles.paletteButtons}>
-                          {nftPalettes.map((palette, index) => (
-                            <TouchableOpacity
-                              key={index}
-                              style={[
-                                styles.paletteButton,
-                                selectedPaletteIndex === index &&
-                                  styles.selectedPaletteButton,
-                              ]}
-                              onPress={() => handlePaletteSelect(index)}
-                            >
-                              <Text
-                                style={[
-                                  styles.paletteButtonText,
-                                  selectedPaletteIndex === index &&
-                                    styles.selectedPaletteButtonText,
-                                ]}
-                              >
-                                {palette.name}
-                              </Text>
-                              {selectedPaletteIndex === index && (
-                                <Ionicons
-                                  name="checkmark-circle"
-                                  size={14}
-                                  color={theme.colors.primary}
-                                />
-                              )}
-                            </TouchableOpacity>
-                          ))}
-                        </View>
                       </View>
                     </>
                   )}
@@ -466,39 +413,5 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     optionText: {
       fontSize: 15,
       color: theme.colors.text,
-    },
-    paletteContainer: {
-      gap: 8,
-    },
-    paletteButtons: {
-      flexDirection: 'row',
-      gap: 8,
-      marginTop: 4,
-    },
-    paletteButton: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 4,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      backgroundColor: theme.colors.background,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    selectedPaletteButton: {
-      borderColor: theme.colors.primary,
-      borderWidth: 2,
-      backgroundColor: theme.colors.surface,
-    },
-    paletteButtonText: {
-      fontSize: 13,
-      color: theme.colors.text,
-    },
-    selectedPaletteButtonText: {
-      fontWeight: '600',
-      color: theme.colors.primary,
     },
   });

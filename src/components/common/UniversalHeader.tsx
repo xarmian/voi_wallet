@@ -1,6 +1,5 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback } from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
   useAnimatedStyle,
@@ -14,7 +13,7 @@ import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { WRAPPED_ROW_ITEM, useEnlargedText } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
-import { SafeBlurView } from './SafeBlurView';
+import { GlassSurface } from './GlassSurface';
 import { springConfigs } from '@/utils/animations';
 
 interface UniversalHeaderProps {
@@ -65,8 +64,6 @@ export default function UniversalHeader({
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const { theme } = useTheme();
-  const hasNFTBackground = !!theme.backgroundImageUrl;
-  const isDark = theme.mode === 'dark';
   // Above the default text size the row wraps: the back button and the title
   // keep the first line, and whatever doesn't fit beside them moves below.
   const enlarged = useEnlargedText();
@@ -85,21 +82,6 @@ export default function UniversalHeader({
   const animatedBackButtonStyle = useAnimatedStyle(() => ({
     transform: [{ scale: backButtonScale.value }],
   }));
-
-  // Glass background colors
-  const glassBackgroundColor = useMemo(() => {
-    if (floating || hasNFTBackground) {
-      return isDark ? 'rgba(20, 20, 25, 0.75)' : 'rgba(255, 255, 255, 0.8)';
-    }
-    return 'transparent';
-  }, [floating, hasNFTBackground, isDark]);
-
-  // Highlight gradient for glass effect
-  const highlightColors = useMemo((): [string, string] => {
-    return isDark
-      ? ['rgba(255, 255, 255, 0.08)', 'rgba(255, 255, 255, 0)']
-      : ['rgba(255, 255, 255, 0.5)', 'rgba(255, 255, 255, 0)'];
-  }, [isDark]);
 
   const headerContent = (
     <>
@@ -125,7 +107,7 @@ export default function UniversalHeader({
               style={[
                 styles.backButtonInner,
                 {
-                  backgroundColor: theme.colors.glassBackground,
+                  backgroundColor: theme.glassLevels[1].fill,
                   borderColor: theme.colors.glassBorder,
                 },
               ]}
@@ -198,67 +180,25 @@ export default function UniversalHeader({
     </>
   );
 
-  // Floating glass header or NFT background header
-  if (hasNFTBackground || floating) {
-    const blurTint = isDark ? 'dark' : 'light';
-    return (
-      <SafeBlurView
-        intensity={theme.glass.medium.blur}
-        tint={blurTint}
-        style={[
-          styles.header,
-          floating && styles.floatingHeader,
-          {
-            borderBottomColor: showBorder
-              ? theme.colors.glassBorder
-              : 'transparent',
-            borderBottomWidth: showBorder ? 1 : 0,
-          },
-        ]}
-        testID={testID}
-      >
-        {/* Glass overlay */}
-        <View
-          style={[
-            styles.glassOverlay,
-            { backgroundColor: glassBackgroundColor },
-          ]}
-          pointerEvents="none"
-        />
-
-        {/* Top highlight gradient for glass depth */}
-        <LinearGradient
-          colors={highlightColors}
-          style={styles.highlightGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0, y: 1 }}
-          pointerEvents="none"
-        />
-
-        {/* Header content */}
-        <View style={[styles.headerContent, enlarged && styles.rowWrapped]}>
-          {headerContent}
-        </View>
-      </SafeBlurView>
-    );
-  }
-
-  // Standard header (no glass effect)
   return (
-    <View
+    <GlassSurface
+      level={3}
+      blur
+      edgeColor={floating ? undefined : 'transparent'}
+      highlight={floating}
       style={[
         styles.header,
+        floating && styles.floatingHeader,
         enlarged && styles.rowWrapped,
-        {
-          backgroundColor: theme.colors.background,
-          borderBottomColor: showBorder ? theme.colors.border : 'transparent',
-          borderBottomWidth: showBorder ? 1 : 0,
+        showBorder && {
+          borderBottomColor: theme.colors.border,
+          borderBottomWidth: 1,
         },
       ]}
       testID={testID}
     >
       {headerContent}
-    </View>
+    </GlassSurface>
   );
 }
 
@@ -277,26 +217,6 @@ const createStyles = (theme: Theme) =>
       marginHorizontal: theme.spacing.md,
       marginTop: theme.spacing.sm,
       borderRadius: theme.borderRadius.xl,
-      borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
-    },
-    glassOverlay: {
-      ...StyleSheet.absoluteFill,
-    },
-    highlightGradient: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      height: 32,
-    },
-    headerContent: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      flex: 1,
-      position: 'relative',
-      zIndex: 1,
     },
     // What wraps is right-aligned; the title's group fills the first line.
     rowWrapped: {
