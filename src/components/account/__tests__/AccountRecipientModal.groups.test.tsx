@@ -1,9 +1,28 @@
 import React from 'react';
+import { StyleSheet } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { lightTheme } from '@/constants/themes';
+import { wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { formatAddress } from '@/utils/address';
 import type { GroupRow } from '@/store/groupsStore';
 import AccountRecipientModal from '../AccountRecipientModal';
+
+let mockSession: number | null = 1;
+jest.mock('@/screens/social/useMessagingSession', () => ({
+  useMessagingSession: () => mockSession,
+}));
+const mockWindowWidth = 375;
+let mockFontScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({
+    width: mockWindowWidth,
+    height: 812,
+    scale: 3,
+    fontScale: mockFontScale,
+  }),
+}));
 
 const mockState = {
   groups: {} as Record<string, Partial<GroupRow>>,
@@ -83,6 +102,8 @@ async function openGroups() {
 }
 
 beforeEach(() => {
+  mockSession = 1;
+  mockFontScale = 1;
   const member = {
     membership: 'member' as const,
     hidden: false,
@@ -119,6 +140,37 @@ it('keeps the two original tabs and skips refresh by default', async () => {
   expect(view.queryByText('Groups')).toBeNull();
   expect(mockState.refresh).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'fits whole tab words only when text is enlarged (showGroups=%s)',
+  async (showGroups) => {
+    const labels = showGroups
+      ? ['Accounts', 'Friends', 'Groups']
+      : ['Accounts', 'Friends'];
+    const width = (mockWindowWidth - 2 * lightTheme.spacing.lg) / labels.length;
+    const view = await render(picker(showGroups));
+    for (const label of labels) {
+      const { props } = view.getByText(label);
+      expect(props.maxFontSizeMultiplier).toBeUndefined();
+      expect(props.numberOfLines).toBeUndefined();
+    }
+
+    mockFontScale = 3.1;
+    await view.rerender(picker(showGroups));
+    for (const label of labels) {
+      const { props } = view.getByText(label);
+      const { fontSize } = StyleSheet.flatten(props.style);
+      const multiplier = props.maxFontSizeMultiplier;
+      expect(props.numberOfLines).toBeUndefined();
+      expect(multiplier).toBeDefined();
+      expect(multiplier).toBe(wordFitMultiplier(label, fontSize, width));
+      const longest = Math.max(
+        ...label.split(/\s+/).map((word) => word.length)
+      );
+      expect(multiplier * fontSize * 0.62 * longest).toBeLessThanOrEqual(width);
+    }
+  }
+);
 
 it('lists only visible member groups in display name order', async () => {
   const view = await openGroups();
@@ -184,6 +236,27 @@ it('refreshes once per opening and returns to Accounts when groups are disabled'
     view.getByRole('tab', { name: 'My accounts', selected: true })
   ).toBeTruthy();
   expect(view.getByPlaceholderText('Search...').props.value).toBe('');
+});
+
+it('refreshes once more after unlocking with the picker open', async () => {
+  const view = await openGroups();
+  expect(mockState.refresh).toHaveBeenCalledTimes(1);
+  mockSession = null;
+  await view.rerender(picker(true));
+  expect(mockState.refresh).toHaveBeenCalledTimes(1);
+  mockSession = 2;
+  await view.rerender(picker(true));
+  await view.rerender(picker(true));
+  expect(mockState.refresh).toHaveBeenCalledTimes(2);
+});
+
+it('waits for unlock when the picker opens while locked', async () => {
+  mockSession = null;
+  const view = await render(picker(true));
+  expect(mockState.refresh).not.toHaveBeenCalled();
+  mockSession = 1;
+  await view.rerender(picker(true));
+  expect(mockState.refresh).toHaveBeenCalledTimes(1);
 });
 
 it('distinguishes loading groups from an empty membership list', async () => {

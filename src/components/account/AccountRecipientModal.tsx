@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   TextInput,
   ListRenderItem,
+  useWindowDimensions,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -16,6 +17,7 @@ import {
 } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useBottomSheetModalVisibility } from '@/hooks/useBottomSheetModalVisibility';
+import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import {
   BottomSheetModal,
   BottomSheetBackdrop,
@@ -33,6 +35,7 @@ import {
   type GroupRow,
 } from '@/store/groupsStore';
 import { GroupAvatar } from '@/components/social/GroupAvatar';
+import { useMessagingSession } from '@/screens/social/useMessagingSession';
 import { Friend } from '@/types/social';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -93,6 +96,9 @@ export default function AccountRecipientModal({
   const initializeFriends = useFriendsStore((state) => state.initialize);
   const insets = useSafeAreaInsets();
   const { lg: spacingLg } = useThemeSpacing();
+  const enlarged = useEnlargedText();
+  const { width } = useWindowDimensions();
+  const tabWidth = (width - 2 * spacingLg) / (showGroups ? 3 : 2);
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [activeTab, setActiveTab] = React.useState<(typeof tabs)[number]>(
@@ -108,7 +114,8 @@ export default function AccountRecipientModal({
   const loadingGroups = useGroupsStore(
     (state) => listingGroups && state.isLoading
   );
-  const refreshedGroups = useRef(false);
+  const session = useMessagingSession();
+  const refreshedSession = useRef<number | null>(null);
 
   React.useEffect(() => {
     if (!friendsInitialized) initializeFriends();
@@ -116,15 +123,19 @@ export default function AccountRecipientModal({
 
   React.useEffect(() => {
     if (!isVisible) {
-      refreshedGroups.current = false;
-    } else if (showGroups && !refreshedGroups.current) {
-      refreshedGroups.current = true;
+      refreshedSession.current = null;
+    } else if (
+      showGroups &&
+      session !== null &&
+      refreshedSession.current !== session
+    ) {
+      refreshedSession.current = session;
       useGroupsStore
         .getState()
         .refresh()
         .catch(() => {});
     }
-  }, [isVisible, showGroups]);
+  }, [isVisible, showGroups, session]);
 
   // Use percentage-based snap point for better compatibility with BottomSheetModal
   const snapPoints = useMemo(() => ['90%'], []);
@@ -422,6 +433,15 @@ export default function AccountRecipientModal({
                         showGroups && styles.stackedTabText,
                         selected && styles.tabTextActive,
                       ]}
+                      maxFontSizeMultiplier={
+                        enlarged
+                          ? wordFitMultiplier(
+                              tab.label,
+                              styles.tabText.fontSize,
+                              tabWidth
+                            )
+                          : undefined
+                      }
                     >
                       {tab.label}
                     </Text>
