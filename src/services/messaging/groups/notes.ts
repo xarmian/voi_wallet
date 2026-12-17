@@ -14,9 +14,15 @@ import { encodeNote, GROUP_NOTE_PREFIX, noteHeader } from './codec';
 import { checkGroupRound } from './round';
 import { uniqueNotes, type ReadCursor } from './storage';
 import { payment } from './trust';
-import type { GroupNote, GroupNoteType, Member } from './types';
+import {
+  MAX_GROUP_MEMBERS,
+  type GroupNote,
+  type GroupNoteType,
+  type Member,
+} from './types';
 
 const ANY_GROUP_PREFIX = 'voi-grp:';
+const MAX_CREATE_SENDERS = MAX_GROUP_MEMBERS * 4;
 const PAGE_SIZE = 100;
 interface Search {
   address: string;
@@ -95,21 +101,73 @@ export function findInvites(account: string, inviteGroup?: string) {
   });
 }
 
-async function bySender(group: string, searches: Search[]) {
+async function searchSenders(
+  receiver: string,
+  searches: Search[],
+  read = findNotes
+) {
   const result: algosdk.indexerModels.Transaction[] = [];
   for (let i = 0; i < searches.length; i += 8) {
-    const pages = await Promise.all(
-      searches.slice(i, i + 8).map(async (q) => {
-        if (q.type !== 1) return findNotes(q);
-        const { transactions, cut } = await indexerSearch(q);
-        return cut ? [] : transactions;
-      })
-    );
+    const pages = await Promise.all(searches.slice(i, i + 8).map(read));
     for (const page of pages)
       for (const tx of page)
-        if (tx.paymentTransaction?.receiver === group) result.push(tx);
+        if (tx.paymentTransaction?.receiver === receiver) result.push(tx);
   }
   return result;
+}
+
+function bySender(group: string, searches: Search[]) {
+  return searchSenders(group, searches, async (q) => {
+    if (q.type !== 1) return findNotes(q);
+    const { transactions, cut } = await indexerSearch(q);
+    return cut ? [] : transactions;
+  });
+}
+
+export function findCreatesFrom(group: string, senders: readonly string[]) {
+  return searchSenders(
+    group,
+    [...new Set(senders)].map((address) => ({
+      address,
+      role: 'sender',
+      type: 1,
+    }))
+  );
+}
+
+export async function findInvitesByCreators(account: string, group: string) {
+  const creates = await findNotes({
+    address: group,
+    role: 'receiver',
+    type: 1,
+  });
+  const senders = new Map<string, Search>();
+  for (const { sender, confirmedRound } of creates) {
+    const round = Number(confirmedRound);
+    if (!Number.isSafeInteger(round) || round < 0) continue;
+    const search = senders.get(sender);
+    if (search) {
+      search.minRound = Math.min(search.minRound!, round);
+      search.maxRound = Math.max(search.maxRound!, round);
+    } else
+      senders.set(sender, {
+        address: sender,
+        role: 'sender',
+        inviteGroup: group,
+        minRound: round,
+        maxRound: round,
+      });
+  }
+  // Outsiders can add create notes from many accounts. A real group has at
+  // most one creator per member, so many more senders count as a flood.
+  if (senders.size > MAX_CREATE_SENDERS)
+    throw new GroupSearchCut('Too many group create senders');
+  // Only a sender can fill a search of its own notes, so a cut one is not a
+  // creator whose invite can be trusted.
+  return searchSenders(account, [...senders.values()], async (q) => {
+    const { transactions, cut } = await indexerSearch(q);
+    return cut ? [] : transactions;
+  });
 }
 
 export async function findCreates(
