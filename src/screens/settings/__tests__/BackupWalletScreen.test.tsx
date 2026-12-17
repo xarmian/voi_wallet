@@ -500,3 +500,12 @@ it('the modal opens after exactly the pinned delay, not before and not never', a
     jest.useRealTimers();
   }
 });
+
+it('opens the password prompt from Backup Wallet before creating a file', async () => {
+  const view = await render(<BackupWalletScreen />);
+  expect(view.getByText('Backup Wallet')).toBeTruthy();
+  expect(view.queryByText('Confirm password')).toBeNull();
+  await fireEvent.press(view.getByText('Create Backup'));
+  expect(view.getByText('Confirm password')).toBeTruthy();
+  expect(BackupService.createBackup).not.toHaveBeenCalled();
+});

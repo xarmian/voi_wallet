@@ -194,3 +194,58 @@ describe('OnboardingScreen removed-account card (TASK-477)', () => {
     expect(await storedRemovals()).toEqual([]);
   });
 });
+
+it('keeps all five account choices and both links directly accessible', async () => {
+  const { screen, navigation } = await renderOnboarding();
+  const onboarding = { isOnboarding: true };
+  for (const [label, subtitle, ...route] of [
+    [
+      'Create New Account',
+      'Generate a new account and backup its recovery phrase',
+      'CreateWallet',
+    ],
+    [
+      'Import Account',
+      'Import existing account with seed phrase',
+      'MnemonicImport',
+      onboarding,
+    ],
+    [
+      'Connect Ledger',
+      'Import accounts secured with your Ledger hardware wallet',
+      'LedgerAccountImport',
+      onboarding,
+    ],
+    [
+      'Import via QR Code',
+      'Scan QR codes to import multiple accounts',
+      'QRAccountImport',
+      onboarding,
+    ],
+    [
+      'Add Watch Account',
+      'Monitor an account without private key access',
+      'AddWatchAccount',
+      onboarding,
+    ],
+    ['Continue without account', '', 'Main'],
+    ['or restore from backup', '', 'RestoreWallet', onboarding],
+  ] as const) {
+    if (subtitle) expect(screen.getByText(subtitle)).toBeTruthy();
+    await fireEvent.press(screen.getByText(label));
+    expect(navigation.navigate).toHaveBeenLastCalledWith(...route);
+  }
+  expect(navigation.navigate).toHaveBeenCalledTimes(7);
+});
+
+it('keeps the welcome scene decorative above the account choices', async () => {
+  const { screen } = await renderOnboarding();
+  expect(
+    screen.getByTestId('welcome-scene', { includeHiddenElements: true }).props
+  ).toMatchObject({
+    pointerEvents: 'none',
+    accessible: false,
+    accessibilityElementsHidden: true,
+    importantForAccessibility: 'no-hide-descendants',
+  });
+});

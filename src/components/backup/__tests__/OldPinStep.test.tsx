@@ -1,4 +1,5 @@
 // TASK-504 (DOC-507 3.3, 3.4, 3.5): the old-PIN step's copy and countdown.
+import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import OldPinStep from '../OldPinStep';
@@ -544,5 +545,22 @@ describe('OldPinStep: biometric unlock (TASK-509)', () => {
     });
     expect(view.getByText(OLD_PIN_WRONG_TEXT)).toBeTruthy();
     expect(view.queryByText(BIOMETRIC_NO_ITEM_TEXT)).toBeNull();
+  });
+});
+
+it('protects the old PIN field', async () => {
+  const view = await render(
+    <OldPinStep
+      unlock={jest.fn()}
+      readLockedUntil={async () => null}
+      onVerified={jest.fn()}
+      onForgotten={jest.fn()}
+    />
+  );
+  expectPrivacyProps(view.getByLabelText('Old PIN').props, {
+    secureTextEntry: true,
+    autoCorrect: false,
+    autoCapitalize: 'none',
+    editable: true,
   });
 });

@@ -23,6 +23,7 @@
  * never persisted and the wallet store is mocked.
  */
 
+import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { Alert, TextInput } from 'react-native';
 import { render, fireEvent, waitFor } from '@testing-library/react-native';
@@ -598,4 +599,15 @@ describe('MnemonicImportScreen — focus and neighbours after a typed split (TAS
     expect(field(screen, 0).props.value).toBe(`${WORDS[0]} `);
     expect(values(screen).map((w) => w.trim())).toEqual(WORDS);
   });
+});
+
+it('keeps completion and correction off for all 25 words', async () => {
+  const { screen } = await renderScreen(true);
+  for (let index = 0; index < 25; index++) {
+    expectPrivacyProps(field(screen, index).props, {
+      autoCapitalize: 'none',
+      autoCorrect: false,
+      autoComplete: 'off',
+    });
+  }
 });

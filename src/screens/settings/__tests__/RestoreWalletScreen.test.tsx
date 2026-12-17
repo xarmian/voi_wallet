@@ -1333,3 +1333,12 @@ describe('a fresh restore applies the restored network and app mode', () => {
     expect(mockDispatch.mock.calls[0][0]).toMatchObject(SECURITY_SETUP_RESET);
   });
 });
+
+it('selects a file from Restore from Backup before requesting a password', async () => {
+  const view = await render(<RestoreWalletScreen />);
+  expect(view.getByText('Restore from Backup')).toBeTruthy();
+  expect(view.queryByText('Confirm password')).toBeNull();
+  await fireEvent.press(await view.findByText('Select Backup File'));
+  expect(await view.findByText('Confirm password')).toBeTruthy();
+  expect(BackupService.restoreBackup).not.toHaveBeenCalled();
+});

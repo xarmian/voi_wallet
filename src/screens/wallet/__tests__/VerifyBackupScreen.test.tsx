@@ -407,3 +407,18 @@ describe('VerifyBackupScreen: post-quantum accounts', () => {
     );
   });
 });
+
+it('guards the screen on mount', async () => {
+  const guard = jest.spyOn(
+    jest.requireMock<typeof import('@/hooks/useSecureScreen')>(
+      '@/hooks/useSecureScreen'
+    ),
+    'useSecureScreen'
+  );
+  try {
+    await render(<VerifyBackupScreen />);
+    expect(guard).toHaveBeenCalled();
+  } finally {
+    guard.mockRestore();
+  }
+});
