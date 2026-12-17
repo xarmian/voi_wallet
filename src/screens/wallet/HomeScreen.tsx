@@ -1434,7 +1434,10 @@ export default function HomeScreen() {
                         accessibilityRole="button"
                         onPress={handleOpenAssetFilter}
                         accessibilityLabel="Filter assets"
-                        style={styles.headerIconButton}
+                        style={({ pressed }) => [
+                          styles.headerIconButton,
+                          pressed && styles.headerIconPressed,
+                        ]}
                       >
                         <Ionicons
                           name="filter-outline"
@@ -1446,7 +1449,10 @@ export default function HomeScreen() {
                         accessibilityRole="button"
                         onPress={handleAddAsset}
                         accessibilityLabel="Add asset"
-                        style={styles.headerIconButton}
+                        style={({ pressed }) => [
+                          styles.headerIconButton,
+                          pressed && styles.headerIconPressed,
+                        ]}
                       >
                         <Ionicons
                           name="add-circle-outline"
@@ -1806,6 +1812,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
       marginLeft: 'auto',
     },
+    headerIconPressed: { backgroundColor: theme.colors.primaryLight },
     headerIconButton: {
       width: 44,
       height: 44,
