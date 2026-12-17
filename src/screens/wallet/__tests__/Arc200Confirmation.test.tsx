@@ -83,6 +83,12 @@ jest.mock('@react-navigation/native', () => ({
 jest.mock('@/store/walletStore', () => ({
   useActiveAccount: () => mockAccount,
 }));
+jest.mock('@/store/groupsStore', () => ({
+  useGroupsStore: require('zustand').create(() => ({
+    groups: {},
+    refresh: jest.fn(async () => {}),
+  })),
+}));
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'voi-mainnet',
   useCurrentNetworkConfig: () => ({}),

@@ -1,0 +1,190 @@
+import React from 'react';
+import { Text as MockText } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+import { makeAddress } from '@/__tests__/fixtures/algorand';
+import { useGroupsStore, type GroupRow } from '@/store/groupsStore';
+import { formatAddress } from '@/utils/address';
+import TransactionConfirmationScreen from '../TransactionConfirmationScreen';
+
+const VOI = 'voi-mainnet';
+const ALGO = 'algorand-mainnet';
+const recipient = makeAddress(2);
+const mockReplace = jest.fn();
+const mockParams = {
+  networkId: VOI,
+  recipient,
+  recipientName: 'Saved name',
+  amount: '1',
+  assetSymbol: 'VOI',
+  estimatedFee: 1000,
+  fromAccount: { address: makeAddress(1) },
+};
+
+jest.mock('@/store/groupsStore', () => ({
+  useGroupsStore: require('zustand').create(() => ({
+    groups: {},
+    refresh: jest.fn(async () => {}),
+  })),
+}));
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ params: mockParams }),
+  useNavigation: () => ({ replace: mockReplace }),
+}));
+jest.mock('@/store/networkStore', () => ({
+  useCurrentNetwork: () => 'voi-mainnet',
+}));
+jest.mock('@/store/walletStore', () => ({
+  useWalletStore: (select: (state: unknown) => unknown) =>
+    select({ wallet: { accounts: [] } }),
+}));
+jest.mock('@/services/envoi', () => ({ getEnvoi: () => null }));
+jest.mock('@/services/network', () => ({}));
+jest.mock('@/services/transactions/arc200', () => ({}));
+jest.mock('@/hooks/useArc200Confirmation', () => ({
+  useArc200Confirmation: () => ({}),
+}));
+jest.mock('@/services/auth/transactionAuthController', () => ({
+  useTransactionAuthController: () => ({ cleanup: jest.fn() }),
+}));
+jest.mock(
+  '@/components/UnifiedTransactionAuthModal',
+  () =>
+    function MockAuth({
+      visible,
+      message,
+      onComplete,
+    }: {
+      visible: boolean;
+      message: string;
+      onComplete: (success: boolean, result: { transactionId: string }) => void;
+    }) {
+      return visible ? (
+        <MockText onPress={() => onComplete(true, { transactionId: 'tx' })}>
+          {message}
+        </MockText>
+      ) : null;
+    }
+);
+jest.mock(
+  '@/components/ledger/TransactionVerification',
+  () =>
+    function MockVerification({ recipientLabel }: { recipientLabel: string }) {
+      return <MockText>Verified recipient: {recipientLabel}</MockText>;
+    }
+);
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock('@/components/common/ErrorStateView', () => ({
+  ErrorStateView: () => null,
+}));
+jest.mock('@/components/network/NetworkBadge', () => () => null);
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@/components/common/GlassCard', () => ({
+  GlassCard: ({ children }: { children: React.ReactNode }) => children,
+}));
+jest.mock('@/components/account/AccountAvatar', () => () => null);
+jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
+jest.mock('expo-image', () => ({ Image: () => null }));
+jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }));
+jest.mock('@/services/wallet/falconRecordCheck', () => ({
+  verifyFalconRecord: jest.fn(),
+}));
+jest.mock('@react-native-async-storage/async-storage', () =>
+  require('@react-native-async-storage/async-storage/jest/async-storage-mock')
+);
+
+const refresh = jest.mocked(useGroupsStore.getState().refresh);
+const member = {
+  group: recipient,
+  name: 'Trip fund',
+  membership: 'member',
+  hidden: true,
+} as GroupRow;
+
+beforeEach(() => {
+  mockParams.networkId = VOI;
+  useGroupsStore.setState({ groups: {} });
+});
+
+it('identifies a member group even when hidden and passes its name to verification', async () => {
+  useGroupsStore.setState({ groups: { [recipient]: member } });
+  const view = await render(<TransactionConfirmationScreen />);
+  expect(view.getByText('Trip fund')).toBeTruthy();
+  expect(view.getByText('Group')).toBeTruthy();
+  expect(view.getByText(formatAddress(recipient))).toBeTruthy();
+  expect(view.getByText('Verified recipient: Trip fund')).toBeTruthy();
+  expect(view.queryByText(/members manage it/)).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it('uses the group name for authorization and the transaction result', async () => {
+  useGroupsStore.setState({ groups: { [recipient]: member } });
+  const view = await render(<TransactionConfirmationScreen />);
+  await fireEvent.press(view.getByText('Confirm & Send'));
+  await fireEvent.press(
+    view.getByText('Authenticate to send 1 VOI to Trip fund')
+  );
+  expect(mockReplace).toHaveBeenCalledWith(
+    'TransactionResult',
+    expect.objectContaining({
+      recipient,
+      recipientName: 'Trip fund',
+    })
+  );
+});
+
+it('warns on another network without labeling the recipient as a group', async () => {
+  mockParams.networkId = ALGO;
+  useGroupsStore.setState({ groups: { [recipient]: member } });
+  const view = await render(<TransactionConfirmationScreen />);
+  expect(view.queryByText('Group')).toBeNull();
+  expect(view.getByText('Saved name')).toBeTruthy();
+  expect(view.getByText('Verified recipient: Saved name')).toBeTruthy();
+  expect(
+    view.getByText(
+      'This is the address of the group "Trip fund" on Voi Network. Its members manage it only on Voi Network, so the group may not be able to use funds sent on Algorand.'
+    )
+  ).toBeTruthy();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+it.each(['removed', 'unknown', undefined] as const)(
+  'keeps ordinary labels for membership %s',
+  async (membership) => {
+    useGroupsStore.setState({
+      groups: { [recipient]: { ...member, membership } },
+    });
+    const view = await render(<TransactionConfirmationScreen />);
+    expect(view.getByText('Saved name')).toBeTruthy();
+    expect(view.getByText('Verified recipient: Saved name')).toBeTruthy();
+    expect(view.queryByText('Group')).toBeNull();
+    expect(view.queryByText(/members manage it/)).toBeNull();
+  }
+);
+
+it('refreshes an unmatched address once and recognizes a newly loaded unnamed group', async () => {
+  const view = await render(<TransactionConfirmationScreen />);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(view.queryByText('Group')).toBeNull();
+  expect(view.queryByText(/members manage it/)).toBeNull();
+  await act(() => {
+    useGroupsStore.setState({
+      groups: { [recipient]: { ...member, name: undefined } },
+    });
+  });
+  expect(view.getByText('Group chat')).toBeTruthy();
+  expect(view.getByText('Verified recipient: Group chat')).toBeTruthy();
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it('skips refresh for an unmatched address on another network', async () => {
+  mockParams.networkId = ALGO;
+  const view = await render(<TransactionConfirmationScreen />);
+  expect(view.queryByText('Group')).toBeNull();
+  expect(view.queryByText(/members manage it/)).toBeNull();
+  expect(refresh).not.toHaveBeenCalled();
+});

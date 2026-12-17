@@ -30,7 +30,12 @@ import { WalletStackParamList } from '@/navigation/AppNavigator';
 import { AccountMetadata } from '@/types/wallet';
 import { NFTToken } from '@/types/nft';
 import { NetworkId } from '@/types/network';
-import { getNetworkConfig } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
+import { useRecipientGroup } from '@/hooks/useRecipientGroup';
+import { useGroupsStore } from '@/store/groupsStore';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { parseAmountToBaseUnits } from '@/utils/bigint';
 import {
@@ -91,6 +96,27 @@ export default function TransactionConfirmationScreen() {
     currentNetwork
   );
   const networkConfig = getNetworkConfig(selectedNetworkId);
+  const groupsNetwork = networkWithCapability('messaging');
+  const onGroupsNetwork = selectedNetworkId === groupsNetwork;
+  const recipientGroup = useRecipientGroup(params.recipient);
+  const groupName = recipientGroup?.name ?? 'Group chat';
+  const sendingToGroup = onGroupsNetwork && !!recipientGroup;
+  let caution: string | undefined;
+  if (recipientGroup && groupsNetwork && !onGroupsNetwork) {
+    const networkName = getNetworkConfig(groupsNetwork).name;
+    caution = `This is the address of the group "${groupName}" on ${networkName}. Its members manage it only on ${networkName}, so the group may not be able to use funds sent on ${networkConfig.name}.`;
+  }
+
+  const needsGroupRefresh = React.useRef(onGroupsNetwork && !recipientGroup);
+  useEffect(() => {
+    if (needsGroupRefresh.current) {
+      needsGroupRefresh.current = false;
+      useGroupsStore
+        .getState()
+        .refresh()
+        .catch(() => {});
+    }
+  }, []);
 
   const [envoiProfile, setEnvoiProfile] = useState<EnvoiNameInfo | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(false);
@@ -316,6 +342,7 @@ export default function TransactionConfirmationScreen() {
   };
 
   const getDisplayName = () => {
+    if (sendingToGroup) return groupName;
     if (params.recipientName) {
       return params.recipientName;
     }
@@ -362,6 +389,8 @@ export default function TransactionConfirmationScreen() {
         <EnvoiProfileCard
           address={params.recipient}
           name={params.recipientName}
+          group={sendingToGroup ? { name: groupName } : undefined}
+          caution={caution}
           envoiProfile={envoiProfile}
           isLoading={isLoadingProfile}
         />

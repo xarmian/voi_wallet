@@ -21,6 +21,7 @@ import {
 } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
+import { GroupAvatar } from '@/components/social/GroupAvatar';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -35,6 +36,8 @@ import {
 interface EnvoiProfileCardProps {
   address: string;
   name?: string;
+  group?: { name: string };
+  caution?: string;
   envoiProfile?: EnvoiNameInfo | null;
   isLoading?: boolean;
   title?: string;
@@ -222,6 +225,8 @@ const SocialLinkButton: React.FC<SocialLinkProps> = ({ platform, url }) => {
 export default function EnvoiProfileCard({
   address,
   name,
+  group,
+  caution,
   envoiProfile,
   isLoading = false,
   title = 'Sending to',
@@ -233,7 +238,7 @@ export default function EnvoiProfileCard({
   const { width: windowWidth } = useWindowDimensions();
   const enlarged = useEnlargedText();
   const walletAccounts = useWalletStore((state) => state.wallet?.accounts);
-  const displayName = envoiProfile?.name || name;
+  const displayName = group?.name ?? (envoiProfile?.name || name);
   const bio = envoiProfile?.bio;
   // The width of the card's content: the window less, on each side, the
   // padding of the screen (spacing.md at most), of the card (spacing.lg) and
@@ -331,7 +336,9 @@ export default function EnvoiProfileCard({
         ]}
       >
         <View style={styles.avatarContainer}>
-          {envoiProfile?.avatar ? (
+          {group ? (
+            <GroupAvatar address={address} size={64} />
+          ) : envoiProfile?.avatar ? (
             <Image
               source={{ uri: envoiProfile.avatar }}
               style={styles.avatarImage}
@@ -364,6 +371,17 @@ export default function EnvoiProfileCard({
             {displayName || formatAddress(address)}
           </Text>
 
+          {group && (
+            <View style={styles.groupBadge}>
+              <Ionicons
+                name="people"
+                size={14}
+                color={themeColors.buttonText}
+              />
+              <Text style={styles.groupBadgeText}>Group</Text>
+            </View>
+          )}
+
           <TouchableOpacity
             onPress={copyAddressToClipboard}
             style={styles.addressContainer}
@@ -378,9 +396,20 @@ export default function EnvoiProfileCard({
         </View>
       </View>
 
-      {renderBio()}
+      {caution && (
+        <View style={styles.caution}>
+          <Ionicons
+            name="alert-circle-outline"
+            size={18}
+            color={themeColors.warning}
+          />
+          <Text style={styles.cautionText}>{caution}</Text>
+        </View>
+      )}
 
-      {renderSocialLinks()}
+      {!group && renderBio()}
+
+      {!group && renderSocialLinks()}
     </GlassCard>
   );
 }
@@ -422,6 +451,32 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.xs,
+    },
+    groupBadge: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: theme.spacing.xs,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: theme.spacing.xs,
+      marginBottom: theme.spacing.xs,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.colors.primary,
+    },
+    groupBadgeText: {
+      fontSize: theme.typography.caption.fontSize,
+      fontWeight: '600',
+      color: theme.colors.buttonText,
+    },
+    caution: {
+      flexDirection: 'row',
+      gap: theme.spacing.xs,
+      marginTop: theme.spacing.sm,
+    },
+    cautionText: {
+      flex: 1,
+      fontSize: theme.typography.bodySmall.fontSize,
+      color: theme.colors.warning,
     },
     profileAddress: {
       fontSize: 14,
