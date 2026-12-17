@@ -8,8 +8,6 @@ import {
   type LayoutChangeEvent,
   type TextLayoutEvent,
 } from 'react-native';
-import { sha256 } from '@noble/hashes/sha256';
-import { bytesToHex } from '@noble/hashes/utils';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -18,7 +16,11 @@ import { Theme } from '@/constants/themes';
 
 const gridWidths = { 4: '23%', 3: '31%', 2: '48%' } as const;
 
-type GridState = { key: string; columns: keyof typeof gridWidths };
+type GridState = {
+  key: string;
+  phrase: string;
+  columns: keyof typeof gridWidths;
+};
 
 interface MnemonicDisplayProps {
   mnemonic: string;
@@ -52,22 +54,19 @@ export default function MnemonicDisplay({
   const mnemonicWords = mnemonic.split(' ');
   const { fontScale } = useWindowDimensions();
   const [gridWidth, setGridWidth] = React.useState(0);
-  // Keep the phrase itself out of layout state and React keys.
-  const phraseId = React.useMemo(
-    () => (layout === 'grid' ? bytesToHex(sha256(mnemonic)) : ''),
-    [layout, mnemonic]
-  );
-  const gridKey =
-    layout === 'grid' ? `${gridWidth}:${fontScale}:${phraseId}` : '';
+  const gridKey = layout === 'grid' ? `${gridWidth}:${fontScale}` : '';
+  const gridPhrase = layout === 'grid' ? mnemonic : '';
   const [grid, setGrid] = React.useState<GridState>({
     key: gridKey,
+    phrase: gridPhrase,
     columns: 4,
   });
-  const columns = grid.key === gridKey ? grid.columns : 4;
+  const gridCurrent = grid.key === gridKey && grid.phrase === gridPhrase;
+  const columns = gridCurrent ? grid.columns : 4;
 
   // Discard the old fit even if the grid later returns to its previous width.
-  if (grid.key !== gridKey) {
-    setGrid({ key: gridKey, columns: 4 });
+  if (!gridCurrent) {
+    setGrid({ key: gridKey, phrase: gridPhrase, columns: 4 });
   }
 
   function measureGrid(event: LayoutChangeEvent) {
@@ -79,8 +78,10 @@ export default function MnemonicDisplay({
 
     // Several words can report wrapping before the next render.
     setGrid((current) =>
-      current.key === gridKey && current.columns === columns
-        ? { key: gridKey, columns: columns === 4 ? 3 : 2 }
+      current.key === gridKey &&
+      current.phrase === gridPhrase &&
+      current.columns === columns
+        ? { ...current, columns: columns === 4 ? 3 : 2 }
         : current
     );
   }
