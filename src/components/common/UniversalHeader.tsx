@@ -28,6 +28,7 @@ interface UniversalHeaderProps {
   showAccountSelector?: boolean;
   showBackButton?: boolean;
   onBackPress?: () => void;
+  leading?: React.ReactNode;
   rightAction?: React.ReactNode;
   /** Make header floating with glass effect */
   floating?: boolean;
@@ -76,6 +77,7 @@ export default function UniversalHeader({
   showAccountSelector = true,
   showBackButton = false,
   onBackPress,
+  leading,
   rightAction,
   floating = false,
   showBorder = false,
@@ -130,6 +132,7 @@ export default function UniversalHeader({
             <View
               style={[
                 styles.backButtonInner,
+                leading != null && styles.roundBack,
                 {
                   backgroundColor: theme.glassLevels[1].fill,
                   borderColor: theme.colors.glassBorder,
@@ -145,6 +148,7 @@ export default function UniversalHeader({
           </AnimatedPressable>
         )}
 
+        {leading != null && <View style={styles.leading}>{leading}</View>}
         {/* Title section */}
         <View
           style={[
@@ -274,9 +278,11 @@ const createStyles = (theme: Theme) =>
       minWidth: 0,
     },
     titleGroupWrapped: WRAPPED_ROW_ITEM,
+    leading: { marginRight: 10, justifyContent: 'center' },
     backButton: {
       marginRight: theme.spacing.sm,
     },
+    roundBack: { width: 44, height: 44, borderRadius: theme.borderRadius.pill },
     backButtonInner: {
       width: 36,
       height: 36,

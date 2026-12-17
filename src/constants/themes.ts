@@ -156,6 +156,8 @@ export interface Theme {
   // Gradient color arrays for various uses
   gradients: {
     primary: string[];
+    /** Deeper stops keep the translucent message time legible. */
+    chat: [string, string];
     glass: string[];
     background: string[];
     shimmer: string[];
@@ -406,6 +408,7 @@ export const lightTheme: Theme = {
   },
   gradients: {
     primary: ['#3566ed', '#244bd6'],
+    chat: ['#2445ba', '#1d399f'],
     glass: [lightEdge.specular, 'transparent'],
     background: ['#b6d6ff', '#dbeaff'],
     shimmer: ['transparent', lightEdge.specular, 'transparent'],
@@ -493,6 +496,7 @@ export const darkTheme: Theme = {
   },
   gradients: {
     primary: ['#426bf4', '#315be0'],
+    chat: ['#2847ba', '#203ba4'],
     glass: [darkEdge.specular, 'transparent'],
     background: ['#091634', '#0c1833'],
     shimmer: ['transparent', darkEdge.specular, 'transparent'],

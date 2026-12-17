@@ -1659,3 +1659,12 @@ it('explains the shortfall below the minimum balance plus the change fee', async
     v.getByText('The group needs 0.000001 VOI more to change members.')
   ).toBeTruthy();
 });
+
+it.each(['current', 'none'])(
+  'shows the group encryption label only with a ready chat key when the key is %s',
+  async (kind) => {
+    mockOwn.mockResolvedValue({ kind, isReadable: true });
+    const view = await mount('chat');
+    expect(!!view.queryByText('Encrypted messages')).toBe(kind === 'current');
+  }
+);

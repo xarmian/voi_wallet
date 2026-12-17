@@ -16,7 +16,9 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { MAX_MESSAGE_BYTES } from '@/services/messaging/types';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { LinearGradient } from 'expo-linear-gradient';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { ChromeGlass } from '@/components/common/ChromeGlass';
 import { formatMessageFee, type MessageFee } from './messageFee';
 
 // Cap the fee and retry link so an 18 pt group fee takes about three lines at 375 pt wide.
@@ -306,152 +308,10 @@ export default function MessageInput({
   }, []);
 
   return (
-    <BlurredContainer style={styles.container} borderRadius={0}>
-      {/* Fee notice */}
-      <View style={styles.feeNotice}>
-        <Text
-          style={[styles.feeText, limit && theme.typography.caption]}
-          maxFontSizeMultiplier={enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined}
-        >
-          {feeNotice}
-        </Text>
-        {fee === 'unavailable' && onRetryFee && (
-          <TouchableOpacity
-            style={styles.target}
-            onPress={onRetryFee}
-            accessibilityRole="button"
-            accessibilityLabel="Try again"
-          >
-            <Text
-              style={[styles.feeText, { color: theme.colors.primary }]}
-              maxFontSizeMultiplier={
-                enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined
-              }
-            >
-              Try again
-            </Text>
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity
-          style={styles.target}
-          onPress={onInfoPress}
-          accessibilityRole="button"
-          accessibilityLabel="Show messaging info"
-        >
-          <Ionicons
-            name="information-circle-outline"
-            size={16}
-            color={theme.colors.textMuted}
-          />
-        </TouchableOpacity>
-      </View>
-
-      {/* Input row */}
-      <View style={styles.inputRow}>
-        <TouchableOpacity
-          style={styles.target}
-          onPress={toggleEmojiPicker}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel={
-            showEmojiPicker ? 'Show keyboard' : 'Show emoji picker'
-          }
-        >
-          <Ionicons
-            name={showEmojiPicker ? 'keypad' : 'happy-outline'}
-            size={24}
-            color={
-              showEmojiPicker ? theme.colors.primary : theme.colors.textMuted
-            }
-          />
-        </TouchableOpacity>
-
-        <View
-          style={[
-            styles.inputContainer,
-            isOverLimit && styles.inputContainerError,
-          ]}
-        >
-          <TextInput
-            ref={inputRef}
-            style={styles.input}
-            maxFontSizeMultiplier={
-              enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
-            }
-            placeholder={placeholder || 'Type a message...'}
-            placeholderTextColor={theme.colors.textMuted}
-            value={message}
-            onChangeText={setMessage}
-            onFocus={handleInputFocus}
-            multiline
-            maxLength={limit ? undefined : MAX_MESSAGE_BYTES + 50} // Allow slight overage to show error
-            editable={!disabled}
-          />
-          {showCharCounter && (
-            <Text
-              style={[
-                styles.charCounter,
-                isOverLimit && { color: theme.colors.error },
-              ]}
-              maxFontSizeMultiplier={
-                enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
-              }
-            >
-              {`${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`}
-            </Text>
-          )}
-        </View>
-
-        <TouchableOpacity
-          style={[
-            styles.sendButton,
-            styles.target,
-            {
-              backgroundColor:
-                canSend && !isOverLimit
-                  ? theme.colors.primary
-                  : theme.colors.surface,
-            },
-          ]}
-          onPress={handleSend}
-          disabled={!canSend || isOverLimit}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel="Send message"
-          accessibilityHint={
-            limit && typeof fee === 'bigint'
-              ? (feeNote ?? `Each message costs ${formatMessageFee(fee)}`)
-              : undefined
-          }
-          accessibilityState={{
-            busy: isSending,
-            disabled: !canSend || isOverLimit,
-          }}
-        >
-          {isSending ? (
-            <ActivityIndicator size="small" color={theme.colors.textMuted} />
-          ) : (
-            <Ionicons
-              name="send"
-              size={20}
-              color={
-                canSend && !isOverLimit
-                  ? theme.colors.buttonText
-                  : theme.colors.textMuted
-              }
-            />
-          )}
-        </TouchableOpacity>
-      </View>
-
+    <View style={styles.container}>
       {/* Emoji Picker */}
       {showEmojiPicker && (
-        <View
-          style={[
-            styles.emojiPicker,
-            { backgroundColor: theme.colors.surface },
-          ]}
-        >
+        <GlassSurface level={2} style={styles.emojiPicker}>
           {/* Category tabs */}
           <ScrollView
             horizontal
@@ -512,20 +372,148 @@ export default function MessageInput({
               ))}
             </View>
           </ScrollView>
-        </View>
+        </GlassSurface>
       )}
-    </BlurredContainer>
+
+      {/* Fee notice */}
+      <View style={styles.feeNotice}>
+        <Text
+          style={[styles.feeText, limit && theme.typography.caption]}
+          maxFontSizeMultiplier={enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined}
+        >
+          {feeNotice}
+        </Text>
+        {fee === 'unavailable' && onRetryFee && (
+          <TouchableOpacity
+            style={styles.target}
+            onPress={onRetryFee}
+            accessibilityRole="button"
+            accessibilityLabel="Try again"
+          >
+            <Text
+              style={[styles.feeText, { color: theme.colors.primaryDark }]}
+              maxFontSizeMultiplier={
+                enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined
+              }
+            >
+              Try again
+            </Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity
+          style={styles.target}
+          onPress={onInfoPress}
+          accessibilityRole="button"
+          accessibilityLabel="Show messaging info"
+        >
+          <Ionicons
+            name="information-circle-outline"
+            size={16}
+            color={theme.colors.textMuted}
+          />
+        </TouchableOpacity>
+      </View>
+
+      {/* Input row */}
+      <ChromeGlass level={3} solidWithoutBlur style={styles.inputRow}>
+        <TouchableOpacity
+          style={styles.target}
+          onPress={toggleEmojiPicker}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={
+            showEmojiPicker ? 'Show keyboard' : 'Show emoji picker'
+          }
+        >
+          <Ionicons
+            name={showEmojiPicker ? 'keypad' : 'happy-outline'}
+            size={24}
+            color={
+              showEmojiPicker ? theme.colors.primary : theme.colors.textMuted
+            }
+          />
+        </TouchableOpacity>
+
+        <View
+          style={[
+            styles.inputContainer,
+            isOverLimit && styles.inputContainerError,
+          ]}
+        >
+          <TextInput
+            ref={inputRef}
+            style={styles.input}
+            maxFontSizeMultiplier={
+              enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
+            }
+            placeholder={placeholder || 'Type a message...'}
+            placeholderTextColor={theme.colors.textMuted}
+            value={message}
+            onChangeText={setMessage}
+            onFocus={handleInputFocus}
+            multiline
+            maxLength={limit ? undefined : MAX_MESSAGE_BYTES + 50} // Allow slight overage to show error
+            editable={!disabled}
+          />
+          {showCharCounter && (
+            <Text
+              style={[
+                styles.charCounter,
+                isOverLimit && { color: theme.colors.error },
+              ]}
+              maxFontSizeMultiplier={
+                enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
+              }
+            >
+              {`${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`}
+            </Text>
+          )}
+        </View>
+
+        <TouchableOpacity
+          style={[
+            styles.sendButton,
+            styles.target,
+            (!canSend || isOverLimit) && styles.dim,
+          ]}
+          onPress={handleSend}
+          disabled={!canSend || isOverLimit}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          accessibilityHint={
+            limit && typeof fee === 'bigint'
+              ? (feeNote ?? `Each message costs ${formatMessageFee(fee)}`)
+              : undefined
+          }
+          accessibilityState={{
+            busy: isSending,
+            disabled: !canSend || isOverLimit,
+          }}
+        >
+          <LinearGradient
+            colors={theme.gradients.chat}
+            style={StyleSheet.absoluteFill}
+            pointerEvents="none"
+          />
+          {isSending ? (
+            <ActivityIndicator size="small" color={theme.colors.buttonText} />
+          ) : (
+            <Ionicons
+              name="arrow-up"
+              size={24}
+              color={theme.colors.buttonText}
+            />
+          )}
+        </TouchableOpacity>
+      </ChromeGlass>
+    </View>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      paddingHorizontal: theme.spacing.md,
-      paddingBottom: theme.spacing.xs,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
-    },
+    container: { marginHorizontal: 16, marginBottom: 8 },
     target: {
       minWidth: 44,
       minHeight: 44,
@@ -542,18 +530,21 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
       textAlign: 'center',
       fontSize: 11,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     inputRow: {
       flexDirection: 'row',
-      alignItems: 'flex-end',
+      alignItems: 'center',
+      minHeight: 58,
+      borderRadius: 32,
+      padding: 6,
+      paddingLeft: 20,
+      overflow: 'hidden',
       gap: theme.spacing.xs,
     },
     inputContainer: {
       flex: 1,
-      backgroundColor: theme.colors.surface + '80',
-      borderRadius: 20,
-      paddingHorizontal: theme.spacing.md,
+      borderRadius: theme.borderRadius.md,
       borderWidth: 1,
       borderColor: 'transparent',
       justifyContent: 'center',
@@ -577,12 +568,16 @@ const createStyles = (theme: Theme) =>
       textAlign: 'right',
       marginTop: 2,
     },
+    dim: { opacity: 0.45 },
     sendButton: {
-      borderRadius: 22,
+      width: 46,
+      height: 46,
+      borderRadius: 23,
+      overflow: 'hidden',
     },
     // Emoji picker styles
     emojiPicker: {
-      marginTop: theme.spacing.sm,
+      marginBottom: theme.spacing.sm,
       borderRadius: theme.borderRadius.md,
       overflow: 'hidden',
     },

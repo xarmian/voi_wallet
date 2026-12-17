@@ -1,3 +1,6 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { EncryptedMessages } from '@/components/social/EncryptedMessages';
+import { GroupAvatar } from '@/components/social/GroupAvatar';
 import React, {
   useMemo,
   useState,
@@ -165,6 +168,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
           <MessageBubble
             message={item.message}
             isOwn={own}
+            senderAddress={own ? undefined : item.sender}
             senderName={own ? 'You' : name(item.sender)}
             canRetry={
               writable &&
@@ -211,6 +215,7 @@ function GroupChat({ group, address, ready }: GroupProps) {
   return (
     <>
       <UniversalHeader
+        leading={<GroupAvatar address={group} size={40} />}
         title={row?.name ?? 'Group chat'}
         subtitle={
           row?.members
@@ -225,16 +230,17 @@ function GroupChat({ group, address, ready }: GroupProps) {
             <TouchableOpacity
               accessibilityRole="button"
               accessibilityLabel="Group info"
-              style={styles.info}
               onPress={() =>
                 navigation.navigate('GroupInfo', { groupAddress: group })
               }
             >
-              <Ionicons
-                name="information-circle-outline"
-                size={24}
-                color={theme.colors.primary}
-              />
+              <GlassSurface level={1} style={styles.info}>
+                <Ionicons
+                  name="information-circle-outline"
+                  size={24}
+                  color={theme.colors.text}
+                />
+              </GlassSurface>
             </TouchableOpacity>
           )
         }
@@ -269,13 +275,18 @@ function GroupChat({ group, address, ready }: GroupProps) {
                 />
               ))}
               {needsFunds && (
-                <View style={styles.fundingContent}>
+                <GlassSurface level={2} style={styles.fundingContent}>
+                  <Ionicons
+                    name="wallet-outline"
+                    size={20}
+                    color={theme.colors.warning}
+                  />
                   <Text style={[styles.warning, styles.fundingText]}>
                     Add funds to this group to send from it. Every member can
                     see its address in Group info.
                   </Text>
                   <GroupAddFundsButton group={group} />
-                </View>
+                </GlassSurface>
               )}
               <ChatKeyBanner
                 sender={sender}
@@ -290,10 +301,17 @@ function GroupChat({ group, address, ready }: GroupProps) {
               />
 
               {excluded.map((a) => (
-                <Text key={a} style={styles.warning}>
-                  {name(a)} changed keys and hasn&apos;t updated chat yet. They
-                  can&apos;t read new messages until they do.
-                </Text>
+                <GlassSurface level={2} key={a} style={styles.fundingContent}>
+                  <Ionicons
+                    name="warning-outline"
+                    size={20}
+                    color={theme.colors.warning}
+                  />
+                  <Text style={[styles.warning, styles.fundingText]}>
+                    {name(a)} changed keys and hasn&apos;t updated chat yet.
+                    They can&apos;t read new messages until they do.
+                  </Text>
+                </GlassSurface>
               ))}
             </ScrollView>
           )}
@@ -325,11 +343,14 @@ function GroupChat({ group, address, ready }: GroupProps) {
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.content}
               ListFooterComponent={
-                row.olderDropped ? (
-                  <GroupSystemLine>
-                    Older messages aren&apos;t kept on this device.
-                  </GroupSystemLine>
-                ) : undefined
+                <>
+                  {row.olderDropped ? (
+                    <GroupSystemLine>
+                      Older messages aren&apos;t kept on this device.
+                    </GroupSystemLine>
+                  ) : undefined}
+                  {writable && sender === 'ready' && <EncryptedMessages />}
+                </>
               }
               ListHeaderComponent={
                 empty ? (
@@ -385,6 +406,7 @@ const createStyles = (theme: Theme) =>
     fill: { flex: 1 },
     content: { paddingTop: theme.spacing.xs, paddingBottom: theme.spacing.md },
     info: {
+      borderRadius: theme.borderRadius.pill,
       minWidth: 44,
       minHeight: 44,
       alignItems: 'center',
@@ -396,6 +418,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
     },
     fundingContent: {
+      borderRadius: theme.borderRadius.lg,
       flexDirection: 'row',
       alignItems: 'center',
       flexWrap: 'wrap',
@@ -403,7 +426,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.xs,
     },
-    fundingText: { flexBasis: 180, flexGrow: 1 },
+    fundingText: { color: theme.colors.warning, flexBasis: 180, flexGrow: 1 },
     warning: { ...theme.typography.bodySmall, color: theme.colors.text },
     empty: { alignItems: 'center', padding: theme.spacing.xl },
     title: {

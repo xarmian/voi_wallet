@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { Text, StyleSheet } from 'react-native';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -5,7 +6,11 @@ import type { Theme } from '@/constants/themes';
 
 export function GroupSystemLine({ children }: { children: string }) {
   const styles = useThemedStyles(createStyles);
-  return <Text style={styles.line}>{children}</Text>;
+  return (
+    <GlassSurface level={1} noBlur style={styles.capsule}>
+      <Text style={styles.line}>{children}</Text>
+    </GlassSurface>
+  );
 }
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
@@ -13,6 +18,12 @@ const createStyles = (theme: Theme) =>
       ...theme.typography.caption,
       color: theme.colors.textMuted,
       textAlign: 'center',
+    },
+    capsule: {
+      alignSelf: 'center',
+      borderRadius: theme.borderRadius.pill,
+      paddingVertical: 4,
+      paddingHorizontal: 12,
       marginVertical: theme.spacing.sm,
       marginHorizontal: theme.spacing.lg,
     },
