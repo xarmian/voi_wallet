@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { restoreConfirmationKeysLine } from '@/services/backup/backupReport';
@@ -57,7 +58,7 @@ export default function RestoreConfirmationModal({
   return (
     <Modal visible={visible && !covered} transparent animationType="fade">
       <View style={styles.overlay}>
-        <View style={styles.modal}>
+        <GlassSurface level={3} style={styles.modal}>
           <ScrollView showsVerticalScrollIndicator={false}>
             <Text style={styles.title}>Restore Backup</Text>
             <Text style={styles.subtitle}>
@@ -200,7 +201,7 @@ export default function RestoreConfirmationModal({
               <Text style={styles.confirmButtonText}>Restore</Text>
             </TouchableOpacity>
           </View>
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -219,15 +220,13 @@ const createStyles = (theme: Theme) =>
       width: '100%',
       maxWidth: 420,
       maxHeight: '85%',
-      backgroundColor: theme.colors.modalBackground,
-      borderRadius: theme.borderRadius.xl,
+      borderRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 24,
       ...theme.shadows.lg,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
     },
@@ -239,7 +238,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     infoCard: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
@@ -265,7 +264,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     accountsCard: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
@@ -321,6 +320,8 @@ const createStyles = (theme: Theme) =>
       lineHeight: 18,
     },
     buttons: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'flex-end',
       marginTop: theme.spacing.md,
@@ -329,16 +330,18 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.borderLight,
     },
     button: {
+      minHeight: 48,
+      flexShrink: 1,
       minWidth: 100,
       paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.lg,
+      paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
     },
     cancelButton: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
       marginRight: theme.spacing.md,
     },
     cancelButtonText: {
@@ -347,9 +350,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     confirmButton: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
     },
     confirmButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: theme.colors.buttonText,
       fontSize: 15,
       fontWeight: '600',

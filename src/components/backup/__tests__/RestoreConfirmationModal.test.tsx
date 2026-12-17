@@ -2,9 +2,8 @@
 // settings line shows only on a wallet with accounts, and friends are not
 // listed as restored where they are not taken.
 
-import { fireEvent } from '@testing-library/react-native';
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import RestoreConfirmationModal from '../RestoreConfirmationModal';
 import {
   RESTORE_ADDS_TEXT,
@@ -12,6 +11,9 @@ import {
 } from '@/services/backup/restoreReport';
 import type { BackupInfo } from '@/services/backup';
 
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
   useThemeColors: () => ({}),

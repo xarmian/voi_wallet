@@ -1,3 +1,5 @@
+import { GlassButton } from '@/components/common/GlassButton';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
@@ -9,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -302,7 +304,7 @@ export default function BackupWalletScreen() {
   if (backupResult) {
     const report = buildBackupReport(backupResult);
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <CoastSafeArea style={styles.container} edges={['top']}>
         <View style={styles.header}>
           <View style={styles.placeholder} />
           <Text style={styles.headerTitle}>
@@ -317,7 +319,7 @@ export default function BackupWalletScreen() {
           contentContainerStyle={styles.content}
         >
           {/* Success Icon */}
-          <GlassCard variant="light" style={styles.infoCard}>
+          <GlassCard variant="medium" style={styles.infoCard}>
             <View
               style={[
                 styles.infoIconContainer,
@@ -368,9 +370,13 @@ export default function BackupWalletScreen() {
 
           {/* Backup Details */}
           <Text style={styles.sectionTitle}>Backup Details</Text>
-          <GlassCard variant="light" style={styles.card}>
+          <GlassCard variant="medium" style={styles.card}>
             <View style={styles.includeRow}>
-              <Ionicons name="document-text" size={20} color={colors.primary} />
+              <Ionicons
+                name="document-text"
+                size={20}
+                color={colors.primaryDark}
+              />
               <Text style={styles.includeLabel}>Filename</Text>
             </View>
             <Text style={styles.filenameText}>{backupResult.filename}</Text>
@@ -378,7 +384,7 @@ export default function BackupWalletScreen() {
             <View style={styles.divider} />
 
             <View style={styles.includeRow}>
-              <Ionicons name="people" size={20} color={colors.primary} />
+              <Ionicons name="people" size={20} color={colors.primaryDark} />
               <Text style={styles.includeLabel}>Accounts</Text>
               <Text style={styles.includeValue}>
                 {backupResult.accountCount}
@@ -388,7 +394,7 @@ export default function BackupWalletScreen() {
             <View style={styles.divider} />
 
             <View style={styles.includeRow}>
-              <Ionicons name="resize" size={20} color={colors.primary} />
+              <Ionicons name="resize" size={20} color={colors.primaryDark} />
               <Text style={styles.includeLabel}>Size</Text>
               <Text style={styles.includeValue}>
                 {(backupResult.size / 1024).toFixed(1)} KB
@@ -410,50 +416,33 @@ export default function BackupWalletScreen() {
           {/* Action Buttons */}
           {Platform.OS === 'android' ? (
             <>
-              <TouchableOpacity
-                style={styles.createButton}
+              <GlassButton
+                variant="primary"
+                size="lg"
+                icon="folder"
+                label={backupSaved ? 'Save Another Copy' : 'Save to Device'}
                 onPress={handleSaveLocal}
                 disabled={needsAcknowledgement}
-              >
-                <Ionicons name="folder" size={20} color={colors.buttonText} />
-                <Text style={styles.createButtonText}>
-                  {backupSaved ? 'Save Another Copy' : 'Save to Device'}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.secondaryButton, { marginTop: 12 }]}
+              />
+              <GlassButton
+                variant="secondary"
+                style={styles.secondaryButton}
+                icon="share-outline"
+                label="Share to Cloud or Other Apps"
                 onPress={handleShare}
                 disabled={needsAcknowledgement}
-              >
-                <View style={styles.secondaryButtonContent}>
-                  <Ionicons
-                    name="share-outline"
-                    size={18}
-                    color={colors.text}
-                  />
-                  <Text style={[styles.secondaryButtonText, { marginLeft: 8 }]}>
-                    Share to Cloud or Other Apps
-                  </Text>
-                </View>
-              </TouchableOpacity>
+              />
             </>
           ) : (
             <>
-              <TouchableOpacity
-                style={styles.createButton}
+              <GlassButton
+                variant="primary"
+                size="lg"
+                icon="share-outline"
+                label={backupSaved ? 'Export Another Copy' : 'Export Backup'}
                 onPress={handleSaveLocal}
                 disabled={needsAcknowledgement}
-              >
-                <Ionicons
-                  name="share-outline"
-                  size={20}
-                  color={colors.buttonText}
-                />
-                <Text style={styles.createButtonText}>
-                  {backupSaved ? 'Export Another Copy' : 'Export Backup'}
-                </Text>
-              </TouchableOpacity>
+              />
 
               <Text style={styles.exportHint}>
                 Save to Files, iCloud, Google Drive, or share via AirDrop
@@ -461,31 +450,28 @@ export default function BackupWalletScreen() {
             </>
           )}
 
-          <TouchableOpacity
+          <GlassButton
+            variant="ghost"
+            label="Done"
             style={[styles.doneButton, !backupSaved && styles.doneButtonMuted]}
+            labelStyle={[
+              styles.doneButtonText,
+              !backupSaved && styles.doneButtonTextMuted,
+            ]}
             onPress={handleDone}
-          >
-            <Text
-              style={[
-                styles.doneButtonText,
-                !backupSaved && styles.doneButtonTextMuted,
-              ]}
-            >
-              Done
-            </Text>
-          </TouchableOpacity>
+          />
         </ScrollView>
         <KeysNotInBackupModal
           visible={needsAcknowledgement && modalReady}
           report={report}
           onAcknowledge={() => setAcknowledged(true)}
         />
-      </SafeAreaView>
+      </CoastSafeArea>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <CoastSafeArea style={styles.container} edges={['top']}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -494,7 +480,7 @@ export default function BackupWalletScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={colors.primary} />
+          <Ionicons name="arrow-back" size={24} color={colors.primaryDark} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Backup Wallet</Text>
         <View style={styles.placeholder} />
@@ -505,9 +491,13 @@ export default function BackupWalletScreen() {
         contentContainerStyle={styles.content}
       >
         {/* Info Section */}
-        <GlassCard variant="light" style={styles.infoCard}>
+        <GlassCard variant="medium" style={styles.infoCard}>
           <View style={styles.infoIconContainer}>
-            <Ionicons name="cloud-upload" size={32} color={colors.primary} />
+            <Ionicons
+              name="cloud-upload"
+              size={32}
+              color={colors.primaryDark}
+            />
           </View>
           <Text style={styles.infoTitle}>Secure Backup</Text>
           <Text style={styles.infoText}>
@@ -519,9 +509,9 @@ export default function BackupWalletScreen() {
 
         {/* What's Included */}
         <Text style={styles.sectionTitle}>What&apos;s Included</Text>
-        <GlassCard variant="light" style={styles.card}>
+        <GlassCard variant="medium" style={styles.card}>
           <View style={styles.includeRow}>
-            <Ionicons name="wallet" size={20} color={colors.primary} />
+            <Ionicons name="wallet" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Standard Accounts</Text>
             <Text style={styles.includeValue}>{standardAccounts.length}</Text>
           </View>
@@ -534,7 +524,7 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="eye" size={20} color={colors.primary} />
+            <Ionicons name="eye" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Watch Accounts</Text>
             <Text style={styles.includeValue}>{watchAccounts.length}</Text>
           </View>
@@ -542,7 +532,7 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="key" size={20} color={colors.primary} />
+            <Ionicons name="key" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Rekeyed Accounts</Text>
             <Text style={styles.includeValue}>{rekeyedAccounts.length}</Text>
           </View>
@@ -550,7 +540,11 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="hardware-chip" size={20} color={colors.primary} />
+            <Ionicons
+              name="hardware-chip"
+              size={20}
+              color={colors.primaryDark}
+            />
             <Text style={styles.includeLabel}>Ledger Accounts</Text>
             <Text style={styles.includeValue}>{ledgerAccounts.length}</Text>
           </View>
@@ -563,7 +557,7 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="qr-code" size={20} color={colors.primary} />
+            <Ionicons name="qr-code" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Airgap Accounts</Text>
             <Text style={styles.includeValue}>{airgapAccounts.length}</Text>
           </View>
@@ -578,7 +572,11 @@ export default function BackupWalletScreen() {
               <View style={styles.divider} />
 
               <View style={styles.includeRow}>
-                <Ionicons name="shield-half" size={20} color={colors.primary} />
+                <Ionicons
+                  name="shield-half"
+                  size={20}
+                  color={colors.primaryDark}
+                />
                 <Text style={styles.includeLabel}>Post-quantum Accounts</Text>
                 <Text style={styles.includeValue}>
                   {postQuantumAccounts.length}
@@ -593,7 +591,7 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="settings" size={20} color={colors.primary} />
+            <Ionicons name="settings" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Settings & Preferences</Text>
             <Ionicons
               name="checkmark-circle"
@@ -605,7 +603,7 @@ export default function BackupWalletScreen() {
           <View style={styles.divider} />
 
           <View style={styles.includeRow}>
-            <Ionicons name="people" size={20} color={colors.primary} />
+            <Ionicons name="people" size={20} color={colors.primaryDark} />
             <Text style={styles.includeLabel}>Friends List</Text>
             <Ionicons
               name="checkmark-circle"
@@ -626,17 +624,15 @@ export default function BackupWalletScreen() {
         </View>
 
         {/* Create Backup Button */}
-        <TouchableOpacity
-          style={[
-            styles.createButton,
-            accounts.length === 0 && styles.buttonDisabled,
-          ]}
+        <GlassButton
+          variant="primary"
+          size="lg"
+          style={accounts.length === 0 && styles.buttonDisabled}
+          icon="download"
+          label="Create Backup"
           onPress={handleStartBackup}
           disabled={accounts.length === 0}
-        >
-          <Ionicons name="download" size={20} color={colors.buttonText} />
-          <Text style={styles.createButtonText}>Create Backup</Text>
-        </TouchableOpacity>
+        />
       </ScrollView>
 
       {/* Password Modal */}
@@ -655,7 +651,7 @@ export default function BackupWalletScreen() {
         progress={progress}
         mode="backup"
       />
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -663,7 +659,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     header: {
       flexDirection: 'row',
@@ -671,21 +666,26 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[1].fill,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.borderLight,
     },
     backButton: {
-      padding: theme.spacing.sm,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.pill,
     },
     headerTitle: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
     },
-    placeholder: {
-      width: 40,
-    },
+    placeholder: { width: 44 },
     scrollView: {
       flex: 1,
     },
@@ -700,7 +700,7 @@ const createStyles = (theme: Theme) =>
     infoIconContainer: {
       width: 64,
       height: 64,
-      borderRadius: 32,
+      borderRadius: theme.borderRadius.xl,
       backgroundColor: `${theme.colors.primary}15`,
       justifyContent: 'center',
       alignItems: 'center',
@@ -741,7 +741,7 @@ const createStyles = (theme: Theme) =>
     includeValue: {
       fontSize: 15,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     leftOutRow: {
       marginTop: theme.spacing.sm,
@@ -760,7 +760,7 @@ const createStyles = (theme: Theme) =>
     },
     divider: {
       height: 1,
-      backgroundColor: theme.colors.borderLight,
+      backgroundColor: theme.colors.border,
       marginVertical: theme.spacing.sm,
     },
     warningContainer: {
@@ -780,20 +780,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       lineHeight: 18,
     },
-    createButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.lg,
-      borderRadius: theme.borderRadius.lg,
-    },
-    createButtonText: {
-      color: theme.colors.buttonText,
-      fontSize: 16,
-      fontWeight: '600',
-      marginLeft: theme.spacing.sm,
-    },
     buttonDisabled: {
       opacity: 0.5,
     },
@@ -805,25 +791,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
       fontFamily: 'monospace',
     },
-    secondaryButton: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.colors.surface,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
-    },
-    secondaryButtonText: {
-      color: theme.colors.text,
-      fontSize: 15,
-      fontWeight: '500',
-    },
-    secondaryButtonContent: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
+    secondaryButton: { marginTop: 12 },
     exportHint: {
       fontSize: 12,
       color: theme.colors.textMuted,
@@ -831,17 +799,12 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.sm,
       marginBottom: theme.spacing.md,
     },
-    doneButton: {
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingVertical: theme.spacing.lg,
-      marginTop: theme.spacing.md,
-    },
+    doneButton: { marginTop: theme.spacing.md },
     doneButtonMuted: {
       opacity: 0.6,
     },
     doneButtonText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontSize: 16,
       fontWeight: '600',
     },

@@ -13,6 +13,9 @@ jest.mock('react-native', () => {
     },
   });
 });
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('@/hooks/useThemedStyles', () => ({ useThemedStyles: () => ({}) }));
 
 it.each<BackupLeftOutReason[]>([

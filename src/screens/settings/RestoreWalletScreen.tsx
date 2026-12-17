@@ -1,3 +1,5 @@
+import { GlassButton } from '@/components/common/GlassButton';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
@@ -9,7 +11,7 @@ import {
   ScrollView,
   AppState,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import {
   useNavigation,
   useRoute,
@@ -581,7 +583,7 @@ export default function RestoreWalletScreen() {
   }, []);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <CoastSafeArea style={styles.container} edges={['top']}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -593,7 +595,7 @@ export default function RestoreWalletScreen() {
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={colors.primary} />
+          <Ionicons name="arrow-back" size={24} color={colors.primaryDark} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Restore from Backup</Text>
         <View style={styles.placeholder} />
@@ -604,9 +606,13 @@ export default function RestoreWalletScreen() {
         contentContainerStyle={styles.content}
       >
         {/* Info Section */}
-        <GlassCard variant="light" style={styles.infoCard}>
+        <GlassCard variant="medium" style={styles.infoCard}>
           <View style={styles.infoIconContainer}>
-            <Ionicons name="cloud-download" size={32} color={colors.primary} />
+            <Ionicons
+              name="cloud-download"
+              size={32}
+              color={colors.primaryDark}
+            />
           </View>
           <Text style={styles.infoTitle}>Restore Your Wallet</Text>
           <Text style={styles.infoText}>
@@ -621,7 +627,7 @@ export default function RestoreWalletScreen() {
           <Ionicons
             name="information-circle"
             size={20}
-            color={colors.primary}
+            color={colors.primaryDark}
           />
           <Text style={styles.warningText}>
             {RESTORE_ADDS_TEXT}
@@ -631,9 +637,9 @@ export default function RestoreWalletScreen() {
 
         {/* Selected File Info */}
         {selectedFile && backupInfo && (
-          <GlassCard variant="light" style={styles.fileCard}>
+          <GlassCard variant="medium" style={styles.fileCard}>
             <View style={styles.fileInfo}>
-              <Ionicons name="document" size={24} color={colors.primary} />
+              <Ionicons name="document" size={24} color={colors.primaryDark} />
               <View style={styles.fileDetails}>
                 <Text style={styles.fileName}>{selectedFile.name}</Text>
                 <Text style={styles.fileAccounts}>
@@ -646,6 +652,7 @@ export default function RestoreWalletScreen() {
                 onPress={handleSelectFile}
                 accessibilityRole="button"
                 accessibilityLabel="Choose a different file"
+                hitSlop={10}
               >
                 <Ionicons
                   name="close-circle"
@@ -659,7 +666,7 @@ export default function RestoreWalletScreen() {
 
         {/* Instructions */}
         <Text style={styles.sectionTitle}>How to Restore</Text>
-        <GlassCard variant="light" style={styles.stepsCard}>
+        <GlassCard variant="medium" style={styles.stepsCard}>
           <View style={styles.step}>
             <View style={styles.stepNumber}>
               <Text style={styles.stepNumberText}>1</Text>
@@ -737,6 +744,7 @@ export default function RestoreWalletScreen() {
 
         {oldPin === 'forgotten' && !showForgottenConsent && (
           <TouchableOpacity
+            style={styles.pinLink}
             onPress={() => setOldPin('needed')}
             accessibilityRole="button"
           >
@@ -748,13 +756,13 @@ export default function RestoreWalletScreen() {
         {(oldPin === 'none' ||
           oldPin === 'verified' ||
           (oldPin === 'forgotten' && !showForgottenConsent)) && (
-          <TouchableOpacity
-            style={styles.selectButton}
+          <GlassButton
+            variant="primary"
+            size="lg"
+            icon="folder-open"
+            label="Select Backup File"
             onPress={handleSelectFile}
-          >
-            <Ionicons name="folder-open" size={20} color={colors.buttonText} />
-            <Text style={styles.selectButtonText}>Select Backup File</Text>
-          </TouchableOpacity>
+          />
         )}
       </ScrollView>
 
@@ -789,7 +797,7 @@ export default function RestoreWalletScreen() {
         progress={progress}
         mode="restore"
       />
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -797,7 +805,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     header: {
       flexDirection: 'row',
@@ -805,21 +812,26 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[1].fill,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.borderLight,
     },
     backButton: {
-      padding: theme.spacing.sm,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.pill,
     },
     headerTitle: {
+      flexShrink: 1,
+      textAlign: 'center',
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
     },
-    placeholder: {
-      width: 40,
-    },
+    placeholder: { width: 44 },
     scrollView: {
       flex: 1,
     },
@@ -834,7 +846,7 @@ const createStyles = (theme: Theme) =>
     infoIconContainer: {
       width: 64,
       height: 64,
-      borderRadius: 32,
+      borderRadius: theme.borderRadius.xl,
       backgroundColor: `${theme.colors.primary}15`,
       justifyContent: 'center',
       alignItems: 'center',
@@ -900,6 +912,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xl,
     },
     step: {
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'flex-start',
       marginBottom: theme.spacing.md,
@@ -918,24 +931,11 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.buttonText,
     },
+    pinLink: { minHeight: 44, paddingVertical: theme.spacing.sm },
     stepText: {
       flex: 1,
       fontSize: 14,
       color: theme.colors.textSecondary,
       lineHeight: 20,
-    },
-    selectButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.lg,
-      borderRadius: theme.borderRadius.lg,
-    },
-    selectButtonText: {
-      color: theme.colors.buttonText,
-      fontSize: 16,
-      fontWeight: '600',
-      marginLeft: theme.spacing.sm,
     },
   });

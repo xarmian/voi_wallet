@@ -30,7 +30,10 @@ jest.mock('@react-navigation/native', () => ({
   },
 }));
 jest.mock('@/contexts/ThemeContext', () => ({
-  useTheme: () => ({ reloadTheme: async () => {} }),
+  useTheme: () => ({
+    theme: require('@/constants/themes').lightTheme,
+    reloadTheme: async () => {},
+  }),
 }));
 let mockConfirmRestore: () => void = () => {};
 const mockUnlockForRestore = jest.fn();
