@@ -1,26 +1,28 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { getRekeyStateStrict, useAccounts } from '@/store/walletStore';
 import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { POST_QUANTUM_UNAVAILABLE_COPY } from '@/services/secure/falcon/postQuantum';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import { AccountMetadata, AccountType } from '@/types/wallet';
+import MessagingService from '@/services/messaging';
 import { messagingNetworkId } from '@/services/messaging/messagingNetwork';
 
 type WalletRecord = Pick<AccountMetadata, 'address' | 'type' | 'id'>;
 
 /** What signs for an account on the messaging network now. */
 type MessagingSigner =
-  /** A software or post-quantum key in this wallet. The only one that can chat. */
+  /** A software or post-quantum key in this wallet. */
   | 'held'
   | 'ledger'
+  | 'ledger-locked'
   /** A post-quantum key, on a device that can't use one. */
   | 'post-quantum-unavailable'
   | 'missing';
 
 /**
- * The signer, from the route that signing itself takes. Nothing after this
- * refuses a Ledger, so a Ledger route must never be 'held'.
+ * Check the signing route and local custody. Checking a Ledger route reads
+ * the chat key cache without requesting a signature.
  *
  * @throws Error if the rekey state, or whether the key is here, can't be read
  */
@@ -35,7 +37,10 @@ async function findMessagingSigner(
   if (route.rekeyedTo !== rekey.authAddress)
     throw new Error('The signing route is for another rekey state');
 
-  if (route.kind === 'ledger') return 'ledger';
+  if (route.kind === 'ledger')
+    return (await MessagingService.isLedgerChatKeyLocked(address))
+      ? 'ledger-locked'
+      : 'ledger';
   if (route.kind === 'unavailable')
     return route.reason === POST_QUANTUM_UNAVAILABLE_COPY
       ? 'post-quantum-unavailable'
@@ -98,16 +103,27 @@ export function useMessagingSigner(
   );
   const current = result?.identity === identity ? result : undefined;
   const signer = current?.signer;
-  return {
-    status: !current
-      ? ('loading' as const)
-      : signer
-        ? ('loaded' as const)
-        : ('error' as const),
-    ready: !!signer,
-    retry,
-    isLedgerBacked: signer === 'ledger',
-    isPostQuantumUnavailable: signer === 'post-quantum-unavailable',
-    canUseMessaging: signer === 'held',
-  };
+  const status: 'loading' | 'loaded' | 'error' = !current
+    ? 'loading'
+    : signer
+      ? 'loaded'
+      : 'error';
+  const unlock = useCallback(async () => {
+    if (!address || signer !== 'ledger-locked') return;
+    await MessagingService.unlockLedgerChatKey(address);
+    retry();
+  }, [address, signer, retry]);
+  return useMemo(
+    () => ({
+      status,
+      ready: !!signer,
+      retry,
+      unlock,
+      isLedgerLocked: signer === 'ledger-locked',
+      isLedgerBacked: signer === 'ledger' || signer === 'ledger-locked',
+      isPostQuantumUnavailable: signer === 'post-quantum-unavailable',
+      canUseMessaging: signer === 'held' || signer === 'ledger',
+    }),
+    [status, signer, retry, unlock]
+  );
 }

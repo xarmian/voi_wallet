@@ -1,5 +1,6 @@
 import { clearOtherGroupSessions } from '@/services/messaging/groups/session';
 import { clearCachedKey } from '@/services/messaging/keyDerivation';
+import { forgetLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { forgetAccountGroups } from '@/services/messaging/groups/storage';
 import { networkWithCapability } from '@/services/network/config';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -1249,6 +1250,14 @@ export const useWalletStore = create<WalletState>()(
             await forgetAccountGroups(expected.address);
           } catch {
             console.warn('Failed to clear group data for deleted account');
+          }
+          try {
+            await forgetLedgerChatKeys(expected.address);
+          } catch (error) {
+            console.warn(
+              'Failed to clear Ledger chat keys',
+              redactError(error)
+            );
           }
           if (wallet.accounts.length) void refreshGroupSubscriptions();
           else {

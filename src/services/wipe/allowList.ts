@@ -79,6 +79,8 @@ export const SECURE_KEEP: readonly string[] = ['voi_device_installation_id'];
  * deletes by name (secure storage cannot be listed).
  */
 export const SECURE_LEFTOVER_KEYS: Readonly<Record<string, string>> = {
+  voi_ledger_chat_keys:
+    'chat keys derived from Ledger accounts, wrapped under the PIN',
   voi_wc_v1_session_key: 'the WalletConnect v1 session key',
   voi_transaction_cache: 'old secure copy of the transaction history cache',
   voi_rate_limits: 'old secure copy of the send limits record',

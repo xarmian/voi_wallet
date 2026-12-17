@@ -22,7 +22,12 @@ import {
   MessagingKeyPair,
 } from './types';
 import type { ChatKeyRecordsAt } from './chatKeyRecords';
-import type { ChatKeyScheme, KeyRing, RingKey } from './chatKeys';
+import type {
+  ChatKeyMethod,
+  ChatKeyScheme,
+  KeyRing,
+  RingKey,
+} from './chatKeys';
 
 /**
  * Type for a function that signs arbitrary bytes.
@@ -73,6 +78,7 @@ export interface HeldRing {
   readonly accountAddress: string;
   readonly authAddress: string;
   readonly scheme: ChatKeyScheme;
+  readonly method: ChatKeyMethod;
   readonly current: RingKey;
   /** From the account's own ed25519 key, when this device has it. */
   readonly signatureKey?: RingKey;

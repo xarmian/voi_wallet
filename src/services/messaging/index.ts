@@ -20,6 +20,11 @@ import { AccountSecureStorage } from '@/services/secure/AccountSecureStorage';
 import { MultiAccountWalletService } from '@/services/wallet';
 import { getSupabaseClient } from '@/services/supabase';
 import { assertActiveNetwork } from '@/services/network/activeNetwork';
+import { hasLedgerChatKey, readLedgerChatKey } from './ledgerChatKeyCache';
+import {
+  LedgerChatKeyLockedError,
+  requestLedgerChatKey,
+} from './ledgerChatKey';
 import { chainTxId } from './chainTxId';
 import { messagingNetworkId } from './messagingNetwork';
 import { turnTaker } from './turnTaker';
@@ -28,6 +33,7 @@ import { withTimeout } from '@/utils/withTimeout';
 import { keyKindOf, storedKeyVerdict } from '@/utils/keyIdentity';
 import {
   findFalconSigner,
+  findLedgerSigner,
   findOwnKeySigner,
   probeOwnKey,
   type OwnKeyAccount,
@@ -65,6 +71,7 @@ import {
 import {
   decryptWithRing,
   deriveChatKey,
+  LEDGER_CHAT_METHOD,
   recoverPrevious,
   type ChatKeyScheme,
   type KeyRing,
@@ -348,6 +355,35 @@ export class MessagingService {
   private static instance: MessagingService;
 
   private constructor() {}
+
+  private readonly ledgerUnlocks = new Map<string, Promise<void>>();
+
+  async isLedgerChatKeyLocked(address: string): Promise<boolean> {
+    const auth = await readAuthAddress(address);
+    const accounts =
+      (await MultiAccountWalletService.getCurrentWallet())?.accounts ?? [];
+    if (await findSigner(auth, accounts)) return false;
+    if (!findLedgerSigner(auth, accounts) || getHeldRing(address, auth))
+      return false;
+    return !(await hasLedgerChatKey(address, auth));
+  }
+
+  unlockLedgerChatKey(address: string, signal?: AbortSignal): Promise<void> {
+    const pending = this.ledgerUnlocks.get(address);
+    if (pending) return pending;
+    const task = (async () => {
+      const auth = await readAuthAddress(address, { fresh: true });
+      const accounts =
+        (await MultiAccountWalletService.getCurrentWallet())?.accounts ?? [];
+      if (await findSigner(auth, accounts)) return;
+      if (!findLedgerSigner(auth, accounts))
+        throw Error("The key that signs for this account isn't here");
+      if (!getHeldRing(address, auth))
+        await this.deriveRing(address, auth, undefined, { signal });
+    })().finally(() => this.ledgerUnlocks.delete(address));
+    this.ledgerUnlocks.set(address, task);
+    return task;
+  }
 
   static getInstance(): MessagingService {
     if (!MessagingService.instance) {
@@ -889,7 +925,12 @@ export class MessagingService {
     {
       pin,
       refreshRecords = false,
-    }: { pin?: string; refreshRecords?: boolean } = {}
+      device,
+    }: {
+      pin?: string;
+      refreshRecords?: boolean;
+      device?: { signal?: AbortSignal };
+    } = {}
   ): Promise<KeyRing> {
     let authAddress: string;
     try {
@@ -902,7 +943,7 @@ export class MessagingService {
       return ringOf(held, false);
     }
 
-    const held = await this.ringFor(address, authAddress, pin);
+    const held = await this.ringFor(address, authAddress, pin, device);
     if (
       !held.revoked &&
       (refreshRecords || held.recordsRead || Date.now() >= held.readRecordsAt)
@@ -925,7 +966,8 @@ export class MessagingService {
   private async ringFor(
     address: string,
     authAddress: string,
-    pin?: string
+    pin?: string,
+    device?: { signal?: AbortSignal }
   ): Promise<HeldRing> {
     const held = getHeldRing(address, authAddress);
     if (held && !held.hadOwnKey) {
@@ -935,7 +977,7 @@ export class MessagingService {
     }
     return (
       getHeldRing(address, authAddress) ??
-      this.deriveRing(address, authAddress, pin)
+      this.deriveRing(address, authAddress, pin, device)
     );
   }
 
@@ -943,7 +985,8 @@ export class MessagingService {
   private async deriveRing(
     accountAddress: string,
     authAddress: string,
-    pin?: string
+    pin?: string,
+    device?: { signal?: AbortSignal }
   ): Promise<HeldRing> {
     const clears = keyCacheClears();
     const wallet = await MultiAccountWalletService.getCurrentWallet();
@@ -953,22 +996,36 @@ export class MessagingService {
     if (!account) throw new Error('Account not found');
 
     const signer = await findSigner(authAddress, accounts);
-    if (!signer)
+    const ledger = signer ? undefined : findLedgerSigner(authAddress, accounts);
+    if (!signer && !ledger)
       throw new Error("The key that signs for this account isn't here");
-    const scheme = schemeOf(signer);
+    const scheme = signer ? schemeOf(signer) : 'ed25519';
     if (scheme === 'falcon1024' && !(await whenFalconReady()))
       throw new PostQuantumUnsupportedError(POST_QUANTUM_UNAVAILABLE_COPY);
 
-    const ownKeySigns = scheme === 'ed25519' && authAddress === accountAddress;
+    const ownKeySigns =
+      !!signer && scheme === 'ed25519' && authAddress === accountAddress;
     const keys: { current?: RingKey; signatureKey?: RingKey } = {};
     let hadOwnKey = ownKeySigns;
     let isOwnKeyUnread = false;
     try {
-      await withStoredKey(signer, pin, (storedKey) => {
-        keys.current = chatKeyFrom(signer, storedKey, accountAddress);
-        if (ownKeySigns)
-          keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
-      });
+      if (ledger) {
+        const cached = await readLedgerChatKey(accountAddress, authAddress);
+        if (!cached && !device) throw new LedgerChatKeyLockedError();
+        keys.current =
+          cached ??
+          (await requestLedgerChatKey({
+            account: accountAddress,
+            auth: authAddress,
+            ledger,
+            signal: device?.signal,
+          }));
+      } else if (signer)
+        await withStoredKey(signer, pin, (storedKey) => {
+          keys.current = chatKeyFrom(signer, storedKey, accountAddress);
+          if (ownKeySigns)
+            keys.signatureKey = deriveSignatureKey(storedKey, accountAddress);
+        });
       if (!keys.current)
         throw new Error("The stored key doesn't match its account");
 
@@ -994,6 +1051,7 @@ export class MessagingService {
       accountAddress,
       authAddress,
       scheme,
+      method: ledger ? LEDGER_CHAT_METHOD : scheme,
       current: keys.current,
       signatureKey: keys.signatureKey,
       recovered: [],
@@ -1061,23 +1119,33 @@ export class MessagingService {
         const wallet = await MultiAccountWalletService.getCurrentWallet();
         if (!wallet) throw new Error('No wallet found');
         const signer = await findSigner(auth, wallet.accounts);
-        if (!signer) {
-          if (await mayHoldOwnKey(auth, wallet.accounts)) isAllRead = false;
-          continue;
-        }
-        if (schemeOf(signer) === 'falcon1024' && !(await whenFalconReady()))
-          continue;
-        if (held.revoked) return false;
-        await withStoredKey(signer, pin, (storedKey) => {
-          const key = chatKeyFrom(signer, storedKey, accountAddress);
+        const keepRegistered = (key: RingKey) => {
           const isRegistered = records.v3.some(
             (record) => record.auth === auth && record.pk === key.pk
           );
-          // A revoked ring is zeroed already, so it would keep this secret.
+          // A revoked ring has already been zeroed.
           if (isRegistered && !isHeld(key.pk) && !held.revoked)
             held.recovered.push(key);
           else key.secretKey.fill(0);
-        });
+        };
+        if (!signer) {
+          if (findLedgerSigner(auth, wallet.accounts)) {
+            const key = await readLedgerChatKey(accountAddress, auth);
+            if (!key) continue;
+            keepRegistered(key);
+          } else {
+            if (await mayHoldOwnKey(auth, wallet.accounts)) isAllRead = false;
+            continue;
+          }
+        } else {
+          if (schemeOf(signer) === 'falcon1024' && !(await whenFalconReady()))
+            continue;
+          if (held.revoked) return false;
+          await withStoredKey(signer, pin, (storedKey) =>
+            keepRegistered(chatKeyFrom(signer, storedKey, accountAddress))
+          );
+        }
+        if (held.revoked) return false;
         held.recovered.push(...recoverPrevious(keysOf(held), records));
       } catch {
         isAllRead = false;
@@ -1181,6 +1249,7 @@ export class MessagingService {
       auth,
       next: current,
       scheme,
+      method: held.method,
       prev,
     });
     const losesPrevious = earlier.length > 0 && prev?.pk !== earlier[0].pk;

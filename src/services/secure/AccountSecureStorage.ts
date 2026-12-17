@@ -68,6 +68,7 @@ import {
   readPinSetupPendingStrict,
 } from './pinSetupPending';
 import { SECURITY_CONFIG } from '../../config/security';
+import { forgetAllLedgerChatKeys } from '@/services/messaging/ledgerChatKeyCache';
 import { invalidateAccountSubscribePasses } from '@/services/notifications/subscribePass';
 import { isWipeWindowOpen } from '@/services/wipe/gate';
 import { pbkdf2Hex } from './pbkdf2Kdf';
@@ -5684,6 +5685,7 @@ export class AccountSecureStorage {
         });
       });
       this.legacyCheckRequired = false;
+      await this.clearLedgerChatKeysAfterSecretChange();
     } catch (error) {
       // A kept PIN is reported as itself, so a caller can ask for that PIN.
       if (error instanceof FoundKeyNeedsPinError) throw error;
@@ -6178,15 +6180,29 @@ export class AccountSecureStorage {
         }
       });
       this.legacyCheckRequired = false;
+      await this.clearLedgerChatKeysAfterSecretChange();
     } catch (error) {
       // TASK-574: an unknown outcome is not a plain failure; it passes through
       // unwrapped so the caller can tell the two apart.
       if (error instanceof PinChangeOutcomeUnknownError) {
+        // The NEW secret may be live, so the Ledger cache may sit under the old
+        // one. Drop it (the device can re-derive it). Not awaited: a failing
+        // secure store must not keep the caller from locking.
+        void this.clearLedgerChatKeysAfterSecretChange();
         throw error;
       }
       throw new AccountStorageError(
         `Failed to change PIN: ${error instanceof Error ? error.message : 'Unknown error'}`
       );
+    }
+  }
+
+  private static async clearLedgerChatKeysAfterSecretChange(): Promise<void> {
+    // The account rewrap leaves the Ledger cache encrypted with the old secret.
+    try {
+      await forgetAllLedgerChatKeys();
+    } catch (error) {
+      console.warn('Ledger chat key cache deletion failed', errorKind(error));
     }
   }
 

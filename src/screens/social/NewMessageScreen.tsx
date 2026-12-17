@@ -19,6 +19,7 @@ import { Theme } from '@/constants/themes';
 import { useMessagesStore } from '@/store/messagesStore';
 import { useActiveAccount } from '@/store/walletStore';
 import { useMessagingSigner } from './useMessagingSigner';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import { formatAddress } from '@/utils/address';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
@@ -61,7 +62,7 @@ export default function NewMessageScreen() {
 
   const activeAccount = useActiveAccount();
   const signer = useMessagingSigner(activeAccount);
-  const { ready: signerReady, isLedgerBacked, canUseMessaging } = signer;
+  const { ready: signerReady, isLedgerLocked, canUseMessaging } = signer;
   const { checkKeyRegistration } = useMessagesStore();
   const address = activeAccount?.address;
   const [pending, setPending] = useState(false);
@@ -71,26 +72,11 @@ export default function NewMessageScreen() {
     }, [address])
   );
   const pendingCopy = 'Your last group is still being confirmed.';
-  // Check key registration on focus - redirect if not registered or Ledger
+  // Check key registration on focus - redirect if not registered
   useFocusEffect(
     useCallback(() => {
       const checkRegistration = async () => {
-        if (address && signerReady) {
-          // Ledger-backed accounts can't use messaging
-          if (isLedgerBacked) {
-            Alert.alert(
-              'Ledger Not Supported',
-              'Encrypted messaging is not available for Ledger accounts. Please switch to a standard account.',
-              [
-                {
-                  text: 'OK',
-                  onPress: () => navigation.goBack(),
-                },
-              ]
-            );
-            return;
-          }
-
+        if (address && signerReady && !isLedgerLocked) {
           let registered: boolean;
           try {
             registered = await checkKeyRegistration(address);
@@ -113,7 +99,7 @@ export default function NewMessageScreen() {
         }
       };
       checkRegistration();
-    }, [address, isLedgerBacked, signerReady, checkKeyRegistration, navigation])
+    }, [address, isLedgerLocked, signerReady, checkKeyRegistration, navigation])
   );
 
   // Handle selecting a recipient
@@ -144,6 +130,7 @@ export default function NewMessageScreen() {
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
+        <LedgerPromptHost />
         <UniversalHeader
           title="New Message"
           showBackButton

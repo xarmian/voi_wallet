@@ -35,6 +35,7 @@ import { useActiveAccount } from '@/store/walletStore';
 import { ChatKeyCard, chatKeyNotice } from './ChatKeyCard';
 import { useChatKeyRegistration } from './useChatKeyRegistration';
 import { useMessagingSigner } from './useMessagingSigner';
+import LedgerPromptHost from '@/components/ledger/LedgerPromptHost';
 import { MessagingSignerNotice } from './MessagingSignerNotice';
 import MessagingService, {
   checkPendingRegistration,
@@ -105,7 +106,7 @@ function MessagesInbox() {
   const activeAccount = useActiveAccount();
   const address = activeAccount?.address;
   const signer = useMessagingSigner(activeAccount);
-  const { ready: signerReady, isLedgerBacked, canUseMessaging } = signer;
+  const { ready: signerReady, canUseMessaging } = signer;
   const sortedThreads = useSortedThreads();
   const hiddenChats = useHiddenThreadsCount();
   const showHiddenThreads = useShowHiddenThreads();
@@ -171,7 +172,6 @@ function MessagesInbox() {
     };
     const initializeMessaging = async () => {
       if (address && isInitialized) {
-        // Skip everything for Ledger-backed accounts - messaging not supported
         if (!canUseMessaging) {
           setIsCheckingRegistration(false);
           return;
@@ -565,24 +565,6 @@ function MessagesInbox() {
     );
   };
 
-  // Render unsupported message for Ledger accounts
-  const renderLedgerUnsupported = useCallback(() => {
-    return (
-      <View style={styles.emptyState}>
-        <Ionicons
-          name="hardware-chip-outline"
-          size={64}
-          color={theme.colors.textMuted}
-        />
-        <Text style={styles.emptyTitle}>Ledger Not Supported</Text>
-        <Text style={styles.emptyText}>
-          Encrypted messaging isn&apos;t available yet for accounts that sign
-          with a Ledger. Switch to another account to use it.
-        </Text>
-      </View>
-    );
-  }, [styles, theme.colors.textMuted]);
-
   // Render key registration prompt
   const renderKeyRegistrationPrompt = useCallback(() => {
     if (isWaiting)
@@ -646,11 +628,6 @@ function MessagesInbox() {
   // VirtualizedList remount the empty subtree (and its GlassButton animations)
   // on every render.
   const renderEmptyState = useCallback(() => {
-    // Show unsupported message for Ledger accounts
-    if (isLedgerBacked) {
-      return renderLedgerUnsupported();
-    }
-
     if (signer.status === 'error' || (signerReady && !canUseMessaging)) {
       return <MessagingSignerNotice signer={signer} />;
     }
@@ -724,7 +701,6 @@ function MessagesInbox() {
       />
     );
   }, [
-    isLedgerBacked,
     signer,
     canUseMessaging,
     signerReady,
@@ -736,7 +712,6 @@ function MessagesInbox() {
     theme,
     handleNewMessage,
     startRun,
-    renderLedgerUnsupported,
     renderKeyRegistrationPrompt,
   ]);
 
@@ -771,6 +746,7 @@ function MessagesInbox() {
     return (
       <NFTBackground>
         <SafeAreaView style={styles.container} edges={['top']}>
+          <LedgerPromptHost />
           <UniversalHeader
             title={showHiddenThreads ? 'Hidden Messages' : 'Messages'}
             showAccountSelector
@@ -835,7 +811,7 @@ function MessagesInbox() {
             }
           />
 
-          {/* Search Bar - only show when registered and not Ledger */}
+          {/* Search Bar - only show when registered */}
           {canUseMessaging && isKeyRegistered && (
             <BlurredContainer style={styles.searchContainer} borderRadius={0}>
               <View style={styles.searchInputContainer}>

@@ -21,6 +21,8 @@ const SECRET_BYTES = 32;
 
 /** The kind of auth key a chat key is derived from. */
 export type ChatKeyScheme = 'ed25519' | 'falcon1024';
+export const LEDGER_CHAT_METHOD = 'ledger-auth-v1';
+export type ChatKeyMethod = ChatKeyScheme | typeof LEDGER_CHAT_METHOD;
 
 export function isWeakChatKey(publicKey: Uint8Array): boolean {
   // X25519 clamps this fixed scalar to 2^254, killing all small-order points.
@@ -70,8 +72,7 @@ export function assertUsableSecret(secret: Uint8Array): void {
  * is written with HMAC because the library's own HKDF leaves a copy of the
  * output in memory.
  */
-function hkdf(secret: Uint8Array, info: string): Uint8Array {
-  assertUsableSecret(secret);
+function hkdfRaw(secret: Uint8Array, info: string): Uint8Array {
   let prk: Uint8Array | undefined;
   let block: Uint8Array | undefined;
   try {
@@ -82,6 +83,18 @@ function hkdf(secret: Uint8Array, info: string): Uint8Array {
     prk?.fill(0);
     block?.fill(0);
   }
+}
+
+function hkdf(secret: Uint8Array, info: string): Uint8Array {
+  assertUsableSecret(secret);
+  return hkdfRaw(secret, info);
+}
+
+function clamp(secretKey: Uint8Array): void {
+  // X25519 clamping (RFC 7748)
+  secretKey[0] &= 248;
+  secretKey[31] &= 127;
+  secretKey[31] |= 64;
 }
 
 /** Takes over `secretKey`: it is zeroed if the public key can't be computed. */
@@ -109,10 +122,21 @@ export function deriveChatKey(
   account: string
 ): RingKey {
   const secretKey = hkdf(secret32, `${scheme}:${account}`);
-  // X25519 clamping (RFC 7748)
-  secretKey[0] &= 248;
-  secretKey[31] &= 127;
-  secretKey[31] |= 64;
+  clamp(secretKey);
+  return toRingKey(secretKey);
+}
+
+export const ringKeyFromSecret = toRingKey;
+
+/** The caller owns the signature and must zero it after use. */
+export function deriveLedgerChatKey(
+  signature: Uint8Array,
+  account: string
+): RingKey {
+  if (signature.length !== 64 || !signature.some(Boolean))
+    throw Error('Not a usable 64-byte signature');
+  const secretKey = hkdfRaw(signature, `${LEDGER_CHAT_METHOD}:${account}`);
+  clamp(secretKey);
   return toRingKey(secretKey);
 }
 

@@ -23,6 +23,10 @@ const mockGetCurrentWallet = jest.fn(async () => ({
 }));
 const mockUnsubscribeAccount = jest.fn(async (_address: string) => true);
 const mockGetDeviceId = jest.fn((): string | null => 'device-1');
+const mockForgetLedger = jest.fn();
+jest.mock('@/services/messaging/ledgerChatKeyCache', () => ({
+  forgetLedgerChatKeys: (address: string) => mockForgetLedger(address),
+}));
 const mockRemoveAddress = jest.fn();
 
 jest.mock('@/services/network', () => ({
@@ -134,6 +138,10 @@ describe('walletStore.deleteAccount — cancels the deferred subscribe pass (TAS
     });
   });
 
+  it('forgets Ledger keys after the last record at an address is deleted', async () => {
+    await useWalletStore.getState().deleteAccount('acct-1', EXPECTED);
+    expect(mockForgetLedger).toHaveBeenCalledWith(ADDRESS);
+  });
   it('invalidates BEFORE the deletion starts, not merely by the time it finishes', async () => {
     // The token a boot-time pass would be holding right now.
     const inFlightToken = takeAccountSubscribeToken();
@@ -245,6 +253,7 @@ it('revokes the cached ring before forgetting groups so a new sync cannot write 
       current: chat(4),
       authAddress: b.addr,
       scheme: 'ed25519',
+      method: 'ed25519',
       recovered: [],
       registered: new Set(),
       hadOwnKey: true,
