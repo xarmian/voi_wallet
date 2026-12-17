@@ -10,10 +10,11 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import Animated, { FadeInDown } from 'react-native-reanimated';
+import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassBanner, bannerTile } from '@/components/common/GlassBanner';
 
 interface NotificationsOfferBannerProps {
   /** Opens the notification settings. */
@@ -27,13 +28,17 @@ export default function NotificationsOfferBanner({
   onDismiss,
 }: NotificationsOfferBannerProps) {
   const styles = useThemedStyles(createStyles);
+  const { reduced: reducedMotion, move } = useMotion();
 
   return (
-    <Animated.View entering={FadeInDown.duration(300)}>
-      <GlassCard
-        variant="light"
+    <Animated.View
+      entering={
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
+      }
+    >
+      <GlassBanner
         style={styles.card}
-        padding="none"
+        flush
         testID="home-notifications-offer-banner"
       >
         <View style={styles.row}>
@@ -67,7 +72,7 @@ export default function NotificationsOfferBanner({
             <Ionicons name="close" size={20} color={styles.closeIcon.color} />
           </Pressable>
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
@@ -76,7 +81,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: {
       marginBottom: theme.spacing.md,
-      borderRadius: theme.borderRadius.xl,
     },
     row: {
       flexDirection: 'row',
@@ -92,17 +96,9 @@ const createStyles = (theme: Theme) =>
     pressed: {
       opacity: 0.7,
     },
-    iconContainer: {
-      width: 36,
-      height: 36,
-      borderRadius: theme.borderRadius.md,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginRight: theme.spacing.md,
-      backgroundColor: `${theme.colors.primary}20`,
-    },
+    iconContainer: bannerTile(theme, theme.colors.primaryDark),
     icon: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     textContainer: {
       flex: 1,

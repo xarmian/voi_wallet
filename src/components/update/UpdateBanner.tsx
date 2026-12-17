@@ -13,7 +13,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
+  FadeIn,
   FadeInDown,
+  FadeOut,
   FadeOutUp,
   useAnimatedStyle,
   useSharedValue,
@@ -21,10 +23,14 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import {
+  GlassBanner,
+  bannerTile,
+  bannerControl,
+} from '@/components/common/GlassBanner';
 
 interface UpdateBannerProps {
   /** Called when user taps to download and install the update */
@@ -45,7 +51,7 @@ export default function UpdateBanner({
 }: UpdateBannerProps) {
   const styles = useThemedStyles(createStyles);
   const iconScale = useSharedValue(1);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion, move, hold } = useMotion();
 
   const isBusy = isDownloading || isInstalling;
 
@@ -55,8 +61,8 @@ export default function UpdateBanner({
     if (!isBusy && !reducedMotion) {
       iconScale.value = withRepeat(
         withSequence(
-          withTiming(1.1, { duration: 800 }),
-          withTiming(1, { duration: 800 })
+          withTiming(1.1, { duration: hold }),
+          withTiming(1, { duration: hold })
         ),
         -1,
         true
@@ -64,7 +70,7 @@ export default function UpdateBanner({
     } else {
       iconScale.value = 1;
     }
-  }, [iconScale, isBusy, reducedMotion]);
+  }, [iconScale, isBusy, reducedMotion, hold]);
 
   const iconAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: iconScale.value }],
@@ -82,7 +88,7 @@ export default function UpdateBanner({
     }
   };
 
-  // The whole banner is one accessibility group (a pressable GlassCard), which
+  // The whole banner is one accessibility group (a pressable banner), which
   // makes the nested dismiss button unreachable to a screen reader. Expose it
   // as a custom action on the group instead, so "Dismiss" is available from the
   // rotor / actions menu without changing the visual layout.
@@ -109,16 +115,16 @@ export default function UpdateBanner({
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(400).springify()}
-      exiting={FadeOutUp.duration(300)}
+      entering={
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
+      }
+      exiting={
+        reducedMotion ? FadeOut.duration(move) : FadeOutUp.duration(move)
+      }
       style={styles.container}
     >
-      <GlassCard
-        variant="medium"
+      <GlassBanner
         onPress={handlePress}
-        borderGlow
-        glowColor={styles.glowColor.color}
-        padding="md"
         accessibilityLabel={`${getTitle()}. ${getSubtitle()}`}
         accessibilityState={{ disabled: isBusy, busy: isBusy }}
         accessibilityActions={accessibilityActions}
@@ -129,7 +135,7 @@ export default function UpdateBanner({
             {isBusy ? (
               <ActivityIndicator size="small" color={styles.icon.color} />
             ) : (
-              <Ionicons name="download" size={28} color={styles.icon.color} />
+              <Ionicons name="download" size={22} color={styles.icon.color} />
             )}
           </Animated.View>
           <View style={styles.textContainer}>
@@ -156,7 +162,7 @@ export default function UpdateBanner({
             </TouchableOpacity>
           )}
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
@@ -164,21 +170,13 @@ export default function UpdateBanner({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      marginBottom: 16,
+      marginBottom: theme.spacing.md,
     },
     content: {
       flexDirection: 'row',
       alignItems: 'center',
     },
-    iconContainer: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: theme.colors.success + '20',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginRight: 14,
-    },
+    iconContainer: bannerTile(theme, theme.colors.success),
     icon: {
       color: theme.colors.success,
     },
@@ -195,13 +193,8 @@ const createStyles = (theme: Theme) =>
       fontSize: 13,
       color: theme.colors.textSecondary,
     },
-    dismissButton: {
-      padding: 4,
-    },
+    dismissButton: bannerControl,
     dismissIcon: {
       color: theme.colors.textMuted,
-    },
-    glowColor: {
-      color: theme.colors.success,
     },
   });

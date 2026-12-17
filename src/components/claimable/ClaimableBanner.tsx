@@ -6,6 +6,7 @@ import React, { useEffect } from 'react';
 import { View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import Animated, {
+  FadeIn,
   FadeInDown,
   useAnimatedStyle,
   useSharedValue,
@@ -13,10 +14,10 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
-import { GlassCard } from '@/components/common/GlassCard';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { GlassBanner, bannerTile } from '@/components/common/GlassBanner';
 
 interface ClaimableBannerProps {
   /** Number of claimable tokens */
@@ -31,7 +32,7 @@ export default function ClaimableBanner({
 }: ClaimableBannerProps) {
   const styles = useThemedStyles(createStyles);
   const iconScale = useSharedValue(1);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion, move, hold } = useMotion();
 
   // Subtle pulsing animation on the icon
   useEffect(() => {
@@ -42,13 +43,13 @@ export default function ClaimableBanner({
     }
     iconScale.value = withRepeat(
       withSequence(
-        withTiming(1.1, { duration: 800 }),
-        withTiming(1, { duration: 800 })
+        withTiming(1.1, { duration: hold }),
+        withTiming(1, { duration: hold })
       ),
       -1, // Repeat indefinitely
       true // Reverse each cycle
     );
-  }, [iconScale, reducedMotion]);
+  }, [iconScale, reducedMotion, hold]);
 
   const iconAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: iconScale.value }],
@@ -63,21 +64,19 @@ export default function ClaimableBanner({
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(400).springify()}
+      entering={
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
+      }
       style={styles.container}
     >
-      <GlassCard
-        variant="medium"
+      <GlassBanner
         onPress={onPress}
-        borderGlow
-        glowColor={styles.glowColor.color}
-        padding="md"
         accessibilityLabel={getMessage()}
         accessibilityHint="Opens the claimable tokens list"
       >
         <View style={styles.content}>
           <Animated.View style={[styles.iconContainer, iconAnimatedStyle]}>
-            <Ionicons name="gift" size={28} color={styles.icon.color} />
+            <Ionicons name="gift" size={22} color={styles.icon.color} />
           </Animated.View>
           <View style={styles.textContainer}>
             <Text style={styles.title}>{getMessage()}</Text>
@@ -89,7 +88,7 @@ export default function ClaimableBanner({
             color={styles.chevron.color}
           />
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
@@ -97,23 +96,15 @@ export default function ClaimableBanner({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      marginBottom: 16,
+      marginBottom: theme.spacing.md,
     },
     content: {
       flexDirection: 'row',
       alignItems: 'center',
     },
-    iconContainer: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: theme.colors.primary + '20',
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginRight: 14,
-    },
+    iconContainer: bannerTile(theme, theme.colors.primaryDark),
     icon: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     textContainer: {
       flex: 1,
@@ -130,8 +121,5 @@ const createStyles = (theme: Theme) =>
     },
     chevron: {
       color: theme.colors.textMuted,
-    },
-    glowColor: {
-      color: theme.colors.primary,
     },
   });

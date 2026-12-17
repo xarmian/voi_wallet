@@ -1,11 +1,21 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
-import { GlassCard } from '@/components/common/GlassCard';
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  FadeOut,
+  FadeOutUp,
+} from 'react-native-reanimated';
+import {
+  GlassBanner,
+  bannerTile,
+  bannerControl,
+} from '@/components/common/GlassBanner';
 import { Theme } from '@/constants/themes';
+import { useMotion } from '@/hooks/useMotion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+
 import { formatAddress } from '@/utils/address';
 
 interface FoundAccountsNoticeProps {
@@ -30,19 +40,28 @@ export default function FoundAccountsNotice({
   onDismiss,
 }: FoundAccountsNoticeProps) {
   const styles = useThemedStyles(createStyles);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion, move } = useMotion();
   const title = `${count} account${count === 1 ? '' : 's'} found on this device`;
 
   return (
     <Animated.View
       entering={
-        reducedMotion ? undefined : FadeInDown.duration(400).springify()
+        reducedMotion ? FadeIn.duration(move) : FadeInDown.duration(move)
       }
-      exiting={reducedMotion ? undefined : FadeOutUp.duration(300)}
+      exiting={
+        reducedMotion ? FadeOut.duration(move) : FadeOutUp.duration(move)
+      }
       style={styles.container}
     >
-      <GlassCard variant="medium" padding="md">
+      <GlassBanner>
         <View style={styles.content}>
+          <View style={styles.iconContainer}>
+            <Ionicons
+              name="wallet-outline"
+              size={20}
+              color={styles.icon.color}
+            />
+          </View>
           <View style={styles.textContainer}>
             <Text style={styles.title}>{title}</Text>
             <Text style={styles.body}>{body}</Text>
@@ -79,15 +98,17 @@ export default function FoundAccountsNotice({
             <Text style={styles.laterText}>Not now</Text>
           </TouchableOpacity>
         </View>
-      </GlassCard>
+      </GlassBanner>
     </Animated.View>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { marginBottom: 16 },
+    container: { marginBottom: theme.spacing.md },
     content: { flexDirection: 'row', alignItems: 'flex-start' },
+    iconContainer: bannerTile(theme, theme.colors.primaryDark),
+    icon: { color: theme.colors.primaryDark },
     textContainer: { flex: 1 },
     title: {
       color: theme.colors.text,
@@ -101,17 +122,33 @@ const createStyles = (theme: Theme) =>
       fontSize: 13,
       marginTop: 4,
     },
-    dismissButton: { padding: 4, marginLeft: 8 },
+    dismissButton: bannerControl,
     dismissIcon: { color: theme.colors.textMuted },
-    actions: { flexDirection: 'row', alignItems: 'center', marginTop: 12 },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      marginTop: 12,
+    },
     reviewButton: {
+      ...bannerControl,
       paddingVertical: 8,
       paddingHorizontal: 14,
       borderRadius: 18,
       backgroundColor: theme.colors.primary,
     },
     buttonText: { color: theme.colors.buttonText, fontWeight: '600' },
-    laterButton: { paddingVertical: 8, paddingHorizontal: 14, marginLeft: 8 },
-    laterButtonAlone: { paddingVertical: 8, paddingHorizontal: 14 },
+    laterButton: {
+      ...bannerControl,
+      paddingVertical: 8,
+      paddingHorizontal: 14,
+      marginLeft: 8,
+    },
+    laterButtonAlone: {
+      ...bannerControl,
+      paddingVertical: 8,
+      paddingHorizontal: 14,
+    },
     laterText: { color: theme.colors.textSecondary, fontWeight: '600' },
   });

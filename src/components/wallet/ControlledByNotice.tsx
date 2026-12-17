@@ -1,9 +1,14 @@
 import React from 'react';
-import { Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
-import { GlassCard } from '@/components/common/GlassCard';
+import {
+  GlassBanner,
+  bannerTile,
+  bannerControl,
+} from '@/components/common/GlassBanner';
 import { StatusRegion } from '@/components/common/StatusRegion';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -23,18 +28,29 @@ export default function ControlledByNotice() {
   return (
     <StatusRegion message={notices.map((n) => n.message).join(' ') || null}>
       {notices.map(({ address, message }) => (
-        <GlassCard key={address} variant="light" style={styles.card}>
+        <GlassBanner noBlur key={address} style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.iconContainer}>
+              <Ionicons
+                name="key-outline"
+                size={20}
+                color={styles.icon.color}
+              />
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={styles.body}
+              accessibilityLabel={message}
+              accessibilityHint="Back up the controlling account"
+              onPress={() =>
+                navigation.navigate('VerifyBackup', { accountAddress: address })
+              }
+            >
+              <Text style={styles.message}>{message}</Text>
+            </TouchableOpacity>
+          </View>
           <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel={message}
-            accessibilityHint="Back up the controlling account"
-            onPress={() =>
-              navigation.navigate('VerifyBackup', { accountAddress: address })
-            }
-          >
-            <Text style={styles.message}>{message}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
+            style={styles.copyButton}
             accessibilityRole="button"
             accessibilityLabel={`Copy controlling address ${address}`}
             onPress={() =>
@@ -43,7 +59,7 @@ export default function ControlledByNotice() {
           >
             <Text style={styles.copy}>Copy address</Text>
           </TouchableOpacity>
-        </GlassCard>
+        </GlassBanner>
       ))}
     </StatusRegion>
   );
@@ -52,12 +68,19 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: {
       marginBottom: theme.spacing.md,
-      borderRadius: theme.borderRadius.xl,
     },
+    row: { flexDirection: 'row', alignItems: 'center' },
+    iconContainer: bannerTile(theme, theme.colors.warning),
+    icon: { color: theme.colors.warning },
+    body: { flex: 1, minHeight: 44, justifyContent: 'center' },
+    copyButton: { ...bannerControl, alignSelf: 'flex-end' },
     message: {
       color: theme.colors.text,
       fontSize: theme.typography.bodySmall.fontSize,
       lineHeight: 18,
     },
-    copy: { color: theme.colors.primary, paddingVertical: theme.spacing.sm },
+    copy: {
+      color: theme.colors.primaryDark,
+      paddingVertical: theme.spacing.sm,
+    },
   });
