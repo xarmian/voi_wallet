@@ -11,12 +11,18 @@ import {
   type TextInputInstance,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
+import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { MAX_MESSAGE_LENGTH } from '@/services/messaging/types';
 import { BlurredContainer } from '@/components/common/BlurredContainer';
 import { formatMessageFee, type MessageFee } from './messageFee';
+
+// Cap the fee and retry link so an 18 pt group fee takes about three lines at 375 pt wide.
+export const FEE_LINE_MAX_FONT_SCALE = 1.5;
+// Cap the field, placeholder, and counter so about three 30 pt lines fit in the 100 pt field.
+export const COMPOSER_MAX_FONT_SCALE = 2;
 
 // Common emojis organized by category
 const EMOJI_CATEGORIES = [
@@ -242,6 +248,7 @@ export default function MessageInput({
 }: MessageInputProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const enlarged = useEnlargedText();
   const [message, setMessage] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(0);
@@ -290,7 +297,10 @@ export default function MessageInput({
     <BlurredContainer style={styles.container} borderRadius={0}>
       {/* Fee notice */}
       <View style={styles.feeNotice}>
-        <Text style={[styles.feeText, limit && theme.typography.caption]}>
+        <Text
+          style={[styles.feeText, limit && theme.typography.caption]}
+          maxFontSizeMultiplier={enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined}
+        >
           {feeNote ??
             (fee === 'checking'
               ? 'Checking the message fee...'
@@ -305,7 +315,12 @@ export default function MessageInput({
             accessibilityRole="button"
             accessibilityLabel="Try again"
           >
-            <Text style={[styles.feeText, { color: theme.colors.primary }]}>
+            <Text
+              style={[styles.feeText, { color: theme.colors.primary }]}
+              maxFontSizeMultiplier={
+                enlarged ? FEE_LINE_MAX_FONT_SCALE : undefined
+              }
+            >
               Try again
             </Text>
           </TouchableOpacity>
@@ -353,6 +368,9 @@ export default function MessageInput({
           <TextInput
             ref={inputRef}
             style={styles.input}
+            maxFontSizeMultiplier={
+              enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
+            }
             placeholder={placeholder || 'Type a message...'}
             placeholderTextColor={theme.colors.textMuted}
             value={message}
@@ -368,6 +386,9 @@ export default function MessageInput({
                 styles.charCounter,
                 isOverLimit && { color: theme.colors.error },
               ]}
+              maxFontSizeMultiplier={
+                enlarged ? COMPOSER_MAX_FONT_SCALE : undefined
+              }
             >
               {limit
                 ? `${remaining} ${remaining === 1 ? 'byte' : 'bytes'} left`
