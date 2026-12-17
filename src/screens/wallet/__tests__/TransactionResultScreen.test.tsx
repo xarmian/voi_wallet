@@ -1,0 +1,98 @@
+import React from 'react';
+import { Linking } from 'react-native';
+import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { copyToClipboard } from '@/utils/clipboard';
+import { getTransactionUrl } from '@/utils/blockExplorer';
+import TransactionResultScreen from '../TransactionResultScreen';
+
+const mockReset = jest.fn();
+let mockParams: object;
+jest.mock('@react-navigation/native', () => ({
+  useRoute: () => ({ params: mockParams }),
+  useNavigation: () => ({ reset: mockReset }),
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
+jest.mock('@/components/common/UniversalHeader', () => () => null);
+jest.mock('@/components/common/NFTBackground', () => ({
+  NFTBackground: require('react-native').View,
+}));
+jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
+jest.mock('@/store/walletStore', () => ({}));
+jest.mock('@/utils/address', () => ({
+  formatAddress: (address: string) => address,
+}));
+jest.mock('@/utils/clipboard', () => ({ copyToClipboard: jest.fn() }));
+jest.mock('@/utils/haptics', () => ({
+  hapticNotify: jest.fn(),
+  hapticImpact: jest.fn(),
+}));
+jest.mock('@/utils/blockExplorer', () => ({
+  getTransactionUrl: jest.fn(() => 'https://example.com/tx'),
+}));
+jest.mock('@/services/network/config', () => ({ hasExplorer: () => true }));
+
+const sent = {
+  isSuccess: true,
+  recipient: 'recipient',
+  amount: '5',
+  assetSymbol: 'VOI',
+  fee: 1000,
+  transactionId: 'ABCDEFGH12345678IJKLMNOP',
+};
+afterEach(() => jest.restoreAllMocks());
+
+it.each([
+  [
+    sent,
+    'Transaction Sent!',
+    'Your transaction has been submitted to the network and will be confirmed shortly.',
+  ],
+  [
+    { ...sent, confirmed: false },
+    'Transaction Pending',
+    'Submitted — waiting for confirmation. It may still confirm; check your history.',
+  ],
+  [
+    { ...sent, isSuccess: false },
+    'Transaction Failed',
+    'An error occurred while processing your transaction.',
+  ],
+] as const)('keeps the status for %o', async (params, title, message) => {
+  mockParams = params;
+  const view = await render(<TransactionResultScreen />);
+  expect(view.getByText(title)).toBeTruthy();
+  expect(view.getByText(message)).toBeTruthy();
+  expect(view.getByText('Transaction Details')).toBeTruthy();
+});
+
+it('keeps the sail scene decorative and preserves copy, explorer and home actions', async () => {
+  mockParams = sent;
+  jest.spyOn(Linking, 'canOpenURL').mockResolvedValue(true);
+  jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+  const view = await render(<TransactionResultScreen />);
+  expect(
+    view.getByTestId('sail-scene', { includeHiddenElements: true }).props
+  ).toMatchObject({
+    pointerEvents: 'none',
+    accessible: false,
+    accessibilityElementsHidden: true,
+    importantForAccessibility: 'no-hide-descendants',
+  });
+  await fireEvent.press(view.getByText('ABCDEFGH...IJKLMNOP'));
+  expect(copyToClipboard).toHaveBeenCalledWith(
+    sent.transactionId,
+    'Transaction ID copied to clipboard'
+  );
+  await fireEvent.press(view.getByText('View in Block Explorer'));
+  expect(getTransactionUrl).toHaveBeenCalledWith(sent.transactionId, undefined);
+  await waitFor(() =>
+    expect(Linking.openURL).toHaveBeenCalledWith('https://example.com/tx')
+  );
+  await fireEvent.press(view.getByText('Back to Home'));
+  expect(mockReset).toHaveBeenCalledWith({
+    index: 0,
+    routes: [{ name: 'HomeMain' }],
+  });
+});

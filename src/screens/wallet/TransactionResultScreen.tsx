@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -24,7 +23,10 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { SailScene } from '@/components/wallet/SailScene';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import Animated from 'react-native-reanimated';
 import { GlassButton } from '@/components/common/GlassButton';
 
 type TransactionResultScreenRouteProp = RouteProp<
@@ -63,6 +65,7 @@ export default function TransactionResultScreen() {
   const navigation = useNavigation<TransactionResultScreenNavigationProp>();
   const params = route.params as TransactionResultParams;
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
 
   // One-time outcome haptic on mount, matching the screen's success/failure UI
@@ -111,7 +114,7 @@ export default function TransactionResultScreen() {
 
   const getStatusIcon = () => {
     if (isPending) return 'time';
-    return params.isSuccess ? 'checkmark-circle' : 'close-circle';
+    return params.isSuccess ? 'checkmark' : 'close-circle';
   };
 
   const getStatusTitle = () => {
@@ -143,43 +146,64 @@ export default function TransactionResultScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={getStatusTitle()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
         />
 
-        <ScrollView
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.content}
           contentContainerStyle={styles.contentContainer}
           showsVerticalScrollIndicator={false}
         >
           {/* Status Icon and Message */}
-          <GlassCard
-            variant="medium"
-            style={styles.statusContainer}
-            borderGlow
-            glowColor={statusColor}
-          >
-            <View
-              style={[
-                styles.statusIconContainer,
-                { backgroundColor: `${statusColor}20` },
-              ]}
-            >
-              <Ionicons name={getStatusIcon()} size={48} color={statusColor} />
+          <GlassSurface level={1} style={styles.statusContainer}>
+            <View style={styles.ring}>
+              <View
+                style={[
+                  styles.statusIconContainer,
+                  { backgroundColor: statusColor },
+                ]}
+              >
+                <Ionicons
+                  name={getStatusIcon()}
+                  size={46}
+                  color={
+                    isPending
+                      ? theme.colors.onWarning
+                      : params.isSuccess
+                        ? theme.colors.onSuccess
+                        : theme.colors.onError
+                  }
+                />
+              </View>
             </View>
             <Text style={[styles.statusTitle, { color: theme.colors.text }]}>
               {getStatusTitle()}
             </Text>
             <Text
-              style={[styles.statusMessage, { color: theme.colors.textMuted }]}
+              style={[
+                styles.statusMessage,
+                { color: theme.colors.textSecondary },
+              ]}
             >
               {getStatusMessage()}
             </Text>
-          </GlassCard>
+          </GlassSurface>
+          <View
+            style={styles.scene}
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <SailScene />
+          </View>
 
           {/* Transaction Details */}
-          <GlassCard variant="light" style={styles.detailsContainer}>
+          <GlassSurface level={2} style={styles.detailsContainer}>
             <Text style={[styles.detailsTitle, { color: theme.colors.text }]}>
               Transaction Details
             </Text>
@@ -241,7 +265,7 @@ export default function TransactionResultScreen() {
                   <Text
                     style={[
                       styles.transactionIdText,
-                      { color: theme.colors.primary },
+                      { color: theme.colors.secondary },
                     ]}
                   >
                     {params.transactionId.slice(0, 8)}...
@@ -250,28 +274,29 @@ export default function TransactionResultScreen() {
                   <Ionicons
                     name="copy-outline"
                     size={14}
-                    color={theme.colors.primary}
+                    color={theme.colors.secondary}
                   />
                 </TouchableOpacity>
               </View>
             )}
-          </GlassCard>
 
-          {/* Action Buttons */}
-          {params.isSuccess &&
-            params.transactionId &&
-            hasExplorer(
-              (params.networkId as NetworkId | undefined) ?? DEFAULT_NETWORK_ID
-            ) && (
-              <GlassButton
-                variant="secondary"
-                label="View in Block Explorer"
-                icon="open-outline"
-                onPress={handleViewInExplorer}
-                fullWidth
-              />
-            )}
-        </ScrollView>
+            {params.isSuccess &&
+              params.transactionId &&
+              hasExplorer(
+                (params.networkId as NetworkId | undefined) ??
+                  DEFAULT_NETWORK_ID
+              ) && (
+                <GlassButton
+                  variant="ghost"
+                  style={styles.explorer}
+                  label="View in Block Explorer"
+                  icon="open-outline"
+                  onPress={handleViewInExplorer}
+                  fullWidth
+                />
+              )}
+          </GlassSurface>
+        </Animated.ScrollView>
 
         {/* Bottom Action */}
         <View style={styles.buttonContainer}>
@@ -295,62 +320,67 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
     },
-    content: {
-      flex: 1,
-      paddingHorizontal: theme.spacing.lg,
-    },
-    contentContainer: {
-      paddingBottom: theme.spacing.xl,
-      paddingTop: theme.spacing.md,
-    },
+    content: { flex: 1, paddingHorizontal: theme.spacing.md },
+    contentContainer: { flexGrow: 1, paddingTop: theme.spacing.xs },
     statusContainer: {
       alignItems: 'center',
-      borderRadius: theme.borderRadius.xxl,
-      marginBottom: theme.spacing.lg,
+      borderTopLeftRadius: theme.borderRadius.xl,
+      borderTopRightRadius: theme.borderRadius.xl,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+      gap: theme.spacing.xs,
+    },
+    ring: {
+      padding: 6,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].highlight,
+      borderRadius: theme.borderRadius.pill,
+      ...theme.shadows.sm,
     },
     statusIconContainer: {
-      width: 80,
-      height: 80,
-      borderRadius: 40,
+      width: 56,
+      height: 56,
+      borderRadius: theme.borderRadius.pill,
       alignItems: 'center',
       justifyContent: 'center',
-      marginBottom: theme.spacing.md,
     },
     statusTitle: {
-      fontSize: theme.typography.heading2.fontSize,
-      fontWeight: '600',
-      marginBottom: theme.spacing.sm,
+      fontSize: 26,
+      fontWeight: '800',
+      letterSpacing: -1,
       textAlign: 'center',
     },
-    statusMessage: {
-      fontSize: theme.typography.body.fontSize,
-      textAlign: 'center',
-      lineHeight: 22,
+    statusMessage: { ...theme.typography.bodySmall, textAlign: 'center' },
+    scene: {
+      flexGrow: 1,
+      minHeight: 52,
+      maxHeight: 176,
+      margin: -1,
+      overflow: 'hidden',
     },
     detailsContainer: {
-      borderRadius: theme.borderRadius.xl,
-      marginBottom: theme.spacing.lg,
+      borderBottomLeftRadius: theme.borderRadius.xl,
+      borderBottomRightRadius: theme.borderRadius.xl,
+      paddingHorizontal: theme.spacing.md,
+      paddingTop: theme.spacing.sm,
     },
     detailsTitle: {
-      fontSize: theme.typography.heading3.fontSize,
-      fontWeight: '600',
-      marginBottom: theme.spacing.md,
-      paddingBottom: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.glassBorder,
+      ...theme.typography.heading3,
+      marginBottom: theme.spacing.xs,
     },
     detailRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      paddingVertical: theme.spacing.sm,
+      minHeight: 32,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
-    detailLabel: {
-      fontSize: theme.typography.body.fontSize,
-    },
+    detailLabel: { fontSize: 14, flexShrink: 1 },
     detailValue: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '500',
+      fontSize: 15,
+      fontWeight: '600',
       textAlign: 'right',
       flex: 1,
       marginLeft: theme.spacing.md,
@@ -359,16 +389,20 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
-      flex: 1,
+      minHeight: 44,
+      minWidth: 44,
+      flexShrink: 1,
       justifyContent: 'flex-end',
     },
     transactionIdText: {
-      fontSize: theme.typography.bodySmall.fontSize,
-      fontWeight: '500',
+      fontSize: 13,
+      fontWeight: '600',
       fontFamily: 'monospace',
+      flexShrink: 1,
     },
+    explorer: { borderWidth: 0 },
     buttonContainer: {
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
     },
   });
