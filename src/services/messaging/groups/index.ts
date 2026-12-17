@@ -1177,12 +1177,15 @@ class Reader {
       this.data.groups[group] = { ...local, member: false };
       forgetMembership(group);
     }
+    if (live.historyStatus === 'ok' && live.membership !== 'unknown') {
+      this.data.groups[group] = {
+        ...local,
+        member: live.membership === 'member',
+      };
+      // Without a readable current list, the roster in force is unknown here.
+      if (!current) forgetMembership(group);
+    }
     if (current && live.historyStatus === 'ok') {
-      if (live.membership !== 'unknown')
-        this.data.groups[group] = {
-          ...local,
-          member: live.membership === 'member',
-        };
       if (live.lists.changes.length)
         updateMembership(
           group,

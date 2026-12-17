@@ -11,6 +11,7 @@ import {
   disk,
 } from './reads';
 import { NetworkService } from '@/services/network';
+import { details } from '@/store/groupsDisplay';
 import {
   a,
   b,
@@ -290,6 +291,8 @@ it('keeps messages and proposals when a removed account cannot open the next lis
   const removed = await syncRemoved();
   expect(removed.lists.changes).toHaveLength(2);
   expect(removed.lists.current).toBeUndefined();
+  expect(removed.membership).toBe('removed');
+  expect(removed.historyStatus).toBe('ok');
   expect(removed.messages).toEqual([]);
   expect(removed.changeProposals).toEqual([]);
   expect((await readGroup(group))?.file.cursor.id).toBe(2);
@@ -720,7 +723,7 @@ it('marks membership on sync, clears it on removal and sets it again on rejoinin
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toHaveLength(1);
 });
-it('excludes a removed account from push and treats a subsequent closed list as read-only', async () => {
+it('keeps a removed account removed when a later list is closed to it', async () => {
   await setup();
   const next = {
     ...list,
@@ -734,9 +737,12 @@ it('excludes a removed account from push and treats a subsequent closed list as 
   chain.push(rekey(next, threshold, 40));
   signer(threshold);
   live = await sync();
-  expect(live.historyStatus).toBe('readOnly');
+  expect(live.historyStatus).toBe('ok');
+  expect(live.membership).toBe('removed');
+  expect(live.lists.current).toBeUndefined();
+  expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
 });
-it('drops push for an account whose first sync finds it removed and the next list closed', async () => {
+it('saves removal and excludes the account from push when the first sync also finds a closed list', async () => {
   await setup();
   const next = {
     ...list,
@@ -747,10 +753,87 @@ it('drops push for an account whose first sync finds it removed and the next lis
   chain.push(rekey(next, threshold, 40));
   signer(threshold);
   const live = await sync();
-  expect(live.historyStatus).toBe('readOnly');
+  expect(live.historyStatus).toBe('ok');
+  expect(live.membership).toBe('removed');
   expect((await readAccountGroups(b.addr)).groups[group].member).toBe(false);
   clearGroupSession();
   expect((await readJoinedGroups([b.addr], true))?.get(b.addr)).toEqual([]);
+});
+it('drops a cached push roster when one sync finds the removal and a closed list', async () => {
+  await setup();
+  install(bigger);
+  expect((await sync()).membership).toBe('member');
+  const subscribed = async () =>
+    (await readJoinedGroups([b.addr], true))?.get(b.addr);
+  expect(await subscribed()).toHaveLength(1);
+
+  const removal = {
+    ...bigger,
+    members: bigger.members.filter((m) => m.account !== b.addr),
+    threshold: 1,
+  };
+  const closed = { ...removal, threshold: 2 };
+  chain.push(
+    proposal(removal, bigger, 40, bytes(17)),
+    rekey(bigger, removal, 41),
+    rekey(removal, closed, 50)
+  );
+  signer(closed);
+  const live = await sync();
+  expect(live.historyStatus).toBe('ok');
+  expect(live.membership).toBe('removed');
+  expect(await subscribed()).toEqual([]);
+});
+it('shows the removal list details after two more closed changes', async () => {
+  await setup();
+  const removal = {
+    ...list,
+    members: [list.members[0], list.members[2]],
+    threshold: 1,
+  };
+  install(removal);
+  const next = {
+    ...removal,
+    members: [...removal.members, member(outsider, 13)],
+  };
+  const last = { ...next, threshold: 2 };
+  chain.push(
+    rekey(removal, next, 40),
+    firstKey(next, 41, bytes(18)),
+    rekey(next, last, 50),
+    firstKey(last, 51, bytes(19))
+  );
+  signer(last);
+
+  const live = await sync();
+  expect(live.lists.lists.slice(2)).toEqual([undefined, undefined]);
+  const display = details(live);
+  expect(display.name).toBe(removal.name);
+  expect(display.threshold).toBe(removal.threshold);
+  expect(display.members?.map((m) => m.account)).toEqual([a.addr, c.addr]);
+  expect(live.historyStatus).toBe('ok');
+  expect(live.membership).toBe('removed');
+});
+it('goes read-only when a closed list follows a readable re-addition', async () => {
+  const syncRemoved = await setupRemoval();
+  const closed = { ...smaller, threshold: 1 };
+  chain.push(rekey(smaller, closed, 40), firstKey(closed, 41, bytes(18)));
+  signer(closed);
+  expect((await syncRemoved()).membership).toBe('removed');
+
+  chain.push(rekey(closed, list, 50), firstKey(list, 51, bytes(19)));
+  signer(list);
+  const rejoined = await syncRemoved();
+  expect(rejoined.historyStatus).toBe('ok');
+  expect(rejoined.membership).toBe('member');
+
+  chain.push(rekey(list, threshold, 60));
+  signer(threshold);
+  const live = await syncRemoved();
+  expect(live.historyStatus).toBe('readOnly');
+  expect(live.membership).toBe('unknown');
+  expect(live.lists.current).toBeUndefined();
+  expect(details(live).name).toBeUndefined();
 });
 it('drops push for a member once the group turns read-only', async () => {
   await setup();

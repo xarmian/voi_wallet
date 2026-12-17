@@ -126,8 +126,11 @@ export function groupRestriction(row: GroupRow | null) {
     return "You're no longer a member of this group. You can still read what was sent before.";
 }
 
-export function details({ create, lists, inviter }: OpenGroup) {
-  const { name, threshold, members } = lists.current?.list ?? {};
+export function details({ create, lists, inviter, membership }: OpenGroup) {
+  const binding =
+    lists.current ??
+    (membership === 'removed' ? lists.lists.filter(Boolean).at(-1) : undefined);
+  const { name, threshold, members } = binding?.list ?? {};
   return {
     name,
     threshold,

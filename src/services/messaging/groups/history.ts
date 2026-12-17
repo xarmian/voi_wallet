@@ -396,11 +396,18 @@ export async function refreshHistory(
   }
   check(live);
   let joined = false;
+  let removed = false;
   for (const entry of lists.lists) {
-    if (!entry && joined && status === 'ok') status = 'readOnly';
-    if (entry?.list.members.some((m) => m.account === account)) joined = true;
+    if (!entry) {
+      // Later lists can be sealed to the remaining members after removal.
+      if (joined && !removed && status === 'ok') status = 'readOnly';
+      continue;
+    }
+    const member = entry.list.members.some((m) => m.account === account);
+    if (member) joined = true;
+    removed = joined && !member;
   }
-  if (!lists.current && status === 'ok') status = 'readOnly';
+  if (!lists.current && !removed && status === 'ok') status = 'readOnly';
   if (previous.changes.length !== changes.length) {
     live.verifiedResponses.clear();
     live.earlyApprovals.clear();
@@ -420,7 +427,7 @@ export async function refreshHistory(
   live.membership =
     status !== 'ok'
       ? 'unknown'
-      : lists.current!.list.members.some((m) => m.account === account)
+      : lists.current?.list.members.some((m) => m.account === account)
         ? 'member'
         : 'removed';
   if (live.create.closedOrigin && lists.current)
