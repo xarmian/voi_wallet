@@ -96,6 +96,8 @@ jest.mock('@/services/network', () => ({
 }));
 
 jest.mock('@/services/network/config', () => ({
+  networkWithCapability: (capability: string) =>
+    capability === 'messaging' ? VOI : undefined,
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
   // A route network that isn't active gets the switch prompt.
@@ -266,9 +268,10 @@ jest.mock('@/components/account/AddAccountModal', () => ({
   __esModule: true,
   default: () => null,
 }));
+const mockRecipientPicker = jest.fn((_props: { showGroups?: boolean }) => null);
 jest.mock('@/components/account/AccountRecipientModal', () => ({
   __esModule: true,
-  default: () => null,
+  default: (props: { showGroups?: boolean }) => mockRecipientPicker(props),
 }));
 
 // The real selector renders `options`; the mock exposes one press target per
@@ -391,6 +394,20 @@ beforeEach(() => {
 
 // Flush pending promises/effects (balance fetch, asset options, mappings).
 const settle = () => act(async () => {});
+
+it('offers Groups only on the messaging network', async () => {
+  const view = await render(<SendScreen />);
+  await settle();
+  expect(mockRecipientPicker).toHaveBeenLastCalledWith(
+    expect.objectContaining({ showGroups: true })
+  );
+  mockCurrentNetwork = ALGO;
+  await view.rerender(<SendScreen />);
+  await settle();
+  expect(mockRecipientPicker).toHaveBeenLastCalledWith(
+    expect.objectContaining({ showGroups: false })
+  );
+});
 
 describe('SendScreen native minimum-balance math (TASK-239)', () => {
   it('subtracts the selected network minBalance from native Max', async () => {

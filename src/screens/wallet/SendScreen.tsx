@@ -50,7 +50,10 @@ import {
   useCurrentNetworkConfig,
 } from '@/store/networkStore';
 import { NetworkId } from '@/types/network';
-import { getNetworkConfig } from '@/services/network/config';
+import {
+  getNetworkConfig,
+  networkWithCapability,
+} from '@/services/network/config';
 import { NFTToken } from '@/types/nft';
 import { safeDappText, stripDappText } from '@/utils/dappText';
 import {
@@ -1900,6 +1903,7 @@ function SendForm() {
         {/* Account Recipient Modal */}
         <AccountRecipientModal
           isVisible={isAccountRecipientModalVisible}
+          showGroups={effectiveNetworkId === networkWithCapability('messaging')}
           onClose={() => setIsAccountRecipientModalVisible(false)}
           onAccountSelect={handleAccountRecipientSelect}
         />

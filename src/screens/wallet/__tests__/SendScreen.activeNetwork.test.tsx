@@ -118,6 +118,7 @@ jest.mock('@/services/network', () => ({
 }));
 
 jest.mock('@/services/network/config', () => ({
+  networkWithCapability: () => 'voi-mainnet',
   getNetworkConfig: (networkId: string) =>
     mockNetworkConfigs[networkId] ?? mockNetworkConfigs[VOI],
   isNetworkAvailable: (networkId: string) => networkId in mockNetworkConfigs,
