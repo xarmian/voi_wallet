@@ -24,7 +24,8 @@ import { MessagingSignerNotice } from './MessagingSignerNotice';
 import { formatAddress } from '@/utils/address';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+
 import { NameSearchFailed } from '@/components/common/NameSearchFailed';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -149,7 +150,7 @@ export default function NewMessageScreen() {
           <RecipientSearchField search={search} autoFocus />
           {/* Valid address action */}
           {isValidAddress && (
-            <BlurredContainer style={styles.addressAction} borderRadius={0}>
+            <GlassSurface level={2} noBlur style={styles.addressAction}>
               <TouchableOpacity
                 style={styles.addressActionTouchable}
                 disabled={!canUseMessaging}
@@ -170,7 +171,7 @@ export default function NewMessageScreen() {
                   </Text>
                 </Text>
               </TouchableOpacity>
-            </BlurredContainer>
+            </GlassSurface>
           )}
 
           {/* Recipients List */}
@@ -180,10 +181,7 @@ export default function NewMessageScreen() {
             keyboardShouldPersistTaps="handled"
           >
             {!searchQuery.trim() && (
-              <BlurredContainer
-                style={styles.newGroup}
-                borderRadius={theme.borderRadius.lg}
-              >
+              <GlassSurface level={2} noBlur style={styles.newGroup}>
                 <TouchableOpacity
                   accessibilityRole="button"
                   accessibilityLabel={
@@ -216,13 +214,15 @@ export default function NewMessageScreen() {
                     />
                   )}
                 </TouchableOpacity>
-              </BlurredContainer>
+              </GlassSurface>
             )}
             {!searchQuery.trim() && friends.length > 0 && (
               <Text style={styles.sectionTitle}>Friends</Text>
             )}
-            {searchResults.map((recipient) => (
+            {searchResults.map((recipient, index) => (
               <RecipientRow
+                first={index === 0}
+                last={index === searchResults.length - 1}
                 key={recipient.address}
                 recipient={recipient}
                 disabled={!canUseMessaging}
@@ -265,22 +265,26 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     addressAction: {
+      borderRadius: theme.borderRadius.lg,
+      marginHorizontal: theme.spacing.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       borderBottomWidth: 1,
       borderBottomColor: theme.colors.border,
     },
     addressActionTouchable: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
     },
     addressActionText: {
+      flexShrink: 1,
       fontSize: 14,
       color: theme.colors.text,
     },
     addressActionAddress: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontWeight: '500',
     },
     scrollView: {
@@ -298,7 +302,10 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
       marginLeft: theme.spacing.xs,
     },
-    newGroup: { marginBottom: theme.spacing.md },
+    newGroup: {
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.md,
+    },
     groupRow: {
       flexDirection: 'row',
       alignItems: 'center',

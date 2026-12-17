@@ -1,6 +1,10 @@
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import {
+  SocialListRow,
+  type RowPosition,
+} from '@/components/social/SocialListRow';
+
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import type { GroupInvite } from '@/store/groupsStore';
@@ -9,10 +13,12 @@ import { groupRowStyles } from './GroupRow';
 
 export function GroupInviteRow({
   invite,
+  position,
   creator,
   onOpen,
 }: {
   invite: GroupInvite;
+  position?: RowPosition;
   creator: string;
   onOpen: () => void;
 }) {
@@ -22,11 +28,7 @@ export function GroupInviteRow({
   const count = invite.members ? `${invite.members.length} people` : undefined;
   const ignored = invite.section === 'ignored' ? 'Ignored' : undefined;
   return (
-    <BlurredContainer
-      style={styles.item}
-      borderRadius={theme.borderRadius.lg}
-      disableBlur
-    >
+    <SocialListRow {...position}>
       <TouchableOpacity
         style={styles.row}
         accessibilityRole="button"
@@ -35,11 +37,15 @@ export function GroupInviteRow({
       >
         <GroupAvatar address={invite.group} />
         <View style={styles.content}>
-          <Text style={styles.link}>{title}</Text>
+          <Text
+            style={[styles.link, { fontSize: theme.typography.body.fontSize }]}
+          >
+            {title}
+          </Text>
           {count && <Text style={styles.preview}>{count}</Text>}
           {ignored && <Text style={styles.time}>{ignored}</Text>}
         </View>
       </TouchableOpacity>
-    </BlurredContainer>
+    </SocialListRow>
   );
 }

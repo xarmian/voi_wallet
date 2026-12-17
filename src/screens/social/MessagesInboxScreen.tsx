@@ -46,7 +46,12 @@ import type {
 } from '@/services/messaging/types';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import {
+  SocialListRow,
+  type RowPosition,
+} from '@/components/social/SocialListRow';
+
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -451,7 +456,13 @@ function MessagesInbox() {
   );
 
   // Render thread item
-  const renderThreadItem = ({ item: thread }: { item: MessageThread }) => {
+  const renderThreadItem = ({
+    item: thread,
+    position,
+  }: {
+    item: MessageThread;
+    position: RowPosition;
+  }) => {
     const friendInfo = getFriendInfo(thread);
     const hasUnread = thread.unreadCount > 0;
     const isHidden = hiddenThreads.has(thread.friendAddress);
@@ -465,16 +476,9 @@ function MessagesInbox() {
         )}
         overshootRight={false}
       >
-        <BlurredContainer
-          style={[
-            styles.threadItem,
-            isHidden && showHiddenThreads && styles.threadItemHidden,
-          ]}
-          borderRadius={theme.borderRadius.lg}
-          // Row of a virtualized list: BlurView must not be mounted inside a
-          // FlatList/VirtualizedList (Android view recycling crashes — see
-          // SafeBlurView). Falls back to the solid glass background.
-          disableBlur
+        <SocialListRow
+          {...position}
+          style={isHidden && showHiddenThreads && styles.threadItemHidden}
         >
           <TouchableOpacity
             style={styles.threadTouchable}
@@ -512,7 +516,11 @@ function MessagesInbox() {
               )}
               {isHidden && showHiddenThreads && (
                 <View style={styles.hiddenIndicator}>
-                  <Ionicons name="eye-off" size={12} color="white" />
+                  <Ionicons
+                    name="eye-off"
+                    size={12}
+                    color={theme.colors.buttonText}
+                  />
                 </View>
               )}
             </View>
@@ -560,7 +568,7 @@ function MessagesInbox() {
               </View>
             </View>
           </TouchableOpacity>
-        </BlurredContainer>
+        </SocialListRow>
       </ReanimatedSwipeable>
     );
   };
@@ -569,24 +577,26 @@ function MessagesInbox() {
   const renderKeyRegistrationPrompt = useCallback(() => {
     if (isWaiting)
       return (
-        <ListEmptyState
-          icon="time-outline"
-          title="Waiting for confirmation"
-          subtitle="Your chat key was sent. Messages open here once it is confirmed."
-          style={styles.emptyState}
-          action={
-            <GlassButton
-              variant="primary"
-              size="md"
-              label="Check again"
-              onPress={startRun}
-              style={{ marginTop: theme.spacing.lg }}
-            />
-          }
-        />
+        <GlassSurface level={2} style={styles.emptyCard}>
+          <ListEmptyState
+            icon="time-outline"
+            title="Waiting for confirmation"
+            subtitle="Your chat key was sent. Messages open here once it is confirmed."
+            style={styles.emptyState}
+            action={
+              <GlassButton
+                variant="primary"
+                size="md"
+                label="Check again"
+                onPress={startRun}
+                style={{ marginTop: theme.spacing.lg }}
+              />
+            }
+          />
+        </GlassSurface>
       );
     return (
-      <View style={styles.emptyState}>
+      <GlassSurface level={2} style={[styles.emptyState, styles.emptyCard]}>
         <Ionicons name="key-outline" size={64} color={theme.colors.primary} />
         <Text style={styles.emptyTitle}>Enable Encrypted Messaging</Text>
         <Text style={styles.emptyText}>
@@ -612,7 +622,7 @@ function MessagesInbox() {
             style={{ marginTop: theme.spacing.md }}
           />
         )}
-      </View>
+      </GlassSurface>
     );
   }, [
     styles,
@@ -635,10 +645,10 @@ function MessagesInbox() {
     // Show loading while checking registration status
     if (!signerReady || isCheckingRegistration) {
       return (
-        <View style={styles.emptyState}>
+        <GlassSurface level={2} style={[styles.emptyState, styles.emptyCard]}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
           <Text style={styles.emptyText}>Checking messaging status...</Text>
-        </View>
+        </GlassSurface>
       );
     }
 
@@ -650,32 +660,36 @@ function MessagesInbox() {
     // The check got no answer, so neither the prompt nor the list applies
     if (isKeyRegistered === null) {
       return (
-        <ListEmptyState
-          icon="cloud-offline-outline"
-          title="Couldn't Check Messaging"
-          subtitle="Check your connection and try again."
-          style={styles.emptyState}
-          action={
-            <GlassButton
-              variant="primary"
-              size="md"
-              label="Retry"
-              onPress={startRun}
-              style={{ marginTop: theme.spacing.lg }}
-            />
-          }
-        />
+        <GlassSurface level={2} style={styles.emptyCard}>
+          <ListEmptyState
+            icon="cloud-offline-outline"
+            title="Couldn't Check Messaging"
+            subtitle="Check your connection and try again."
+            style={styles.emptyState}
+            action={
+              <GlassButton
+                variant="primary"
+                size="md"
+                label="Retry"
+                onPress={startRun}
+                style={{ marginTop: theme.spacing.lg }}
+              />
+            }
+          />
+        </GlassSurface>
       );
     }
 
     if (searchQuery.trim()) {
       return (
-        <ListEmptyState
-          icon="search-outline"
-          title="No conversations found"
-          subtitle="Try a different search term"
-          style={styles.emptyState}
-        />
+        <GlassSurface level={2} style={styles.emptyCard}>
+          <ListEmptyState
+            icon="search-outline"
+            title="No conversations found"
+            subtitle="Try a different search term"
+            style={styles.emptyState}
+          />
+        </GlassSurface>
       );
     }
 
@@ -683,22 +697,24 @@ function MessagesInbox() {
     if (isCatchingUp) return null;
 
     return (
-      <ListEmptyState
-        icon="chatbubbles-outline"
-        title="No messages yet"
-        subtitle="Start a conversation with someone on the Voi Network"
-        style={styles.emptyState}
-        action={
-          <GlassButton
-            variant="primary"
-            size="md"
-            label="New Message"
-            icon="create-outline"
-            onPress={handleNewMessage}
-            style={{ marginTop: theme.spacing.lg }}
-          />
-        }
-      />
+      <GlassSurface level={2} style={styles.emptyCard}>
+        <ListEmptyState
+          icon="chatbubbles-outline"
+          title="No messages yet"
+          subtitle="Start a conversation with someone on the Voi Network"
+          style={styles.emptyState}
+          action={
+            <GlassButton
+              variant="primary"
+              size="md"
+              label="New Message"
+              icon="create-outline"
+              onPress={handleNewMessage}
+              style={{ marginTop: theme.spacing.lg }}
+            />
+          }
+        />
+      </GlassSurface>
     );
   }, [
     signer,
@@ -743,6 +759,10 @@ function MessagesInbox() {
       ? (groups?.data ??
         filteredThreads.map((thread) => ({ kind: 'chat', thread })))
       : [];
+    const section = (entry?: InboxData['data'][number]) =>
+      entry?.kind === 'chat' || entry?.kind === 'group'
+        ? 'threads'
+        : entry?.kind;
     return (
       <NFTBackground>
         <SafeAreaView style={styles.container} edges={['top']}>
@@ -813,7 +833,7 @@ function MessagesInbox() {
 
           {/* Search Bar - only show when registered */}
           {canUseMessaging && isKeyRegistered && (
-            <BlurredContainer style={styles.searchContainer} borderRadius={0}>
+            <GlassSurface level={1} style={styles.searchContainer}>
               <View style={styles.searchInputContainer}>
                 <Ionicons
                   name="search"
@@ -844,17 +864,21 @@ function MessagesInbox() {
                   </TouchableOpacity>
                 )}
               </View>
-            </BlurredContainer>
+            </GlassSurface>
           )}
 
           {/* Messages List */}
           <FlatList
             data={threadListData}
-            renderItem={({ item }) =>
-              item.kind === 'chat'
-                ? renderThreadItem({ item: item.thread })
-                : (groups?.render(item, formatTimestamp) ?? null)
-            }
+            renderItem={({ item, index }) => {
+              const position = {
+                first: section(threadListData[index - 1]) !== section(item),
+                last: section(threadListData[index + 1]) !== section(item),
+              };
+              return item.kind === 'chat'
+                ? renderThreadItem({ item: item.thread, position })
+                : (groups?.render(item, formatTimestamp, position) ?? null);
+            }}
             keyExtractor={
               groups?.inboxKey ??
               ((item) =>
@@ -887,8 +911,6 @@ function MessagesInbox() {
             initialNumToRender={12}
             maxToRenderPerBatch={12}
             windowSize={11}
-            // Safe: rows pass `disableBlur`, so no BlurView is mounted inside
-            // this VirtualizedList (see SafeBlurView's Android warning).
             removeClippedSubviews
             showsVerticalScrollIndicator={false}
           />
@@ -930,19 +952,20 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.sm,
     },
     searchContainer: {
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.sm,
+      marginHorizontal: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
     },
     searchInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.surface + '80',
+
       borderRadius: theme.borderRadius.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       gap: theme.spacing.sm,
     },
     searchInput: {
+      minHeight: 44,
       flex: 1,
       fontSize: 16,
       color: theme.colors.text,
@@ -950,7 +973,6 @@ const createStyles = (theme: Theme) =>
     listContent: {
       padding: theme.spacing.md,
       paddingBottom: 100,
-      gap: theme.spacing.sm,
     },
     // It fills the screen, and can grow past it when there is a card.
     emptyListContent: {
@@ -969,8 +991,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textMuted,
       textAlign: 'center',
     },
+    emptyCard: {
+      borderRadius: theme.borderRadius.xl,
+      paddingVertical: theme.spacing.lg,
+    },
     emptyState: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.xl,
@@ -993,9 +1018,7 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
       marginTop: theme.spacing.md,
     },
-    threadItem: {
-      marginBottom: theme.spacing.xs,
-    },
+
     threadTouchable: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1022,7 +1045,7 @@ const createStyles = (theme: Theme) =>
     },
     threadName: {
       fontSize: 16,
-      fontWeight: '500',
+      fontWeight: '600',
       color: theme.colors.text,
       flex: 1,
     },
@@ -1088,7 +1111,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: 4,
     },
     hiddenCountText: {
-      color: 'white',
+      color: theme.colors.background,
       fontSize: 10,
       fontWeight: '700',
     },
@@ -1097,7 +1120,6 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
       width: 80,
-      marginBottom: theme.spacing.xs,
       borderTopRightRadius: theme.borderRadius.lg,
       borderBottomRightRadius: theme.borderRadius.lg,
     },
@@ -1114,7 +1136,7 @@ const createStyles = (theme: Theme) =>
       position: 'absolute',
       bottom: -2,
       right: -2,
-      backgroundColor: 'rgba(0, 0, 0, 0.6)',
+      backgroundColor: theme.colors.primary,
       borderRadius: 10,
       width: 20,
       height: 20,

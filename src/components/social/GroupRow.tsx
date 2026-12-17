@@ -1,7 +1,11 @@
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import {
+  SocialListRow,
+  type RowPosition,
+} from '@/components/social/SocialListRow';
+
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -13,12 +17,14 @@ import { SwipeReveal } from './SwipeReveal';
 
 export function GroupRow({
   row,
+  position,
   time,
   name,
   onOpen,
   onHide,
 }: {
   row: Row;
+  position?: RowPosition;
   time: string;
   name: (account: string) => string;
   onOpen: () => void;
@@ -70,11 +76,7 @@ export function GroupRow({
         </SwipeReveal>
       )}
     >
-      <BlurredContainer
-        style={styles.item}
-        borderRadius={theme.borderRadius.lg}
-        disableBlur
-      >
+      <SocialListRow {...position}>
         <TouchableOpacity
           style={styles.row}
           onPress={onOpen}
@@ -126,13 +128,17 @@ export function GroupRow({
             </View>
           </View>
         </TouchableOpacity>
-      </BlurredContainer>
+      </SocialListRow>
     </ReanimatedSwipeable>
   );
 }
 export const groupRowStyles = (theme: Theme) =>
   StyleSheet.create({
-    item: { marginBottom: theme.spacing.xs },
+    item: {
+      marginVertical: theme.spacing.sm,
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.md,
+    },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -146,7 +152,7 @@ export const groupRowStyles = (theme: Theme) =>
     name: {
       flex: 1,
       fontSize: theme.typography.body.fontSize,
-      fontWeight: '500',
+      fontWeight: '600',
       color: theme.colors.text,
     },
     bold: { fontWeight: '700' },
@@ -175,7 +181,6 @@ export const groupRowStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       padding: theme.spacing.sm,
-      marginBottom: theme.spacing.xs,
       borderTopRightRadius: theme.borderRadius.lg,
       borderBottomRightRadius: theme.borderRadius.lg,
     },

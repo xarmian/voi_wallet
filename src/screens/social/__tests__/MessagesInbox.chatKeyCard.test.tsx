@@ -133,16 +133,14 @@ jest.mock('@/components/common/NFTBackground', () => ({
     <MockView>{children}</MockView>
   ),
 }));
-jest.mock('@/components/common/BlurredContainer', () => ({
-  BlurredContainer: ({
+jest.mock('@/components/common/GlassSurface', () => ({
+  GlassSurface: ({
     children,
-    disableBlur,
+    noBlur,
   }: {
     children: React.ReactNode;
-    disableBlur?: boolean;
-  }) => (
-    <MockView testID={disableBlur ? 'no-blur' : 'blur'}>{children}</MockView>
-  ),
+    noBlur?: boolean;
+  }) => <MockView testID={noBlur ? 'no-blur' : 'blur'}>{children}</MockView>,
 }));
 /** Every button label rendered, after the account that was active. */
 const mockButtons: string[] = [];
