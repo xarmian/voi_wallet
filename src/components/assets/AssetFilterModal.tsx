@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Modal,
   View,
   Text,
   TextInput,
@@ -12,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { GlassSheet } from '@/components/common/GlassSheet';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { AssetSortBy, AssetSortOrder } from '@/utils/assetFilterStorage';
@@ -171,163 +170,121 @@ export default function AssetFilterModal({
   );
 
   return (
-    <Modal
+    <GlassSheet
       visible={visible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title="Filter & Sort Assets"
     >
-      <SafeAreaView style={styles.container} edges={['top']}>
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.closeButton}
-            accessibilityRole="button"
-            accessibilityLabel="Close"
-          >
-            <Ionicons name="close" size={24} color={styles.headerText.color} />
-          </TouchableOpacity>
-          <Text style={styles.headerText}>Filter & Sort Assets</Text>
-          <View style={styles.closeButton} />
-        </View>
-
-        <KeyboardAvoidingView
-          style={styles.keyboardAvoidingView}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+      <KeyboardAvoidingView
+        style={styles.keyboardAvoidingView}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
+      >
+        <ScrollView
+          style={styles.content}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <ScrollView
-            style={styles.content}
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Sort By Section */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Sort By</Text>
-              {renderSortByOption('name', 'Name', 'text-outline')}
-              {renderSortByOption('balance', 'Balance', 'albums-outline')}
-              {renderSortByOption('value', 'Value (USD)', 'cash-outline')}
-            </View>
-
-            {/* Sort Order Section */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Sort Order</Text>
-              <View style={styles.orderContainer}>
-                {renderSortOrderOption('asc', 'Ascending')}
-                {renderSortOrderOption('desc', 'Descending')}
-              </View>
-            </View>
-
-            {/* Native Tokens First Toggle */}
-            <View style={styles.section}>
-              <View style={styles.toggleRow}>
-                <View style={styles.toggleInfo}>
-                  <Text style={styles.sectionTitle}>Native Tokens First</Text>
-                  <Text style={styles.toggleDescription}>
-                    Always show VOI and ALGO at the top of the list
-                  </Text>
-                </View>
-                <Switch
-                  value={nativeTokensFirst}
-                  onValueChange={setNativeTokensFirst}
-                  trackColor={{
-                    false: themeColors.border,
-                    true: themeColors.primary,
-                  }}
-                  thumbColor={themeColors.buttonText}
-                />
-              </View>
-            </View>
-
-            {/* Filter Thresholds Section */}
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Filter Thresholds</Text>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>
-                  Hide balances below (token amount):
-                </Text>
-                <TextInput
-                  style={styles.input}
-                  value={balanceThresholdText}
-                  onChangeText={setBalanceThresholdText}
-                  placeholder="e.g., 0.01"
-                  placeholderTextColor={styles.placeholder.color}
-                  keyboardType="decimal-pad"
-                />
-                <Text style={styles.inputHint}>
-                  Assets with balance below this amount will be hidden
-                </Text>
-              </View>
-
-              <View style={styles.inputGroup}>
-                <Text style={styles.inputLabel}>Hide value below (USD):</Text>
-                <TextInput
-                  style={styles.input}
-                  value={valueThresholdText}
-                  onChangeText={setValueThresholdText}
-                  placeholder="e.g., 1.00"
-                  placeholderTextColor={styles.placeholder.color}
-                  keyboardType="decimal-pad"
-                />
-                <Text style={styles.inputHint}>
-                  Assets with USD value below this amount will be hidden
-                </Text>
-              </View>
-            </View>
-          </ScrollView>
-
-          {/* Footer Buttons */}
-          <View style={styles.footer}>
-            <TouchableOpacity style={styles.resetButton} onPress={handleReset}>
-              <Text style={styles.resetButtonText}>Reset to Defaults</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.applyButton} onPress={handleApply}>
-              <Text style={styles.applyButtonText}>Apply</Text>
-            </TouchableOpacity>
+          {/* Sort By Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Sort By</Text>
+            {renderSortByOption('name', 'Name', 'text-outline')}
+            {renderSortByOption('balance', 'Balance', 'albums-outline')}
+            {renderSortByOption('value', 'Value (USD)', 'cash-outline')}
           </View>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+
+          {/* Sort Order Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Sort Order</Text>
+            <View style={styles.orderContainer}>
+              {renderSortOrderOption('asc', 'Ascending')}
+              {renderSortOrderOption('desc', 'Descending')}
+            </View>
+          </View>
+
+          {/* Native Tokens First Toggle */}
+          <View style={styles.section}>
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleInfo}>
+                <Text style={styles.sectionTitle}>Native Tokens First</Text>
+                <Text style={styles.toggleDescription}>
+                  Always show VOI and ALGO at the top of the list
+                </Text>
+              </View>
+              <Switch
+                value={nativeTokensFirst}
+                onValueChange={setNativeTokensFirst}
+                trackColor={{
+                  false: themeColors.border,
+                  true: themeColors.primary,
+                }}
+                thumbColor={themeColors.buttonText}
+              />
+            </View>
+          </View>
+
+          {/* Filter Thresholds Section */}
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Filter Thresholds</Text>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>
+                Hide balances below (token amount):
+              </Text>
+              <TextInput
+                style={styles.input}
+                value={balanceThresholdText}
+                onChangeText={setBalanceThresholdText}
+                placeholder="e.g., 0.01"
+                placeholderTextColor={styles.placeholder.color}
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.inputHint}>
+                Assets with balance below this amount will be hidden
+              </Text>
+            </View>
+
+            <View style={styles.inputGroup}>
+              <Text style={styles.inputLabel}>Hide value below (USD):</Text>
+              <TextInput
+                style={styles.input}
+                value={valueThresholdText}
+                onChangeText={setValueThresholdText}
+                placeholder="e.g., 1.00"
+                placeholderTextColor={styles.placeholder.color}
+                keyboardType="decimal-pad"
+              />
+              <Text style={styles.inputHint}>
+                Assets with USD value below this amount will be hidden
+              </Text>
+            </View>
+          </View>
+        </ScrollView>
+
+        {/* Footer Buttons */}
+        <View style={styles.footer}>
+          <TouchableOpacity style={styles.resetButton} onPress={handleReset}>
+            <Text style={styles.resetButtonText}>Reset to Defaults</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.applyButton} onPress={handleApply}>
+            <Text style={styles.applyButtonText}>Apply</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAvoidingView>
+    </GlassSheet>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: theme.colors.background,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.md,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-    },
-    closeButton: {
-      width: 40,
-      height: 40,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    headerText: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
     keyboardAvoidingView: {
-      flex: 1,
+      flexShrink: 1,
     },
     content: {
-      flex: 1,
+      flexShrink: 1,
     },
     scrollContent: {
-      paddingHorizontal: theme.spacing.md,
       paddingBottom: theme.spacing.md,
       flexGrow: 1,
     },
@@ -444,7 +401,6 @@ const createStyles = (theme: Theme) =>
     footer: {
       flexDirection: 'row',
       gap: theme.spacing.sm,
-      paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
