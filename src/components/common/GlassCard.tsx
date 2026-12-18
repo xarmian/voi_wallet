@@ -25,6 +25,8 @@ export type GlassVariant = 'light' | 'medium' | 'heavy' | 'chromatic';
 interface GlassCardProps {
   /** Glass intensity variant */
   variant?: GlassVariant;
+  /** Skip native blur in recycled rows. */
+  noBlur?: boolean;
   /** Enable border glow effect */
   borderGlow?: boolean;
   /** Glow color (defaults to primary) */
@@ -88,6 +90,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 export const GlassCard: React.FC<GlassCardProps> = ({
   variant = 'medium',
+  noBlur,
   borderGlow = false,
   glowColor,
   animated = true,
@@ -174,6 +177,7 @@ export const GlassCard: React.FC<GlassCardProps> = ({
           StyleSheet.absoluteFill,
           { borderRadius: resolvedBorderRadius },
         ]}
+        noBlur={noBlur}
         edgeColor={borderColor}
         highlight={!noHighlight}
         pointerEvents="none"
