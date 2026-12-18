@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -58,7 +59,7 @@ export default function TransactionDangerBanner({
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View style={styles.container}>
+    <GlassSurface level={2} style={styles.container}>
       <View style={styles.header}>
         <Ionicons name="alert-circle" size={24} color={theme.colors.error} />
         <Text style={styles.headerText}>
@@ -89,20 +90,16 @@ export default function TransactionDangerBanner({
           I understand what these operations do and want to proceed.
         </Text>
       </TouchableOpacity>
-    </View>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      backgroundColor:
-        theme.mode === 'light'
-          ? 'rgba(255,69,58,0.08)'
-          : 'rgba(255,69,58,0.15)',
       borderWidth: 2,
       borderColor: theme.colors.error,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
     },
@@ -113,16 +110,16 @@ const createStyles = (theme: Theme) =>
     },
     headerText: {
       flex: 1,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.error,
       marginLeft: 10,
     },
     dangerLine: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
       marginBottom: 10,
     },
     acknowledgeRow: {
@@ -132,13 +129,14 @@ const createStyles = (theme: Theme) =>
       paddingTop: 12,
       borderTopWidth: 1,
       borderTopColor: theme.colors.error + '40',
+      minHeight: 48,
     },
     acknowledgeText: {
       flex: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginLeft: 10,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });

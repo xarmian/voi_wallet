@@ -1,12 +1,9 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -65,6 +62,7 @@ function AppCallConfirmContent() {
   const route = useRoute<AppCallConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const colors = useThemeColors();
 
   const { wallet } = useWalletStore();
@@ -242,215 +240,218 @@ function AppCallConfirmContent() {
     : null;
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="Application Call"
-        showBackButton
-        onBackPress={handleCancel}
-        onAccountSelectorPress={() => {}}
-        showAccountSelector={false}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Application Call"
+          showBackButton
+          onBackPress={handleCancel}
+          onAccountSelectorPress={() => {}}
+          showAccountSelector={false}
+        />
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* App Info */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.cardTitle}>Application</Text>
-          <View style={styles.appIdContainer}>
-            <Ionicons name="cube" size={24} color={colors.primary} />
-            <Text style={styles.appIdText}>App #{params.appId}</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Network</Text>
-            <Text style={styles.infoValue}>{networkConfig.name}</Text>
-          </View>
-        </GlassCard>
-
-        {/* Method Info */}
-        {params.method && (
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* App Info */}
           <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Method Call</Text>
-            <View style={styles.methodContainer}>
-              <Text style={styles.methodName}>
-                {parsedMethod?.name || params.method}
-              </Text>
-              {parsedMethod && (
-                <Text style={styles.methodSignature}>
-                  ({parsedMethod.args.join(', ')})
-                  {parsedMethod.returnType && ` → ${parsedMethod.returnType}`}
-                </Text>
-              )}
+            <Text style={styles.cardTitle}>Application</Text>
+            <View style={styles.appIdContainer}>
+              <Ionicons name="cube" size={24} color={colors.appCall} />
+              <Text style={styles.appIdText}>App #{params.appId}</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Network</Text>
+              <Text style={styles.infoValue}>{networkConfig.name}</Text>
             </View>
           </GlassCard>
-        )}
 
-        {/* Arguments */}
-        {params.args && params.args.length > 0 && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>
-              Arguments ({params.args.length})
-            </Text>
-            {params.args.map((arg, index) => (
-              <View key={index} style={styles.argRow}>
-                <Text style={styles.argIndex}>
-                  {parsedMethod?.args[index] || `arg${index}`}
+          {/* Method Info */}
+          {params.method && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Method Call</Text>
+              <View style={styles.methodContainer}>
+                <Text style={styles.methodName}>
+                  {parsedMethod?.name || params.method}
                 </Text>
-                <Text style={styles.argValue} numberOfLines={1}>
-                  {arg.length > 30
-                    ? `${arg.slice(0, 15)}...${arg.slice(-15)}`
-                    : arg}
-                </Text>
-              </View>
-            ))}
-          </GlassCard>
-        )}
-
-        {/* Foreign References */}
-        {((params.foreignApps && params.foreignApps.length > 0) ||
-          (params.foreignAssets && params.foreignAssets.length > 0) ||
-          (params.foreignAccounts && params.foreignAccounts.length > 0) ||
-          (params.boxes && params.boxes.length > 0)) && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Foreign References</Text>
-
-            {params.foreignApps && params.foreignApps.length > 0 && (
-              <View style={styles.refSection}>
-                <Text style={styles.refLabel}>Apps</Text>
-                <Text style={styles.refValue}>
-                  {params.foreignApps.join(', ')}
-                </Text>
-              </View>
-            )}
-
-            {params.foreignAssets && params.foreignAssets.length > 0 && (
-              <View style={styles.refSection}>
-                <Text style={styles.refLabel}>Assets</Text>
-                <Text style={styles.refValue}>
-                  {params.foreignAssets.join(', ')}
-                </Text>
-              </View>
-            )}
-
-            {params.foreignAccounts && params.foreignAccounts.length > 0 && (
-              <View style={styles.refSection}>
-                <Text style={styles.refLabel}>Accounts</Text>
-                {params.foreignAccounts.map((acc, i) => (
-                  <Text key={i} style={styles.refValue}>
-                    {formatAddress(acc)}
+                {parsedMethod && (
+                  <Text style={styles.methodSignature}>
+                    ({parsedMethod.args.join(', ')})
+                    {parsedMethod.returnType && ` → ${parsedMethod.returnType}`}
                   </Text>
-                ))}
+                )}
+              </View>
+            </GlassCard>
+          )}
+
+          {/* Arguments */}
+          {params.args && params.args.length > 0 && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>
+                Arguments ({params.args.length})
+              </Text>
+              {params.args.map((arg, index) => (
+                <View key={index} style={styles.argRow}>
+                  <Text style={styles.argIndex}>
+                    {parsedMethod?.args[index] || `arg${index}`}
+                  </Text>
+                  <Text style={styles.argValue}>
+                    {arg.length > 30
+                      ? `${arg.slice(0, 15)}...${arg.slice(-15)}`
+                      : arg}
+                  </Text>
+                </View>
+              ))}
+            </GlassCard>
+          )}
+
+          {/* Foreign References */}
+          {((params.foreignApps && params.foreignApps.length > 0) ||
+            (params.foreignAssets && params.foreignAssets.length > 0) ||
+            (params.foreignAccounts && params.foreignAccounts.length > 0) ||
+            (params.boxes && params.boxes.length > 0)) && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Foreign References</Text>
+
+              {params.foreignApps && params.foreignApps.length > 0 && (
+                <View style={styles.refSection}>
+                  <Text style={styles.refLabel}>Apps</Text>
+                  <Text style={styles.refValue}>
+                    {params.foreignApps.join(', ')}
+                  </Text>
+                </View>
+              )}
+
+              {params.foreignAssets && params.foreignAssets.length > 0 && (
+                <View style={styles.refSection}>
+                  <Text style={styles.refLabel}>Assets</Text>
+                  <Text style={styles.refValue}>
+                    {params.foreignAssets.join(', ')}
+                  </Text>
+                </View>
+              )}
+
+              {params.foreignAccounts && params.foreignAccounts.length > 0 && (
+                <View style={styles.refSection}>
+                  <Text style={styles.refLabel}>Accounts</Text>
+                  {params.foreignAccounts.map((acc, i) => (
+                    <Text key={i} style={styles.refValue}>
+                      {formatAddress(acc)}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              {params.boxes && params.boxes.length > 0 && (
+                <View style={styles.refSection}>
+                  <Text style={styles.refLabel}>Boxes</Text>
+                  <Text style={styles.refValue}>
+                    {params.boxes.length} box reference(s)
+                  </Text>
+                </View>
+              )}
+            </GlassCard>
+          )}
+
+          {/* Sender Info */}
+          <GlassCard style={styles.card}>
+            <Text style={styles.cardTitle}>Sender</Text>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Address</Text>
+              <Text style={styles.infoValue}>
+                {senderAddress ? formatAddress(senderAddress) : 'None selected'}
+              </Text>
+            </View>
+            {isTemplateUri && (
+              <View style={styles.infoBanner}>
+                <Ionicons
+                  name="information-circle"
+                  size={16}
+                  color={colors.info}
+                />
+                <Text style={styles.infoText}>
+                  Using your active account as sender
+                </Text>
               </View>
             )}
-
-            {params.boxes && params.boxes.length > 0 && (
-              <View style={styles.refSection}>
-                <Text style={styles.refLabel}>Boxes</Text>
-                <Text style={styles.refValue}>
-                  {params.boxes.length} box reference(s)
+            {!account && senderAddress && (
+              <View style={styles.warningBanner}>
+                <Ionicons name="warning" size={16} color={colors.warning} />
+                <Text style={styles.warningText}>
+                  This address is not in your wallet
                 </Text>
               </View>
             )}
           </GlassCard>
-        )}
 
-        {/* Sender Info */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.cardTitle}>Sender</Text>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Address</Text>
-            <Text style={styles.infoValue}>
-              {senderAddress ? formatAddress(senderAddress) : 'None selected'}
+          {/* Transaction Details */}
+          <GlassCard style={styles.card}>
+            <Text style={styles.cardTitle}>Transaction Details</Text>
+            {params.fee && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Fee</Text>
+                <Text style={styles.infoValue}>
+                  {((signerFee ?? params.fee) / 1_000_000).toFixed(6)}{' '}
+                  {networkConfig.nativeToken}
+                </Text>
+              </View>
+            )}
+            {params.note && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Note</Text>
+                <Text style={styles.infoValue}>{params.note}</Text>
+              </View>
+            )}
+          </GlassCard>
+
+          {/* Warning */}
+          <GlassSurface level={2} style={styles.warningCard}>
+            <Ionicons name="alert-triangle" size={24} color={colors.warning} />
+            <Text style={styles.warningCardText}>
+              Application calls can execute smart contract code. Only proceed if
+              you trust the source of this request.
             </Text>
-          </View>
-          {isTemplateUri && (
-            <View style={styles.infoBanner}>
-              <Ionicons
-                name="information-circle"
-                size={16}
-                color={colors.info}
-              />
-              <Text style={styles.infoText}>
-                Using your active account as sender
-              </Text>
-            </View>
-          )}
-          {!account && senderAddress && (
-            <View style={styles.warningBanner}>
-              <Ionicons name="warning" size={16} color={colors.warning} />
-              <Text style={styles.warningText}>
-                This address is not in your wallet
-              </Text>
-            </View>
-          )}
-        </GlassCard>
+          </GlassSurface>
 
-        {/* Transaction Details */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.cardTitle}>Transaction Details</Text>
-          {params.fee && (
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Fee</Text>
-              <Text style={styles.infoValue}>
-                {((signerFee ?? params.fee) / 1_000_000).toFixed(6)}{' '}
-                {networkConfig.nativeToken}
-              </Text>
-            </View>
+          {error && (
+            <GlassSurface level={2} style={styles.errorBanner}>
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={styles.errorText}>{error}</Text>
+            </GlassSurface>
           )}
-          {params.note && (
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Note</Text>
-              <Text style={styles.infoValue} numberOfLines={2}>
-                {params.note}
-              </Text>
-            </View>
-          )}
-        </GlassCard>
+        </Animated.ScrollView>
 
-        {/* Warning */}
-        <View style={styles.warningCard}>
-          <Ionicons name="alert-triangle" size={24} color={colors.warning} />
-          <Text style={styles.warningCardText}>
-            Application calls can execute smart contract code. Only proceed if
-            you trust the source of this request.
-          </Text>
+        {/* Action Buttons */}
+        <View style={styles.buttonContainer}>
+          <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.confirmButton, !account && styles.disabledButton]}
+            onPress={handleConfirm}
+            disabled={!account}
+          >
+            <Text style={styles.confirmButtonText}>Execute</Text>
+          </TouchableOpacity>
         </View>
 
-        {error && (
-          <View style={styles.errorBanner}>
-            <Ionicons name="alert-circle" size={20} color={colors.error} />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        )}
-      </ScrollView>
-
-      {/* Action Buttons */}
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.confirmButton, !account && styles.disabledButton]}
-          onPress={handleConfirm}
-          disabled={!account}
-        >
-          <Text style={styles.confirmButtonText}>Execute</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Auth Modal */}
-      <UnifiedTransactionAuthModal
-        visible={showAuthModal}
-        controller={authController}
-        request={currentRequest}
-        onComplete={handleAuthComplete}
-        onCancel={handleAuthCancel}
-        title="Confirm Application Call"
-        message="Authenticate to sign this application call transaction"
-      />
-    </SafeAreaView>
+        {/* Auth Modal */}
+        <UnifiedTransactionAuthModal
+          visible={showAuthModal}
+          controller={authController}
+          request={currentRequest}
+          onComplete={handleAuthComplete}
+          onCancel={handleAuthCancel}
+          title="Confirm Application Call"
+          message="Authenticate to sign this application call transaction"
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -458,7 +459,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     scrollView: {
       flex: 1,
@@ -469,15 +469,12 @@ const createStyles = (theme: Theme) =>
     },
     card: {
       marginBottom: 16,
-      padding: 16,
     },
     cardTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
+      fontSize: theme.typography.heading3.fontSize,
+      fontWeight: '700',
+      color: theme.colors.text,
       marginBottom: 12,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
     },
     appIdContainer: {
       flexDirection: 'row',
@@ -489,20 +486,21 @@ const createStyles = (theme: Theme) =>
       fontSize: 24,
       fontWeight: '700',
       color: theme.colors.text,
+      flexShrink: 1,
     },
     methodContainer: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
     },
     methodName: {
       fontSize: 18,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontFamily: 'monospace',
     },
     methodSignature: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       fontFamily: 'monospace',
       marginTop: 4,
@@ -512,16 +510,16 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     infoLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       flex: 1,
     },
     infoValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
       flex: 2,
@@ -531,18 +529,18 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       gap: 12,
     },
     argIndex: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       fontFamily: 'monospace',
       width: 80,
     },
     argValue: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontFamily: 'monospace',
       flex: 1,
@@ -551,12 +549,12 @@ const createStyles = (theme: Theme) =>
       marginBottom: 12,
     },
     refLabel: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     refValue: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontFamily: 'monospace',
     },
@@ -565,13 +563,13 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       backgroundColor: theme.colors.infoLight,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginTop: 12,
       gap: 8,
     },
     infoText: {
       color: theme.colors.info,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
     },
     warningBanner: {
@@ -579,42 +577,44 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       backgroundColor: theme.colors.warningLight,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginTop: 12,
       gap: 8,
     },
     warningText: {
       color: theme.colors.warning,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
     },
     warningCard: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      backgroundColor: theme.colors.warningLight,
       padding: 16,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       marginBottom: 16,
       gap: 12,
+      borderColor: theme.colors.warning,
+      borderWidth: 1,
     },
     warningCardText: {
       color: theme.colors.warning,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     errorBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.errorLight,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginTop: 8,
       gap: 8,
+      borderWidth: 1,
+      borderColor: theme.colors.error,
     },
     errorText: {
       color: theme.colors.error,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
     },
     buttonContainer: {
@@ -622,33 +622,44 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       paddingBottom: 32,
       gap: 12,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      flexWrap: 'wrap',
     },
     cancelButton: {
-      flex: 1,
       paddingVertical: 16,
-      borderRadius: 12,
-      backgroundColor: theme.colors.card,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.glassLevels[1].fill,
       alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      flexBasis: 112,
+      flexGrow: 1,
     },
     cancelButtonText: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
     },
     confirmButton: {
-      flex: 2,
       paddingVertical: 16,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       alignItems: 'center',
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      flexBasis: 144,
+      flexGrow: 2,
     },
     confirmButtonText: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
     },
     disabledButton: {
       opacity: 0.5,

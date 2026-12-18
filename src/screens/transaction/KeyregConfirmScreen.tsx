@@ -1,12 +1,9 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  Alert,
-} from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -61,6 +58,7 @@ function KeyregConfirmContent() {
   const route = useRoute<KeyregConfirmScreenRouteProp>();
   const params = route.params;
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const colors = useThemeColors();
 
   const { wallet } = useWalletStore();
@@ -213,183 +211,184 @@ function KeyregConfirmContent() {
     return (
       <View style={styles.infoRow}>
         <Text style={styles.infoLabel}>{label}</Text>
-        <Text style={styles.infoValue} numberOfLines={1}>
-          {displayValue}
-        </Text>
+        <Text style={styles.infoValue}>{displayValue}</Text>
       </View>
     );
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="Key Registration"
-        showBackButton
-        onBackPress={handleCancel}
-        onAccountSelectorPress={() => {}}
-        showAccountSelector={false}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Key Registration"
+          showBackButton
+          onBackPress={handleCancel}
+          onAccountSelectorPress={() => {}}
+          showAccountSelector={false}
+        />
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Status Badge */}
-        <View style={styles.statusContainer}>
-          <View
-            style={[
-              styles.statusBadge,
-              params.isOnline ? styles.onlineBadge : styles.offlineBadge,
-            ]}
-          >
-            <Ionicons
-              name={params.isOnline ? 'cloud-upload' : 'cloud-offline'}
-              size={20}
-              color={params.isOnline ? colors.success : colors.error}
-            />
-            <Text
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* Status Badge */}
+          <View style={styles.statusContainer}>
+            <View
               style={[
-                styles.statusText,
-                params.isOnline
-                  ? styles.onlineStatusText
-                  : styles.offlineStatusText,
+                styles.statusBadge,
+                params.isOnline ? styles.onlineBadge : styles.offlineBadge,
               ]}
             >
-              {params.isOnline ? 'Go Online' : 'Go Offline'}
-            </Text>
-          </View>
-        </View>
-
-        {/* Description */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.description}>
-            {params.isOnline
-              ? 'This will register your participation keys for consensus. Your account will begin participating in block production.'
-              : 'This will remove your participation keys. Your account will stop participating in consensus.'}
-          </Text>
-        </GlassCard>
-
-        {/* Account Info */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.cardTitle}>Account</Text>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Address</Text>
-            <Text style={styles.infoValue}>
-              {formatAddress(params.address)}
-            </Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Network</Text>
-            <Text style={styles.infoValue}>{networkConfig.name}</Text>
-          </View>
-          {!account && (
-            <View style={styles.warningBanner}>
-              <Ionicons name="warning" size={16} color={colors.warning} />
-              <Text style={styles.warningText}>
-                This address is not in your wallet
+              <Ionicons
+                name={params.isOnline ? 'cloud-upload' : 'cloud-offline'}
+                size={20}
+                color={params.isOnline ? colors.success : colors.error}
+              />
+              <Text
+                style={[
+                  styles.statusText,
+                  params.isOnline
+                    ? styles.onlineStatusText
+                    : styles.offlineStatusText,
+                ]}
+              >
+                {params.isOnline ? 'Go Online' : 'Go Offline'}
               </Text>
             </View>
-          )}
-        </GlassCard>
+          </View>
 
-        {/* Participation Keys (for online registration) */}
-        {params.isOnline && (
+          {/* Description */}
           <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Participation Keys</Text>
-            {renderKeyInfo('Vote Key', params.votekey)}
-            {renderKeyInfo('Selection Key', params.selkey)}
-            {renderKeyInfo('State Proof Key', params.sprfkey)}
+            <Text style={styles.description}>
+              {params.isOnline
+                ? 'This will register your participation keys for consensus. Your account will begin participating in block production.'
+                : 'This will remove your participation keys. Your account will stop participating in consensus.'}
+            </Text>
           </GlassCard>
-        )}
 
-        {/* Validity Period (for online registration) */}
-        {params.isOnline && params.votefst && params.votelst && (
+          {/* Account Info */}
           <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Validity Period</Text>
+            <Text style={styles.cardTitle}>Account</Text>
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>First Round</Text>
+              <Text style={styles.infoLabel}>Address</Text>
               <Text style={styles.infoValue}>
-                {params.votefst.toLocaleString()}
+                {formatAddress(params.address)}
               </Text>
             </View>
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Last Round</Text>
-              <Text style={styles.infoValue}>
-                {params.votelst.toLocaleString()}
-              </Text>
+              <Text style={styles.infoLabel}>Network</Text>
+              <Text style={styles.infoValue}>{networkConfig.name}</Text>
             </View>
-            {params.votekd && (
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Key Dilution</Text>
-                <Text style={styles.infoValue}>
-                  {params.votekd.toLocaleString()}
+            {!account && (
+              <View style={styles.warningBanner}>
+                <Ionicons name="warning" size={16} color={colors.warning} />
+                <Text style={styles.warningText}>
+                  This address is not in your wallet
                 </Text>
               </View>
             )}
           </GlassCard>
-        )}
 
-        {/* Transaction Details */}
-        <GlassCard style={styles.card}>
-          <Text style={styles.cardTitle}>Transaction Details</Text>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Transaction Type</Text>
-            <Text style={styles.infoValue}>Key Registration</Text>
-          </View>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Fee</Text>
-            <Text style={styles.infoValue}>
-              {params.fee
-                ? `${((signerFee ?? params.fee) / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`
-                : `~${(signerFee ?? 1000) / 1_000_000} ${networkConfig.nativeToken} (minimum)`}
-            </Text>
-          </View>
-          {params.note && (
+          {/* Participation Keys (for online registration) */}
+          {params.isOnline && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Participation Keys</Text>
+              {renderKeyInfo('Vote Key', params.votekey)}
+              {renderKeyInfo('Selection Key', params.selkey)}
+              {renderKeyInfo('State Proof Key', params.sprfkey)}
+            </GlassCard>
+          )}
+
+          {/* Validity Period (for online registration) */}
+          {params.isOnline && params.votefst && params.votelst && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Validity Period</Text>
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>First Round</Text>
+                <Text style={styles.infoValue}>
+                  {params.votefst.toLocaleString()}
+                </Text>
+              </View>
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Last Round</Text>
+                <Text style={styles.infoValue}>
+                  {params.votelst.toLocaleString()}
+                </Text>
+              </View>
+              {params.votekd && (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Key Dilution</Text>
+                  <Text style={styles.infoValue}>
+                    {params.votekd.toLocaleString()}
+                  </Text>
+                </View>
+              )}
+            </GlassCard>
+          )}
+
+          {/* Transaction Details */}
+          <GlassCard style={styles.card}>
+            <Text style={styles.cardTitle}>Transaction Details</Text>
             <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Note</Text>
-              <Text style={styles.infoValue} numberOfLines={2}>
-                {params.note}
+              <Text style={styles.infoLabel}>Transaction Type</Text>
+              <Text style={styles.infoValue}>Key Registration</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Fee</Text>
+              <Text style={styles.infoValue}>
+                {params.fee
+                  ? `${((signerFee ?? params.fee) / 1_000_000).toFixed(6)} ${networkConfig.nativeToken}`
+                  : `~${(signerFee ?? 1000) / 1_000_000} ${networkConfig.nativeToken} (minimum)`}
               </Text>
             </View>
+            {params.note && (
+              <View style={styles.infoRow}>
+                <Text style={styles.infoLabel}>Note</Text>
+                <Text style={styles.infoValue}>{params.note}</Text>
+              </View>
+            )}
+          </GlassCard>
+
+          {error && (
+            <GlassSurface level={2} style={styles.errorBanner}>
+              <Ionicons name="alert-circle" size={20} color={colors.error} />
+              <Text style={styles.errorText}>{error}</Text>
+            </GlassSurface>
           )}
-        </GlassCard>
+        </Animated.ScrollView>
 
-        {error && (
-          <View style={styles.errorBanner}>
-            <Ionicons name="alert-circle" size={20} color={colors.error} />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        )}
-      </ScrollView>
+        {/* Action Buttons */}
+        <View style={styles.buttonContainer}>
+          <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
 
-      {/* Action Buttons */}
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
-          <Text style={styles.cancelButtonText}>Cancel</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.confirmButton, !account && styles.disabledButton]}
+            onPress={handleConfirm}
+            disabled={!account}
+          >
+            <Text style={styles.confirmButtonText}>
+              {params.isOnline ? 'Go Online' : 'Go Offline'}
+            </Text>
+          </TouchableOpacity>
+        </View>
 
-        <TouchableOpacity
-          style={[styles.confirmButton, !account && styles.disabledButton]}
-          onPress={handleConfirm}
-          disabled={!account}
-        >
-          <Text style={styles.confirmButtonText}>
-            {params.isOnline ? 'Go Online' : 'Go Offline'}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Auth Modal */}
-      <UnifiedTransactionAuthModal
-        visible={showAuthModal}
-        controller={authController}
-        request={currentRequest}
-        onComplete={handleAuthComplete}
-        onCancel={handleAuthCancel}
-        title={params.isOnline ? 'Confirm Go Online' : 'Confirm Go Offline'}
-        message="Authenticate to sign this key registration transaction"
-      />
-    </SafeAreaView>
+        {/* Auth Modal */}
+        <UnifiedTransactionAuthModal
+          visible={showAuthModal}
+          controller={authController}
+          request={currentRequest}
+          onComplete={handleAuthComplete}
+          onCancel={handleAuthCancel}
+          title={params.isOnline ? 'Confirm Go Online' : 'Confirm Go Offline'}
+          message="Authenticate to sign this key registration transaction"
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -397,7 +396,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     scrollView: {
       flex: 1,
@@ -419,13 +417,17 @@ const createStyles = (theme: Theme) =>
       gap: 8,
     },
     onlineBadge: {
-      backgroundColor: theme.colors.successLight,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderColor: theme.colors.success,
+      borderWidth: 1,
     },
     offlineBadge: {
-      backgroundColor: theme.colors.errorLight,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderColor: theme.colors.error,
+      borderWidth: 1,
     },
     statusText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     onlineStatusText: {
@@ -436,36 +438,33 @@ const createStyles = (theme: Theme) =>
     },
     card: {
       marginBottom: 16,
-      padding: 16,
     },
     cardTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
+      fontSize: theme.typography.heading3.fontSize,
+      fontWeight: '700',
+      color: theme.colors.text,
       marginBottom: 12,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
     },
     description: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      lineHeight: 22,
+      lineHeight: theme.typography.body.lineHeight,
     },
     infoRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     infoLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       flex: 1,
     },
     infoValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
       flex: 2,
@@ -476,27 +475,28 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       backgroundColor: theme.colors.warningLight,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginTop: 12,
       gap: 8,
     },
     warningText: {
       color: theme.colors.warning,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
     },
     errorBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.errorLight,
       padding: 12,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginTop: 8,
       gap: 8,
+      borderWidth: 1,
+      borderColor: theme.colors.error,
     },
     errorText: {
       color: theme.colors.error,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       flex: 1,
     },
     buttonContainer: {
@@ -504,33 +504,44 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       paddingBottom: 32,
       gap: 12,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      flexWrap: 'wrap',
     },
     cancelButton: {
-      flex: 1,
       paddingVertical: 16,
-      borderRadius: 12,
-      backgroundColor: theme.colors.card,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.glassLevels[1].fill,
       alignItems: 'center',
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      flexBasis: 112,
+      flexGrow: 1,
     },
     cancelButtonText: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
     },
     confirmButton: {
-      flex: 2,
       paddingVertical: 16,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       alignItems: 'center',
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      flexBasis: 144,
+      flexGrow: 2,
     },
     confirmButtonText: {
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
     },
     disabledButton: {
       opacity: 0.5,
