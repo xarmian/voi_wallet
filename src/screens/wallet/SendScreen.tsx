@@ -20,6 +20,7 @@ import {
   useNavigation,
   CommonActions,
   useFocusEffect,
+  type NavigationProp,
 } from '@react-navigation/native';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
@@ -72,6 +73,8 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { SecureKeyManager } from '@/services/secure/keyManager';
 import NetworkAssetSelector from '@/components/send/NetworkAssetSelector';
+import { RequestNetworkNotice } from '@/components/send/RequestNetworkNotice';
+import { networkName } from '@/components/network/networkName';
 import { RouteNetworkGate } from '@/components/network/NetworkSwitchPrompt';
 import NetworkBadge from '@/components/network/NetworkBadge';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -86,6 +89,9 @@ interface SendScreenRouteParams {
   assetId?: number;
   accountId?: string;
   networkId?: string;
+  // The network a payment request was made for, set when the person chose
+  // to use it on the active network instead.
+  requestNetworkId?: string;
   // ARC-72 NFT token for transfer
   nftToken?: NFTToken;
   // Payment request parameters from ARC-0090 URIs
@@ -100,23 +106,33 @@ interface SendScreenRouteParams {
 }
 
 /**
- * Send on the active network. Opened for another network (a route network or
- * an NFT's), it offers the switch first. The form is keyed on the network, so
- * a switch starts it again on that network.
+ * A payment request can be used on the active network. An NFT requires its
+ * own network. A switch starts the form again on the new network.
  */
 export default function SendScreen() {
   const route = useRoute();
+  const navigation =
+    useNavigation<NavigationProp<{ Send: SendScreenRouteParams }>>();
   const routeParams = route.params as SendScreenRouteParams | undefined;
   const currentNetwork = useCurrentNetwork();
   const requestedNetworkId = [
     routeParams?.networkId,
     routeParams?.nftToken?.networkId,
   ].find((id) => !!id && id !== currentNetwork);
+  const canStay = requestedNetworkId && !routeParams?.nftToken;
+  const stay = () => {
+    navigation.setParams({
+      networkId: undefined,
+      requestNetworkId: routeParams?.networkId,
+    });
+  };
   return (
     <RouteNetworkGate
       networkId={requestedNetworkId}
       title="Send"
       cancelLabel="Cancel"
+      onStay={canStay ? stay : undefined}
+      stayLabel={canStay ? `Use on ${networkName(currentNetwork)}` : undefined}
     >
       <SendForm key={currentNetwork} />
     </RouteNetworkGate>
@@ -216,6 +232,7 @@ function SendForm() {
     routeParams?.asset,
     routeParams?.assetId,
     routeParams?.networkId,
+    routeParams?.requestNetworkId,
     routeParams?.recipient,
     routeParams?.amount,
     routeParams?.note,
@@ -1238,6 +1255,13 @@ function SendForm() {
     setIsSending(true);
 
     try {
+      const requestNetworkId = routeParams?.requestNetworkId;
+      const sendNetworkId = contextNftToken?.networkId ?? effectiveNetworkId;
+      const requestParams =
+        requestNetworkId && requestNetworkId !== sendNetworkId
+          ? { requestNetworkId }
+          : {};
+
       // Handle ARC-72 NFT transfer
       if (contextNftToken) {
         // For NFTs, ALWAYS use the NFT's network, not the global selected network
@@ -1283,6 +1307,7 @@ function SendForm() {
           fromAccount: activeAccount as unknown as WalletAccount,
           nftToken: contextNftToken,
           networkId: contextNftToken.networkId as NetworkId,
+          ...requestParams,
           assetImageUrl: contextNftToken.imageUrl, // Pass NFT image
         });
         return;
@@ -1367,6 +1392,7 @@ function SendForm() {
         estimatedFee: estimatedFee,
         fromAccount: activeAccount as unknown as WalletAccount,
         networkId: effectiveNetworkId,
+        ...requestParams,
         assetImageUrl: assetImageUrl,
       });
     } catch (error) {
@@ -1473,6 +1499,11 @@ function SendForm() {
           contentContainerStyle={styles.scrollContent}
         >
           <View style={styles.content}>
+            <RequestNetworkNotice
+              requestNetworkId={routeParams?.requestNetworkId}
+              networkId={currentNetwork}
+              assetId={initialAssetId}
+            />
             {/* NFT Token Details (shown at top when NFT is present) */}
             {contextNftToken && (
               <View style={styles.nftTokenContainer}>

@@ -68,6 +68,7 @@ const mockEstimateTransactionCost = jest.fn();
 // the asset's decimals against (getInstance(networkId).getAssetInfo(assetId)).
 const mockGetAssetInfo = jest.fn();
 const mockNavigate = jest.fn();
+const mockSetParams = jest.fn();
 // The latest onPress each GlassButton rendered with, by label, so a test can
 // run a handler the way a press would even while the button is disabled.
 const mockButtonPress = new Map<string, () => unknown>();
@@ -185,7 +186,7 @@ jest.mock('@react-navigation/native', () => ({
     getState: () => ({ key: 'home-stack' }),
     goBack: mockGoBack,
     canGoBack: () => true,
-    setParams: jest.fn(),
+    setParams: mockSetParams,
     dispatch: jest.fn(),
   }),
   CommonActions: { navigate: jest.fn() },
@@ -368,13 +369,29 @@ describe('a route network that is not active', () => {
     mockRouteParams = { networkId: ALGO };
     const screen = await render(<SendScreen />);
     await settle();
-    expect(screen.getByText(PROMPT)).toBeTruthy();
+    expect(
+      screen.getByText(
+        "This request is for Algorand. You're on Voi Network. Switch to Algorand, or use it on Voi Network as it is."
+      )
+    ).toBeTruthy();
     expect(screen.getByText('Switch')).toBeTruthy();
     expect(screen.queryByPlaceholderText(AMOUNT_PLACEHOLDER)).toBeNull();
     // Nothing is loaded for the other network while the prompt is up.
     expect(
       mockGetAccountBalance.mock.calls.map(([networkId]) => networkId)
     ).not.toContain(ALGO);
+  });
+
+  it('clears the gate and remembers the request network when staying', async () => {
+    mockRouteParams = { networkId: ALGO, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await fireEvent.press(screen.getByText('Use on Voi Network'));
+    expect(mockSetParams.mock.calls[0][0]).toStrictEqual({
+      networkId: undefined,
+      requestNetworkId: ALGO,
+    });
+    expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
   });
 
   it('Cancel goes back without switching', async () => {
@@ -397,23 +414,62 @@ describe('a route network that is not active', () => {
     expect(mockGoBack).not.toHaveBeenCalled();
   });
 
-  it('an NFT on another network shows the same prompt', async () => {
-    mockRouteParams = {
-      nftToken: {
-        networkId: ALGO,
-        contractId: 7,
-        tokenId: '1',
-        metadata: { name: 'Art' },
-      },
-    };
-    const screen = await render(<SendScreen />);
-    await settle();
-    expect(screen.getByText(PROMPT)).toBeTruthy();
-    expect(screen.queryByText('NFT Token')).toBeNull();
-  });
+  it.each([undefined, ALGO])(
+    'keeps the switch-only prompt for an NFT with route network %s',
+    async (networkId) => {
+      mockRouteParams = {
+        networkId,
+        nftToken: {
+          networkId: ALGO,
+          contractId: 7,
+          tokenId: '1',
+          metadata: { name: 'Art' },
+        },
+      };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(screen.getByText(PROMPT)).toBeTruthy();
+      expect(screen.queryByText(/^Use on /)).toBeNull();
+      expect(screen.queryByText('NFT Token')).toBeNull();
+    }
+  );
 });
 
 describe('the form on the active network', () => {
+  const notice =
+    "This request was made for Algorand. You're sending on Voi Network: check the asset and amount.";
+  it('shows the request network with no asset warning for a native payment', async () => {
+    mockRouteParams = {
+      requestNetworkId: ALGO,
+      recipient: PAYEE,
+      amount: '1000000',
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.queryByText('Switch')).toBeNull();
+    expect(screen.getByPlaceholderText(AMOUNT_PLACEHOLDER).props.value).toBe(
+      '1'
+    );
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(screen.queryByText(/Asset ID /)).toBeNull();
+  });
+
+  it.each([{ asset: '31566704' }, { assetId: 31566704 }])(
+    'identifies the asset in the request notice for %j',
+    async (asset) => {
+      mockRouteParams = { requestNetworkId: ALGO, ...asset };
+      const screen = await render(<SendScreen />);
+      await settle();
+      expect(screen.queryByText('Switch')).toBeNull();
+      expect(
+        screen.getByText(
+          notice +
+            ' Asset ID 31566704 on Voi Network may be a different asset, or may not exist.'
+        )
+      ).toBeTruthy();
+    }
+  );
+
   it('offers no option on another network', async () => {
     const screen = await render(<SendScreen />);
     await settle();
@@ -647,6 +703,28 @@ describe('options from the active account balance', () => {
       expect.anything()
     );
   });
+
+  it.each([ALGO, VOI, undefined])(
+    'passes only a different request network to confirmation (%s)',
+    async (requestNetworkId) => {
+      mockRouteParams = { requestNetworkId, recipient: PAYEE };
+      const screen = await render(<SendScreen />);
+      await settle();
+      await prepareSend(screen);
+      await pressSend();
+      expect(mockNavigate).toHaveBeenCalledWith(
+        'TransactionConfirmation',
+        expect.objectContaining({ networkId: VOI })
+      );
+      const params = mockNavigate.mock.calls[0][1];
+      if (requestNetworkId === ALGO) {
+        expect(params.requestNetworkId).toBe(ALGO);
+      } else {
+        expect(params).not.toHaveProperty('requestNetworkId');
+        expect(screen.queryByText(/This request was made for/)).toBeNull();
+      }
+    }
+  );
 
   it('keeps an ASA named "VOI" as an ASA on Algorand', async () => {
     mockCurrentNetwork = ALGO;

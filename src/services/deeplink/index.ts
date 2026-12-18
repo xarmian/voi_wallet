@@ -1268,7 +1268,10 @@ export class DeepLinkService {
         return false;
       }
 
-      const params: Record<string, any> = { networkId };
+      const params: Record<string, any> = {
+        networkId,
+        requestNetworkId: undefined,
+      };
 
       if (parsed.address) {
         params.recipient = parsed.address;

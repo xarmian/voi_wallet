@@ -17,25 +17,14 @@ import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { useCurrentNetwork } from '@/store/networkStore';
-import {
-  getNetworkConfig,
-  isNetworkAvailable,
-} from '@/services/network/config';
+import { isNetworkAvailable } from '@/services/network/config';
 import {
   ensureActiveNetwork,
   type NetworkGate,
 } from '@/services/network/ensureActiveNetwork';
 import type { NetworkId } from '@/types/network';
 import { redactError } from '@/utils/logRedaction';
-
-/** A network's display name, or its id when the registry doesn't know it. */
-function networkName(id: NetworkId): string {
-  try {
-    return getNetworkConfig(id).name;
-  } catch {
-    return id;
-  }
-}
+import { networkName } from './networkName';
 
 interface NetworkSwitchPromptProps {
   gate: NetworkGate;
@@ -45,6 +34,8 @@ interface NetworkSwitchPromptProps {
   cancelLabel: string;
   onSwitch: () => void;
   onCancel: () => void;
+  onStay?: () => void;
+  stayLabel?: string;
   /** A switch is running: the switch action is disabled meanwhile. */
   switching?: boolean;
   /**
@@ -65,6 +56,8 @@ export function NetworkSwitchPrompt({
   cancelLabel,
   onSwitch,
   onCancel,
+  onStay,
+  stayLabel,
   switching = false,
   padBottom = false,
 }: NetworkSwitchPromptProps) {
@@ -72,24 +65,60 @@ export function NetworkSwitchPrompt({
   const colors = useThemeColors();
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
+  const target = networkName(gate.networkId);
+  const active = networkName(gate.activeNetworkId);
+  let message: string;
+  if (onStay) {
+    message = gate.canSwitch
+      ? `This request is for ${target}. You're on ${active}. Switch to ${target}, or use it on ${active} as it is.`
+      : `This request is for ${target}. Enable test networks to use it there, or use it on ${active} as it is.`;
+  } else {
+    message = gate.canSwitch
+      ? `This request is for ${target}; you are on ${active}.`
+      : `Enable test networks to use ${target}.`;
+  }
+
+  const buttonStyles = onStay
+    ? [styles.button, styles.choiceButton]
+    : [styles.button, buttonRow.button, enlarged && styles.buttonEnlarged];
+  const switchButton = gate.canSwitch && (
+    <TouchableOpacity
+      style={[...buttonStyles, styles.switchButton]}
+      onPress={onSwitch}
+      disabled={switching}
+    >
+      <Text style={styles.switchButtonText}>{switchLabel}</Text>
+    </TouchableOpacity>
+  );
+  const cancelButton = (
+    <TouchableOpacity
+      style={[...buttonStyles, styles.cancelButton]}
+      onPress={onCancel}
+    >
+      <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
+    </TouchableOpacity>
+  );
+
   return (
     <>
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
       >
-        <GlassBanner style={styles.warningContainer}>
+        <GlassBanner
+          style={onStay ? styles.choiceContainer : styles.warningContainer}
+        >
           <View style={styles.header}>
-            <Ionicons name="alert-circle" size={20} color={colors.warning} />
-            <Text style={styles.warningTitle}>
-              {networkName(gate.networkId)}
+            <Ionicons
+              name={onStay ? 'swap-horizontal' : 'alert-circle'}
+              size={20}
+              color={onStay ? colors.text : colors.warning}
+            />
+            <Text style={onStay ? styles.choiceTitle : styles.warningTitle}>
+              {target}
             </Text>
           </View>
-          <Text style={styles.warningText}>
-            {gate.canSwitch
-              ? `This request is for ${networkName(gate.networkId)}; you are on ${networkName(gate.activeNetworkId)}.`
-              : `Enable test networks to use ${networkName(gate.networkId)}.`}
-          </Text>
+          <Text style={styles.warningText}>{message}</Text>
           {gate.error && (
             <Text style={[styles.warningText, styles.errorText]}>
               {gate.error}
@@ -100,34 +129,29 @@ export function NetworkSwitchPrompt({
       <View
         style={[
           styles.buttonContainer,
-          buttonRow.row,
+          onStay ? styles.choiceColumn : buttonRow.row,
           padBottom && styles.paddedBottom,
         ]}
       >
-        <TouchableOpacity
-          style={[
-            styles.button,
-            buttonRow.button,
-            enlarged && styles.buttonEnlarged,
-            styles.cancelButton,
-          ]}
-          onPress={onCancel}
-        >
-          <Text style={styles.cancelButtonText}>{cancelLabel}</Text>
-        </TouchableOpacity>
-        {gate.canSwitch && (
-          <TouchableOpacity
-            style={[
-              styles.button,
-              buttonRow.button,
-              enlarged && styles.buttonEnlarged,
-              styles.switchButton,
-            ]}
-            onPress={onSwitch}
-            disabled={switching}
-          >
-            <Text style={styles.switchButtonText}>{switchLabel}</Text>
-          </TouchableOpacity>
+        {onStay ? (
+          <>
+            {switchButton}
+            <TouchableOpacity
+              style={[...buttonStyles, styles.stayButton]}
+              onPress={onStay}
+              disabled={switching}
+            >
+              <Text style={styles.cancelButtonText}>
+                {stayLabel ?? `Use on ${active}`}
+              </Text>
+            </TouchableOpacity>
+            {cancelButton}
+          </>
+        ) : (
+          <>
+            {cancelButton}
+            {switchButton}
+          </>
         )}
       </View>
     </>
@@ -195,6 +219,8 @@ interface RouteNetworkGateProps {
   cancelLabel: string;
   /** The way out. Optional: by default leaveRoute (back, or Home). */
   onCancel?: () => void;
+  onStay?: () => void;
+  stayLabel?: string;
   /**
    * Pad the prompt's button bar clear of the gesture bar: for root-stack
    * screens, which have no tab bar beneath them.
@@ -213,6 +239,8 @@ export function RouteNetworkGate({
   title,
   cancelLabel,
   onCancel,
+  onStay,
+  stayLabel,
   padBottom = false,
   children,
 }: RouteNetworkGateProps) {
@@ -240,6 +268,8 @@ export function RouteNetworkGate({
           cancelLabel={cancelLabel}
           onSwitch={() => void switchNow()}
           onCancel={leave}
+          onStay={onStay}
+          stayLabel={stayLabel}
           switching={switching}
           padBottom={padBottom}
         />
@@ -248,8 +278,20 @@ export function RouteNetworkGate({
   );
 }
 
-const createStyles = (theme: Theme) =>
-  StyleSheet.create({
+const createStyles = (theme: Theme) => {
+  const card = (borderColor: string) => ({
+    borderWidth: 1,
+    borderColor,
+    marginBottom: theme.spacing.md,
+  });
+  const title = (color: string) => ({
+    fontSize: 16,
+    fontWeight: '700' as const,
+    color,
+    marginLeft: 8,
+    flexShrink: 1,
+  });
+  return StyleSheet.create({
     container: {
       flex: 1,
     },
@@ -260,23 +302,15 @@ const createStyles = (theme: Theme) =>
     scrollContent: {
       paddingBottom: theme.spacing.xl + 96,
     },
-    warningContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.warning + '40',
-      marginBottom: theme.spacing.md,
-    },
+    warningContainer: card(theme.colors.warning + '40'),
+    choiceContainer: card(theme.colors.border),
     header: {
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 8,
     },
-    warningTitle: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: theme.colors.warning,
-      marginLeft: 8,
-      flexShrink: 1,
-    },
+    warningTitle: title(theme.colors.warning),
+    choiceTitle: title(theme.colors.text),
     warningText: { ...theme.typography.bodySmall, color: theme.colors.text },
     errorText: { color: theme.colors.error, marginTop: 8 },
     buttonContainer: {
@@ -304,6 +338,16 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 8,
       paddingHorizontal: 8,
     },
+    choiceColumn: { flexDirection: 'column' },
+    choiceButton: {
+      width: '100%',
+      marginHorizontal: 0,
+      padding: 8,
+    },
+    stayButton: {
+      borderColor: theme.colors.primary,
+      borderWidth: 1,
+    },
     cancelButton: {
       backgroundColor: theme.glassLevels[1].fill,
       borderColor: theme.colors.border,
@@ -328,3 +372,4 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
   });
+};

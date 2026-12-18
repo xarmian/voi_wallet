@@ -175,6 +175,87 @@ it('lets a long network name wrap beside its icon', async () => {
   ).toBe(1);
 });
 
+describe('the choice to stay on the active network', () => {
+  const onStay = jest.fn();
+  const choice = (
+    <RouteNetworkGate
+      networkId={ALGO}
+      title="Send"
+      cancelLabel="Cancel"
+      onCancel={onCancel}
+      stayLabel="Use on this network"
+      onStay={onStay}
+    >
+      <Text>the form</Text>
+    </RouteNetworkGate>
+  );
+
+  it('offers independent actions to switch, stay, or cancel', async () => {
+    const view = await render(choice);
+    expect(
+      view.getByText(
+        "This request is for Algorand. You're on Voi Network. Switch to Algorand, or use it on Voi Network as it is."
+      )
+    ).toBeTruthy();
+    const stay = view.getByText('Use on this network');
+    const buttons = [
+      view.getByText('Switch'),
+      stay,
+      view.getByText('Cancel'),
+    ].map((label) => label.parent!);
+    expect(buttons[0].parent!.children).toEqual(buttons);
+    expect(
+      StyleSheet.flatten(buttons[0].parent!.props.style).flexDirection
+    ).toBe('column');
+    for (const button of buttons) {
+      expect(StyleSheet.flatten(button.props.style)).toMatchObject({
+        width: '100%',
+        minHeight: 48,
+      });
+    }
+    await fireEvent.press(stay);
+    expect(onStay).toHaveBeenCalledTimes(1);
+    expect(mockEnsureActiveNetwork).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    await fireEvent.press(view.getByText('Switch'));
+    expect(mockEnsureActiveNetwork).toHaveBeenCalledWith(ALGO);
+    await fireEvent.press(view.getByText('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('still offers stay and cancel when switching is unavailable', async () => {
+    mockAvailable = () => false;
+    const view = await render(choice);
+    expect(
+      view.getByText(
+        'This request is for Algorand. Enable test networks to use it there, or use it on Voi Network as it is.'
+      )
+    ).toBeTruthy();
+    expect(view.queryByText('Switch')).toBeNull();
+    expect(view.getByText('Use on this network')).toBeTruthy();
+    expect(view.getByText('Cancel')).toBeTruthy();
+  });
+
+  it('disables staying while switching', async () => {
+    const switching = deferred();
+    mockEnsureActiveNetwork.mockReturnValue(switching.promise);
+    const view = await render(choice);
+    await fireEvent.press(view.getByText('Switch'));
+    const stay = view.getByText('Use on this network');
+    expect(stay).toBeDisabled();
+    await fireEvent.press(stay);
+    expect(onStay).not.toHaveBeenCalled();
+    await act(async () => switching.resolve());
+    expect(stay).toBeEnabled();
+  });
+
+  it('keeps the original prompt when staying is not offered', async () => {
+    const view = await render(screen(ALGO));
+    expect(view.getByText(PROMPT)).toBeTruthy();
+    expect(view.queryByText(/^Use on /)).toBeNull();
+  });
+});
+
 describe('the button bar', () => {
   const renderBar = async (fontScale: number) => {
     mockFontScale = fontScale;
