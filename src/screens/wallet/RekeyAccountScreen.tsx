@@ -1985,7 +1985,11 @@ export default function RekeyAccountScreen() {
           <View
             style={[
               styles.proceedFrame,
-              isProceedDisabled && { backgroundColor: theme.colors.textMuted },
+              isProceedDisabled && {
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: theme.colors.border,
+              },
             ]}
           >
             <TouchableOpacity
@@ -2002,7 +2006,7 @@ export default function RekeyAccountScreen() {
                   styles.proceedButtonText,
                   {
                     color: isProceedDisabled
-                      ? theme.colors.background
+                      ? theme.colors.textMuted
                       : theme.colors.onError,
                   },
                 ]}

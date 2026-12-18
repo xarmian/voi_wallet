@@ -17,6 +17,19 @@ export const isBlurViewAvailable = () =>
   Platform.OS === 'ios' ||
   (Platform.OS === 'android' && Platform.Version >= 31);
 
+export function useBlurMounted({
+  blur = false,
+  disabled = false,
+}: Pick<SafeBlurViewProps, 'blur' | 'disabled'>) {
+  const target = useContext(BackdropTarget);
+  const android = Platform.OS === 'android';
+  return (
+    !disabled &&
+    isBlurViewAvailable() &&
+    (!android || (blur && target !== undefined))
+  );
+}
+
 // Only large surfaces opt into Android blur. Recycled list rows use the fill alone.
 export const SafeBlurView = forwardRef<
   React.ComponentRef<typeof View>,
@@ -34,20 +47,19 @@ export const SafeBlurView = forwardRef<
     ref
   ) => {
     const target = useContext(BackdropTarget);
+    const mounted = useBlurMounted({ blur, disabled });
     const android = Platform.OS === 'android';
     return (
       <View ref={ref} {...props}>
-        {!disabled &&
-          isBlurViewAvailable() &&
-          (!android || (blur && target !== undefined)) && (
-            <BlurView
-              style={StyleSheet.absoluteFill}
-              intensity={intensity}
-              tint={tint}
-              blurMethod={android ? 'dimezisBlurViewSdk31Plus' : undefined}
-              blurTarget={android ? target : undefined}
-            />
-          )}
+        {mounted && (
+          <BlurView
+            style={StyleSheet.absoluteFill}
+            intensity={intensity}
+            tint={tint}
+            blurMethod={android ? 'dimezisBlurViewSdk31Plus' : undefined}
+            blurTarget={android ? target : undefined}
+          />
+        )}
         {children}
       </View>
     );

@@ -45,7 +45,8 @@
  * nested actions as accessibilityActions) or, when it is only a pass-through
  * wrapper or a backdrop, be marked accessible={false}.
  *
- * The same holds for a <Switch> element nested in an accessible touchable:
+ * The same holds for a <Switch> (or the app's <ThemedSwitch>, which renders
+ * one) nested in an accessible touchable:
  * VoiceOver cannot reach it, so the outer touchable must name the row with an
  * accessibilityLabel and carry the switch's value as an accessibilityState
  * object literal with a `checked` key, and the Switch itself must be hidden on
@@ -55,7 +56,8 @@
  * accessible={false}. A <TextInput> element nested in an accessible touchable
  * cannot be focused for editing on iOS, and no label on the outer helps, so
  * only accessible={false} on the outer passes. Only those exact tags are
- * matched: a wrapper component around a text field or toggle is not followed.
+ * matched: any other wrapper component around a text field or toggle is not
+ * followed.
  * A subtree under an ancestor marked accessibilityElementsHidden is skipped,
  * except that a Switch in it is still checked: that attribute does not hide
  * it from TalkBack.
@@ -370,7 +372,7 @@ function scanSource(
           if (o) {
             const tag = o.tagName.getText(sf);
             // Hiding the Switch is part of its rule, not an exemption from it.
-            if (tag === 'Switch') {
+            if (tag === 'Switch' || tag === 'ThemedSwitch') {
               if (!outerLabel || !outerChecked || !hiddenOnBothPlatforms(o, sf))
                 swallows = true;
               return;
@@ -531,6 +533,15 @@ describe('nested control classifier', () => {
       swallowed(`<TouchableOpacity onPress={toggle}>
   <Text>Share</Text>
   <Switch value={on} onValueChange={toggle} />
+</TouchableOpacity>`)
+    ).toEqual(['fixture.tsx:2']);
+  });
+
+  it('flags an unlabelled accessible touchable wrapping a ThemedSwitch', () => {
+    expect(
+      swallowed(`<TouchableOpacity onPress={toggle}>
+  <Text>Share</Text>
+  <ThemedSwitch value={on} onValueChange={toggle} />
 </TouchableOpacity>`)
     ).toEqual(['fixture.tsx:2']);
   });

@@ -7,7 +7,8 @@
  */
 
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Switch } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -194,15 +195,10 @@ export default function ThemeSettingsScreen() {
                     )}
                   </View>
                 </View>
-                <Switch
+                <ThemedSwitch
                   hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                   value={nftThemeEnabled}
                   onValueChange={handleNFTToggle}
-                  trackColor={{
-                    false: theme.colors.border,
-                    true: theme.colors.primary,
-                  }}
-                  thumbColor={theme.colors.buttonText}
                 />
               </View>
 
@@ -247,15 +243,10 @@ export default function ThemeSettingsScreen() {
                             Show Background Image
                           </Text>
                         </View>
-                        <Switch
+                        <ThemedSwitch
                           hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                           value={nftBackgroundEnabled}
                           onValueChange={handleBackgroundToggle}
-                          trackColor={{
-                            false: theme.colors.border,
-                            true: theme.colors.primary,
-                          }}
-                          thumbColor={theme.colors.buttonText}
                         />
                       </View>
                     </>

@@ -10,12 +10,12 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
@@ -239,7 +239,7 @@ export default function CustomNetworkFormScreen() {
       {tokenSet && (
         <View style={styles.switchRow}>
           <Text style={styles.switchLabel}>Remove saved token</Text>
-          <Switch
+          <ThemedSwitch
             hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
             value={!!input[remove]}
             onValueChange={(value) => set(remove, value)}

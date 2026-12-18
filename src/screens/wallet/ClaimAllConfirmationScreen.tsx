@@ -23,8 +23,8 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
-  Switch,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { Image } from 'expo-image';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -608,15 +608,7 @@ function ClaimAllConfirmation() {
           <GlassCard variant="medium" padding="md" style={styles.recipientCard}>
             <View style={styles.recipientToggle}>
               <Text style={styles.recipientLabel}>Send to myself</Text>
-              <Switch
-                value={sendToSelf}
-                onValueChange={setSendToSelf}
-                trackColor={{
-                  false: theme.colors.border,
-                  true: theme.colors.primary,
-                }}
-                thumbColor={theme.colors.buttonText}
-              />
+              <ThemedSwitch value={sendToSelf} onValueChange={setSendToSelf} />
             </View>
 
             {!sendToSelf && (

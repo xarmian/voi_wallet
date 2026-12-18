@@ -1,6 +1,7 @@
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { AccountMetadata, AccountType } from '@/types/wallet';
 import type { NetworkId } from '@/types/network';
 import { useCurrentNetwork } from '@/store/networkStore';
@@ -11,7 +12,6 @@ import {
 import { getNetworkConfig } from '@/services/network/config';
 
 import { truncateAddress } from '@/services/walletconnect/utils';
-import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 
@@ -48,7 +48,6 @@ export default function AccountSelectionItem({
   onToggleSelection,
   networkIds,
 }: AccountSelectionItemProps) {
-  const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   // TASK-458: label from the last refresh's display-only rekey status; the
   // stored type is the fallback only when that is unknown. Display only:
@@ -117,16 +116,11 @@ export default function AccountSelectionItem({
 
         {/* Hidden: the row above speaks and toggles for it. A sighted tap on
           the Switch still toggles through onValueChange. */}
-        <Switch
+        <ThemedSwitch
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
           value={isSelected}
           onValueChange={() => onToggleSelection(account.id)}
-          trackColor={{
-            false: theme.colors.border,
-            true: theme.colors.primary,
-          }}
-          thumbColor={theme.colors.buttonText}
         />
       </TouchableOpacity>
     </GlassSurface>

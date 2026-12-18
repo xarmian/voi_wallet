@@ -10,8 +10,8 @@ import {
   TouchableOpacity,
   Alert,
   TextInput,
-  Switch,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -23,7 +23,6 @@ import UniversalHeader from '@/components/common/UniversalHeader';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 
 type SecuritySettingsScreenNavigationProp =
@@ -63,7 +62,6 @@ const TIMEOUT_OPTIONS: TimeoutOption[] = [
 export default function SecuritySettingsScreen() {
   const navigation = useNavigation<SecuritySettingsScreenNavigationProp>();
   const { authState, enableBiometrics, updateTimeoutSetting } = useAuth();
-  const { theme } = useTheme();
   const themeColors = useThemeColors();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
@@ -276,16 +274,11 @@ export default function SecuritySettingsScreen() {
             >
               Biometric Authentication
             </Text>
-            <Switch
+            <ThemedSwitch
               hitSlop={8}
               value={authState.biometricEnabled}
               onValueChange={handleBiometricToggle}
               disabled={!isBiometricAvailable}
-              trackColor={{
-                false: theme.colors.border,
-                true: theme.colors.primary,
-              }}
-              thumbColor={theme.colors.buttonText}
             />
           </View>
         </GlassSurface>

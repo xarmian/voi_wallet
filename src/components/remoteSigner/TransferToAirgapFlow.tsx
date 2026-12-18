@@ -13,6 +13,7 @@
  * 7. Convert account to REMOTE_SIGNER type
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
@@ -368,15 +369,7 @@ export function TransferToAirgapFlow({
                 Transfer Account to Airgap Device
               </Text>
 
-              <View
-                style={[
-                  styles.warningBox,
-                  {
-                    backgroundColor: `${theme.colors.warning}15`,
-                    borderColor: theme.colors.warning,
-                  },
-                ]}
-              >
+              <NoticeSurface tone="warning" style={styles.warningBox}>
                 <Ionicons
                   name="shield-checkmark"
                   size={24}
@@ -389,7 +382,7 @@ export function TransferToAirgapFlow({
                   your airgap device while it&apos;s in airplane mode. This
                   feature is provided for convenience only.
                 </Text>
-              </View>
+              </NoticeSurface>
 
               <GlassSurface level={2} style={styles.disclaimerPoints}>
                 <View style={styles.disclaimerPoint}>
@@ -665,21 +658,13 @@ export function TransferToAirgapFlow({
               transactions.
             </Text>
 
-            <View
-              style={[
-                styles.dangerBox,
-                {
-                  backgroundColor: `${theme.colors.error}15`,
-                  borderColor: theme.colors.error,
-                },
-              ]}
-            >
+            <NoticeSurface tone="danger" style={styles.dangerBox}>
               <Ionicons name="warning" size={24} color={theme.colors.error} />
               <Text style={[styles.dangerText, { color: theme.colors.error }]}>
                 Proceeding will permanently remove the private key from this
                 device. This cannot be undone.
               </Text>
-            </View>
+            </NoticeSurface>
 
             <TouchableOpacity
               style={[
@@ -975,7 +960,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     padding: 16,
     borderRadius: 18,
-    borderWidth: 2,
     gap: 12,
   },
   warningText: {
@@ -1100,7 +1084,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     padding: 16,
     borderRadius: 18,
-    borderWidth: 2,
     gap: 12,
     marginTop: 8,
   },

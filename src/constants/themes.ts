@@ -29,6 +29,7 @@ export interface TypographyStyle {
 
 export interface GlassLevel {
   fill: string;
+  solidFill: string;
   border: string;
   highlight: string;
   specular: string;
@@ -42,6 +43,7 @@ export interface Theme {
     horizon: string;
     base: string;
     sun: string;
+    sunOpacity: number;
     halo: string;
     far: string;
     near: string;
@@ -92,6 +94,7 @@ export interface Theme {
     inputBorder: string;
     buttonBackground: string;
     buttonText: string;
+    switchTrackOff: string;
     buttonHighlight: string;
     /** Gold of a favorite star; the same in both modes. */
     favorite: string;
@@ -129,6 +132,7 @@ export interface Theme {
     successLight: string;
     warningLight: string;
     errorLight: string;
+    dangerLight: string;
     // Disabled/inert control state (neutral)
     disabled: string;
   };
@@ -353,9 +357,9 @@ const lightEdge = {
   specular: '#ffffff54',
 };
 const lightGlass = {
-  1: { ...lightEdge, fill: '#f8fbffad', blur: 10 },
-  2: { ...lightEdge, fill: '#f9fcffda', blur: 19 },
-  3: { ...lightEdge, fill: '#f3f8ffed', blur: 28 },
+  1: { ...lightEdge, fill: '#f8fbffad', solidFill: '#f8fbffe6', blur: 10 },
+  2: { ...lightEdge, fill: '#f9fcffda', solidFill: '#f9fcfff2', blur: 19 },
+  3: { ...lightEdge, fill: '#f3f8ffed', solidFill: '#f3f8fff7', blur: 28 },
 };
 const darkEdge = {
   border: '#bddeff36',
@@ -363,9 +367,9 @@ const darkEdge = {
   specular: '#b2d6ff12',
 };
 const darkGlass = {
-  1: { ...darkEdge, fill: '#182c53c3', blur: 10 },
-  2: { ...darkEdge, fill: '#122342df', blur: 19 },
-  3: { ...darkEdge, fill: '#11213df2', blur: 28 },
+  1: { ...darkEdge, fill: '#182c53c3', solidFill: '#182c53eb', blur: 10 },
+  2: { ...darkEdge, fill: '#122342df', solidFill: '#122342f5', blur: 19 },
+  3: { ...darkEdge, fill: '#11213df2', solidFill: '#11213dfa', blur: 28 },
 };
 
 export const lightTheme: Theme = {
@@ -378,6 +382,7 @@ export const lightTheme: Theme = {
     horizon: '#fdf2df',
     base: '#dbeaff',
     sun: '#fffce6',
+    sunOpacity: 1,
     halo: '#ffdf97',
     far: '#b1adea',
     near: '#708bdb',
@@ -415,6 +420,7 @@ export const lightTheme: Theme = {
     inputBorder: '#203f7420',
     buttonBackground: '#244bd6',
     buttonText: '#ffffff',
+    switchTrackOff: '#71819f',
     buttonHighlight: '#ffffff5c',
     favorite: '#FFA500',
     appCall: '#8B5CF6',
@@ -432,6 +438,7 @@ export const lightTheme: Theme = {
     successLight: '#05684f24',
     warningLight: '#80390124',
     errorLight: '#a91b3824',
+    dangerLight: '#a91b3824',
     glowSuccess: '#05684f55',
     glowError: '#a91b3855',
     disabled: '#0e20451a',
@@ -476,6 +483,7 @@ export const darkTheme: Theme = {
     horizon: '#394d95',
     base: '#0c1833',
     sun: '#d7f5ff',
+    sunOpacity: 0.35,
     halo: '#749fff',
     far: '#5d65b4',
     near: '#38478c',
@@ -513,6 +521,7 @@ export const darkTheme: Theme = {
     inputBorder: '#bddeff29',
     buttonBackground: '#315be0',
     buttonText: '#ffffff',
+    switchTrackOff: '#6a7da8',
     buttonHighlight: '#ffffff5c',
     favorite: '#FFA500',
     appCall: '#8B5CF6',
@@ -530,6 +539,7 @@ export const darkTheme: Theme = {
     successLight: '#69ecc124',
     warningLight: '#ffbf7724',
     errorLight: '#ffadbc24',
+    dangerLight: '#ff2a4a4d',
     glowSuccess: '#69ecc155',
     glowError: '#ffadbc55',
     disabled: '#f5f8ff1a',

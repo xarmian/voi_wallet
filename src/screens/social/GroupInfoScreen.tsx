@@ -13,7 +13,8 @@ import {
   useGroupBalance,
   voi,
 } from './useGroupProposals';
-import { Alert, View, Text, Switch } from 'react-native';
+import { Alert, View, Text } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -244,7 +245,7 @@ function GroupInfo({ group, address, ready }: GroupProps) {
             {data.membership !== 'removed' && (
               <GlassSurface level={2} style={[styles.section, styles.row]}>
                 <Text style={[styles.name, styles.expand]}>Notifications</Text>
-                <Switch
+                <ThemedSwitch
                   accessibilityRole="switch"
                   accessibilityLabel="Notifications"
                   value={!data.muted}

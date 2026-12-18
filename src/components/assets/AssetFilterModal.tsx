@@ -6,13 +6,13 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  Switch,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { Ionicons } from '@/components/common/Ionicons';
 import { GlassSheet } from '@/components/common/GlassSheet';
-import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { AssetSortBy, AssetSortOrder } from '@/utils/assetFilterStorage';
 
@@ -40,7 +40,6 @@ export default function AssetFilterModal({
   onReset,
 }: AssetFilterModalProps) {
   const styles = useThemedStyles(createStyles);
-  const themeColors = useThemeColors();
 
   const [sortBy, setSortBy] = useState<AssetSortBy>(currentSettings.sortBy);
   const [sortOrder, setSortOrder] = useState<AssetSortOrder>(
@@ -212,14 +211,9 @@ export default function AssetFilterModal({
                   Always show VOI and ALGO at the top of the list
                 </Text>
               </View>
-              <Switch
+              <ThemedSwitch
                 value={nativeTokensFirst}
                 onValueChange={setNativeTokensFirst}
-                trackColor={{
-                  false: themeColors.border,
-                  true: themeColors.primary,
-                }}
-                thumbColor={themeColors.buttonText}
               />
             </View>
           </View>

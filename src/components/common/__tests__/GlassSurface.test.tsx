@@ -175,3 +175,22 @@ it.each([
     view.queryAllByTestId('blur', { includeHiddenElements: true })
   ).toHaveLength(count);
 });
+
+it('uses solid glass only for unblurred Android surfaces without a custom fill', async () => {
+  const material = lightTheme.glassLevels[2];
+  async function paintedFill(os: 'ios' | 'android', fill?: string) {
+    jest.replaceProperty(Platform, 'OS', os);
+    const { container } = await render(<GlassSurface level={2} fill={fill} />);
+    const [paint] = container.queryAll(
+      (node) =>
+        StyleSheet.flatten(node.props.style)?.borderColor === material.border
+    );
+    return StyleSheet.flatten(paint.props.style).backgroundColor;
+  }
+
+  expect(await paintedFill('android')).toBe(material.solidFill);
+  expect(await paintedFill('android', lightTheme.colors.surface)).toBe(
+    lightTheme.colors.surface
+  );
+  expect(await paintedFill('ios')).toBe(material.fill);
+});

@@ -14,7 +14,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -41,7 +42,6 @@ import {
 import { useSignBuiltGroup } from '@/components/signing/useSignBuiltGroup';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { NetworkService } from '@/services/network';
@@ -114,7 +114,6 @@ interface Review {
 function WithdrawStake() {
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
-  const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { networkId } = route.params;
@@ -439,15 +438,13 @@ function WithdrawStake() {
             <SummaryRow label="Pool minimum" value={format(minEntryStake)} />
             <View style={styles.allRow}>
               <Text style={styles.label}>Withdraw all</Text>
-              <Switch
-                thumbColor={theme.colors.buttonText}
+              <ThemedSwitch
                 value={all}
                 onValueChange={(value) => {
                   setAll(value);
                   setError(null);
                 }}
                 accessibilityLabel="Withdraw all"
-                trackColor={{ true: theme.colors.primary }}
                 disabled={phase !== 'edit'}
               />
             </View>

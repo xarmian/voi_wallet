@@ -1,3 +1,4 @@
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { activateApproval } from './helpers/activateApproval';
 import { chainIdFor, NETWORK_CONFIGURATIONS } from '@/services/network/config';
 jest.mock('@react-native-async-storage/async-storage', () =>
@@ -747,7 +748,6 @@ it.each(['Network', 'Transaction Summary', 'Signing Accounts', 'Reject'])(
 
 it('keeps the warning tint on the review warning instead of the glass fill', async () => {
   const { lightTheme } = require('@/constants/themes');
-  const { GlassSurface } = require('@/components/common/GlassSurface');
   const a = makeAccount('warning-tint').addr;
   mockAccounts = [walletAccount('Alpha', a)];
   mockRoutes[a] = { kind: 'software', signingAddress: a };
@@ -761,16 +761,11 @@ it('keeps the warning tint on the review warning instead of the glass fill', asy
   const warning = await screen.findByText(
     /Carefully review all transaction details/
   );
-  const style = StyleSheet.flatten(warning.parent!.props.style);
-  expect(style.backgroundColor).toBe(lightTheme.colors.warningLight);
-  // A glass surface paints its fill over the tint, so the warning must not
-  // sit inside one.
-  let fiber = (warning as unknown as { unstable_fiber: FiberLike | null })
-    .unstable_fiber;
-  while (fiber) {
-    expect(fiber.elementType).not.toBe(GlassSurface);
-    fiber = fiber.return;
-  }
+  expectNoticeSurface(
+    warning.parent!,
+    lightTheme.colors.warning,
+    lightTheme.colors.warningLight
+  );
 });
 
 describe('UniversalTransactionSigningScreen — reject button', () => {
