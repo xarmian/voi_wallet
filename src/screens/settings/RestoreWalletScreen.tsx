@@ -1,3 +1,4 @@
+import { GlassBanner } from '@/components/common/GlassBanner';
 import { GlassButton } from '@/components/common/GlassButton';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
@@ -623,17 +624,17 @@ export default function RestoreWalletScreen() {
         </GlassCard>
 
         {/* What restore does: it only adds */}
-        <View style={styles.warningContainer}>
+        <GlassBanner style={styles.restoreNotice}>
           <Ionicons
             name="information-circle"
             size={20}
             color={colors.primaryDark}
           />
-          <Text style={styles.warningText}>
+          <Text style={styles.restoreNoticeText}>
             {RESTORE_ADDS_TEXT}
             {deviceAccountCount > 0 ? ` ${SETTINGS_STAY_TEXT}` : ''}
           </Text>
-        </View>
+        </GlassBanner>
 
         {/* Selected File Info */}
         {selectedFile && backupInfo && (
@@ -864,17 +865,12 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
       lineHeight: 20,
     },
-    warningContainer: {
+    restoreNotice: {
       flexDirection: 'row',
       alignItems: 'flex-start',
-      backgroundColor: theme.colors.errorLight,
-      padding: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.error,
     },
-    warningText: {
+    restoreNoticeText: {
       flex: 1,
       marginLeft: theme.spacing.sm,
       fontSize: 13,

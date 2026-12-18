@@ -4,10 +4,11 @@
 // PIN it has and ends with the accounts-only line.
 
 import React from 'react';
-import { Alert, AppState } from 'react-native';
+import { Alert, AppState, StyleSheet } from 'react-native';
 import algosdk from 'algosdk';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import RestoreWalletScreen from '../RestoreWalletScreen';
+import { lightTheme } from '@/constants/themes';
 import { BackupError, BackupService } from '@/services/backup';
 import {
   NOT_FRESH_LINE,
@@ -99,10 +100,6 @@ jest.mock('@/store/remoteSignerStore', () => ({
 }));
 const mockReloadAsync = jest.fn(async () => {});
 jest.mock('expo-updates', () => ({ reloadAsync: () => mockReloadAsync() }));
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
-  useThemeColors: () => ({}),
-}));
 jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }));
 jest.mock('@/components/common/GlassCard', () => ({
   GlassCard: ({ children }: { children: React.ReactNode }) => children,
@@ -315,6 +312,21 @@ describe('restore screen landings', () => {
 });
 
 describe('restore screen words', () => {
+  it('presents the restore explanation on level-2 glass without an error stripe', async () => {
+    const view = await render(<RestoreWalletScreen />);
+    const notice = view.getByText(RESTORE_ADDS_TEXT).parent!;
+    const style = StyleSheet.flatten(notice.props.style);
+    expect(style).not.toHaveProperty('borderLeftWidth');
+    expect(style.backgroundColor).not.toBe(lightTheme.colors.errorLight);
+    expect(
+      notice.queryAll(
+        (node) =>
+          StyleSheet.flatten(node.props.style)?.backgroundColor ===
+          lightTheme.glassLevels[2].fill
+      )
+    ).toHaveLength(1);
+  });
+
   it('says restore only adds, and adds the settings line only on a wallet with accounts', async () => {
     mockAccountCount = 0;
     const empty = await render(<RestoreWalletScreen />);
