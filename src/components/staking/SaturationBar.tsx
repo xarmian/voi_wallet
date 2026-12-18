@@ -6,7 +6,7 @@ import { Theme } from '@/constants/themes';
 
 /**
  * Stake against the saturation level. Full width is saturated; past it the
- * bar turns to the warning colour.
+ * bar turns to the warning color.
  */
 export function SaturationBar({ bps }: { bps: bigint }) {
   const styles = useThemedStyles(createStyles);
@@ -36,10 +36,10 @@ export function SaturationBar({ bps }: { bps: bigint }) {
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     track: {
-      height: 4,
-      borderRadius: 2,
-      backgroundColor: theme.colors.surfaceVariant,
+      height: 6,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.colors.disabled,
       overflow: 'hidden',
     },
-    fill: { height: 4, borderRadius: 2 },
+    fill: { height: 6, borderRadius: theme.borderRadius.pill },
   });

@@ -5,7 +5,8 @@
  * figures wrap rather than truncate.
  */
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { ValidatorRow } from '../ValidatorRow';
+import { Platform, StyleSheet } from 'react-native';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { ALGO, validatorWith } from '@/services/reti/__tests__/ruleFixtures';
 import { StakeGroupCard } from '../StakeGroupCard';
@@ -202,5 +203,42 @@ it.each([
     expect(fontSize).toBe(13);
     expect(color).toBeTruthy();
     expect(rest).toStrictEqual(flex);
+  }
+);
+
+jest.mock('expo-blur', () => ({
+  BlurView: () =>
+    require('react').createElement(require('react-native').View, {
+      testID: 'blur',
+    }),
+}));
+
+it.each(['validator', 'stake group'])(
+  'mounts no blur in a repeated iOS %s including pool actions',
+  async (kind) => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    try {
+      const view =
+        kind === 'validator'
+          ? await render(
+              <ValidatorRow
+                validator={validatorWith([[2000n * ALGO]])}
+                name="Validator"
+                constraints={null}
+                nativeToken="ALGO"
+                nowSeconds={0n}
+                onPress={jest.fn()}
+              />
+            )
+          : await card(groupWith(TOKEN, 250n));
+      expect(
+        view.getByText(kind === 'validator' ? 'Validator' : 'Withdraw')
+      ).toBeVisible();
+      expect(
+        view.queryAllByTestId('blur', { includeHiddenElements: true })
+      ).toHaveLength(0);
+    } finally {
+      jest.restoreAllMocks();
+    }
   }
 );

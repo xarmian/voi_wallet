@@ -47,7 +47,9 @@ export const ValidatorRow = memo(function ValidatorRow({
   const minimum = `${formatBaseUnits(validator.config.minEntryStake, 6, 2, locale)} ${nativeToken}`;
   return (
     <GlassCard
-      variant="light"
+      variant="medium"
+      noBlur
+      animated={false}
       padding="md"
       style={styles.card}
       onPress={() => onPress(validator)}
@@ -56,9 +58,7 @@ export const ValidatorRow = memo(function ValidatorRow({
       testID={`validator-row-${validator.id}`}
     >
       <View style={styles.header}>
-        <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
-          {title}
-        </Text>
+        <Text style={styles.title}>{title}</Text>
         {name ? (
           <Text style={styles.id}>#{validator.id.toString()}</Text>
         ) : null}
@@ -70,7 +70,7 @@ export const ValidatorRow = memo(function ValidatorRow({
         <Text
           style={styles.figure}
           numberOfLines={figureLines}
-          maxFontSizeMultiplier={wordFit(minimum, 13)}
+          maxFontSizeMultiplier={wordFit(minimum, styles.figure.fontSize)}
         >
           Min <Text style={styles.value}>{minimum}</Text>
         </Text>
@@ -102,27 +102,28 @@ export const ValidatorRow = memo(function ValidatorRow({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    card: { marginBottom: theme.spacing.sm },
+    card: { marginBottom: theme.spacing.md, ...theme.shadows.sm },
     header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    title: {
-      flex: 1,
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.text,
+    title: { flex: 1, ...theme.typography.heading3, color: theme.colors.text },
+    id: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textMuted,
     },
-    id: { fontSize: 12, color: theme.colors.textMuted },
     figures: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginTop: 6,
-      gap: 12,
+      marginTop: theme.spacing.sm,
+      gap: theme.spacing.sm,
     },
-    // Above the default text size the minimum moves below a commission it
-    // doesn't fit beside, instead of both truncating.
-    figuresWrapped: { flexWrap: 'wrap', rowGap: 2 },
-    figure: { flexShrink: 1, fontSize: 13, color: theme.colors.textSecondary },
+    figuresWrapped: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 2 },
+    figure: {
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+    },
     value: { color: theme.colors.text, fontWeight: '600' },
-    saturation: { marginTop: 8, gap: 4 },
-    saturationText: { fontSize: 11, color: theme.colors.textMuted },
+    saturation: { marginTop: theme.spacing.md, gap: theme.spacing.sm },
+    saturationText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textMuted,
+    },
     badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
   });

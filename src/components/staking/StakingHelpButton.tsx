@@ -16,7 +16,17 @@ export function StakingHelpButton() {
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
   return (
     <TouchableOpacity
-      style={{ padding: theme.spacing.xs }}
+      style={{
+        minWidth: 44,
+        minHeight: 44,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: theme.glassLevels[2].fill,
+        borderRadius: theme.borderRadius.pill,
+        borderWidth: 1,
+        borderColor: theme.glassLevels[2].border,
+        borderTopColor: theme.glassLevels[2].highlight,
+      }}
       onPress={() => navigation.navigate('StakingHelp')}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       accessibilityRole="button"
@@ -25,7 +35,7 @@ export function StakingHelpButton() {
       <Ionicons
         name="help-circle-outline"
         size={26}
-        color={theme.colors.primary}
+        color={theme.colors.primaryDark}
       />
     </TouchableOpacity>
   );

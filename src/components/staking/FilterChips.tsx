@@ -149,22 +149,28 @@ export function FilterChips({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     row: {
-      paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.xs,
       gap: 8,
     },
     chip: {
       borderRadius: theme.borderRadius.pill,
       borderWidth: 1,
-      borderColor: theme.colors.border,
-      backgroundColor: theme.colors.surface,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      backgroundColor: theme.glassLevels[2].fill,
+      minHeight: 44,
+      justifyContent: 'center',
       paddingHorizontal: 12,
       paddingVertical: 6,
     },
     chipActive: {
       borderColor: theme.colors.primary,
-      backgroundColor: theme.colors.primaryLight,
+      backgroundColor: theme.colors.primary,
+      borderTopColor: theme.colors.buttonHighlight,
     },
-    chipText: { fontSize: 13, color: theme.colors.textSecondary },
-    chipTextActive: { color: theme.colors.primary, fontWeight: '600' },
+    chipText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+    },
+    chipTextActive: { color: theme.colors.buttonText, fontWeight: '600' },
   });

@@ -5,6 +5,8 @@
  * group is built for a verified pool, summarised from its bytes, then
  * signed and submitted.
  */
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
   useCallback,
   useEffect,
@@ -13,7 +15,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -111,6 +113,7 @@ interface Review {
 
 function ClaimStakeReward() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { networkId } = route.params;
@@ -305,7 +308,7 @@ function ClaimStakeReward() {
       : `${value.toString()} base units`;
 
   const renderReview = (r: Review) => (
-    <GlassCard variant="light" padding="md" style={styles.card}>
+    <GlassCard variant="medium" padding="md" style={styles.card}>
       <Text style={styles.cardTitle} accessibilityRole="header">
         Summary
       </Text>
@@ -362,6 +365,7 @@ function ClaimStakeReward() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
+        scrollY={scrollY}
         title={TITLE}
         subtitle={
           key ? `Validator #${key.validatorId} · pool ${key.poolId}` : undefined
@@ -371,11 +375,15 @@ function ClaimStakeReward() {
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
       />
-      <ScrollView contentContainerStyle={styles.content}>
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        contentContainerStyle={styles.content}
+      >
         {phase === 'review' && review ? (
           renderReview(review)
         ) : (
-          <GlassCard variant="light" padding="md" style={styles.card}>
+          <GlassCard variant="medium" padding="md" style={styles.card}>
             <SummaryRow
               label="Pending reward token"
               value={info ? tokenText(info.rewardTokenBalance) : '—'}
@@ -408,7 +416,7 @@ function ClaimStakeReward() {
             </View>
           </GlassCard>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </SafeAreaView>
   );
 }
@@ -419,17 +427,25 @@ const createStyles = (theme: Theme) =>
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     card: { marginBottom: theme.spacing.md, gap: 4 },
     cardTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      marginBottom: 4,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
+      paddingBottom: theme.spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
     note: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       textAlign: 'right',
     },
-    error: { fontSize: 13, color: theme.colors.error, marginTop: 8 },
+    error: {
+      ...theme.typography.body,
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.errorLight,
+      borderRadius: theme.borderRadius.md,
+      color: theme.colors.error,
+      marginTop: 8,
+    },
     actions: { gap: 8, marginTop: theme.spacing.md },
   });

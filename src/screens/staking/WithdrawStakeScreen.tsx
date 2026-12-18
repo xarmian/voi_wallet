@@ -3,6 +3,8 @@
  * at least the pool's minimum. The group is built from fresh reads for a
  * verified pool, summarised from its bytes, then signed and submitted.
  */
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
   useCallback,
   useEffect,
@@ -11,7 +13,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -110,6 +112,7 @@ interface Review {
 
 function WithdrawStake() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -341,7 +344,7 @@ function WithdrawStake() {
       : `${value.toString()} base units`;
 
   const renderReview = (r: Review) => (
-    <GlassCard variant="light" padding="md" style={styles.card}>
+    <GlassCard variant="medium" padding="md" style={styles.card}>
       <Text style={styles.cardTitle} accessibilityRole="header">
         Summary
       </Text>
@@ -408,6 +411,7 @@ function WithdrawStake() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
+        scrollY={scrollY}
         title="Withdraw"
         subtitle={
           key ? `Validator #${key.validatorId} · pool ${key.poolId}` : undefined
@@ -417,14 +421,16 @@ function WithdrawStake() {
         showAccountSelector={false}
         onAccountSelectorPress={() => {}}
       />
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
         {phase === 'review' && review ? (
           renderReview(review)
         ) : (
-          <GlassCard variant="light" padding="md" style={styles.card}>
+          <GlassCard variant="medium" padding="md" style={styles.card}>
             <SummaryRow
               label="Staked in this pool"
               value={info ? format(info.balance) : '—'}
@@ -433,6 +439,7 @@ function WithdrawStake() {
             <View style={styles.allRow}>
               <Text style={styles.label}>Withdraw all</Text>
               <Switch
+                thumbColor={theme.colors.buttonText}
                 value={all}
                 onValueChange={(value) => {
                   setAll(value);
@@ -458,7 +465,7 @@ function WithdrawStake() {
                   <View style={styles.maxRow}>
                     <GlassButton
                       label="Max"
-                      size="sm"
+                      size="md"
                       variant="secondary"
                       // Max is all: the balance grows with each reward
                       // payout, so a fixed amount could leave a remainder.
@@ -495,7 +502,7 @@ function WithdrawStake() {
             </View>
           </GlassCard>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </SafeAreaView>
   );
 }
@@ -506,20 +513,36 @@ const createStyles = (theme: Theme) =>
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     card: { marginBottom: theme.spacing.md, gap: 4 },
     cardTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      marginBottom: 4,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
+      paddingBottom: theme.spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
-    label: { fontSize: 14, color: theme.colors.textSecondary },
+    label: {
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+    },
     allRow: {
+      minHeight: 52,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      marginBottom: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 6,
     },
     maxRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8 },
-    error: { fontSize: 13, color: theme.colors.error, marginTop: 8 },
+    error: {
+      ...theme.typography.body,
+      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.errorLight,
+      borderRadius: theme.borderRadius.md,
+      color: theme.colors.error,
+      marginTop: 8,
+    },
     actions: { gap: 8, marginTop: theme.spacing.md },
   });
