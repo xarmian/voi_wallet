@@ -1,4 +1,5 @@
 import {
+  TabBarForm,
   TabBarKeyboardSpacer,
   useTabBarLayout,
 } from '@/components/navigation/TabBarInsets';
@@ -1238,7 +1239,7 @@ export default function RekeyAccountScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title="Rekey Account"
@@ -2053,7 +2054,7 @@ export default function RekeyAccountScreen() {
             onCancel={() => setShowVerificationFlow(false)}
           />
         )}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }

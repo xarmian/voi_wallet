@@ -22,15 +22,13 @@ import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import {
+  TabBarForm,
   TabBarKeyboardSpacer,
   useTabBarLayout,
 } from '@/components/navigation/TabBarInsets';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -254,7 +252,7 @@ export default function CustomNetworkFormScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title={isEdit ? 'Edit network' : 'Add network'}
@@ -369,7 +367,7 @@ export default function CustomNetworkFormScreen() {
           </GlassSurface>
         )}
         {showFooter && <TabBarKeyboardSpacer />}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }
@@ -380,7 +378,6 @@ const createStyles = (
   footerShown: boolean
 ) =>
   StyleSheet.create({
-    container: { flex: 1 },
     content: {
       padding: 16,
       // With the footer showing, it carries the bottom inset instead.

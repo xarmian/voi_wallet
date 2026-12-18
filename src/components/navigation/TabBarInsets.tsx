@@ -7,46 +7,44 @@ import React, {
 } from 'react';
 import {
   Keyboard,
+  KeyboardAvoidingView,
   Platform,
   StyleSheet,
+  View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import Animated, {
-  useAnimatedKeyboard,
-  useAnimatedStyle,
-} from 'react-native-reanimated';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { tabBarHeight } from './tabBarGeometry';
 
 // A screen may also be opened outside the tabs, for example during onboarding.
 const Inset = createContext<number | undefined>(undefined);
-const BarHeight = createContext(0);
 
 export function TabBarInsets({
   bottom,
   children,
 }: React.PropsWithChildren<{ bottom: number }>) {
-  const [typing, setTyping] = useState(() => Keyboard.isVisible?.() ?? false);
+  // Android resizes the whole window, carrying the tab bar and FAB with it.
+  const [typing, setTyping] = useState(
+    () => Platform.OS === 'ios' && Keyboard.isVisible()
+  );
   useEffect(() => {
-    const ios = Platform.OS === 'ios';
-    const show = Keyboard.addListener(
-      ios ? 'keyboardWillShow' : 'keyboardDidShow',
-      () => setTyping(true)
+    if (Platform.OS !== 'ios') return;
+    const show = Keyboard.addListener('keyboardWillShow', () =>
+      setTyping(true)
     );
-    const hide = Keyboard.addListener(
-      ios ? 'keyboardWillHide' : 'keyboardDidHide',
-      () => setTyping(false)
+    const hide = Keyboard.addListener('keyboardWillHide', () =>
+      setTyping(false)
     );
     return () => {
       show.remove();
       hide.remove();
     };
   }, []);
-  const height = tabBarHeight(bottom);
   return (
-    <BarHeight.Provider value={height}>
-      <Inset.Provider value={typing ? 0 : height}>{children}</Inset.Provider>
-    </BarHeight.Provider>
+    <Inset.Provider value={typing ? 0 : tabBarHeight(bottom)}>
+      {children}
+    </Inset.Provider>
   );
 }
 
@@ -54,20 +52,29 @@ export function useTabBarInset() {
   return useContext(Inset) ?? 0;
 }
 
-// Fixed controls follow one moving edge. The keyboard covers the bar as it
-// rises, so a late visibility event must never add or remove a second gap.
 export function TabBarKeyboardSpacer() {
-  const height = useContext(BarHeight);
-  return height ? <KeyboardSpacer barHeight={height} /> : null;
+  const height = useTabBarInset();
+  return <View testID="tab-keyboard-spacer" style={{ height }} />;
 }
 
-function KeyboardSpacer({ barHeight }: { barHeight: number }) {
-  const { height } = useAnimatedKeyboard();
-  const style = useAnimatedStyle(() => ({
-    height: Math.max(barHeight, height.value),
-  }));
-  return <Animated.View testID="tab-keyboard-spacer" style={style} />;
+// Forms with fixed footers need local keyboard avoidance when iOS hides the bar.
+export function TabBarForm({ children }: React.PropsWithChildren) {
+  const inTabs = useContext(Inset) !== undefined;
+  const form = (
+    <SafeAreaView style={styles.fill} edges={['top']}>
+      {children}
+    </SafeAreaView>
+  );
+  return Platform.OS === 'ios' && inTabs ? (
+    <KeyboardAvoidingView style={styles.fill} behavior="padding">
+      {form}
+    </KeyboardAvoidingView>
+  ) : (
+    form
+  );
 }
+
+const styles = StyleSheet.create({ fill: { flex: 1 } });
 
 /** Extend scroll content under the pill, or lift a fixed control clear of it. */
 export function useTabBarLayout() {

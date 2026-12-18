@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   DeviceEventEmitter,
+  Keyboard,
   Platform,
   StyleSheet,
   Text,
@@ -8,7 +9,7 @@ import {
 } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
-import { TabBarInsets, useTabBarLayout } from '../TabBarInsets';
+import { TabBarInsets, useTabBarInset, useTabBarLayout } from '../TabBarInsets';
 import { GlassTabBar } from '../GlassTabBar';
 import {
   PILL_PADDING,
@@ -101,36 +102,66 @@ it.each([false, true])(
   }
 );
 
-it('gives a screen the full pill and bottom gap as its content inset', async () => {
-  function Screen() {
-    return <View testID="content" style={useTabBarLayout().content()} />;
+function TabScreen() {
+  const height = useTabBarInset();
+  const layout = useTabBarLayout();
+  return (
+    <>
+      <View testID="content" style={layout.content()} />
+      {height > 0 && tabs()}
+    </>
+  );
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+it.each(['android', 'ios'] as const)(
+  'keeps the content inset in sync with the tab bar on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+    await render(
+      <TabBarInsets bottom={bottom}>
+        <TabScreen />
+      </TabBarInsets>
+    );
+    const bar = screen.getByTestId('glass-tab-bar');
+    const gap = StyleSheet.flatten(bar.props.style).paddingBottom;
+    const height = TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap;
+    const contentInset = () =>
+      StyleSheet.flatten(screen.getByTestId('content').props.style)
+        ?.paddingBottom ?? 0;
+    expect(contentInset()).toBe(height);
+
+    const ios = os === 'ios';
+    await act(async () => {
+      DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {});
+    });
+    expect(contentInset()).toBe(ios ? 0 : height);
+    expect(screen.queryByTestId('glass-tab-bar')).toBe(ios ? null : bar);
+
+    await act(async () => {
+      DeviceEventEmitter.emit(ios ? 'keyboardWillHide' : 'keyboardDidHide', {});
+    });
+    expect(contentInset()).toBe(height);
+    if (ios) expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
+    else expect(screen.getByTestId('glass-tab-bar')).toBe(bar);
   }
+);
+
+it('ignores an already visible Android keyboard without subscribing', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+  const listen = jest.spyOn(Keyboard, 'addListener');
   await render(
     <TabBarInsets bottom={bottom}>
-      <Screen />
-      {tabs()}
+      <TabScreen />
     </TabBarInsets>
   );
-  const gap = StyleSheet.flatten(
-    screen.getByTestId('glass-tab-bar').props.style
-  ).paddingBottom;
-  expect(screen.getByTestId('content')).toHaveStyle({
-    paddingBottom: TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap,
-  });
-  const ios = Platform.OS === 'ios';
-  await act(async () => {
-    DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {});
-  });
-  expect(
-    StyleSheet.flatten(screen.getByTestId('content').props.style)
-      ?.paddingBottom ?? 0
-  ).toBe(0);
-  await act(async () => {
-    DeviceEventEmitter.emit(ios ? 'keyboardWillHide' : 'keyboardDidHide', {});
-  });
-  expect(screen.getByTestId('content')).toHaveStyle({
-    paddingBottom: TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap,
-  });
+  expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
+  expect(listen).not.toHaveBeenCalled();
 });
 
 it('fits the enlarged label below a 24-point icon', () => {

@@ -5,14 +5,18 @@
  * network can't be edited at all.
  */
 import React from 'react';
-import { Alert, DeviceEventEmitter, Platform, StyleSheet } from 'react-native';
+import {
+  Alert,
+  DeviceEventEmitter,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+} from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 
-let mockKeyboardHeight = 0;
-jest.mock('react-native-reanimated', () => ({
-  ...require('react-native-reanimated/mock'),
-  useAnimatedKeyboard: () => ({ height: { value: mockKeyboardHeight } }),
-}));
+jest.mock('react-native-reanimated', () =>
+  require('react-native-reanimated/mock')
+);
 
 let mockParams: { networkId?: string } | undefined;
 const mockNavigation = {
@@ -69,7 +73,6 @@ const PRIVACY =
   "This node will see this wallet's addresses and balances on this network.";
 
 beforeEach(() => {
-  mockKeyboardHeight = 0;
   mockParams = undefined;
   mockCurrentNetwork = 'voi-mainnet';
   mockInsets = { top: 0, bottom: 0, left: 0, right: 0 };
@@ -330,46 +333,46 @@ describe('primary action stays on screen', () => {
   });
 
   it.each(['android', 'ios'] as const)(
-    'keeps the footer flush with the keyboard in a tab on %s',
+    'reserves only the visible tab bar below the footer on %s',
     async (os) => {
       jest.replaceProperty(Platform, 'OS', os);
       mockInsets.bottom = 34;
-      const form = () => (
+      const avoidingView = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+      const view = await render(
         <TabBarInsets bottom={34}>
           <CustomNetworkFormScreen />
         </TabBarInsets>
       );
-      const view = await render(form());
-      const event = async (name: string) => {
-        await act(async () => {
-          DeviceEventEmitter.emit(name, {
-            endCoordinates: { height: mockKeyboardHeight },
-          });
-        });
-      };
-      const checkFrame = async (height: number, clearance: number) => {
-        mockKeyboardHeight = height;
-        await view.rerender(form());
-        expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({
-          height: clearance,
-        });
+      const checkFooter = (height: number) => {
+        expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({ height });
         const footer = view.getByTestId('custom-network-footer');
         expect(StyleSheet.flatten(footer.props.style).marginBottom ?? 0).toBe(
           0
         );
         expect(footerPaddingBottom(view)).toBe(12);
       };
-      if (os === 'ios') await event('keyboardWillShow');
-      await checkFrame(40, 110);
-      await checkFrame(180, 180);
-      await checkFrame(320, 320);
-      await event('keyboardDidShow');
-      await checkFrame(320, 320);
-      if (os === 'ios') await event('keyboardWillHide');
-      await checkFrame(180, 180);
-      await checkFrame(0, 110);
-      await event('keyboardDidHide');
-      await checkFrame(0, 110);
+      const ios = os === 'ios';
+      checkFooter(110);
+      await act(async () => {
+        DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {
+          endCoordinates: { height: 320, screenY: 480 },
+        });
+      });
+      checkFooter(ios ? 0 : 110);
+      if (ios) {
+        expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
+          props: { behavior: 'padding' },
+        });
+      } else {
+        expect(avoidingView).not.toHaveBeenCalled();
+      }
+      await act(async () => {
+        DeviceEventEmitter.emit(
+          ios ? 'keyboardWillHide' : 'keyboardDidHide',
+          {}
+        );
+      });
+      checkFooter(110);
     }
   );
 
@@ -377,6 +380,7 @@ describe('primary action stays on screen', () => {
     mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
     const view = await render(<CustomNetworkFormScreen />);
     expect(footerPaddingBottom(view)).toBe(46);
+    expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({ height: 0 });
   });
 
   it('REGRESSION the active network shows no footer button', async () => {
