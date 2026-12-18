@@ -5,6 +5,9 @@
  * Supports hiding tokens, viewing hidden tokens, and claiming all at once.
  */
 
+import { GlassBanner } from '@/components/common/GlassBanner';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, {
   useCallback,
   useEffect,
@@ -16,7 +19,6 @@ import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   RefreshControl,
   TouchableOpacity,
   ActivityIndicator,
@@ -85,6 +87,7 @@ export default function ClaimableTokensScreen() {
 function ClaimableTokens() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<ClaimableTokensRouteProp>();
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -346,21 +349,20 @@ function ClaimableTokens() {
         label="Claim All"
         variant="primary"
         size="sm"
+        style={styles.claimAll}
         onPress={handleClaimAll}
         icon="flash"
       />
     );
   };
 
-  // Render empty state. This screen keeps its own empty state rather than the
-  // shared ListEmptyState: it has a distinct circular icon badge.
   const renderEmptyState = useCallback(
     () => (
-      <View style={styles.emptyContainer}>
+      <GlassSurface level={2} noBlur style={styles.emptyContainer}>
         <View style={styles.emptyIconContainer}>
           <Ionicons
             name="gift-outline"
-            size={64}
+            size={44}
             color={styles.emptyIcon.color}
           />
         </View>
@@ -368,7 +370,7 @@ function ClaimableTokens() {
         <Text style={styles.emptySubtitle}>
           When someone approves tokens for you to claim, they will appear here.
         </Text>
-      </View>
+      </GlassSurface>
     ),
     [styles]
   );
@@ -376,10 +378,10 @@ function ClaimableTokens() {
   // Render loading state
   const renderLoadingState = useCallback(
     () => (
-      <View style={styles.loadingContainer}>
+      <GlassSurface level={2} noBlur style={styles.loadingContainer}>
         <ActivityIndicator size="large" color={theme.colors.primary} />
         <Text style={styles.loadingText}>Loading claimable tokens...</Text>
-      </View>
+      </GlassSurface>
     ),
     [styles, theme.colors.primary]
   );
@@ -401,18 +403,23 @@ function ClaimableTokens() {
       <>
         {/* Pending refresh indicator */}
         {isPendingRefresh && (
-          <Animated.View
-            style={[styles.pendingRefreshBanner, pulseAnimatedStyle]}
-          >
-            <ActivityIndicator size="small" color={theme.colors.primary} />
-            <Text style={styles.pendingRefreshText}>
-              Updating claim status...
-            </Text>
+          <Animated.View style={pulseAnimatedStyle}>
+            <GlassBanner noBlur style={styles.pendingRefreshBanner}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={styles.pendingRefreshText}>
+                Updating claim status...
+              </Text>
+            </GlassBanner>
           </Animated.View>
         )}
 
         {/* Summary card */}
-        <GlassCard variant="light" padding="md" style={styles.summaryCard}>
+        <GlassCard
+          variant="medium"
+          noBlur
+          padding="md"
+          style={styles.summaryCard}
+        >
           <View style={styles.summaryRow}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryValue}>{visibleCount}</Text>
@@ -463,6 +470,7 @@ function ClaimableTokens() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Claimable Tokens"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -474,7 +482,7 @@ function ClaimableTokens() {
         {/* Degraded state: at least one owner balance could not be fetched, so
             some rows show an unknown claim status rather than a real one. */}
         {hasPartialFailure && (
-          <View
+          <GlassBanner
             style={styles.degradedBanner}
             accessibilityRole="alert"
             testID="claimable-degraded-banner"
@@ -491,11 +499,12 @@ function ClaimableTokens() {
               onPress={handleRefresh}
               accessibilityRole="button"
               accessibilityLabel="Retry loading claim statuses"
+              style={styles.retryButton}
               testID="claimable-degraded-retry"
             >
               <Text style={styles.degradedRetryText}>Retry</Text>
             </TouchableOpacity>
-          </View>
+          </GlassBanner>
         )}
 
         {/* Hidden toggle */}
@@ -522,7 +531,9 @@ function ClaimableTokens() {
           </TouchableOpacity>
         )}
 
-        <FlatList
+        <Animated.FlatList
+          onScroll={onScroll}
+          scrollEventThrottle={16}
           style={styles.scrollView}
           data={displayedItems}
           renderItem={renderItem}
@@ -550,10 +561,7 @@ function ClaimableTokens() {
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={11}
-          // Intentionally left off: the list header renders a GlassCard, whose
-          // glass uses BlurView, and clipping detaches/reattaches those native
-          // views on Android (see SafeBlurView). Rows themselves use plain
-          // Views, so nothing is recycled with a live BlurView.
+          // Keep clipping off for the animated list header.
           removeClippedSubviews={false}
         />
       </SafeAreaView>
@@ -566,6 +574,7 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
     },
+    claimAll: { minHeight: 44 },
     scrollView: {
       flex: 1,
     },
@@ -579,6 +588,11 @@ const createStyles = (theme: Theme) =>
       padding: 16,
     },
     hiddenToggle: {
+      minHeight: 44,
+      alignSelf: 'center',
+      marginTop: theme.spacing.sm,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.xl,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -593,7 +607,8 @@ const createStyles = (theme: Theme) =>
     degradedBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.warningLight,
+      borderLeftWidth: 3,
+      borderLeftColor: theme.colors.warning,
       borderRadius: theme.borderRadius.md,
       marginHorizontal: 16,
       marginTop: 8,
@@ -606,16 +621,21 @@ const createStyles = (theme: Theme) =>
       fontSize: 13,
       color: theme.colors.warning,
     },
+    retryButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     degradedRetryText: {
       fontSize: 13,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     pendingRefreshBanner: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: theme.colors.primary + '15',
       borderRadius: theme.borderRadius.md,
       paddingVertical: 12,
       paddingHorizontal: 16,
@@ -624,7 +644,7 @@ const createStyles = (theme: Theme) =>
     },
     pendingRefreshText: {
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontWeight: '500',
     },
     summaryCard: {
@@ -637,11 +657,11 @@ const createStyles = (theme: Theme) =>
     },
     summaryItem: {
       alignItems: 'center',
-      paddingHorizontal: 16,
+      flex: 1,
     },
     summaryValue: {
-      fontSize: 24,
-      fontWeight: '700',
+      ...theme.typography.heading2,
+      fontVariant: ['tabular-nums'],
       color: theme.colors.text,
     },
     summaryLabel: {
@@ -667,27 +687,26 @@ const createStyles = (theme: Theme) =>
       marginTop: 4,
     },
     emptyContainer: {
-      flex: 1,
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 80,
+      paddingVertical: theme.spacing.xxl,
       paddingHorizontal: 32,
     },
     emptyIconContainer: {
-      width: 120,
-      height: 120,
-      borderRadius: 60,
-      backgroundColor: theme.colors.surface,
+      width: 84,
+      height: 84,
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
       marginBottom: 24,
     },
     emptyIcon: {
-      color: theme.colors.textMuted,
+      color: theme.colors.primaryDark,
     },
     emptyTitle: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginBottom: 8,
       textAlign: 'center',
@@ -699,10 +718,10 @@ const createStyles = (theme: Theme) =>
       lineHeight: 20,
     },
     loadingContainer: {
-      flex: 1,
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: 80,
+      paddingVertical: theme.spacing.xxl,
     },
     loadingText: {
       fontSize: 14,

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -82,100 +83,109 @@ export default function ClaimableTokenItem({
   };
 
   return (
-    <TouchableOpacity
-      style={[styles.container, isHidden && styles.containerHidden]}
-      onPress={onPress}
-      disabled={!item.isClaimable}
-    >
-      <View style={styles.leftSection}>
-        <View style={styles.imageContainer}>
-          {renderTokenImage()}
-          {isHidden && (
-            <View style={styles.hiddenOverlay}>
-              <Ionicons name="eye-off" size={16} color="white" />
-            </View>
-          )}
-        </View>
-        <View style={styles.tokenInfo}>
-          <View style={styles.tokenNameRow}>
-            <Text
-              style={[styles.tokenName, isHidden && styles.textHidden]}
-              numberOfLines={1}
-            >
-              {item.tokenName}
-            </Text>
-            {item.tokenVerified && (
-              <Ionicons
-                name="checkmark-circle"
-                size={14}
-                color={styles.verifiedIcon.color}
-                style={styles.verifiedIcon}
-              />
+    <GlassSurface level={2} noBlur style={styles.row}>
+      <TouchableOpacity
+        style={[styles.container, isHidden && styles.containerHidden]}
+        onPress={onPress}
+        disabled={!item.isClaimable}
+      >
+        <View style={styles.leftSection}>
+          <View style={styles.imageContainer}>
+            {renderTokenImage()}
+            {isHidden && (
+              <View style={styles.hiddenOverlay}>
+                <Ionicons
+                  name="eye-off"
+                  size={16}
+                  color={styles.hiddenIcon.color}
+                />
+              </View>
             )}
           </View>
-          <Text
-            style={[styles.ownerText, isHidden && styles.textHidden]}
-            numberOfLines={1}
-          >
-            From: {ownerDisplay}
-          </Text>
+          <View style={styles.tokenInfo}>
+            <View style={styles.tokenNameRow}>
+              <Text
+                style={[styles.tokenName, isHidden && styles.textHidden]}
+                numberOfLines={1}
+              >
+                {item.tokenName}
+              </Text>
+              {item.tokenVerified && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={14}
+                  color={styles.verifiedIcon.color}
+                  style={styles.verifiedIcon}
+                />
+              )}
+            </View>
+            <Text
+              style={[styles.ownerText, isHidden && styles.textHidden]}
+              numberOfLines={1}
+            >
+              From: {ownerDisplay}
+            </Text>
+          </View>
         </View>
-      </View>
 
-      <View style={styles.rightSection}>
-        <View style={styles.amountContainer}>
-          <Text
-            style={[styles.amount, isHidden && styles.textHidden]}
-            numberOfLines={1}
-          >
-            {formattedAmount}
-          </Text>
-          <Text
-            style={[styles.symbol, isHidden && styles.textHidden]}
-            numberOfLines={1}
-          >
-            {item.tokenSymbol}
-          </Text>
-        </View>
-        {/* An unknown owner balance must never read as "Insufficient": that
+        <View style={styles.rightSection}>
+          <View style={styles.amountContainer}>
+            <Text
+              style={[styles.amount, isHidden && styles.textHidden]}
+              numberOfLines={1}
+            >
+              {formattedAmount}
+            </Text>
+            <Text
+              style={[styles.symbol, isHidden && styles.textHidden]}
+              numberOfLines={1}
+            >
+              {item.tokenSymbol}
+            </Text>
+          </View>
+          {/* An unknown owner balance must never read as "Insufficient": that
             tells the user a claimable token cannot be claimed on what may be a
             transient network error (TASK-188). */}
-        {item.ownerBalanceUnknown && (
-          <View style={styles.unknownBadge} testID="claimable-unknown-badge">
-            <Text style={styles.unknownText}>Unavailable</Text>
-          </View>
-        )}
-        {!item.isClaimable && !item.ownerBalanceUnknown && (
-          <View style={styles.insufficientBadge}>
-            <Text style={styles.insufficientText}>Insufficient</Text>
-          </View>
-        )}
-        {item.isClaimable && !isHidden && (
-          <Ionicons
-            name="chevron-forward"
-            size={16}
-            color={styles.chevron.color}
-          />
-        )}
-      </View>
-    </TouchableOpacity>
+          {item.ownerBalanceUnknown && (
+            <View style={styles.unknownBadge} testID="claimable-unknown-badge">
+              <Text style={styles.unknownText}>Unavailable</Text>
+            </View>
+          )}
+          {!item.isClaimable && !item.ownerBalanceUnknown && (
+            <View style={styles.insufficientBadge}>
+              <Text style={styles.insufficientText}>Insufficient</Text>
+            </View>
+          )}
+          {item.isClaimable && !isHidden && (
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={styles.chevron.color}
+            />
+          )}
+        </View>
+      </TouchableOpacity>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    hiddenIcon: { color: theme.colors.buttonText },
+    row: {
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: 8,
+      backgroundColor: theme.colors.surfaceElevated,
+    },
     container: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 14,
       paddingHorizontal: 16,
-      backgroundColor: theme.colors.surface,
-      borderRadius: theme.borderRadius.md,
-      marginBottom: 8,
     },
     containerHidden: {
-      opacity: 0.6,
+      backgroundColor: theme.colors.surfacePressed,
     },
     leftSection: {
       flexDirection: 'row',
@@ -195,7 +205,7 @@ const createStyles = (theme: Theme) =>
       width: 44,
       height: 44,
       borderRadius: 22,
-      backgroundColor: theme.colors.surfaceAlt,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: 12,
@@ -208,7 +218,7 @@ const createStyles = (theme: Theme) =>
       width: 44,
       height: 44,
       borderRadius: 22,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.scrim + '99',
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -236,7 +246,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     textHidden: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     rightSection: {
       alignItems: 'flex-end',
@@ -247,6 +257,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'flex-end',
     },
     amount: {
+      fontVariant: ['tabular-nums'],
       fontSize: 16,
       fontWeight: '600',
       color: theme.colors.text,
@@ -257,7 +268,7 @@ const createStyles = (theme: Theme) =>
       marginTop: 2,
     },
     insufficientBadge: {
-      backgroundColor: theme.colors.error + '20',
+      backgroundColor: theme.colors.errorLight,
       paddingHorizontal: 8,
       paddingVertical: 4,
       borderRadius: theme.borderRadius.sm,
@@ -282,6 +293,6 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     chevron: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
   });
