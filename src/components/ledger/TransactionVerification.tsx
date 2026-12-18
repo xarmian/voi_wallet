@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -124,7 +125,7 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <GlassSurface level={2} style={styles.container}>
       {/* Network indicator at the top if provided */}
       {networkName && networkColor && (
         <View style={styles.networkHeader}>
@@ -169,7 +170,7 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
           <View style={styles.signingStatusContainer}>
             <Text style={styles.value}>{resolvedSigningAddress}</Text>
             {isLedgerSigner ? (
-              <Text
+              <View
                 style={[
                   styles.signingBadge,
                   canSign
@@ -177,8 +178,17 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
                     : styles.signingBadgeWarning,
                 ]}
               >
-                Ledger
-              </Text>
+                <Text
+                  style={[
+                    styles.signingBadgeText,
+                    canSign
+                      ? styles.signingBadgeReadyText
+                      : styles.signingBadgeWarningText,
+                  ]}
+                >
+                  Ledger
+                </Text>
+              </View>
             ) : null}
           </View>
         </View>
@@ -220,18 +230,16 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
           </Text>
         </View>
       ) : null}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.lg,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       gap: theme.spacing.md,
-      ...theme.shadows.md,
     },
     networkHeader: {
       flexDirection: 'row',
@@ -239,7 +247,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
       paddingBottom: theme.spacing.sm,
       marginBottom: theme.spacing.xs,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     networkDot: {
@@ -248,7 +256,8 @@ const createStyles = (theme: Theme) =>
       borderRadius: 4,
     },
     networkText: {
-      fontSize: 13,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.textSecondary,
     },
@@ -260,12 +269,12 @@ const createStyles = (theme: Theme) =>
     amountSection: {
       alignItems: 'center',
       paddingVertical: theme.spacing.lg,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       gap: theme.spacing.sm,
     },
     amountLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     assetIcon: {
@@ -297,33 +306,34 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     amountValue: {
+      textAlign: 'center',
+      color: theme.colors.primaryDark,
       fontSize: 32,
       fontWeight: '700',
-      color: theme.colors.primary,
     },
     assetId: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
     },
     nftName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
     row: {
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       paddingVertical: theme.spacing.sm,
     },
     label: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     value: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
@@ -331,19 +341,25 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     signingBadge: {
-      fontSize: 12,
-      fontWeight: '600',
+      borderRadius: theme.borderRadius.pill,
       alignSelf: 'flex-start',
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.sm,
+    },
+    signingBadgeText: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
     },
     signingBadgeReady: {
       backgroundColor: theme.colors.successLight,
+    },
+    signingBadgeReadyText: {
       color: theme.colors.success,
     },
     signingBadgeWarning: {
       backgroundColor: theme.colors.warningLight,
+    },
+    signingBadgeWarningText: {
       color: theme.colors.warning,
     },
     totalRow: {
@@ -351,26 +367,26 @@ const createStyles = (theme: Theme) =>
       paddingTop: theme.spacing.sm,
     },
     totalLabel: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     totalValue: {
+      color: theme.colors.primaryDark,
       fontSize: 18,
       fontWeight: '600',
-      color: theme.colors.primary,
     },
     noteContainer: {
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
       borderColor: theme.colors.border,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
-      backgroundColor: theme.colors.surface,
     },
     noteText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     ledgerHint: {
       backgroundColor: theme.colors.primaryLight,
@@ -378,7 +394,7 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     ledgerHintText: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
   });

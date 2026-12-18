@@ -365,6 +365,7 @@ const AuthAccountDiscovery: React.FC<AuthAccountDiscoveryProps> = ({
 
       {hasSearched && discoveryResult && discoveryResult.errors && (
         <View style={styles.errorContainer}>
+          <View pointerEvents="none" style={styles.warningTint} />
           <Ionicons
             name="warning-outline"
             size={16}
@@ -413,11 +414,14 @@ const createStyles = (theme: Theme) =>
     container: {
       flex: 1,
     },
-    scrollContent: {
-      padding: theme.spacing.lg,
-      gap: theme.spacing.lg,
-    },
+    scrollContent: { padding: theme.spacing.sm, gap: theme.spacing.md },
     header: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -428,7 +432,10 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     headerIcon: {
-      marginRight: theme.spacing.md,
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      marginRight: theme.spacing.sm,
     },
     headerText: {
       flex: 1,
@@ -439,40 +446,51 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     headerSubtitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
     refreshButton: {
-      width: 32,
-      height: 32,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderColor: theme.glassLevels[2].border,
+      borderWidth: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 16,
-      backgroundColor: theme.colors.surface,
     },
     errorContainer: {
+      backgroundColor: theme.colors.surface,
+      overflow: 'hidden',
+      borderWidth: 2,
+      borderColor: theme.colors.warning,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.warning + '20',
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       gap: theme.spacing.sm,
+    },
+    warningTint: {
+      ...StyleSheet.absoluteFill,
+      backgroundColor: theme.colors.warningLight,
     },
     errorIcon: {
       marginTop: 1,
     },
     errorText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     skipContainer: {
       alignItems: 'center',
       marginTop: theme.spacing.lg,
     },
     skipButton: {
+      minHeight: 48,
+      backgroundColor: theme.glassLevels[2].fill,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
@@ -480,7 +498,9 @@ const createStyles = (theme: Theme) =>
       borderColor: theme.colors.border,
     },
     skipButtonText: {
-      color: theme.colors.textSecondary,
+      fontSize: theme.typography.body.fontSize,
+      textAlign: 'center',
+      color: theme.colors.primaryDark,
       fontWeight: '500',
     },
   });

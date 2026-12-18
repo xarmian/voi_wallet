@@ -1,4 +1,5 @@
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -55,7 +56,7 @@ import { MultiAccountWalletService } from '@/services/wallet';
 import { NetworkService } from '@/services/network';
 import UnifiedAuthModal from '@/components/UnifiedAuthModal';
 import { BalanceRefreshIndicator } from '@/components/common/BalanceRefreshIndicator';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { GlassCard } from '@/components/common/GlassCard';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import { ListFooterSpinner } from '@/components/common/ListFooterSpinner';
@@ -105,6 +106,7 @@ export default function AssetDetailScreen() {
 
 function AssetDetailContent() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
   const themeColors = useThemeColors();
@@ -314,7 +316,7 @@ function AssetDetailContent() {
       case 'arc200-transfer':
         return isOutgoing ? themeColors.error : themeColors.success;
       case 'application-call':
-        return '#8B5CF6'; // Purple for application calls
+        return themeColors.appCall;
       case 'asset-config':
         return themeColors.warning;
       default:
@@ -591,23 +593,19 @@ function AssetDetailContent() {
     const isOutgoing = tx.from === currentAccount?.address;
 
     return (
-      <BlurredContainer
+      <GlassSurface
+        noBlur
+        level={2}
         style={[
           styles.transactionItem,
           isOutgoing ? styles.outgoingTransaction : styles.incomingTransaction,
         ]}
-        borderRadius={theme.borderRadius.lg}
-        opacity={0.7}
-        // Row of a virtualized list: BlurView must not be mounted inside a
-        // FlatList/VirtualizedList (Android view recycling crashes — see
-        // SafeBlurView). Falls back to the solid glass background.
-        disableBlur
       >
         <TouchableOpacity
-          style={{ flex: 1 }}
+          style={styles.transactionButton}
           onPress={() => handleTransactionPress(tx)}
         >
-          <View style={styles.transactionContent}>
+          <View>
             <View style={styles.transactionHeader}>
               <View style={styles.transactionInfo}>
                 <View
@@ -712,7 +710,7 @@ function AssetDetailContent() {
             </View>
           </View>
         </TouchableOpacity>
-      </BlurredContainer>
+      </GlassSurface>
     );
   };
 
@@ -830,11 +828,10 @@ function AssetDetailContent() {
 
       <View style={[styles.actionButtonsContainer, buttonRow.row]}>
         <GlassButton
-          variant="secondary"
+          variant="primary"
           size="md"
           icon="send"
           label="Send"
-          tint={themeColors.primary}
           onPress={() =>
             navigation.navigate('Send', {
               assetName,
@@ -852,8 +849,7 @@ function AssetDetailContent() {
             size="md"
             icon="swap-horizontal"
             label="Swap"
-            // Accent purple: no semantic theme role maps to it
-            tint="#AF52DE"
+            tint={theme.colors.swapAccent}
             onPress={() =>
               navigation.navigate('Swap', {
                 assetName,
@@ -900,7 +896,9 @@ function AssetDetailContent() {
         </TouchableOpacity>
       )}
 
-      <Text style={styles.transactionsTitle}>Transactions</Text>
+      <View style={styles.transactionsHeader}>
+        <Text style={styles.transactionsTitle}>Transactions</Text>
+      </View>
     </>
   );
 
@@ -981,6 +979,7 @@ function AssetDetailContent() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={assetName}
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -990,6 +989,10 @@ function AssetDetailContent() {
         />
 
         <FlatList
+          onScroll={(event) => {
+            scrollY.set(event.nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={16}
           data={filteredTransactions}
           renderItem={renderTransactionItem}
           keyExtractor={keyExtractor}
@@ -1010,10 +1013,7 @@ function AssetDetailContent() {
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={11}
-          // Intentionally left off: the list header still renders GlassCard /
-          // BlurredContainer glass, and clipping detaches/reattaches those
-          // native views on Android (see SafeBlurView). Rows themselves pass
-          // `disableBlur`, so nothing is recycled with a live BlurView.
+          // Keep the glass header attached during list recycling.
           removeClippedSubviews={false}
         />
 
@@ -1040,13 +1040,10 @@ const createStyles = (theme: Theme) =>
     content: {
       flexGrow: 1,
       paddingHorizontal: theme.spacing.sm,
-      paddingVertical: theme.spacing.lg,
+      paddingTop: theme.spacing.sm,
+      paddingBottom: theme.spacing.xl,
     },
-    balanceContainer: {
-      padding: theme.spacing.xl,
-      marginBottom: theme.spacing.sm,
-      alignItems: 'center',
-    },
+    balanceContainer: { marginBottom: theme.spacing.md },
     assetHeader: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1063,7 +1060,7 @@ const createStyles = (theme: Theme) =>
       width: 50,
       height: 50,
       borderRadius: 25,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: theme.spacing.md,
@@ -1077,8 +1074,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: 4,
     },
     assetTitle: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       flex: 1,
     },
@@ -1086,85 +1082,101 @@ const createStyles = (theme: Theme) =>
       marginLeft: theme.spacing.xs,
     },
     assetSymbol: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     arc200Badge: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.primaryLight,
       paddingHorizontal: theme.spacing.xs,
       paddingVertical: theme.spacing.xs,
       borderRadius: theme.borderRadius.sm,
       alignSelf: 'flex-start',
     },
     arc200Text: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     balanceLabelRow: {
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
     loadingBalance: {
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
     },
     loadingBalanceText: {
       flexShrink: 1,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     balanceLabel: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.xs,
     },
     balance: {
-      fontSize: 32,
-      fontWeight: 'bold',
+      ...theme.typography.heading1,
       color: theme.colors.text,
       marginBottom: theme.spacing.xs,
       textAlign: 'center',
+      fontVariant: ['tabular-nums'],
     },
     balanceUsd: {
-      fontSize: 16,
+      textAlign: 'center',
+      marginBottom: theme.spacing.sm,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     contractInfo: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       alignItems: 'center',
-      marginTop: theme.spacing.md,
-      paddingTop: theme.spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.borderLight,
+      justifyContent: 'space-between',
+      paddingVertical: theme.spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     contractLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginRight: theme.spacing.xs,
     },
     contractId: {
-      fontSize: 14,
+      marginLeft: 'auto',
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
       fontFamily: 'monospace',
     },
     decimalsInfo: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       alignItems: 'center',
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.borderLight,
+      justifyContent: 'space-between',
+      paddingVertical: theme.spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     decimalsLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginRight: theme.spacing.xs,
     },
     decimalsId: {
-      fontSize: 14,
+      marginLeft: 'auto',
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
       fontFamily: 'monospace',
@@ -1175,6 +1187,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     optOutButton: {
+      minHeight: 48,
       backgroundColor: theme.colors.card,
       borderColor: theme.colors.error,
       borderWidth: 1,
@@ -1184,41 +1197,40 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
-      marginTop: theme.spacing.sm,
-      marginHorizontal: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
       gap: theme.spacing.xs,
     },
     optOutButtonText: {
+      flexShrink: 1,
       color: theme.colors.error,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
-    transactionsContainer: {
-      marginTop: 16,
+    transactionsHeader: {
+      marginVertical: theme.spacing.md,
+      alignSelf: 'flex-start',
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.glassLevels[2].fill,
     },
     transactionsTitle: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: theme.spacing.md,
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 1.0)'
-          : 'rgba(255, 255, 255, 1.0)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 16,
     },
     emptyTransactions: {
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.glassLevels[2].fill,
       paddingVertical: theme.spacing.xl,
     },
     transactionsFooterError: {
       marginVertical: theme.spacing.sm,
     },
     transactionItem: {
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.md,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
       borderLeftWidth: 4,
-      borderLeftColor: 'transparent',
+      borderRadius: theme.borderRadius.lg,
     },
     outgoingTransaction: {
       borderLeftColor: theme.colors.error,
@@ -1226,9 +1238,7 @@ const createStyles = (theme: Theme) =>
     incomingTransaction: {
       borderLeftColor: theme.colors.success,
     },
-    transactionContent: {
-      flex: 1,
-    },
+    transactionButton: { minHeight: 44 },
     transactionHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -1259,7 +1269,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: 2,
     },
     transactionType: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.text,
     },
@@ -1276,13 +1286,13 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.success + '20',
     },
     statusText: {
-      fontSize: 10,
+      fontSize: theme.typography.caption.fontSize,
       fontWeight: '600',
       textTransform: 'uppercase',
       color: theme.colors.text,
     },
     transactionAddress: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 2,
     },
@@ -1292,7 +1302,7 @@ const createStyles = (theme: Theme) =>
       minHeight: 40,
     },
     transactionDate: {
-      fontSize: 12,
+      fontSize: theme.typography.caption.fontSize,
       color: theme.colors.textMuted,
       fontWeight: '500',
       marginTop: theme.spacing.xs,
@@ -1308,12 +1318,12 @@ const createStyles = (theme: Theme) =>
       textAlign: 'left',
     },
     transactionName: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       fontWeight: '600',
     },
     transactionAddressText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       fontFamily: 'monospace',
     },

@@ -3,11 +3,15 @@
  * Allows users to configure slippage tolerance for swaps
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { useMotion } from '@/hooks/useMotion';
+import { GlassButton } from '@/components/common/GlassButton';
 import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   Modal,
+  ScrollView,
   TouchableOpacity,
   TextInput,
   StyleSheet,
@@ -43,6 +47,7 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
     useState<number>(currentSlippage);
   const [customSlippage, setCustomSlippage] = useState<string>('');
   const [isCustom, setIsCustom] = useState<boolean>(false);
+  const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
 
   // Seed the slippage selection the moment the modal transitions to visible (or
@@ -148,7 +153,10 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
         <View style={styles.overlay}>
           <TouchableWithoutFeedback accessible={false}>
             <Animated.View
-              style={[styles.modalContainer, { transform: [{ translateY }] }]}
+              style={[
+                styles.modalContainer,
+                !reduced && { transform: [{ translateY }] },
+              ]}
             >
               {/* Header */}
               <View style={styles.header}>
@@ -163,93 +171,96 @@ export const SlippageSettingsModal: React.FC<SlippageSettingsModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* Info */}
-              <Text style={styles.description}>
-                Slippage is the difference between the expected price and the
-                executed price.
-              </Text>
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                style={styles.content}
+              >
+                {/* Info */}
+                <Text style={styles.description}>
+                  Slippage is the difference between the expected price and the
+                  executed price.
+                </Text>
 
-              {/* Preset Options */}
-              <View style={styles.presetsContainer}>
-                {PRESET_SLIPPAGES.map((slippage) => (
-                  <TouchableOpacity
-                    key={slippage}
-                    style={[
-                      styles.presetButton,
-                      !isCustom &&
-                        selectedSlippage === slippage &&
-                        styles.presetButtonActive,
-                    ]}
-                    onPress={() => handlePresetSelect(slippage)}
-                  >
-                    <Text
+                {/* Preset Options */}
+                <View style={styles.presetsContainer}>
+                  {PRESET_SLIPPAGES.map((slippage) => (
+                    <TouchableOpacity
+                      key={slippage}
                       style={[
-                        styles.presetText,
+                        styles.presetButton,
                         !isCustom &&
                           selectedSlippage === slippage &&
-                          styles.presetTextActive,
+                          styles.presetButtonActive,
                       ]}
+                      onPress={() => handlePresetSelect(slippage)}
                     >
-                      {slippage}%
+                      <Text
+                        style={[
+                          styles.presetText,
+                          !isCustom &&
+                            selectedSlippage === slippage &&
+                            styles.presetTextActive,
+                        ]}
+                      >
+                        {slippage}%
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                {/* Custom Input */}
+                <View style={styles.customContainer}>
+                  <Text style={styles.customLabel}>Custom</Text>
+                  <View
+                    style={[
+                      styles.customInputContainer,
+                      isCustom && styles.customInputActive,
+                    ]}
+                  >
+                    <TextInput
+                      style={styles.customInput}
+                      value={customSlippage}
+                      onChangeText={handleCustomSlippageChange}
+                      placeholder="0.0"
+                      placeholderTextColor={themeColors.textMuted}
+                      keyboardType="decimal-pad"
+                      maxLength={5}
+                    />
+                    <Text style={styles.percentSign}>%</Text>
+                  </View>
+                </View>
+
+                {/* Warning Message */}
+                {getWarningMessage() && (
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
+                    <Ionicons
+                      name="warning"
+                      size={16}
+                      color={themeColors.warning}
+                    />
+                    <Text style={styles.warningText}>
+                      {getWarningMessage()}
                     </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+                  </NoticeSurface>
+                )}
 
-              {/* Custom Input */}
-              <View style={styles.customContainer}>
-                <Text style={styles.customLabel}>Custom</Text>
-                <View
-                  style={[
-                    styles.customInputContainer,
-                    isCustom && styles.customInputActive,
-                  ]}
-                >
-                  <TextInput
-                    style={styles.customInput}
-                    value={customSlippage}
-                    onChangeText={handleCustomSlippageChange}
-                    placeholder="0.0"
-                    placeholderTextColor={themeColors.textMuted}
-                    keyboardType="decimal-pad"
-                    maxLength={5}
-                  />
-                  <Text style={styles.percentSign}>%</Text>
-                </View>
-              </View>
-
-              {/* Warning Message */}
-              {getWarningMessage() && (
-                <View style={styles.warningContainer}>
-                  <Ionicons
-                    name="warning"
-                    size={16}
-                    color={themeColors.warning}
-                  />
-                  <Text style={styles.warningText}>{getWarningMessage()}</Text>
-                </View>
-              )}
-
-              {/* Save Button */}
-              <TouchableOpacity
-                style={[
-                  styles.saveButton,
-                  (selectedSlippage <= 0 || selectedSlippage > 50) &&
-                    styles.saveButtonDisabled,
-                ]}
-                onPress={handleSave}
-                disabled={selectedSlippage <= 0 || selectedSlippage > 50}
-              >
-                <Text
-                  style={[
-                    styles.saveButtonText,
+                {/* Save Button */}
+                <GlassButton
+                  label="Save Settings"
+                  variant="primary"
+                  size="lg"
+                  onPress={handleSave}
+                  disabled={selectedSlippage <= 0 || selectedSlippage > 50}
+                  style={
                     (selectedSlippage <= 0 || selectedSlippage > 50) &&
-                      styles.saveButtonTextDisabled,
-                  ]}
-                >
-                  Save Settings
-                </Text>
-              </TouchableOpacity>
+                    styles.saveButtonDisabled
+                  }
+                  labelStyle={
+                    (selectedSlippage <= 0 || selectedSlippage > 50) &&
+                    styles.saveButtonTextDisabled
+                  }
+                />
+              </ScrollView>
             </Animated.View>
           </TouchableWithoutFeedback>
         </View>
@@ -277,22 +288,25 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'flex-end',
     },
     modalContainer: {
       backgroundColor: theme.colors.modalBackground,
-      borderTopLeftRadius: theme.borderRadius.xl,
-      borderTopRightRadius: theme.borderRadius.xl,
-      paddingHorizontal: theme.spacing.lg,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.lg,
-      paddingBottom: theme.spacing.xxl,
-      maxHeight: '80%',
+      paddingBottom: theme.spacing.xl,
+      maxHeight: '95%',
       borderTopWidth: 1,
       borderLeftWidth: 1,
       borderRightWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      ...theme.shadows.lg,
     },
+    content: { flexShrink: 1 },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -300,51 +314,60 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
+      flexShrink: 1,
       color: theme.colors.text,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.surfaceAlt,
+      borderRadius: theme.borderRadius.pill,
     },
     description: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.lg,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     presetsContainer: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       gap: theme.spacing.sm,
       marginBottom: theme.spacing.lg,
     },
     presetButton: {
-      flex: 1,
+      minHeight: 44,
+      justifyContent: 'center',
+      flexGrow: 1,
+      flexBasis: 56,
       paddingVertical: theme.spacing.md,
       paddingHorizontal: theme.spacing.sm,
       borderRadius: theme.borderRadius.lg,
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.colors.surfaceAlt,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.colors.inputBorder,
       alignItems: 'center',
     },
     presetButtonActive: {
-      backgroundColor: `${theme.colors.primary}20`,
+      backgroundColor: theme.colors.primaryLight,
       borderColor: theme.colors.primary,
     },
     presetText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     presetTextActive: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     customContainer: {
       marginBottom: theme.spacing.lg,
     },
     customLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
@@ -352,25 +375,25 @@ const createStyles = (theme: Theme) =>
     customInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.colors.surfaceAlt,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.colors.inputBorder,
     },
     customInputActive: {
-      backgroundColor: `${theme.colors.primary}20`,
+      backgroundColor: theme.colors.primaryLight,
       borderColor: theme.colors.primary,
     },
     customInput: {
       flex: 1,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       paddingVertical: theme.spacing.md,
     },
     percentSign: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.textSecondary,
       marginLeft: theme.spacing.xs,
@@ -378,7 +401,6 @@ const createStyles = (theme: Theme) =>
     warningContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: `${theme.colors.warning}20`,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
@@ -386,26 +408,14 @@ const createStyles = (theme: Theme) =>
     },
     warningText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
-      lineHeight: 18,
-    },
-    saveButton: {
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      alignItems: 'center',
+      lineHeight: theme.typography.body.lineHeight,
     },
     saveButtonDisabled: {
-      backgroundColor: theme.colors.textMuted,
-      opacity: 0.5,
+      backgroundColor: theme.colors.disabled,
+      shadowOpacity: 0,
+      elevation: 0,
     },
-    saveButtonText: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.buttonText,
-    },
-    saveButtonTextDisabled: {
-      color: 'white',
-    },
+    saveButtonTextDisabled: { color: theme.colors.textMuted },
   });

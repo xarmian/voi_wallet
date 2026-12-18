@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Alert,
   ActivityIndicator,
 } from 'react-native';
@@ -103,6 +108,7 @@ export default function RekeyAccountScreen() {
   const navigation = useNavigation<RekeyAccountScreenNavigationProp>();
   const params = route.params as RekeyAccountParams;
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
 
   const wallet = useWalletStore((state) => state.wallet);
   const loadAccountBalance = useWalletStore(
@@ -1146,14 +1152,40 @@ export default function RekeyAccountScreen() {
 
   if (!sourceAccount) {
     return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-        edges={['top']}
-      >
-        <Text style={[styles.errorText, { color: theme.colors.error }]}>
-          Account not found
-        </Text>
-      </SafeAreaView>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <GlassSurface
+            level={2}
+            style={[
+              styles.section,
+              {
+                margin: theme.spacing.md,
+                marginVertical: 'auto',
+                alignItems: 'center',
+              },
+            ]}
+          >
+            <Ionicons
+              name="alert-circle"
+              size={36}
+              color={theme.colors.error}
+              style={{
+                padding: theme.spacing.sm,
+                backgroundColor: theme.colors.errorLight,
+                borderRadius: theme.borderRadius.lg,
+              }}
+            />
+            <Text
+              style={{
+                fontSize: theme.typography.body.fontSize,
+                color: theme.colors.error,
+              }}
+            >
+              Account not found
+            </Text>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
@@ -1161,131 +1193,189 @@ export default function RekeyAccountScreen() {
   // too): show why and offer no flow.
   if (isPostQuantumRecord(sourceAccount)) {
     return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-        edges={['top']}
-      >
-        <UniversalHeader
-          title="Rekey Account"
-          showBackButton
-          onBackPress={() => navigation.goBack()}
-          showAccountSelector={false}
-          onAccountSelectorPress={() => {}}
-          rightAction={<NetworkBadge networkId={networkId} compact />}
-        />
-        <View style={styles.content}>
-          <View
-            style={[
-              styles.noAccountsContainer,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-              },
-            ]}
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <UniversalHeader
+            title="Rekey Account"
+            showBackButton
+            onBackPress={() => navigation.goBack()}
+            showAccountSelector={false}
+            onAccountSelectorPress={() => {}}
+            rightAction={<NetworkBadge networkId={networkId} compact />}
+          />
+          <GlassSurface
+            level={2}
+            style={[styles.section, { marginHorizontal: theme.spacing.md }]}
           >
-            <Ionicons name="warning" size={48} color={theme.colors.warning} />
-            <Text
-              style={[
-                styles.noAccountsText,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              {POST_QUANTUM_REKEY_COPY}
-            </Text>
-          </View>
-        </View>
-      </SafeAreaView>
+            <View style={styles.noAccountsContainer}>
+              <Ionicons name="warning" size={48} color={theme.colors.warning} />
+              <Text
+                style={[
+                  styles.noAccountsText,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                {POST_QUANTUM_REKEY_COPY}
+              </Text>
+            </View>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
-      <UniversalHeader
-        title="Rekey Account"
-        subtitle={
-          isReverseFlow
-            ? 'Remove rekey and return control to account'
-            : isLedgerFlow
-              ? 'Transfer signing authority to a Ledger account'
-              : isPostQuantumFlow
-                ? "Sign with a post-quantum key from this account's phrase"
-                : 'Transfer signing authority to another account'
-        }
-        showBackButton
-        onBackPress={() => navigation.goBack()}
-        showAccountSelector={false}
-        onAccountSelectorPress={() => {}}
-        // Every flow (standard, Ledger, airgap, reverse, post-quantum) runs
-        // on this network.
-        rightAction={<NetworkBadge networkId={networkId} compact />}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Rekey Account"
+          subtitle={
+            isReverseFlow
+              ? 'Remove rekey and return control to account'
+              : isLedgerFlow
+                ? 'Transfer signing authority to a Ledger account'
+                : isPostQuantumFlow
+                  ? "Sign with a post-quantum key from this account's phrase"
+                  : 'Transfer signing authority to another account'
+          }
+          showBackButton
+          onBackPress={() => navigation.goBack()}
+          showAccountSelector={false}
+          onAccountSelectorPress={() => {}}
+          // Every flow (standard, Ledger, airgap, reverse, post-quantum) runs
+          // on this network.
+          rightAction={<NetworkBadge networkId={networkId} compact />}
+        />
 
-      <ScrollView
-        style={[styles.content, { backgroundColor: theme.colors.background }]}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Source Account */}
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-            Account to {isReverseFlow ? 'Remove Rekey From' : 'Rekey'}
-          </Text>
-          <View
-            style={[
-              styles.accountCard,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-              },
-            ]}
-          >
-            <AccountAvatar address={sourceAccount.address} size={40} />
-            <View style={styles.accountInfo}>
-              <Text style={[styles.accountName, { color: theme.colors.text }]}>
-                {sourceAccount.label || 'Account'}
-              </Text>
-              <Text
-                style={[
-                  styles.accountAddress,
-                  { color: theme.colors.textSecondary },
-                ]}
-              >
-                {formatAddress(sourceAccount.address)}
-              </Text>
-              {lookup.state === 'loading' ? (
-                <View style={styles.rekeyStatusContainer}>
-                  <ActivityIndicator
-                    size="small"
-                    color={theme.colors.primary}
-                  />
-                  <Text
-                    style={[
-                      styles.rekeyStatusText,
-                      { color: theme.colors.textSecondary },
-                    ]}
-                  >
-                    Checking rekey status...
-                  </Text>
-                </View>
-              ) : !rekeyStatusKnown ? (
-                <>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Source Account */}
+          <GlassSurface level={2} style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+              Account to {isReverseFlow ? 'Remove Rekey From' : 'Rekey'}
+            </Text>
+            <View style={styles.accountCard}>
+              <AccountAvatar address={sourceAccount.address} size={40} />
+              <View style={styles.accountInfo}>
+                <Text
+                  style={[styles.accountName, { color: theme.colors.text }]}
+                >
+                  {sourceAccount.label || 'Account'}
+                </Text>
+                <Text
+                  style={[
+                    styles.accountAddress,
+                    { color: theme.colors.textSecondary },
+                  ]}
+                >
+                  {formatAddress(sourceAccount.address)}
+                </Text>
+                {lookup.state === 'loading' ? (
                   <View style={styles.rekeyStatusContainer}>
-                    <Ionicons
-                      name="alert-circle"
-                      size={14}
-                      color={theme.colors.warning}
+                    <ActivityIndicator
+                      size="small"
+                      color={theme.colors.primary}
                     />
                     <Text
                       style={[
-                        styles.rekeyStatusNote,
+                        styles.rekeyStatusText,
                         { color: theme.colors.textSecondary },
                       ]}
                     >
-                      {`Couldn't check rekey status on ${networkName}`}
+                      Checking rekey status...
                     </Text>
                   </View>
+                ) : !rekeyStatusKnown ? (
+                  <>
+                    <View style={styles.rekeyStatusContainer}>
+                      <Ionicons
+                        name="alert-circle"
+                        size={14}
+                        color={theme.colors.warning}
+                      />
+                      <Text
+                        style={[
+                          styles.rekeyStatusNote,
+                          { color: theme.colors.textSecondary },
+                        ]}
+                      >
+                        {`Couldn't check rekey status on ${networkName}`}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.repairButton,
+                        {
+                          borderColor: theme.colors.primary,
+                          backgroundColor: theme.colors.primaryLight,
+                        },
+                      ]}
+                      onPress={retryLookup}
+                      accessibilityRole="button"
+                    >
+                      <Ionicons
+                        name="refresh"
+                        size={16}
+                        color={theme.colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.repairButtonText,
+                          { color: theme.colors.primaryDark },
+                        ]}
+                      >
+                        Retry
+                      </Text>
+                    </TouchableOpacity>
+                  </>
+                ) : isSourceRekeyed && networkAuthAddress ? (
+                  <View style={styles.rekeyStatusContainer}>
+                    <Ionicons
+                      name={canReverseRekey ? 'key' : 'lock-closed'}
+                      size={14}
+                      color={
+                        canReverseRekey
+                          ? theme.colors.success
+                          : theme.colors.warning
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.rekeyStatusText,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      Currently rekeyed to: {formatAddress(networkAuthAddress)}
+                    </Text>
+                  </View>
+                ) : null}
+                {/* The same records the repair checks (signerHintApplies): none,
+                  one post-quantum record (its key may be missing; signer mode
+                  doesn't probe it) or one watch account. Signer mode runs no
+                  keygen, so the hint can't know the repair applies: it says
+                  when it does. */}
+                {isSignerMode &&
+                  sourceKeyUsable &&
+                  isSourceRekeyed &&
+                  !!networkAuthAddress &&
+                  signerHintApplies && (
+                    <Text
+                      testID="signer-mode-pq-hint"
+                      style={[
+                        styles.signerModeHint,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
+                      If this is the account&apos;s own post-quantum key and
+                      it&apos;s missing, Wallet Mode can restore it.
+                    </Text>
+                  )}
+                {showRepair && rekeyStatusKnown ? (
                   <TouchableOpacity
                     style={[
                       styles.repairButton,
@@ -1293,761 +1383,667 @@ export default function RekeyAccountScreen() {
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
                       },
+                      isRestoring && { opacity: 0.6 },
                     ]}
-                    onPress={retryLookup}
+                    onPress={handleRestorePostQuantum}
+                    disabled={isRestoring || isProcessing}
                     accessibilityRole="button"
                   >
                     <Ionicons
-                      name="refresh"
+                      name="shield-checkmark-outline"
                       size={16}
                       color={theme.colors.primary}
                     />
                     <Text
                       style={[
                         styles.repairButtonText,
-                        { color: theme.colors.primary },
+                        { color: theme.colors.primaryDark },
                       ]}
                     >
-                      Retry
+                      Restore post-quantum key
                     </Text>
                   </TouchableOpacity>
-                </>
-              ) : isSourceRekeyed && networkAuthAddress ? (
-                <View style={styles.rekeyStatusContainer}>
+                ) : null}
+              </View>
+            </View>
+          </GlassSurface>
+
+          {/* Rekey Method Selection. Every rekey flow, here and below, waits
+            for a known rekey status. */}
+          {rekeyStatusKnown && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Rekey Method
+              </Text>
+              <View style={styles.rekeyTypeContainer}>
+                <TouchableOpacity
+                  style={[
+                    styles.rekeyTypeOption,
+                    { borderColor: theme.colors.border, borderTopWidth: 0 },
+                    rekeyFlow === 'standard' && {
+                      borderTopWidth: 0,
+                      borderLeftWidth: 3,
+                      borderRadius: theme.borderRadius.md,
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                  ]}
+                  onPress={handleStandardRekey}
+                  disabled={isProcessing}
+                >
                   <Ionicons
-                    name={canReverseRekey ? 'key' : 'lock-closed'}
-                    size={14}
+                    name="swap-horizontal"
+                    size={20}
                     color={
-                      canReverseRekey
-                        ? theme.colors.success
-                        : theme.colors.warning
+                      rekeyFlow === 'standard'
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
                     }
                   />
                   <Text
                     style={[
-                      styles.rekeyStatusText,
+                      styles.rekeyTypeText,
+                      {
+                        color:
+                          rekeyFlow === 'standard'
+                            ? theme.colors.primaryDark
+                            : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Rekey to Wallet Account
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.rekeyTypeOption,
+                    { borderColor: theme.colors.border },
+                    rekeyFlow === 'ledger' && {
+                      borderTopWidth: 0,
+                      borderLeftWidth: 3,
+                      borderRadius: theme.borderRadius.md,
+                      borderColor: theme.colors.primary,
+                      backgroundColor: theme.colors.primaryLight,
+                    },
+                  ]}
+                  onPress={handleLedgerRekey}
+                  disabled={isProcessing}
+                >
+                  <Ionicons
+                    name="hardware-chip-outline"
+                    size={20}
+                    color={
+                      rekeyFlow === 'ledger'
+                        ? theme.colors.primaryDark
+                        : theme.colors.textSecondary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.rekeyTypeText,
+                      {
+                        color:
+                          rekeyFlow === 'ledger'
+                            ? theme.colors.primaryDark
+                            : theme.colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Rekey to Ledger Device
+                  </Text>
+                </TouchableOpacity>
+
+                {airgapAccounts.length > 0 && (
+                  <TouchableOpacity
+                    style={[
+                      styles.rekeyTypeOption,
+                      { borderColor: theme.colors.border },
+                      rekeyFlow === 'airgap' && {
+                        borderTopWidth: 0,
+                        borderLeftWidth: 3,
+                        borderRadius: theme.borderRadius.md,
+                        borderColor: theme.colors.primary,
+                        backgroundColor: theme.colors.primaryLight,
+                      },
+                    ]}
+                    onPress={handleAirgapRekey}
+                    disabled={isProcessing}
+                  >
+                    <Ionicons
+                      name="phone-portrait-outline"
+                      size={20}
+                      color={
+                        rekeyFlow === 'airgap'
+                          ? theme.colors.primaryDark
+                          : theme.colors.textSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.rekeyTypeText,
+                        {
+                          color:
+                            rekeyFlow === 'airgap'
+                              ? theme.colors.primaryDark
+                              : theme.colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      Rekey to Airgap Signer
+                    </Text>
+                  </TouchableOpacity>
+                )}
+
+                {canUpgrade ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.rekeyTypeOption,
+                      { borderColor: theme.colors.border },
+                      rekeyFlow === 'postquantum' && {
+                        borderTopWidth: 0,
+                        borderLeftWidth: 3,
+                        borderRadius: theme.borderRadius.md,
+                        borderColor: theme.colors.primary,
+                        backgroundColor: theme.colors.primaryLight,
+                      },
+                    ]}
+                    onPress={handlePostQuantumRekey}
+                    disabled={isProcessing}
+                  >
+                    <Ionicons
+                      name="shield-checkmark-outline"
+                      size={20}
+                      color={
+                        rekeyFlow === 'postquantum'
+                          ? theme.colors.primaryDark
+                          : theme.colors.textSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.rekeyTypeText,
+                        {
+                          color:
+                            rekeyFlow === 'postquantum'
+                              ? theme.colors.primaryDark
+                              : theme.colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      Upgrade to Post-quantum Key
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+
+                {isSourceRekeyed ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.rekeyTypeOption,
+                      { borderColor: theme.colors.border },
+                      rekeyFlow === 'reverse' && {
+                        borderTopWidth: 0,
+                        borderLeftWidth: 3,
+                        borderRadius: theme.borderRadius.md,
+                        borderColor: theme.colors.primary,
+                        backgroundColor: theme.colors.primaryLight,
+                      },
+                    ]}
+                    onPress={handleReverseRekey}
+                    disabled={isProcessing}
+                  >
+                    <Ionicons
+                      name="return-up-back"
+                      size={20}
+                      color={
+                        rekeyFlow === 'reverse'
+                          ? theme.colors.primaryDark
+                          : theme.colors.textSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.rekeyTypeText,
+                        {
+                          color:
+                            rekeyFlow === 'reverse'
+                              ? theme.colors.primaryDark
+                              : theme.colors.textSecondary,
+                        },
+                      ]}
+                    >
+                      Remove Rekey (Return to Self)
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </GlassSurface>
+          )}
+
+          {rekeyStatusKnown && rekeyFlow === 'standard' && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Select New Signing Account
+              </Text>
+              <Text
+                style={[
+                  styles.sectionSubtitle,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                Choose which account in your wallet will have signing authority
+              </Text>
+
+              {standardAccounts === null ? (
+                <ActivityIndicator color={theme.colors.primary} />
+              ) : standardAccounts.length === 0 ? (
+                <View style={styles.noAccountsContainer}>
+                  <Ionicons
+                    name="warning"
+                    size={48}
+                    color={theme.colors.warning}
+                  />
+                  <Text
+                    style={[
+                      styles.noAccountsText,
                       { color: theme.colors.textSecondary },
                     ]}
                   >
-                    Currently rekeyed to: {formatAddress(networkAuthAddress)}
+                    No other accounts with a key in this wallet are available
+                    for rekeying
                   </Text>
                 </View>
-              ) : null}
-              {/* The same records the repair checks (signerHintApplies): none,
-                  one post-quantum record (its key may be missing; signer mode
-                  doesn't probe it) or one watch account. Signer mode runs no
-                  keygen, so the hint can't know the repair applies: it says
-                  when it does. */}
-              {isSignerMode &&
-                sourceKeyUsable &&
-                isSourceRekeyed &&
-                !!networkAuthAddress &&
-                signerHintApplies && (
-                  <Text
-                    testID="signer-mode-pq-hint"
+              ) : (
+                standardAccounts.map((account) => (
+                  <TouchableOpacity
+                    key={account.id}
                     style={[
-                      styles.signerModeHint,
-                      { color: theme.colors.textSecondary },
-                    ]}
-                  >
-                    If this is the account&apos;s own post-quantum key and
-                    it&apos;s missing, Wallet Mode can restore it.
-                  </Text>
-                )}
-              {showRepair && rekeyStatusKnown ? (
-                <TouchableOpacity
-                  style={[
-                    styles.repairButton,
-                    {
-                      borderColor: theme.colors.primary,
-                      backgroundColor: theme.colors.primaryLight,
-                    },
-                    isRestoring && { opacity: 0.6 },
-                  ]}
-                  onPress={handleRestorePostQuantum}
-                  disabled={isRestoring || isProcessing}
-                  accessibilityRole="button"
-                >
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={16}
-                    color={theme.colors.primary}
-                  />
-                  <Text
-                    style={[
-                      styles.repairButtonText,
-                      { color: theme.colors.primary },
-                    ]}
-                  >
-                    Restore post-quantum key
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-        </View>
-
-        {/* Rekey Method Selection. Every rekey flow, here and below, waits
-            for a known rekey status. */}
-        {rekeyStatusKnown && (
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Rekey Method
-            </Text>
-            <View style={styles.rekeyTypeContainer}>
-              <TouchableOpacity
-                style={[
-                  styles.rekeyTypeOption,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                  rekeyFlow === 'standard' && {
-                    borderColor: theme.colors.primary,
-                    backgroundColor: theme.colors.primaryLight,
-                  },
-                ]}
-                onPress={handleStandardRekey}
-                disabled={isProcessing}
-              >
-                <Ionicons
-                  name="swap-horizontal"
-                  size={20}
-                  color={
-                    rekeyFlow === 'standard'
-                      ? theme.colors.primary
-                      : theme.colors.textSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.rekeyTypeText,
-                    {
-                      color:
-                        rekeyFlow === 'standard'
-                          ? theme.colors.primary
-                          : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Rekey to Wallet Account
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.rekeyTypeOption,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                  rekeyFlow === 'ledger' && {
-                    borderColor: theme.colors.primary,
-                    backgroundColor: theme.colors.primaryLight,
-                  },
-                ]}
-                onPress={handleLedgerRekey}
-                disabled={isProcessing}
-              >
-                <Ionicons
-                  name="hardware-chip-outline"
-                  size={20}
-                  color={
-                    rekeyFlow === 'ledger'
-                      ? theme.colors.primary
-                      : theme.colors.textSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.rekeyTypeText,
-                    {
-                      color:
-                        rekeyFlow === 'ledger'
-                          ? theme.colors.primary
-                          : theme.colors.textSecondary,
-                    },
-                  ]}
-                >
-                  Rekey to Ledger Device
-                </Text>
-              </TouchableOpacity>
-
-              {airgapAccounts.length > 0 && (
-                <TouchableOpacity
-                  style={[
-                    styles.rekeyTypeOption,
-                    {
-                      backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.border,
-                    },
-                    rekeyFlow === 'airgap' && {
-                      borderColor: theme.colors.primary,
-                      backgroundColor: theme.colors.primaryLight,
-                    },
-                  ]}
-                  onPress={handleAirgapRekey}
-                  disabled={isProcessing}
-                >
-                  <Ionicons
-                    name="phone-portrait-outline"
-                    size={20}
-                    color={
-                      rekeyFlow === 'airgap'
-                        ? theme.colors.primary
-                        : theme.colors.textSecondary
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.rekeyTypeText,
-                      {
-                        color:
-                          rekeyFlow === 'airgap'
-                            ? theme.colors.primary
-                            : theme.colors.textSecondary,
+                      styles.targetAccountCard,
+                      { borderColor: theme.colors.border },
+                      selectedStandardAccount?.id === account.id && {
+                        borderTopWidth: 0,
+                        borderLeftWidth: 3,
+                        borderRadius: theme.borderRadius.md,
+                        borderColor: theme.colors.success,
+                        backgroundColor: theme.colors.successLight,
                       },
                     ]}
+                    onPress={() => handleStandardAccountSelect(account)}
                   >
-                    Rekey to Airgap Signer
-                  </Text>
-                </TouchableOpacity>
-              )}
-
-              {canUpgrade ? (
-                <TouchableOpacity
-                  style={[
-                    styles.rekeyTypeOption,
-                    {
-                      backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.border,
-                    },
-                    rekeyFlow === 'postquantum' && {
-                      borderColor: theme.colors.primary,
-                      backgroundColor: theme.colors.primaryLight,
-                    },
-                  ]}
-                  onPress={handlePostQuantumRekey}
-                  disabled={isProcessing}
-                >
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={20}
-                    color={
-                      rekeyFlow === 'postquantum'
-                        ? theme.colors.primary
-                        : theme.colors.textSecondary
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.rekeyTypeText,
-                      {
-                        color:
-                          rekeyFlow === 'postquantum'
-                            ? theme.colors.primary
-                            : theme.colors.textSecondary,
-                      },
-                    ]}
-                  >
-                    Upgrade to Post-quantum Key
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-
-              {isSourceRekeyed ? (
-                <TouchableOpacity
-                  style={[
-                    styles.rekeyTypeOption,
-                    {
-                      backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.border,
-                    },
-                    rekeyFlow === 'reverse' && {
-                      borderColor: theme.colors.primary,
-                      backgroundColor: theme.colors.primaryLight,
-                    },
-                  ]}
-                  onPress={handleReverseRekey}
-                  disabled={isProcessing}
-                >
-                  <Ionicons
-                    name="return-up-back"
-                    size={20}
-                    color={
-                      rekeyFlow === 'reverse'
-                        ? theme.colors.primary
-                        : theme.colors.textSecondary
-                    }
-                  />
-                  <Text
-                    style={[
-                      styles.rekeyTypeText,
-                      {
-                        color:
-                          rekeyFlow === 'reverse'
-                            ? theme.colors.primary
-                            : theme.colors.textSecondary,
-                      },
-                    ]}
-                  >
-                    Remove Rekey (Return to Self)
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          </View>
-        )}
-
-        {rekeyStatusKnown && rekeyFlow === 'standard' && (
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Select New Signing Account
-            </Text>
-            <Text
-              style={[
-                styles.sectionSubtitle,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              Choose which account in your wallet will have signing authority
-            </Text>
-
-            {standardAccounts === null ? (
-              <ActivityIndicator color={theme.colors.primary} />
-            ) : standardAccounts.length === 0 ? (
-              <View
-                style={[
-                  styles.noAccountsContainer,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="warning"
-                  size={48}
-                  color={theme.colors.warning}
-                />
-                <Text
-                  style={[
-                    styles.noAccountsText,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  No other accounts with a key in this wallet are available for
-                  rekeying
-                </Text>
-              </View>
-            ) : (
-              standardAccounts.map((account) => (
-                <TouchableOpacity
-                  key={account.id}
-                  style={[
-                    styles.targetAccountCard,
-                    {
-                      backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.border,
-                    },
-                    selectedStandardAccount?.id === account.id && {
-                      borderColor: theme.colors.success,
-                      backgroundColor: theme.colors.successLight,
-                    },
-                  ]}
-                  onPress={() => handleStandardAccountSelect(account)}
-                >
-                  <AccountAvatar address={account.address} size={36} />
-                  <View style={styles.accountInfo}>
-                    <Text
-                      style={[
-                        styles.targetAccountName,
-                        { color: theme.colors.text },
-                      ]}
-                    >
-                      {account.label || 'Account'}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.targetAccountAddress,
-                        { color: theme.colors.textSecondary },
-                      ]}
-                    >
-                      {formatAddress(account.address)}
-                    </Text>
-                  </View>
-                  {selectedStandardAccount?.id === account.id && (
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={24}
-                      color={theme.colors.success}
-                    />
-                  )}
-                </TouchableOpacity>
-              ))
-            )}
-          </View>
-        )}
-
-        {rekeyStatusKnown && rekeyFlow === 'ledger' && (
-          <View style={styles.section}>
-            <RekeyToLedger
-              ledgerAccounts={ledgerAccounts}
-              selectedAccountId={selectedLedgerAccount?.id ?? null}
-              onSelectAccount={handleLedgerAccountSelect}
-              onStatusUpdate={handleLedgerStatusUpdate}
-              onImportLedgerAccounts={() =>
-                navigation.getParent()?.navigate('LedgerAccountImport' as never)
-              }
-              isBusy={isProcessing}
-            />
-          </View>
-        )}
-
-        {rekeyStatusKnown && isPostQuantumFlow && (
-          <View style={styles.section}>
-            <RekeyToPostQuantum networkName={networkName} />
-          </View>
-        )}
-
-        {/* Airgap Signer Selection */}
-        {rekeyStatusKnown && rekeyFlow === 'airgap' && (
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Select Airgap Signer
-            </Text>
-            <Text
-              style={[
-                styles.sectionSubtitle,
-                { color: theme.colors.textSecondary },
-              ]}
-            >
-              Choose which airgap signer device will have signing authority
-            </Text>
-
-            {airgapAccounts.length === 0 ? (
-              <View
-                style={[
-                  styles.noAccountsContainer,
-                  {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="phone-portrait-outline"
-                  size={48}
-                  color={theme.colors.warning}
-                />
-                <Text
-                  style={[
-                    styles.noAccountsText,
-                    { color: theme.colors.textSecondary },
-                  ]}
-                >
-                  No airgap signer accounts available. Import an airgap signer
-                  first.
-                </Text>
-              </View>
-            ) : (
-              airgapAccounts.map((account) => (
-                <TouchableOpacity
-                  key={account.id}
-                  style={[
-                    styles.targetAccountCard,
-                    {
-                      backgroundColor: theme.colors.card,
-                      borderColor: theme.colors.border,
-                    },
-                    selectedAirgapAccount?.id === account.id && {
-                      borderColor: airgapVerified
-                        ? theme.colors.success
-                        : theme.colors.primary,
-                      backgroundColor: airgapVerified
-                        ? theme.colors.successLight
-                        : theme.colors.primaryLight,
-                    },
-                  ]}
-                  onPress={() => handleAirgapAccountSelect(account)}
-                >
-                  <AccountAvatar address={account.address} size={36} />
-                  <View style={styles.accountInfo}>
-                    <Text
-                      style={[
-                        styles.targetAccountName,
-                        { color: theme.colors.text },
-                      ]}
-                    >
-                      {account.label ||
-                        account.signerDeviceName ||
-                        'Airgap Signer'}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.targetAccountAddress,
-                        { color: theme.colors.textSecondary },
-                      ]}
-                    >
-                      {formatAddress(account.address)}
-                    </Text>
-                  </View>
-                  {selectedAirgapAccount?.id === account.id &&
-                    airgapVerified && (
+                    <AccountAvatar address={account.address} size={36} />
+                    <View style={styles.accountInfo}>
+                      <Text
+                        style={[
+                          styles.targetAccountName,
+                          { color: theme.colors.text },
+                        ]}
+                      >
+                        {account.label || 'Account'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.targetAccountAddress,
+                          { color: theme.colors.textSecondary },
+                        ]}
+                      >
+                        {formatAddress(account.address)}
+                      </Text>
+                    </View>
+                    {selectedStandardAccount?.id === account.id && (
                       <Ionicons
                         name="checkmark-circle"
                         size={24}
                         color={theme.colors.success}
                       />
                     )}
-                </TouchableOpacity>
-              ))
-            )}
+                  </TouchableOpacity>
+                ))
+              )}
+            </GlassSurface>
+          )}
 
-            {/* Verified success message */}
-            {selectedAirgapAccount && airgapVerified && (
+          {rekeyStatusKnown && rekeyFlow === 'ledger' && (
+            <View style={styles.embeddedSection}>
+              <RekeyToLedger
+                ledgerAccounts={ledgerAccounts}
+                selectedAccountId={selectedLedgerAccount?.id ?? null}
+                onSelectAccount={handleLedgerAccountSelect}
+                onStatusUpdate={handleLedgerStatusUpdate}
+                onImportLedgerAccounts={() =>
+                  navigation
+                    .getParent()
+                    ?.navigate('LedgerAccountImport' as never)
+                }
+                isBusy={isProcessing}
+              />
+            </View>
+          )}
+
+          {rekeyStatusKnown && isPostQuantumFlow && (
+            <View style={styles.embeddedSection}>
+              <RekeyToPostQuantum networkName={networkName} />
+            </View>
+          )}
+
+          {/* Airgap Signer Selection */}
+          {rekeyStatusKnown && rekeyFlow === 'airgap' && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Select Airgap Signer
+              </Text>
+              <Text
+                style={[
+                  styles.sectionSubtitle,
+                  { color: theme.colors.textSecondary },
+                ]}
+              >
+                Choose which airgap signer device will have signing authority
+              </Text>
+
+              {airgapAccounts.length === 0 ? (
+                <View style={styles.noAccountsContainer}>
+                  <Ionicons
+                    name="phone-portrait-outline"
+                    size={48}
+                    color={theme.colors.warning}
+                  />
+                  <Text
+                    style={[
+                      styles.noAccountsText,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    No airgap signer accounts available. Import an airgap signer
+                    first.
+                  </Text>
+                </View>
+              ) : (
+                airgapAccounts.map((account) => (
+                  <TouchableOpacity
+                    key={account.id}
+                    style={[
+                      styles.targetAccountCard,
+                      { borderColor: theme.colors.border },
+                      selectedAirgapAccount?.id === account.id && {
+                        borderTopWidth: 0,
+                        borderLeftWidth: 3,
+                        borderRadius: theme.borderRadius.md,
+                        borderColor: airgapVerified
+                          ? theme.colors.success
+                          : theme.colors.primary,
+                        backgroundColor: airgapVerified
+                          ? theme.colors.successLight
+                          : theme.colors.primaryLight,
+                      },
+                    ]}
+                    onPress={() => handleAirgapAccountSelect(account)}
+                  >
+                    <AccountAvatar address={account.address} size={36} />
+                    <View style={styles.accountInfo}>
+                      <Text
+                        style={[
+                          styles.targetAccountName,
+                          { color: theme.colors.text },
+                        ]}
+                      >
+                        {account.label ||
+                          account.signerDeviceName ||
+                          'Airgap Signer'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.targetAccountAddress,
+                          { color: theme.colors.textSecondary },
+                        ]}
+                      >
+                        {formatAddress(account.address)}
+                      </Text>
+                    </View>
+                    {selectedAirgapAccount?.id === account.id &&
+                      airgapVerified && (
+                        <Ionicons
+                          name="checkmark-circle"
+                          size={24}
+                          color={theme.colors.success}
+                        />
+                      )}
+                  </TouchableOpacity>
+                ))
+              )}
+
+              {/* Verified success message */}
+              {selectedAirgapAccount && airgapVerified && (
+                <NoticeSurface
+                  tone="success"
+                  style={[styles.reverseRekeyInfo, { marginTop: 12 }]}
+                >
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={20}
+                    color={theme.colors.success}
+                  />
+                  <Text
+                    style={[
+                      styles.reverseRekeyInfoText,
+                      { color: theme.colors.success },
+                    ]}
+                  >
+                    Device verified! You can now proceed with the rekey.
+                  </Text>
+                </NoticeSurface>
+              )}
+            </GlassSurface>
+          )}
+
+          {/* Reverse Rekey Explanation */}
+          {rekeyStatusKnown && isReverseFlow && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Remove Rekey
+              </Text>
               <View
                 style={[
                   styles.reverseRekeyInfo,
-                  {
-                    backgroundColor: theme.colors.successLight,
-                    marginTop: 12,
-                  },
+                  { backgroundColor: theme.colors.infoLight },
                 ]}
               >
                 <Ionicons
-                  name="checkmark-circle"
+                  name="information-circle"
                   size={20}
-                  color={theme.colors.success}
+                  color={theme.colors.info}
                 />
                 <Text
                   style={[
                     styles.reverseRekeyInfoText,
-                    { color: theme.colors.success },
+                    { color: theme.colors.info },
                   ]}
                 >
-                  Device verified! You can now proceed with the rekey.
+                  This will remove the current rekey and return full signing
+                  authority back to the account itself. You will regain complete
+                  control without needing another account to sign transactions.
                 </Text>
               </View>
-            )}
-          </View>
-        )}
+            </GlassSurface>
+          )}
 
-        {/* Reverse Rekey Explanation */}
-        {rekeyStatusKnown && isReverseFlow && (
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Remove Rekey
-            </Text>
-            <View
-              style={[
-                styles.reverseRekeyInfo,
-                { backgroundColor: theme.colors.infoLight },
-              ]}
-            >
-              <Ionicons
-                name="information-circle"
-                size={20}
-                color={theme.colors.info}
-              />
+          {/* Validation Results (the upgrade's target doesn't exist yet) */}
+          {rekeyStatusKnown && hasTargetSelection && !isPostQuantumFlow && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
+                Validation
+              </Text>
+              {isValidating ? (
+                <View
+                  style={[
+                    styles.validationLoading,
+                    { backgroundColor: theme.colors.infoLight },
+                  ]}
+                >
+                  <ActivityIndicator
+                    size="small"
+                    color={theme.colors.primary}
+                  />
+                  <Text
+                    style={[
+                      styles.validationText,
+                      { color: theme.colors.primaryDark },
+                    ]}
+                  >
+                    Validating rekey transaction...
+                  </Text>
+                </View>
+              ) : validationErrors.length > 0 ? (
+                <NoticeSurface tone="error" style={styles.validationErrors}>
+                  {validationErrors.map((error, index) => (
+                    <View key={index} style={styles.errorRow}>
+                      <Ionicons
+                        name="close-circle"
+                        size={16}
+                        color={theme.colors.error}
+                      />
+                      <Text
+                        style={[
+                          styles.errorText,
+                          { color: theme.colors.error },
+                        ]}
+                      >
+                        {error}
+                      </Text>
+                    </View>
+                  ))}
+                </NoticeSurface>
+              ) : (
+                <NoticeSurface tone="success" style={styles.validationSuccess}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={16}
+                    color={theme.colors.success}
+                  />
+                  <Text
+                    style={[
+                      styles.successText,
+                      { color: theme.colors.success },
+                    ]}
+                  >
+                    {isReverseFlow
+                      ? 'Ready to remove rekey'
+                      : isLedgerFlow
+                        ? 'Ledger device ready for rekey'
+                        : 'Ready to proceed with rekey'}
+                  </Text>
+                </NoticeSurface>
+              )}
+            </GlassSurface>
+          )}
+          {/* Warning Section */}
+          <NoticeSurface tone="warning" style={styles.warningSection}>
+            <View style={styles.warningHeader}>
+              <Ionicons name="warning" size={20} color={theme.colors.warning} />
               <Text
-                style={[
-                  styles.reverseRekeyInfoText,
-                  { color: theme.colors.info },
-                ]}
+                style={[styles.warningTitle, { color: theme.colors.warning }]}
               >
-                This will remove the current rekey and return full signing
-                authority back to the account itself. You will regain complete
-                control without needing another account to sign transactions.
+                Important Notes
               </Text>
             </View>
-          </View>
-        )}
-
-        {/* Validation Results (the upgrade's target doesn't exist yet) */}
-        {rekeyStatusKnown && hasTargetSelection && !isPostQuantumFlow && (
-          <View style={styles.section}>
-            <Text style={[styles.sectionTitle, { color: theme.colors.text }]}>
-              Validation
+            <Text
+              style={[
+                styles.warningText,
+                {
+                  color: theme.colors.warning,
+                },
+              ]}
+            >
+              {isReverseFlow
+                ? '• This will remove the current rekey and return control to the original account\n• You will regain full signing authority\n• The account address will remain the same\n• This action can be undone by rekeying again later'
+                : isPostQuantumFlow
+                  ? "• The account address and its recovery phrase stay the same\n• Its post-quantum key is added to this wallet as its own account; it can't be deleted while it signs for this one\n• You can remove the rekey later with Remove Rekey"
+                  : isLedgerFlow
+                    ? '• This will transfer signing authority to your Ledger device\n• Keep the Ledger account available to sign future transactions\n• The account address remains the same\n• You can rekey back to a wallet account later if needed'
+                    : '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality'}
             </Text>
-            {isValidating ? (
-              <View
+          </NoticeSurface>
+        </Animated.ScrollView>
+
+        {/* Action Buttons */}
+        <View
+          style={[
+            styles.buttonContainer,
+            {
+              backgroundColor: theme.colors.modalBackground,
+              borderTopWidth: 1,
+              borderTopColor: theme.glassLevels[3].highlight,
+            },
+          ]}
+        >
+          <GlassButton
+            label="Cancel"
+            variant="secondary"
+            style={styles.cancelButton}
+            onPress={() => navigation.goBack()}
+          />
+
+          <View
+            style={[
+              styles.proceedFrame,
+              isProceedDisabled && { backgroundColor: theme.colors.textMuted },
+            ]}
+          >
+            <TouchableOpacity
+              style={[
+                styles.proceedButton,
+                { backgroundColor: theme.colors.error },
+                isProceedDisabled && { backgroundColor: theme.colors.disabled },
+              ]}
+              onPress={handleProceed}
+              disabled={isProceedDisabled}
+            >
+              <Text
                 style={[
-                  styles.validationLoading,
-                  { backgroundColor: theme.colors.infoLight },
-                ]}
-              >
-                <ActivityIndicator size="small" color={theme.colors.primary} />
-                <Text
-                  style={[
-                    styles.validationText,
-                    { color: theme.colors.primary },
-                  ]}
-                >
-                  Validating rekey transaction...
-                </Text>
-              </View>
-            ) : validationErrors.length > 0 ? (
-              <View
-                style={[
-                  styles.validationErrors,
+                  styles.proceedButtonText,
                   {
-                    backgroundColor: theme.colors.errorLight,
-                    borderColor: theme.colors.error,
+                    color: isProceedDisabled
+                      ? theme.colors.background
+                      : theme.colors.onError,
                   },
                 ]}
               >
-                {validationErrors.map((error, index) => (
-                  <View key={index} style={styles.errorRow}>
-                    <Ionicons
-                      name="close-circle"
-                      size={16}
-                      color={theme.colors.error}
-                    />
-                    <Text
-                      style={[styles.errorText, { color: theme.colors.error }]}
-                    >
-                      {error}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <View
-                style={[
-                  styles.validationSuccess,
-                  { backgroundColor: theme.colors.successLight },
-                ]}
-              >
-                <Ionicons
-                  name="checkmark-circle"
-                  size={16}
-                  color={theme.colors.success}
-                />
-                <Text
-                  style={[styles.successText, { color: theme.colors.success }]}
-                >
-                  {isReverseFlow
-                    ? 'Ready to remove rekey'
-                    : isLedgerFlow
-                      ? 'Ledger device ready for rekey'
-                      : 'Ready to proceed with rekey'}
-                </Text>
-              </View>
-            )}
+                {proceedLabel}
+              </Text>
+            </TouchableOpacity>
           </View>
-        )}
-        {/* Warning Section */}
-        <View
-          style={[
-            styles.warningSection,
-            {
-              backgroundColor: theme.colors.warningLight,
-              borderColor: theme.colors.warning,
-            },
-          ]}
-        >
-          <View style={styles.warningHeader}>
-            <Ionicons name="warning" size={20} color={theme.colors.warning} />
-            <Text
-              style={[styles.warningTitle, { color: theme.colors.warning }]}
-            >
-              Important Notes
-            </Text>
-          </View>
-          <Text style={[styles.warningText, { color: theme.colors.warning }]}>
-            {isReverseFlow
-              ? '• This will remove the current rekey and return control to the original account\n• You will regain full signing authority\n• The account address will remain the same\n• This action can be undone by rekeying again later'
-              : isPostQuantumFlow
-                ? "• The account address and its recovery phrase stay the same\n• Its post-quantum key is added to this wallet as its own account; it can't be deleted while it signs for this one\n• You can remove the rekey later with Remove Rekey"
-                : isLedgerFlow
-                  ? '• This will transfer signing authority to your Ledger device\n• Keep the Ledger account available to sign future transactions\n• The account address remains the same\n• You can rekey back to a wallet account later if needed'
-                  : '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality'}
-          </Text>
         </View>
-      </ScrollView>
 
-      {/* Action Buttons */}
-      <View
-        style={[
-          styles.buttonContainer,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
-        <TouchableOpacity
-          style={[
-            styles.cancelButton,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-            },
-          ]}
-          onPress={() => navigation.goBack()}
-        >
-          <Text
-            style={[
-              styles.cancelButtonText,
-              { color: theme.colors.textSecondary },
-            ]}
-          >
-            Cancel
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[
-            styles.proceedButton,
-            { backgroundColor: theme.colors.error },
-            isProceedDisabled && { backgroundColor: theme.colors.disabled },
-          ]}
-          onPress={handleProceed}
-          disabled={isProceedDisabled}
-        >
-          <Text
-            style={[
-              styles.proceedButtonText,
-              {
-                color: isProceedDisabled
-                  ? theme.colors.background
-                  : theme.colors.onError,
-              },
-            ]}
-          >
-            {proceedLabel}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Auth Modal */}
-      <UnifiedTransactionAuthModal
-        visible={showAuthModal}
-        controller={authController}
-        request={currentRequest}
-        onComplete={handleAuthComplete}
-        onCancel={handleAuthCancel}
-        title="Confirm Rekey"
-        message="Authenticate to confirm the rekey transaction"
-      />
-
-      {/* Airgap Verification Flow Modal */}
-      {showVerificationFlow && selectedAirgapAccount && (
-        <AirgapVerificationFlow
-          targetAccount={selectedAirgapAccount}
-          networkId={networkId}
-          onVerificationSuccess={() => {
-            setAirgapVerifiedFor(networkId);
-            setShowVerificationFlow(false);
-            // Don't auto-proceed - let user see the updated state and click proceed button
-            // This allows them to see any validation errors first
-          }}
-          onVerificationFailure={(error) => {
-            Alert.alert('Verification Failed', error);
-            setShowVerificationFlow(false);
-          }}
-          onCancel={() => setShowVerificationFlow(false)}
+        {/* Auth Modal */}
+        <UnifiedTransactionAuthModal
+          visible={showAuthModal}
+          controller={authController}
+          request={currentRequest}
+          onComplete={handleAuthComplete}
+          onCancel={handleAuthCancel}
+          title="Confirm Rekey"
+          message="Authenticate to confirm the rekey transaction"
         />
-      )}
-    </SafeAreaView>
+
+        {/* Airgap Verification Flow Modal */}
+        {showVerificationFlow && selectedAirgapAccount && (
+          <AirgapVerificationFlow
+            targetAccount={selectedAirgapAccount}
+            networkId={networkId}
+            onVerificationSuccess={() => {
+              setAirgapVerifiedFor(networkId);
+              setShowVerificationFlow(false);
+              // Don't auto-proceed - let user see the updated state and click proceed button
+              // This allows them to see any validation errors first
+            }}
+            onVerificationFailure={(error) => {
+              Alert.alert('Verification Failed', error);
+              setShowVerificationFlow(false);
+            }}
+            onCancel={() => setShowVerificationFlow(false)}
+          />
+        )}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -2059,24 +2055,21 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: 16,
   },
-  section: {
-    marginBottom: 24,
-  },
+  embeddedSection: { marginBottom: 16 },
+  section: { padding: 16, borderRadius: 20, marginBottom: 16 },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '600',
     marginBottom: 8,
   },
   sectionSubtitle: {
-    fontSize: 14,
+    fontSize: 16,
     marginBottom: 16,
   },
   accountCard: {
+    paddingVertical: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
   },
   accountInfo: {
     flex: 1,
@@ -2087,35 +2080,29 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   accountAddress: {
-    fontSize: 12,
+    fontSize: 16,
     fontFamily: 'monospace',
     marginTop: 2,
   },
   targetAccountCard: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    marginBottom: 8,
   },
   targetAccountName: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
   },
   targetAccountAddress: {
-    fontSize: 11,
+    fontSize: 16,
     fontFamily: 'monospace',
     marginTop: 2,
   },
-  noAccountsContainer: {
-    alignItems: 'center',
-    padding: 32,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
+  noAccountsContainer: { paddingVertical: 12, alignItems: 'center' },
   noAccountsText: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
     marginTop: 12,
   },
@@ -2125,14 +2112,10 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 8,
   },
-  validationText: {
-    fontSize: 14,
-    marginLeft: 8,
-  },
+  validationText: { flexShrink: 1, fontSize: 16, marginLeft: 8 },
   validationErrors: {
     padding: 16,
     borderRadius: 8,
-    borderWidth: 1,
   },
   errorRow: {
     flexDirection: 'row',
@@ -2140,7 +2123,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   errorText: {
-    fontSize: 14,
+    fontSize: 16,
     marginLeft: 8,
     flex: 1,
   },
@@ -2150,14 +2133,10 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 8,
   },
-  successText: {
-    fontSize: 14,
-    marginLeft: 8,
-  },
+  successText: { flexShrink: 1, fontSize: 16, marginLeft: 8 },
   warningSection: {
+    borderRadius: 20,
     padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
     marginBottom: 16,
   },
   warningHeader: {
@@ -2171,70 +2150,63 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   warningText: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
   },
   buttonContainer: {
+    flexWrap: 'wrap',
+    alignItems: 'center',
     flexDirection: 'row',
     paddingHorizontal: 16,
     paddingVertical: 16,
     gap: 12,
   },
-  cancelButton: {
-    flex: 1,
-    paddingVertical: 16,
-    borderRadius: 12,
-    borderWidth: 2,
-    alignItems: 'center',
-  },
+  cancelButton: { flexGrow: 1, flexBasis: 100 },
+  proceedFrame: { flexBasis: 165, flexGrow: 2, borderRadius: 16 },
   proceedButton: {
-    flex: 1,
-    paddingVertical: 16,
-    borderRadius: 12,
+    minHeight: 48,
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+    borderRadius: 16,
     alignItems: 'center',
   },
-  cancelButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  proceedButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
+
+  proceedButtonText: { textAlign: 'center', fontSize: 16, fontWeight: '600' },
   rekeyStatusContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 6,
   },
   rekeyStatusText: {
-    fontSize: 12,
+    flexShrink: 1,
+    fontSize: 16,
     marginLeft: 6,
     fontFamily: 'monospace',
   },
   // A sentence, not an address: the body font, wrapping inside the card.
   rekeyStatusNote: {
-    fontSize: 12,
+    fontSize: 16,
     marginLeft: 6,
     flexShrink: 1,
   },
   // Lines up under the status text: its 14px icon plus that text's margin.
   signerModeHint: {
-    fontSize: 12,
+    fontSize: 16,
     marginLeft: 20,
     marginTop: 4,
   },
-  rekeyTypeContainer: {
-    gap: 12,
-  },
+  rekeyTypeContainer: { gap: 0 },
   rekeyTypeOption: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
-    borderRadius: 12,
-    borderWidth: 2,
   },
   rekeyTypeText: {
-    fontSize: 15,
+    flexShrink: 1,
+    fontSize: 16,
     fontWeight: '500',
     marginLeft: 12,
   },
@@ -2245,15 +2217,16 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   reverseRekeyInfoText: {
-    fontSize: 14,
+    fontSize: 16,
     marginLeft: 12,
     flex: 1,
-    lineHeight: 20,
+    lineHeight: 24,
   },
   verificationBadge: {
     marginLeft: 8,
   },
   repairButton: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
@@ -2264,12 +2237,9 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
-  repairButtonText: {
-    fontSize: 13,
-    fontWeight: '600',
-  },
+  repairButtonText: { flexShrink: 1, fontSize: 16, fontWeight: '600' },
   verificationNeeded: {
-    fontSize: 12,
+    fontSize: 16,
     fontWeight: '600',
   },
 });

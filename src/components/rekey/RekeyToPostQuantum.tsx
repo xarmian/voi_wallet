@@ -1,4 +1,6 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
@@ -50,12 +52,7 @@ const RekeyToPostQuantum: React.FC<RekeyToPostQuantumProps> = ({
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View
-      style={[
-        styles.container,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
+    <GlassSurface level={2} style={styles.container}>
       <View style={styles.headerRow}>
         <Ionicons
           name="shield-checkmark-outline"
@@ -88,31 +85,22 @@ const RekeyToPostQuantum: React.FC<RekeyToPostQuantumProps> = ({
         ))}
       </View>
 
-      <View
-        style={[
-          styles.notice,
-          {
-            backgroundColor: colors.warningLight,
-            borderColor: colors.warning,
-          },
-        ]}
-      >
+      <NoticeSurface tone="warning" style={styles.notice}>
         <Ionicons name="warning-outline" size={18} color={colors.warning} />
         <Text style={[styles.noticeText, { color: colors.warning }]}>
           {POST_QUANTUM_UPGRADE_POINTS.exposed}
         </Text>
-      </View>
-    </View>
+      </NoticeSurface>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      borderWidth: 1,
+      padding: theme.spacing.md,
+      gap: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
-      gap: theme.spacing.lg,
     },
     headerRow: {
       flexDirection: 'row',
@@ -128,8 +116,8 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     subtitle: {
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
     },
     points: {
       gap: theme.spacing.md,
@@ -141,21 +129,20 @@ const createStyles = (theme: Theme) =>
     },
     pointText: {
       flex: 1,
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
     },
     notice: {
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.sm,
-      borderWidth: 1,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
     },
     noticeText: {
       flex: 1,
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
       fontWeight: '500',
     },
   });

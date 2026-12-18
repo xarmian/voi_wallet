@@ -1760,6 +1760,44 @@ describe('Verify verdict on the connect review', () => {
     title: string
   ) => StyleSheet.flatten(screen.getByText(title).props.style).color;
 
+  it.each(['Reject', 'Connect'])(
+    'keeps the glass review and routes %s',
+    async (action) => {
+      const shown = verifiedProposal(verify('VALID', claimed));
+      jest
+        .mocked(MultiAccountWalletService.getAllAccounts)
+        .mockResolvedValue([standard, rekeyed]);
+      const { screen } = await mount({ proposal: shown });
+      for (const label of [
+        'Verify dApp',
+        claimed,
+        'Domain verified',
+        'Networks: Voi Network, Algorand Mainnet',
+        'Standard',
+        'Rekeyed',
+        'Deselect All',
+      ]) {
+        expect(screen.getByText(label)).toBeVisible();
+      }
+      const actions = screen.getAllByText(/^(Reject|Connect)$/);
+      expect(actions.map((node) => node.props.children)).toEqual([
+        'Reject',
+        'Connect',
+      ]);
+      await fireEvent.press(screen.getByText(action));
+      if (action === 'Connect') {
+        expect(mockApprove).toHaveBeenCalledWith(shown, [standard, rekeyed]);
+        expect(answers).toHaveLength(0);
+      } else {
+        expectAnswer('declined');
+        expect(mockApprove).not.toHaveBeenCalled();
+      }
+      expect(
+        StyleSheet.flatten(screen.getByText(claimed).props.style).fontSize
+      ).toBeGreaterThanOrEqual(16);
+    }
+  );
+
   it('shows "Domain verified" for a VALID proposal and no card', async () => {
     const { screen } = await mount({
       proposal: verifiedProposal(verify('VALID', claimed)),

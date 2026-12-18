@@ -214,7 +214,10 @@ const createStyles = (theme: Theme) =>
     },
     // The wrapped value sits close under its label, not a row's gap away.
     rowWrap: { flexWrap: 'wrap', rowGap: 2 },
-    label: { fontSize: 14, color: theme.colors.textSecondary },
+    label: {
+      fontSize: theme.typography.bodySmall.fontSize,
+      color: theme.colors.textSecondary,
+    },
     // A label wider than the row wraps instead of running past it.
     labelWrap: { flexShrink: 1 },
     valueColumn: { flexShrink: 1, alignItems: 'flex-end' },
@@ -222,17 +225,21 @@ const createStyles = (theme: Theme) =>
     // of it. Either way its content stays right-aligned.
     valueColumnWrap: { flexGrow: 1 },
     value: {
-      fontSize: 14,
+      fontSize: theme.typography.bodySmall.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'right',
     },
-    strong: { fontSize: 16, fontWeight: '700' },
+    strong: {
+      ...theme.typography.body,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
     warning: { color: theme.colors.warning },
     error: { color: theme.colors.error },
     note: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
       textAlign: 'right',
       marginTop: 2,
     },

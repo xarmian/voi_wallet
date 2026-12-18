@@ -1,9 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import {
   ActivityIndicator,
   Alert,
   AppState,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -84,6 +88,7 @@ export default function FoundAccountsScreen() {
   const navigation = useNavigation();
   const covered = useCoverPaused();
   const { theme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
   const refreshWallet = useWalletStore((state) => state.refresh);
   const [state, setState] = useState<ScreenState>({ kind: 'loading' });
@@ -327,18 +332,18 @@ export default function FoundAccountsScreen() {
   const renderRow = (row: FoundRow) => {
     if (row.kind === 'unscanned')
       return (
-        <View key={row.id} style={styles.card}>
+        <GlassSurface level={2} noBlur key={row.id} style={styles.card}>
           <Text style={styles.address}>
             {row.hintAddress ? formatAddress(row.hintAddress) : 'Account'}
           </Text>
           {row.hintLabel ? (
             <Text style={styles.label}>{row.hintLabel}</Text>
           ) : null}
-        </View>
+        </GlassSurface>
       );
     if (row.kind === 'ready')
       return (
-        <View key={row.id} style={styles.card}>
+        <GlassSurface level={2} noBlur key={row.id} style={styles.card}>
           <Text style={styles.address}>{formatAddress(row.address)}</Text>
           {row.label ? <Text style={styles.label}>{row.label}</Text> : null}
           <View style={styles.actions}>
@@ -353,10 +358,10 @@ export default function FoundAccountsScreen() {
           {busyId === row.id ? (
             <ActivityIndicator color={theme.colors.primary} />
           ) : null}
-        </View>
+        </GlassSurface>
       );
     return (
-      <View key={row.id} style={styles.card}>
+      <GlassSurface level={2} noBlur key={row.id} style={styles.card}>
         <Text style={styles.address}>{formatAddress(row.address)}</Text>
         {walletHoldsOwnKey(row) ? (
           <>
@@ -380,7 +385,7 @@ export default function FoundAccountsScreen() {
               : onlyCopyRowText(row)}
           </Text>
         )}
-      </View>
+      </GlassSurface>
     );
   };
 
@@ -389,13 +394,13 @@ export default function FoundAccountsScreen() {
       case 'loading':
       case 'scanning':
         return (
-          <View style={styles.center}>
+          <GlassSurface level={2} style={styles.center}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
-          </View>
+          </GlassSurface>
         );
       case 'no-pin':
         return (
-          <View style={styles.card}>
+          <GlassSurface level={2} style={styles.card}>
             <Text style={styles.title}>
               {`${plural(state.count, 'account')} found on this device`}
             </Text>
@@ -403,16 +408,18 @@ export default function FoundAccountsScreen() {
               To recover these, this wallet needs a PIN. Create or import an
               account to set one, then come back here.
             </Text>
-          </View>
+          </GlassSurface>
         );
       case 'needs-auth': {
         const pending = idsNeedingScan(state.summary);
         return (
           <>
-            <Text style={styles.body}>
-              Authenticate to check the keys found on this device, and whether
-              the wallet accounts they belong to still hold their own keys.
-            </Text>
+            <GlassSurface level={2} style={styles.card}>
+              <Text style={styles.body}>
+                Authenticate to check the keys found on this device, and whether
+                the wallet accounts they belong to still hold their own keys.
+              </Text>
+            </GlassSurface>
             {state.summary.rows.filter(needsScan).map(renderRow)}
             {button(
               `Check ${plural(pending.length, 'account')}`,
@@ -427,7 +434,7 @@ export default function FoundAccountsScreen() {
           <>
             {state.summary.rows.map(renderRow)}
             {m > 0 ? (
-              <View style={styles.card}>
+              <GlassSurface level={2} style={styles.card}>
                 <Text style={styles.body}>
                   {`${plural(m, 'account')} couldn't be read. Their keys stay on this device; Delete Everything removes them.`}
                 </Text>
@@ -438,47 +445,81 @@ export default function FoundAccountsScreen() {
                     'secondary'
                   )}
                 </View>
-              </View>
+              </GlassSurface>
             ) : null}
           </>
         );
       }
       case 'empty':
         return (
-          <Text style={styles.body}>No accounts found on this device.</Text>
+          <GlassSurface level={2} style={styles.center}>
+            <View style={styles.icon}>
+              <Ionicons
+                name="wallet-outline"
+                size={32}
+                color={theme.colors.primaryDark}
+              />
+            </View>
+            <Text style={styles.body}>No accounts found on this device.</Text>
+          </GlassSurface>
         );
       case 'error':
         return (
-          <View style={styles.card}>
+          <GlassSurface level={2} style={styles.card}>
+            <View
+              style={[
+                styles.icon,
+                {
+                  alignSelf: 'center',
+                  backgroundColor: theme.colors.errorLight,
+                },
+              ]}
+            >
+              <Ionicons
+                name="alert-circle-outline"
+                size={32}
+                color={theme.colors.error}
+              />
+            </View>
             <Text style={styles.body}>
               {"Couldn't check the accounts on this device."}
             </Text>
             <View style={styles.actions}>
               {button('Retry', () => void load(), 'secondary')}
             </View>
-          </View>
+          </GlassSurface>
         );
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Back"
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <Ionicons
+              name="arrow-back"
+              size={24}
+              color={theme.colors.primary}
+            />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Found on This Device</Text>
+          <View style={styles.placeholder} />
+        </SignerHeaderFrame>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.content}
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.primary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Found on This Device</Text>
-        <View style={styles.placeholder} />
-      </View>
-      <ScrollView contentContainerStyle={styles.content}>
-        {renderBody()}
-      </ScrollView>
-    </SafeAreaView>
+          {renderBody()}
+        </Animated.ScrollView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -512,6 +553,7 @@ function ActionButton({
           styles.buttonText,
           variant !== 'primary' && styles.secondaryButtonText,
           variant === 'danger' && styles.dangerButtonText,
+          disabled && styles.disabledText,
         ]}
       >
         {label}
@@ -522,34 +564,67 @@ function ActionButton({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { flex: 1, backgroundColor: theme.colors.background },
-    header: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
+    container: { flex: 1 },
+
+    backButton: {
+      height: 44,
+      width: 44,
+      borderRadius: theme.borderRadius.pill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      backgroundColor: theme.glassLevels[1].fill,
       alignItems: 'center',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.borderLight,
+      justifyContent: 'center',
+      padding: theme.spacing.sm,
     },
-    backButton: { padding: theme.spacing.sm },
-    headerTitle: { fontSize: 18, fontWeight: '600', color: theme.colors.text },
-    placeholder: { width: 40 },
-    content: { padding: theme.spacing.lg, gap: theme.spacing.md },
-    center: { alignItems: 'center', paddingVertical: theme.spacing.xxl },
-    card: {
-      backgroundColor: theme.colors.card,
+    headerTitle: {
+      flexShrink: 1,
+      textAlign: 'center',
+      fontSize: 18,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    placeholder: { width: 44 },
+    content: { padding: theme.spacing.md, gap: theme.spacing.md },
+    center: {
+      borderRadius: theme.borderRadius.xl,
+      alignItems: 'center',
+      paddingVertical: theme.spacing.xxl,
+    },
+    icon: {
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.sm,
+      marginBottom: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
+    },
+    card: {
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       gap: theme.spacing.sm,
     },
-    title: { fontSize: 16, fontWeight: '600', color: theme.colors.text },
-    body: { fontSize: 14, lineHeight: 20, color: theme.colors.textSecondary },
-    address: { fontSize: 16, fontWeight: '600', color: theme.colors.text },
-    label: { fontSize: 14, color: theme.colors.textSecondary },
-    actions: { flexDirection: 'row', gap: theme.spacing.sm },
+    title: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    body: {
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
+      color: theme.colors.textSecondary,
+    },
+    address: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.text,
+    },
+    label: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+    },
+    actions: { flexWrap: 'wrap', flexDirection: 'row', gap: theme.spacing.sm },
     button: {
+      minHeight: 48,
+      justifyContent: 'center',
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
@@ -557,17 +632,24 @@ const createStyles = (theme: Theme) =>
       alignSelf: 'flex-start',
     },
     secondaryButton: {
-      backgroundColor: 'transparent',
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
       borderColor: theme.colors.primary,
     },
     dangerButton: {
-      backgroundColor: 'transparent',
+      backgroundColor: theme.colors.errorLight,
       borderWidth: 1,
       borderColor: theme.colors.error,
     },
-    disabled: { opacity: 0.5 },
-    buttonText: { color: theme.colors.buttonText, fontWeight: '600' },
-    secondaryButtonText: { color: theme.colors.primary },
+    disabled: { backgroundColor: theme.colors.disabled },
+    buttonText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.buttonText,
+      fontWeight: '600',
+    },
+    secondaryButtonText: {
+      color: theme.colors.primaryDark,
+    },
+    disabledText: { color: theme.colors.textMuted },
     dangerButtonText: { color: theme.colors.error },
   });

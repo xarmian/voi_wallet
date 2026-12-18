@@ -1,4 +1,5 @@
 import React from 'react';
+import { scrims } from '@/constants/themes';
 import {
   View,
   Text,
@@ -195,7 +196,7 @@ const { height } = Dimensions.get('window');
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: scrims.medium,
     justifyContent: 'flex-end',
   },
   backdropTouch: {

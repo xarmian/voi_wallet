@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import {
   RequestCoordinator,
   type RequestRef,
@@ -42,12 +42,26 @@ export default function RequestAgeLabel({ requestRef, sentAtMs }: Props) {
   }
   if (firstSeenMs == null) return null;
   return (
-    <Text testID="request-age-label" style={styles.text}>
-      {describeAge({ firstSeenMs, sentAtMs, nowMs })}
-    </Text>
+    <View style={styles.badge}>
+      <Text testID="request-age-label" style={styles.text}>
+        {describeAge({ firstSeenMs, sentAtMs, nowMs })}
+      </Text>
+    </View>
   );
 }
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    text: { color: theme.colors.textMuted, fontSize: 12, marginBottom: 16 },
+    badge: {
+      alignSelf: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      overflow: 'hidden',
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      marginBottom: 16,
+    },
+    text: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+    },
   });

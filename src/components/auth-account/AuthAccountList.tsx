@@ -1,4 +1,5 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   AccessibilityActionEvent,
   ActivityIndicator,
@@ -48,7 +49,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
 
   if (!isLoading && accounts.length === 0) {
     return (
-      <View style={styles.emptyContainer}>
+      <GlassSurface level={2} style={styles.emptyContainer}>
         <Ionicons
           name="search-outline"
           size={48}
@@ -57,7 +58,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
         />
         <Text style={styles.emptyTitle}>No Rekeyed Accounts Found</Text>
         <Text style={styles.emptyDescription}>{emptyMessage}</Text>
-      </View>
+      </GlassSurface>
     );
   }
 
@@ -150,7 +151,7 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <GlassSurface level={2} style={styles.container}>
       {accounts.map((item) => (
         <View key={`${item.networkId}-${item.address}`}>
           {renderAccountItem({ item })}
@@ -169,26 +170,28 @@ const AuthAccountList: React.FC<AuthAccountListProps> = ({
           </Text>
         </View>
       )}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-    },
+    container: { borderRadius: theme.borderRadius.xl },
     emptyContainer: {
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.xl,
       paddingHorizontal: theme.spacing.lg,
     },
     emptyIcon: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
       marginBottom: theme.spacing.md,
     },
     emptyTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.xs,
@@ -196,19 +199,18 @@ const createStyles = (theme: Theme) =>
     emptyDescription: {
       textAlign: 'center',
       color: theme.colors.textSecondary,
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
     },
     accountRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       minHeight: 80,
     },
     accountRowSelected: {
-      borderWidth: 1,
+      backgroundColor: theme.colors.primaryLight,
+      borderLeftWidth: 3,
       borderColor: theme.colors.primary,
     },
     accountRowLeft: {
@@ -217,14 +219,14 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     checkbox: {
-      width: 24,
-      height: 24,
-      borderRadius: 12,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
+      marginRight: theme.spacing.sm,
       borderWidth: 1,
       borderColor: theme.colors.borderLight,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: theme.spacing.md,
       backgroundColor: theme.colors.card,
     },
     checkboxChecked: {
@@ -236,32 +238,35 @@ const createStyles = (theme: Theme) =>
       gap: 4,
     },
     accountHeader: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
     accountAddress: {
-      fontSize: 15,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       fontFamily: 'Menlo',
     },
     accountDetails: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
     accountBalance: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       fontWeight: '500',
     },
     assetCount: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     authInfo: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       fontFamily: 'Menlo',
     },
@@ -270,7 +275,9 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     separator: {
-      height: theme.spacing.sm,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: theme.colors.border,
+      marginHorizontal: theme.spacing.md,
     },
     listFooter: {
       paddingVertical: theme.spacing.md,
@@ -278,12 +285,12 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     loadingText: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
     loadingSubtext: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       textAlign: 'center',
       marginTop: theme.spacing.xs,

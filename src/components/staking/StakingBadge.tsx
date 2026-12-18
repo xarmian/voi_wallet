@@ -5,7 +5,7 @@ import { Theme } from '@/constants/themes';
 
 export type BadgeTone = 'neutral' | 'info' | 'warning' | 'error' | 'success';
 
-/** A small labelled pill for a validator or pool property. */
+/** A small labeled pill for a validator or pool property. */
 export function StakingBadge({
   label,
   tone = 'neutral',
@@ -24,9 +24,7 @@ export function StakingBadge({
   const toneStyle = tones[tone];
   return (
     <View style={[styles.badge, toneStyle.box]}>
-      <Text style={[styles.text, toneStyle.text]} numberOfLines={1}>
-        {label}
-      </Text>
+      <Text style={[styles.text, toneStyle.text]}>{label}</Text>
     </View>
   );
 }
@@ -35,10 +33,11 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     badge: {
       borderRadius: theme.borderRadius.pill,
-      paddingHorizontal: 8,
-      paddingVertical: 2,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: theme.spacing.xs,
+      maxWidth: '100%',
     },
-    text: { fontSize: 11, fontWeight: '600' },
+    text: { ...theme.typography.bodySmall, fontWeight: '600' },
     neutral: { backgroundColor: theme.colors.surfaceVariant },
     neutralText: { color: theme.colors.textSecondary },
     info: { backgroundColor: theme.colors.infoLight },

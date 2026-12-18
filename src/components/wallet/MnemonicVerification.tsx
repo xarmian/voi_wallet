@@ -59,6 +59,7 @@
  * testID or accessibility label exposes which phrase position a chip came from.
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -159,7 +160,9 @@ export default function MnemonicVerification({
         style={styles.skipButton}
         onPress={onSkip}
       >
-        <Text style={[styles.skipButtonText, { color: theme.colors.primary }]}>
+        <Text
+          style={[styles.skipButtonText, { color: theme.colors.primaryDark }]}
+        >
           {skipLabel}
         </Text>
       </TouchableOpacity>
@@ -170,13 +173,15 @@ export default function MnemonicVerification({
     // escape available so the user is not stuck.
     return (
       <View testID={`${testIDPrefix}-root`}>
-        <Text
-          testID={`${testIDPrefix}-unavailable`}
-          accessibilityRole="alert"
-          style={[styles.error, { color: theme.colors.error }]}
-        >
-          Your recovery phrase is not available to confirm right now.
-        </Text>
+        <NoticeSurface tone="error" style={styles.errorContainer}>
+          <Text
+            testID={`${testIDPrefix}-unavailable`}
+            accessibilityRole="alert"
+            style={[styles.error, { color: theme.colors.error }]}
+          >
+            Your recovery phrase is not available to confirm right now.
+          </Text>
+        </NoticeSurface>
         {renderSkip()}
       </View>
     );
@@ -247,12 +252,19 @@ export default function MnemonicVerification({
         wrong answer does not count.
       </Text>
 
-      <Text
-        testID={`${testIDPrefix}-progress`}
-        style={[styles.progress, { color: theme.colors.textSecondary }]}
+      <View
+        style={[
+          styles.progressContainer,
+          { backgroundColor: theme.colors.primaryLight },
+        ]}
       >
-        {`Question ${questionNumber} of ${totalQuestions}`}
-      </Text>
+        <Text
+          testID={`${testIDPrefix}-progress`}
+          style={[styles.progress, { color: theme.colors.primaryDark }]}
+        >
+          {`Question ${questionNumber} of ${totalQuestions}`}
+        </Text>
+      </View>
 
       <Text
         testID={`${testIDPrefix}-prompt`}
@@ -275,8 +287,9 @@ export default function MnemonicVerification({
             style={[
               styles.option,
               {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
+                backgroundColor: theme.glassLevels[1].fill,
+                borderColor: theme.glassLevels[2].border,
+                borderTopColor: theme.glassLevels[2].highlight,
               },
             ]}
             onPress={() => handlePick(attempt, word)}
@@ -289,13 +302,15 @@ export default function MnemonicVerification({
       </View>
 
       {errorMessage !== null && (
-        <Text
-          testID={`${testIDPrefix}-error`}
-          accessibilityRole="alert"
-          style={[styles.error, { color: theme.colors.error }]}
-        >
-          {errorMessage}
-        </Text>
+        <NoticeSurface tone="error" style={styles.errorContainer}>
+          <Text
+            testID={`${testIDPrefix}-error`}
+            accessibilityRole="alert"
+            style={[styles.error, { color: theme.colors.error }]}
+          >
+            {errorMessage}
+          </Text>
+        </NoticeSurface>
       )}
 
       {renderSkip()}
@@ -316,11 +331,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
   },
+  progressContainer: {
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    marginBottom: 8,
+  },
   progress: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
-    marginBottom: 8,
   },
   prompt: {
     fontSize: 20,
@@ -335,8 +356,10 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   option: {
+    minHeight: 48,
+    justifyContent: 'center',
+    borderRadius: 16,
     width: '48%',
-    borderRadius: 8,
     paddingVertical: 14,
     paddingHorizontal: 10,
     marginBottom: 12,
@@ -344,16 +367,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   optionText: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
   },
-  error: {
-    fontSize: 14,
+  errorContainer: {
+    padding: 12,
+    borderRadius: 16,
     marginBottom: 16,
+  },
+  error: {
+    fontSize: 16,
     textAlign: 'center',
-    lineHeight: 20,
+    lineHeight: 22,
   },
   skipButton: {
+    minHeight: 48,
     paddingVertical: 14,
     alignItems: 'center',
     marginTop: 8,

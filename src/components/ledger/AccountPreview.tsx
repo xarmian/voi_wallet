@@ -1,4 +1,5 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -51,7 +52,7 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
 
   if (!account) {
     return (
-      <View style={styles.placeholderContainer}>
+      <GlassSurface level={2} style={styles.placeholderContainer}>
         <Text style={styles.placeholderTitle}>
           Select an account to preview
         </Text>
@@ -59,12 +60,12 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
           Scan your Ledger device and choose one or more accounts to import.
           Account details and verification options will appear here.
         </Text>
-      </View>
+      </GlassSurface>
     );
   }
 
   return (
-    <View style={styles.previewContainer}>
+    <GlassSurface level={2} style={styles.previewContainer}>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Selected Account</Text>
         <Ionicons
@@ -87,9 +88,7 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
       <View style={styles.addressContainer}>
         <Text style={styles.label}>Address</Text>
         <TouchableOpacity style={styles.addressBox} onPress={handleCopyAddress}>
-          <Text style={styles.addressText} numberOfLines={3}>
-            {account.address}
-          </Text>
+          <Text style={styles.addressText}>{account.address}</Text>
           <Text style={styles.addressHint}>Tap to copy</Text>
         </TouchableOpacity>
       </View>
@@ -136,14 +135,24 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Verify on Device"
           accessibilityState={{ busy: isVerifying }}
-          style={[styles.secondaryButton, isVerifying && styles.buttonDisabled]}
+          style={[
+            styles.secondaryButton,
+            (!onVerifyAddress || isVerifying) && styles.buttonDisabled,
+          ]}
           onPress={() => account && onVerifyAddress?.(account)}
           disabled={!onVerifyAddress || isVerifying}
         >
           {isVerifying ? (
             <ActivityIndicator size="small" color={colors.text} />
           ) : (
-            <Text style={styles.secondaryButtonText}>Verify on Device</Text>
+            <Text
+              style={[
+                styles.secondaryButtonText,
+                !onVerifyAddress && { color: colors.textMuted },
+              ]}
+            >
+              Verify on Device
+            </Text>
           )}
         </TouchableOpacity>
 
@@ -164,9 +173,16 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
           disabled={importDisabled || isImporting || selectedCount === 0}
         >
           {isImporting ? (
-            <ActivityIndicator size="small" color={colors.buttonText} />
+            <ActivityIndicator size="small" color={colors.textMuted} />
           ) : (
-            <Text style={styles.primaryButtonText}>
+            <Text
+              style={[
+                styles.primaryButtonText,
+                (importDisabled || isImporting || selectedCount === 0) && {
+                  color: colors.textMuted,
+                },
+              ]}
+            >
               {selectedCount > 1
                 ? `Import ${selectedCount} Accounts`
                 : 'Import Account'}
@@ -181,18 +197,15 @@ const LedgerAccountPreview: React.FC<LedgerAccountPreviewProps> = ({
           your wallet in sequence.
         </Text>
       )}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     previewContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
+      padding: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
-      backgroundColor: theme.colors.card,
       gap: theme.spacing.md,
     },
     sectionHeader: {
@@ -201,21 +214,27 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     row: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     label: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     value: {
-      fontSize: 15,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
@@ -231,15 +250,20 @@ const createStyles = (theme: Theme) =>
     },
     addressText: {
       fontFamily: 'Menlo',
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     addressHint: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.xs,
     },
     statusContainer: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
@@ -249,7 +273,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     nameInputLabel: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
     },
@@ -260,15 +284,15 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       backgroundColor: theme.colors.surface,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
     },
     importedStatus: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     pendingStatus: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     deviceInfo: {
@@ -277,28 +301,28 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     devicesLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textTransform: 'uppercase',
       letterSpacing: 0.5,
     },
     deviceName: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginTop: theme.spacing.xs,
     },
     deviceMeta: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.xs,
     },
-    actionsRow: {
-      flexDirection: 'row',
-      gap: theme.spacing.md,
-    },
+    actionsRow: { flexDirection: 'column', gap: theme.spacing.sm },
     primaryButton: {
-      flex: 1,
+      minHeight: 48,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
+      ...theme.glowShadows.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       paddingVertical: theme.spacing.md,
@@ -306,11 +330,14 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     primaryButtonText: {
+      fontSize: theme.typography.body.fontSize,
+      textAlign: 'center',
       color: theme.colors.buttonText,
       fontWeight: '600',
     },
     secondaryButton: {
-      flex: 1,
+      minHeight: 48,
+      backgroundColor: theme.glassLevels[1].fill,
       borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
       borderColor: theme.colors.border,
@@ -319,35 +346,36 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     secondaryButtonText: {
+      fontSize: theme.typography.body.fontSize,
+      textAlign: 'center',
       color: theme.colors.text,
       fontWeight: '600',
     },
     buttonDisabled: {
-      opacity: 0.6,
+      backgroundColor: theme.colors.disabled,
+      shadowOpacity: 0,
+      elevation: 0,
     },
     selectionHint: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     placeholderContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.lg,
-      backgroundColor: theme.colors.card,
       alignItems: 'center',
       gap: theme.spacing.sm,
     },
     placeholderTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     placeholderSubtitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });
 

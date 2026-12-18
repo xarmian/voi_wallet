@@ -62,9 +62,9 @@ export default function DeleteAccountModal({
               accessibilityRole="button"
               accessibilityLabel="Cancel account deletion"
               onPress={onCancel}
-              style={styles.button}
+              style={[styles.button, styles.cancel]}
             >
-              <Text style={styles.message}>Cancel</Text>
+              <Text style={styles.cancelText}>Cancel</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -99,6 +99,10 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.overlay,
     },
     modal: {
+      ...theme.shadows.lg,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
       width: '100%',
       maxWidth: 420,
       padding: theme.spacing.lg,
@@ -106,8 +110,14 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.modalBackground,
     },
     title: { fontSize: 20, fontWeight: '600', color: theme.colors.text },
-    message: { color: theme.colors.text, marginVertical: theme.spacing.md },
+    message: {
+      ...theme.typography.body,
+      color: theme.colors.text,
+      marginVertical: theme.spacing.md,
+    },
     input: {
+      fontSize: theme.typography.body.fontSize,
+      minHeight: 48,
       color: theme.colors.text,
       backgroundColor: theme.colors.inputBackground,
       borderColor: theme.colors.inputBorder,
@@ -116,17 +126,41 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     buttons: {
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'flex-end',
       marginTop: theme.spacing.md,
     },
     button: {
+      flex: 1,
+      minWidth: 44,
+      paddingVertical: theme.spacing.sm,
+      alignItems: 'center',
       paddingHorizontal: theme.spacing.md,
       minHeight: 48,
       justifyContent: 'center',
       borderRadius: theme.borderRadius.lg,
     },
+    cancel: {
+      backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      ...theme.glowShadows.md,
+    },
+    cancelText: {
+      textAlign: 'center',
+      ...theme.typography.body,
+      color: theme.colors.buttonText,
+      fontWeight: '700',
+    },
     destructive: { backgroundColor: theme.colors.error },
-    deleteText: { color: theme.colors.onError, fontWeight: '600' },
-    disabled: { opacity: 0.5 },
+    deleteText: {
+      ...theme.typography.body,
+      textAlign: 'center',
+      color: theme.colors.onError,
+      fontWeight: '600',
+    },
+    disabled: {
+      opacity: 0.5,
+    },
   });

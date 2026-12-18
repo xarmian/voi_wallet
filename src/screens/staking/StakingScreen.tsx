@@ -4,10 +4,13 @@
  * and signs) and to claim a pool's pending reward token
  * (ClaimStakeRewardScreen).
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -96,6 +99,7 @@ export default function StakingScreen() {
 
 function Staking() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const enlarged = useEnlargedText();
@@ -137,6 +141,7 @@ function Staking() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Staking"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -148,7 +153,11 @@ function Staking() {
           {tabButton('validators', 'Validators')}
           {tabButton('stakes', 'My stakes')}
         </View>
-        {tab === 'validators' ? <ValidatorsTab /> : <MyStakesTab />}
+        {tab === 'validators' ? (
+          <ValidatorsTab scrollY={scrollY} />
+        ) : (
+          <MyStakesTab scrollY={scrollY} />
+        )}
       </SafeAreaView>
     </NFTBackground>
   );
@@ -173,7 +182,11 @@ function StaleBanner({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <View style={styles.staleBanner} accessibilityRole="alert">
+    <NoticeSurface
+      tone="warning"
+      accessibilityRole="alert"
+      style={styles.staleBanner}
+    >
       <Ionicons
         name="cloud-offline-outline"
         size={16}
@@ -184,12 +197,13 @@ function StaleBanner({
       </Text>
       <TouchableOpacity
         onPress={onRetry}
+        style={styles.retry}
         accessibilityRole="button"
         accessibilityLabel="Retry loading staking data"
       >
         <Text style={styles.retryText}>Retry</Text>
       </TouchableOpacity>
-    </View>
+    </NoticeSurface>
   );
 }
 
@@ -209,7 +223,8 @@ function loadVisibleNames({
     );
 }
 
-function ValidatorsTab() {
+type TabScrollProps = Pick<ReturnType<typeof useHeaderFrost>, 'scrollY'>;
+function ValidatorsTab({ scrollY }: TabScrollProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
@@ -315,15 +330,23 @@ function ValidatorsTab() {
     if (found)
       return (
         <GlassCard
-          variant="light"
-          padding="md"
+          variant="medium"
+          noBlur
+          animated={false}
+          padding="none"
           style={styles.referenceRow}
-          onPress={() => openValidator(found.id)}
-          accessibilityRole="button"
-          accessibilityLabel={`Open validator ${found.id}`}
-          testID="staking-open-reference"
         >
-          <View style={styles.referenceContent}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.referenceContent,
+              styles.referenceTarget,
+              pressed && styles.referencePressed,
+            ]}
+            onPress={() => openValidator(found.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`Open validator ${found.id}`}
+            testID="staking-open-reference"
+          >
             <Ionicons
               name="open-outline"
               size={18}
@@ -332,7 +355,7 @@ function ValidatorsTab() {
             <Text style={styles.referenceText}>
               Open validator #{found.id.toString()}
             </Text>
-          </View>
+          </Pressable>
         </GlassCard>
       );
     const message =
@@ -341,7 +364,11 @@ function ValidatorsTab() {
         : lookup?.status === 'error'
           ? `Couldn't look up validator #${reference}`
           : `Looking up validator #${reference}…`;
-    return <Text style={styles.referenceNote}>{message}</Text>;
+    return (
+      <View style={styles.referenceNoteContainer}>
+        <Text style={styles.referenceNote}>{message}</Text>
+      </View>
+    );
   };
 
   const header = (
@@ -425,6 +452,10 @@ function ValidatorsTab() {
 
   return (
     <FlatList
+      onScroll={(event) => {
+        scrollY.set(event.nativeEvent.contentOffset.y);
+      }}
+      scrollEventThrottle={16}
       style={styles.list}
       data={filtered}
       keyExtractor={(v) => v.id.toString()}
@@ -448,7 +479,7 @@ function ValidatorsTab() {
   );
 }
 
-function MyStakesTab() {
+function MyStakesTab({ scrollY }: TabScrollProps) {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
@@ -603,7 +634,9 @@ function MyStakesTab() {
         {unrecognized.map((pool) => (
           <GlassCard
             key={`unrecognized-${pool.key.poolAppId}`}
-            variant="light"
+            variant="medium"
+            noBlur
+            animated={false}
             padding="md"
             style={styles.unrecognized}
           >
@@ -615,7 +648,7 @@ function MyStakesTab() {
               />
               <Text style={styles.unrecognizedTitle}>Unrecognized pool</Text>
             </View>
-            <Text style={styles.unrecognizedText} numberOfLines={1}>
+            <Text style={styles.unrecognizedText}>
               App {pool.key.poolAppId.toString()}
               {pool.info
                 ? ` · ${formatBaseUnits(pool.info.balance, 6, 6, locale)} ${config.nativeToken}`
@@ -629,6 +662,10 @@ function MyStakesTab() {
 
   return (
     <ScrollView
+      onScroll={(event) => {
+        scrollY.set(event.nativeEvent.contentOffset.y);
+      }}
+      scrollEventThrottle={16}
       style={styles.list}
       contentContainerStyle={styles.listContent}
       refreshControl={refresh}
@@ -659,22 +696,27 @@ const createStyles = (theme: Theme) =>
       marginHorizontal: theme.spacing.md,
       marginBottom: theme.spacing.xs,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.surfaceVariant,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderWidth: 1,
       padding: 4,
     },
     tab: {
+      minHeight: 44,
+      justifyContent: 'center',
       flex: 1,
       alignItems: 'center',
       paddingVertical: 8,
       borderRadius: theme.borderRadius.sm,
     },
-    tabActive: { backgroundColor: theme.colors.surface },
+    tabActive: { backgroundColor: theme.colors.primary, ...theme.shadows.sm },
     tabText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
     },
-    tabTextActive: { color: theme.colors.primary, fontWeight: '600' },
+    tabTextActive: { color: theme.colors.buttonText, fontWeight: '600' },
     // The label is fitted to its box: the whole tab.
     tabTextEnlarged: {
       alignSelf: 'stretch',
@@ -689,12 +731,15 @@ const createStyles = (theme: Theme) =>
     },
     search: { paddingVertical: theme.spacing.xs },
     loading: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.xl,
+      marginTop: theme.spacing.sm,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: 80,
     },
     loadingText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 12,
     },
@@ -702,35 +747,56 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
-      backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       paddingVertical: 8,
       paddingHorizontal: 12,
       marginVertical: theme.spacing.xs,
     },
-    staleText: { flex: 1, fontSize: 13, color: theme.colors.warning },
-    retryText: { fontSize: 13, fontWeight: '600', color: theme.colors.primary },
+    staleText: {
+      flex: 1,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.warning,
+    },
+    retry: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    retryText: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.primaryDark,
+    },
     referenceRow: { marginVertical: theme.spacing.xs },
+    referenceTarget: { padding: theme.spacing.md },
+    referencePressed: { opacity: 0.85 },
     referenceContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     referenceText: {
-      fontSize: 15,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
+    },
+    referenceNoteContainer: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.md,
+      paddingVertical: theme.spacing.sm,
     },
     referenceNote: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      paddingVertical: theme.spacing.sm,
       textAlign: 'center',
     },
     unrecognized: { marginBottom: theme.spacing.sm },
     unrecognizedTitle: {
-      fontSize: 15,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     unrecognizedText: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 4,
     },

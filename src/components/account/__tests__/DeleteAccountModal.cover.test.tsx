@@ -116,3 +116,47 @@ it('draws the delete label in the ink for the error fill', async () => {
     FILL_INK_THEME.colors.onError
   );
 });
+
+it('keeps Cancel first and deletion gated and red in the glass dialog', async () => {
+  const view = await render(element());
+  const [safe, destructive] = view.getAllByRole('button');
+  expect(safe.props.accessibilityLabel).toBe('Cancel account deletion');
+  expect(destructive.props.accessibilityLabel).toBe('Delete account');
+  expect(view.getByText('Cancel')).toBeVisible();
+  expect(view.getAllByText('Delete account')).toHaveLength(2);
+  await fireEvent.press(destructive);
+  expect(confirm).not.toHaveBeenCalled();
+  await fireEvent.press(safe);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await fireEvent.changeText(
+    view.getByLabelText('Type DELETE to confirm account deletion'),
+    'DELETE'
+  );
+  const enabled = view.getByRole('button', { name: 'Delete account' });
+  expect(StyleSheet.flatten(enabled.props.style).backgroundColor).toBe(
+    lightTheme.colors.error
+  );
+  await fireEvent.press(enabled);
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(
+    StyleSheet.flatten(view.getByRole('header').parent!.props.style)
+  ).toMatchObject({
+    borderColor: lightTheme.glassLevels[3].border,
+    backgroundColor: lightTheme.colors.modalBackground,
+  });
+});
+
+it('dims Delete until the confirmation matches', async () => {
+  const view = await render(element());
+  const deleteStyle = () =>
+    StyleSheet.flatten(
+      view.getByRole('button', { name: 'Delete account' }).props.style
+    );
+  expect(deleteStyle().opacity).toBe(0.5);
+  await fireEvent.changeText(
+    view.getByLabelText('Type DELETE to confirm account deletion'),
+    'DELETE'
+  );
+  expect(deleteStyle().opacity ?? 1).toBe(1);
+  expect(deleteStyle().backgroundColor).toBe(lightTheme.colors.error);
+});

@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -10,7 +11,6 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassCard } from '@/components/common/GlassCard';
 
 type PairingScreenNavigationProp = NativeStackNavigationProp<
   RootStackParamList,
@@ -43,15 +43,20 @@ export default function WalletConnectPairingScreen({
           onBackPress={() => navigation.goBack()}
         />
         <View style={styles.content}>
-          <GlassCard variant="medium" style={styles.card}>
-            <ActivityIndicator size="large" color={theme.colors.primary} />
+          <GlassSurface level={2} style={styles.card}>
+            <View style={styles.tile}>
+              <ActivityIndicator
+                size="large"
+                color={theme.colors.primaryDark}
+              />
+            </View>
             <Text style={[styles.title, { marginTop: 16 }]}>Connecting…</Text>
             <Text style={styles.message}>
               {uri
                 ? 'Waiting for session proposal from dApp…'
                 : 'Waiting for WalletConnect…'}
             </Text>
-          </GlassCard>
+          </GlassSurface>
         </View>
       </SafeAreaView>
     </NFTBackground>
@@ -68,6 +73,11 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
       padding: theme.spacing.lg,
+    },
+    tile: {
+      padding: 16,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.lg,
     },
     card: {
       alignItems: 'center',

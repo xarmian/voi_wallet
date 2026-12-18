@@ -1,3 +1,4 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -54,7 +55,7 @@ export default function DappVerifyNotice({
 
   if (verdict.kind === 'mismatch') {
     return (
-      <View style={styles.mismatchContainer}>
+      <NoticeSurface tone="warning" style={styles.mismatchContainer}>
         <Ionicons name="warning" size={24} color={theme.colors.warning} />
         <View style={styles.content}>
           <Text style={styles.mismatchTitle}>{"Website doesn't match"}</Text>
@@ -64,13 +65,13 @@ export default function DappVerifyNotice({
               : `WalletConnect couldn't confirm this request came from ${claimed}. ${copy.verb} only if you expected this.`}
           </Text>
         </View>
-      </View>
+      </NoticeSurface>
     );
   }
 
   if (verdict.kind === 'scam') {
     return (
-      <View style={styles.scamContainer}>
+      <NoticeSurface tone="error" style={styles.scamContainer}>
         <View style={styles.scamHeader}>
           <Ionicons name="alert-circle" size={24} color={theme.colors.error} />
           <Text style={styles.scamTitle}>Reported as a scam</Text>
@@ -93,7 +94,7 @@ export default function DappVerifyNotice({
           />
           <Text style={styles.acknowledgeText}>{copy.acknowledge}</Text>
         </TouchableOpacity>
-      </View>
+      </NoticeSurface>
     );
   }
 
@@ -104,8 +105,7 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     mismatchContainer: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.warning + '20',
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
     },
@@ -114,21 +114,18 @@ const createStyles = (theme: Theme) =>
       marginLeft: 12,
     },
     mismatchTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.warning,
       marginBottom: 4,
     },
     body: {
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
       color: theme.colors.text,
     },
     scamContainer: {
-      backgroundColor: theme.colors.errorLight,
-      borderWidth: 2,
-      borderColor: theme.colors.error,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 16,
     },
@@ -139,7 +136,7 @@ const createStyles = (theme: Theme) =>
     },
     scamTitle: {
       flex: 1,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.error,
       marginLeft: 10,
@@ -151,13 +148,14 @@ const createStyles = (theme: Theme) =>
       paddingTop: 12,
       borderTopWidth: 1,
       borderTopColor: theme.colors.error + '40',
+      minHeight: 48,
     },
     acknowledgeText: {
       flex: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginLeft: 10,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });

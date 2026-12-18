@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Switch } from 'react-native';
 import { AccountMetadata, AccountType } from '@/types/wallet';
@@ -77,79 +78,88 @@ export default function AccountSelectionItem({
     .join(', ');
 
   return (
-    <TouchableOpacity
-      style={[styles.container, isSelected && styles.selectedContainer]}
-      onPress={handlePress}
-      activeOpacity={0.7}
-      accessibilityRole="switch"
-      accessibilityLabel={rowLabel}
-      accessibilityState={{ checked: isSelected }}
-    >
-      <View style={styles.accountInfo}>
-        <View
-          style={[styles.accountColor, { backgroundColor: account.color }]}
-        />
-        <View style={styles.accountDetails}>
-          <Text style={styles.accountLabel}>{account.label}</Text>
-          <Text style={styles.accountAddress}>{shortAddress}</Text>
-          {/* Several labels go under the address: in a column of their own
+    <GlassSurface level={2} noBlur style={styles.row}>
+      <TouchableOpacity
+        style={[styles.container, isSelected && styles.selectedContainer]}
+        onPress={handlePress}
+        activeOpacity={0.7}
+        accessibilityRole="switch"
+        accessibilityLabel={rowLabel}
+        accessibilityState={{ checked: isSelected }}
+      >
+        <View style={styles.accountInfo}>
+          <View
+            style={[styles.accountColor, { backgroundColor: account.color }]}
+          />
+          <View style={styles.accountDetails}>
+            <Text style={styles.accountLabel}>{account.label}</Text>
+            <Text style={styles.accountAddress}>{shortAddress}</Text>
+            {/* Several labels go under the address: in a column of their own
               they would take the width the name needs. */}
-          {networks.length > 1 &&
-            typeLabels.map((label, index) =>
-              label ? (
-                <Text
-                  key={networks[index]}
-                  style={[styles.accountType, styles.accountTypeBelow]}
-                >
-                  {label}
-                </Text>
-              ) : null
-            )}
-        </View>
-        {networks.length === 1 && (
-          <View>
-            <Text style={styles.accountType}>{typeLabels[0]}</Text>
+            {networks.length > 1 &&
+              typeLabels.map((label, index) =>
+                label ? (
+                  <Text
+                    key={networks[index]}
+                    style={[styles.accountType, styles.accountTypeBelow]}
+                  >
+                    {label}
+                  </Text>
+                ) : null
+              )}
           </View>
-        )}
-      </View>
+          {networks.length === 1 && (
+            <View>
+              <Text style={styles.accountType}>{typeLabels[0]}</Text>
+            </View>
+          )}
+        </View>
 
-      {/* Hidden: the row above speaks and toggles for it. A sighted tap on
+        {/* Hidden: the row above speaks and toggles for it. A sighted tap on
           the Switch still toggles through onValueChange. */}
-      <Switch
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        value={isSelected}
-        onValueChange={() => onToggleSelection(account.id)}
-        trackColor={{
-          false: theme.colors.border,
-          true: theme.colors.primary,
-        }}
-        thumbColor={isSelected ? theme.colors.buttonText : theme.colors.surface}
-      />
-    </TouchableOpacity>
+        <Switch
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          value={isSelected}
+          onValueChange={() => onToggleSelection(account.id)}
+          trackColor={{
+            false: theme.colors.border,
+            true: theme.colors.primary,
+          }}
+          thumbColor={theme.colors.buttonText}
+        />
+      </TouchableOpacity>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    row: {
+      marginHorizontal: 8,
+      marginBottom: 8,
+      borderRadius: theme.borderRadius.lg,
+    },
     container: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingVertical: 12,
-      paddingHorizontal: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-      backgroundColor: theme.colors.surface,
+      paddingHorizontal: 12,
     },
     selectedContainer: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.primaryLight,
+      borderLeftWidth: 3,
+      borderLeftColor: theme.colors.primaryDark,
+      paddingLeft: 9,
     },
     accountInfo: {
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
-      marginRight: 16,
+      marginRight: 8,
+      flexWrap: 'wrap',
+      rowGap: 4,
     },
     accountColor: {
       width: 12,
@@ -159,22 +169,24 @@ const createStyles = (theme: Theme) =>
     },
     accountDetails: {
       flex: 1,
+      minWidth: 130,
     },
     accountLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
       marginBottom: 2,
     },
     accountAddress: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
     },
     accountType: {
-      fontSize: 11,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
+      marginRight: 4,
+      flexShrink: 1,
       textTransform: 'uppercase',
-      marginRight: 12,
     },
     accountTypeBelow: {
       marginTop: 2,

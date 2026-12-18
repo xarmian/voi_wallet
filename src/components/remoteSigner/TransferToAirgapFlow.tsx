@@ -13,6 +13,7 @@
  * 7. Convert account to REMOTE_SIGNER type
  */
 
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
@@ -43,6 +44,9 @@ import { generateArc0300AccountExportUri } from '@/utils/arc0300';
 import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
+
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white' } as const;
 
 type TransferState =
   | 'disclaimer'
@@ -387,7 +391,7 @@ export function TransferToAirgapFlow({
                 </Text>
               </View>
 
-              <View style={styles.disclaimerPoints}>
+              <GlassSurface level={2} style={styles.disclaimerPoints}>
                 <View style={styles.disclaimerPoint}>
                   <Ionicons
                     name="key-outline"
@@ -448,14 +452,15 @@ export function TransferToAirgapFlow({
                     The private key will be removed from this device
                   </Text>
                 </View>
-              </View>
+              </GlassSurface>
 
               <View
                 style={[
                   styles.accountCard,
                   {
-                    backgroundColor: theme.colors.card,
-                    borderColor: theme.colors.border,
+                    backgroundColor: theme.glassLevels[2].fill,
+                    borderColor: theme.glassLevels[2].border,
+                    borderTopColor: theme.glassLevels[2].highlight,
                   },
                 ]}
               >
@@ -475,7 +480,7 @@ export function TransferToAirgapFlow({
                 <Text
                   style={[
                     styles.accountAddress,
-                    { color: theme.colors.textMuted },
+                    { color: theme.colors.textSecondary },
                   ]}
                 >
                   {account.address.slice(0, 8)}...{account.address.slice(-8)}
@@ -514,11 +519,15 @@ export function TransferToAirgapFlow({
 
       case 'displaying_qr':
         return (
-          <View style={styles.qrContent}>
+          <ScrollView contentContainerStyle={styles.qrContent}>
             <View
               style={[
                 styles.warningBanner,
-                { backgroundColor: `${theme.colors.error}15` },
+                {
+                  borderWidth: 2,
+                  borderColor: theme.colors.error,
+                  backgroundColor: `${theme.colors.error}15`,
+                },
               ]}
             >
               <Ionicons name="eye-off" size={20} color={theme.colors.error} />
@@ -543,7 +552,7 @@ export function TransferToAirgapFlow({
               </View>
             )}
 
-            <View style={styles.instructions}>
+            <GlassSurface level={2} style={styles.instructions}>
               <Text
                 style={[styles.instructionStep, { color: theme.colors.text }]}
               >
@@ -564,7 +573,7 @@ export function TransferToAirgapFlow({
               >
                 4. When ready, tap the button below to scan the confirmation
               </Text>
-            </View>
+            </GlassSurface>
 
             <TouchableOpacity
               style={[
@@ -587,7 +596,7 @@ export function TransferToAirgapFlow({
                 Scan Confirmation QR
               </Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         );
 
       case 'scanning_response':
@@ -628,7 +637,7 @@ export function TransferToAirgapFlow({
 
       case 'confirm_deletion':
         return (
-          <View style={styles.confirmContent}>
+          <ScrollView contentContainerStyle={styles.confirmContent}>
             <View
               style={[
                 styles.successIcon,
@@ -710,7 +719,7 @@ export function TransferToAirgapFlow({
                 Cancel
               </Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         );
 
       case 'converting':
@@ -844,15 +853,31 @@ export function TransferToAirgapFlow({
       onRequestClose={canClose ? onCancel : undefined}
     >
       <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
+        style={[
+          styles.container,
+          { backgroundColor: theme.colors.modalBackground },
+        ]}
         edges={['top', 'bottom']}
       >
         {/* Header */}
         <View
-          style={[styles.header, { borderBottomColor: theme.colors.border }]}
+          style={[
+            styles.header,
+            {
+              borderBottomColor: theme.glassLevels[3].border,
+              borderTopColor: theme.glassLevels[3].highlight,
+              backgroundColor: theme.glassLevels[3].fill,
+            },
+          ]}
         >
           <TouchableOpacity
-            style={styles.closeButton}
+            style={[
+              styles.closeButton,
+              {
+                borderRadius: theme.borderRadius.pill,
+                backgroundColor: theme.glassLevels[1].fill,
+              },
+            ]}
             onPress={onCancel}
             disabled={!canClose}
             accessibilityRole="button"
@@ -886,13 +911,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   header: {
+    borderTopWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: 10,
+    paddingBottom: 9,
     borderBottomWidth: 1,
   },
   closeButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 8,
   },
   headerTitleContainer: {
@@ -904,7 +935,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   headerSpacer: {
-    width: 40,
+    width: 44,
   },
   content: {
     flex: 1,
@@ -943,17 +974,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 18,
+    borderWidth: 2,
     gap: 12,
   },
   warningText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
     fontWeight: '500',
   },
   disclaimerPoints: {
+    padding: 16,
+    borderRadius: 18,
     alignSelf: 'stretch',
     gap: 12,
   },
@@ -964,18 +997,18 @@ const styles = StyleSheet.create({
   },
   pointText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
   },
   accountCard: {
     alignSelf: 'stretch',
     padding: 16,
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
     alignItems: 'center',
   },
   accountLabel: {
-    fontSize: 12,
+    fontSize: 16,
     fontWeight: '500',
     marginBottom: 4,
   },
@@ -985,13 +1018,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   accountAddress: {
-    fontSize: 13,
+    fontSize: 16,
     fontFamily: 'monospace',
   },
 
   // QR display styles
   qrContent: {
-    flex: 1,
     alignItems: 'center',
     padding: 16,
     gap: 16,
@@ -1000,28 +1032,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 12,
-    borderRadius: 8,
+    borderRadius: 18,
     gap: 8,
     alignSelf: 'stretch',
   },
   warningBannerText: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 16,
     fontWeight: '500',
   },
   qrWrapper: {
+    backgroundColor: QR_COLORS.background,
     padding: 16,
-    backgroundColor: 'white',
     borderRadius: 16,
   },
   instructions: {
+    paddingVertical: 12,
+    borderRadius: 18,
     alignSelf: 'stretch',
     gap: 8,
     paddingHorizontal: 8,
   },
   instructionStep: {
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
   },
 
   // Scanner styles
@@ -1034,18 +1068,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 12,
     paddingHorizontal: 20,
-    borderRadius: 8,
+    borderRadius: 18,
     gap: 8,
     margin: 16,
   },
   backButtonText: {
-    fontSize: 14,
+    fontSize: 16,
     fontWeight: '500',
   },
 
   // Confirmation styles
   confirmContent: {
-    flex: 1,
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
@@ -1057,23 +1091,23 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   confirmSubtitle: {
-    fontSize: 15,
+    fontSize: 16,
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 24,
   },
   dangerBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     padding: 16,
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 18,
+    borderWidth: 2,
     gap: 12,
     marginTop: 8,
   },
   dangerText: {
     flex: 1,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 16,
+    lineHeight: 24,
     fontWeight: '500',
   },
   dangerButton: {
@@ -1082,7 +1116,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 16,
     paddingHorizontal: 24,
-    borderRadius: 12,
+    borderRadius: 18,
     gap: 8,
     alignSelf: 'stretch',
     marginTop: 8,
@@ -1095,24 +1129,26 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 16,
     paddingHorizontal: 24,
-    borderRadius: 12,
+    borderRadius: 18,
     gap: 8,
     alignSelf: 'stretch',
   },
   primaryButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '600',
   },
   cancelButton: {
     paddingVertical: 14,
     paddingHorizontal: 32,
-    borderRadius: 12,
+    borderRadius: 18,
     borderWidth: 1,
     alignSelf: 'stretch',
     alignItems: 'center',
   },
   cancelButtonText: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '500',
   },
 
@@ -1126,9 +1162,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   successSubtitle: {
-    fontSize: 15,
+    fontSize: 16,
     textAlign: 'center',
-    lineHeight: 22,
+    lineHeight: 24,
   },
 
   // Error styles
@@ -1141,7 +1177,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   errorMessage: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
     paddingHorizontal: 20,
   },
@@ -1157,10 +1193,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 14,
     paddingHorizontal: 32,
-    borderRadius: 12,
+    borderRadius: 18,
     gap: 8,
   },
   retryButtonText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 16,
     fontWeight: '600',
   },

@@ -80,11 +80,12 @@ jest.mock('@expo/vector-icons', () => ({ Ionicons: () => null }), {
 });
 
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { Buffer } from 'buffer';
 
+import { lightTheme } from '@/constants/themes';
 import { makeAccount } from '@/__tests__/fixtures/algorand';
 import { describeDanger } from '@/components/transaction/TransactionDangerBanner';
 import { NetworkId } from '@/types/network';
@@ -417,4 +418,71 @@ describe('a transaction for a network the signer does not know', () => {
     await fireEvent.press(view.getByText(/^Sign/));
     await waitFor(() => expect(mockAuthVisible).toBe(true));
   });
+});
+
+it('keeps the glass review of a grouped payment and app call complete through rejection and signing', async () => {
+  mockRequest = {
+    txns: [
+      {
+        b: b64(
+          algosdk.makePaymentTxnWithSuggestedParamsFromObject({
+            sender: manager,
+            receiver: reserve,
+            amount: 12345678n,
+            suggestedParams: PARAMS,
+          })
+        ),
+      },
+      {
+        b: b64(
+          algosdk.makeApplicationNoOpTxnFromObject({
+            sender: manager,
+            appIndex: 123456789n,
+            suggestedParams: PARAMS,
+          })
+        ),
+      },
+    ],
+  };
+  const screen = await render(<TransactionReviewScreen />);
+  for (const text of [
+    'Atomic Group: 2 transactions',
+    '1 of 2',
+    '2 of 2',
+    '12.345678',
+    `${reserve.slice(0, 6)}...${reserve.slice(-4)}`,
+    '123456789',
+  ]) {
+    expect(screen.getByText(text)).toBeVisible();
+  }
+  expect(screen.getAllByText('0.001 VOI')).toHaveLength(2);
+  await fireEvent.press(screen.getByText('Show Full Details'));
+  const summaries = screen
+    .getAllByText(/^\d+ of \d+$/)
+    .map((index) => index.parent!.parent!.parent!);
+  expect(new Set(summaries).size).toBe(mockRequest.txns.length);
+  for (const card of summaries) {
+    expect(
+      card.queryAll(
+        (node) =>
+          StyleSheet.flatten(node.props.style)?.backgroundColor ===
+          lightTheme.glassLevels[2].fill
+      )
+    ).toHaveLength(1);
+  }
+  expect(screen.getByText(reserve)).toBeVisible();
+  expect(screen.getByText('12345678')).toBeVisible();
+  expect(screen.getAllByText('1000')).toHaveLength(2);
+  await fireEvent.press(screen.getByText('Reject'));
+  expect(Alert.alert).toHaveBeenCalledWith(
+    'Reject Transaction?',
+    'Are you sure you want to reject this signing request?',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Reject', style: 'destructive', onPress: expect.any(Function) },
+    ]
+  );
+  expect(mockAuthVisible).toBe(false);
+  await fireEvent.press(screen.getByLabelText('Sign All 2'));
+  expect(mockAuthVisible).toBe(true);
 });

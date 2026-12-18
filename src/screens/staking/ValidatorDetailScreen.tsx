@@ -4,14 +4,11 @@
  * stake here, and the way in to staking with it (disabled, with the reason,
  * when a stake would be refused).
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useCallback, useEffect, useMemo } from 'react';
-import {
-  ActivityIndicator,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -107,6 +104,7 @@ export default function ValidatorDetailScreen() {
 
 function ValidatorDetail() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const { theme } = useTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
@@ -163,13 +161,14 @@ function ValidatorDetail() {
       </View>
     );
   } else {
-    body = <Details validator={validator} />;
+    body = <Details validator={validator} onScroll={onScroll} />;
   }
 
   return (
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={title}
           subtitle={name && id !== null ? `Validator #${id}` : undefined}
           showBackButton
@@ -199,7 +198,7 @@ function Section({
 }) {
   const styles = useThemedStyles(createStyles);
   return (
-    <GlassCard variant="light" padding="md" style={styles.section}>
+    <GlassCard variant="medium" padding="md" style={styles.section}>
       <Text style={styles.sectionTitle} accessibilityRole="header">
         {title}
       </Text>
@@ -235,7 +234,13 @@ const ELIGIBILITY: Record<Eligibility, string> = {
   unknown: "Couldn't check",
 };
 
-function Details({ validator }: { validator: Validator }) {
+function Details({
+  validator,
+  onScroll,
+}: {
+  validator: Validator;
+  onScroll: ReturnType<typeof useHeaderFrost>['onScroll'];
+}) {
   const styles = useThemedStyles(createStyles);
   const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
@@ -348,7 +353,11 @@ function Details({ validator }: { validator: Validator }) {
         : `Timestamp ${c.sunsettingOn.toString()}`;
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <Animated.ScrollView
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      contentContainerStyle={styles.content}
+    >
       <Section title="Commission">
         <Row
           label="Commission"
@@ -533,13 +542,15 @@ function Details({ validator }: { validator: Validator }) {
             testID="validator-stake"
           />
           {stakeBlocked && (
-            <Text style={styles.blocked} testID="validator-stake-blocked">
-              {stakeBlocked}
-            </Text>
+            <NoticeSurface tone="warning" style={styles.blockedContainer}>
+              <Text style={styles.blocked} testID="validator-stake-blocked">
+                {stakeBlocked}
+              </Text>
+            </NoticeSurface>
           )}
         </View>
       )}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }
 
@@ -550,14 +561,12 @@ const createStyles = (theme: Theme) =>
     loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
     section: { marginBottom: theme.spacing.md },
     sectionTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      marginBottom: 4,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
     },
     note: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       textAlign: 'right',
       marginTop: 2,
@@ -573,11 +582,23 @@ const createStyles = (theme: Theme) =>
     // fit beside, so the app id stays whole.
     poolHeaderWrapped: { flexWrap: 'wrap' },
     poolTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
-    poolText: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 2 },
+    poolText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+      marginTop: 2,
+    },
     stake: { gap: 8, marginBottom: theme.spacing.md },
-    blocked: { fontSize: 13, color: theme.colors.warning, textAlign: 'center' },
+    blockedContainer: {
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+    },
+    blocked: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.warning,
+      textAlign: 'center',
+    },
   });

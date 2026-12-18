@@ -6,13 +6,19 @@
  * by the TransactionReviewScreen before navigating here.
  */
 
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
@@ -39,6 +45,9 @@ import { redactError } from '@/utils/logRedaction';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import { isCovered } from '@/utils/lockCover';
 
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white' } as const;
+
 type RouteParams = {
   SignatureDisplay: {
     request: RemoteSignerRequest;
@@ -51,6 +60,7 @@ type ScreenState = 'signing' | 'display' | 'error';
 export default function SignatureDisplayScreen() {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RouteParams, 'SignatureDisplay'>>();
 
@@ -205,7 +215,7 @@ export default function SignatureDisplayScreen() {
 
   // Render signing progress
   const renderSigning = () => (
-    <View style={styles.signingContainer}>
+    <GlassSurface level={2} style={styles.signingContainer}>
       <ActivityIndicator size="large" color={theme.colors.primary} />
       <Text style={styles.signingTitle}>Signing Transactions</Text>
       <View style={styles.progressBar}>
@@ -218,16 +228,18 @@ export default function SignatureDisplayScreen() {
           ]}
         />
       </View>
-    </View>
+    </GlassSurface>
   );
 
   // Render QR display
   const renderDisplay = () => (
-    <ScrollView
+    <Animated.ScrollView
+      onScroll={onScroll}
+      scrollEventThrottle={16}
       style={styles.displayContainer}
       contentContainerStyle={styles.displayContent}
     >
-      <View style={styles.successHeader}>
+      <NoticeSurface tone="success" style={styles.successHeader}>
         <Ionicons
           name="checkmark-circle"
           size={48}
@@ -237,18 +249,20 @@ export default function SignatureDisplayScreen() {
         <Text style={styles.successSubtitle}>
           Scan this QR code with your wallet device to complete the transaction
         </Text>
-      </View>
+      </NoticeSurface>
 
       {qrData && (
-        <AnimatedQRCode
-          data={qrData}
-          size={220}
-          showControls={true}
-          showFrameCounter={true}
-        />
+        <View style={styles.qrFrame}>
+          <AnimatedQRCode
+            data={qrData}
+            size={220}
+            showControls={true}
+            showFrameCounter={true}
+          />
+        </View>
       )}
 
-      <View style={styles.responseInfo}>
+      <GlassSurface level={2} style={styles.responseInfo}>
         <Text style={styles.responseLabel}>Request ID</Text>
         <Text style={styles.responseValue}>{response?.id}</Text>
 
@@ -261,69 +275,68 @@ export default function SignatureDisplayScreen() {
             <Text style={styles.responseValue}>{qrData.length} bytes</Text>
           </>
         )}
-      </View>
+      </GlassSurface>
 
-      <TouchableOpacity style={styles.doneButton} onPress={handleDone}>
-        <Text style={styles.doneButtonText}>Done</Text>
-      </TouchableOpacity>
-    </ScrollView>
+      <GlassButton variant="primary" label="Done" onPress={handleDone} />
+    </Animated.ScrollView>
   );
 
   // Render error state
   const renderError = () => (
-    <View style={styles.errorContainer}>
-      <Ionicons name="alert-circle" size={48} color={theme.colors.error} />
+    <GlassSurface level={2} style={styles.errorContainer}>
+      <View style={styles.errorTile}>
+        <Ionicons name="alert-circle" size={48} color={theme.colors.error} />
+      </View>
       <Text style={styles.errorTitle}>Signing Failed</Text>
       <Text style={styles.errorMessage}>{errorMessage}</Text>
 
-      <TouchableOpacity style={styles.retryButton} onPress={handleRetry}>
-        <Text style={styles.retryButtonText}>Try Again</Text>
-      </TouchableOpacity>
+      <GlassButton variant="primary" label="Try Again" onPress={handleRetry} />
 
-      <TouchableOpacity
-        style={styles.cancelButton}
+      <GlassButton
+        variant="secondary"
+        label="Cancel"
         onPress={() => navigation.popToTop()}
-      >
-        <Text style={styles.cancelButtonText}>Cancel</Text>
-      </TouchableOpacity>
-    </View>
+      />
+    </GlassSurface>
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => {
-            if (screenState === 'display') {
-              handleDone();
-            } else {
-              navigation.goBack();
-            }
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={screenState === 'display' ? 'Done' : 'Go back'}
-        >
-          <Ionicons
-            name={screenState === 'display' ? 'checkmark' : 'arrow-back'}
-            size={24}
-            color={theme.colors.text}
-          />
-        </TouchableOpacity>
-        <Text style={styles.title}>
-          {screenState === 'signing' && 'Signing...'}
-          {screenState === 'display' && 'Scan Response'}
-          {screenState === 'error' && 'Error'}
-        </Text>
-        <View style={styles.placeholder} />
-      </View>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => {
+              if (screenState === 'display') {
+                handleDone();
+              } else {
+                navigation.goBack();
+              }
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={screenState === 'display' ? 'Done' : 'Go back'}
+          >
+            <Ionicons
+              name={screenState === 'display' ? 'checkmark' : 'arrow-back'}
+              size={24}
+              color={theme.colors.text}
+            />
+          </TouchableOpacity>
+          <Text style={styles.title}>
+            {screenState === 'signing' && 'Signing...'}
+            {screenState === 'display' && 'Scan Response'}
+            {screenState === 'error' && 'Error'}
+          </Text>
+          <View style={styles.placeholder} />
+        </SignerHeaderFrame>
 
-      {/* Content */}
-      {screenState === 'signing' && renderSigning()}
-      {screenState === 'display' && renderDisplay()}
-      {screenState === 'error' && renderError()}
-    </SafeAreaView>
+        {/* Content */}
+        {screenState === 'signing' && renderSigning()}
+        {screenState === 'display' && renderDisplay()}
+        {screenState === 'error' && renderError()}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -331,52 +344,45 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
     },
     backButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
+      textAlign: 'center',
     },
     placeholder: {
-      width: 32,
-    },
-    cancelButton: {
-      alignItems: 'center',
-      paddingVertical: theme.spacing.md,
-    },
-    cancelButtonText: {
-      fontSize: 16,
-      color: theme.colors.textSecondary,
+      width: 44,
     },
     // Signing Progress
     signingContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.xl,
+      padding: 24,
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
     },
     signingTitle: {
       fontSize: 20,
       fontWeight: '600',
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
+      textAlign: 'center',
     },
     signingProgress: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.sm,
     },
@@ -397,107 +403,81 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     displayContent: {
-      padding: theme.spacing.lg,
+      padding: 16,
       alignItems: 'center',
+      gap: 8,
     },
     successHeader: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xl,
+      marginBottom: 16,
+      borderRadius: theme.borderRadius.xl,
+      paddingVertical: 16,
+      alignSelf: 'stretch',
     },
     successTitle: {
       fontSize: 24,
       fontWeight: '600',
       color: theme.colors.success,
       marginTop: theme.spacing.md,
+      textAlign: 'center',
     },
     successSubtitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
       paddingHorizontal: theme.spacing.lg,
     },
-    qrContainer: {
-      backgroundColor: 'white',
+    qrFrame: {
+      padding: 16,
+      backgroundColor: QR_COLORS.background,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.xl,
-    },
-    animatedQRNotice: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.sm,
-      backgroundColor: `${theme.colors.warning}15`,
-      padding: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      marginBottom: theme.spacing.xl,
-    },
-    animatedQRText: {
-      flex: 1,
-      fontSize: 14,
-      color: theme.colors.warning,
     },
     responseInfo: {
       width: '100%',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.xl,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      marginBottom: 16,
+      marginTop: 16,
     },
     responseLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 2,
     },
     responseValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
-    doneButton: {
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.xl,
-      borderRadius: theme.borderRadius.lg,
-    },
-    doneButtonText: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.buttonText,
-    },
     // Error
     errorContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.xl,
+      padding: 24,
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
+      gap: 10,
+    },
+    errorTile: {
+      padding: 12,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.errorLight,
     },
     errorTitle: {
       fontSize: 24,
       fontWeight: '600',
       color: theme.colors.error,
       marginTop: theme.spacing.md,
+      textAlign: 'center',
     },
     errorMessage: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
       marginBottom: theme.spacing.xl,
-    },
-    retryButton: {
-      backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.xl,
-      borderRadius: theme.borderRadius.lg,
-      marginBottom: theme.spacing.md,
-    },
-    retryButtonText: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.buttonText,
     },
   });

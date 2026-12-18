@@ -1,3 +1,7 @@
+import { GlassButton } from '@/components/common/GlassButton';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   Modal,
@@ -42,6 +46,7 @@ export default function AssetOptInModal({
   onSuccess,
 }: AssetOptInModalProps) {
   const styles = useThemedStyles(createStyles);
+  const { reduced } = useMotion();
   const themeColors = useThemeColors();
   const insets = useSafeAreaInsets();
   const activeAccount = useActiveAccount();
@@ -288,7 +293,7 @@ export default function AssetOptInModal({
   return (
     <Modal
       visible={visible}
-      animationType="slide"
+      animationType={reduced ? 'fade' : 'slide'}
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
@@ -306,7 +311,7 @@ export default function AssetOptInModal({
             accessibilityRole="button"
             accessibilityLabel="Close"
           >
-            <Ionicons name="close" size={24} color={themeColors.textMuted} />
+            <Ionicons name="close" size={24} color={themeColors.text} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Add Asset</Text>
           <View style={styles.headerSpacer} />
@@ -363,14 +368,18 @@ export default function AssetOptInModal({
 
           {/* Error Message */}
           {error && (
-            <View style={styles.errorContainer}>
+            <NoticeSurface tone="error" style={styles.errorContainer}>
               <Text style={styles.errorText}>{error}</Text>
-            </View>
+            </NoticeSurface>
           )}
 
           {/* Search Results */}
           {searchResults.length > 0 && !selectedAsset && (
-            <View style={styles.searchResultsContainer}>
+            <GlassSurface
+              level={2}
+              noBlur
+              style={styles.searchResultsContainer}
+            >
               <Text style={styles.searchResultsTitle}>
                 Search Results ({searchResults.length}
                 {hasMore ? '+' : ''})
@@ -424,12 +433,12 @@ export default function AssetOptInModal({
                   <Text style={styles.loadMoreText}>Load More Assets</Text>
                 </TouchableOpacity>
               )}
-            </View>
+            </GlassSurface>
           )}
 
           {/* Selected Asset Info */}
           {selectedAsset && !error && (
-            <View style={styles.assetInfoContainer}>
+            <GlassSurface level={2} noBlur style={styles.assetInfoContainer}>
               <Text style={styles.assetName}>{selectedAsset.name}</Text>
               {selectedAsset.unitName && (
                 <Text style={styles.assetUnitName}>
@@ -462,7 +471,7 @@ export default function AssetOptInModal({
               </View>
 
               {/* MBR Cost Warning */}
-              <View style={styles.warningContainer}>
+              <NoticeSurface tone="warning" style={styles.warningContainer}>
                 <View style={styles.warningContent}>
                   <Ionicons
                     name="information-circle"
@@ -475,20 +484,20 @@ export default function AssetOptInModal({
                     locked for minimum balance
                   </Text>
                 </View>
-              </View>
-            </View>
+              </NoticeSurface>
+            </GlassSurface>
           )}
 
           {/* Action Buttons */}
           {selectedAsset && !error && (
             <View style={styles.actionButtons}>
-              <TouchableOpacity
+              <GlassButton
+                variant="secondary"
+                label="Cancel"
                 onPress={onClose}
                 disabled={isProcessing}
                 style={styles.cancelButton}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
+              />
               <TouchableOpacity
                 accessibilityRole="button"
                 accessibilityLabel="Opt In"
@@ -532,7 +541,10 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.colors.modalBackground,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
     },
     header: {
       flexDirection: 'row',
@@ -540,19 +552,20 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.surfaceAlt,
+      borderRadius: theme.borderRadius.pill,
     },
-    headerTitle: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
+    headerTitle: { ...theme.typography.heading2, color: theme.colors.text },
     headerSpacer: {
-      width: 40,
+      width: 44,
     },
     scrollView: {
       flex: 1,
@@ -566,51 +579,56 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xl,
     },
     inputLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.xs,
     },
     searchInputContainer: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.colors.surfaceAlt,
+      borderColor: theme.colors.inputBorder,
+      borderWidth: 1,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       alignItems: 'center',
     },
     searchInput: {
+      minHeight: 44,
       flex: 1,
       color: theme.colors.text,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
     },
     searchButton: {
-      marginLeft: theme.spacing.sm,
-      padding: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     errorContainer: {
-      backgroundColor: theme.colors.error + '20',
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.sm,
       marginBottom: theme.spacing.md,
     },
     errorText: {
       color: theme.colors.error,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
     searchResultsContainer: {
-      marginBottom: theme.spacing.xl,
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.md,
     },
     searchResultsTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
     },
     searchResultItem: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.sm,
-      marginBottom: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingVertical: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
@@ -619,21 +637,22 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     searchResultName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.xs / 2,
     },
     searchResultSymbol: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.xs / 2,
     },
     searchResultId: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     loadMoreButton: {
+      minHeight: 44,
       backgroundColor: theme.colors.background,
       borderColor: theme.colors.primary,
       borderWidth: 1,
@@ -646,8 +665,8 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     loadMoreText: {
-      color: theme.colors.primary,
-      fontSize: 14,
+      color: theme.colors.primaryDark,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     loadingMoreContainer: {
@@ -659,13 +678,12 @@ const createStyles = (theme: Theme) =>
     },
     loadingMoreText: {
       color: theme.colors.textSecondary,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
     assetInfoContainer: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.xl,
+      marginBottom: theme.spacing.md,
     },
     assetName: {
       fontSize: 18,
@@ -674,7 +692,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xs,
     },
     assetUnitName: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.md,
     },
@@ -682,20 +700,30 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     detailRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingVertical: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     detailLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     detailValue: {
-      fontSize: 14,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     warningContainer: {
-      backgroundColor: theme.colors.warning + '20',
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.sm,
       marginTop: theme.spacing.md,
@@ -706,36 +734,31 @@ const createStyles = (theme: Theme) =>
     },
     warningText: {
       color: theme.colors.warning,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       marginLeft: theme.spacing.xs,
       flex: 1,
     },
     actionButtons: {
+      paddingBottom: theme.spacing.xl,
       flexDirection: 'row',
       gap: theme.spacing.sm,
     },
-    cancelButton: {
-      flex: 1,
-      backgroundColor: theme.colors.card,
-      paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
-      alignItems: 'center',
-    },
-    cancelButtonText: {
-      color: theme.colors.textSecondary,
-      fontSize: 16,
-      fontWeight: '600',
-    },
+    cancelButton: { flex: 1 },
     optInButton: {
+      ...theme.glowShadows.md,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
+      minHeight: 48,
+      justifyContent: 'center',
       flex: 1,
       backgroundColor: theme.colors.primary,
-      paddingVertical: theme.spacing.md,
+      paddingVertical: theme.spacing.sm,
       borderRadius: theme.borderRadius.lg,
       alignItems: 'center',
     },
     optInButtonText: {
       color: theme.colors.buttonText,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
   });

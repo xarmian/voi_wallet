@@ -1,9 +1,13 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassButton } from '@/components/common/GlassButton';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
   RefreshControl,
@@ -52,6 +56,7 @@ export default function SessionsScreen({ navigation }: Props) {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const { width: windowWidth } = useWindowDimensions();
   const enlarged = useEnlargedText();
 
@@ -120,7 +125,12 @@ export default function SessionsScreen({ navigation }: Props) {
     const peerDescription = stripDappText(peer?.description);
 
     return (
-      <View key={session.topic} style={styles.sessionItem}>
+      <GlassSurface
+        level={2}
+        noBlur
+        key={session.topic}
+        style={styles.sessionItem}
+      >
         <View style={styles.sessionHeader}>
           {peerIcons.length > 0 && (
             <Image
@@ -169,9 +179,11 @@ export default function SessionsScreen({ navigation }: Props) {
                 // Extract address from formatted account string
                 const address = account.split(':').pop() || '';
                 return (
-                  <Text key={account} style={styles.accountAddress}>
-                    {truncateAddress(address)}
-                  </Text>
+                  <View key={account} style={styles.accountBadge}>
+                    <Text style={styles.accountAddress}>
+                      {truncateAddress(address)}
+                    </Text>
+                  </View>
                 );
               })}
               {accounts.length > 3 && (
@@ -184,70 +196,77 @@ export default function SessionsScreen({ navigation }: Props) {
         </View>
 
         {!!peerDescription && (
-          <Text style={styles.dappDescription} numberOfLines={2}>
-            {peerDescription}
-          </Text>
+          <Text style={styles.dappDescription}>{peerDescription}</Text>
         )}
-      </View>
+      </GlassSurface>
     );
   };
 
   const renderEmptyState = () => (
-    <View style={styles.emptyState}>
-      <Ionicons name="link" size={64} color={theme.colors.textMuted} />
+    <GlassSurface level={2} style={styles.emptyState}>
+      <View style={styles.emptyIcon}>
+        <Ionicons name="link" size={48} color={theme.colors.primaryDark} />
+      </View>
       <Text style={styles.emptyTitle}>No Connected dApps</Text>
       <Text style={styles.emptyDescription}>
         Connect to dApps by scanning QR codes or clicking connection links
       </Text>
-      <TouchableOpacity
-        style={styles.connectButton}
+      <GlassButton
+        label="Scan QR Code"
+        icon="qr-code"
+        variant="primary"
         onPress={() => navigation.navigate('Home' as never)}
-      >
-        <Ionicons name="qr-code" size={20} color={theme.colors.buttonText} />
-        <Text style={styles.connectButtonText}>Scan QR Code</Text>
-      </TouchableOpacity>
-    </View>
+      />
+    </GlassSurface>
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      <UniversalHeader
-        title="WalletConnect Sessions"
-        showBackButton
-        onBackPress={() => navigation.goBack()}
-      />
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title="WalletConnect Sessions"
+          showBackButton
+          onBackPress={() => navigation.goBack()}
+        />
 
-      <ScrollView
-        style={styles.scrollView}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
-        }
-      >
-        {sessions.length > 0 ? (
-          <>
-            <Text
-              style={styles.sectionTitle}
-              maxFontSizeMultiplier={
-                enlarged
-                  ? wordFitMultiplier(
-                      'Active Connections',
-                      20,
-                      // Less the list's padding, 16 on each side.
-                      windowWidth - 32
-                    )
-                  : undefined
-              }
-            >
-              Active Connections ({sessions.length})
-            </Text>
-            {sessions.map(renderSessionItem)}
-          </>
-        ) : (
-          renderEmptyState()
-        )}
-      </ScrollView>
-    </SafeAreaView>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.scrollView}
+          showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+            />
+          }
+        >
+          {sessions.length > 0 ? (
+            <>
+              <Text
+                style={styles.sectionTitle}
+                maxFontSizeMultiplier={
+                  enlarged
+                    ? wordFitMultiplier(
+                        'Active Connections',
+                        20,
+                        // Less the list's padding, 16 on each side.
+                        windowWidth - 32
+                      )
+                    : undefined
+                }
+              >
+                Active Connections ({sessions.length})
+              </Text>
+              {sessions.map(renderSessionItem)}
+            </>
+          ) : (
+            renderEmptyState()
+          )}
+        </Animated.ScrollView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -255,7 +274,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     scrollView: {
       flex: 1,
@@ -268,8 +286,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
     },
     sessionItem: {
-      backgroundColor: theme.colors.surface,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.xl,
       padding: 16,
       marginBottom: 12,
       ...theme.shadows.sm,
@@ -282,27 +299,38 @@ const createStyles = (theme: Theme) =>
     dappIcon: {
       width: 40,
       height: 40,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.md,
       marginRight: 12,
     },
     sessionInfo: {
       flex: 1,
     },
     dappName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
     },
     dappUrl: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
     },
     disconnectButton: {
       padding: 4,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     sessionDetails: {
       marginBottom: 8,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
     },
     detailRow: {
       flexDirection: 'row',
@@ -310,9 +338,10 @@ const createStyles = (theme: Theme) =>
       marginBottom: 6,
     },
     detailText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       marginLeft: 8,
+      flexShrink: 1,
     },
     accountsList: {
       flexDirection: 'row',
@@ -320,32 +349,41 @@ const createStyles = (theme: Theme) =>
       marginTop: 4,
       marginLeft: 24,
     },
-    accountAddress: {
-      fontSize: 11,
-      color: theme.colors.primary,
-      backgroundColor: theme.colors.surface,
+    accountBadge: {
+      backgroundColor: theme.colors.primaryLight,
       paddingHorizontal: 8,
       paddingVertical: 2,
-      borderRadius: 4,
+      borderRadius: theme.borderRadius.md,
       marginRight: 6,
       marginBottom: 4,
     },
+    accountAddress: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
+    },
     moreAccounts: {
-      fontSize: 11,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       paddingHorizontal: 8,
       paddingVertical: 2,
     },
     dappDescription: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
-      lineHeight: 16,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+      lineHeight: theme.typography.body.lineHeight,
     },
     emptyState: {
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: 60,
+      borderRadius: theme.borderRadius.xl,
+      paddingHorizontal: 12,
+    },
+    emptyIcon: {
+      padding: 16,
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.colors.primaryLight,
     },
     emptyTitle: {
       fontSize: 20,
@@ -355,25 +393,11 @@ const createStyles = (theme: Theme) =>
       marginBottom: 8,
     },
     emptyDescription: {
-      fontSize: 14,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
       marginBottom: 24,
       paddingHorizontal: 32,
-    },
-    connectButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: theme.colors.primary,
-      paddingHorizontal: 24,
-      paddingVertical: 12,
-      borderRadius: 8,
-    },
-    connectButtonText: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.buttonText,
-      marginLeft: 8,
     },
   });

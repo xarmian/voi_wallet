@@ -3,6 +3,9 @@
  * make, then a group built from fresh reads, a summary taken from its bytes,
  * and signing and submitting it.
  */
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, {
   useCallback,
   useEffect,
@@ -11,13 +14,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
@@ -159,6 +156,7 @@ interface Review {
 
 function StakeAmount() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const wordFit = useCardWordFit();
   const enlarged = useEnlargedText();
   const navigation = useNavigation<Nav>();
@@ -482,7 +480,7 @@ function StakeAmount() {
       group.firstValid + STAKING_BLOCK_DELAY
     );
     return (
-      <GlassCard variant="light" padding="md" style={styles.card}>
+      <GlassCard variant="medium" padding="md" style={styles.card}>
         <Text style={styles.cardTitle} accessibilityRole="header">
           Summary
         </Text>
@@ -534,14 +532,15 @@ function StakeAmount() {
             : `Rewards accrue from your entry round; this epoch pays about ${pct}%.`}
         </Text>
         {r.warnings.map((w) => (
-          <Text key={w} style={styles.warning}>
-            {WARNING_TEXT[w]}
-          </Text>
+          <NoticeSurface tone="warning" key={w} style={styles.warningContainer}>
+            <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
+          </NoticeSurface>
         ))}
         <TouchableOpacity
           onPress={() => navigation.navigate('StakingHelp')}
           accessibilityRole="button"
           accessibilityHint="Opens About staking"
+          style={styles.about}
         >
           <Text style={styles.note}>
             Rewards come from the pool and are not guaranteed. Voi Wallet does
@@ -580,6 +579,7 @@ function StakeAmount() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <UniversalHeader
+        scrollY={scrollY}
         title="Stake"
         subtitle={name}
         showBackButton
@@ -588,14 +588,16 @@ function StakeAmount() {
         onAccountSelectorPress={() => {}}
         rightAction={<StakingHelpButton />}
       />
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
       >
         {phase === 'review' && review ? (
           renderReview(review)
         ) : (
-          <GlassCard variant="light" padding="md" style={styles.card}>
+          <GlassCard variant="medium" padding="md" style={styles.card}>
             <GlassInput
               value={amountText}
               onChangeText={onAmount}
@@ -609,7 +611,7 @@ function StakeAmount() {
               <View style={[styles.maxRow, enlarged && styles.maxRowWrapped]}>
                 <Text
                   style={[
-                    styles.note,
+                    styles.available,
                     enlarged ? WRAPPED_ROW_ITEM : styles.maxText,
                   ]}
                   maxFontSizeMultiplier={wordFit(format(maxAmount), 13)}
@@ -618,7 +620,7 @@ function StakeAmount() {
                 </Text>
                 <GlassButton
                   label="Max"
-                  size="sm"
+                  size="md"
                   variant="secondary"
                   onPress={() =>
                     onAmount(formatBaseUnitsToAmount(maxAmount, 6))
@@ -628,14 +630,16 @@ function StakeAmount() {
             )}
             {fundsFailed ? (
               <View style={styles.fundsError} testID="stake-funds-error">
-                <Text style={styles.error}>
-                  {
-                    "Couldn't read this account's balance, so the amount can't be checked yet."
-                  }
-                </Text>
+                <NoticeSurface tone="error" style={styles.errorContainer}>
+                  <Text style={styles.error}>
+                    {
+                      "Couldn't read this account's balance, so the amount can't be checked yet."
+                    }
+                  </Text>
+                </NoticeSurface>
                 <GlassButton
                   label="Retry"
-                  size="sm"
+                  size="md"
                   variant="secondary"
                   onPress={retryFunds}
                   testID="stake-funds-retry"
@@ -675,32 +679,42 @@ function StakeAmount() {
                       : 'Check eligibility'
                   }
                   variant="secondary"
-                  size="sm"
+                  size="md"
                   disabled={nfd.status === 'checking'}
                   onPress={() => void nfd.check()}
                   testID="stake-check-eligibility"
                 />
                 {nfd.status === 'notMet' && (
-                  <Text style={styles.warning}>
-                    {"This account doesn't own a segment of this NFD."}
-                  </Text>
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
+                    <Text style={styles.warning}>
+                      {"This account doesn't own a segment of this NFD."}
+                    </Text>
+                  </NoticeSurface>
                 )}
                 {nfd.status === 'error' && (
-                  <Text style={styles.warning}>
-                    {"Couldn't check with NFDomains. Try again."}
-                  </Text>
+                  <NoticeSurface tone="warning" style={styles.warningContainer}>
+                    <Text style={styles.warning}>
+                      {"Couldn't check with NFDomains. Try again."}
+                    </Text>
+                  </NoticeSurface>
                 )}
               </View>
             )}
             {check?.warnings.map((w) => (
-              <Text key={w} style={styles.warning}>
-                {WARNING_TEXT[w]}
-              </Text>
+              <NoticeSurface
+                tone="warning"
+                key={w}
+                style={styles.warningContainer}
+              >
+                <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
+              </NoticeSurface>
             ))}
             {(error ?? blockText) && (
-              <Text style={styles.error} testID="stake-blocked">
-                {error ?? blockText}
-              </Text>
+              <NoticeSurface tone="error" style={styles.errorContainer}>
+                <Text style={styles.error} testID="stake-blocked">
+                  {error ?? blockText}
+                </Text>
+              </NoticeSurface>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -721,7 +735,7 @@ function StakeAmount() {
             </View>
           </GlassCard>
         )}
-      </ScrollView>
+      </Animated.ScrollView>
     </SafeAreaView>
   );
 }
@@ -732,11 +746,12 @@ const createStyles = (theme: Theme) =>
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     card: { marginBottom: theme.spacing.md, gap: 4 },
     cardTitle: {
-      fontSize: 13,
-      fontWeight: '700',
-      color: theme.colors.textSecondary,
-      textTransform: 'uppercase',
-      marginBottom: 4,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
+      paddingBottom: theme.spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
     },
     maxRow: {
       flexDirection: 'row',
@@ -750,8 +765,34 @@ const createStyles = (theme: Theme) =>
     maxText: { flexShrink: 1 },
     nfd: { gap: 8, marginTop: 8 },
     fundsError: { gap: 8, marginTop: 8, alignItems: 'flex-start' },
-    note: { fontSize: 13, color: theme.colors.textSecondary, marginTop: 4 },
-    warning: { fontSize: 13, color: theme.colors.warning, marginTop: 4 },
-    error: { fontSize: 13, color: theme.colors.error, marginTop: 8 },
+    note: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      marginTop: theme.spacing.xs,
+    },
+    about: { minHeight: 44, justifyContent: 'center' },
+    available: {
+      fontSize: 13,
+      color: theme.colors.textSecondary,
+      marginTop: 4,
+    },
+    warningContainer: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.md,
+      marginTop: 4,
+    },
+    warning: {
+      ...theme.typography.body,
+      color: theme.colors.warning,
+    },
+    errorContainer: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.md,
+      marginTop: 8,
+    },
+    error: {
+      ...theme.typography.body,
+      color: theme.colors.error,
+    },
     actions: { gap: 8, marginTop: theme.spacing.md },
   });

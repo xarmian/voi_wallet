@@ -7,6 +7,12 @@
  * - Access export/import features
  */
 
+import { ChromeGlass } from '@/components/common/ChromeGlass';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Alert,
@@ -14,7 +20,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Platform,
   TextInput,
   ActivityIndicator,
@@ -85,6 +90,7 @@ const showAlert = (
 export default function RemoteSignerSettingsScreen() {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<any>();
   const covered = useCoverPaused();
 
@@ -252,468 +258,499 @@ export default function RemoteSignerSettingsScreen() {
 
   if (!isInitialized) {
     return (
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>Loading...</Text>
-        </View>
-      </SafeAreaView>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <GlassSurface level={2} style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text style={styles.loadingText}>Loading...</Text>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>Air-gapped Signing</Text>
+          <View style={styles.placeholder} />
+        </SignerHeaderFrame>
+
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.content}
+          contentContainerStyle={styles.scrollContent}
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Air-gapped Signing</Text>
-        <View style={styles.placeholder} />
-      </View>
-
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Info Card */}
-        <View style={styles.infoCard}>
-          <Ionicons
-            name="shield-checkmark-outline"
-            size={24}
-            color={theme.colors.primary}
-            style={styles.infoIcon}
-          />
-          <View style={styles.infoContent}>
-            <Text style={styles.infoTitle}>Air-Gapped Security</Text>
-            <Text style={styles.infoDescription}>
-              Use two devices for enhanced security. Keep your signing device
-              offline (airplane mode) and use QR codes to sign transactions.
-            </Text>
-          </View>
-        </View>
-
-        {/* Mode Selection */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Current Mode</Text>
-
-          <TouchableOpacity
-            style={[
-              styles.modeOption,
-              appMode === 'wallet' && styles.modeOptionSelected,
-            ]}
-            onPress={() => handleModeSwitch('wallet')}
-            disabled={isModeSwitching}
-          >
-            <View style={styles.modeIconContainer}>
-              <Ionicons
-                name="wallet-outline"
-                size={28}
-                color={
-                  appMode === 'wallet'
-                    ? theme.colors.primary
-                    : theme.colors.textSecondary
-                }
-              />
+          {/* Info Card */}
+          <GlassSurface level={2} style={styles.infoCard}>
+            <Ionicons
+              name="shield-checkmark-outline"
+              size={24}
+              color={theme.colors.primary}
+              style={styles.infoIcon}
+            />
+            <View style={styles.infoContent}>
+              <Text style={styles.infoTitle}>Air-Gapped Security</Text>
+              <Text style={styles.infoDescription}>
+                Use two devices for enhanced security. Keep your signing device
+                offline (airplane mode) and use QR codes to sign transactions.
+              </Text>
             </View>
-            <View style={styles.modeContent}>
-              <Text
+          </GlassSurface>
+
+          {/* Mode Selection */}
+          <GlassSurface level={2} style={styles.section}>
+            <Text style={styles.sectionTitle}>Current Mode</Text>
+
+            <TouchableOpacity
+              style={[
+                styles.modeOption,
+                { borderTopWidth: 0 },
+                appMode === 'wallet' && styles.modeOptionSelected,
+              ]}
+              onPress={() => handleModeSwitch('wallet')}
+              disabled={isModeSwitching}
+            >
+              <View
                 style={[
-                  styles.modeTitle,
-                  appMode === 'wallet' && styles.modeTitleSelected,
+                  styles.modeIconContainer,
+                  appMode === 'wallet' && {
+                    backgroundColor: theme.colors.surfaceElevated,
+                  },
                 ]}
               >
-                Wallet Mode
-              </Text>
-              <Text style={styles.modeDescription}>
-                Full wallet functionality. Use air-gapped signer accounts for
-                enhanced security.
-              </Text>
-            </View>
-            {appMode === 'wallet' && (
-              <Ionicons
-                name="checkmark-circle"
-                size={24}
-                color={theme.colors.primary}
-              />
-            )}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.modeOption,
-              appMode === 'signer' && styles.modeOptionSelected,
-            ]}
-            onPress={() => handleModeSwitch('signer')}
-            disabled={isModeSwitching}
-          >
-            <View style={styles.modeIconContainer}>
-              <Ionicons
-                name="key-outline"
-                size={28}
-                color={
-                  appMode === 'signer'
-                    ? theme.colors.primary
-                    : theme.colors.textSecondary
-                }
-              />
-            </View>
-            <View style={styles.modeContent}>
-              <Text
-                style={[
-                  styles.modeTitle,
-                  appMode === 'signer' && styles.modeTitleSelected,
-                ]}
-              >
-                Signer Mode
-              </Text>
-              <Text style={styles.modeDescription}>
-                Air-gapped signing only. Keep this device offline and sign via
-                QR codes.
-              </Text>
-            </View>
-            {appMode === 'signer' && (
-              <Ionicons
-                name="checkmark-circle"
-                size={24}
-                color={theme.colors.primary}
-              />
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Signer Device Configuration (only in signer mode or if configured) */}
-        {(appMode === 'signer' || signerConfig) && signerConfig && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Signer Device</Text>
-
-            {isEditingName ? (
-              <View style={styles.editNameContainer}>
-                <TextInput
-                  style={styles.nameInput}
-                  value={deviceName}
-                  onChangeText={setDeviceName}
-                  placeholder="Enter device name"
-                  placeholderTextColor={theme.colors.placeholder}
-                  autoFocus
-                />
-                <View style={styles.editNameButtons}>
-                  <TouchableOpacity
-                    style={styles.cancelButton}
-                    onPress={() => {
-                      setDeviceName(signerConfig?.deviceName || '');
-                      setIsEditingName(false);
-                    }}
-                  >
-                    <Text style={styles.cancelButtonText}>Cancel</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.saveButton}
-                    onPress={handleUpdateDeviceName}
-                  >
-                    <Text style={styles.saveButtonText}>Save</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.deviceInfoCard}>
-                <View style={styles.deviceInfoRow}>
-                  <Text style={styles.deviceLabel}>Device Name</Text>
-                  <TouchableOpacity
-                    style={styles.editButton}
-                    onPress={() => setIsEditingName(true)}
-                  >
-                    <Text style={styles.deviceValue}>
-                      {signerConfig.deviceName}
-                    </Text>
-                    <Ionicons
-                      name="pencil-outline"
-                      size={16}
-                      color={theme.colors.primary}
-                    />
-                  </TouchableOpacity>
-                </View>
-                <View style={styles.deviceInfoRow}>
-                  <Text style={styles.deviceLabel}>Device ID</Text>
-                  <Text style={styles.deviceId}>{signerConfig.deviceId}</Text>
-                </View>
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Quick Actions */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Actions</Text>
-
-          {appMode === 'signer' && (
-            <>
-              <TouchableOpacity
-                style={styles.actionItem}
-                onPress={() => navigation.navigate('SignRequestScanner')}
-              >
-                <View style={styles.actionIcon}>
-                  <Ionicons
-                    name="scan-outline"
-                    size={24}
-                    color={theme.colors.primary}
-                  />
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>Scan Signing Request</Text>
-                  <Text style={styles.actionDescription}>
-                    Scan a transaction QR code from your wallet device to sign
-                  </Text>
-                </View>
                 <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={theme.colors.textSecondary}
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.actionItem}
-                onPress={() => navigation.navigate('ExportAccounts')}
-              >
-                <View style={styles.actionIcon}>
-                  <Ionicons
-                    name="qr-code-outline"
-                    size={24}
-                    color={theme.colors.primary}
-                  />
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>Export Accounts</Text>
-                  <Text style={styles.actionDescription}>
-                    Generate QR code to pair accounts with wallet device
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={theme.colors.textSecondary}
-                />
-              </TouchableOpacity>
-            </>
-          )}
-
-          {appMode === 'wallet' && (
-            <>
-              <TouchableOpacity
-                style={styles.actionItem}
-                onPress={() => navigation.navigate('ImportRemoteSigner')}
-              >
-                <View style={styles.actionIcon}>
-                  <Ionicons
-                    name="scan-outline"
-                    size={24}
-                    color={theme.colors.primary}
-                  />
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>Import from Signer</Text>
-                  <Text style={styles.actionDescription}>
-                    Scan QR code from signer device to import accounts
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={theme.colors.textSecondary}
-                />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.actionItem,
-                  transferableAccounts.length === 0 && { opacity: 0.5 },
-                ]}
-                onPress={() => {
-                  if (transferableAccounts.length === 0) {
-                    showAlert(
-                      'No Accounts Available',
-                      'You need at least one account whose key is on this device to transfer to an airgap device.'
-                    );
-                    return;
+                  name="wallet-outline"
+                  size={28}
+                  color={
+                    appMode === 'wallet'
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
                   }
-                  if (transferableAccounts.length === 1) {
-                    // Only one account, select it directly
-                    setSelectedAccountForTransfer(transferableAccounts[0]);
-                    setShowTransferFlow(true);
-                  } else {
-                    // Multiple accounts, show selector
-                    setShowAccountSelector(true);
-                  }
-                }}
-                disabled={transferableAccounts.length === 0}
-              >
-                <View style={styles.actionIcon}>
-                  <Ionicons
-                    name="arrow-forward-circle-outline"
-                    size={24}
-                    color={theme.colors.primary}
-                  />
-                </View>
-                <View style={styles.actionContent}>
-                  <Text style={styles.actionTitle}>
-                    Transfer to Airgap Device
-                  </Text>
-                  <Text style={styles.actionDescription}>
-                    Move an existing account to your signer device
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={theme.colors.textSecondary}
                 />
-              </TouchableOpacity>
+              </View>
+              <View style={styles.modeContent}>
+                <Text
+                  style={[
+                    styles.modeTitle,
+                    appMode === 'wallet' && styles.modeTitleSelected,
+                  ]}
+                >
+                  Wallet Mode
+                </Text>
+                <Text style={styles.modeDescription}>
+                  Full wallet functionality. Use air-gapped signer accounts for
+                  enhanced security.
+                </Text>
+              </View>
+              {appMode === 'wallet' && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={24}
+                  color={theme.colors.primary}
+                />
+              )}
+            </TouchableOpacity>
 
-              {pairedSigners.length > 0 && (
-                <View style={styles.pairedSignersSection}>
-                  <Text style={styles.subsectionTitle}>
-                    Paired Signer Devices ({pairedSigners.length})
-                  </Text>
-                  {pairedSigners.map((signer) => (
-                    <View key={signer.deviceId} style={styles.pairedSignerItem}>
+            <TouchableOpacity
+              style={[
+                styles.modeOption,
+                appMode === 'signer' && styles.modeOptionSelected,
+              ]}
+              onPress={() => handleModeSwitch('signer')}
+              disabled={isModeSwitching}
+            >
+              <View
+                style={[
+                  styles.modeIconContainer,
+                  appMode === 'signer' && {
+                    backgroundColor: theme.colors.surfaceElevated,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="key-outline"
+                  size={28}
+                  color={
+                    appMode === 'signer'
+                      ? theme.colors.primary
+                      : theme.colors.textSecondary
+                  }
+                />
+              </View>
+              <View style={styles.modeContent}>
+                <Text
+                  style={[
+                    styles.modeTitle,
+                    appMode === 'signer' && styles.modeTitleSelected,
+                  ]}
+                >
+                  Signer Mode
+                </Text>
+                <Text style={styles.modeDescription}>
+                  Air-gapped signing only. Keep this device offline and sign via
+                  QR codes.
+                </Text>
+              </View>
+              {appMode === 'signer' && (
+                <Ionicons
+                  name="checkmark-circle"
+                  size={24}
+                  color={theme.colors.primary}
+                />
+              )}
+            </TouchableOpacity>
+          </GlassSurface>
+
+          {/* Signer Device Configuration (only in signer mode or if configured) */}
+          {(appMode === 'signer' || signerConfig) && signerConfig && (
+            <GlassSurface level={2} style={styles.section}>
+              <Text style={styles.sectionTitle}>Signer Device</Text>
+
+              {isEditingName ? (
+                <View style={styles.editNameContainer}>
+                  <TextInput
+                    style={styles.nameInput}
+                    value={deviceName}
+                    onChangeText={setDeviceName}
+                    placeholder="Enter device name"
+                    placeholderTextColor={theme.colors.placeholder}
+                    autoFocus
+                  />
+                  <View style={styles.editNameButtons}>
+                    <TouchableOpacity
+                      style={styles.cancelButton}
+                      onPress={() => {
+                        setDeviceName(signerConfig?.deviceName || '');
+                        setIsEditingName(false);
+                      }}
+                    >
+                      <Text style={styles.cancelButtonText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.saveButton}
+                      onPress={handleUpdateDeviceName}
+                    >
+                      <Text style={styles.saveButtonText}>Save</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.deviceInfoCard}>
+                  <View style={styles.deviceInfoRow}>
+                    <Text style={styles.deviceLabel}>Device Name</Text>
+                    <TouchableOpacity
+                      style={styles.editButton}
+                      onPress={() => setIsEditingName(true)}
+                    >
+                      <Text style={styles.deviceValue}>
+                        {signerConfig.deviceName}
+                      </Text>
                       <Ionicons
-                        name="phone-portrait-outline"
-                        size={20}
-                        color={theme.colors.textSecondary}
+                        name="pencil-outline"
+                        size={16}
+                        color={theme.colors.primary}
                       />
-                      <View style={styles.pairedSignerInfo}>
-                        <Text style={styles.pairedSignerName}>
-                          {signer.deviceName || 'Unknown Device'}
-                        </Text>
-                        <Text style={styles.pairedSignerAccounts}>
-                          {signer.addresses.length} account
-                          {signer.addresses.length !== 1 ? 's' : ''}
-                        </Text>
-                      </View>
-                    </View>
-                  ))}
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.deviceInfoRow}>
+                    <Text style={styles.deviceLabel}>Device ID</Text>
+                    <Text style={styles.deviceId}>{signerConfig.deviceId}</Text>
+                  </View>
                 </View>
               )}
-            </>
+            </GlassSurface>
           )}
-        </View>
-      </ScrollView>
 
-      {/* Setup Signer Mode Modal */}
-      <Modal
-        visible={showSetupModal && !covered}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowSetupModal(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <Ionicons
-                name="key-outline"
-                size={32}
-                color={theme.colors.primary}
-              />
-              <Text style={styles.modalTitle}>Set Up Signer Mode</Text>
-              <Text style={styles.modalDescription}>
-                Enter a name for this signer device. This name will be shown
-                when pairing with other devices.
-              </Text>
-            </View>
+          {/* Quick Actions */}
+          <GlassSurface level={2} style={styles.section}>
+            <Text style={styles.sectionTitle}>Actions</Text>
 
-            <TextInput
-              style={styles.modalInput}
-              value={setupDeviceName}
-              onChangeText={setSetupDeviceName}
-              placeholder="e.g., My Secure Phone"
-              placeholderTextColor={theme.colors.placeholder}
-              autoFocus
-              returnKeyType="done"
-              onSubmitEditing={handleSetupSignerMode}
-            />
-
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalCancelButton}
-                onPress={() => setShowSetupModal(false)}
-                disabled={isModeSwitching}
-              >
-                <Text style={styles.modalCancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                accessibilityRole="button"
-                accessibilityLabel="Set Up"
-                accessibilityState={{ busy: isModeSwitching }}
-                style={[
-                  styles.modalConfirmButton,
-                  (!setupDeviceName.trim() || isModeSwitching) &&
-                    styles.modalConfirmButtonDisabled,
-                ]}
-                onPress={handleSetupSignerMode}
-                disabled={!setupDeviceName.trim() || isModeSwitching}
-              >
-                {isModeSwitching ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={theme.colors.buttonText}
+            {appMode === 'signer' && (
+              <>
+                <TouchableOpacity
+                  style={[styles.actionItem, { borderTopWidth: 0 }]}
+                  onPress={() => navigation.navigate('SignRequestScanner')}
+                >
+                  <View style={styles.actionIcon}>
+                    <Ionicons
+                      name="scan-outline"
+                      size={24}
+                      color={theme.colors.primary}
+                    />
+                  </View>
+                  <View style={styles.actionContent}>
+                    <Text style={styles.actionTitle}>Scan Signing Request</Text>
+                    <Text style={styles.actionDescription}>
+                      Scan a transaction QR code from your wallet device to sign
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={20}
+                    color={theme.colors.textSecondary}
                   />
-                ) : (
-                  <Text style={styles.modalConfirmButtonText}>Set Up</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.actionItem}
+                  onPress={() => navigation.navigate('ExportAccounts')}
+                >
+                  <View style={styles.actionIcon}>
+                    <Ionicons
+                      name="qr-code-outline"
+                      size={24}
+                      color={theme.colors.primary}
+                    />
+                  </View>
+                  <View style={styles.actionContent}>
+                    <Text style={styles.actionTitle}>Export Accounts</Text>
+                    <Text style={styles.actionDescription}>
+                      Generate QR code to pair accounts with wallet device
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={20}
+                    color={theme.colors.textSecondary}
+                  />
+                </TouchableOpacity>
+              </>
+            )}
+
+            {appMode === 'wallet' && (
+              <>
+                <TouchableOpacity
+                  style={[styles.actionItem, { borderTopWidth: 0 }]}
+                  onPress={() => navigation.navigate('ImportRemoteSigner')}
+                >
+                  <View style={styles.actionIcon}>
+                    <Ionicons
+                      name="scan-outline"
+                      size={24}
+                      color={theme.colors.primary}
+                    />
+                  </View>
+                  <View style={styles.actionContent}>
+                    <Text style={styles.actionTitle}>Import from Signer</Text>
+                    <Text style={styles.actionDescription}>
+                      Scan QR code from signer device to import accounts
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={20}
+                    color={theme.colors.textSecondary}
+                  />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.actionItem,
+                    transferableAccounts.length === 0 && { opacity: 0.5 },
+                  ]}
+                  onPress={() => {
+                    if (transferableAccounts.length === 0) {
+                      showAlert(
+                        'No Accounts Available',
+                        'You need at least one account whose key is on this device to transfer to an airgap device.'
+                      );
+                      return;
+                    }
+                    if (transferableAccounts.length === 1) {
+                      // Only one account, select it directly
+                      setSelectedAccountForTransfer(transferableAccounts[0]);
+                      setShowTransferFlow(true);
+                    } else {
+                      // Multiple accounts, show selector
+                      setShowAccountSelector(true);
+                    }
+                  }}
+                  disabled={transferableAccounts.length === 0}
+                >
+                  <View style={styles.actionIcon}>
+                    <Ionicons
+                      name="arrow-forward-circle-outline"
+                      size={24}
+                      color={theme.colors.primary}
+                    />
+                  </View>
+                  <View style={styles.actionContent}>
+                    <Text style={styles.actionTitle}>
+                      Transfer to Airgap Device
+                    </Text>
+                    <Text style={styles.actionDescription}>
+                      Move an existing account to your signer device
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={20}
+                    color={theme.colors.textSecondary}
+                  />
+                </TouchableOpacity>
+
+                {pairedSigners.length > 0 && (
+                  <View style={styles.pairedSignersSection}>
+                    <Text style={styles.subsectionTitle}>
+                      Paired Signer Devices ({pairedSigners.length})
+                    </Text>
+                    {pairedSigners.map((signer, index) => (
+                      <View
+                        key={signer.deviceId}
+                        style={[
+                          styles.pairedSignerItem,
+                          index === 0 && { borderTopWidth: 0 },
+                        ]}
+                      >
+                        <Ionicons
+                          name="phone-portrait-outline"
+                          size={20}
+                          color={theme.colors.textSecondary}
+                        />
+                        <View style={styles.pairedSignerInfo}>
+                          <Text style={styles.pairedSignerName}>
+                            {signer.deviceName || 'Unknown Device'}
+                          </Text>
+                          <Text style={styles.pairedSignerAccounts}>
+                            {signer.addresses.length} account
+                            {signer.addresses.length !== 1 ? 's' : ''}
+                          </Text>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
                 )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+              </>
+            )}
+          </GlassSurface>
+        </Animated.ScrollView>
 
-      {/* Account Selector for Transfer */}
-      <AccountListModal
-        isVisible={showAccountSelector}
-        onClose={() => setShowAccountSelector(false)}
-        onAddAccount={() => {}}
-        onAccountSelect={(accountId: string) => {
-          const account = transferableAccounts.find(
-            (acc) => acc.id === accountId
-          );
-          if (account) {
-            setSelectedAccountForTransfer(account);
-            setShowAccountSelector(false);
-            setShowTransferFlow(true);
-          }
-        }}
-        onlyAccountIds={transferableIds}
-      />
+        {/* Setup Signer Mode Modal */}
+        <Modal
+          visible={showSetupModal && !covered}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowSetupModal(false)}
+        >
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={styles.modalOverlay}
+          >
+            <ChromeGlass
+              level={3}
+              solidWithoutBlur
+              style={styles.modalContainer}
+            >
+              <View style={styles.modalHeader}>
+                <Ionicons
+                  name="key-outline"
+                  size={32}
+                  color={theme.colors.primary}
+                />
+                <Text style={styles.modalTitle}>Set Up Signer Mode</Text>
+                <Text style={styles.modalDescription}>
+                  Enter a name for this signer device. This name will be shown
+                  when pairing with other devices.
+                </Text>
+              </View>
 
-      {/* Transfer to Airgap Flow */}
-      {showTransferFlow && selectedAccountForTransfer && (
-        <TransferToAirgapFlow
-          account={selectedAccountForTransfer}
-          onSuccess={() => {
-            setShowTransferFlow(false);
-            setSelectedAccountForTransfer(null);
-            // Refresh wallet to reflect the change
-            refresh();
-            showAlert(
-              'Transfer Complete',
-              'The account has been transferred to your airgap device and will now sign transactions via QR codes.'
+              <TextInput
+                style={styles.modalInput}
+                value={setupDeviceName}
+                onChangeText={setSetupDeviceName}
+                placeholder="e.g., My Secure Phone"
+                placeholderTextColor={theme.colors.placeholder}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={handleSetupSignerMode}
+              />
+
+              <View style={styles.modalButtons}>
+                <TouchableOpacity
+                  style={styles.modalCancelButton}
+                  onPress={() => setShowSetupModal(false)}
+                  disabled={isModeSwitching}
+                >
+                  <Text style={styles.modalCancelButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel="Set Up"
+                  accessibilityState={{ busy: isModeSwitching }}
+                  style={[
+                    styles.modalConfirmButton,
+                    (!setupDeviceName.trim() || isModeSwitching) &&
+                      styles.modalConfirmButtonDisabled,
+                  ]}
+                  onPress={handleSetupSignerMode}
+                  disabled={!setupDeviceName.trim() || isModeSwitching}
+                >
+                  {isModeSwitching ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={theme.colors.buttonText}
+                    />
+                  ) : (
+                    <Text style={styles.modalConfirmButtonText}>Set Up</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ChromeGlass>
+          </KeyboardAvoidingView>
+        </Modal>
+
+        {/* Account Selector for Transfer */}
+        <AccountListModal
+          isVisible={showAccountSelector}
+          onClose={() => setShowAccountSelector(false)}
+          onAddAccount={() => {}}
+          onAccountSelect={(accountId: string) => {
+            const account = transferableAccounts.find(
+              (acc) => acc.id === accountId
             );
+            if (account) {
+              setSelectedAccountForTransfer(account);
+              setShowAccountSelector(false);
+              setShowTransferFlow(true);
+            }
           }}
-          onCancel={() => {
-            setShowTransferFlow(false);
-            setSelectedAccountForTransfer(null);
-          }}
+          onlyAccountIds={transferableIds}
         />
-      )}
-    </SafeAreaView>
+
+        {/* Transfer to Airgap Flow */}
+        {showTransferFlow && selectedAccountForTransfer && (
+          <TransferToAirgapFlow
+            account={selectedAccountForTransfer}
+            onSuccess={() => {
+              setShowTransferFlow(false);
+              setSelectedAccountForTransfer(null);
+              // Refresh wallet to reflect the change
+              refresh();
+              showAlert(
+                'Transfer Complete',
+                'The account has been transferred to your airgap device and will now sign transactions via QR codes.'
+              );
+            }}
+            onCancel={() => {
+              setShowTransferFlow(false);
+              setSelectedAccountForTransfer(null);
+            }}
+          />
+        )}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -721,53 +758,51 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
     },
     loadingContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
+      padding: 24,
     },
     loadingText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.md,
     },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-    },
     backButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
+      textAlign: 'center',
     },
     placeholder: {
-      width: 32,
+      width: 44,
     },
     content: {
       flex: 1,
     },
     scrollContent: {
-      padding: theme.spacing.lg,
+      padding: 16,
     },
     infoCard: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     infoIcon: {
       marginRight: theme.spacing.md,
@@ -777,44 +812,42 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     infoTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: 4,
     },
     infoDescription: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     section: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: 16,
+      borderRadius: theme.borderRadius.xl,
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
-      marginBottom: theme.spacing.md,
+      padding: 16,
     },
     modeOption: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.md,
-      marginBottom: theme.spacing.sm,
-      borderWidth: 2,
-      borderColor: theme.colors.border,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: 16,
+      paddingVertical: theme.spacing.md,
     },
     modeOptionSelected: {
-      borderColor: theme.colors.primary,
-      backgroundColor: `${theme.colors.primary}15`,
+      backgroundColor: theme.colors.primaryLight,
     },
     modeIconContainer: {
       width: 48,
       height: 48,
-      borderRadius: 24,
-      backgroundColor: theme.colors.surface,
+      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: theme.spacing.md,
@@ -823,57 +856,59 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     modeTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
     },
     modeTitleSelected: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     modeDescription: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     deviceInfoCard: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      paddingTop: 10,
     },
     deviceInfoRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       paddingVertical: theme.spacing.sm,
+      flexWrap: 'wrap',
+      columnGap: 12,
     },
     deviceLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     deviceValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
       marginRight: theme.spacing.xs,
+      flexShrink: 1,
     },
     deviceId: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      flexShrink: 1,
     },
     editButton: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexShrink: 1,
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
     },
     editNameContainer: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      paddingTop: 10,
     },
     nameInput: {
       backgroundColor: theme.colors.inputBackground,
@@ -882,9 +917,10 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
+      minHeight: 48,
     },
     editNameButtons: {
       flexDirection: 'row',
@@ -894,9 +930,12 @@ const createStyles = (theme: Theme) =>
     cancelButton: {
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
     },
     cancelButtonText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     saveButton: {
@@ -904,27 +943,28 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       borderRadius: theme.borderRadius.md,
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
     },
     saveButtonText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
     },
     actionItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.md,
-      marginBottom: theme.spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: 16,
+      paddingVertical: theme.spacing.md,
     },
     actionIcon: {
       width: 44,
       height: 44,
-      borderRadius: 22,
-      backgroundColor: `${theme.colors.primary}15`,
+      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: theme.spacing.md,
@@ -933,60 +973,64 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     actionTitle: {
-      fontSize: 16,
-      fontWeight: '500',
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
       color: theme.colors.text,
       marginBottom: 2,
     },
     actionDescription: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
+      lineHeight: theme.typography.body.lineHeight,
     },
     pairedSignersSection: {
       marginTop: theme.spacing.md,
     },
     subsectionTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.sm,
+      paddingHorizontal: 16,
     },
     pairedSignerItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.sm,
-      marginBottom: theme.spacing.xs,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingHorizontal: 16,
+      paddingVertical: theme.spacing.md,
     },
     pairedSignerInfo: {
       flex: 1,
       marginLeft: theme.spacing.sm,
     },
     pairedSignerName: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     pairedSignerAccounts: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     // Modal styles
     modalOverlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'center',
       alignItems: 'center',
       padding: theme.spacing.lg,
     },
     modalContainer: {
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.colors.modalBackground,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.xl,
+      padding: 24,
       width: '100%',
       maxWidth: 400,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      overflow: 'hidden',
     },
     modalHeader: {
       alignItems: 'center',
@@ -1000,10 +1044,10 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     modalDescription: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     modalInput: {
       backgroundColor: theme.colors.inputBackground,
@@ -1012,7 +1056,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       marginBottom: theme.spacing.lg,
     },
@@ -1023,29 +1067,32 @@ const createStyles = (theme: Theme) =>
     modalCancelButton: {
       flex: 1,
       paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       alignItems: 'center',
       backgroundColor: theme.colors.surface,
       borderWidth: 1,
       borderColor: theme.colors.border,
     },
     modalCancelButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     modalConfirmButton: {
       flex: 1,
       paddingVertical: theme.spacing.md,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       alignItems: 'center',
       backgroundColor: theme.colors.primary,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     modalConfirmButtonDisabled: {
       opacity: 0.5,
     },
     modalConfirmButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
     },

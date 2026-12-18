@@ -4,8 +4,10 @@
  * the user, and the fees and minimums. Plain text in a scroll view, so it
  * stays readable and scrolls at any text size.
  */
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useEffect } from 'react';
-import { ScrollView, StyleSheet, Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -56,6 +58,7 @@ const SECTIONS: readonly { title: string; body: string }[] = [
 
 export default function StakingHelpScreen() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
   // Staking is an experimental feature: leave while its setting is off.
   const stakingEnabled = useIsStakingEnabled();
@@ -67,17 +70,23 @@ export default function StakingHelpScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="About staking"
           showBackButton
           onBackPress={() => navigation.goBack()}
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
         />
-        <ScrollView contentContainerStyle={styles.content}>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.content}
+        >
           {SECTIONS.map((section) => (
             <GlassCard
               key={section.title}
-              variant="light"
+              noBlur
+              variant="medium"
               padding="md"
               style={styles.section}
             >
@@ -87,7 +96,7 @@ export default function StakingHelpScreen() {
               <Text style={styles.body}>{section.body}</Text>
             </GlassCard>
           ))}
-        </ScrollView>
+        </Animated.ScrollView>
       </SafeAreaView>
     </NFTBackground>
   );
@@ -99,10 +108,9 @@ const createStyles = (theme: Theme) =>
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     section: { marginBottom: theme.spacing.md },
     heading: {
-      fontSize: 16,
-      fontWeight: '700',
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: 6,
+      marginBottom: theme.spacing.sm,
     },
-    body: { fontSize: 15, color: theme.colors.textSecondary },
+    body: { ...theme.typography.body, color: theme.colors.textSecondary },
   });

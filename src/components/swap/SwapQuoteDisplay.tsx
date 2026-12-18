@@ -3,6 +3,8 @@
  * Displays swap quote information including rate, price impact, and route
  */
 
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { GlassButton } from '@/components/common/GlassButton';
 import React from 'react';
 import {
   View,
@@ -115,11 +117,15 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
     return (
       <GlassCard variant="medium" style={styles.container} animated={false}>
         <View style={styles.errorContainer}>
-          <Ionicons name="alert-circle" size={24} color={themeColors.error} />
+          <View style={[styles.iconTile, styles.errorTile]}>
+            <Ionicons name="alert-circle" size={24} color={themeColors.error} />
+          </View>
           <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={onRefresh}>
-            <Text style={styles.retryButtonText}>Try Again</Text>
-          </TouchableOpacity>
+          <GlassButton
+            variant="secondary"
+            label="Try Again"
+            onPress={onRefresh}
+          />
         </View>
       </GlassCard>
     );
@@ -129,11 +135,13 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
     return (
       <GlassCard variant="medium" style={styles.container} animated={false}>
         <View style={styles.placeholderContainer}>
-          <Ionicons
-            name="swap-horizontal"
-            size={32}
-            color={themeColors.textMuted}
-          />
+          <View style={styles.iconTile}>
+            <Ionicons
+              name="swap-horizontal"
+              size={32}
+              color={themeColors.primaryDark}
+            />
+          </View>
           <Text style={styles.placeholderText}>
             Enter an amount to get a quote
           </Text>
@@ -147,8 +155,10 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
       {/* Loading overlay */}
       {loading && (
         <View style={styles.loadingOverlay}>
-          <ActivityIndicator size="small" color={themeColors.primary} />
-          <Text style={styles.loadingOverlayText}>Updating...</Text>
+          <View style={styles.loadingBadge}>
+            <ActivityIndicator size="small" color={themeColors.primary} />
+            <Text style={styles.loadingOverlayText}>Updating...</Text>
+          </View>
         </View>
       )}
 
@@ -274,12 +284,12 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
 
       {/* Warning for high price impact */}
       {quote.priceImpact !== undefined && quote.priceImpact >= 3 && (
-        <View style={styles.warningContainer}>
+        <NoticeSurface tone="warning" style={styles.warningContainer}>
           <Ionicons name="warning" size={16} color={themeColors.warning} />
           <Text style={styles.warningText}>
             High price impact. You may lose a significant portion of your funds.
           </Text>
-        </View>
+        </NoticeSurface>
       )}
     </GlassCard>
   );
@@ -292,60 +302,78 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     header: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: theme.spacing.md,
     },
-    headerTitle: {
-      fontSize: 16,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
+    headerTitle: { ...theme.typography.heading3, color: theme.colors.text },
     headerActions: {
+      marginLeft: 'auto',
       flexDirection: 'row',
       gap: theme.spacing.sm,
     },
     headerButton: {
+      minHeight: 44,
+      minWidth: 44,
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.colors.surfaceAlt,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[1].border,
     },
     headerButtonText: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     quoteDetails: {
-      gap: theme.spacing.md,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
     },
     quoteRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      minHeight: 48,
+      paddingVertical: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     labelWithIcon: {
+      flexShrink: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
     },
     quoteLabel: {
-      fontSize: 14,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     quoteValue: {
-      fontSize: 14,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'right',
     },
     routeValue: {
+      marginLeft: 'auto',
+      flexShrink: 1,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 4,
@@ -357,24 +385,16 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.lg,
     },
     errorText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.error,
       textAlign: 'center',
     },
-    retryButton: {
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.sm,
-      backgroundColor: theme.glass.medium.backgroundColor,
+    iconTile: {
+      padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
-      marginTop: theme.spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      backgroundColor: theme.colors.primaryLight,
     },
-    retryButtonText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
+    errorTile: { backgroundColor: theme.colors.errorLight },
     placeholderContainer: {
       alignItems: 'center',
       justifyContent: 'center',
@@ -382,7 +402,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xxl,
     },
     placeholderText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       textAlign: 'center',
     },
@@ -390,41 +410,41 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.sm,
-      backgroundColor: `${theme.colors.warning}20`,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginTop: theme.spacing.md,
     },
     warningText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     loadingOverlay: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      bottom: 0,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.5)'
-          : 'rgba(255, 255, 255, 0.6)',
-      borderRadius: theme.borderRadius.xl,
+      ...StyleSheet.absoluteFill,
+      top: -theme.spacing.md,
       zIndex: 10,
+      alignItems: 'center',
+    },
+    contentLoading: { opacity: 0.5 },
+    loadingBadge: {
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
+      backgroundColor: theme.colors.surfaceElevated,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      borderWidth: 1,
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       flexDirection: 'row',
       gap: theme.spacing.sm,
     },
     loadingOverlayText: {
-      fontSize: 14,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
-      color: theme.colors.primary,
-    },
-    contentLoading: {
-      opacity: 0.5,
+      color: theme.colors.primaryDark,
     },
     refreshButtonLoading: {
       backgroundColor: `${theme.colors.primary}15`,

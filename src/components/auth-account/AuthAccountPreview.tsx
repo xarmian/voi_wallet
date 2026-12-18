@@ -1,4 +1,5 @@
 import React from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -51,7 +52,7 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
 
   if (!account) {
     return (
-      <View style={styles.placeholderContainer}>
+      <GlassSurface level={2} style={styles.placeholderContainer}>
         <Ionicons
           name="shield-checkmark-outline"
           size={48}
@@ -65,14 +66,14 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
           Choose one or more auth accounts from the list above to view details
           and import them into your wallet.
         </Text>
-      </View>
+      </GlassSurface>
     );
   }
 
   const currencySymbol = account.networkName === 'Voi Network' ? 'VOI' : 'ALGO';
 
   return (
-    <View style={styles.previewContainer}>
+    <GlassSurface level={2} style={styles.previewContainer}>
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Auth Account Details</Text>
         <NetworkTokenChip networkId={account.networkId} size="medium" />
@@ -89,9 +90,7 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
           style={styles.addressBox}
           onPress={() => handleCopyAddress(account.address)}
         >
-          <Text style={styles.addressText} numberOfLines={3}>
-            {account.address}
-          </Text>
+          <Text style={styles.addressText}>{account.address}</Text>
           <Text style={styles.addressHint}>Tap to copy</Text>
         </TouchableOpacity>
       </View>
@@ -102,9 +101,7 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
           style={styles.addressBox}
           onPress={() => handleCopyAddress(account.authAddress)}
         >
-          <Text style={styles.addressText} numberOfLines={3}>
-            {account.authAddress}
-          </Text>
+          <Text style={styles.addressText}>{account.authAddress}</Text>
           <Text style={styles.addressHint}>Tap to copy</Text>
         </TouchableOpacity>
       </View>
@@ -173,9 +170,16 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
           disabled={importDisabled || isImporting || selectedCount === 0}
         >
           {isImporting ? (
-            <ActivityIndicator size="small" color={colors.buttonText} />
+            <ActivityIndicator size="small" color={colors.card} />
           ) : (
-            <Text style={styles.importButtonText}>
+            <Text
+              style={[
+                styles.importButtonText,
+                (importDisabled || isImporting || selectedCount === 0) && {
+                  color: colors.card,
+                },
+              ]}
+            >
               {selectedCount > 1
                 ? `Import ${selectedCount} Auth Accounts`
                 : 'Import Auth Account'}
@@ -190,41 +194,49 @@ const AuthAccountPreview: React.FC<AuthAccountPreviewProps> = ({
           your wallet as rekeyed accounts.
         </Text>
       )}
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     previewContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
+      padding: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
-      backgroundColor: theme.colors.card,
       gap: theme.spacing.md,
     },
     sectionHeader: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     row: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     label: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     value: {
-      fontSize: 15,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
@@ -240,27 +252,32 @@ const createStyles = (theme: Theme) =>
     },
     addressText: {
       fontFamily: 'Menlo',
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     addressHint: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.xs,
     },
     statusContainer: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.xs,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+      paddingBottom: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     importedStatus: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     pendingStatus: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     infoBox: {
@@ -275,14 +292,18 @@ const createStyles = (theme: Theme) =>
     },
     infoText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     actionsContainer: {
       marginTop: theme.spacing.sm,
     },
     importButton: {
+      minHeight: 48,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
+      ...theme.glowShadows.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       paddingVertical: theme.spacing.md,
@@ -292,40 +313,42 @@ const createStyles = (theme: Theme) =>
     importButtonText: {
       color: theme.colors.buttonText,
       fontWeight: '600',
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
     },
     buttonDisabled: {
-      opacity: 0.6,
+      backgroundColor: theme.colors.textMuted,
+      shadowOpacity: 0,
+      elevation: 0,
     },
     selectionHint: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.xs,
     },
     placeholderContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.xl,
-      backgroundColor: theme.colors.card,
       alignItems: 'center',
       gap: theme.spacing.md,
     },
     placeholderIcon: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
       marginBottom: theme.spacing.sm,
     },
     placeholderTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'center',
     },
     placeholderSubtitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });
 

@@ -22,10 +22,11 @@
  */
 
 import React from 'react';
+import { expectNoticeSurface } from '@/components/common/__tests__/expectNoticeSurface';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 import algosdk from 'algosdk';
 import { AccountType } from '@/types/wallet';
-import { lightTheme } from '@/constants/themes';
+import { darkTheme, lightTheme } from '@/constants/themes';
 import { FILL_INK_THEME } from '@/__tests__/fixtures/fillInkTheme';
 
 // ---------------------------------------------------------------------------
@@ -1641,4 +1642,49 @@ describe('RekeyAccountScreen: proceed label ink', () => {
     expect(screen.getByText('Rekey Account')).toBeEnabled();
     expect(drawn()).toEqual({ fill: error, ink: onError });
   });
+});
+
+it('shows the entire formatted target and the wallet warning on glass', async () => {
+  // The formatter stub returns all 58 characters to exercise wrapping.
+  const address = algosdk.encodeAddress(new Uint8Array(32).fill(7));
+  mockWalletState.wallet.accounts = [
+    mockSourceAccount,
+    { ...mockTargetAccount, address },
+  ];
+  const view = await render(<RekeyAccountScreen />);
+  await settle();
+  await fireEvent.press(view.getByText('Target Account'));
+  await settle();
+  const target = view.getByText(address);
+  expect(target).toBeVisible();
+  expect(target.props.numberOfLines).toBeUndefined();
+  expect(view.getByText('Important Notes')).toBeVisible();
+  const warning = view.getByText(
+    '• This will transfer signing authority to the selected account\n• The account address will remain the same\n• You can reverse this operation later if needed\n• Both accounts must remain in your wallet for full functionality',
+    { normalizer: (text) => text }
+  );
+  expect(warning).toBeVisible();
+  expect(StyleSheet.flatten(warning.props.style)).toMatchObject({
+    color: lightTheme.colors.warning,
+    fontSize: lightTheme.typography.body.fontSize,
+  });
+  const box = StyleSheet.flatten(warning.parent!.props.style);
+  expect(box.borderColor).toBe(lightTheme.colors.warning);
+  expect(box.borderWidth).toBeGreaterThanOrEqual(2);
+  expectNoticeSurface(
+    warning.parent!,
+    lightTheme.colors.warning,
+    lightTheme.colors.warningLight
+  );
+});
+
+it('paints Important Notes with the warning tint in dark mode', async () => {
+  mockTheme = darkTheme;
+  const view = await render(<RekeyAccountScreen />);
+  await settle();
+  expectNoticeSurface(
+    view.getByText('Important Notes').parent!.parent!,
+    darkTheme.colors.warning,
+    darkTheme.colors.warningLight
+  );
 });

@@ -1,3 +1,4 @@
+import { lightTheme } from '@/constants/themes';
 import React from 'react';
 import algosdk from 'algosdk';
 import { Alert } from 'react-native';
@@ -24,9 +25,8 @@ jest.mock('@/store/walletStore', () => ({
 jest.mock('@/store/networkStore', () => ({
   useCurrentNetwork: () => 'algorand-mainnet',
 }));
-jest.mock('@/hooks/useThemedStyles', () => ({
-  useThemedStyles: () => ({}),
-  useThemeColors: () => ({}),
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/components/common/Ionicons', () => ({ Ionicons: () => null }));
 jest.mock('react-native-safe-area-context', () => ({
@@ -215,4 +215,30 @@ it('has no network picker: it searches and opts in on the active network', async
     undefined
   );
   expect(service.waitForConfirmation).toHaveBeenCalledWith('TXID', 4);
+});
+
+it('shows the asset details and minimum balance lock before authenticating the opt-in', async () => {
+  mockSdkAsset(4);
+  const view = await search('31566704');
+  await fireEvent.press(view.getByText('USD Coin'));
+  for (const value of ['USD Coin', '31566704', '1844674407370955.1615', '4']) {
+    expect(view.getByText(value)).toBeVisible();
+  }
+  const lock = view.getByText(
+    'Opting in requires 0.1 ALGO to be locked for minimum balance'
+  );
+  expect(lock).toBeVisible();
+  await fireEvent.press(view.getByRole('button', { name: 'Opt In' }));
+  expect(view.getByText('Authenticate')).toBeVisible();
+  await fireEvent.press(view.getByText('Authenticate'));
+  expect(submitAsaOptIn).toHaveBeenCalledWith(
+    31566704,
+    mockAddress,
+    networkId,
+    undefined
+  );
+  expect(lock).toHaveStyle({
+    color: lightTheme.colors.warning,
+    fontSize: lightTheme.typography.body.fontSize,
+  });
 });

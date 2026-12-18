@@ -1,6 +1,9 @@
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassButton } from '@/components/common/GlassButton';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useMemo } from 'react';
 import { scopedNavigation } from '@/services/navigation/scopedNavigation';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -33,37 +36,49 @@ export default function WalletConnectErrorScreen({ navigation, route }: Props) {
   const errorMessage = route.params?.error || 'Failed to connect';
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="WalletConnect"
-        showBackButton
-        onBackPress={() => {
-          if (navigation.canGoBack()) {
-            scoped.goBack();
-          } else {
-            navigation.navigate('Main', { screen: 'Home' });
-          }
-        }}
-      />
-      <View style={styles.content}>
-        <Ionicons name="alert-circle" size={48} color={theme.colors.error} />
-        <Text style={[styles.title, { marginTop: 12 }]}>Connection error</Text>
-        <Text style={styles.message}>{errorMessage}</Text>
-
-        <TouchableOpacity
-          style={[styles.button, styles.primaryButton]}
-          onPress={() => {
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          title="WalletConnect"
+          showBackButton
+          onBackPress={() => {
             if (navigation.canGoBack()) {
               scoped.goBack();
             } else {
               navigation.navigate('Main', { screen: 'Home' });
             }
           }}
-        >
-          <Text style={styles.primaryButtonText}>Close</Text>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+        />
+        <View style={styles.content}>
+          <GlassSurface level={2} style={styles.panel}>
+            <View style={styles.tile}>
+              <Ionicons
+                name="alert-circle"
+                size={48}
+                color={theme.colors.error}
+              />
+            </View>
+            <Text style={[styles.title, { marginTop: 12 }]}>
+              Connection error
+            </Text>
+            <Text style={styles.message}>{errorMessage}</Text>
+
+            <GlassButton
+              label="Close"
+              variant="primary"
+              style={styles.button}
+              onPress={() => {
+                if (navigation.canGoBack()) {
+                  scoped.goBack();
+                } else {
+                  navigation.navigate('Main', { screen: 'Home' });
+                }
+              }}
+            />
+          </GlassSurface>
+        </View>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -71,7 +86,6 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     content: {
       flex: 1,
@@ -87,23 +101,19 @@ const createStyles = (theme: Theme) =>
     },
     message: {
       marginTop: 8,
-      fontSize: 14,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
     },
-    button: {
-      paddingHorizontal: 32,
-      paddingVertical: 12,
-      borderRadius: 12,
+    panel: {
+      padding: 24,
       alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 24,
+      borderRadius: theme.borderRadius.xl,
     },
-    primaryButton: {
-      backgroundColor: theme.colors.primary,
+    tile: {
+      backgroundColor: theme.colors.errorLight,
+      padding: 12,
+      borderRadius: theme.borderRadius.lg,
     },
-    primaryButtonText: {
-      color: theme.colors.buttonText,
-      fontWeight: '600',
-    },
+    button: { marginTop: 24 },
   });

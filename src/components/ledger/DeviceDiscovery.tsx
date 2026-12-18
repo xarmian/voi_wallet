@@ -5,6 +5,9 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Ionicons } from '@/components/common/Ionicons';
+import { NoticeSurface } from '@/components/common/NoticeSurface';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   ActivityIndicator,
   FlatList,
@@ -85,34 +88,42 @@ const DeviceItem = ({
   }, [device.lastConnected]);
 
   return (
-    <TouchableOpacity
-      style={[styles.deviceRow, isSelected && styles.deviceRowSelected]}
-      onPress={() => onPress(device)}
-      accessibilityRole="button"
-    >
-      <View style={styles.deviceInfo}>
-        <Text style={styles.deviceName} numberOfLines={1}>
-          {device.name || 'Ledger Device'}
-        </Text>
-        <Text style={styles.deviceMeta} numberOfLines={1}>
-          {device.type === 'ble' ? 'Bluetooth' : 'USB'} · {device.id}
-        </Text>
-        {lastConnectionInfo && (
-          <Text style={styles.deviceLastSeen} numberOfLines={1}>
-            {lastConnectionInfo}
+    <GlassSurface level={2} noBlur style={styles.deviceCard}>
+      <TouchableOpacity
+        style={[styles.deviceRow, isSelected && styles.deviceRowSelected]}
+        onPress={() => onPress(device)}
+        accessibilityRole="button"
+      >
+        <View style={styles.deviceInfo}>
+          <Text style={styles.deviceName} numberOfLines={1}>
+            {device.name || 'Ledger Device'}
           </Text>
-        )}
-      </View>
-      <View style={styles.deviceStatusContainer}>
-        {isConnected ? (
-          <Text style={styles.connectedBadge}>Connected</Text>
-        ) : isRecentlyDiscovered ? (
-          <Text style={styles.availableBadge}>Available</Text>
-        ) : (
-          <Text style={styles.rememberedBadge}>Remembered</Text>
-        )}
-      </View>
-    </TouchableOpacity>
+          <Text style={styles.deviceMeta} numberOfLines={1}>
+            {device.type === 'ble' ? 'Bluetooth' : 'USB'} · {device.id}
+          </Text>
+          {lastConnectionInfo && (
+            <Text style={styles.deviceLastSeen} numberOfLines={1}>
+              {lastConnectionInfo}
+            </Text>
+          )}
+        </View>
+        <View style={styles.deviceStatusContainer}>
+          {isConnected ? (
+            <View style={[styles.statusBadge, styles.connectedBadge]}>
+              <Text style={styles.connectedBadgeText}>Connected</Text>
+            </View>
+          ) : isRecentlyDiscovered ? (
+            <View style={[styles.statusBadge, styles.availableBadge]}>
+              <Text style={styles.availableBadgeText}>Available</Text>
+            </View>
+          ) : (
+            <View style={[styles.statusBadge, styles.rememberedBadge]}>
+              <Text style={styles.rememberedBadgeText}>Remembered</Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    </GlassSurface>
   );
 };
 
@@ -308,6 +319,12 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
           }
           ListEmptyComponent={
             <View style={styles.emptyState}>
+              <Ionicons
+                name="bluetooth"
+                size={28}
+                color={colors.primaryDark}
+                style={styles.emptyIcon}
+              />
               <Text style={styles.emptyStateTitle}>
                 No Ledger Devices Detected
               </Text>
@@ -325,9 +342,9 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
       )}
 
       {errorMessage && (
-        <View style={styles.errorContainer}>
+        <NoticeSurface tone="error" style={styles.errorContainer}>
           <Text style={styles.errorText}>{errorMessage}</Text>
-        </View>
+        </NoticeSurface>
       )}
     </View>
   );
@@ -335,10 +352,7 @@ export const DeviceDiscovery: React.FC<DeviceDiscoveryProps> = ({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      width: '100%',
-      minHeight: 200,
-    },
+    container: { minHeight: 120, flexShrink: 1, width: '100%' },
     loadingContainer: {
       flex: 1,
       alignItems: 'center',
@@ -348,12 +362,17 @@ const createStyles = (theme: Theme) =>
     },
     loadingText: {
       color: theme.colors.textSecondary,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
     },
     emptyListContainer: {
       flexGrow: 1,
       justifyContent: 'center',
       paddingVertical: theme.spacing.xl,
+    },
+    emptyIcon: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
     },
     emptyState: {
       alignItems: 'center',
@@ -367,43 +386,43 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     emptyStateMessage: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
+    },
+    deviceCard: {
+      borderRadius: theme.borderRadius.lg,
+      marginHorizontal: theme.spacing.xs,
+      marginBottom: theme.spacing.sm,
     },
     deviceRow: {
       flexDirection: 'row',
       alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
       justifyContent: 'space-between',
-      backgroundColor: theme.colors.card,
+      padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.lg,
-      marginHorizontal: theme.spacing.xs,
-      marginBottom: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     deviceRowSelected: {
+      borderWidth: 2,
       borderColor: theme.colors.primary,
       backgroundColor: theme.colors.primaryLight,
     },
-    deviceInfo: {
-      flex: 1,
-      marginRight: theme.spacing.md,
-    },
+    deviceInfo: { flexGrow: 1, flexBasis: 130 },
     deviceName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     deviceMeta: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
     deviceLastSeen: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       marginTop: 1,
       fontStyle: 'italic',
@@ -411,17 +430,31 @@ const createStyles = (theme: Theme) =>
     deviceStatusContainer: {
       alignItems: 'flex-end',
     },
+    statusBadge: {
+      paddingVertical: theme.spacing.xs,
+      paddingHorizontal: theme.spacing.sm,
+      borderRadius: theme.borderRadius.pill,
+    },
     connectedBadge: {
-      fontSize: 12,
+      backgroundColor: theme.colors.successLight,
+    },
+    connectedBadgeText: {
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.success,
     },
     availableBadge: {
-      fontSize: 12,
+      backgroundColor: theme.colors.primaryLight,
+    },
+    availableBadgeText: {
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     rememberedBadge: {
-      fontSize: 12,
+      backgroundColor: theme.colors.disabled,
+    },
+    rememberedBadgeText: {
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       fontStyle: 'italic',
     },
@@ -429,12 +462,11 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.md,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
-      backgroundColor: theme.colors.errorLight,
     },
     errorText: {
       color: theme.colors.error,
       textAlign: 'center',
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
   });
 

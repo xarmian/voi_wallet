@@ -76,16 +76,32 @@ export function FirstStakeAcknowledgement({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { marginTop: theme.spacing.md, gap: 8 },
-    title: { fontSize: 17, fontWeight: '700', color: theme.colors.text },
+    container: {
+      marginTop: theme.spacing.md,
+      gap: theme.spacing.sm,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
+      paddingTop: theme.spacing.md,
+    },
+    title: { ...theme.typography.heading3, color: theme.colors.text },
     point: { flexDirection: 'row', gap: 8 },
-    bullet: { fontSize: 15, color: theme.colors.textSecondary },
-    text: { flex: 1, fontSize: 15, color: theme.colors.textSecondary },
-    link: { alignSelf: 'flex-start', paddingVertical: 8 },
+    bullet: { ...theme.typography.body, color: theme.colors.primaryDark },
+    text: {
+      flex: 1,
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+    },
+    link: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      alignSelf: 'flex-start',
+    },
     linkText: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       textDecorationLine: 'underline',
     },
     actions: { gap: 8, marginTop: 4 },

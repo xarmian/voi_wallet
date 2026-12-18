@@ -15,7 +15,7 @@ import {
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useTheme } from '@/contexts/ThemeContext';
-import { Theme } from '@/constants/themes';
+import { Theme, scrims, wallpaper } from '@/constants/themes';
 import { KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER } from '@/constants/accessibility';
 import {
   TransactionAuthController,
@@ -430,7 +430,7 @@ export default function UnifiedTransactionAuthModal({
               i < pin.length && styles.pinDotFilled,
               {
                 backgroundColor:
-                  i < pin.length ? theme.colors.primaryDark : 'transparent',
+                  i < pin.length ? theme.colors.primaryDark : wallpaper.clear,
               },
             ]}
           />
@@ -1267,7 +1267,7 @@ const createStyles = (theme: Theme) =>
     // Bottom sheet styles (for PIN entry)
     bottomSheetOverlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: scrims.medium,
       justifyContent: 'flex-end',
     },
     bottomSheetContainer: {

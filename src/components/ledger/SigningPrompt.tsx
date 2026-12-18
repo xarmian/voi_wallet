@@ -1,11 +1,13 @@
+import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React from 'react';
+import { GlassButton } from '@/components/common/GlassButton';
 import {
   ActivityIndicator,
   Modal,
+  ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 
@@ -60,16 +62,19 @@ const SigningPrompt: React.FC<SigningPromptProps> = ({
       onRequestClose={onCancel ?? (() => {})}
     >
       <View style={styles.overlay}>
-        <View style={styles.container}>
+        <ScrollView
+          style={styles.container}
+          contentContainerStyle={styles.content}
+        >
           <Text style={[styles.title, isError && styles.errorTitle]}>
             {title}
           </Text>
           <Text style={styles.message}>{message}</Text>
 
           {isError && errorMessage ? (
-            <View style={styles.errorContainer}>
+            <NoticeSurface tone="error" style={styles.errorContainer}>
               <Text style={styles.errorText}>{errorMessage}</Text>
-            </View>
+            </NoticeSurface>
           ) : (
             <View style={styles.statusContainer}>
               <View
@@ -94,32 +99,27 @@ const SigningPrompt: React.FC<SigningPromptProps> = ({
           ) : null}
 
           <View style={styles.buttonRow}>
-            <TouchableOpacity
-              style={[styles.button, styles.secondaryButton]}
+            <GlassButton
+              variant="secondary"
+              label="Cancel"
               onPress={onCancel ?? (() => {})}
-            >
-              <Text style={styles.secondaryButtonText}>Cancel</Text>
-            </TouchableOpacity>
+            />
 
             {showRetryButton && onRetry ? (
-              <TouchableOpacity
-                style={[styles.button, styles.primaryButton]}
+              <GlassButton
+                variant="primary"
+                label="Try Again"
                 onPress={onRetry}
-              >
-                <Text style={styles.primaryButtonText}>Try Again</Text>
-              </TouchableOpacity>
+              />
             ) : showConnectDeviceButton && onConnectDevice ? (
-              <TouchableOpacity
-                style={[styles.button, styles.primaryButton]}
+              <GlassButton
+                variant="primary"
+                label={device?.connected ? 'Reconnect' : 'Connect Device'}
                 onPress={onConnectDevice}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {device?.connected ? 'Reconnect' : 'Connect Device'}
-                </Text>
-              </TouchableOpacity>
+              />
             ) : null}
           </View>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -128,21 +128,24 @@ const SigningPrompt: React.FC<SigningPromptProps> = ({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
+      padding: theme.spacing.md,
       flex: 1,
       backgroundColor: theme.colors.overlay,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.lg,
     },
     container: {
+      flexGrow: 0,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
       width: '100%',
       maxWidth: 420,
       backgroundColor: theme.colors.modalBackground,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.xl,
-      gap: theme.spacing.lg,
       ...theme.shadows.lg,
     },
+    content: { padding: theme.spacing.md, gap: theme.spacing.md },
     title: {
       fontSize: 20,
       fontWeight: '700',
@@ -150,16 +153,18 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
     },
     message: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     statusContainer: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
-      backgroundColor: theme.colors.card,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
     },
@@ -175,7 +180,8 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.warning,
     },
     statusText: {
-      fontSize: 14,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     waitingContainer: {
@@ -185,53 +191,24 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     waitingText: {
-      fontSize: 14,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
-    buttonRow: {
-      flexDirection: 'row',
-      gap: theme.spacing.md,
-    },
-    button: {
-      flex: 1,
-      alignItems: 'center',
-      justifyContent: 'center',
-      borderRadius: theme.borderRadius.lg,
-      paddingVertical: theme.spacing.md,
-    },
-    primaryButton: {
-      backgroundColor: theme.colors.primary,
-    },
-    primaryButtonText: {
-      color: theme.colors.buttonText,
-      fontWeight: '600',
-    },
-    secondaryButton: {
-      backgroundColor: theme.colors.card,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    secondaryButtonText: {
-      color: theme.colors.text,
-      fontWeight: '600',
-    },
-    buttonDisabled: {
-      opacity: 0.6,
-    },
+    buttonRow: { flexDirection: 'column', gap: theme.spacing.sm },
     errorTitle: {
       color: theme.colors.error,
     },
     errorContainer: {
-      backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
       marginVertical: theme.spacing.sm,
     },
     errorText: {
       color: theme.colors.error,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });
 

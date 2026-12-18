@@ -84,7 +84,13 @@ export const StakeGroupCard = memo(function StakeGroupCard({
   // Only the header is the card's button: the pool lines sit beside it, so a
   // screen reader reaches each pool's Claim and Withdraw on their own.
   return (
-    <GlassCard variant="light" padding="md" style={styles.card}>
+    <GlassCard
+      variant="medium"
+      noBlur
+      animated={false}
+      padding="md"
+      style={styles.card}
+    >
       <Pressable
         onPress={() => onPress(group.validatorId)}
         accessibilityRole="button"
@@ -92,14 +98,12 @@ export const StakeGroupCard = memo(function StakeGroupCard({
         testID={`stake-group-${group.validatorId}`}
         style={({ pressed }) => (pressed ? styles.headerPressed : undefined)}
       >
-        <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
-          {title}
-        </Text>
+        <Text style={styles.title}>{title}</Text>
         <View style={styles.row}>
           <Text style={styles.label}>Staked</Text>
           <Text
             style={styles.value}
-            maxFontSizeMultiplier={wordFit(staked, 14)}
+            maxFontSizeMultiplier={wordFit(staked, styles.value.fontSize)}
           >
             {staked}
             {group.partial ? ' +' : ''}
@@ -110,7 +114,10 @@ export const StakeGroupCard = memo(function StakeGroupCard({
           <View style={styles.valueColumn}>
             <Text
               style={styles.value}
-              maxFontSizeMultiplier={wordFit(rewards.value, 14)}
+              maxFontSizeMultiplier={wordFit(
+                rewards.value,
+                styles.value.fontSize
+              )}
             >
               {rewards.value}
             </Text>
@@ -124,7 +131,7 @@ export const StakeGroupCard = memo(function StakeGroupCard({
             <Text style={styles.label}>Pending reward token</Text>
             <Text
               style={styles.value}
-              maxFontSizeMultiplier={wordFit(pending, 14)}
+              maxFontSizeMultiplier={wordFit(pending, styles.value.fontSize)}
             >
               {pending}
             </Text>
@@ -179,7 +186,7 @@ function PoolLine({
       <View style={styles.poolFooter}>
         <Text
           style={styles.poolValue}
-          maxFontSizeMultiplier={wordFit(balance, 14)}
+          maxFontSizeMultiplier={wordFit(balance, styles.poolValue.fontSize)}
         >
           {balance}
         </Text>
@@ -187,8 +194,8 @@ function PoolLine({
           {onClaim && pool.info && pool.info.rewardTokenBalance > 0n && (
             <GlassButton
               label="Claim"
-              size="sm"
-              variant="secondary"
+              variant="ghost"
+              style={styles.poolButton}
               onPress={() => onClaim(pool)}
               accessibilityLabel={`Claim reward token from pool ${pool.key.poolId}`}
               testID={`claim-pool-${pool.key.poolAppId}`}
@@ -197,8 +204,8 @@ function PoolLine({
           {onWithdraw && pool.info && pool.info.balance > 0n && (
             <GlassButton
               label="Withdraw"
-              size="sm"
-              variant="secondary"
+              variant="ghost"
+              style={styles.poolButton}
               onPress={() => onWithdraw(pool)}
               accessibilityLabel={`Withdraw from pool ${pool.key.poolId}`}
               testID={`withdraw-pool-${pool.key.poolAppId}`}
@@ -212,13 +219,12 @@ function PoolLine({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    card: { marginBottom: theme.spacing.sm },
+    card: { marginBottom: theme.spacing.md, ...theme.shadows.sm },
     headerPressed: { opacity: 0.7 },
     title: {
-      fontSize: 16,
-      fontWeight: '600',
+      marginBottom: theme.spacing.sm,
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: 6,
     },
     // At large text sizes a value that doesn't fit beside its label wraps to
     // its own line under it, still right-aligned, instead of shrinking away.
@@ -230,20 +236,29 @@ const createStyles = (theme: Theme) =>
       marginTop: 4,
       gap: 12,
     },
-    label: { flexShrink: 1, fontSize: 13, color: theme.colors.textSecondary },
+    label: {
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+    },
     valueColumn: { alignItems: 'flex-end', flexGrow: 1, flexShrink: 1 },
     value: {
+      fontVariant: ['tabular-nums'],
       flexGrow: 1,
       flexShrink: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       textAlign: 'right',
     },
-    note: { fontSize: 11, color: theme.colors.textMuted },
+    note: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textMuted,
+    },
     pool: {
-      marginTop: 10,
-      paddingTop: 8,
+      marginTop: theme.spacing.md,
+      paddingTop: theme.spacing.md,
+      gap: theme.spacing.sm,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
     },
@@ -253,8 +268,10 @@ const createStyles = (theme: Theme) =>
     poolHeaderWrapped: { flexWrap: 'wrap' },
     poolTitle: { fontSize: 13, color: theme.colors.textSecondary },
     poolValue: {
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
       flexShrink: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       marginTop: 2,
     },
@@ -264,6 +281,11 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
+    },
+    poolButton: {
+      backgroundColor: theme.colors.surfaceAlt,
+      borderWidth: 1,
+      borderColor: theme.colors.inputBorder,
     },
     // At large text sizes the buttons wrap under the balance and each other.
     poolActions: {
