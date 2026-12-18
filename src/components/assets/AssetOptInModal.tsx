@@ -544,7 +544,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.modalBackground,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
     },
     header: {
       flexDirection: 'row',
@@ -746,8 +745,8 @@ const createStyles = (theme: Theme) =>
     cancelButton: { flex: 1 },
     optInButton: {
       ...theme.glowShadows.md,
-      borderTopColor: theme.colors.buttonHighlight,
-      borderTopWidth: 1,
+      borderColor: theme.colors.glassBorder,
+      borderWidth: 1,
       minHeight: 48,
       justifyContent: 'center',
       flex: 1,

@@ -5,3 +5,9 @@ export const PILL_PADDING = 7;
 export function tabBarBottomSpacing(insetBottom: number) {
   return Math.max(insetBottom, 10);
 }
+
+export function tabBarHeight(insetBottom: number) {
+  return (
+    TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + tabBarBottomSpacing(insetBottom)
+  );
+}

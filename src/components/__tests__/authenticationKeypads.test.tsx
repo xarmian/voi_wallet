@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState } from 'react-native';
+import { AppState, StyleSheet } from 'react-native';
 import { render, fireEvent, within } from '@testing-library/react-native';
 import LockScreen from '@/screens/auth/LockScreen';
 import UnifiedAuthModal from '../UnifiedAuthModal';
@@ -136,7 +136,11 @@ it.each([
       expect(jest.mocked(verify).mock.calls.at(-1)?.[0]).toBe(sequence);
     }
     const pad = within(view.getByTestId('pin-keypad'));
-    for (const digit of '0123456789') expect(pad.getByText(digit)).toBeTruthy();
+    for (const digit of '0123456789') {
+      const key = StyleSheet.flatten(pad.getByText(digit).parent!.props.style);
+      expect(key.aspectRatio ?? key.width / key.height).toBe(1);
+      expect(key.minWidth ?? key.width).toBeGreaterThanOrEqual(44);
+    }
     expect(
       pad.queryByTestId('native-blur', { includeHiddenElements: true })
     ).toBeNull();

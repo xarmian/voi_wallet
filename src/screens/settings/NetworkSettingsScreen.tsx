@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Network Screen
  *
@@ -54,11 +55,7 @@ import {
   useSelectableNetworks,
 } from '@/store/networkStore';
 import { Theme } from '@/constants/themes';
-import {
-  EdgeInsets,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -66,6 +63,7 @@ import NetworkList from '@/components/network/NetworkList';
 import { customNetworkTagColor } from '@/components/network/NetworkBadge';
 
 export default function NetworkSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation =
     useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useTheme();
@@ -103,9 +101,8 @@ export default function NetworkSettingsScreen() {
   const setCrossNetworkTotalEnabled = useCrossNetworkTotalStore(
     (state) => state.setEnabled
   );
-  const insets = useSafeAreaInsets();
   const { scrollY, onScroll } = useHeaderFrost();
-  const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [refreshing, setRefreshing] = useState(false);
 
@@ -202,7 +199,7 @@ export default function NetworkSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         <UniversalHeader
           scrollY={scrollY}
           title="Networks"
@@ -237,7 +234,7 @@ export default function NetworkSettingsScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.listContainer}
+          contentContainerStyle={tabBar.content(styles.listContainer)}
         >
           <NetworkList
             onSelect={(networkId) => void handleNetworkSelect(networkId)}
@@ -339,7 +336,7 @@ export default function NetworkSettingsScreen() {
 
         {/* Switching Indicator */}
         {isNetworkSwitching && (
-          <View style={styles.switchingOverlay}>
+          <View style={[styles.switchingOverlay, tabBar.aboveBar]}>
             <GlassSurface level={3} style={styles.switchingCard}>
               <ActivityIndicator
                 size="large"
@@ -354,7 +351,7 @@ export default function NetworkSettingsScreen() {
   );
 }
 
-const createStyles = (theme: Theme, insets: EdgeInsets) =>
+const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -370,7 +367,7 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     listContainer: {
       paddingTop: 16,
       paddingHorizontal: 16,
-      paddingBottom: 16 + insets.bottom,
+      paddingBottom: 16,
     },
     group: { borderRadius: theme.borderRadius.xl, marginTop: theme.spacing.md },
     settingRow: {

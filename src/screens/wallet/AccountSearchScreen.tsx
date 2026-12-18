@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -38,6 +39,7 @@ interface SearchResult {
 }
 
 export default function AccountSearchScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation =
@@ -375,7 +377,7 @@ export default function AccountSearchScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <KeyboardAvoidingView
           style={styles.keyboardAvoid}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           {/* Header */}
           <UniversalHeader
@@ -443,7 +445,11 @@ export default function AccountSearchScreen() {
 
           {/* Results */}
           {isLoading ? (
-            <GlassSurface level={2} noBlur style={styles.loadingContainer}>
+            <GlassSurface
+              level={2}
+              noBlur
+              style={[styles.loadingContainer, tabBar.aboveBar]}
+            >
               <ActivityIndicator size="large" color={styles.loader.color} />
               <Text style={styles.loadingText}>Searching...</Text>
             </GlassSurface>
@@ -454,7 +460,7 @@ export default function AccountSearchScreen() {
               data={searchResults}
               renderItem={renderSearchResult}
               keyExtractor={(item) => item.name || item.address}
-              contentContainerStyle={styles.resultsList}
+              contentContainerStyle={tabBar.content(styles.resultsList)}
               keyboardShouldPersistTaps="handled"
               ListEmptyComponent={renderEmptyState}
             />

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import {
   View,
@@ -42,6 +43,7 @@ const getUpdateInfo = () => {
 };
 
 export default function AboutScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
@@ -100,7 +102,7 @@ export default function AboutScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           <GlassSurface level={2} style={styles.appInfoSection}>
             <View style={styles.logoContainer}>
@@ -263,8 +265,8 @@ const createStyles = (theme: Theme) =>
     checkUpdateButton: {
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       borderRadius: theme.borderRadius.lg,
       minHeight: 48,
       alignItems: 'center',

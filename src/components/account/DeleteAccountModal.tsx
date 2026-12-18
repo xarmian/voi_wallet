@@ -102,7 +102,6 @@ const createStyles = (theme: Theme) =>
       ...theme.shadows.lg,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       width: '100%',
       maxWidth: 420,
       padding: theme.spacing.lg,
@@ -143,8 +142,8 @@ const createStyles = (theme: Theme) =>
     },
     cancel: {
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       ...theme.glowShadows.md,
     },
     cancelText: {

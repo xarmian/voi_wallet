@@ -599,9 +599,7 @@ const createStyles = (theme: Theme) =>
       paddingTop: theme.spacing.lg,
       paddingBottom: theme.spacing.xxl,
       height: '80%',
-      borderTopWidth: 1,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
+      borderWidth: 1,
       borderColor: theme.colors.glassBorder,
     },
     sheetHeader: {

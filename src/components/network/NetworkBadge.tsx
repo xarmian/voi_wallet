@@ -87,6 +87,7 @@ export default function NetworkBadge({
       style={[
         styles.badge,
         small ? styles.badgeSmall : styles.badgeMedium,
+        compact && styles.compact,
         enlarged && styles.badgeEnlarged,
         // Network colours are 6-digit hex: a light wash of the same colour.
         { borderColor: color, backgroundColor: `${color}1F` },
@@ -144,6 +145,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   // Wider than its line, the badge truncates the name; the mark stays whole.
+  compact: { flexShrink: 1, alignSelf: 'center' },
   badgeEnlarged: { maxWidth: '100%' },
   badgeSmall: {
     paddingHorizontal: 6,

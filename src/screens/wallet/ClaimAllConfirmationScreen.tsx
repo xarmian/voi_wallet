@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NoticeSurface } from '@/components/common/NoticeSurface';
 import { ErrorStateView } from '@/components/common/ErrorStateView';
 /**
@@ -127,6 +128,7 @@ export default function ClaimAllConfirmationScreen() {
 }
 
 function ClaimAllConfirmation() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const { theme } = useTheme();
@@ -564,12 +566,13 @@ function ClaimAllConfirmation() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Summary Card */}
           <GlassCard variant="medium" padding="md" style={styles.summaryCard}>
@@ -987,7 +990,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
     },

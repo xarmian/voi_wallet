@@ -87,9 +87,33 @@ it('connects Android blur to the backdrop and puts the glass above it', async ()
   expect(StyleSheet.flatten(panels[0].props.style)).toMatchObject({
     borderColor: material.border,
     borderWidth: 1,
-    borderTopColor: material.highlight,
   });
 });
+
+it.each(['android', 'ios'] as const)(
+  'paints one continuous edge around asymmetric corners on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const shape = {
+      borderRadius: 19,
+      borderTopLeftRadius: 0,
+      borderBottomRightRadius: 6,
+    };
+    const { container } = await render(
+      <GlassSurface level={2} noBlur style={[{ borderRadius: 10 }, shape]} />
+    );
+    const [panel] = container.queryAll(
+      (node) =>
+        StyleSheet.flatten(node.props.style)?.borderColor ===
+        lightTheme.glassLevels[2].border
+    );
+    const paint = StyleSheet.flatten(panel.props.style);
+    expect(paint.borderWidth).toBeGreaterThan(0);
+    expect(paint.borderTopColor).toBeUndefined();
+    expect(paint.borderTopWidth).toBeUndefined();
+    expect(paint).toMatchObject(shape);
+  }
+);
 
 it('keeps the deprecated blur prop out of app code', () => {
   const offenders: string[] = [];

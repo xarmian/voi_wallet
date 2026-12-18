@@ -406,7 +406,6 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       backgroundColor: theme.colors.modalBackground,
       borderRadius: theme.borderRadius.xl,
       ...theme.shadows.lg,
@@ -462,8 +461,8 @@ const createStyles = (theme: Theme) =>
     },
     primaryButton: {
       minHeight: 48,
-      borderTopColor: theme.colors.buttonHighlight,
-      borderTopWidth: 1,
+      borderColor: theme.colors.glassBorder,
+      borderWidth: 1,
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
     },

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Transaction Review Screen (Signer Mode)
  *
@@ -138,6 +139,7 @@ const TRANSACTION_TYPE_ICONS: Record<TransactionDisplayType, string> = {
 };
 
 export default function TransactionReviewScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -564,7 +566,10 @@ export default function TransactionReviewScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity
@@ -973,8 +978,8 @@ const createStyles = (theme: Theme) =>
       gap: 12,
       padding: 16,
       backgroundColor: theme.glassLevels[3].fill,
-      borderTopWidth: 1,
-      borderTopColor: theme.glassLevels[3].highlight,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
       flexWrap: 'wrap',
     },
     rejectButton: {
@@ -1005,8 +1010,8 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.success,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       flexGrow: 2,
       flexBasis: 150,
     },

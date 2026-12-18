@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { networkWithCapability } from '@/services/network/config';
@@ -39,6 +40,7 @@ interface SearchResultWithStatus extends EnvoiSearchResult {
 }
 
 export default function AddFriendScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
@@ -300,7 +302,7 @@ export default function AddFriendScreen() {
       <SafeAreaView style={styles.container} edges={['top']}>
         <KeyboardAvoidingView
           style={styles.keyboardAvoid}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <UniversalHeader
             scrollY={scrollY}
@@ -352,7 +354,11 @@ export default function AddFriendScreen() {
 
           {/* Results */}
           {isLoading ? (
-            <GlassSurface level={2} noBlur style={styles.loadingContainer}>
+            <GlassSurface
+              level={2}
+              noBlur
+              style={[styles.loadingContainer, tabBar.aboveBar]}
+            >
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text style={styles.loadingText}>Searching...</Text>
             </GlassSurface>
@@ -360,7 +366,7 @@ export default function AddFriendScreen() {
             <Animated.ScrollView
               onScroll={onScroll}
               scrollEventThrottle={16}
-              contentContainerStyle={styles.resultsList}
+              contentContainerStyle={tabBar.content(styles.resultsList)}
               keyboardShouldPersistTaps="handled"
             >
               {searchResults.length === 0

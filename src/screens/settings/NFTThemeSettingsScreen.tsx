@@ -1,3 +1,7 @@
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -17,7 +21,6 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useActiveAccount } from '@/store/walletStore';
 import { NFTService } from '@/services/nft';
 import { NFTToken, ARC72Collection } from '@/types/nft';
@@ -32,6 +35,7 @@ type TabType = 'my-nfts' | 'browse-collections';
 type ViewMode = 'my-nfts' | 'browse-collections' | 'collection-tokens';
 
 export default function NFTThemeSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme, setNFTTheme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
@@ -309,7 +313,10 @@ export default function NFTThemeSettingsScreen() {
     if (viewMode === 'my-nfts') {
       if (isLoadingMyNFTs) {
         return (
-          <GlassSurface level={2} style={styles.loadingContainer}>
+          <GlassSurface
+            level={2}
+            style={[styles.loadingContainer, tabBar.aboveBar]}
+          >
             <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[
@@ -363,7 +370,10 @@ export default function NFTThemeSettingsScreen() {
     } else if (viewMode === 'collection-tokens') {
       if (isLoadingCollectionTokens) {
         return (
-          <GlassSurface level={2} style={styles.loadingContainer}>
+          <GlassSurface
+            level={2}
+            style={[styles.loadingContainer, tabBar.aboveBar]}
+          >
             <ActivityIndicator size="large" color={theme.colors.primaryDark} />
             <Text
               style={[
@@ -405,7 +415,7 @@ export default function NFTThemeSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           title="NFT Wallpaper"
           showBackButton
@@ -421,16 +431,13 @@ export default function NFTThemeSettingsScreen() {
 
         {/* Content */}
         {renderContent()}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-    },
     tabContainer: {
       flexDirection: 'row',
       margin: theme.spacing.md,

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Experimental Features Screen
  *
@@ -225,6 +226,7 @@ function SectionHeader({
 }
 
 export default function ExperimentalFeaturesScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
@@ -265,7 +267,7 @@ export default function ExperimentalFeaturesScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           showsVerticalScrollIndicator={false}
         >
           {/* Warning Banner */}

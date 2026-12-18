@@ -432,7 +432,6 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xs,
       backgroundColor: theme.colors.surfaceElevated,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       borderWidth: 1,
       borderRadius: theme.borderRadius.xl,
       alignItems: 'center',

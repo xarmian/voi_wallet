@@ -1,3 +1,4 @@
+import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -622,6 +623,7 @@ function Chat() {
           disabled={!canSend}
           onInfoPress={() => setShowInfoModal(true)}
         />
+        <TabBarKeyboardSpacer />
       </KeyboardAvoidingView>
 
       {/* Info Modal */}
@@ -645,7 +647,6 @@ function Chat() {
           level={1}
           fill="transparent"
           edgeColor="transparent"
-          highlight={false}
           intensity={80}
           tint={theme.mode === 'dark' ? 'dark' : 'light'}
           style={StyleSheet.absoluteFill}

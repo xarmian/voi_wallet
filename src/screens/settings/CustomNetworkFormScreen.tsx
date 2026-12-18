@@ -5,7 +5,7 @@
  * In edit the genesis is read-only and saved tokens are never shown. The
  * active network can't be edited; the screen offers a switch away instead.
  */
-import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -21,13 +21,14 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
+import {
+  TabBarForm,
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
-import {
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -66,10 +67,8 @@ export default function CustomNetworkFormScreen() {
   const networkId = route.params?.networkId;
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  // Inside a tab the tab bar already clears the home indicator; outside one,
-  // keep the safe-area inset.
-  const tabBarHeight = useContext(BottomTabBarHeightContext) ?? 0;
-  const bottomInset = tabBarHeight > 0 ? 0 : insets.bottom;
+  const tabBar = useTabBarLayout();
+  const bottomInset = tabBar.inTabs ? 0 : insets.bottom;
   const currentNetwork = useCurrentNetwork();
 
   // Read once: the form edits a snapshot of the saved entry.
@@ -253,7 +252,7 @@ export default function CustomNetworkFormScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title={isEdit ? 'Edit network' : 'Add network'}
@@ -264,7 +263,9 @@ export default function CustomNetworkFormScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={
+            showFooter ? styles.content : tabBar.content(styles.content)
+          }
           keyboardShouldPersistTaps="handled"
         >
           {isActive && config && (
@@ -365,7 +366,8 @@ export default function CustomNetworkFormScreen() {
             )}
           </GlassSurface>
         )}
-      </SafeAreaView>
+        {showFooter && <TabBarKeyboardSpacer />}
+      </TabBarForm>
     </NFTBackground>
   );
 }
@@ -376,7 +378,6 @@ const createStyles = (
   footerShown: boolean
 ) =>
   StyleSheet.create({
-    container: { flex: 1 },
     content: {
       padding: 16,
       // With the footer showing, it carries the bottom inset instead.
@@ -444,8 +445,8 @@ const createStyles = (
     primaryButton: {
       ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       borderRadius: theme.borderRadius.lg,
       minHeight: 48,
       alignItems: 'center',

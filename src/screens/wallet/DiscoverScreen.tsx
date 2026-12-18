@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { NETWORK_REGISTRY } from '@/services/network/config';
 import React, { useRef, useEffect } from 'react';
@@ -28,6 +29,7 @@ export default function DiscoverScreen() {
 }
 
 function Discover() {
+  const tabBar = useTabBarLayout();
   const route = useRoute<DiscoverScreenRouteProp>();
   const webViewRef = useRef<ThemedWebViewRef>(null);
   const { theme } = useTheme();
@@ -53,7 +55,7 @@ function Discover() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, tabBar.aboveBar]} edges={['top']}>
         <ThemedWebView
           ref={webViewRef}
           source={{ uri: getDiscoverUrl() }}

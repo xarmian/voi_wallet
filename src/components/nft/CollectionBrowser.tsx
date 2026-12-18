@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
@@ -29,6 +30,7 @@ export default function CollectionBrowser({
   showSearch = true,
   searchPlaceholder = 'Search collections...',
 }: CollectionBrowserProps) {
+  const tabBar = useTabBarLayout();
   const [collections, setCollections] = useState<ARC72Collection[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,7 +177,11 @@ export default function CollectionBrowser({
     return (
       <>
         {renderSearchBar()}
-        <GlassSurface level={2} noBlur style={styles.loadingContainer}>
+        <GlassSurface
+          level={2}
+          noBlur
+          style={[styles.loadingContainer, tabBar.aboveBar]}
+        >
           <ActivityIndicator size="large" color={theme.colors.primary} />
           <Text
             style={[styles.loadingText, { color: theme.colors.textSecondary }]}
@@ -197,11 +203,11 @@ export default function CollectionBrowser({
           <CollectionListItem collection={item} onPress={onCollectionPress} />
         )}
         keyExtractor={(item) => item.contractId.toString()}
-        contentContainerStyle={
+        contentContainerStyle={tabBar.content(
           collections.length === 0
             ? styles.emptyListContainer
             : styles.listContainer
-        }
+        )}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}

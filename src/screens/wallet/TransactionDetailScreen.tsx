@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -37,6 +38,7 @@ interface TransactionDetailRouteParams {
 }
 
 export default function TransactionDetailScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const currentNetwork = useCurrentNetwork();
@@ -205,7 +207,7 @@ export default function TransactionDetailScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           {/* Status Card */}
           <GlassSurface style={styles.statusContainer} level={2}>
@@ -445,8 +447,8 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       borderRadius: theme.borderRadius.pill,
       backgroundColor: theme.glassLevels[1].fill,
-      borderTopWidth: 1,
-      borderTopColor: theme.glassLevels[1].highlight,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].border,
     },
     content: {
       flexGrow: 1,

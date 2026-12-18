@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { HoldToApproveButton } from '@/components/common/HoldToApproveButton';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -79,6 +80,7 @@ interface TransactionConfirmationParams {
 }
 
 export default function TransactionConfirmationScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute<TransactionConfirmationScreenRouteProp>();
   const navigation =
     useNavigation<TransactionConfirmationScreenNavigationProp>();
@@ -381,7 +383,10 @@ export default function TransactionConfirmationScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[styles.container, tabBar.aboveBar]}
+        edges={tabBar.safeEdges}
+      >
         <UniversalHeader
           scrollY={scrollY}
           title="Confirm Transaction"

@@ -1,3 +1,7 @@
+import {
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import { ApprovalStepper } from './GroupProposalFields';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -58,6 +62,7 @@ function Draft({
   account: AccountMetadata;
   ready: boolean;
 }) {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<GroupNavigation>();
   const [details, setDetails] = useState(false);
   const [raw, setRaw] = useState('');
@@ -106,7 +111,7 @@ function Draft({
         {details ? (
           <ScrollView
             keyboardShouldPersistTaps="handled"
-            contentContainerStyle={styles.content}
+            contentContainerStyle={tabBar.content(styles.content)}
           >
             <GlassSurface level={2} style={styles.section}>
               <Text style={styles.name}>Group name</Text>
@@ -413,6 +418,7 @@ function Picker({
           </View>
         </View>
       </View>
+      <TabBarKeyboardSpacer />
     </>
   );
 }

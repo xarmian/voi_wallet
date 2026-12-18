@@ -20,7 +20,6 @@ export function SocialListRow({
       {...props}
       level={2}
       noBlur
-      highlight={first}
       edgeColor="transparent"
       style={[
         {

@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import NativeTokenIcon from '@/components/common/NativeTokenIcon';
 import WholeWordText from '@/components/common/WholeWordText';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -106,6 +107,7 @@ export default function AssetDetailScreen() {
 }
 
 function AssetDetailContent() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const buttonRow = useButtonRowStyles();
@@ -830,7 +832,7 @@ function AssetDetailContent() {
       <View style={[styles.actionButtonsContainer, buttonRow.row]}>
         <GlassButton
           variant="primary"
-          size="md"
+          size="action"
           icon="send"
           label="Send"
           onPress={() =>
@@ -847,7 +849,7 @@ function AssetDetailContent() {
         {isSwappable && isSwapEnabled && (
           <GlassButton
             variant="secondary"
-            size="md"
+            size="action"
             icon="swap-horizontal"
             label="Swap"
             tint={theme.colors.swapAccent}
@@ -865,7 +867,7 @@ function AssetDetailContent() {
 
         <GlassButton
           variant="secondary"
-          size="md"
+          size="action"
           icon="download"
           label="Receive"
           tint={themeColors.success}
@@ -997,7 +999,7 @@ function AssetDetailContent() {
           data={filteredTransactions}
           renderItem={renderTransactionItem}
           keyExtractor={keyExtractor}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
@@ -1230,14 +1232,14 @@ const createStyles = (theme: Theme) =>
     transactionItem: {
       padding: theme.spacing.md,
       marginBottom: theme.spacing.sm,
-      borderLeftWidth: 4,
+      borderWidth: 1,
       borderRadius: theme.borderRadius.lg,
     },
     outgoingTransaction: {
-      borderLeftColor: theme.colors.error,
+      borderColor: theme.colors.error,
     },
     incomingTransaction: {
-      borderLeftColor: theme.colors.success,
+      borderColor: theme.colors.success,
     },
     transactionButton: { minHeight: 44 },
     transactionHeader: {

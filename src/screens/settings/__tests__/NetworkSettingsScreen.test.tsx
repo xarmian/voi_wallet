@@ -7,8 +7,10 @@
  */
 
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
 import NetworkSettingsScreen from '../NetworkSettingsScreen';
 
 type BeforeRemove = (event: { preventDefault: () => void }) => void;
@@ -101,7 +103,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return {
     SafeAreaView: View,
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
   };
 });
 jest.mock('@/components/common/UniversalHeader', () => () => null);
@@ -294,4 +296,18 @@ describe('Add network', () => {
     await fireEvent.press(view.getByLabelText('Add network'));
     expect(mockNavigation.navigate).not.toHaveBeenCalled();
   });
+});
+
+it('clears the floating tabs once with a bottom safe area', async () => {
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <NetworkSettingsScreen />
+    </TabBarInsets>
+  );
+  let list = view.getByText('Show test networks').parent;
+  while (list && list.type !== 'RCTScrollView') list = list.parent;
+  expect(list).toBeTruthy();
+  expect(
+    StyleSheet.flatten(list?.props.contentContainerStyle).paddingBottom
+  ).toBe(16 + tabBarHeight(34));
 });

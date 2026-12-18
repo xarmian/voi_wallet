@@ -105,7 +105,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.surfaceElevated,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
     },

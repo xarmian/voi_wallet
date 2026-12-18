@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import algosdk from 'algosdk';
 import {
@@ -149,6 +150,7 @@ export default function SendScreen() {
 }
 
 function SendForm() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const themeColors = useThemeColors();
   const { scrollY } = useHeaderFrost();
@@ -1508,12 +1510,13 @@ function SendForm() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           <View style={styles.content}>
             <RequestNetworkNotice
@@ -2412,8 +2415,8 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       marginVertical: theme.spacing.xs,
       borderRadius: theme.borderRadius.md,
-      borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: theme.colors.border,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: theme.colors.border,
     },
     assetOptionSelected: {
       backgroundColor: theme.colors.primaryLight,

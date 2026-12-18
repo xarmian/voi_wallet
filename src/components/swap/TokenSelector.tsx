@@ -613,11 +613,8 @@ const createStyles = (theme: Theme) =>
       paddingTop: theme.spacing.lg,
       paddingBottom: theme.spacing.xxl,
       height: '80%',
-      borderTopWidth: 1,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
+      borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
       ...theme.shadows.lg,
     },
     header: {
@@ -703,7 +700,6 @@ const createStyles = (theme: Theme) =>
       overflow: 'hidden',
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       flex: 1,
     },
     listContent: {

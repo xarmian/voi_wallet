@@ -62,7 +62,7 @@ function Highlight({ slot }: { slot?: Slot }) {
         styles.highlight,
         {
           backgroundColor: theme.colors.primaryLight,
-          borderTopColor: theme.glassLevels[3].highlight,
+          borderColor: theme.glassLevels[3].border,
         },
         slot ? position : { right: 0 },
       ]}
@@ -167,8 +167,14 @@ export function GlassTabBar({
   const slot = slots[focused.key];
   return (
     <View
+      testID="glass-tab-bar"
+      pointerEvents="box-none"
       style={{
-        backgroundColor: theme.colors.background,
+        position: 'absolute',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        backgroundColor: 'transparent',
         paddingBottom: tabBarBottomSpacing(insets.bottom),
       }}
     >
@@ -237,6 +243,6 @@ const styles = StyleSheet.create({
     bottom: 1,
     left: 0,
     borderRadius: TAB_BAR_CONTENT_HEIGHT / 2,
-    borderTopWidth: 1,
+    borderWidth: 1,
   },
 });

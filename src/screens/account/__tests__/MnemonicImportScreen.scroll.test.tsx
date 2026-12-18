@@ -42,12 +42,6 @@ jest.mock('@react-navigation/native', () => ({
   NavigationContext: require('react').createContext(undefined),
 }));
 
-// The screen reads the tab bar height from bottom-tabs; the real module needs
-// the full navigation library, which is mocked above.
-jest.mock('@react-navigation/bottom-tabs', () => ({
-  BottomTabBarHeightContext: require('react').createContext(undefined),
-}));
-
 const NAV_BAR_INSET = 24;
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
@@ -111,7 +105,7 @@ jest.mock('react-native-keyboard-aware-scroll-view', () => {
   return { KeyboardAwareScrollView };
 });
 
-import { BottomTabBarHeightContext } from '@react-navigation/bottom-tabs';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import MnemonicImportScreen from '../MnemonicImportScreen';
 
 type Screen = Awaited<ReturnType<typeof render>>;
@@ -153,9 +147,7 @@ async function renderLaidOut(tabBarHeight?: number): Promise<Screen> {
     tabBarHeight === undefined ? (
       element
     ) : (
-      <BottomTabBarHeightContext.Provider value={tabBarHeight}>
-        {element}
-      </BottomTabBarHeightContext.Provider>
+      <TabBarInsets bottom={NAV_BAR_INSET}>{element}</TabBarInsets>
     )
   );
   await fireEvent(
@@ -481,15 +473,13 @@ const GEOMETRY_CASES = [
     offset: 48,
   },
   {
-    // iOS in a tab: the 83 tab bar is under the keyboard: band = 300 - 83 =
-    // 217. Covered = 217 + 56 = 273, visible 327. Index 6 (224..280) is
-    // visible; index 8 (292..348) is not: offset = 348 + 12 - 327 = 33.
+    // The floating bar leaves the full viewport available to the keyboard.
     os: 'ios',
     tabBarHeight: 83,
-    band: 217,
-    visibleField: 6,
-    hiddenField: 8,
-    offset: 33,
+    band: 300,
+    visibleField: 4,
+    hiddenField: 6,
+    offset: 48,
   },
   {
     // Android leaves the 24 navigation-bar inset out of the keyboard height:
@@ -504,15 +494,13 @@ const GEOMETRY_CASES = [
     offset: 72,
   },
   {
-    // Android in a tab: band = 300 + 24 - 83 = 241. Covered = 241 + 56 = 297,
-    // visible 303. Index 6 (224..280) is visible; index 8 (292..348) is not:
-    // offset = 348 + 12 - 303 = 57.
+    // The floating bar leaves the full viewport available to the keyboard.
     os: 'android',
     tabBarHeight: 83,
-    band: 241,
-    visibleField: 6,
-    hiddenField: 8,
-    offset: 57,
+    band: 324,
+    visibleField: 4,
+    hiddenField: 6,
+    offset: 72,
   },
 ] as const;
 

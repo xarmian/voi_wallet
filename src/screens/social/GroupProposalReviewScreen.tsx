@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import WholeWordText from '@/components/common/WholeWordText';
 import Animated from 'react-native-reanimated';
@@ -85,6 +86,7 @@ interface Details {
 }
 
 function Review({ group, address, ready }: GroupProps) {
+  const tabBar = useTabBarLayout();
   const {
     params: { proposalId: id, mode },
   } = useRoute<RouteProp<FriendsStackParamList, 'GroupProposalReview'>>();
@@ -357,7 +359,7 @@ function Review({ group, address, ready }: GroupProps) {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {unavailable ? (
           <Text style={styles.warning}>

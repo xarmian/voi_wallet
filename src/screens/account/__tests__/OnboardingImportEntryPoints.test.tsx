@@ -1,7 +1,9 @@
 /** TASK-417: screen contracts, with the strict onboarding decision mocked at
  * its module boundary, plus real strict-reader regressions. Only fake secrets. */
 import React from 'react';
-import { Alert } from 'react-native';
+import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
+import { Alert, KeyboardAvoidingView, Platform } from 'react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 const mockNavigation = {
@@ -16,6 +18,7 @@ const mockAddWatchAccount = jest.fn();
 const mockRefresh = jest.fn();
 const mockExistingAccounts: never[] = [];
 jest.mock('@react-navigation/native', () => ({
+  NavigationContext: require('react').createContext(undefined),
   useNavigation: () => mockNavigation,
   useRoute: () => ({ params: mockParams }),
   useFocusEffect: (effect: () => void) => {
@@ -76,9 +79,9 @@ jest.mock('@/components/common/KeyboardAwareScrollView', () => ({
   default: require('react-native').ScrollView,
 }));
 jest.mock('@/utils/clipboard', () => ({ getFromClipboard: jest.fn() }));
-jest.mock('@/components/account/AccountImportItem', () => ({
-  __esModule: true,
-  default: () => null,
+jest.mock('@/components/account/AccountAvatar', () => () => null);
+jest.mock('@/components/common/ThemedSwitch', () => ({
+  ThemedSwitch: () => null,
 }));
 jest.mock('@/services/ledger/transport', () => ({
   ledgerTransportService: {
@@ -237,6 +240,38 @@ async function renderQRPreview(isOnboarding?: boolean) {
   await fireEvent.press(screen.getByText('Import Selected'));
   return { screen, accounts };
 }
+
+it.each(['android', 'ios'] as const)(
+  'keeps Import Selected above the keyboard when editing account names in tabs on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const avoidingView = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    const accounts: ScannedAccount[] = [
+      {
+        id: 'qr-watch',
+        name: 'QR account',
+        type: 'watch',
+        address: WATCH_ADDRESS,
+        isValid: true,
+        isDuplicate: false,
+      },
+    ];
+    const view = await render(
+      <TabBarInsets bottom={34}>
+        <AccountImportPreviewScreen
+          navigation={mockNavigation as never}
+          route={{ params: { accounts, source: 'qr' } } as never}
+        />
+      </TabBarInsets>
+    );
+    expect(view.getByDisplayValue('QR account')).toBeTruthy();
+    expect(view.getByText('Import Selected')).toBeTruthy();
+    expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
+      props: { behavior: os === 'ios' ? 'padding' : 'height' },
+    });
+    await expectTabKeyboardSpacer(110);
+  }
+);
 
 describe('QR preview onboarding decision', () => {
   it('reuses QR secrets on Import again and releases them when preview unmounts (TASK-422)', async () => {

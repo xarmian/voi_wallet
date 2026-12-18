@@ -231,15 +231,15 @@ export default function UniversalHeader({
       level={3}
       blur
       edgeColor={floating ? undefined : 'transparent'}
-      highlight={floating}
       style={[
         styles.header,
         floating && styles.floatingHeader,
         enlarged && styles.rowWrapped,
-        showBorder && {
-          borderBottomColor: theme.colors.border,
-          borderBottomWidth: 1,
-        },
+        showBorder &&
+          !floating && {
+            borderBottomColor: theme.colors.border,
+            borderBottomWidth: 1,
+          },
       ]}
       testID={testID}
     >

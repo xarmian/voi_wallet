@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { ReactNode } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
@@ -289,6 +290,7 @@ export const LedgerAccountImport: React.FC<LedgerAccountImportProps> = ({
   headerComponent,
   footerComponent,
 }) => {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
 
   const listHeader = (
@@ -305,7 +307,7 @@ export const LedgerAccountImport: React.FC<LedgerAccountImportProps> = ({
         emptyMessage="No Ledger accounts found in this range. Verify the device is unlocked and the Algorand app is open."
         listHeaderComponent={listHeader}
         listFooterComponent={footerComponent}
-        contentContainerStyle={styles.listWrapper}
+        contentContainerStyle={tabBar.content(styles.listWrapper)}
       />
     </View>
   );
@@ -360,8 +362,8 @@ const createStyles = (theme: Theme) =>
     },
     scanButton: {
       minHeight: 48,
-      borderTopColor: theme.colors.buttonHighlight,
-      borderTopWidth: 1,
+      borderColor: theme.colors.glassBorder,
+      borderWidth: 1,
       ...theme.glowShadows.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,

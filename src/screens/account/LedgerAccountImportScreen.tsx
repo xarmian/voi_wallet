@@ -9,7 +9,7 @@ import React, {
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { TabBarForm } from '@/components/navigation/TabBarInsets';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -598,7 +598,7 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <GlassSurface level={3} style={styles.headerRow}>
           <TouchableOpacity
             onPress={() => {
@@ -714,16 +714,13 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
           onDisconnected={handleDeviceDisconnect}
           initialDeviceId={selectedDevice?.id}
         />
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: {
-      flex: 1,
-    },
     content: {
       paddingHorizontal: theme.spacing.md,
       gap: theme.spacing.sm,

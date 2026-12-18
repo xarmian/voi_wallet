@@ -274,6 +274,6 @@ it('keeps the offline message on the highlighted warning bar', async () => {
     view.getByText("You're offline — balances may be out of date")
   ).toBeTruthy();
   expect(view.getByTestId('offline-banner')).toHaveStyle({
-    borderTopColor: lightTheme.glassLevels[2].highlight,
+    borderColor: lightTheme.glassLevels[2].border,
   });
 });

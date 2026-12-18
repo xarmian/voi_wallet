@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import { GlassButton } from '@/components/common/GlassButton';
 import { GlassSurface } from '@/components/common/GlassSurface';
@@ -52,6 +53,7 @@ function peerOf(
 }
 
 export default function SessionsScreen({ navigation }: Props) {
+  const tabBar = useTabBarLayout();
   const [sessions, setSessions] = useState<WalletConnectSession[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const { theme } = useTheme();
@@ -222,7 +224,7 @@ export default function SessionsScreen({ navigation }: Props) {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         <UniversalHeader
           scrollY={scrollY}
           title="WalletConnect Sessions"
@@ -231,6 +233,7 @@ export default function SessionsScreen({ navigation }: Props) {
         />
 
         <Animated.ScrollView
+          contentContainerStyle={tabBar.content()}
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}

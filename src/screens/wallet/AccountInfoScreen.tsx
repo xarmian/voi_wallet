@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import {
   getNetworkConfig,
   networkWithCapability,
@@ -195,6 +196,7 @@ function formatAccountAge(createdMs: number, nowMs: number): string {
 }
 
 export default function AccountInfoScreen() {
+  const tabBar = useTabBarLayout();
   const [refreshing, setRefreshing] = useState(false);
   // Each read is kept with the address and network it was made for, and
   // shown only while both still match, so a late answer never describes
@@ -584,7 +586,10 @@ export default function AccountInfoScreen() {
   if (!displayAddress) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Account Information"
             showBackButton
@@ -632,7 +637,7 @@ export default function AccountInfoScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}

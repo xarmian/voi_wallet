@@ -6,6 +6,9 @@
 
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
+import { StyleSheet } from 'react-native';
 import ThemeSettingsScreen from '../ThemeSettingsScreen';
 
 const mockNavigate = jest.fn();
@@ -33,7 +36,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return {
     SafeAreaView: View,
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
   };
 });
 jest.mock('expo-image', () => ({ Image: 'Image' }));
@@ -78,4 +81,18 @@ it('offers the background toggle without palette choices for a saved pick', asyn
   const view = await render(<ThemeSettingsScreen />);
   expect(view.getByText('Show Background Image')).toBeTruthy();
   expect(view.queryByText('Color Palette')).toBeNull();
+});
+
+it('clears the floating tabs once with a bottom safe area', async () => {
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <ThemeSettingsScreen />
+    </TabBarInsets>
+  );
+  let list = view.getByText('Base Theme').parent;
+  while (list && list.type !== 'RCTScrollView') list = list.parent;
+  expect(list).toBeTruthy();
+  expect(
+    StyleSheet.flatten(list?.props.contentContainerStyle).paddingBottom
+  ).toBe(16 + tabBarHeight(34));
 });

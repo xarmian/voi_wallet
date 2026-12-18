@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -36,6 +37,7 @@ import { useRecipientSearch, type RecipientOption } from './useRecipientSearch';
 import { RecipientRow, RecipientSearchField } from './RecipientRow';
 
 export default function NewMessageScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =
@@ -177,7 +179,7 @@ export default function NewMessageScreen() {
           {/* Recipients List */}
           <ScrollView
             style={styles.scrollView}
-            contentContainerStyle={styles.listContent}
+            contentContainerStyle={tabBar.content(styles.listContent)}
             keyboardShouldPersistTaps="handled"
           >
             {!searchQuery.trim() && (
@@ -269,8 +271,8 @@ const createStyles = (theme: Theme) =>
       marginHorizontal: theme.spacing.md,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
     },
     addressActionTouchable: {
       minHeight: 44,
@@ -292,7 +294,7 @@ const createStyles = (theme: Theme) =>
     },
     listContent: {
       padding: theme.spacing.md,
-      paddingBottom: 100,
+      paddingBottom: theme.spacing.xl,
     },
     sectionTitle: {
       fontSize: 12,

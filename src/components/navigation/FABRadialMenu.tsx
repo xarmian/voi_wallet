@@ -433,8 +433,8 @@ export const FABRadialMenu: React.FC = () => {
               style={[
                 styles.fabButton,
                 {
-                  borderTopWidth: 1,
-                  borderTopColor: theme.glassLevels[1].highlight,
+                  borderWidth: 1,
+                  borderColor: theme.glassLevels[1].border,
                 },
               ]}
               accessibilityElementsHidden

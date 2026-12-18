@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import HomeEmptyState from '@/components/wallet/HomeEmptyState';
 import WalletLoadFailedBanner from '@/components/wallet/WalletLoadFailedBanner';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -196,6 +197,7 @@ async function loadHomeAccountData({
 }
 
 export default function HomeScreen() {
+  const tabBar = useTabBarLayout();
   // `networkStatus` used to be written twice and read nowhere (TASK-40 / R-03).
   // It, and the health-check failure below, now drive the network notice.
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(
@@ -1114,7 +1116,7 @@ export default function HomeScreen() {
   // in lockstep with the splash readiness gate.
   if (loading && !isWalletInitialized) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, tabBar.aboveBar]} edges={['top']}>
         <View style={styles.loadingContainer}>
           <Text style={styles.loadingText}>Loading wallet...</Text>
         </View>
@@ -1136,7 +1138,7 @@ export default function HomeScreen() {
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
@@ -1359,7 +1361,7 @@ export default function HomeScreen() {
               >
                 <GlassButton
                   variant="primary"
-                  size="md"
+                  size="action"
                   icon="send"
                   label="Send"
                   onPress={handleSend}
@@ -1367,7 +1369,7 @@ export default function HomeScreen() {
                 />
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   icon="download"
                   label="Receive"
                   onPress={handleReceive}
@@ -1375,7 +1377,7 @@ export default function HomeScreen() {
                 />
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   icon="time"
                   label="History"
                   onPress={handleHistory}

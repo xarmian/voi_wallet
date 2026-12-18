@@ -361,8 +361,8 @@ const createStyles = (theme: Theme) =>
     },
     primaryOption: {
       backgroundColor: theme.colors.primary,
-      borderTopWidth: 1,
-      borderTopColor: theme.glassLevels[1].highlight,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].border,
     },
     optionIcon: {
       width: 44,

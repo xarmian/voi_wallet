@@ -1,7 +1,15 @@
 import React from 'react';
-import { Text } from 'react-native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import {
+  DeviceEventEmitter,
+  Keyboard,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { TabBarInsets, useTabBarInset, useTabBarLayout } from '../TabBarInsets';
 import { GlassTabBar } from '../GlassTabBar';
 import {
   PILL_PADDING,
@@ -17,6 +25,7 @@ jest.mock('react-native-reanimated', () =>
   require('react-native-reanimated/mock')
 );
 
+const bottom = 34;
 const emit = jest.fn();
 const dispatch = jest.fn();
 function tabs(index = 0, signer = false) {
@@ -44,7 +53,7 @@ function tabs(index = 0, signer = false) {
       ])
     ),
     navigation: { emit, dispatch },
-    insets: { bottom: 34, top: 47, left: 0, right: 0 },
+    insets: { bottom, top: 47, left: 0, right: 0 },
   } as unknown as BottomTabBarProps;
   return <GlassTabBar {...props} />;
 }
@@ -71,6 +80,96 @@ it.each([
         adjustsFontSizeToFit: true,
       });
     }
+  }
+);
+
+it.each([false, true])(
+  'floats over the screen with a continuous selection edge (signer=%s)',
+  async (signer) => {
+    await renderTabs(0, signer);
+    const bar = screen.getByTestId('glass-tab-bar');
+    expect(bar).toHaveStyle({
+      position: 'absolute',
+      bottom: 0,
+      backgroundColor: 'transparent',
+    });
+    const selection = StyleSheet.flatten(
+      screen.getByTestId('tab-highlight').props.style
+    );
+    expect(selection.borderWidth).toBeGreaterThan(0);
+    expect(selection.borderTopWidth).toBeUndefined();
+    expect(selection.borderTopColor).toBeUndefined();
+  }
+);
+
+function TabScreen() {
+  const height = useTabBarInset();
+  const layout = useTabBarLayout();
+  return (
+    <>
+      <View testID="content" style={layout.content()} />
+      {height > 0 && tabs()}
+    </>
+  );
+}
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+it.each(['android', 'ios'] as const)(
+  'keeps the content inset in sync with the tab bar on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+    await render(
+      <TabBarInsets bottom={bottom}>
+        <TabScreen />
+      </TabBarInsets>
+    );
+    const bar = screen.getByTestId('glass-tab-bar');
+    const gap = StyleSheet.flatten(bar.props.style).paddingBottom;
+    const height = TAB_BAR_CONTENT_HEIGHT + 2 * PILL_PADDING + gap;
+    const contentInset = () =>
+      StyleSheet.flatten(screen.getByTestId('content').props.style)
+        ?.paddingBottom ?? 0;
+    expect(contentInset()).toBe(height);
+
+    const ios = os === 'ios';
+    const send = (event: string) =>
+      act(async () => {
+        DeviceEventEmitter.emit(event, {});
+      });
+    await send(ios ? 'keyboardDidShow' : 'keyboardWillShow');
+    expect(contentInset()).toBe(height);
+    expect(screen.getByTestId('glass-tab-bar')).toBe(bar);
+
+    await send(ios ? 'keyboardWillShow' : 'keyboardDidShow');
+    expect(contentInset()).toBe(0);
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+
+    await send(ios ? 'keyboardDidHide' : 'keyboardWillHide');
+    expect(contentInset()).toBe(0);
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+
+    await send(ios ? 'keyboardWillHide' : 'keyboardDidHide');
+    expect(contentInset()).toBe(height);
+    expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
+  }
+);
+
+it.each(['android', 'ios'] as const)(
+  'starts without a bar when the keyboard is already visible on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+    await render(
+      <TabBarInsets bottom={bottom}>
+        <TabScreen />
+      </TabBarInsets>
+    );
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+    expect(screen.getByTestId('content').props.style).toBeUndefined();
   }
 );
 

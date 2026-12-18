@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
@@ -39,6 +40,7 @@ interface RouteParams {
 }
 
 export default function ShowRecoveryPhraseScreen() {
+  const tabBar = useTabBarLayout();
   const covered = useCoverPaused();
   const navigation = useNavigation();
   const route = useRoute();
@@ -316,7 +318,7 @@ export default function ShowRecoveryPhraseScreen() {
         <View style={styles.placeholder} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={tabBar.content(styles.content)}>
         <GlassSurface level={2} style={styles.warningContainer}>
           <Ionicons name="warning" size={24} color={theme.colors.warning} />
           <Text style={styles.warningText}>
@@ -470,8 +472,8 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.lg,
-      borderLeftWidth: 4,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
     },
     warningText: {
       flex: 1,

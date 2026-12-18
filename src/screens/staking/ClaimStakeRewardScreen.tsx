@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Claim the reward token pending in one Réti pool, without withdrawing any
  * stake. Offered only when the validator has a reward token and some is
@@ -113,6 +114,7 @@ interface Review {
 }
 
 function ClaimStakeReward() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
@@ -379,7 +381,7 @@ function ClaimStakeReward() {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {phase === 'review' && review ? (
           renderReview(review)

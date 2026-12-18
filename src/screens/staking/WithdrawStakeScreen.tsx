@@ -1,3 +1,7 @@
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Withdraw from one Réti pool, part or all: the amount must leave nothing or
  * at least the pool's minimum. The group is built from fresh reads for a
@@ -16,7 +20,6 @@ import React, {
 } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { ThemedSwitch } from '@/components/common/ThemedSwitch';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
   useNavigation,
@@ -112,6 +115,7 @@ interface Review {
 }
 
 function WithdrawStake() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
@@ -409,7 +413,7 @@ function WithdrawStake() {
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <TabBarForm>
       <UniversalHeader
         scrollY={scrollY}
         title="Withdraw"
@@ -424,7 +428,7 @@ function WithdrawStake() {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
         keyboardShouldPersistTaps="handled"
       >
         {phase === 'review' && review ? (
@@ -503,13 +507,12 @@ function WithdrawStake() {
           </GlassCard>
         )}
       </Animated.ScrollView>
-    </SafeAreaView>
+    </TabBarForm>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { flex: 1 },
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     card: { marginBottom: theme.spacing.md, gap: 4 },
     cardTitle: {

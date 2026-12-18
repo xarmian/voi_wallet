@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { formatAddress } from '@/utils/address';
@@ -52,6 +53,7 @@ export type FriendProfileRouteProp = RouteProp<
 >;
 
 export default function FriendProfileScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const buttonRow = useButtonRowStyles();
   const enlarged = useEnlargedText();
@@ -283,7 +285,10 @@ export default function FriendProfileScreen() {
   if (!friend) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Friend Profile"
             showBackButton
@@ -343,10 +348,11 @@ export default function FriendProfileScreen() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           scrollEventThrottle={16}
           onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -407,7 +413,7 @@ export default function FriendProfileScreen() {
               {isMessagingEnabled && (
                 <GlassButton
                   variant="secondary"
-                  size="md"
+                  size="action"
                   label="Message"
                   icon="chatbubble"
                   onPress={handleMessage}
@@ -416,7 +422,7 @@ export default function FriendProfileScreen() {
               )}
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Send"
                 icon="paper-plane"
                 onPress={handleSend}
@@ -424,7 +430,7 @@ export default function FriendProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="md"
+                size="action"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
@@ -520,7 +526,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
-    noticeCard: { borderLeftWidth: 3, borderLeftColor: theme.colors.warning },
+    noticeCard: { borderWidth: 1, borderColor: theme.colors.warning },
     noticeHeading: {
       flexDirection: 'row',
       gap: theme.spacing.sm,

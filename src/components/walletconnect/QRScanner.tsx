@@ -1038,8 +1038,8 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       marginBottom: 16,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
       justifyContent: 'center',
     },
     permissionButtonText: {

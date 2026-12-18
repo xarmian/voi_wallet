@@ -599,7 +599,6 @@ const createStyles = (theme: Theme) =>
       borderTopRightRadius: theme.borderRadius.xxl,
       borderWidth: 1,
       borderColor: theme.glassLevels[3].border,
-      borderTopColor: theme.glassLevels[3].highlight,
     },
     bottomSheetIndicator: { backgroundColor: theme.colors.textMuted },
     list: {

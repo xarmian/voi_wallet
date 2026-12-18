@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * About staking: what staking with a Réti pool is, who runs the pools, where
  * rewards come from and that they are not guaranteed, that keys stay with
@@ -57,6 +58,7 @@ const SECTIONS: readonly { title: string; body: string }[] = [
 ];
 
 export default function StakingHelpScreen() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<Nav>();
@@ -80,7 +82,7 @@ export default function StakingHelpScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
         >
           {SECTIONS.map((section) => (
             <GlassCard

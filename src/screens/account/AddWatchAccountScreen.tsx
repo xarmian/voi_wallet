@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useCallback, useState } from 'react';
@@ -43,6 +44,7 @@ type AddWatchAccountScreenRouteProp = RouteProp<
 >;
 
 export default function AddWatchAccountScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation<AddWatchAccountScreenNavigationProp>();
@@ -207,7 +209,7 @@ export default function AddWatchAccountScreen() {
   const isAddressValid = validateAddress(address);
 
   return (
-    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea style={styles.container} edges={tabBar.safeEdges}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -223,8 +225,9 @@ export default function AddWatchAccountScreen() {
       </View>
 
       <KeyboardAwareScrollView
+        inTabScreen={tabBar.inTabs}
         style={styles.content}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={tabBar.content(styles.scrollContent)}
       >
         {/* Information Card */}
         <GlassSurface level={2} style={styles.infoCard}>
@@ -426,7 +429,7 @@ const createStyles = (theme: Theme) =>
     addressInput: {
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.glassLevels[2].highlight,
+      borderColor: theme.glassLevels[2].border,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,
@@ -466,7 +469,7 @@ const createStyles = (theme: Theme) =>
       minHeight: 48,
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.glassLevels[2].highlight,
+      borderColor: theme.glassLevels[2].border,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.lg,

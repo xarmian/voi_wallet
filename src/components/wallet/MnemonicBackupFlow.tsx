@@ -358,7 +358,7 @@ export default function MnemonicBackupFlow({
             styles.warningContainer,
             {
               backgroundColor: theme.colors.warningLight,
-              borderLeftColor: theme.colors.warning,
+              borderColor: theme.colors.warning,
             },
           ]}
         >
@@ -469,7 +469,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     marginTop: 20,
     marginBottom: 20,
-    borderLeftWidth: 4,
+    borderWidth: 1,
   },
   warningText: {
     flex: 1,

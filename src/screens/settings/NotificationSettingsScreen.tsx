@@ -1,3 +1,7 @@
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Notification Settings Screen
  *
@@ -302,6 +306,7 @@ function SectionHeader({
 }
 
 export default function NotificationSettingsScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
   const themeColors = useThemeColors();
@@ -661,7 +666,10 @@ export default function NotificationSettingsScreen() {
   if (!isConfigured) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Notifications"
             showBackButton
@@ -692,7 +700,10 @@ export default function NotificationSettingsScreen() {
   if (isLoading) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Notifications"
             showBackButton
@@ -710,7 +721,7 @@ export default function NotificationSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title="Notifications"
@@ -721,7 +732,7 @@ export default function NotificationSettingsScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           showsVerticalScrollIndicator={false}
         >
           {/* Master Toggle */}
@@ -902,7 +913,7 @@ export default function NotificationSettingsScreen() {
           }}
           onAccountSelect={handleAccountSelect}
         />
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }

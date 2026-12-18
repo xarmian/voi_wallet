@@ -164,6 +164,24 @@ describe('GlassButton opacity', () => {
   });
 });
 
+it.each(['Message', 'Explorer', 'Receive'])(
+  'fits %s in a quick action without truncating',
+  async (label) => {
+    const view = await render(
+      <GlassButton
+        size="action"
+        label={label}
+        icon="send"
+        onPress={jest.fn()}
+      />
+    );
+    const text = view.getByText(label);
+    expect(text.props.numberOfLines).toBe(1);
+    expect(text.props.adjustsFontSizeToFit).toBe(true);
+    expect(StyleSheet.flatten(text.props.style).flexShrink).toBe(1);
+  }
+);
+
 describe('GlassButton layout', () => {
   // toStrictEqual: an extra key fails, even one set to undefined.
   describe.each([1, 0.85])('at font scale %s', (fontScale) => {

@@ -12,6 +12,8 @@ import React from 'react';
 import { StyleSheet } from 'react-native';
 import { render, fireEvent, act } from '@testing-library/react-native';
 
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
 import TransactionHistoryScreen from '../TransactionHistoryScreen';
 import { lightTheme } from '@/constants/themes';
 
@@ -322,4 +324,16 @@ it('keeps loading, retry and empty history copy, with the glass header on empty'
         lightTheme.glassLevels[3].fill
     )
   ).toHaveLength(1);
+});
+
+it('centers initial loading above the floating tabs', async () => {
+  mockAccountState.isTransactionsLoading = true;
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <TransactionHistoryScreen />
+    </TabBarInsets>
+  );
+  expect(view.getByText('Loading transactions...').parent?.parent).toHaveStyle({
+    marginBottom: tabBarHeight(34),
+  });
 });

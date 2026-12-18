@@ -21,6 +21,7 @@ import {
   TextInput,
   Platform,
   ScrollView,
+  useWindowDimensions,
 } from 'react-native';
 
 import { Ionicons } from '@/components/common/Ionicons';
@@ -263,6 +264,9 @@ export default function LockScreen({
     : 0;
   // Gate all PIN input on both the lockout AND hydration.
   const inputDisabled = isLocked || !hydrated;
+  const showReset = isLocked || throttle.attemptsRemaining <= 2;
+  const compactHeader =
+    useWindowDimensions().height < 760 && (summary || showReset);
 
   const refreshThrottle = useCallback(async () => {
     try {
@@ -775,7 +779,7 @@ export default function LockScreen({
           <View key={rowIndex} style={styles.keypadRow}>
             {row.map((item, itemIndex) => {
               if (item === '') {
-                return <View key={itemIndex} style={styles.keypadButton} />;
+                return <View key={itemIndex} style={styles.keypadSpace} />;
               }
 
               if (item === 'backspace') {
@@ -835,7 +839,7 @@ export default function LockScreen({
             summary ? [styles.header, styles.headerWithSummary] : styles.header
           }
         >
-          <LockTile />
+          {!compactHeader && <LockTile />}
           <WholeWordText style={styles.title}>Wallet Locked</WholeWordText>
           <WholeWordText style={styles.subtitle}>
             {hydrated
@@ -900,7 +904,7 @@ export default function LockScreen({
           )
         )}
 
-        {(isLocked || throttle.attemptsRemaining <= 2) && (
+        {showReset && (
           <View style={styles.resetContainer}>
             <Text style={styles.resetHelpText}>
               Forgot your PIN? You can reset the application, but this will
@@ -930,33 +934,33 @@ const createStyles = (theme: Theme) =>
     content: {
       flexGrow: 1,
       paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.lg,
+      paddingVertical: theme.spacing.sm,
       justifyContent: 'center',
     },
     header: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xl,
+      marginBottom: theme.spacing.md,
     },
     title: {
       ...theme.typography.heading1,
       textAlign: 'center',
       color: theme.colors.text,
-      marginTop: theme.spacing.lg,
-      marginBottom: theme.spacing.sm,
+      marginTop: theme.spacing.sm,
+      marginBottom: theme.spacing.xs,
     },
     // The waiting summary must not push the keypad off a small screen, so the
     // header gives up most of its bottom margin and the detail lines stay on
     // one row each. The dApp line may wrap, so the host stays readable.
     headerWithSummary: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.sm,
     },
     summary: {
-      padding: theme.spacing.md,
+      padding: theme.spacing.sm,
       borderRadius: theme.borderRadius.lg,
       width: '100%',
       gap: theme.spacing.xs,
       alignItems: 'center',
-      marginTop: theme.spacing.md,
+      marginTop: theme.spacing.sm,
     },
     summaryLine: {
       fontSize: 13,
@@ -978,7 +982,7 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.md,
       gap: 20,
     },
     passphraseContainer: {
@@ -1014,7 +1018,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       alignItems: 'center',
       gap: theme.spacing.sm,
-      minHeight: 56,
+      minHeight: 48,
       marginBottom: theme.spacing.md,
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
@@ -1027,8 +1031,8 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     lockoutContainer: {
-      marginTop: theme.spacing.lg,
-      paddingHorizontal: theme.spacing.lg,
+      marginTop: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.sm,
     },
     lockoutText: {
       fontSize: 14,
@@ -1045,21 +1049,21 @@ const createStyles = (theme: Theme) =>
       fontVariant: ['tabular-nums'],
     },
     resetContainer: {
-      marginTop: theme.spacing.lg,
-      paddingHorizontal: theme.spacing.lg,
+      marginTop: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.sm,
       alignItems: 'center',
     },
     resetHelpText: {
       fontSize: 12,
       color: theme.colors.textMuted,
       textAlign: 'center',
-      marginBottom: theme.spacing.lg,
+      marginBottom: theme.spacing.sm,
       lineHeight: 16,
     },
     resetButton: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingVertical: theme.spacing.md,
+      minHeight: 44,
       paddingHorizontal: theme.spacing.lg,
       backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.lg,

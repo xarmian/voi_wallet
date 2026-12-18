@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
@@ -242,6 +243,7 @@ const deletionErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : 'Failed to delete the account.';
 
 export default function SettingsScreen() {
+  const tabBar = useTabBarLayout();
   const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<SettingsScreenNavigationProp>();
   const activeAccount = useActiveAccount();
@@ -678,7 +680,7 @@ export default function SettingsScreen() {
         <Animated.ScrollView
           onScroll={onScroll}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           showsVerticalScrollIndicator={false}
         >
           {/* Account Section */}

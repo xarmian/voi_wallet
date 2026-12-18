@@ -1,5 +1,10 @@
+import {
+  TabBarForm,
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
-import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { useWalletStore } from '@/store/walletStore';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
@@ -59,6 +64,7 @@ export default function AccountImportPreviewScreen({
   navigation,
   route,
 }: Props) {
+  const tabBar = useTabBarLayout();
   const { accounts: initialAccounts, isOnboarding } = route.params;
   const { theme } = useTheme();
 
@@ -314,7 +320,7 @@ export default function AccountImportPreviewScreen({
         {
           backgroundColor: theme.glassLevels[2].fill,
           borderWidth: 1,
-          borderColor: theme.glassLevels[2].highlight,
+          borderColor: theme.glassLevels[2].border,
         },
       ]}
     >
@@ -388,121 +394,125 @@ export default function AccountImportPreviewScreen({
   const renderFooter = () => <View style={styles.footerSpacing} />;
 
   return (
-    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View
-        style={[
-          styles.header,
-          {
-            backgroundColor: theme.glassLevels[2].fill,
-            borderBottomColor: theme.colors.border,
-          },
-        ]}
-      >
-        <TouchableOpacity
+    <NFTBackground>
+      <TabBarForm edges={tabBar.safeEdges}>
+        {/* Header */}
+        <View
           style={[
-            styles.backButton,
+            styles.header,
             {
               backgroundColor: theme.glassLevels[2].fill,
-              borderRadius: theme.borderRadius.pill,
+              borderBottomColor: theme.colors.border,
             },
           ]}
-          onPress={handleClose}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
-          Import Preview
-        </Text>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      {/* Account List */}
-      <FlatList
-        data={accounts}
-        renderItem={renderAccount}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        ListHeaderComponent={renderHeader}
-        ListFooterComponent={renderFooter}
-        showsVerticalScrollIndicator={false}
-      />
-
-      {/* Bottom Action Bar */}
-      <View
-        style={[
-          styles.bottomBar,
-          {
-            backgroundColor: theme.glassLevels[2].fill,
-            borderTopColor: theme.colors.border,
-          },
-        ]}
-      >
-        <View style={styles.selectionSummary}>
-          <Text
+          <TouchableOpacity
             style={[
-              styles.selectionText,
-              { color: theme.colors.textSecondary },
+              styles.backButton,
+              {
+                backgroundColor: theme.glassLevels[2].fill,
+                borderRadius: theme.borderRadius.pill,
+              },
             ]}
+            onPress={handleClose}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
           >
-            {selectedAccountIds.size} of {getValidAccountsCount()} selected
+            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
+            Import Preview
           </Text>
+          <View style={styles.headerSpacer} />
         </View>
 
-        <TouchableOpacity
+        {/* Account List */}
+        <FlatList
+          keyboardShouldPersistTaps="handled"
+          data={accounts}
+          renderItem={renderAccount}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={renderHeader}
+          ListFooterComponent={renderFooter}
+          showsVerticalScrollIndicator={false}
+        />
+
+        {/* Bottom Action Bar */}
+        <View
           style={[
-            styles.importButton,
+            styles.bottomBar,
             {
-              backgroundColor:
-                selectedAccountIds.size === 0 || isImporting
-                  ? theme.colors.disabled
-                  : theme.colors.primary,
+              backgroundColor: theme.glassLevels[2].fill,
+              borderTopColor: theme.colors.border,
             },
           ]}
-          onPress={handleImportAccounts}
-          disabled={selectedAccountIds.size === 0 || isImporting}
         >
-          {isImporting ? (
-            <>
-              <ActivityIndicator size="small" color={theme.colors.buttonText} />
-              <Text
-                style={[
-                  styles.importButtonText,
-                  { color: theme.colors.buttonText },
-                ]}
-              >
-                Importing...
-              </Text>
-            </>
-          ) : (
-            <>
-              <Ionicons
-                name="download"
-                size={20}
-                color={theme.colors.buttonText}
-              />
-              <Text
-                style={[
-                  styles.importButtonText,
-                  { color: theme.colors.buttonText },
-                ]}
-              >
-                Import Selected
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-      </View>
-    </CoastSafeArea>
+          <View style={styles.selectionSummary}>
+            <Text
+              style={[
+                styles.selectionText,
+                { color: theme.colors.textSecondary },
+              ]}
+            >
+              {selectedAccountIds.size} of {getValidAccountsCount()} selected
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={[
+              styles.importButton,
+              {
+                backgroundColor:
+                  selectedAccountIds.size === 0 || isImporting
+                    ? theme.colors.disabled
+                    : theme.colors.primary,
+              },
+            ]}
+            onPress={handleImportAccounts}
+            disabled={selectedAccountIds.size === 0 || isImporting}
+          >
+            {isImporting ? (
+              <>
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.buttonText}
+                />
+                <Text
+                  style={[
+                    styles.importButtonText,
+                    { color: theme.colors.buttonText },
+                  ]}
+                >
+                  Importing...
+                </Text>
+              </>
+            ) : (
+              <>
+                <Ionicons
+                  name="download"
+                  size={20}
+                  color={theme.colors.buttonText}
+                />
+                <Text
+                  style={[
+                    styles.importButtonText,
+                    { color: theme.colors.buttonText },
+                  ]}
+                >
+                  Import Selected
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
+        <TabBarKeyboardSpacer />
+      </TabBarForm>
+    </NFTBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

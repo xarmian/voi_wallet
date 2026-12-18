@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { SocialRowButton } from '@/components/social/SocialListRow';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useState } from 'react';
@@ -33,6 +34,7 @@ export default function GroupChangeScreen() {
 }
 
 function ChangeMembers(props: GroupProps) {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(groupStyles);
   const { top } = useSafeAreaInsets();
   const navigation = useNavigation<GroupNavigation>();
@@ -60,7 +62,7 @@ function ChangeMembers(props: GroupProps) {
         keyboardVerticalOffset={top}
       >
         <ScrollView
-          contentContainerStyle={styles.content}
+          contentContainerStyle={tabBar.content(styles.content)}
           keyboardShouldPersistTaps="handled"
         >
           {form.waitingChange && (

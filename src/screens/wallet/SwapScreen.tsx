@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Swap Screen
  * Allows users to swap tokens on Voi Network using Snowball DEX aggregator
@@ -117,6 +118,7 @@ export default function SwapScreen() {
 }
 
 function SwapForm() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { scrollY } = useHeaderFrost();
   const { reduced } = useMotion();
@@ -888,7 +890,10 @@ function SwapForm() {
   if (!activeAccount || !accountId) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Swap"
             onBackPress={() => navigation.goBack()}
@@ -923,11 +928,12 @@ function SwapForm() {
         />
 
         <KeyboardAwareScrollView
+          inTabScreen={tabBar.inTabs}
           onScroll={(event) => {
             scrollY.set(event.nativeEvent.contentOffset.y);
           }}
           scrollEventThrottle={16}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Balance load failure for the selected network. Shown only while
               there is still no balance: a stale-refresh failure over a balance
@@ -1382,7 +1388,6 @@ const createStyles = (theme: Theme) =>
     },
     swapButton: {
       ...theme.shadows.sm,
-      borderTopColor: theme.glassLevels[3].highlight,
       width: 44,
       height: 44,
       borderRadius: 22,
@@ -1396,7 +1401,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       flexWrap: 'wrap',

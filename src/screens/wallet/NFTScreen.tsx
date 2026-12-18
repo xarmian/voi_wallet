@@ -1,3 +1,7 @@
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -7,7 +11,6 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import {
@@ -51,6 +54,7 @@ type NFTScreenNavigationProp = CompositeNavigationProp<
 >;
 
 export default function NFTScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<NFTScreenNavigationProp>();
   const activeAccount = useActiveAccount();
   const { theme, setNFTTheme } = useTheme();
@@ -455,7 +459,7 @@ export default function NFTScreen() {
     if (viewMode === 'my-nfts') {
       if (isLoadingMyNFTs) {
         return (
-          <View style={styles.loadingContainer}>
+          <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassCard variant="medium" style={styles.loadingCard}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text
@@ -497,7 +501,7 @@ export default function NFTScreen() {
     } else if (viewMode === 'collection-tokens') {
       if (isLoadingCollectionTokens) {
         return (
-          <View style={styles.loadingContainer}>
+          <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassCard variant="medium" style={styles.loadingCard}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
               <Text
@@ -543,7 +547,7 @@ export default function NFTScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           title="NFTs"
           subtitle={
@@ -604,15 +608,12 @@ export default function NFTScreen() {
             navigation.navigate('Settings', { screen: 'AddWatchAccount' });
           }}
         />
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   tabContainer: {
     paddingHorizontal: 16,
     paddingTop: 12,

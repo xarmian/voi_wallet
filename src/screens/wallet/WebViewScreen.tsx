@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -16,6 +17,7 @@ interface WebViewRouteParams {
 }
 
 export default function WebViewScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute();
   const navigation = useNavigation<NativeStackNavigationProp<any>>();
   const { url, title } = route.params as WebViewRouteParams;
@@ -23,7 +25,7 @@ export default function WebViewScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={[styles.container, tabBar.aboveBar]} edges={['top']}>
         <UniversalHeader
           title={title}
           showBackButton

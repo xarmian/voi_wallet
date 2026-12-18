@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * Export Accounts Screen (Signer Mode)
  *
@@ -65,6 +66,7 @@ interface PairingSession {
 }
 
 export default function ExportAccountsScreen() {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const accounts = useWalletStore((state) => state.wallet?.accounts ?? []);
@@ -75,7 +77,10 @@ export default function ExportAccountsScreen() {
   if (signableAccounts === null) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={tabBar.safeEdges}
+        >
           <ActivityIndicator
             style={{ flex: 1 }}
             size="large"
@@ -93,6 +98,7 @@ function ExportAccountsContent({
 }: {
   signableAccounts: OwnKeyAccount[];
 }) {
+  const tabBar = useTabBarLayout();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation();
@@ -234,7 +240,10 @@ function ExportAccountsContent({
   if (!signerConfig) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={tabBar.safeEdges}
+        >
           <UniversalHeader
             scrollY={scrollY}
             title="Export Accounts"
@@ -265,7 +274,10 @@ function ExportAccountsContent({
   if (signableAccounts.length === 0) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={tabBar.safeEdges}
+        >
           <UniversalHeader
             scrollY={scrollY}
             title="Export Accounts"
@@ -295,7 +307,7 @@ function ExportAccountsContent({
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         {/* Header */}
         <UniversalHeader
           scrollY={scrollY}
@@ -310,7 +322,7 @@ function ExportAccountsContent({
           onScroll={onScroll}
           scrollEventThrottle={16}
           style={styles.content}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={tabBar.content(styles.scrollContent)}
         >
           {/* Info Card */}
           <GlassSurface level={2} style={styles.infoCard}>
@@ -674,8 +686,8 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       marginTop: theme.spacing.sm,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     generateButtonDisabled: {
       opacity: 0.6,

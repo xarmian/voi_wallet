@@ -453,7 +453,6 @@ export function TransferToAirgapFlow({
                   {
                     backgroundColor: theme.glassLevels[2].fill,
                     borderColor: theme.glassLevels[2].border,
-                    borderTopColor: theme.glassLevels[2].highlight,
                   },
                 ]}
               >
@@ -849,8 +848,7 @@ export function TransferToAirgapFlow({
           style={[
             styles.header,
             {
-              borderBottomColor: theme.glassLevels[3].border,
-              borderTopColor: theme.glassLevels[3].highlight,
+              borderColor: theme.glassLevels[3].border,
               backgroundColor: theme.glassLevels[3].fill,
             },
           ]}

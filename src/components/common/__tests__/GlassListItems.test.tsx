@@ -153,7 +153,7 @@ it.each([
     const panels = view.container.queryAll((node) => {
       const style = StyleSheet.flatten(node.props.style);
       return (
-        style?.borderTopColor === lightTheme.glassLevels[2].highlight &&
+        style?.borderColor === lightTheme.glassLevels[2].border &&
         style.borderRadius === lightTheme.borderRadius.xl
       );
     });

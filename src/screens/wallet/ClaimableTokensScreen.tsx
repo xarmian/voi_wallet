@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * ClaimableTokensScreen - List of tokens available for claiming
  *
@@ -85,6 +86,7 @@ export default function ClaimableTokensScreen() {
 }
 
 function ClaimableTokens() {
+  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
@@ -538,11 +540,11 @@ function ClaimableTokens() {
           data={displayedItems}
           renderItem={renderItem}
           keyExtractor={keyExtractor}
-          contentContainerStyle={
+          contentContainerStyle={tabBar.content(
             displayedItems.length === 0
               ? styles.emptyListContent
               : styles.scrollContent
-          }
+          )}
           refreshControl={
             <RefreshControl
               refreshing={isRefreshing}
@@ -609,8 +611,8 @@ const createStyles = (theme: Theme) =>
     degradedBanner: {
       flexDirection: 'row',
       alignItems: 'center',
-      borderLeftWidth: 3,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.md,
       marginHorizontal: 16,
       marginTop: 8,

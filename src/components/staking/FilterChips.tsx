@@ -156,7 +156,6 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.pill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
       backgroundColor: theme.glassLevels[2].fill,
       minHeight: 44,
       justifyContent: 'center',
@@ -166,7 +165,6 @@ const createStyles = (theme: Theme) =>
     chipActive: {
       borderColor: theme.colors.primary,
       backgroundColor: theme.colors.primary,
-      borderTopColor: theme.colors.buttonHighlight,
     },
     chipText: {
       fontSize: theme.typography.body.fontSize,

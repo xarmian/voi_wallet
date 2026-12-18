@@ -99,7 +99,6 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
-      borderTopColor: theme.glassLevels[2].highlight,
     },
     compact: {
       paddingHorizontal: 8,

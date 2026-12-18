@@ -1,3 +1,8 @@
+import {
+  TabBarForm,
+  TabBarKeyboardSpacer,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { GlassButton } from '@/components/common/GlassButton';
 import WholeWordText from '@/components/common/WholeWordText';
@@ -105,6 +110,7 @@ type RekeyLookup =
 const NO_ACCOUNTS: AccountMetadata[] = [];
 
 export default function RekeyAccountScreen() {
+  const tabBar = useTabBarLayout();
   const route = useRoute<RekeyAccountScreenRouteProp>();
   const navigation = useNavigation<RekeyAccountScreenNavigationProp>();
   const params = route.params as RekeyAccountParams;
@@ -1154,7 +1160,10 @@ export default function RekeyAccountScreen() {
   if (!sourceAccount) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <GlassSurface
             level={2}
             style={[
@@ -1195,7 +1204,10 @@ export default function RekeyAccountScreen() {
   if (isPostQuantumRecord(sourceAccount)) {
     return (
       <NFTBackground>
-        <SafeAreaView style={styles.container} edges={['top']}>
+        <SafeAreaView
+          style={[styles.container, tabBar.aboveBar]}
+          edges={['top']}
+        >
           <UniversalHeader
             title="Rekey Account"
             showBackButton
@@ -1227,7 +1239,7 @@ export default function RekeyAccountScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title="Rekey Account"
@@ -1422,8 +1434,7 @@ export default function RekeyAccountScreen() {
                     styles.rekeyTypeOption,
                     { borderColor: theme.colors.border, borderTopWidth: 0 },
                     rekeyFlow === 'standard' && {
-                      borderTopWidth: 0,
-                      borderLeftWidth: 3,
+                      borderWidth: 1,
                       borderRadius: theme.borderRadius.md,
                       borderColor: theme.colors.primary,
                       backgroundColor: theme.colors.primaryLight,
@@ -1461,8 +1472,7 @@ export default function RekeyAccountScreen() {
                     styles.rekeyTypeOption,
                     { borderColor: theme.colors.border },
                     rekeyFlow === 'ledger' && {
-                      borderTopWidth: 0,
-                      borderLeftWidth: 3,
+                      borderWidth: 1,
                       borderRadius: theme.borderRadius.md,
                       borderColor: theme.colors.primary,
                       backgroundColor: theme.colors.primaryLight,
@@ -1501,8 +1511,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'airgap' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1542,8 +1551,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'postquantum' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1583,8 +1591,7 @@ export default function RekeyAccountScreen() {
                       styles.rekeyTypeOption,
                       { borderColor: theme.colors.border },
                       rekeyFlow === 'reverse' && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.primary,
                         backgroundColor: theme.colors.primaryLight,
@@ -1662,8 +1669,7 @@ export default function RekeyAccountScreen() {
                       styles.targetAccountCard,
                       { borderColor: theme.colors.border },
                       selectedStandardAccount?.id === account.id && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: theme.colors.success,
                         backgroundColor: theme.colors.successLight,
@@ -1766,8 +1772,7 @@ export default function RekeyAccountScreen() {
                       styles.targetAccountCard,
                       { borderColor: theme.colors.border },
                       selectedAirgapAccount?.id === account.id && {
-                        borderTopWidth: 0,
-                        borderLeftWidth: 3,
+                        borderWidth: 1,
                         borderRadius: theme.borderRadius.md,
                         borderColor: airgapVerified
                           ? theme.colors.success
@@ -1971,8 +1976,8 @@ export default function RekeyAccountScreen() {
             styles.buttonContainer,
             {
               backgroundColor: theme.colors.modalBackground,
-              borderTopWidth: 1,
-              borderTopColor: theme.glassLevels[3].highlight,
+              borderWidth: 1,
+              borderColor: theme.glassLevels[3].border,
             },
           ]}
         >
@@ -2018,6 +2023,8 @@ export default function RekeyAccountScreen() {
           </View>
         </View>
 
+        <TabBarKeyboardSpacer />
+
         {/* Auth Modal */}
         <UnifiedTransactionAuthModal
           visible={showAuthModal}
@@ -2047,7 +2054,7 @@ export default function RekeyAccountScreen() {
             onCancel={() => setShowVerificationFlow(false)}
           />
         )}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }

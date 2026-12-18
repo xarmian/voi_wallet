@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 /**
  * ImportFromOnlineWalletScreen
  *
@@ -80,6 +81,7 @@ type ImportedAccountSummary = {
 };
 
 export default function ImportFromOnlineWalletScreen() {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<any>();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
@@ -313,7 +315,7 @@ export default function ImportFromOnlineWalletScreen() {
           <Animated.ScrollView
             onScroll={onScroll}
             scrollEventThrottle={16}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={tabBar.content(styles.scrollContent)}
           >
             <GlassSurface level={2} style={styles.disclaimerContent}>
               <View style={styles.iconContainer}>
@@ -438,7 +440,7 @@ export default function ImportFromOnlineWalletScreen() {
           <Animated.ScrollView
             onScroll={onScroll}
             scrollEventThrottle={16}
-            contentContainerStyle={styles.confirmationContent}
+            contentContainerStyle={tabBar.content(styles.confirmationContent)}
           >
             <NoticeSurface tone="success" style={styles.successBanner}>
               <Ionicons
@@ -581,7 +583,15 @@ export default function ImportFromOnlineWalletScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <SafeAreaView
+        style={[
+          styles.container,
+          state !== 'disclaimer' &&
+            state !== 'displaying_confirmation' &&
+            tabBar.aboveBar,
+        ]}
+        edges={tabBar.safeEdges}
+      >
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity
@@ -813,8 +823,8 @@ const createStyles = (theme: Theme) =>
       gap: 8,
       alignSelf: 'stretch',
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     primaryButtonText: {
       fontSize: theme.typography.body.fontSize,
@@ -903,8 +913,8 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.primary,
       gap: 8,
       minHeight: 48,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.buttonHighlight,
+      borderWidth: 1,
+      borderColor: theme.colors.glassBorder,
     },
     retryButtonText: {
       fontSize: theme.typography.body.fontSize,

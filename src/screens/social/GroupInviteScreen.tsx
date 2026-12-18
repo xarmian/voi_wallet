@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -54,6 +55,7 @@ export default function GroupInviteScreen() {
   return <GroupRoute title="Group invite" screen={GroupInvite} />;
 }
 function GroupInvite({ group, address, ready }: GroupProps) {
+  const tabBar = useTabBarLayout();
   const navigation = useNavigation<GroupNavigation>();
   const styles = useThemedStyles(groupStyles);
   const { scrollY, onScroll } = useHeaderFrost();
@@ -202,7 +204,7 @@ function GroupInvite({ group, address, ready }: GroupProps) {
       <Animated.ScrollView
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={tabBar.content(styles.content)}
       >
         {invite && (
           <GroupDetails

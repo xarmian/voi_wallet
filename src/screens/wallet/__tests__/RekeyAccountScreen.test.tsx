@@ -194,6 +194,7 @@ const mockNavigation = {
   getParent: () => ({ navigate: jest.fn() }),
 };
 jest.mock('@react-navigation/native', () => ({
+  NavigationContext: require('react').createContext(undefined),
   useRoute: () => ({ params: { accountId: 'src' } }),
   useNavigation: () => mockNavigation,
   useIsFocused: () => mockFocused,
@@ -309,7 +310,13 @@ jest.mock('@/components/UnifiedTransactionAuthModal', () => {
   };
 });
 
-import { Alert, StyleSheet } from 'react-native';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+} from 'react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import RekeyAccountScreen from '../RekeyAccountScreen';
 import { PENDING_TRANSACTION_ALERT } from '@/utils/errorMapping';
 import { MultiAccountWalletService } from '@/services/wallet';
@@ -384,6 +391,23 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
 });
+
+it.each(['android', 'ios'] as const)(
+  'uses the platform keyboard behavior for the rekey footer on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    const avoidingView = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+    await render(
+      <TabBarInsets bottom={34}>
+        <RekeyAccountScreen />
+      </TabBarInsets>
+    );
+    await settle();
+    expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
+      props: { behavior: os === 'ios' ? 'padding' : 'height' },
+    });
+  }
+);
 
 describe('RekeyAccountScreen — isProcessing guard (TASK-252)', () => {
   it('leaves the rekey method options enabled before a rekey is started', async () => {

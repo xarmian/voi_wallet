@@ -20,14 +20,14 @@ import Animated, {
   Easing,
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
-import { GlassSurface } from './GlassSurface';
+import { glassCorners, GlassSurface } from './GlassSurface';
 import { timingConfigs } from '@/utils/animations';
 import { hapticImpact } from '@/utils/haptics';
 import { usePressFeedback } from '@/hooks/usePressFeedback';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost';
-export type ButtonSize = 'sm' | 'md' | 'lg';
+export type ButtonSize = 'sm' | 'md' | 'lg' | 'action';
 
 interface GlassButtonProps {
   /** Button style variant */
@@ -133,12 +133,21 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   // Above the default text size the button grows with its label instead of
   // clipping it: the size's height becomes a minimum, the content row gets
   // vertical padding, and the label may shrink and wrap beside its icon. At
-  // the default size and below, none of that applies and the height is fixed.
+  // the default size, quick actions still fit their labels to equal columns.
   const grown = useWindowDimensions().fontScale > 1;
 
   // Size configurations. paddingVertical is used only when grown.
   const sizeConfig = useMemo(() => {
     switch (size) {
+      case 'action':
+        return {
+          height: 48,
+          paddingHorizontal: 4,
+          paddingVertical: 8,
+          fontSize: 14,
+          iconSize: 16,
+          borderRadius: pill ? theme.borderRadius.pill : theme.borderRadius.lg,
+        };
       case 'sm':
         return {
           height: 36,
@@ -175,8 +184,8 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       : variant === 'ghost'
         ? theme.colors.primaryDark
         : theme.colors.text;
-  const radius =
-    StyleSheet.flatten(style)?.borderRadius ?? sizeConfig.borderRadius;
+  const corners = glassCorners(style);
+  const radius = corners.borderRadius ?? sizeConfig.borderRadius;
 
   // Press handlers
   const handlePress = useCallback(() => {
@@ -216,11 +225,12 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
   ];
 
   // Text styles
+  const fitLabel = grown || size === 'action';
   const textStyles = useMemo(
     (): StyleProp<TextStyle> =>
       [
         styles.label,
-        grown && styles.labelGrow,
+        fitLabel && styles.labelGrow,
         {
           fontSize: sizeConfig.fontSize,
           color: textColor,
@@ -229,14 +239,14 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         },
         labelStyle as TextStyle,
       ].filter(Boolean),
-    [sizeConfig.fontSize, textColor, labelStyle, grown]
+    [sizeConfig.fontSize, textColor, labelStyle, fitLabel]
   );
 
   // When grown, the label fits to at most one line per word, so a word wider
   // than the line normally shrinks the label instead of splitting. Only the
   // line count is checked: a multi-word label can still split a word when part
   // of it shares a line with another word.
-  const labelFitProps = grown
+  const labelFitProps = fitLabel
     ? {
         numberOfLines: label.trim().split(/\s+/).length,
         adjustsFontSizeToFit: true,
@@ -251,7 +261,13 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         name={icon}
         size={sizeConfig.iconSize}
         color={textColor}
-        style={iconPosition === 'left' ? styles.iconLeft : styles.iconRight}
+        style={
+          size === 'action'
+            ? undefined
+            : iconPosition === 'left'
+              ? styles.iconLeft
+              : styles.iconRight
+        }
       />
     );
   };
@@ -263,13 +279,18 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
         <GlassSurface
           level={1}
           pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { borderRadius: radius }]}
+          style={[
+            StyleSheet.absoluteFill,
+            { ...corners, borderRadius: radius },
+          ]}
         >
           {tint && (
             <View
               style={[
                 StyleSheet.absoluteFill,
                 {
+                  ...corners,
+                  borderRadius: radius,
                   backgroundColor: tint,
                   opacity: tint.startsWith('rgba')
                     ? 1
@@ -288,9 +309,10 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
           style={[
             StyleSheet.absoluteFill,
             {
+              ...corners,
               borderRadius: radius,
-              borderTopWidth: 1,
-              borderTopColor: theme.colors.buttonHighlight,
+              borderWidth: 1,
+              borderColor: theme.colors.glassBorder,
             },
           ]}
         />
@@ -301,6 +323,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
             StyleSheet.absoluteFill,
             {
               backgroundColor: tint ?? theme.colors.glowPrimary,
+              ...corners,
               borderRadius: radius,
             },
             animatedGlowStyle,
@@ -313,6 +336,7 @@ export const GlassButton: React.FC<GlassButtonProps> = ({
       <View
         style={[
           styles.content,
+          size === 'action' && { gap: 4 },
           { paddingHorizontal: sizeConfig.paddingHorizontal },
           grown && { paddingVertical: sizeConfig.paddingVertical },
         ]}

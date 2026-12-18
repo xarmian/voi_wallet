@@ -315,9 +315,7 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.modalBackground,
       borderTopLeftRadius: theme.borderRadius.xxl,
       borderTopRightRadius: theme.borderRadius.xxl,
-      borderTopWidth: 1,
-      borderLeftWidth: 1,
-      borderRightWidth: 1,
+      borderWidth: 1,
       borderColor: theme.colors.glassBorder,
     },
     indicator: {

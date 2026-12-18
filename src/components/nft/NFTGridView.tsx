@@ -1,3 +1,4 @@
+import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
 import React from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import {
@@ -56,6 +57,7 @@ export default function NFTGridView({
   showOwnedBadge = false,
   ownershipMap = new Set(),
 }: NFTGridViewProps) {
+  const tabBar = useTabBarLayout();
   const hasImageError = (contractId: number, tokenId: string) => {
     return imageErrors.has(`${contractId}:${tokenId}`);
   };
@@ -175,9 +177,9 @@ export default function NFTGridView({
       renderItem={renderNFTItem}
       keyExtractor={(item) => `${item.contractId}-${item.tokenId}`}
       numColumns={2}
-      contentContainerStyle={
+      contentContainerStyle={tabBar.content(
         nfts.length === 0 ? styles.emptyListContainer : styles.listContainer
-      }
+      )}
       columnWrapperStyle={nfts.length > 0 ? styles.row : undefined}
       refreshControl={
         onRefresh ? (

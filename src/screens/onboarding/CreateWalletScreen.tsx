@@ -279,8 +279,8 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.xxl,
     },
     warningContainer: {
-      borderLeftWidth: 4,
-      borderLeftColor: theme.colors.warning,
+      borderWidth: 1,
+      borderColor: theme.colors.warning,
       flexDirection: 'row',
       alignItems: 'center',
       borderRadius: theme.borderRadius.xl,

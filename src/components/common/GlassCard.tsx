@@ -17,7 +17,11 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import { useTheme } from '@/contexts/ThemeContext';
-import { GlassSurface, glassLevelByVariant } from './GlassSurface';
+import {
+  glassCorners,
+  GlassSurface,
+  glassLevelByVariant,
+} from './GlassSurface';
 import { springConfigs, timingConfigs } from '@/utils/animations';
 
 export type GlassVariant = 'light' | 'medium' | 'heavy' | 'chromatic';
@@ -45,8 +49,6 @@ interface GlassCardProps {
   borderRadius?: number;
   /** Padding preset */
   padding?: 'none' | 'sm' | 'md' | 'lg';
-  /** Disable the top highlight gradient */
-  noHighlight?: boolean;
   /** Override the glass edge color */
   borderColor?: string;
   /** Test ID for testing */
@@ -100,7 +102,6 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   children,
   borderRadius,
   padding = 'md',
-  noHighlight = false,
   borderColor,
   testID,
   accessible,
@@ -175,11 +176,10 @@ export const GlassCard: React.FC<GlassCardProps> = ({
         level={glassLevelByVariant[variant]}
         style={[
           StyleSheet.absoluteFill,
-          { borderRadius: resolvedBorderRadius },
+          { ...glassCorners(style), borderRadius: resolvedBorderRadius },
         ]}
         noBlur={noBlur}
         edgeColor={borderColor}
-        highlight={!noHighlight}
         pointerEvents="none"
       />
       <View style={[styles.content, { padding: paddingValue }]}>

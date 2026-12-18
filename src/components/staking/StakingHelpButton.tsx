@@ -25,7 +25,6 @@ export function StakingHelpButton() {
         borderRadius: theme.borderRadius.pill,
         borderWidth: 1,
         borderColor: theme.glassLevels[2].border,
-        borderTopColor: theme.glassLevels[2].highlight,
       }}
       onPress={() => navigation.navigate('StakingHelp')}
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}

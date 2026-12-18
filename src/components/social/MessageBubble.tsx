@@ -225,9 +225,11 @@ export default function MessageBubble({
             }
             style={[
               styles.bubble,
+              styles.bubbleShape,
               group && styles.groupBubble,
               group && !isOwn && styles.incoming,
               isOwn ? styles.bubbleOwn : styles.bubbleOther,
+              isOwn && styles.sentEdge,
               isOwn && isFailed && styles.failed,
             ]}
           >
@@ -235,7 +237,11 @@ export default function MessageBubble({
               !isFailed && (
                 <LinearGradient
                   colors={theme.gradients.chat}
-                  style={StyleSheet.absoluteFill}
+                  style={[
+                    StyleSheet.absoluteFill,
+                    styles.bubbleShape,
+                    styles.bubbleOwn,
+                  ]}
                   pointerEvents="none"
                 />
               )
@@ -243,7 +249,11 @@ export default function MessageBubble({
               <GlassSurface
                 level={2}
                 noBlur
-                style={StyleSheet.absoluteFill}
+                style={[
+                  StyleSheet.absoluteFill,
+                  styles.bubbleShape,
+                  styles.bubbleOther,
+                ]}
                 pointerEvents="none"
               />
             )}
@@ -484,8 +494,9 @@ const createStyles = (theme: Theme) =>
       overflow: 'hidden',
       paddingHorizontal: 14,
       paddingVertical: 10,
-      borderRadius: 20,
     },
+    bubbleShape: { borderRadius: 20 },
+    sentEdge: { borderWidth: 1, borderColor: theme.glassLevels[2].border },
     bubbleOwn: { borderBottomRightRadius: 5 },
     bubbleOther: { borderBottomLeftRadius: 5 },
     failed: { backgroundColor: theme.colors.error },
