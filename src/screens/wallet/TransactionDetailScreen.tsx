@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
-import { GlassButton } from '@/components/common/GlassButton';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
