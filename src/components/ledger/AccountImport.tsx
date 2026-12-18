@@ -1,4 +1,5 @@
 import React, { ReactNode } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -64,7 +65,7 @@ const RangeControls: React.FC<RangeControlsProps> = ({
   };
 
   return (
-    <View style={styles.rangeContainer}>
+    <GlassSurface level={2} style={styles.rangeContainer}>
       <View style={styles.rangeControl}>
         <Text style={styles.rangeLabel}>Start Index</Text>
         <View style={styles.rangeButtons}>
@@ -126,12 +127,12 @@ const RangeControls: React.FC<RangeControlsProps> = ({
         accessibilityState={{ disabled: isScanning, busy: isScanning }}
       >
         {isScanning ? (
-          <ActivityIndicator size="small" color={colors.buttonText} />
+          <ActivityIndicator size="small" color={colors.card} />
         ) : (
           <Text style={styles.scanButtonText}>Scan Accounts</Text>
         )}
       </TouchableOpacity>
-    </View>
+    </GlassSurface>
   );
 };
 
@@ -166,79 +167,79 @@ const LedgerAccountList: React.FC<LedgerAccountListProps> = ({
         const isSelected = selectedIndexes.has(item.derivationIndex);
         const isImported = item.existsInWallet;
         return (
-          <TouchableOpacity
-            style={[
-              styles.accountRow,
-              isSelected && styles.accountRowSelected,
-              isImported && styles.accountRowImported,
-            ]}
-            onPress={() => {
-              if (isImported) {
+          <GlassSurface level={2} noBlur style={styles.rowCard}>
+            <TouchableOpacity
+              style={[
+                styles.accountRow,
+                isSelected && styles.accountRowSelected,
+                isImported && styles.accountRowImported,
+              ]}
+              onPress={() => {
+                if (isImported) {
+                  onPreviewAccount?.(item);
+                  return;
+                }
+                onToggleSelect(item);
                 onPreviewAccount?.(item);
-                return;
+              }}
+              activeOpacity={0.8}
+              accessible
+              // An already-imported row is not a selectable checkbox — it is
+              // still actionable (it opens the account preview), so it must not
+              // be announced as disabled or a screen reader cannot activate it.
+              accessibilityRole={isImported ? 'button' : 'checkbox'}
+              accessibilityLabel={`Account number ${item.derivationIndex}, ${item.address}${
+                isImported ? ', already imported' : ''
+              }`}
+              accessibilityHint={isImported ? 'Opens this account' : undefined}
+              accessibilityState={
+                isImported ? undefined : { checked: isSelected }
               }
-              onToggleSelect(item);
-              onPreviewAccount?.(item);
-            }}
-            activeOpacity={0.8}
-            accessible
-            // An already-imported row is not a selectable checkbox — it is
-            // still actionable (it opens the account preview), so it must not
-            // be announced as disabled or a screen reader cannot activate it.
-            accessibilityRole={isImported ? 'button' : 'checkbox'}
-            accessibilityLabel={`Account number ${item.derivationIndex}, ${item.address}${
-              isImported ? ', already imported' : ''
-            }`}
-            accessibilityHint={isImported ? 'Opens this account' : undefined}
-            accessibilityState={
-              isImported ? undefined : { checked: isSelected }
-            }
-          >
-            <View style={styles.accountRowLeft}>
-              <View
-                style={[
-                  styles.checkbox,
-                  isSelected && styles.checkboxChecked,
-                  isImported && styles.checkboxDisabled,
-                ]}
-              >
-                {isSelected && !isImported ? (
-                  <Ionicons
-                    name="checkmark"
-                    size={14}
-                    color={colors.buttonText}
-                  />
-                ) : null}
+            >
+              <View style={styles.accountRowLeft}>
+                <View
+                  style={[
+                    styles.checkbox,
+                    isSelected && styles.checkboxChecked,
+                    isImported && styles.checkboxDisabled,
+                  ]}
+                >
+                  {isSelected && !isImported ? (
+                    <Ionicons
+                      name="checkmark"
+                      size={14}
+                      color={colors.buttonText}
+                    />
+                  ) : null}
+                  {isImported ? (
+                    <Ionicons
+                      name="lock-closed"
+                      size={14}
+                      color={colors.textMuted}
+                    />
+                  ) : null}
+                </View>
+                <View style={styles.accountInfo}>
+                  <Text style={styles.accountLabel}>
+                    Account #{item.derivationIndex}
+                  </Text>
+                  <Text style={styles.accountAddress}>{item.address}</Text>
+                  <Text style={styles.accountPath}>{item.derivationPath}</Text>
+                </View>
+              </View>
+              <View style={styles.accountRowRight}>
                 {isImported ? (
+                  <Text style={styles.importedBadge}>Imported</Text>
+                ) : (
                   <Ionicons
-                    name="lock-closed"
-                    size={14}
+                    name="chevron-forward"
+                    size={18}
                     color={colors.textMuted}
                   />
-                ) : null}
+                )}
               </View>
-              <View style={styles.accountInfo}>
-                <Text style={styles.accountLabel}>
-                  Account #{item.derivationIndex}
-                </Text>
-                <Text style={styles.accountAddress} numberOfLines={1}>
-                  {item.address}
-                </Text>
-                <Text style={styles.accountPath}>{item.derivationPath}</Text>
-              </View>
-            </View>
-            <View style={styles.accountRowRight}>
-              {isImported ? (
-                <Text style={styles.importedBadge}>Imported</Text>
-              ) : (
-                <Ionicons
-                  name="chevron-forward"
-                  size={18}
-                  color={colors.textMuted}
-                />
-              )}
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          </GlassSurface>
         );
       }}
       ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -247,12 +248,18 @@ const LedgerAccountList: React.FC<LedgerAccountListProps> = ({
       ListHeaderComponent={header ?? undefined}
       ListEmptyComponent={
         isEmpty ? (
-          <View style={styles.emptyContainer}>
+          <GlassSurface level={2} noBlur style={styles.emptyContainer}>
+            <Ionicons
+              name="wallet-outline"
+              size={28}
+              color={colors.primaryDark}
+              style={styles.emptyIcon}
+            />
             <Text style={styles.emptyTitle}>No accounts detected</Text>
             <Text style={styles.emptyDescription}>
               {emptyMessage || 'Adjust the derivation range and scan again.'}
             </Text>
-          </View>
+          </GlassSurface>
         ) : undefined
       }
       ListFooterComponent={
@@ -310,24 +317,23 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     importHeader: {
-      gap: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
     rangeContainer: {
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.sm,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.lg,
-      backgroundColor: theme.colors.card,
       gap: theme.spacing.md,
     },
     rangeControl: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     rangeLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     rangeButtons: {
@@ -336,42 +342,57 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     rangeButton: {
-      width: 32,
-      height: 32,
-      borderRadius: 16,
-      backgroundColor: theme.colors.surface,
+      width: 44,
+      height: 44,
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderColor: theme.glassLevels[2].border,
       alignItems: 'center',
       justifyContent: 'center',
       borderWidth: 1,
-      borderColor: theme.colors.borderLight,
     },
     rangeValue: {
-      width: 36,
+      minWidth: 36,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
       fontWeight: '600',
       color: theme.colors.text,
     },
     scanButton: {
+      minHeight: 48,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
+      ...theme.glowShadows.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       paddingVertical: theme.spacing.md,
       alignItems: 'center',
     },
     scanButtonDisabled: {
-      opacity: 0.6,
+      backgroundColor: theme.colors.textMuted,
+      shadowOpacity: 0,
+      elevation: 0,
     },
     scanButtonText: {
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.buttonText,
       fontWeight: '600',
     },
     emptyContainer: {
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.xl,
       paddingHorizontal: theme.spacing.lg,
     },
+    emptyIcon: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+      marginBottom: theme.spacing.sm,
+    },
     emptyTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.xs,
@@ -379,45 +400,47 @@ const createStyles = (theme: Theme) =>
     emptyDescription: {
       textAlign: 'center',
       color: theme.colors.textSecondary,
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
     },
     list: {
       flex: 1,
     },
     listWrapper: {
       paddingBottom: theme.spacing.xl,
-      gap: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
     listHeader: {
-      gap: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
     listContent: {
       flexGrow: 1,
-      gap: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
     listContentEmpty: {
       flexGrow: 1,
       justifyContent: 'flex-start',
     },
+    rowCard: { borderRadius: theme.borderRadius.lg },
     accountRow: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
     },
     accountRowSelected: {
-      borderWidth: 1,
+      backgroundColor: theme.colors.primaryLight,
+      borderWidth: 2,
       borderColor: theme.colors.primary,
     },
-    accountRowImported: {
-      opacity: 0.6,
-    },
+    accountRowImported: { backgroundColor: theme.colors.disabled },
     accountRowLeft: {
+      flexBasis: 170,
+      flexGrow: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      flex: 1,
     },
     checkbox: {
       width: 24,
@@ -443,23 +466,23 @@ const createStyles = (theme: Theme) =>
       gap: 2,
     },
     accountLabel: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     accountAddress: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     accountPath: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     accountRowRight: {
       marginLeft: theme.spacing.md,
     },
     importedBadge: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     separator: {
@@ -470,7 +493,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     listFooterContainer: {
-      gap: theme.spacing.lg,
+      gap: theme.spacing.sm,
     },
   });
 

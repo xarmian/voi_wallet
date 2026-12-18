@@ -6,6 +6,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -595,12 +597,9 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
   }, [selectedDevice]);
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
-      <View style={styles.content}>
-        <View style={styles.headerRow}>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <GlassSurface level={3} style={styles.headerRow}>
           <TouchableOpacity
             onPress={() => {
               if (showAuthDiscovery) {
@@ -617,95 +616,104 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
           <Text style={styles.headerTitle}>
             {showAuthDiscovery ? 'Find Rekeyed Accounts' : 'Import from Ledger'}
           </Text>
-          <View style={{ width: 24 }} />
+          <View style={{ width: 44 }} />
+        </GlassSurface>
+
+        <View style={styles.content}>
+          {!showAuthDiscovery && (
+            <LedgerAccountImport
+              headerComponent={
+                <View style={styles.importHeader}>
+                  <GlassSurface
+                    level={2}
+                    style={{ borderRadius: theme.borderRadius.xl }}
+                  >
+                    <TouchableOpacity
+                      style={styles.deviceBanner}
+                      onPress={() => setConnectionModalVisible(true)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.deviceBannerTitle}>
+                          Ledger Device
+                        </Text>
+                        <Text style={styles.deviceBannerSubtitle}>
+                          {deviceSummary}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="swap-horizontal"
+                        size={20}
+                        color={colors.textMuted}
+                      />
+                    </TouchableOpacity>
+                  </GlassSurface>
+
+                  {statusMessage ? (
+                    <Text style={styles.statusMessage}>{statusMessage}</Text>
+                  ) : null}
+                </View>
+              }
+              footerComponent={
+                <LedgerAccountPreview
+                  account={previewAccount}
+                  device={selectedDevice}
+                  selectedCount={selectedCount}
+                  onVerifyAddress={handleVerifyAddress}
+                  onImportAccounts={handleImportAccounts}
+                  isVerifying={isVerifying}
+                  isImporting={isImporting}
+                  importDisabled={accounts.every(
+                    (account) => account.existsInWallet
+                  )}
+                  accountLabel={previewAccountLabel}
+                  onAccountLabelChange={
+                    previewAccount
+                      ? (value) =>
+                          handleAccountLabelChange(
+                            previewAccount.derivationIndex,
+                            value
+                          )
+                      : undefined
+                  }
+                />
+              }
+              range={{
+                startIndex,
+                count,
+                onChangeStart: updateStartIndex,
+                onChangeCount: updateCount,
+                onScan: handleScanAccounts,
+                isScanning,
+              }}
+              list={{
+                accounts,
+                selectedIndexes,
+                onToggleSelect: handleToggleAccount,
+                onPreviewAccount: handlePreviewAccount,
+                isScanning,
+              }}
+            />
+          )}
+
+          {showAuthDiscovery && (
+            <AuthAccountDiscovery
+              ledgerAccounts={importedLedgerAccounts}
+              onImportComplete={handleAuthDiscoveryComplete}
+              onSkip={handleSkipAuthDiscovery}
+              isVisible={showAuthDiscovery}
+            />
+          )}
         </View>
 
-        {!showAuthDiscovery && (
-          <LedgerAccountImport
-            headerComponent={
-              <View style={styles.importHeader}>
-                <TouchableOpacity
-                  style={styles.deviceBanner}
-                  onPress={() => setConnectionModalVisible(true)}
-                >
-                  <View>
-                    <Text style={styles.deviceBannerTitle}>Ledger Device</Text>
-                    <Text style={styles.deviceBannerSubtitle}>
-                      {deviceSummary}
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name="swap-horizontal"
-                    size={20}
-                    color={colors.textMuted}
-                  />
-                </TouchableOpacity>
-
-                {statusMessage ? (
-                  <Text style={styles.statusMessage}>{statusMessage}</Text>
-                ) : null}
-              </View>
-            }
-            footerComponent={
-              <LedgerAccountPreview
-                account={previewAccount}
-                device={selectedDevice}
-                selectedCount={selectedCount}
-                onVerifyAddress={handleVerifyAddress}
-                onImportAccounts={handleImportAccounts}
-                isVerifying={isVerifying}
-                isImporting={isImporting}
-                importDisabled={accounts.every(
-                  (account) => account.existsInWallet
-                )}
-                accountLabel={previewAccountLabel}
-                onAccountLabelChange={
-                  previewAccount
-                    ? (value) =>
-                        handleAccountLabelChange(
-                          previewAccount.derivationIndex,
-                          value
-                        )
-                    : undefined
-                }
-              />
-            }
-            range={{
-              startIndex,
-              count,
-              onChangeStart: updateStartIndex,
-              onChangeCount: updateCount,
-              onScan: handleScanAccounts,
-              isScanning,
-            }}
-            list={{
-              accounts,
-              selectedIndexes,
-              onToggleSelect: handleToggleAccount,
-              onPreviewAccount: handlePreviewAccount,
-              isScanning,
-            }}
-          />
-        )}
-
-        {showAuthDiscovery && (
-          <AuthAccountDiscovery
-            ledgerAccounts={importedLedgerAccounts}
-            onImportComplete={handleAuthDiscoveryComplete}
-            onSkip={handleSkipAuthDiscovery}
-            isVisible={showAuthDiscovery}
-          />
-        )}
-      </View>
-
-      <LedgerConnectionModal
-        visible={connectionModalVisible}
-        onClose={() => setConnectionModalVisible(false)}
-        onConnected={handleDeviceConnected}
-        onDisconnected={handleDeviceDisconnect}
-        initialDeviceId={selectedDevice?.id}
-      />
-    </SafeAreaView>
+        <LedgerConnectionModal
+          visible={connectionModalVisible}
+          onClose={() => setConnectionModalVisible(false)}
+          onConnected={handleDeviceConnected}
+          onDisconnected={handleDeviceDisconnect}
+          initialDeviceId={selectedDevice?.id}
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 };
 
@@ -715,53 +723,61 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     content: {
+      paddingHorizontal: theme.spacing.md,
+      gap: theme.spacing.sm,
       flex: 1,
-      padding: theme.spacing.sm,
-      gap: theme.spacing.lg,
-    },
-    importHeader: {
-      gap: theme.spacing.lg,
+      paddingVertical: theme.spacing.sm,
     },
     headerRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 10,
+      minHeight: 65,
     },
     backButton: {
-      width: 32,
-      height: 32,
+      height: 44,
+      width: 44,
+      borderRadius: theme.borderRadius.pill,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 16,
-      backgroundColor: theme.colors.card,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      backgroundColor: theme.glassLevels[1].fill,
     },
     headerTitle: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
+      textAlign: 'center',
+      flexShrink: 1,
+    },
+    importHeader: {
+      gap: theme.spacing.sm,
     },
     deviceBanner: {
       borderRadius: theme.borderRadius.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
       padding: theme.spacing.md,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
     },
     deviceBannerTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     deviceBannerSubtitle: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     statusMessage: {
-      fontSize: 13,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
   });

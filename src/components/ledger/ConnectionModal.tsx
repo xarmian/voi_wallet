@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { GlassButton } from '@/components/common/GlassButton';
 import {
   ActivityIndicator,
   Modal,
@@ -323,12 +324,12 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
           ) : null}
 
           <View style={styles.buttonRow}>
-            <TouchableOpacity
-              style={[styles.button, styles.secondaryButton]}
+            <GlassButton
+              variant="secondary"
+              label="Close"
+              style={styles.closeButton}
               onPress={onClose}
-            >
-              <Text style={styles.secondaryButtonText}>Close</Text>
-            </TouchableOpacity>
+            />
 
             {/*
             <TouchableOpacity
@@ -348,7 +349,9 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
               style={[
                 styles.button,
                 styles.primaryButton,
-                connectionDisabled && styles.buttonDisabled,
+                connectionDisabled &&
+                  !selectedDevice?.connected &&
+                  styles.buttonDisabled,
               ]}
               onPress={
                 selectedDevice?.connected ? disconnectDevice : connectToDevice
@@ -356,9 +359,15 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
               disabled={connectionDisabled && !selectedDevice?.connected}
             >
               {connectionStatus === 'connecting' ? (
-                <ActivityIndicator size="small" color={colors.buttonText} />
+                <ActivityIndicator size="small" color={colors.card} />
               ) : (
-                <Text style={styles.primaryButtonText}>
+                <Text
+                  style={[
+                    styles.primaryButtonText,
+                    connectionDisabled &&
+                      !selectedDevice?.connected && { color: colors.card },
+                  ]}
+                >
                   {selectedDevice?.connected
                     ? 'Disconnect'
                     : connectionButtonLabel}
@@ -380,15 +389,18 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
+      padding: theme.spacing.md,
       flex: 1,
       backgroundColor: theme.colors.overlay,
-      padding: theme.spacing.lg,
       justifyContent: 'center',
     },
     modalContainer: {
+      padding: theme.spacing.md,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
       backgroundColor: theme.colors.modalBackground,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.xl,
       ...theme.shadows.lg,
       maxHeight: '90%',
     },
@@ -398,13 +410,15 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     description: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: theme.spacing.sm,
       marginBottom: theme.spacing.lg,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     permissionBanner: {
+      borderLeftWidth: 3,
+      borderLeftColor: theme.colors.warning,
       backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
       padding: theme.spacing.md,
@@ -412,15 +426,17 @@ const createStyles = (theme: Theme) =>
     },
     permissionBannerText: {
       color: theme.colors.warning,
-      fontSize: 14,
-      lineHeight: 18,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
     },
     statusMessage: {
       marginTop: theme.spacing.md,
       color: theme.colors.textSecondary,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
     errorContainer: {
+      borderLeftWidth: 3,
+      borderLeftColor: theme.colors.error,
       marginTop: theme.spacing.md,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
@@ -428,7 +444,7 @@ const createStyles = (theme: Theme) =>
     },
     errorText: {
       color: theme.colors.error,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
     buttonRow: {
       flexDirection: 'row',
@@ -443,21 +459,19 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     primaryButton: {
+      minHeight: 48,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderTopWidth: 1,
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
     },
     primaryButtonText: {
+      fontSize: theme.typography.body.fontSize,
+      textAlign: 'center',
       color: theme.colors.buttonText,
       fontWeight: '600',
     },
-    secondaryButton: {
-      backgroundColor: theme.colors.card,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    secondaryButtonText: {
-      color: theme.colors.text,
-      fontWeight: '600',
-    },
+    closeButton: { flex: 1 },
     debugButton: {
       backgroundColor: theme.colors.background,
       borderWidth: 1,
@@ -467,10 +481,12 @@ const createStyles = (theme: Theme) =>
     debugButtonText: {
       color: theme.colors.primary,
       fontWeight: '500',
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
     },
     buttonDisabled: {
-      opacity: 0.6,
+      backgroundColor: theme.colors.textMuted,
+      elevation: 0,
+      shadowOpacity: 0,
     },
   });
 

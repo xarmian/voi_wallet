@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { View, Text, StyleSheet, TextInput, Switch } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { ScannedAccount } from '@/utils/accountQRParser';
@@ -68,7 +69,9 @@ export default function AccountImportItem({
     account.isValid && (!account.isDuplicate || account.isUpgrade);
 
   return (
-    <View
+    <GlassSurface
+      noBlur
+      level={2}
       style={[styles.container, !canBeSelected && styles.disabledContainer]}
     >
       {/* Main content row */}
@@ -148,11 +151,8 @@ export default function AccountImportItem({
               ? `${theme.colors.primary}80`
               : theme.colors.border,
           }}
-          thumbColor={
-            isSelected && canBeSelected
-              ? theme.colors.primary
-              : theme.colors.surface
-          }
+          thumbColor={theme.colors.buttonText}
+          style={{ minHeight: 44 }}
         />
       </View>
 
@@ -170,49 +170,42 @@ export default function AccountImportItem({
           />
         </View>
       )}
-    </View>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
+      marginBottom: theme.spacing.md,
       padding: theme.spacing.md,
-      marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
-    disabledContainer: {
-      backgroundColor: theme.colors.surface,
-      opacity: 0.7,
-    },
+    disabledContainer: { borderWidth: 1, borderColor: theme.colors.border },
     mainRow: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
     accountInfo: {
+      marginRight: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       flex: 1,
-      marginRight: theme.spacing.md,
     },
     disabledAvatar: {
       opacity: 0.5,
     },
-    accountDetails: {
-      marginLeft: theme.spacing.lg,
-      flex: 1,
-    },
+    accountDetails: { marginLeft: theme.spacing.sm, flex: 1 },
     addressRow: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 6,
     },
     address: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       fontFamily: 'monospace',
@@ -229,7 +222,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
     },
     typeText: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       marginLeft: theme.spacing.xs,
     },
@@ -238,7 +231,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     statusText: {
-      fontSize: 13,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       marginLeft: theme.spacing.xs,
       fontWeight: '500',
     },
@@ -249,18 +243,19 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.borderLight,
     },
     nameLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.textSecondary,
       marginBottom: theme.spacing.sm,
     },
     nameInput: {
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.colors.inputBorder,
       borderRadius: theme.borderRadius.md,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 10,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       backgroundColor: theme.colors.inputBackground,
     },

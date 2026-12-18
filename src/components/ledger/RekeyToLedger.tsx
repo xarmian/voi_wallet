@@ -5,6 +5,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { GlassButton } from '@/components/common/GlassButton';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -271,11 +273,14 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
 
   if (ledgerAccounts.length === 0) {
     return (
-      <View
-        style={[styles.emptyContainer, { borderColor: theme.colors.border }]}
-      >
+      <GlassSurface level={2} style={styles.emptyContainer}>
         <Ionicons
           name="hardware-chip-outline"
+          style={{
+            padding: theme.spacing.sm,
+            backgroundColor: theme.colors.primaryLight,
+            borderRadius: theme.borderRadius.lg,
+          }}
           size={32}
           color={colors.textSecondary}
         />
@@ -286,29 +291,18 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
           Import a Ledger account first, then rekey to it.
         </Text>
         {onImportLedgerAccounts ? (
-          <TouchableOpacity
-            style={[
-              styles.importButton,
-              { backgroundColor: theme.colors.primary },
-            ]}
+          <GlassButton
+            variant="primary"
+            label="Import from Ledger"
             onPress={onImportLedgerAccounts}
-          >
-            <Text
-              style={[
-                styles.importButtonText,
-                { color: theme.colors.buttonText },
-              ]}
-            >
-              Import from Ledger
-            </Text>
-          </TouchableOpacity>
+          />
         ) : null}
-      </View>
+      </GlassSurface>
     );
   }
 
   return (
-    <View style={[styles.container, { borderColor: theme.colors.border }]}>
+    <GlassSurface level={2} style={styles.container}>
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
           <Text style={[styles.title, { color: colors.text }]}>
@@ -318,18 +312,12 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
             Select the Ledger account that will control this address
           </Text>
         </View>
-        <TouchableOpacity
-          style={[
-            styles.connectButton,
-            { borderColor: theme.colors.borderLight },
-          ]}
+        <GlassButton
+          variant="secondary"
+          label="Connect Ledger"
+          icon="bluetooth"
           onPress={handleConnectPress}
-        >
-          <Ionicons name="bluetooth" size={16} color={colors.text} />
-          <Text style={[styles.connectButtonText, { color: colors.text }]}>
-            Connect Ledger
-          </Text>
-        </TouchableOpacity>
+        />
       </View>
 
       {connectedDevice ? (
@@ -348,7 +336,7 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
             <Text
               style={[
                 styles.deviceBannerTitle,
-                { color: theme.colors.primary },
+                { color: theme.colors.primaryDark },
               ]}
             >
               {connectedDevice.name || 'Ledger Device'}
@@ -393,7 +381,7 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
                   borderColor,
                   backgroundColor: isSelected
                     ? theme.colors.successLight
-                    : theme.colors.card,
+                    : theme.glassLevels[1].fill,
                 },
               ]}
               onPress={() => handleAccountPress(account)}
@@ -447,26 +435,24 @@ const RekeyToLedger: React.FC<RekeyToLedgerProps> = ({
         title="Connect Ledger"
         description="Connect the Ledger device that controls the selected account."
       />
-    </View>
+    </GlassSurface>
   );
 };
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
-      borderWidth: 1,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
+      padding: theme.spacing.md,
       gap: theme.spacing.lg,
     },
     headerRow: {
-      flexDirection: 'row',
+      flexDirection: 'column',
+      alignItems: 'stretch',
       justifyContent: 'space-between',
-      alignItems: 'flex-start',
       gap: theme.spacing.md,
     },
     titleGroup: {
-      flex: 1,
       gap: theme.spacing.xs,
     },
     title: {
@@ -474,20 +460,7 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     subtitle: {
-      fontSize: 13,
-    },
-    connectButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: theme.spacing.xs,
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: 1,
-    },
-    connectButtonText: {
-      fontSize: 13,
-      fontWeight: '500',
+      fontSize: theme.typography.body.fontSize,
     },
     deviceBanner: {
       flexDirection: 'row',
@@ -500,11 +473,11 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     deviceBannerTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     deviceBannerSubtitle: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
     },
     listContainer: {
       gap: theme.spacing.sm,
@@ -516,20 +489,23 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     accountHeader: {
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     accountLabel: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     accountAddress: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontFamily: 'monospace',
     },
     accountMeta: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
     },
     statusPill: {
       flexDirection: 'row',
@@ -541,7 +517,8 @@ const createStyles = (theme: Theme) =>
       alignSelf: 'flex-start',
     },
     statusText: {
-      fontSize: 12,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     loadingRow: {
@@ -551,7 +528,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.sm,
     },
     loadingText: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
     },
     intentBadge: {
       flexDirection: 'row',
@@ -564,33 +541,23 @@ const createStyles = (theme: Theme) =>
       borderRadius: 4,
     },
     intentText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
     },
     emptyContainer: {
-      borderWidth: 1,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
+      padding: theme.spacing.md,
       alignItems: 'center',
       gap: theme.spacing.md,
     },
     emptyTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       textAlign: 'center',
     },
     emptySubtitle: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       textAlign: 'center',
-    },
-    importButton: {
-      borderRadius: theme.borderRadius.lg,
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.sm,
-    },
-    importButtonText: {
-      fontSize: 14,
-      fontWeight: '600',
     },
   });
 
