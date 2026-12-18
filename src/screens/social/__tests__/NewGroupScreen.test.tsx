@@ -1,4 +1,5 @@
 import React from 'react';
+import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import algosdk from 'algosdk';
 import {
@@ -287,6 +288,7 @@ it.each([
   const props = view.mock.contexts.at(-1)!.props;
   expect(props.enabled).not.toBe(false);
   expect(props).toMatchObject({ behavior, keyboardVerticalOffset: 40 });
+  await expectTabKeyboardSpacer(110);
 });
 it('opens New group only from an empty search and checks pending again on focus', async () => {
   const v = await render(tree(NewMessageScreen));

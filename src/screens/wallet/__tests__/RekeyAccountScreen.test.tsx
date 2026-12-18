@@ -403,13 +403,9 @@ it.each(['android', 'ios'] as const)(
       </TabBarInsets>
     );
     await settle();
-    if (os === 'ios') {
-      expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
-        props: { behavior: 'padding' },
-      });
-    } else {
-      expect(avoidingView).not.toHaveBeenCalled();
-    }
+    expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
+      props: { behavior: os === 'ios' ? 'padding' : 'height' },
+    });
   }
 );
 

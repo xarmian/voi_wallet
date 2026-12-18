@@ -8,6 +8,7 @@ import React from 'react';
 import {
   Alert,
   DeviceEventEmitter,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
@@ -336,8 +337,8 @@ describe('primary action stays on screen', () => {
     'reserves only the visible tab bar below the footer on %s',
     async (os) => {
       jest.replaceProperty(Platform, 'OS', os);
-      mockInsets.bottom = 34;
-      const avoidingView = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+      jest.spyOn(Keyboard, 'isVisible').mockReturnValue(false);
+      mockInsets = { top: 40, bottom: 34, left: 0, right: 0 };
       const view = await render(
         <TabBarInsets bottom={34}>
           <CustomNetworkFormScreen />
@@ -353,19 +354,24 @@ describe('primary action stays on screen', () => {
       };
       const ios = os === 'ios';
       checkFooter(110);
+      // The window stays 800 points tall, even after the keyboard opens.
+      const form = view.root!;
+      await fireEvent(form, 'layout', {
+        persist: jest.fn(),
+        nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } },
+      });
       await act(async () => {
         DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {
-          endCoordinates: { height: 320, screenY: 480 },
+          endCoordinates: { height: ios ? 320 : 286, screenY: 480 },
         });
       });
-      checkFooter(ios ? 0 : 110);
-      if (ios) {
-        expect(avoidingView.mock.contexts.at(-1)).toMatchObject({
-          props: { behavior: 'padding' },
-        });
-      } else {
-        expect(avoidingView).not.toHaveBeenCalled();
-      }
+      checkFooter(0);
+      expect(form).toHaveStyle(
+        ios ? { paddingBottom: 320 } : { height: 480, flex: 0 }
+      );
+      expect(
+        within(scrollViewOf(view)).getByLabelText('Genesis hash')
+      ).toBeTruthy();
       await act(async () => {
         DeviceEventEmitter.emit(
           ios ? 'keyboardWillHide' : 'keyboardDidHide',
@@ -373,15 +379,25 @@ describe('primary action stays on screen', () => {
         );
       });
       checkFooter(110);
+      expect(form).toHaveStyle({ flex: 1 });
+      expect(StyleSheet.flatten(form.props.style).paddingBottom ?? 0).toBe(0);
     }
   );
 
-  it('outside a tab, the footer keeps the home-indicator inset', async () => {
-    mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
-    const view = await render(<CustomNetworkFormScreen />);
-    expect(footerPaddingBottom(view)).toBe(46);
-    expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({ height: 0 });
-  });
+  it.each(['android', 'ios'] as const)(
+    'outside tabs on %s the form keeps the home-indicator inset without keyboard avoidance',
+    async (os) => {
+      jest.replaceProperty(Platform, 'OS', os);
+      const avoidingView = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+      mockInsets.bottom = 34;
+      const view = await render(<CustomNetworkFormScreen />);
+      expect(avoidingView).not.toHaveBeenCalled();
+      expect(footerPaddingBottom(view)).toBe(46);
+      expect(view.getByTestId('tab-keyboard-spacer')).toHaveStyle({
+        height: 0,
+      });
+    }
+  );
 
   it('REGRESSION the active network shows no footer button', async () => {
     installCustomNetworks(

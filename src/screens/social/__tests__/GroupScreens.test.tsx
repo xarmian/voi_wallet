@@ -1,4 +1,5 @@
 import React from 'react';
+import { expectTabKeyboardSpacer } from '@/__tests__/fixtures/expectTabKeyboardSpacer';
 import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
@@ -433,6 +434,7 @@ it.each([
     const props = view.mock.contexts.at(-1)!.props;
     expect(props.enabled).not.toBe(false);
     expect(props).toMatchObject({ behavior, keyboardVerticalOffset: offset });
+    await expectTabKeyboardSpacer(110);
   }
 );
 it.each([

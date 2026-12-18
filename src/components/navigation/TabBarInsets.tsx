@@ -24,17 +24,17 @@ export function TabBarInsets({
   bottom,
   children,
 }: React.PropsWithChildren<{ bottom: number }>) {
-  // Android resizes the whole window, carrying the tab bar and FAB with it.
-  const [typing, setTyping] = useState(
-    () => Platform.OS === 'ios' && Keyboard.isVisible()
-  );
+  const [typing, setTyping] = useState(() => Keyboard.isVisible());
   useEffect(() => {
-    if (Platform.OS !== 'ios') return;
-    const show = Keyboard.addListener('keyboardWillShow', () =>
-      setTyping(true)
+    // Match KeyboardAvoidingView so the spacer disappears as the form moves.
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(
+      ios ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => setTyping(true)
     );
-    const hide = Keyboard.addListener('keyboardWillHide', () =>
-      setTyping(false)
+    const hide = Keyboard.addListener(
+      ios ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => setTyping(false)
     );
     return () => {
       show.remove();
@@ -57,16 +57,25 @@ export function TabBarKeyboardSpacer() {
   return <View testID="tab-keyboard-spacer" style={{ height }} />;
 }
 
-// Forms with fixed footers need local keyboard avoidance when iOS hides the bar.
-export function TabBarForm({ children }: React.PropsWithChildren) {
+// Keep the safe area and any bar spacer inside the full-screen frame so the
+// keyboard overlap is measured from the bottom edge, even on edge-to-edge Android.
+export function TabBarForm({
+  children,
+  edges = ['top'],
+}: React.PropsWithChildren<{
+  edges?: React.ComponentProps<typeof SafeAreaView>['edges'];
+}>) {
   const inTabs = useContext(Inset) !== undefined;
   const form = (
-    <SafeAreaView style={styles.fill} edges={['top']}>
+    <SafeAreaView style={styles.fill} edges={edges}>
       {children}
     </SafeAreaView>
   );
-  return Platform.OS === 'ios' && inTabs ? (
-    <KeyboardAvoidingView style={styles.fill} behavior="padding">
+  return inTabs ? (
+    <KeyboardAvoidingView
+      style={styles.fill}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    >
       {form}
     </KeyboardAvoidingView>
   ) : (

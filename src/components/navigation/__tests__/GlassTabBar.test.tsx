@@ -136,33 +136,42 @@ it.each(['android', 'ios'] as const)(
     expect(contentInset()).toBe(height);
 
     const ios = os === 'ios';
-    await act(async () => {
-      DeviceEventEmitter.emit(ios ? 'keyboardWillShow' : 'keyboardDidShow', {});
-    });
-    expect(contentInset()).toBe(ios ? 0 : height);
-    expect(screen.queryByTestId('glass-tab-bar')).toBe(ios ? null : bar);
-
-    await act(async () => {
-      DeviceEventEmitter.emit(ios ? 'keyboardWillHide' : 'keyboardDidHide', {});
-    });
+    const send = (event: string) =>
+      act(async () => {
+        DeviceEventEmitter.emit(event, {});
+      });
+    await send(ios ? 'keyboardDidShow' : 'keyboardWillShow');
     expect(contentInset()).toBe(height);
-    if (ios) expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
-    else expect(screen.getByTestId('glass-tab-bar')).toBe(bar);
+    expect(screen.getByTestId('glass-tab-bar')).toBe(bar);
+
+    await send(ios ? 'keyboardWillShow' : 'keyboardDidShow');
+    expect(contentInset()).toBe(0);
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+
+    await send(ios ? 'keyboardDidHide' : 'keyboardWillHide');
+    expect(contentInset()).toBe(0);
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+
+    await send(ios ? 'keyboardWillHide' : 'keyboardDidHide');
+    expect(contentInset()).toBe(height);
+    expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
   }
 );
 
-it('ignores an already visible Android keyboard without subscribing', async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
-  jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
-  const listen = jest.spyOn(Keyboard, 'addListener');
-  await render(
-    <TabBarInsets bottom={bottom}>
-      <TabScreen />
-    </TabBarInsets>
-  );
-  expect(screen.getByTestId('glass-tab-bar')).toBeTruthy();
-  expect(listen).not.toHaveBeenCalled();
-});
+it.each(['android', 'ios'] as const)(
+  'starts without a bar when the keyboard is already visible on %s',
+  async (os) => {
+    jest.replaceProperty(Platform, 'OS', os);
+    jest.spyOn(Keyboard, 'isVisible').mockReturnValue(true);
+    await render(
+      <TabBarInsets bottom={bottom}>
+        <TabScreen />
+      </TabBarInsets>
+    );
+    expect(screen.queryByTestId('glass-tab-bar')).toBeNull();
+    expect(screen.getByTestId('content').props.style).toBeUndefined();
+  }
+);
 
 it('fits the enlarged label below a 24-point icon', () => {
   const lineHeight = 11 * TAB_LABEL_MAX_FONT_SIZE_MULTIPLIER * 1.25;
