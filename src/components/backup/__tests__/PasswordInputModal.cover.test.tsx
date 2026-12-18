@@ -1,3 +1,4 @@
+import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { fireEvent, render } from '@testing-library/react-native';
 
@@ -152,3 +153,44 @@ it('DEFECT: cover resets validation history', async () => {
   await view.rerender(tree());
   expect(view.queryByText('Please enter your backup password')).toBeNull();
 });
+
+it.each(['create', 'enter'] as const)(
+  'protects %s fields and handles both actions',
+  async (mode) => {
+    mockCovered = false;
+    const onConfirm = jest.fn(),
+      onCancel = jest.fn();
+    const element = (visible: boolean) => (
+      <PasswordInputModal
+        visible={visible}
+        mode={mode}
+        onConfirm={onConfirm}
+        onCancel={onCancel}
+      />
+    );
+    const view = await render(element(true));
+    const title =
+      mode === 'create' ? 'Create Backup Password' : 'Enter Backup Password';
+    expect(view.getByText(title)).toBeTruthy();
+    for (const label of mode === 'create'
+      ? ['Password', 'Confirm password']
+      : ['Password']) {
+      const field = view.getByPlaceholderText(label);
+      expectPrivacyProps(field.props, {
+        secureTextEntry: true,
+        autoCorrect: false,
+        autoCapitalize: 'none',
+        editable: true,
+      });
+      await fireEvent.changeText(field, 'test value');
+    }
+    await fireEvent.press(
+      view.getByText(mode === 'create' ? 'Create Backup' : 'Decrypt')
+    );
+    expect(onConfirm).toHaveBeenCalledWith('test value');
+    await fireEvent.press(view.getByText('Cancel'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    await view.rerender(element(false));
+    expect(view.queryByText(title)).toBeNull();
+  }
+);

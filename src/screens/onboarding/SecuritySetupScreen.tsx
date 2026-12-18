@@ -1,3 +1,6 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { LockTile } from '@/components/common/LockTile';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useWalletStore } from '@/store/walletStore';
 import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, Pressable, Alert, Switch } from 'react-native';
@@ -117,6 +120,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
   // AccountSecureStorage.setupPin and then updates hasPin.
   const { setupPin: authSetupPin } = useAuth();
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const [mode, setMode] = useState<SecretSource>('pin');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -853,7 +857,9 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
         onTouchStart={reportUserActivity}
       >
         <UniversalHeader
+          scrollY={scrollY}
           title="Security Setup"
+          largeTitle
           showBackButton={!submitting}
           onBackPress={() => {
             if (!submittingRef.current) navigation.goBack();
@@ -862,10 +868,15 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
           onAccountSelectorPress={() => {}}
         />
         <KeyboardAwareScrollView
+          scrollEventThrottle={16}
+          onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
         >
-          <Text style={[styles.subtitle, { color: theme.colors.textMuted }]}>
+          <LockTile />
+          <Text
+            style={[styles.subtitle, { color: theme.colors.textSecondary }]}
+          >
             {existingSecretSource
               ? existingSecretMessage(existingSecretSource)
               : addingAccount
@@ -879,7 +890,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       : 'Secure your wallet with a PIN and optional biometric authentication'}
           </Text>
 
-          <GlassCard variant="medium" style={styles.formCard}>
+          <GlassCard variant="medium" padding="md" style={styles.formCard}>
             {(source === 'create' || source === 'mnemonic') && (
               <GlassInput
                 label="Account Name (optional)"
@@ -1010,7 +1021,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                 )}
 
                 {biometricAvailable && (
-                  <View style={styles.biometricContainer}>
+                  <GlassSurface level={2} style={styles.biometricContainer}>
                     <View style={styles.biometricLeft}>
                       <View
                         style={[
@@ -1021,7 +1032,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                         <Ionicons
                           name="finger-print"
                           size={20}
-                          color={theme.colors.primary}
+                          color={theme.colors.primaryDark}
                         />
                       </View>
                       <Text
@@ -1034,6 +1045,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       </Text>
                     </View>
                     <Switch
+                      hitSlop={8}
                       value={biometricEnabled}
                       onValueChange={setBiometricEnabled}
                       trackColor={{
@@ -1042,7 +1054,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                       }}
                       thumbColor={theme.colors.buttonText}
                     />
-                  </View>
+                  </GlassSurface>
                 )}
               </>
             )}
@@ -1078,7 +1090,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               style={styles.forgotButton}
             >
               <Text
-                style={[styles.forgotText, { color: theme.colors.primary }]}
+                style={[styles.forgotText, { color: theme.colors.primaryDark }]}
               >
                 Forgot it? You can restore from a backup file instead.
               </Text>
@@ -1092,7 +1104,7 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
               style={styles.forgotButton}
             >
               <Text
-                style={[styles.forgotText, { color: theme.colors.primary }]}
+                style={[styles.forgotText, { color: theme.colors.primaryDark }]}
               >
                 I don&apos;t know it
               </Text>
@@ -1118,41 +1130,46 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.lg,
     },
     subtitle: {
+      marginTop: theme.spacing.md,
       fontSize: theme.typography.body.fontSize,
-      marginBottom: theme.spacing.xl,
+      marginBottom: theme.spacing.lg,
       textAlign: 'center',
       lineHeight: 22,
     },
     formCard: {
       borderRadius: theme.borderRadius.xxl,
-      marginBottom: theme.spacing.xl,
+      marginBottom: theme.spacing.lg,
       gap: theme.spacing.md,
     },
     modeToggle: {
       flexDirection: 'row',
       gap: theme.spacing.xs,
-      backgroundColor: theme.colors.glassBorder,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[1].border,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.xs,
     },
     modeOption: {
+      minHeight: 44,
+      justifyContent: 'center',
       flex: 1,
       paddingVertical: theme.spacing.sm,
       borderRadius: theme.borderRadius.md,
       alignItems: 'center',
     },
     modeOptionText: {
+      textAlign: 'center',
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     biometricContainer: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
       alignItems: 'center',
-      paddingTop: theme.spacing.md,
-      marginTop: theme.spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.glassBorder,
+      minHeight: 60,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: theme.spacing.sm,
+      paddingVertical: theme.spacing.sm,
     },
     biometricLeft: {
       flexDirection: 'row',
@@ -1165,10 +1182,10 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       alignItems: 'center',
       justifyContent: 'center',
-      marginRight: theme.spacing.md,
+      marginRight: theme.spacing.sm,
     },
     biometricLabel: {
-      fontSize: theme.typography.body.fontSize,
+      fontSize: theme.typography.bodySmall.fontSize,
       fontWeight: '500',
       flex: 1,
     },

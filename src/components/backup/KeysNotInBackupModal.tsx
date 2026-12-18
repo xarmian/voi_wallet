@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
   Modal,
@@ -55,7 +56,7 @@ export default function KeysNotInBackupModal({
       onRequestClose={() => {}}
     >
       <View style={styles.overlay}>
-        <View style={styles.card} accessibilityViewIsModal>
+        <GlassSurface level={3} style={styles.card} accessibilityViewIsModal>
           <Text style={styles.title}>{report.title}</Text>
           <ScrollView style={styles.scroll}>
             <BackupReportBlocks report={report} />
@@ -68,7 +69,7 @@ export default function KeysNotInBackupModal({
           >
             <Text style={styles.buttonText}>{report.acknowledgeText}</Text>
           </TouchableOpacity>
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -87,23 +88,26 @@ const createStyles = (theme: Theme) =>
       width: '100%',
       maxWidth: 420,
       maxHeight: '85%',
-      backgroundColor: theme.colors.modalBackground,
-      borderRadius: theme.borderRadius.xl,
+      borderRadius: theme.borderRadius.xxl,
       padding: theme.spacing.lg,
       ...theme.shadows.lg,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
     scroll: { maxHeight: 400, flexShrink: 1 },
     block: { marginBottom: theme.spacing.md },
-    row: { marginVertical: theme.spacing.sm },
+    row: {
+      paddingVertical: theme.spacing.sm,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+    },
     label: { fontSize: 14, fontWeight: '600', color: theme.colors.text },
     text: { fontSize: 14, lineHeight: 20, color: theme.colors.textSecondary },
     button: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
       padding: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,

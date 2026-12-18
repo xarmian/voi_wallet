@@ -274,7 +274,14 @@ export default function OldPinStep({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { marginBottom: theme.spacing.lg },
+    container: {
+      marginBottom: theme.spacing.lg,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.md,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].highlight,
+    },
     text: {
       fontSize: 15,
       color: theme.colors.text,
@@ -286,23 +293,26 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     input: {
+      backgroundColor: theme.glassLevels[1].fill,
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.colors.borderLight,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
     button: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       alignItems: 'center',
     },
     biometricButton: {
       marginTop: theme.spacing.md,
       padding: theme.spacing.md,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
       borderColor: theme.colors.primary,
       flexDirection: 'row',
@@ -310,11 +320,16 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     biometricText: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontWeight: '600',
       marginLeft: theme.spacing.sm,
     },
-    link: { marginTop: theme.spacing.md, alignItems: 'center' },
-    linkText: { color: theme.colors.primary },
+    link: {
+      marginTop: theme.spacing.md,
+      minHeight: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    linkText: { color: theme.colors.primaryDark },
     buttonText: { color: theme.colors.buttonText, fontWeight: '600' },
   });

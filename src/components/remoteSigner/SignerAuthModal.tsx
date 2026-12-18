@@ -1,3 +1,4 @@
+import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 /**
  * SignerAuthModal - Authentication modal for signer device signing
  *
@@ -283,7 +284,7 @@ export default function SignerAuthModal({
             i < pin.length && styles.pinDotFilled,
             {
               backgroundColor:
-                i < pin.length ? theme.colors.primary : theme.colors.border,
+                i < pin.length ? theme.colors.primaryDark : 'transparent',
             },
           ]}
         />
@@ -327,23 +328,23 @@ export default function SignerAuthModal({
   };
 
   const numberPad = (
-    <View style={styles.numberPad}>
+    <PinKeypad>
       {[
         ['1', '2', '3'],
         ['4', '5', '6'],
         ['7', '8', '9'],
         ['bio', '0', 'del'],
       ].map((row, rowIndex) => (
-        <View key={rowIndex} style={styles.numberRow}>
+        <View key={rowIndex} style={styles.keypadRow}>
           {row.map((key) => {
             if (key === 'bio') {
               if (!biometricAvailable) {
-                return <View key={key} style={styles.numberButton} />;
+                return <View key={key} style={styles.keypadButton} />;
               }
               return (
                 <TouchableOpacity
                   key={key}
-                  style={styles.numberButton}
+                  style={styles.keypadButton}
                   onPress={handleBiometricAuth}
                   disabled={isVerifying || isLocked}
                   accessibilityRole="button"
@@ -353,7 +354,9 @@ export default function SignerAuthModal({
                     name="finger-print"
                     size={28}
                     color={
-                      isLocked ? theme.colors.textMuted : theme.colors.primary
+                      isLocked
+                        ? theme.colors.textMuted
+                        : theme.colors.primaryDark
                     }
                   />
                 </TouchableOpacity>
@@ -364,7 +367,7 @@ export default function SignerAuthModal({
               return (
                 <TouchableOpacity
                   key={key}
-                  style={styles.numberButton}
+                  style={styles.keypadButton}
                   onPress={handleBackspace}
                   disabled={isVerifying || isLocked}
                   accessibilityRole="button"
@@ -384,13 +387,13 @@ export default function SignerAuthModal({
             return (
               <TouchableOpacity
                 key={key}
-                style={[styles.numberButton, styles.numberButtonWithBg]}
+                style={styles.keypadButton}
                 onPress={() => handleNumberPress(key)}
                 disabled={isVerifying || isLocked}
               >
                 <Text
                   style={[
-                    styles.numberText,
+                    styles.keypadButtonText,
                     (isVerifying || isLocked) && styles.numberTextDisabled,
                   ]}
                   maxFontSizeMultiplier={KEYPAD_DIGIT_MAX_FONT_SIZE_MULTIPLIER}
@@ -402,7 +405,7 @@ export default function SignerAuthModal({
           })}
         </View>
       ))}
-    </View>
+    </PinKeypad>
   );
 
   return (
@@ -437,8 +440,8 @@ export default function SignerAuthModal({
             <View style={styles.iconContainer}>
               <Ionicons
                 name="lock-closed-outline"
-                size={48}
-                color={theme.colors.primary}
+                size={36}
+                color={theme.colors.primaryDark}
               />
             </View>
 
@@ -466,15 +469,19 @@ export default function SignerAuthModal({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    ...pinStyles(theme),
     overlay: {
       flex: 1,
       backgroundColor: 'rgba(0, 0, 0, 0.5)',
       justifyContent: 'flex-end',
     },
     container: {
-      backgroundColor: theme.colors.surface,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
+      backgroundColor: theme.glassLevels[3].fill,
+      borderTopColor: theme.glassLevels[3].highlight,
+      borderTopWidth: 1,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      ...theme.shadows.lg,
       paddingBottom: Platform.OS === 'ios' ? 34 : 20,
     },
     header: {
@@ -488,12 +495,12 @@ const createStyles = (theme: Theme) =>
       borderBottomColor: theme.colors.border,
     },
     cancelButton: {
-      padding: 8,
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: theme.spacing.sm,
     },
-    cancelText: {
-      fontSize: 16,
-      color: theme.colors.primary,
-    },
+    cancelText: { ...theme.typography.body, color: theme.colors.primaryDark },
     title: {
       fontSize: 17,
       fontWeight: '600',
@@ -510,8 +517,8 @@ const createStyles = (theme: Theme) =>
     iconContainer: {
       width: 80,
       height: 80,
-      borderRadius: 40,
-      backgroundColor: theme.colors.primary + '15',
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.glassLevels[2].fill,
       justifyContent: 'center',
       alignItems: 'center',
       marginBottom: 16,
@@ -527,18 +534,8 @@ const createStyles = (theme: Theme) =>
     },
     pinDots: {
       flexDirection: 'row',
-      gap: 12,
+      gap: 20,
       marginBottom: 24,
-    },
-    pinDot: {
-      width: 14,
-      height: 14,
-      borderRadius: 7,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    pinDotFilled: {
-      borderWidth: 0,
     },
     passphraseContainer: {
       width: '100%',
@@ -554,7 +551,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       fontSize: 18,
       color: theme.colors.text,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[1].fill,
     },
     passphraseSubmit: {
       backgroundColor: theme.colors.primary,
@@ -575,30 +572,6 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
       textAlign: 'center',
       marginBottom: 16,
-    },
-    numberPad: {
-      width: '100%',
-      maxWidth: 300,
-      gap: 12,
-    },
-    numberRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-    },
-    numberButton: {
-      width: 80,
-      height: 60,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderRadius: 12,
-    },
-    numberButtonWithBg: {
-      backgroundColor: theme.colors.card,
-    },
-    numberText: {
-      fontSize: 28,
-      fontWeight: '500',
-      color: theme.colors.text,
     },
     numberTextDisabled: {
       color: theme.colors.textMuted,

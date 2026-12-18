@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
@@ -179,14 +181,18 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
 
   if (!permission) {
     return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      <CoastSafeArea
+        style={[
+          styles.container,
+          { justifyContent: 'center', padding: theme.spacing.md },
+        ]}
         edges={['top', 'bottom']}
       >
-        <View
+        <GlassSurface
+          level={2}
           style={[
             styles.permissionContainer,
-            { backgroundColor: theme.colors.background },
+            { borderRadius: theme.borderRadius.xl },
           ]}
         >
           <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -198,21 +204,25 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
           >
             Requesting camera permission...
           </Text>
-        </View>
-      </SafeAreaView>
+        </GlassSurface>
+      </CoastSafeArea>
     );
   }
 
   if (!permission.granted) {
     return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
+      <CoastSafeArea
+        style={[
+          styles.container,
+          { justifyContent: 'center', padding: theme.spacing.md },
+        ]}
         edges={['top', 'bottom']}
       >
-        <View
+        <GlassSurface
+          level={2}
           style={[
             styles.permissionContainer,
-            { backgroundColor: theme.colors.background },
+            { borderRadius: theme.borderRadius.xl },
           ]}
         >
           <Ionicons
@@ -242,7 +252,7 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
             <Text
               style={[
                 styles.permissionButtonText,
-                { color: theme.colors.background },
+                { color: theme.colors.buttonText },
               ]}
             >
               Grant Permission
@@ -258,8 +268,8 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
               Cancel
             </Text>
           </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+        </GlassSurface>
+      </CoastSafeArea>
     );
   }
 
@@ -347,7 +357,13 @@ export default function QRAccountImportScreen({ navigation, route }: Props) {
       <View
         style={[
           styles.instructionsContainer,
-          { backgroundColor: theme.colors.card },
+          {
+            backgroundColor: theme.glassLevels[3].fill,
+            borderTopLeftRadius: theme.borderRadius.xl,
+            borderTopRightRadius: theme.borderRadius.xl,
+            borderTopColor: theme.glassLevels[3].highlight,
+            borderTopWidth: 1,
+          },
         ]}
       >
         <Ionicons
@@ -403,10 +419,10 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   permissionContainer: {
-    flex: 1,
+    paddingVertical: 32,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 40,
+    paddingHorizontal: 24,
   },
   permissionText: {
     fontSize: 16,
@@ -426,19 +442,17 @@ const styles = StyleSheet.create({
     marginBottom: 32,
   },
   permissionButton: {
+    minHeight: 48,
     paddingHorizontal: 32,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 18,
     marginBottom: 16,
   },
   permissionButtonText: {
     fontSize: 16,
     fontWeight: '600',
   },
-  cancelButton: {
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-  },
+  cancelButton: { minHeight: 44, paddingHorizontal: 32, paddingVertical: 12 },
   cancelButtonText: {
     fontSize: 16,
   },

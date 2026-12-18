@@ -238,18 +238,9 @@ it('blockedPinAttemptClearsDigits', async () => {
       await fireEvent.press(view.getByText(digit));
   };
   await enter();
-  const dots: any[] = [];
-  const visit = (node: any) => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-      return;
-    }
-    if (Array.isArray(node.props?.style) && node.props.style.length === 2)
-      dots.push(node);
-    node.children?.forEach(visit);
-  };
-  visit(view.toJSON());
+  const dots = view
+    .getByTestId('pin-dots')
+    .children.filter((node) => typeof node !== 'string');
   expect(dots).toHaveLength(6);
   expect(dots.filter((node) => node.props.style[1] !== null)).toHaveLength(0);
   expect(mockUnlock).not.toHaveBeenCalled();

@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 /**
  * VerifyBackupScreen — lets a user confirm an existing account's recovery
  * phrase after the fact, clearing the Home un-backed-up warning (TASK-45).
@@ -49,6 +51,7 @@ export default function VerifyBackupScreen() {
   const route = useRoute();
   const { accountAddress } = (route.params as RouteParams) ?? {};
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
 
   // The phrase is rendered on this screen, so block screenshots/recordings.
   useSecureScreen();
@@ -217,6 +220,7 @@ export default function VerifyBackupScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Confirm Recovery Phrase"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -224,6 +228,8 @@ export default function VerifyBackupScreen() {
           onAccountSelectorPress={() => {}}
         />
         <KeyboardAwareScrollView
+          scrollEventThrottle={16}
+          onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
@@ -244,12 +250,14 @@ export default function VerifyBackupScreen() {
               </Text>
             </View>
           ) : (
-            <MnemonicVerification
-              mnemonic={mnemonic}
-              onVerified={handleVerified}
-              onFailed={handleFailed}
-              testIDPrefix="verify-backup"
-            />
+            <GlassSurface level={2} style={styles.quiz}>
+              <MnemonicVerification
+                mnemonic={mnemonic}
+                onVerified={handleVerified}
+                onFailed={handleFailed}
+                testIDPrefix="verify-backup"
+              />
+            </GlassSurface>
           )}
         </KeyboardAwareScrollView>
       </SafeAreaView>
@@ -259,6 +267,7 @@ export default function VerifyBackupScreen() {
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    quiz: { padding: theme.spacing.md, borderRadius: theme.borderRadius.xl },
     container: {
       flex: 1,
     },
@@ -270,6 +279,8 @@ const createStyles = (theme: Theme) =>
       paddingBottom: 100,
     },
     centered: {
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.glassLevels[2].fill,
       alignItems: 'center',
       justifyContent: 'center',
       paddingVertical: theme.spacing.xxl,

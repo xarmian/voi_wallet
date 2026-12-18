@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import { useWalletStore } from '@/store/walletStore';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
@@ -9,7 +11,7 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -285,17 +287,36 @@ export default function AccountImportPreviewScreen({
   };
 
   const renderAccount = ({ item }: { item: ScannedAccount }) => (
-    <AccountImportItem
-      account={item}
-      isSelected={selectedAccountIds.has(item.id)}
-      onToggleSelection={handleToggleSelection}
-      onNameChange={handleNameChange}
-    />
+    <GlassSurface
+      level={2}
+      noBlur
+      style={{
+        borderRadius: theme.borderRadius.xl,
+        padding: theme.spacing.sm,
+        marginBottom: theme.spacing.md,
+      }}
+    >
+      <View style={{ marginBottom: -theme.spacing.lg }}>
+        <AccountImportItem
+          account={item}
+          isSelected={selectedAccountIds.has(item.id)}
+          onToggleSelection={handleToggleSelection}
+          onNameChange={handleNameChange}
+        />
+      </View>
+    </GlassSurface>
   );
 
   const renderHeader = () => (
     <View
-      style={[styles.summaryContainer, { backgroundColor: theme.colors.card }]}
+      style={[
+        styles.summaryContainer,
+        {
+          backgroundColor: theme.glassLevels[2].fill,
+          borderWidth: 1,
+          borderColor: theme.glassLevels[2].highlight,
+        },
+      ]}
     >
       <Text style={[styles.summaryTitle, { color: theme.colors.text }]}>
         Review Accounts
@@ -367,22 +388,25 @@ export default function AccountImportPreviewScreen({
   const renderFooter = () => <View style={styles.footerSpacing} />;
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top', 'bottom']}
-    >
+    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
       {/* Header */}
       <View
         style={[
           styles.header,
           {
-            backgroundColor: theme.colors.card,
+            backgroundColor: theme.glassLevels[2].fill,
             borderBottomColor: theme.colors.border,
           },
         ]}
       >
         <TouchableOpacity
-          style={styles.backButton}
+          style={[
+            styles.backButton,
+            {
+              backgroundColor: theme.glassLevels[2].fill,
+              borderRadius: theme.borderRadius.pill,
+            },
+          ]}
           onPress={handleClose}
           accessibilityRole="button"
           accessibilityLabel="Go back"
@@ -411,7 +435,7 @@ export default function AccountImportPreviewScreen({
         style={[
           styles.bottomBar,
           {
-            backgroundColor: theme.colors.card,
+            backgroundColor: theme.glassLevels[2].fill,
             borderTopColor: theme.colors.border,
           },
         ]}
@@ -471,7 +495,7 @@ export default function AccountImportPreviewScreen({
           )}
         </TouchableOpacity>
       </View>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -488,20 +512,23 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   backButton: {
-    padding: 4,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
   },
   headerSpacer: {
-    width: 32,
+    width: 44,
   },
   listContent: {
     paddingHorizontal: 20,
   },
   summaryContainer: {
-    borderRadius: 12,
+    borderRadius: 26,
     padding: 20,
     marginVertical: 20,
     alignItems: 'center',
@@ -520,7 +547,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 13,
     marginBottom: 16,
   },
   warningText: {
@@ -571,11 +598,13 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   importButton: {
+    minHeight: 52,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 13,
   },
   importButtonText: {
     fontSize: 16,

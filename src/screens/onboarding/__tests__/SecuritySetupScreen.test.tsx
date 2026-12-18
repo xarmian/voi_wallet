@@ -15,6 +15,7 @@
  * SECURITY NOTE: obviously-fake phrase only; wallet/secure services are mocked.
  */
 
+import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { render, fireEvent, act, waitFor } from '@testing-library/react-native';
 
@@ -1992,3 +1993,65 @@ describe('create retry retains the verified draft', () => {
     }
   );
 });
+
+it.each(['new', 'pin', 'passphrase'] as const)(
+  'protects the %s setup fields',
+  async (kind) => {
+    const input = jest
+      .spyOn(
+        jest.requireMock<typeof import('@/components/common/GlassInput')>(
+          '@/components/common/GlassInput'
+        ),
+        'GlassInput'
+      )
+      .mockImplementation(
+        jest.requireActual('@/components/common/GlassInput').GlassInput
+      );
+    try {
+      if (kind !== 'new') {
+        jest.mocked(AccountSecureStorage.hasPinStrict).mockResolvedValue(true);
+        jest
+          .mocked(AccountSecureStorage.hasPinWrappedQuarantinedKeyStrict)
+          .mockResolvedValue(true);
+        jest
+          .mocked(AccountSecureStorage.getCredentialSource)
+          .mockResolvedValue(kind);
+      }
+      const { screen } = await renderScreen({
+        source: 'create',
+        mnemonicSecretId: storeMnemonicSecret(FAKE_MNEMONIC),
+      });
+      if (kind !== 'new') await screen.findByText(/already has a/);
+      const pin = {
+        secureTextEntry: true,
+        keyboardType: 'numeric' as const,
+        maxLength: 6,
+      };
+      const phrase = {
+        secureTextEntry: true,
+        autoCorrect: false,
+        autoCapitalize: 'none' as const,
+      };
+      if (kind !== 'passphrase')
+        expectPrivacyProps(screen.getByPlaceholderText('Enter PIN').props, pin);
+      if (kind === 'new') {
+        expectPrivacyProps(
+          screen.getByPlaceholderText('Confirm PIN').props,
+          pin
+        );
+        await fireEvent.press(screen.getByText('Passphrase'));
+        expectPrivacyProps(
+          screen.getByPlaceholderText('Confirm passphrase').props,
+          phrase
+        );
+      }
+      if (kind !== 'pin')
+        expectPrivacyProps(
+          screen.getByPlaceholderText('Enter passphrase').props,
+          phrase
+        );
+    } finally {
+      input.mockRestore();
+    }
+  }
+);

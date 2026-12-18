@@ -1,3 +1,5 @@
+import { useMotion } from '@/hooks/useMotion';
+import { CoastBackdrop } from '@/components/common/CoastBackdrop';
 import React, { useCallback } from 'react';
 import {
   View,
@@ -23,7 +25,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import RemovedAccountNoticeHost from '@/components/account/RemovedAccountNoticeHost';
 import FoundAccountsOnboardingNotice from '@/components/account/FoundAccountsOnboardingNotice';
 import { springConfigs, getStaggerDelay } from '@/utils/animations';
@@ -50,6 +52,9 @@ function OptionCardWithAnimation({
   styles,
   index,
 }: OptionCardWithAnimationProps) {
+  const { reduced } = useMotion();
+  const primary = index === 0;
+  const ink = primary ? theme.colors.buttonText : theme.colors.text;
   const scale = useSharedValue(1);
   const opacity = useSharedValue(0);
   const translateY = useSharedValue(20);
@@ -63,8 +68,10 @@ function OptionCardWithAnimation({
   }, [scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }, { translateY: translateY.value }],
-    opacity: opacity.value,
+    transform: reduced
+      ? []
+      : [{ scale: scale.value }, { translateY: translateY.value }],
+    opacity: reduced ? 1 : opacity.value,
   }));
 
   // Trigger entrance animation on mount with staggered delay
@@ -84,24 +91,33 @@ function OptionCardWithAnimation({
       onPress={onPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={animatedStyle}
+      style={[primary && theme.glowShadows.md, animatedStyle]}
     >
-      <GlassCard variant="medium">
-        <View style={styles.optionButton}>
+      <GlassSurface level={2} noBlur style={styles.optionCard}>
+        <View style={[styles.optionButton, primary && styles.primaryOption]}>
           <View
             style={[
               styles.optionIcon,
-              { backgroundColor: `${theme.colors.primary}15` },
+              {
+                backgroundColor: primary
+                  ? `${theme.colors.buttonText}24`
+                  : theme.colors.primaryLight,
+              },
             ]}
           >
-            <Ionicons name={icon} size={24} color={theme.colors.primary} />
+            <Ionicons
+              name={icon}
+              size={24}
+              color={primary ? ink : theme.colors.primaryDark}
+            />
           </View>
           <View style={styles.optionContent}>
-            <Text style={[styles.optionTitle, { color: theme.colors.text }]}>
-              {title}
-            </Text>
+            <Text style={[styles.optionTitle, { color: ink }]}>{title}</Text>
             <Text
-              style={[styles.optionSubtitle, { color: theme.colors.textMuted }]}
+              style={[
+                styles.optionSubtitle,
+                { color: primary ? ink : theme.colors.textSecondary },
+              ]}
             >
               {subtitle}
             </Text>
@@ -110,11 +126,11 @@ function OptionCardWithAnimation({
             <Ionicons
               name="chevron-forward"
               size={20}
-              color={theme.colors.textMuted}
+              color={primary ? ink : theme.colors.textMuted}
             />
           </View>
         </View>
-      </GlassCard>
+      </GlassSurface>
     </AnimatedPressable>
   );
 }
@@ -135,14 +151,15 @@ export default function OnboardingScreen({ navigation }: Props) {
   const styles = useThemedStyles(createStyles);
   const enlarged = useEnlargedText();
   const { width } = useWindowDimensions();
+  const { reduced } = useMotion();
 
   // Header entrance animation
   const headerOpacity = useSharedValue(0);
   const headerTranslateY = useSharedValue(-20);
 
   const headerAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: headerOpacity.value,
-    transform: [{ translateY: headerTranslateY.value }],
+    opacity: reduced ? 1 : headerOpacity.value,
+    transform: reduced ? [] : [{ translateY: headerTranslateY.value }],
   }));
 
   React.useEffect(() => {
@@ -204,6 +221,16 @@ export default function OnboardingScreen({ navigation }: Props) {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
+          <View
+            testID="welcome-scene"
+            pointerEvents="none"
+            accessibilityElementsHidden
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.scene, enlarged && styles.smallScene]}
+          >
+            <CoastBackdrop variant="wide" fit="slice" />
+          </View>
           <Animated.View style={[styles.header, headerAnimatedStyle]}>
             <Text
               style={[styles.title, { color: theme.colors.text }]}
@@ -219,7 +246,9 @@ export default function OnboardingScreen({ navigation }: Props) {
             >
               {WELCOME_TITLE}
             </Text>
-            <Text style={[styles.subtitle, { color: theme.colors.textMuted }]}>
+            <Text
+              style={[styles.subtitle, { color: theme.colors.textSecondary }]}
+            >
               Your secure gateway to the Voi Network. Choose how you want to get
               started.
             </Text>
@@ -269,7 +298,10 @@ export default function OnboardingScreen({ navigation }: Props) {
               style={styles.restoreButton}
             >
               <Text
-                style={[styles.restoreText, { color: theme.colors.primary }]}
+                style={[
+                  styles.restoreText,
+                  { color: theme.colors.primaryDark },
+                ]}
               >
                 or restore from backup
               </Text>
@@ -288,20 +320,29 @@ const createStyles = (theme: Theme) =>
     },
     content: {
       flexGrow: 1,
-      justifyContent: 'center',
       padding: theme.spacing.lg,
+      paddingTop: theme.spacing.sm,
       paddingBottom: theme.spacing.xxl,
     },
+    scene: {
+      alignSelf: 'center',
+      width: '100%',
+      maxWidth: 340,
+      height: 256,
+      marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+      overflow: 'hidden',
+    },
+    smallScene: { maxWidth: 132, height: 100 },
+    optionCard: { borderRadius: theme.borderRadius.lg },
     header: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
+      marginBottom: theme.spacing.lg,
     },
     title: {
-      fontSize: theme.typography.display.fontSize,
-      fontWeight: '700',
+      ...theme.typography.heading1,
       marginBottom: theme.spacing.sm,
       textAlign: 'center',
-      letterSpacing: theme.typography.display.letterSpacing,
     },
     subtitle: {
       fontSize: theme.typography.body.fontSize,
@@ -309,12 +350,18 @@ const createStyles = (theme: Theme) =>
       lineHeight: 24,
     },
     optionsContainer: {
-      gap: theme.spacing.md,
+      gap: 10,
     },
     optionButton: {
+      padding: theme.spacing.md,
       flexDirection: 'row',
-      alignItems: 'flex-start',
-      borderRadius: theme.borderRadius.xl,
+      alignItems: 'center',
+      borderRadius: theme.borderRadius.lg,
+    },
+    primaryOption: {
+      backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.glassLevels[1].highlight,
     },
     optionIcon: {
       width: 44,
@@ -330,7 +377,7 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     optionTitle: {
-      fontSize: theme.typography.body.fontSize,
+      ...theme.typography.heading3,
       fontWeight: '600',
       marginBottom: 4,
     },
@@ -355,6 +402,8 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.bodySmall.fontSize,
     },
     restoreButton: {
+      minHeight: 44,
+      justifyContent: 'center',
       paddingVertical: theme.spacing.sm,
     },
     restoreText: {

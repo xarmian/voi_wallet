@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
@@ -125,7 +126,7 @@ export default function PasswordInputModal({
           contentContainerStyle={styles.keyboardScrollContainer}
           extraScrollHeight={50}
         >
-          <View style={styles.modal}>
+          <GlassSurface level={3} style={styles.modal}>
             <Text style={styles.title}>
               {title ||
                 (mode === 'create'
@@ -295,7 +296,7 @@ export default function PasswordInputModal({
                 )}
               </TouchableOpacity>
             </View>
-          </View>
+          </GlassSurface>
         </KeyboardAwareScrollView>
       </View>
     </Modal>
@@ -314,15 +315,13 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.lg,
     },
     modal: {
-      backgroundColor: theme.colors.modalBackground,
-      borderRadius: theme.borderRadius.xl,
+      borderRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 28,
       ...theme.shadows.lg,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
     },
@@ -356,7 +355,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.md,
     },
     input: {
-      backgroundColor: theme.colors.inputBackground,
+      backgroundColor: theme.glassLevels[1].fill,
       borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
       borderColor: theme.colors.inputBorder,
@@ -370,8 +369,11 @@ const createStyles = (theme: Theme) =>
       borderColor: theme.colors.error,
     },
     eyeButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
       position: 'absolute',
-      right: theme.spacing.md,
+      right: theme.spacing.xs,
       top: 0,
       bottom: 0,
       justifyContent: 'center',
@@ -404,20 +406,24 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     buttons: {
+      flexWrap: 'wrap',
+      rowGap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'flex-end',
       marginTop: theme.spacing.md,
     },
     button: {
+      minHeight: 48,
+      flexShrink: 1,
       minWidth: 96,
       paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.lg,
+      paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       alignItems: 'center',
       justifyContent: 'center',
     },
     cancelButton: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
       marginRight: theme.spacing.md,
     },
     cancelButtonText: {
@@ -426,9 +432,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     confirmButton: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
     },
     confirmButtonText: {
+      flexShrink: 1,
+      textAlign: 'center',
       color: theme.colors.buttonText,
       fontSize: 15,
       fontWeight: '600',

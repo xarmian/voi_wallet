@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
@@ -8,7 +10,7 @@ import {
   Alert,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { Ionicons } from '@/components/common/Ionicons';
 import * as Clipboard from 'expo-clipboard';
 import MnemonicDisplay from './MnemonicDisplay';
@@ -212,21 +214,25 @@ export default function MnemonicBackupFlow({
     // is a real failure (TASK-226). DR-12 still holds — a repeated word is
     // answerable at every one of its positions.
     return (
-      <SafeAreaView
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-        edges={['top']}
-      >
+      <CoastSafeArea style={styles.container} edges={['top']}>
         <View
           style={[
             styles.header,
             {
-              backgroundColor: theme.colors.card,
+              backgroundColor: theme.glassLevels[2].fill,
               borderBottomColor: theme.colors.border,
             },
           ]}
         >
           <TouchableOpacity
-            style={styles.backButton}
+            style={[
+              styles.backButton,
+              {
+                backgroundColor: theme.glassLevels[1].fill,
+                borderRadius: theme.borderRadius.pill,
+              },
+            ]}
+            hitSlop={4}
             accessibilityRole="button"
             accessibilityLabel="Back to recovery phrase"
             testID="backup-verification-back"
@@ -235,7 +241,7 @@ export default function MnemonicBackupFlow({
             <Ionicons
               name="arrow-back"
               size={24}
-              color={theme.colors.primary}
+              color={theme.colors.primaryDark}
             />
           </TouchableOpacity>
           <Text style={[styles.headerTitle, { color: theme.colors.text }]}>
@@ -248,17 +254,26 @@ export default function MnemonicBackupFlow({
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          <MnemonicVerification
-            mnemonic={mnemonic}
-            onVerified={handleVerified}
-            // TASK-226: too many wrong answers restarts the challenge; send the
-            // user back to the phrase instead of letting them grind guesses.
-            onFailed={() => setIsVerificationStep(false)}
-            onSkip={allowSkipVerification ? handleSkipVerification : undefined}
-            testIDPrefix="backup-verification"
-          />
+          <GlassSurface
+            level={2}
+            style={{
+              padding: theme.spacing.md,
+              borderRadius: theme.borderRadius.xl,
+            }}
+          >
+            <MnemonicVerification
+              mnemonic={mnemonic}
+              onVerified={handleVerified}
+              // Return to the phrase when the challenge restarts.
+              onFailed={() => setIsVerificationStep(false)}
+              onSkip={
+                allowSkipVerification ? handleSkipVerification : undefined
+              }
+              testIDPrefix="backup-verification"
+            />
+          </GlassSurface>
         </ScrollView>
-      </SafeAreaView>
+      </CoastSafeArea>
     );
   }
 
@@ -269,22 +284,26 @@ export default function MnemonicBackupFlow({
     styles.placeholder.width -
     (onBack ? 24 + 2 * styles.backButton.padding : 0);
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
+    <CoastSafeArea style={styles.container} edges={['top']}>
       <View
         style={[
           styles.header,
           {
-            backgroundColor: theme.colors.card,
+            backgroundColor: theme.glassLevels[2].fill,
             borderBottomColor: theme.colors.border,
           },
         ]}
       >
         {onBack && (
           <TouchableOpacity
-            style={styles.backButton}
+            style={[
+              styles.backButton,
+              {
+                backgroundColor: theme.glassLevels[1].fill,
+                borderRadius: theme.borderRadius.pill,
+              },
+            ]}
+            hitSlop={4}
             onPress={onBack}
             accessibilityRole="button"
             accessibilityLabel="Go back"
@@ -292,7 +311,7 @@ export default function MnemonicBackupFlow({
             <Ionicons
               name="arrow-back"
               size={24}
-              color={theme.colors.primary}
+              color={theme.colors.primaryDark}
             />
           </TouchableOpacity>
         )}
@@ -353,7 +372,7 @@ export default function MnemonicBackupFlow({
         <View
           style={[
             styles.securityTipsContainer,
-            { backgroundColor: theme.colors.card },
+            { backgroundColor: theme.glassLevels[2].fill },
           ]}
         >
           <Text
@@ -388,14 +407,14 @@ export default function MnemonicBackupFlow({
           accessibilityRole="button"
           style={[
             styles.continueButton,
-            { backgroundColor: theme.colors.success },
+            { backgroundColor: theme.colors.primary, ...theme.glowShadows.md },
           ]}
           onPress={handleContinue}
         >
           <Text
             style={[
               styles.continueButtonText,
-              { color: theme.colors.onSuccess },
+              { color: theme.colors.buttonText },
             ]}
           >
             {requireVerification
@@ -404,7 +423,7 @@ export default function MnemonicBackupFlow({
           </Text>
         </TouchableOpacity>
       </ScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
@@ -447,7 +466,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 15,
-    borderRadius: 10,
+    borderRadius: 18,
     marginTop: 20,
     marginBottom: 20,
     borderLeftWidth: 4,
@@ -459,7 +478,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   securityTipsContainer: {
-    borderRadius: 15,
+    borderRadius: 26,
     padding: 20,
     marginBottom: 30,
   },
@@ -476,7 +495,7 @@ const styles = StyleSheet.create({
   continueButton: {
     paddingVertical: 15,
     paddingHorizontal: 30,
-    borderRadius: 10,
+    borderRadius: 18,
     marginTop: 30,
   },
   continueButtonText: {

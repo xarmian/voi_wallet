@@ -1,4 +1,7 @@
 // Covers clearing a revealed phrase and ignoring pending mount authentication after cover.
+import { Alert, Share } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { useSecureScreen } from '@/hooks/useSecureScreen';
 import React from 'react';
 import { act, fireEvent, render } from '@testing-library/react-native';
 
@@ -114,3 +117,41 @@ it.each([true, false])(
     }
   }
 );
+
+it('guards the screen and gates copy and sharing behind reveal', async () => {
+  mockCovered = false;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const share = jest.spyOn(Share, 'share').mockResolvedValue({
+    action: Share.dismissedAction,
+    activityType: undefined,
+  });
+  const copy = jest.spyOn(Clipboard, 'setStringAsync').mockResolvedValue(true);
+  try {
+    const view = await render(<ShowRecoveryPhraseScreen />);
+    expect(useSecureScreen).toHaveBeenCalled();
+    expect(view.queryByText('Copy to Clipboard')).toBeNull();
+    await fireEvent.press(view.getByText('Reveal'));
+    await fireEvent.press(view.getByText('Copy to Clipboard'));
+    expect(copy).toHaveBeenCalledWith('synthetic-phrase');
+    expect(view.getByText('Copied!')).toBeTruthy();
+    await fireEvent.press(view.getByText('Share'));
+    expect(share).not.toHaveBeenCalled();
+    const warning = alert.mock.calls.find(
+      ([title]) => title === 'Security Warning'
+    );
+    await warning?.[2]
+      ?.find((button) => button.text === 'Share Anyway')
+      ?.onPress?.();
+    expect(share).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('synthetic-phrase'),
+      })
+    );
+    await fireEvent.press(view.getByText('Hide'));
+    expect(view.queryByText('Share')).toBeNull();
+  } finally {
+    copy.mockRestore();
+    share.mockRestore();
+    alert.mockRestore();
+  }
+});

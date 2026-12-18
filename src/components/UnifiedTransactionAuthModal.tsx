@@ -1,3 +1,4 @@
+import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import { isCovered } from '@/utils/lockCover';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -429,7 +430,7 @@ export default function UnifiedTransactionAuthModal({
               i < pin.length && styles.pinDotFilled,
               {
                 backgroundColor:
-                  i < pin.length ? theme.colors.primary : 'transparent',
+                  i < pin.length ? theme.colors.primaryDark : 'transparent',
               },
             ]}
           />
@@ -448,18 +449,18 @@ export default function UnifiedTransactionAuthModal({
     ];
 
     return (
-      <View style={styles.numberPad}>
+      <PinKeypad>
         {rows.map((row, rowIndex) => (
-          <View key={rowIndex} style={styles.numberRow}>
+          <View key={rowIndex} style={styles.keypadRow}>
             {row.map((key) => {
               if (key === 'bio') {
                 if (!authState.biometricAvailable) {
-                  return <View key={key} style={styles.numberButton} />;
+                  return <View key={key} style={styles.keypadButton} />;
                 }
                 return (
                   <TouchableOpacity
                     key={key}
-                    style={styles.numberButton}
+                    style={styles.keypadButton}
                     onPress={handleBiometricAuth}
                     disabled={
                       isVerifying ||
@@ -475,7 +476,7 @@ export default function UnifiedTransactionAuthModal({
                       color={
                         authState.isLocked
                           ? theme.colors.textMuted
-                          : theme.colors.primary
+                          : theme.colors.primaryDark
                       }
                     />
                   </TouchableOpacity>
@@ -486,7 +487,7 @@ export default function UnifiedTransactionAuthModal({
                 return (
                   <TouchableOpacity
                     key={key}
-                    style={styles.numberButton}
+                    style={styles.keypadButton}
                     onPress={handleBackspace}
                     disabled={
                       authState.isLocked || authState.state !== 'authenticating'
@@ -510,7 +511,7 @@ export default function UnifiedTransactionAuthModal({
               return (
                 <TouchableOpacity
                   key={key}
-                  style={[styles.numberButton, styles.numberButtonWithBg]}
+                  style={styles.keypadButton}
                   onPress={() => handleNumberPress(key)}
                   disabled={
                     authState.isLocked || authState.state !== 'authenticating'
@@ -518,7 +519,7 @@ export default function UnifiedTransactionAuthModal({
                 >
                   <Text
                     style={[
-                      styles.numberText,
+                      styles.keypadButtonText,
                       authState.isLocked && styles.numberTextDisabled,
                     ]}
                     maxFontSizeMultiplier={
@@ -532,7 +533,7 @@ export default function UnifiedTransactionAuthModal({
             })}
           </View>
         ))}
-      </View>
+      </PinKeypad>
     );
   };
 
@@ -1149,8 +1150,8 @@ export default function UnifiedTransactionAuthModal({
                 <View style={styles.bottomSheetIconContainer}>
                   <Ionicons
                     name="lock-closed-outline"
-                    size={48}
-                    color={theme.colors.primary}
+                    size={36}
+                    color={theme.colors.primaryDark}
                   />
                 </View>
                 <Text style={styles.bottomSheetMessage}>{message}</Text>
@@ -1218,6 +1219,7 @@ export default function UnifiedTransactionAuthModal({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    ...pinStyles(theme),
     overlay: {
       flex: 1,
       backgroundColor: theme.colors.overlay,
@@ -1269,9 +1271,12 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'flex-end',
     },
     bottomSheetContainer: {
-      backgroundColor: theme.colors.surface,
-      borderTopLeftRadius: 20,
-      borderTopRightRadius: 20,
+      backgroundColor: theme.glassLevels[3].fill,
+      borderTopColor: theme.glassLevels[3].highlight,
+      borderTopWidth: 1,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
+      ...theme.shadows.lg,
       paddingBottom: Platform.OS === 'ios' ? 34 : 20,
     },
     bottomSheetHeader: {
@@ -1285,11 +1290,14 @@ const createStyles = (theme: Theme) =>
       borderBottomColor: theme.colors.border,
     },
     bottomSheetCancelButton: {
-      padding: 8,
+      minWidth: 44,
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: theme.spacing.sm,
     },
     bottomSheetCancelText: {
-      fontSize: 16,
-      color: theme.colors.primary,
+      ...theme.typography.body,
+      color: theme.colors.primaryDark,
     },
     bottomSheetTitle: {
       fontSize: 17,
@@ -1307,8 +1315,8 @@ const createStyles = (theme: Theme) =>
     bottomSheetIconContainer: {
       width: 80,
       height: 80,
-      borderRadius: 40,
-      backgroundColor: theme.colors.primary + '15',
+      borderRadius: theme.borderRadius.xl,
+      backgroundColor: theme.glassLevels[2].fill,
       justifyContent: 'center',
       alignItems: 'center',
       marginBottom: 16,
@@ -1333,45 +1341,10 @@ const createStyles = (theme: Theme) =>
     // PIN dots (shared style)
     pinDots: {
       flexDirection: 'row',
-      gap: 12,
+      gap: 20,
       marginBottom: 24,
     },
-    pinDot: {
-      width: 14,
-      height: 14,
-      borderRadius: 7,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-    },
-    pinDotFilled: {
-      borderWidth: 0,
-    },
 
-    // Number pad (SignerAuthModal style)
-    numberPad: {
-      width: '100%',
-      maxWidth: 300,
-      gap: 12,
-    },
-    numberRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-    },
-    numberButton: {
-      width: 80,
-      height: 60,
-      justifyContent: 'center',
-      alignItems: 'center',
-      borderRadius: 12,
-    },
-    numberButtonWithBg: {
-      backgroundColor: theme.colors.card,
-    },
-    numberText: {
-      fontSize: 28,
-      fontWeight: '500',
-      color: theme.colors.text,
-    },
     numberTextDisabled: {
       color: theme.colors.textMuted,
     },

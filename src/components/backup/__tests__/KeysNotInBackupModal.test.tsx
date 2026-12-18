@@ -13,6 +13,9 @@ jest.mock('react-native', () => {
     },
   });
 });
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('@/hooks/useThemedStyles', () => ({ useThemedStyles: () => ({}) }));
 
 it.each<BackupLeftOutReason[]>([
@@ -65,4 +68,28 @@ it('renders nothing for a complete report', async () => {
     />
   );
   expect(view.toJSON()).toBeNull();
+});
+
+it('hides an incomplete report until visible', async () => {
+  const report = buildBackupReport({
+    incomplete: {
+      leftOut: [{ reason: 'no-key-on-device', address: 'A'.repeat(58) }],
+    },
+  });
+  const onAcknowledge = jest.fn();
+  const element = (visible: boolean) => (
+    <KeysNotInBackupModal
+      visible={visible}
+      report={report}
+      onAcknowledge={onAcknowledge}
+    />
+  );
+  const view = await render(element(false));
+  expect(view.queryByText(report.title!)).toBeNull();
+  await view.rerender(element(true));
+  expect(view.getByText(report.title!)).toBeTruthy();
+  await fireEvent.press(
+    view.getByRole('button', { name: report.acknowledgeText })
+  );
+  expect(onAcknowledge).toHaveBeenCalledTimes(1);
 });

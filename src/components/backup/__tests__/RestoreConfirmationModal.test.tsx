@@ -3,7 +3,7 @@
 // listed as restored where they are not taken.
 
 import React from 'react';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import RestoreConfirmationModal from '../RestoreConfirmationModal';
 import {
   RESTORE_ADDS_TEXT,
@@ -11,6 +11,9 @@ import {
 } from '@/services/backup/restoreReport';
 import type { BackupInfo } from '@/services/backup';
 
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
+}));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
   useThemeColors: () => ({}),
@@ -128,4 +131,27 @@ describe('RestoreConfirmationModal: post-quantum accounts', () => {
     const view = await show(false);
     expect(view.queryByText('Post-quantum Accounts')).toBeNull();
   });
+});
+
+it('only offers Cancel and Restore when visible', async () => {
+  const onCancel = jest.fn(),
+    onConfirm = jest.fn();
+  const element = (visible: boolean) => (
+    <RestoreConfirmationModal
+      visible={visible}
+      backupInfo={info}
+      deviceHasAccounts={false}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+  const view = await render(element(false));
+  expect(view.queryByText('Restore Backup')).toBeNull();
+  await view.rerender(element(true));
+  expect(view.getByText('Restore Backup')).toBeTruthy();
+  await fireEvent.press(view.getByText('Cancel'));
+  expect(onCancel).toHaveBeenCalledTimes(1);
+  expect(onConfirm).not.toHaveBeenCalled();
+  await fireEvent.press(view.getByText('Restore'));
+  expect(onConfirm).toHaveBeenCalledTimes(1);
 });

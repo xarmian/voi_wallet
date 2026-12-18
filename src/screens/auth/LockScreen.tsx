@@ -1,3 +1,7 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { LockTile } from '@/components/common/LockTile';
+import { CoastSafeArea } from '@/components/common/CoastSafeArea';
+import { PinKeypad, pinStyles } from '@/components/common/PinKeypad';
 import React, {
   useState,
   useEffect,
@@ -17,7 +21,7 @@ import {
   Platform,
   ScrollView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+
 import { Ionicons } from '@/components/common/Ionicons';
 import { RequestQueue } from '@/services/walletconnect/requestQueue';
 import { buildWaitingSummary } from '@/services/walletconnect/waitingSummary';
@@ -710,7 +714,7 @@ export default function LockScreen({
 
   const renderPinDots = () => {
     return (
-      <View style={styles.pinContainer}>
+      <View testID="pin-dots" style={styles.pinContainer}>
         {[0, 1, 2, 3, 4, 5].map((index) => (
           <View
             key={index}
@@ -765,7 +769,7 @@ export default function LockScreen({
     ];
 
     return (
-      <View style={styles.keypad}>
+      <PinKeypad>
         {numbers.map((row, rowIndex) => (
           <View key={rowIndex} style={styles.keypadRow}>
             {row.map((item, itemIndex) => {
@@ -812,12 +816,12 @@ export default function LockScreen({
             })}
           </View>
         ))}
-      </View>
+      </PinKeypad>
     );
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <CoastSafeArea style={styles.container} edges={['top', 'bottom']}>
       {/* Scrolls so a tall lockout layout is never clipped at either edge. */}
       <ScrollView
         contentContainerStyle={styles.content}
@@ -830,7 +834,7 @@ export default function LockScreen({
             summary ? [styles.header, styles.headerWithSummary] : styles.header
           }
         >
-          <Ionicons name="lock-closed" size={48} color={theme.colors.primary} />
+          <LockTile />
           <Text style={styles.title}>Wallet Locked</Text>
           <Text style={styles.subtitle}>
             {hydrated
@@ -838,7 +842,7 @@ export default function LockScreen({
               : 'Checking status…'}
           </Text>
           {summary && (
-            <View style={styles.summary}>
+            <GlassSurface level={2} style={styles.summary}>
               <Text style={styles.summaryTitle}>{summary.title}</Text>
               <Text style={styles.summaryLine}>{summary.dappLine}</Text>
               <Text style={styles.summaryLine} numberOfLines={1}>
@@ -852,7 +856,7 @@ export default function LockScreen({
                   {summary.moreLine}
                 </Text>
               )}
-            </View>
+            </GlassSurface>
           )}
         </View>
 
@@ -865,8 +869,8 @@ export default function LockScreen({
           >
             <Ionicons
               name="finger-print"
-              size={32}
-              color={theme.colors.primary}
+              size={26}
+              color={theme.colors.primaryDark}
             />
             <Text style={styles.biometricText}>Use Biometric</Text>
           </TouchableOpacity>
@@ -912,15 +916,15 @@ export default function LockScreen({
           </View>
         )}
       </ScrollView>
-    </SafeAreaView>
+    </CoastSafeArea>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    ...pinStyles(theme),
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     content: {
       flexGrow: 1,
@@ -930,11 +934,11 @@ const createStyles = (theme: Theme) =>
     },
     header: {
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl * 2,
+      marginBottom: theme.spacing.xl,
     },
     title: {
-      fontSize: 24,
-      fontWeight: 'bold',
+      ...theme.typography.heading1,
+      textAlign: 'center',
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
@@ -946,6 +950,10 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.lg,
     },
     summary: {
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+      width: '100%',
+      gap: theme.spacing.xs,
       alignItems: 'center',
       marginTop: theme.spacing.md,
     },
@@ -969,23 +977,11 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'center',
       alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
-      gap: theme.spacing.lg,
-    },
-    pinDot: {
-      width: 16,
-      height: 16,
-      borderRadius: 8,
-      borderWidth: 2,
-      borderColor: theme.colors.border,
-      backgroundColor: 'transparent',
-    },
-    pinDotFilled: {
-      backgroundColor: theme.colors.primary,
-      borderColor: theme.colors.primary,
+      marginBottom: theme.spacing.lg,
+      gap: 20,
     },
     passphraseContainer: {
-      marginBottom: theme.spacing.xxl,
+      marginBottom: theme.spacing.lg,
       gap: theme.spacing.md,
     },
     passphraseInput: {
@@ -996,7 +992,7 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       fontSize: 18,
       color: theme.colors.text,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.glassLevels[1].fill,
     },
     passphraseSubmit: {
       backgroundColor: theme.colors.primary,
@@ -1013,40 +1009,24 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     biometricButton: {
-      alignItems: 'center',
-      marginBottom: theme.spacing.xxl,
-      paddingVertical: theme.spacing.lg,
-    },
-    biometricText: {
-      fontSize: 16,
-      color: theme.colors.primary,
-      marginTop: theme.spacing.sm,
-      fontWeight: '500',
-    },
-    keypad: {
-      alignItems: 'center',
-    },
-    keypadRow: {
       flexDirection: 'row',
-      marginBottom: theme.spacing.lg,
-    },
-    keypadButton: {
-      width: 70,
-      height: 70,
-      borderRadius: 35,
-      backgroundColor: theme.colors.surface,
-      marginHorizontal: theme.spacing.xl,
       justifyContent: 'center',
       alignItems: 'center',
-      ...theme.shadows.md,
+      gap: theme.spacing.sm,
+      minHeight: 56,
+      marginBottom: theme.spacing.md,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
-    keypadButtonText: {
-      fontSize: 24,
-      fontWeight: '500',
-      color: theme.colors.text,
+    biometricText: {
+      ...theme.typography.body,
+      color: theme.colors.primaryDark,
+      flexShrink: 1,
     },
     lockoutContainer: {
-      marginTop: theme.spacing.xxl,
+      marginTop: theme.spacing.lg,
       paddingHorizontal: theme.spacing.lg,
     },
     lockoutText: {
@@ -1064,7 +1044,7 @@ const createStyles = (theme: Theme) =>
       fontVariant: ['tabular-nums'],
     },
     resetContainer: {
-      marginTop: theme.spacing.xxl,
+      marginTop: theme.spacing.lg,
       paddingHorizontal: theme.spacing.lg,
       alignItems: 'center',
     },

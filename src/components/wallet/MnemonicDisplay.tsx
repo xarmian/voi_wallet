@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import {
   View,
@@ -93,7 +94,7 @@ export default function MnemonicDisplay({
             <Ionicons
               name={isBlurred ? 'eye-off' : 'eye'}
               size={20}
-              color={theme.colors.primary}
+              color={theme.colors.primaryDark}
             />
             <Text style={styles.revealButtonText}>
               {isBlurred ? 'Reveal' : 'Hide'}
@@ -102,10 +103,13 @@ export default function MnemonicDisplay({
         </View>
       )}
 
-      <View style={styles.mnemonicContainer}>
+      <GlassSurface level={2} style={styles.mnemonicContainer}>
         <View
           testID={layout === 'grid' ? 'mnemonic-grid' : undefined}
           onLayout={layout === 'grid' ? measureGrid : undefined}
+          // Hidden words stay out of the accessibility tree until revealed.
+          accessibilityElementsHidden={isBlurred}
+          importantForAccessibility={isBlurred ? 'no-hide-descendants' : 'auto'}
           style={[
             layout === 'grid'
               ? styles.mnemonicGridLayout
@@ -161,7 +165,7 @@ export default function MnemonicDisplay({
             </Text>
           </View>
         )}
-      </View>
+      </GlassSurface>
 
       {showCopyButton && !isBlurred && (
         <TouchableOpacity
@@ -200,11 +204,14 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.xs,
     },
     title: {
+      flex: 1,
+      marginRight: theme.spacing.sm,
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
     },
     revealButton: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.sm,
@@ -215,16 +222,13 @@ const createStyles = (theme: Theme) =>
     revealButtonText: {
       marginLeft: 6,
       fontSize: 14,
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       fontWeight: '500',
     },
     mnemonicContainer: {
-      backgroundColor: theme.colors.card,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
+      padding: theme.spacing.md,
       position: 'relative',
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
     },
     mnemonicCompactLayout: {
       flexDirection: 'row',
@@ -240,11 +244,9 @@ const createStyles = (theme: Theme) =>
       opacity: 0.3,
     },
     wordContainer: {
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.primaryLight,
       borderRadius: theme.borderRadius.md,
       marginBottom: theme.spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.borderLight,
     },
     wordContainerCompact: {
       width: '48%',
@@ -257,7 +259,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
     },
     wordNumber: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontWeight: '500',
     },
     wordNumberCompact: {
@@ -287,10 +289,8 @@ const createStyles = (theme: Theme) =>
       left: 0,
       right: 0,
       bottom: 0,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(44, 44, 46, 0.95)'
-          : 'rgba(255, 255, 255, 0.9)',
+      // Opaque: a translucent cover lets the words show through.
+      backgroundColor: theme.colors.card,
       justifyContent: 'center',
       alignItems: 'center',
       borderRadius: theme.borderRadius.xl,

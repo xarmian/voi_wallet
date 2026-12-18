@@ -125,7 +125,14 @@ export default function ForgottenPinConsent({
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { marginBottom: theme.spacing.lg },
+    container: {
+      marginBottom: theme.spacing.lg,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.xl,
+      padding: theme.spacing.md,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].highlight,
+    },
     text: {
       fontSize: 15,
       color: theme.colors.text,
@@ -137,16 +144,19 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xs,
     },
     input: {
+      backgroundColor: theme.glassLevels[1].fill,
+      minHeight: 48,
       borderWidth: 1,
       borderColor: theme.colors.borderLight,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       color: theme.colors.text,
       marginVertical: theme.spacing.md,
     },
     primary: {
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       alignItems: 'center',
       marginBottom: theme.spacing.sm,
@@ -155,7 +165,7 @@ const createStyles = (theme: Theme) =>
     secondary: {
       borderWidth: 1,
       borderColor: theme.colors.borderLight,
-      borderRadius: 8,
+      borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       alignItems: 'center',
     },

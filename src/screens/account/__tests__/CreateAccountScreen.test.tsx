@@ -428,3 +428,18 @@ it('does not offer copying an uncommitted phrase to the system clipboard', async
     'false'
   );
 });
+
+it('guards the screen on mount', async () => {
+  const guard = jest.spyOn(
+    jest.requireMock<typeof import('@/hooks/useSecureScreen')>(
+      '@/hooks/useSecureScreen'
+    ),
+    'useSecureScreen'
+  );
+  try {
+    await render(<CreateAccountScreen />);
+    expect(guard).toHaveBeenCalled();
+  } finally {
+    guard.mockRestore();
+  }
+});

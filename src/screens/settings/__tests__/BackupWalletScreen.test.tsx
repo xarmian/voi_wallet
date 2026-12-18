@@ -27,13 +27,16 @@ jest.mock('react-native', () => {
         return <actual.ScrollView {...props} />;
       },
     },
-    TouchableOpacity: {
-      value: (props: React.ComponentProps<typeof actual.TouchableOpacity>) => {
-        if (props.disabled !== undefined) mockExportButtons.push(props);
-        return <actual.TouchableOpacity {...props} />;
-      },
-    },
   });
+});
+jest.mock('@/components/common/GlassButton', () => {
+  const { GlassButton } = jest.requireActual('@/components/common/GlassButton');
+  return {
+    GlassButton: (props: React.ComponentProps<typeof GlassButton>) => {
+      if (props.disabled !== undefined) mockExportButtons.push(props);
+      return <GlassButton {...props} />;
+    },
+  };
 });
 jest.mock('@react-navigation/native', () => ({
   useNavigation: () => ({ goBack: jest.fn() }),
@@ -41,6 +44,9 @@ jest.mock('@react-navigation/native', () => ({
 let mockAccounts: { type: string }[] = [{ type: 'rekeyed' }];
 jest.mock('@/store/walletStore', () => ({
   useAccounts: () => mockAccounts,
+}));
+jest.mock('@/contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/hooks/useThemedStyles', () => ({
   useThemedStyles: () => ({}),
@@ -499,4 +505,13 @@ it('the modal opens after exactly the pinned delay, not before and not never', a
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('opens the password prompt from Backup Wallet before creating a file', async () => {
+  const view = await render(<BackupWalletScreen />);
+  expect(view.getByText('Backup Wallet')).toBeTruthy();
+  expect(view.queryByText('Confirm password')).toBeNull();
+  await fireEvent.press(view.getByText('Create Backup'));
+  expect(view.getByText('Confirm password')).toBeTruthy();
+  expect(BackupService.createBackup).not.toHaveBeenCalled();
 });

@@ -437,3 +437,18 @@ it('a repeated quiz completion hands off one phrase', async () => {
   expect(navigation.navigate).toHaveBeenCalledTimes(1);
   expectSecuritySetupHandoff(navigation.navigate, true);
 });
+
+it('guards the screen on mount', async () => {
+  const guard = jest.spyOn(
+    jest.requireMock<typeof import('@/hooks/useSecureScreen')>(
+      '@/hooks/useSecureScreen'
+    ),
+    'useSecureScreen'
+  );
+  try {
+    await render(<CreateWalletScreen navigation={makeNavigation() as never} />);
+    expect(guard).toHaveBeenCalled();
+  } finally {
+    guard.mockRestore();
+  }
+});

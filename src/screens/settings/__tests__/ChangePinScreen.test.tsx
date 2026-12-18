@@ -2,6 +2,7 @@
 // skips the current-PIN step. A credential read that FAILS must never land
 // there: that would let a PIN be set without the current one.
 
+import { expectPrivacyProps } from '@/__tests__/fixtures/expectPrivacyProps';
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
@@ -248,3 +249,43 @@ it('a successful change still rechecks auth and does not lock', async () => {
     [expect.objectContaining({ text: 'OK' })]
   );
 });
+
+it.each(['pin', 'passphrase'] as const)(
+  'protects current, new and confirmation fields for %s',
+  async (kind) => {
+    jest
+      .mocked(AccountSecureStorage.getCredentialSource)
+      .mockResolvedValueOnce(kind);
+    jest.mocked(AccountSecureStorage.verifyPin).mockResolvedValueOnce(true);
+    const view = await render(<ChangePinScreen />);
+    await flush();
+    const placeholder = kind === 'pin' ? '••••••' : 'Enter passphrase';
+    const expected = {
+      secureTextEntry: true,
+      autoCorrect: false,
+      editable: true,
+      ...(kind === 'pin'
+        ? {
+            keyboardType: 'numeric' as const,
+            maxLength: 6,
+            autoCapitalize: 'sentences' as const,
+          }
+        : {
+            keyboardType: 'default' as const,
+            autoCapitalize: 'none' as const,
+          }),
+    };
+    expectPrivacyProps(view.getByPlaceholderText(placeholder).props, expected);
+    await type(
+      view,
+      placeholder,
+      kind === 'pin' ? CURRENT_PIN : NEW_PASSPHRASE
+    );
+    await press(view, 'Next');
+    if (kind === 'passphrase') await press(view, 'Passphrase');
+    expectPrivacyProps(view.getByPlaceholderText(placeholder).props, expected);
+    await type(view, placeholder, kind === 'pin' ? NEW_PIN : NEW_PASSPHRASE);
+    await press(view, 'Next');
+    expectPrivacyProps(view.getByPlaceholderText(placeholder).props, expected);
+  }
+);

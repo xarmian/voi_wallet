@@ -1,3 +1,5 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState } from 'react';
 import {
   Alert,
@@ -24,7 +26,7 @@ import { useEnlargedText, wordFitMultiplier } from '@/hooks/useEnlargedText';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 import { Theme } from '@/constants/themes';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { GlassCard } from '@/components/common/GlassCard';
+import { GlassBanner } from '@/components/common/GlassBanner';
 import { GlassButton } from '@/components/common/GlassButton';
 
 type CreateWalletScreenNavigationProp = NativeStackNavigationProp<
@@ -41,6 +43,7 @@ const RECOVERY_TITLE = 'Your Recovery Phrase';
 export default function CreateWalletScreen({ navigation }: Props) {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
   const enlarged = useEnlargedText();
   const { width } = useWindowDimensions();
 
@@ -143,6 +146,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
         onTouchStart={reportUserActivity}
       >
         <UniversalHeader
+          scrollY={scrollY}
           title="Create New Wallet"
           showBackButton
           onBackPress={handleBack}
@@ -151,20 +155,22 @@ export default function CreateWalletScreen({ navigation }: Props) {
         />
 
         <KeyboardAwareScrollView
+          scrollEventThrottle={16}
+          onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
           {step === 'verify' && mnemonic ? (
-            <MnemonicVerification
-              mnemonic={mnemonic}
-              onVerified={goToSecuritySetup}
-              // TASK-226: the challenge restarts itself after too many wrong
-              // answers; put the phrase back on screen so the user can actually
-              // write it down rather than grinding guesses against the board.
-              onFailed={() => setStep('display')}
-              testIDPrefix="create-wallet-verification"
-            />
+            <GlassSurface level={2} style={styles.quiz}>
+              <MnemonicVerification
+                mnemonic={mnemonic}
+                onVerified={goToSecuritySetup}
+                // Return to the phrase when the challenge restarts.
+                onFailed={() => setStep('display')}
+                testIDPrefix="create-wallet-verification"
+              />
+            </GlassSurface>
           ) : (
             <>
               <Text
@@ -196,7 +202,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
                     showCopyButton={false}
                   />
 
-                  <GlassCard variant="light" style={styles.warningContainer}>
+                  <GlassBanner style={styles.warningContainer}>
                     <View
                       style={[
                         styles.warningIconContainer,
@@ -215,7 +221,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
                       Never share your recovery phrase with anyone. Store it
                       safely offline.
                     </Text>
-                  </GlassCard>
+                  </GlassBanner>
 
                   <GlassButton
                     variant="primary"
@@ -244,6 +250,7 @@ export default function CreateWalletScreen({ navigation }: Props) {
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
+    quiz: { padding: theme.spacing.md, borderRadius: theme.borderRadius.xl },
     container: {
       flex: 1,
     },
@@ -255,8 +262,7 @@ const createStyles = (theme: Theme) =>
       paddingBottom: 100,
     },
     title: {
-      fontSize: theme.typography.heading1.fontSize,
-      fontWeight: '700',
+      ...theme.typography.heading1,
       marginBottom: theme.spacing.sm,
       textAlign: 'center',
     },
@@ -272,6 +278,8 @@ const createStyles = (theme: Theme) =>
       marginTop: theme.spacing.xxl,
     },
     warningContainer: {
+      borderLeftWidth: 4,
+      borderLeftColor: theme.colors.warning,
       flexDirection: 'row',
       alignItems: 'center',
       borderRadius: theme.borderRadius.xl,

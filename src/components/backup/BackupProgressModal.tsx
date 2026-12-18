@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React from 'react';
 import { Modal, View, Text, StyleSheet, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -43,7 +44,7 @@ export default function BackupProgressModal({
   return (
     <Modal visible={visible} transparent animationType="fade">
       <View style={styles.overlay}>
-        <View style={styles.modal}>
+        <GlassSurface level={3} style={styles.modal}>
           <Text style={styles.title}>
             {mode === 'backup' ? 'Creating Backup' : 'Restoring Wallet'}
           </Text>
@@ -110,7 +111,7 @@ export default function BackupProgressModal({
               Please do not close the app or navigate away.
             </Text>
           </View>
-        </View>
+        </GlassSurface>
       </View>
     </Modal>
   );
@@ -128,15 +129,13 @@ const createStyles = (theme: Theme) =>
     modal: {
       width: '100%',
       maxWidth: 380,
-      backgroundColor: theme.colors.modalBackground,
-      borderRadius: theme.borderRadius.xl,
+      borderRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingVertical: 28,
       ...theme.shadows.lg,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
       marginBottom: theme.spacing.lg,

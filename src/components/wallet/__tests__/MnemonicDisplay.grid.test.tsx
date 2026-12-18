@@ -29,24 +29,26 @@ const PHRASE =
   'brook pebble clover daisy fern willow thistle birch hazel spruce ' +
   'violet sparrow pine juniper snowdrop';
 const WORDS = PHRASE.split(' ');
+// The concealed grid is hidden from accessibility; layout checks still reach it.
+const HIDDEN = { includeHiddenElements: true };
 
 beforeEach(() => {
   mockFontScale = 1;
 });
 
 function cellWidth(index = 0) {
-  const cell = screen.getByTestId(`mnemonic-word-cell-${index}`);
+  const cell = screen.getByTestId(`mnemonic-word-cell-${index}`, HIDDEN);
   return StyleSheet.flatten(cell.props.style).width;
 }
 
 function reportWrap(index = 0) {
-  return fireEvent(screen.getByText(WORDS[index]), 'textLayout', {
+  return fireEvent(screen.getByText(WORDS[index], HIDDEN), 'textLayout', {
     nativeEvent: { lines: [{}, {}] },
   });
 }
 
 function measureGrid(width: number) {
-  return fireEvent(screen.getByTestId('mnemonic-grid'), 'layout', {
+  return fireEvent(screen.getByTestId('mnemonic-grid', HIDDEN), 'layout', {
     nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } },
   });
 }
