@@ -229,7 +229,7 @@ export default function OnboardingScreen({ navigation }: Props) {
             importantForAccessibility="no-hide-descendants"
             style={[styles.scene, enlarged && styles.smallScene]}
           >
-            <CoastBackdrop variant="hero" />
+            <CoastBackdrop variant="wide" fit="slice" />
           </View>
           <Animated.View style={[styles.header, headerAnimatedStyle]}>
             <Text
@@ -325,13 +325,15 @@ const createStyles = (theme: Theme) =>
       paddingBottom: theme.spacing.xxl,
     },
     scene: {
-      height: 180,
-      marginHorizontal: -theme.spacing.md,
+      alignSelf: 'center',
+      width: '100%',
+      maxWidth: 340,
+      height: 256,
       marginBottom: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
       overflow: 'hidden',
     },
-    smallScene: { height: 100 },
+    smallScene: { maxWidth: 132, height: 100 },
     optionCard: { borderRadius: theme.borderRadius.lg },
     header: {
       alignItems: 'center',

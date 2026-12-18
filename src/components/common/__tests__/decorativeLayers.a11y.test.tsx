@@ -13,6 +13,7 @@ import { Text, View } from 'react-native';
 import { render } from '@testing-library/react-native';
 
 import { BlurredContainer } from '../BlurredContainer';
+import { CoastBackdrop } from '../CoastBackdrop';
 import { NFTBackground } from '../NFTBackground';
 import { lightTheme } from '@/constants/themes';
 
@@ -53,6 +54,25 @@ const hiddenNodes = (root: { queryAll: (p: (n: any) => boolean) => any[] }) =>
       node.props?.importantForAccessibility === 'no-hide-descendants' ||
       node.props?.accessibilityElementsHidden === true
   );
+
+describe('CoastBackdrop aspect ratio', () => {
+  it.each(['world', 'hero', 'wide', 'small'] as const)(
+    'preserves the default stretch for %s',
+    async (variant) => {
+      const { container } = await render(<CoastBackdrop variant={variant} />);
+      const [svg] = container.queryAll((node) => node.props.vbWidth === 390);
+      expect(svg.props.align).toBe('none');
+    }
+  );
+
+  it('centers the wide scene without stretching when slicing', async () => {
+    const { container } = await render(
+      <CoastBackdrop variant="wide" fit="slice" />
+    );
+    const [svg] = container.queryAll((node) => node.props.vbWidth === 390);
+    expect(svg.props).toMatchObject({ align: 'xMidYMid', meetOrSlice: 1 });
+  });
+});
 
 describe('NFTBackground decorative layers', () => {
   it('hides the whole decorative layer stack from the a11y tree', async () => {

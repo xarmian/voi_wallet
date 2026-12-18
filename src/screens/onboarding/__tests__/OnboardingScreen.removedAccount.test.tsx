@@ -238,14 +238,23 @@ it('keeps all five account choices and both links directly accessible', async ()
   expect(navigation.navigate).toHaveBeenCalledTimes(7);
 });
 
-it('keeps the welcome scene decorative above the account choices', async () => {
+it('keeps the centered wide welcome scene decorative above the account choices', async () => {
   const { screen } = await renderOnboarding();
-  expect(
-    screen.getByTestId('welcome-scene', { includeHiddenElements: true }).props
-  ).toMatchObject({
+  const scene = screen.getByTestId('welcome-scene', {
+    includeHiddenElements: true,
+  });
+  expect(scene.props).toMatchObject({
     pointerEvents: 'none',
     accessible: false,
     accessibilityElementsHidden: true,
     importantForAccessibility: 'no-hide-descendants',
   });
+  const [svg] = scene.queryAll((node) => node.props.vbWidth === 390);
+  expect(svg.props).toMatchObject({
+    vbHeight: 360,
+    align: 'xMidYMid',
+    meetOrSlice: 1,
+  });
+  const boat = svg.queryAll((node) => node.props.matrix?.[4] === 85);
+  expect(boat[0].props.matrix).toEqual([1.21, 0, 0, 1.21, 85, 44]);
 });

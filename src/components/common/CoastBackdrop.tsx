@@ -14,15 +14,20 @@ import Svg, {
 import type { Theme } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 
-type CoastProps = { variant: 'world' | 'hero' | 'wide' | 'small' };
+type CoastProps = {
+  variant: 'world' | 'hero' | 'wide' | 'small';
+  fit?: 'stretch' | 'slice';
+};
 
 export const CoastBackdrop = memo(function CoastBackdrop({
   variant,
+  fit = 'stretch',
 }: CoastProps) {
   const { theme } = useTheme();
   return (
     <Landscape
       variant={variant}
+      fit={fit}
       colors={theme.backdrop}
       birds={theme.colors.textSecondary}
     />
@@ -32,6 +37,7 @@ export const CoastBackdrop = memo(function CoastBackdrop({
 // Only changes to the crop or colors need a new SVG tree.
 const Landscape = memo(function Landscape({
   variant,
+  fit,
   colors: c,
   birds,
 }: CoastProps & { colors: Theme['backdrop']; birds: string }) {
@@ -51,7 +57,7 @@ const Landscape = memo(function Landscape({
       height="100%"
       style={world ? StyleSheet.absoluteFill : undefined}
       viewBox={viewBox}
-      preserveAspectRatio="none"
+      preserveAspectRatio={fit === 'slice' ? 'xMidYMid slice' : 'none'}
       pointerEvents="none"
       accessible={false}
     >
