@@ -11,7 +11,7 @@ import {
   TouchableOpacity as MockTouchableOpacity,
   View as MockView,
 } from 'react-native';
-import { render, fireEvent, act } from '@testing-library/react-native';
+import { render, fireEvent, act, within } from '@testing-library/react-native';
 import { getNavigationCallbacks } from '@/services/navigation/callbackRegistry';
 import { AppLockSignal } from '@/services/secure/appLockState';
 import { lapseEpoch } from '@/services/auth/flowLapse';
@@ -273,4 +273,18 @@ it.each([
   await act(async () => {});
   expect(view.getByText(/^Bal: /)).toHaveTextContent(text);
   await view.unmount();
+});
+
+it('shows the pay and receive amounts with their labels on the two quote cards', async () => {
+  const view = await render(<SwapScreen />);
+  await fireEvent.changeText(view.getByPlaceholderText('0.0'), '2');
+  await act(async () => {
+    jest.advanceTimersByTime(400);
+  });
+  const pay = view.getByText('You pay').parent!;
+  const receive = view.getByText('You receive').parent!;
+  expect(within(pay).getByDisplayValue('2')).toBeVisible();
+  expect(within(receive).getByText('1')).toBeVisible();
+  expect(pay.props.variant).toBe('medium');
+  expect(receive.props.variant).toBe('medium');
 });

@@ -7,6 +7,7 @@ import {
  * Allows users to select tokens for swapping
  */
 
+import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
@@ -70,6 +71,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadingBalance, setLoadingBalance] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
   const [networkBalance, setNetworkBalance] = useState<AccountBalance | null>(
     null
@@ -424,9 +426,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
               />
             )}
           </View>
-          <Text style={styles.tokenName} numberOfLines={1}>
-            {item.name}
-          </Text>
+          <Text style={styles.tokenName}>{item.name}</Text>
           <Text style={styles.tokenId}>ID: {item.id}</Text>
         </View>
 
@@ -481,7 +481,10 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
               accessible={false}
             >
               <Animated.View
-                style={[styles.modalContainer, { transform: [{ translateY }] }]}
+                style={[
+                  styles.modalContainer,
+                  !reduced && { transform: [{ translateY }] },
+                ]}
               >
                 {/* Header */}
                 <View style={styles.header}>
@@ -525,6 +528,7 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                       onPress={() => setSearchQuery('')}
                       accessibilityRole="button"
                       accessibilityLabel="Clear search"
+                      style={styles.closeButton}
                     >
                       <Ionicons
                         name="close-circle"
@@ -550,11 +554,13 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
                   </View>
                 ) : filteredTokens.length === 0 ? (
                   <View style={styles.emptyContainer}>
-                    <Ionicons
-                      name="search"
-                      size={48}
-                      color={theme.colors.textMuted}
-                    />
+                    <View style={styles.emptyIcon}>
+                      <Ionicons
+                        name="search"
+                        size={32}
+                        color={theme.colors.primaryDark}
+                      />
+                    </View>
                     <Text style={styles.emptyText}>No tokens found</Text>
                     <Text style={styles.emptySubtext}>
                       {searchQuery
@@ -594,13 +600,13 @@ const createStyles = (theme: Theme) =>
     },
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'flex-end',
     },
     modalContainer: {
       backgroundColor: theme.colors.modalBackground,
-      borderTopLeftRadius: theme.borderRadius.xl,
-      borderTopRightRadius: theme.borderRadius.xl,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.lg,
       paddingTop: theme.spacing.lg,
       paddingBottom: theme.spacing.xxl,
@@ -608,7 +614,9 @@ const createStyles = (theme: Theme) =>
       borderTopWidth: 1,
       borderLeftWidth: 1,
       borderRightWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      ...theme.shadows.lg,
     },
     header: {
       flexDirection: 'row',
@@ -617,30 +625,36 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '600',
+      ...theme.typography.heading2,
+      flexShrink: 1,
       color: theme.colors.text,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.surfaceAlt,
+      borderRadius: theme.borderRadius.pill,
     },
     searchContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.colors.surfaceAlt,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       marginBottom: theme.spacing.md,
-      height: 48,
+      minHeight: 48,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.colors.inputBorder,
     },
     searchIcon: {
       marginRight: theme.spacing.sm,
     },
     searchInput: {
+      minHeight: 44,
       flex: 1,
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       paddingVertical: theme.spacing.sm,
     },
@@ -652,7 +666,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.md,
     },
     loadingText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     emptyContainer: {
@@ -662,35 +676,46 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xxl,
       gap: theme.spacing.sm,
     },
+    emptyIcon: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.lg,
+      width: 64,
+      height: 64,
+      backgroundColor: theme.colors.primaryLight,
+    },
     emptyText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginTop: theme.spacing.md,
     },
     emptySubtext: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
     tokenList: {
+      backgroundColor: theme.colors.surfaceAlt,
+      borderRadius: theme.borderRadius.lg,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
       flex: 1,
     },
     listContent: {
       paddingBottom: theme.spacing.md,
     },
     tokenItem: {
+      flexWrap: 'wrap',
+      paddingHorizontal: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       paddingVertical: theme.spacing.md,
-      gap: theme.spacing.md,
+      gap: theme.spacing.sm,
     },
-    tokenItemSelected: {
-      backgroundColor: `${theme.colors.primary}10`,
-      marginHorizontal: -theme.spacing.lg,
-      paddingHorizontal: theme.spacing.lg,
-      borderRadius: theme.borderRadius.lg,
-    },
+    tokenItemSelected: { backgroundColor: theme.colors.primaryLight },
     tokenIconContainer: {
       width: 40,
       height: 40,
@@ -711,46 +736,49 @@ const createStyles = (theme: Theme) =>
     tokenIconText: {
       fontSize: 18,
       fontWeight: '700',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
-    tokenInfo: {
-      flex: 1,
-      gap: 2,
-    },
+    tokenInfo: { flexGrow: 1, flexBasis: 112, gap: 2 },
     tokenNameRow: {
+      flexWrap: 'wrap',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
     tokenSymbol: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     tokenName: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     tokenId: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
     balanceContainer: {
+      flexShrink: 1,
+      marginLeft: 'auto',
       alignItems: 'flex-end',
       gap: 2,
     },
     balanceAmount: {
-      fontSize: 14,
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     balanceUsd: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     noBalance: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     selectedIndicator: {
@@ -763,7 +791,7 @@ const createStyles = (theme: Theme) =>
       marginLeft: theme.spacing.sm,
     },
     separator: {
-      height: 1,
+      height: StyleSheet.hairlineWidth,
       backgroundColor: theme.colors.border,
       marginLeft: 56,
     },

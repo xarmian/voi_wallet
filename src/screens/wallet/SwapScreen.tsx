@@ -3,6 +3,8 @@
  * Allows users to swap tokens on Voi Network using Snowball DEX aggregator
  */
 
+import { useMotion } from '@/hooks/useMotion';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -114,6 +116,8 @@ export default function SwapScreen() {
 
 function SwapForm() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY } = useHeaderFrost();
+  const { reduced } = useMotion();
   const themeColors = useThemeColors();
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList, 'Swap'>>();
@@ -881,12 +885,26 @@ function SwapForm() {
 
   if (!activeAccount || !accountId) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <UniversalHeader title="Swap" onBackPress={() => navigation.goBack()} />
-        <View style={styles.errorContainer}>
-          <Text style={styles.errorText}>No account selected</Text>
-        </View>
-      </SafeAreaView>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <UniversalHeader
+            title="Swap"
+            onBackPress={() => navigation.goBack()}
+          />
+          <View style={styles.errorContainer}>
+            <GlassCard variant="medium">
+              <View style={styles.errorIcon}>
+                <Ionicons
+                  name="person-outline"
+                  size={28}
+                  color={themeColors.error}
+                />
+              </View>
+              <Text style={styles.errorText}>No account selected</Text>
+            </GlassCard>
+          </View>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
@@ -894,6 +912,7 @@ function SwapForm() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Swap Tokens"
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -901,7 +920,13 @@ function SwapForm() {
           rightAction={<NetworkBadge compact />}
         />
 
-        <KeyboardAwareScrollView contentContainerStyle={styles.scrollContent}>
+        <KeyboardAwareScrollView
+          onScroll={(event) => {
+            scrollY.set(event.nativeEvent.contentOffset.y);
+          }}
+          scrollEventThrottle={16}
+          contentContainerStyle={styles.scrollContent}
+        >
           {/* Balance load failure for the selected network. Shown only while
               there is still no balance: a stale-refresh failure over a balance
               we already have is not worth interrupting the swap for. */}
@@ -918,8 +943,8 @@ function SwapForm() {
 
           {/* Input Token Section */}
           <View style={styles.tokenSection}>
-            <Text style={styles.sectionLabel}>You pay</Text>
             <GlassCard variant="medium" style={styles.tokenCard}>
+              <Text style={styles.sectionLabel}>You pay</Text>
               {/* Top Row: Amount + Token Selector */}
               <View style={styles.mainRow}>
                 <View style={styles.amountContainer}>
@@ -989,15 +1014,15 @@ function SwapForm() {
               <Ionicons
                 name="swap-vertical"
                 size={24}
-                color={themeColors.primary}
+                color={themeColors.primaryDark}
               />
             </TouchableOpacity>
           </View>
 
           {/* Output Token Section */}
           <View style={styles.tokenSection}>
-            <Text style={styles.sectionLabel}>You receive</Text>
             <GlassCard variant="medium" style={styles.tokenCard}>
+              <Text style={styles.sectionLabel}>You receive</Text>
               {/* Top Row: Amount + Token Selector */}
               <View style={styles.mainRow}>
                 <View style={styles.amountContainer}>
@@ -1006,7 +1031,7 @@ function SwapForm() {
                       style={[
                         styles.skeleton,
                         styles.skeletonAmount,
-                        { opacity: skeletonOpacity },
+                        { opacity: reduced ? 0.5 : skeletonOpacity },
                       ]}
                     />
                   ) : (
@@ -1058,7 +1083,7 @@ function SwapForm() {
                     style={[
                       styles.skeleton,
                       styles.skeletonUsd,
-                      { opacity: skeletonOpacity },
+                      { opacity: reduced ? 0.5 : skeletonOpacity },
                     ]}
                   />
                 ) : (
@@ -1112,7 +1137,10 @@ function SwapForm() {
                 contentFit="contain"
               />
             )}
-            <TouchableOpacity onPress={handleProviderPress}>
+            <TouchableOpacity
+              onPress={handleProviderPress}
+              style={styles.providerButton}
+            >
               <Text style={styles.providerLink}>{providerInfo.name}</Text>
             </TouchableOpacity>
           </View>
@@ -1185,7 +1213,7 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     scrollContent: {
-      paddingHorizontal: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.sm,
       paddingBottom: theme.spacing.xl,
     },
@@ -1194,14 +1222,27 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       justifyContent: 'center',
     },
+    errorIcon: {
+      alignSelf: 'center',
+      marginBottom: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.errorLight,
+      padding: theme.spacing.md,
+    },
     errorText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.error,
     },
     balanceErrorNotice: {
       marginBottom: theme.spacing.sm,
     },
     postQuantumNotice: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
       textAlign: 'center',
       marginBottom: theme.spacing.sm,
     },
@@ -1209,57 +1250,55 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.xs,
     },
     sectionLabel: {
-      fontSize: 13,
-      fontWeight: '600',
+      ...theme.typography.body,
       color: theme.colors.textSecondary,
-      marginBottom: theme.spacing.xs,
-      // Text shadow for readability over NFT backgrounds
-      textShadowColor:
-        theme.mode === 'dark'
-          ? 'rgba(0, 0, 0, 0.8)'
-          : 'rgba(255, 255, 255, 0.9)',
-      textShadowOffset: { width: 0, height: 0 },
-      textShadowRadius: 16,
+      marginBottom: theme.spacing.sm,
     },
-    tokenCard: {
-      borderRadius: theme.borderRadius.lg,
-      gap: theme.spacing.xs,
-    },
+    tokenCard: { borderRadius: theme.borderRadius.xl },
     mainRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    amountContainer: {
-      flex: 1,
-      marginRight: theme.spacing.sm,
-    },
+    amountContainer: { flexGrow: 1, flexBasis: 160 },
     amountInput: {
-      fontSize: 28,
+      minHeight: 44,
+      fontSize: theme.typography.heading1.fontSize,
+      fontVariant: ['tabular-nums'],
       fontWeight: '600',
       color: theme.colors.text,
     },
     outputAmount: {
-      fontSize: 28,
+      fontSize: theme.typography.heading1.fontSize,
+      fontVariant: ['tabular-nums'],
       fontWeight: '600',
       color: theme.colors.text,
     },
     bottomRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
+      marginTop: theme.spacing.sm,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
     },
     balanceRow: {
+      flexShrink: 1,
+      marginLeft: 'auto',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
     },
     usdValue: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     skeleton: {
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceVariant,
       borderRadius: theme.borderRadius.md,
     },
     skeletonAmount: {
@@ -1271,26 +1310,33 @@ const createStyles = (theme: Theme) =>
       width: '25%',
     },
     maxButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
       backgroundColor: theme.colors.primary + '20',
       borderRadius: theme.borderRadius.sm,
     },
     maxButtonText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     tokenSelector: {
+      minHeight: 44,
+      maxWidth: '100%',
+      marginLeft: 'auto',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
-      backgroundColor: theme.glass.light.backgroundColor,
+      backgroundColor: theme.colors.surfaceAlt,
       paddingVertical: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
       borderRadius: theme.borderRadius.md,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[1].border,
     },
     tokenIcon: {
       width: 24,
@@ -1306,21 +1352,24 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     tokenIconText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     tokenSymbol: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     selectTokenText: {
-      fontSize: 16,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     balanceText: {
-      fontSize: 13,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     swapButtonContainer: {
@@ -1328,16 +1377,27 @@ const createStyles = (theme: Theme) =>
       marginVertical: theme.spacing.xs,
     },
     swapButton: {
+      ...theme.shadows.sm,
+      borderTopColor: theme.glassLevels[3].highlight,
       width: 44,
       height: 44,
       borderRadius: 22,
       backgroundColor: theme.colors.surface,
       alignItems: 'center',
       justifyContent: 'center',
-      borderWidth: 2,
-      borderColor: theme.colors.primary,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[3].border,
     },
     poweredByContainer: {
+      backgroundColor: theme.glassLevels[2].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -1345,14 +1405,20 @@ const createStyles = (theme: Theme) =>
       marginBottom: theme.spacing.sm,
     },
     poweredByText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginRight: theme.spacing.xs,
     },
+    providerButton: {
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     providerLink: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     poweredByLogo: {
       height: 30,

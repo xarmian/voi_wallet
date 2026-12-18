@@ -3,6 +3,7 @@
  * Displays hop-by-hop route information for a swap
  */
 
+import { useMotion } from '@/hooks/useMotion';
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -61,6 +62,7 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
 
   const [routeSteps, setRouteSteps] = useState<RouteStep[]>([]);
   const [loading, setLoading] = useState(true);
+  const { reduced } = useMotion();
   const [slideAnim] = useState(new Animated.Value(0));
 
   useEffect(() => {
@@ -283,7 +285,10 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
           accessible={false}
         />
         <Animated.View
-          style={[styles.modalContainer, { transform: [{ translateY }] }]}
+          style={[
+            styles.modalContainer,
+            !reduced && { transform: [{ translateY }] },
+          ]}
         >
           {/* Header */}
           <View style={styles.header}>
@@ -366,7 +371,7 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
                         <View style={styles.tokenPair}>
                           <View style={styles.tokenInfo}>
                             {renderTokenIcon(step.tokenIn, inputToken.symbol)}
-                            <View>
+                            <View style={styles.tokenFigures}>
                               <Text style={styles.tokenSymbol}>
                                 {step.tokenIn?.symbol || inputToken.symbol}
                               </Text>
@@ -380,14 +385,14 @@ export const RouteDetailModal: React.FC<RouteDetailModalProps> = ({
                           </View>
 
                           <Ionicons
-                            name="arrow-forward"
+                            name="arrow-down"
                             size={20}
                             color={themeColors.primary}
                           />
 
                           <View style={styles.tokenInfo}>
                             {renderTokenIcon(step.tokenOut, outputToken.symbol)}
-                            <View>
+                            <View style={styles.tokenFigures}>
                               <Text style={styles.tokenSymbol}>
                                 {step.tokenOut?.symbol || outputToken.symbol}
                               </Text>
@@ -469,7 +474,7 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      backgroundColor: theme.colors.overlay,
       justifyContent: 'flex-end',
     },
     backdrop: {
@@ -478,8 +483,8 @@ const createStyles = (theme: Theme) =>
     },
     modalContainer: {
       backgroundColor: theme.colors.modalBackground,
-      borderTopLeftRadius: theme.borderRadius.xl,
-      borderTopRightRadius: theme.borderRadius.xl,
+      borderTopLeftRadius: theme.borderRadius.xxl,
+      borderTopRightRadius: theme.borderRadius.xxl,
       paddingHorizontal: theme.spacing.md,
       paddingTop: theme.spacing.md,
       paddingBottom: theme.spacing.lg,
@@ -489,7 +494,9 @@ const createStyles = (theme: Theme) =>
       borderTopWidth: 1,
       borderLeftWidth: 1,
       borderRightWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[3].border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      ...theme.shadows.lg,
     },
     header: {
       flexDirection: 'row',
@@ -499,12 +506,17 @@ const createStyles = (theme: Theme) =>
       flexShrink: 0,
     },
     title: {
-      fontSize: 18,
-      fontWeight: '600',
+      ...theme.typography.heading2,
+      flexShrink: 1,
       color: theme.colors.text,
     },
     closeButton: {
-      padding: theme.spacing.xs,
+      minWidth: 44,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.surfaceAlt,
+      borderRadius: theme.borderRadius.pill,
     },
     scrollContainer: {
       flex: 1,
@@ -524,39 +536,49 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.sm,
     },
     loadingText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     summaryContainer: {
-      backgroundColor: theme.glass.light.backgroundColor,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.sm,
-      marginBottom: theme.spacing.sm,
-      gap: theme.spacing.xs,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
+      gap: theme.spacing.sm,
     },
     summaryRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     summaryLabel: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     summaryValue: {
-      fontSize: 13,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     stepContainer: {
-      backgroundColor: theme.glass.light.backgroundColor,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.sm,
-      gap: theme.spacing.sm,
+      backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.sm,
+      gap: theme.spacing.sm,
     },
     stepHeader: {
       flexDirection: 'row',
@@ -564,34 +586,31 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     stepNumber: {
-      width: 22,
-      height: 22,
-      borderRadius: 11,
+      minWidth: 30,
+      minHeight: 30,
+      borderRadius: theme.borderRadius.pill,
       backgroundColor: theme.colors.primary,
       alignItems: 'center',
       justifyContent: 'center',
     },
     stepNumberText: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.buttonText,
     },
     dexName: {
-      fontSize: 13,
+      flexShrink: 1,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
-    tokenPair: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: theme.spacing.xs,
-    },
+    tokenPair: { gap: theme.spacing.sm, alignItems: 'center' },
+    tokenFigures: { flexShrink: 1 },
     tokenInfo: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
-      flex: 1,
+      width: '100%',
     },
     tokenIcon: {
       width: 28,
@@ -602,35 +621,42 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
     },
     tokenIconText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     tokenSymbol: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     tokenAmount: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     poolInfo: {
       paddingTop: theme.spacing.xs,
-      borderTopWidth: 1,
+      borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.border,
     },
     poolInfoRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     poolInfoLabel: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
     poolInfoValue: {
-      fontSize: 11,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
@@ -640,29 +666,40 @@ const createStyles = (theme: Theme) =>
     },
     finalSummary: {
       marginTop: theme.spacing.sm,
-      backgroundColor: `${theme.colors.success}15`,
-      borderRadius: theme.borderRadius.md,
-      padding: theme.spacing.sm,
+      backgroundColor: theme.colors.successLight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
     },
     finalSummaryContent: {
       gap: theme.spacing.xs,
     },
     finalSummaryRow: {
+      flexWrap: 'wrap',
+      columnGap: theme.spacing.sm,
+      rowGap: theme.spacing.xs,
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
     },
     finalSummaryLabel: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     finalSummaryValue: {
-      fontSize: 15,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.success,
     },
     minimumValue: {
-      fontSize: 13,
+      flexShrink: 1,
+      marginLeft: 'auto',
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },

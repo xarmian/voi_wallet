@@ -1,3 +1,4 @@
+import { ChromeGlass } from '@/components/common/ChromeGlass';
 import React from 'react';
 import { ActivityIndicator, Modal, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -34,13 +35,10 @@ export default function WaitingForConfirmationModal({
       statusBarTranslucent
     >
       <View style={styles.overlay}>
-        <View style={styles.container}>
-          <Ionicons
-            name="time-outline"
-            size={48}
-            color={colors.iconColor}
-            style={styles.icon}
-          />
+        <ChromeGlass level={3} solidWithoutBlur style={styles.container}>
+          <View style={styles.iconTile}>
+            <Ionicons name="time-outline" size={48} color={colors.iconColor} />
+          </View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
           <Text style={styles.subMessage}>{subMessage}</Text>
@@ -49,7 +47,7 @@ export default function WaitingForConfirmationModal({
             color={colors.spinnerColor}
             style={styles.spinner}
           />
-        </View>
+        </ChromeGlass>
       </View>
     </Modal>
   );
@@ -59,7 +57,7 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     overlay: {
       flex: 1,
-      backgroundColor: 'rgba(15, 23, 42, 0.65)',
+      backgroundColor: theme.colors.overlay,
       alignItems: 'center',
       justifyContent: 'center',
       padding: theme.spacing.lg,
@@ -68,28 +66,30 @@ const createStyles = (theme: Theme) =>
       width: '100%',
       borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.xl,
-      backgroundColor: theme.colors.card,
+      overflow: 'hidden',
       alignItems: 'center',
     },
-    icon: {
+    iconTile: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
       marginBottom: theme.spacing.md,
     },
     title: {
-      fontSize: 20,
-      fontWeight: '700',
+      ...theme.typography.heading2,
       color: theme.colors.text,
       textAlign: 'center',
       marginBottom: theme.spacing.sm,
     },
     message: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
     subMessage: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      opacity: 0.8,
+
       textAlign: 'center',
       marginTop: theme.spacing.xs,
     },
@@ -101,6 +101,6 @@ const createStyles = (theme: Theme) =>
 // Raw color strings kept out of StyleSheet.create (RN NamedStyles rejects
 // string values); referenced directly as color props.
 const createColors = (theme: Theme) => ({
-  iconColor: theme.colors.primary,
+  iconColor: theme.colors.primaryDark,
   spinnerColor: theme.colors.primary,
 });
