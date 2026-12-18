@@ -53,6 +53,8 @@ export interface LocalGroup {
   hidden?: true;
   muted?: true;
   member?: boolean;
+  // Number of accepted changes in the history the member flag was checked against.
+  memberChanges?: number;
 }
 export interface AccountGroups {
   v: 1;
@@ -139,6 +141,7 @@ export async function readJoinedGroups(
   currentOnly = false
 ) {
   const joined = new Map<string, ReturnType<typeof joinedGroups>>();
+  const changeCounts = new Map<string, number>();
   try {
     for (const account of new Set(accounts)) {
       // A missing record is empty. A damaged one must never cause a deletion.
@@ -157,11 +160,21 @@ export async function readJoinedGroups(
       const wanted = [];
       for (const group of groups) {
         const { address } = group;
-        // Older records lack a membership flag. A saved change requires a sync.
-        const member =
-          membership.get(address)?.has(account) ??
-          data.groups[address].member ??
-          !(await readGroupFile(address))?.changes.length;
+        let member = membership.get(address)?.has(account);
+        if (member === undefined) {
+          let changes = changeCounts.get(address);
+          if (changes === undefined) {
+            changes = (await readGroupFile(address))?.changes.length ?? 0;
+            changeCounts.set(address, changes);
+          }
+          // Trust a flag only if it covers the saved history. Without a current
+          // flag, keep push only when there are no saved changes.
+          const local = data.groups[address];
+          member =
+            local.member !== undefined && changes <= (local.memberChanges ?? 0)
+              ? local.member
+              : changes === 0;
+        }
         if (member) wanted.push(group);
       }
       joined.set(account, wanted);
@@ -210,7 +223,10 @@ export function onJoinedGroupsChanged(listener: () => void) {
 function unmutedGroups(data: AccountGroups) {
   return joinedGroups(data)
     .filter((g) => !g.muted)
-    .map((g) => `${data.groups[g.address].member}:${g.address}`)
+    .map(({ address }) => {
+      const { member, memberChanges } = data.groups[address];
+      return `${member}:${memberChanges}:${address}`;
+    })
     .sort()
     .join(',');
 }

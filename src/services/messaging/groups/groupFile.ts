@@ -144,6 +144,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       (g.cannotOpen !== undefined && g.cannotOpen !== true) ||
       (g.hidden !== undefined && g.hidden !== true) ||
       (g.member !== undefined && typeof g.member !== 'boolean') ||
+      (g.memberChanges !== undefined && !natural(g.memberChanges)) ||
       (g.muted !== undefined && g.muted !== true)
     )
       return null;
@@ -160,6 +161,7 @@ export function parseAccount(x: unknown): AccountGroups | null {
       cannotOpen: g.cannotOpen,
       hidden: g.hidden,
       member: g.member,
+      memberChanges: g.memberChanges,
       muted: g.muted,
     };
   }

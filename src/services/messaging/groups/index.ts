@@ -525,7 +525,10 @@ class Reader {
       createIntra: note.intra,
       state: joinedAt ? 'joined' : 'invited',
       joinedAt: local?.joinedAt ?? joinedAt,
-      ...(inForce && { member: inForce.includes(account) }),
+      ...(inForce && {
+        member: inForce.includes(account),
+        memberChanges: live.lists.changes.length,
+      }),
     };
     // A join found here starts push now; a set read before a change may be stale.
     if (inForce) updateMembership(group, inForce);
@@ -1175,13 +1178,18 @@ class Reader {
     const current = live.lists.current;
     if (live.historyStatus === 'readOnly') {
       // An unmatched history says nothing about membership, so push stops.
-      this.data.groups[group] = { ...local, member: false };
+      this.data.groups[group] = {
+        ...local,
+        member: false,
+        memberChanges: live.lists.changes.length,
+      };
       forgetMembership(group);
     }
     if (live.historyStatus === 'ok' && live.membership !== 'unknown') {
       this.data.groups[group] = {
         ...local,
         member: live.membership === 'member',
+        memberChanges: live.lists.changes.length,
       };
       // Without a readable current list, the roster in force is unknown here.
       if (!current) forgetMembership(group);
@@ -1352,7 +1360,10 @@ async function settleJoins(session: Session, data: AccountGroups) {
           createIntra: live.create.note.intra,
           joinedAt,
           readTo: joinedAt,
-          ...(inForce && { member: inForce.includes(account) }),
+          ...(inForce && {
+            member: inForce.includes(account),
+            memberChanges: live.lists.changes.length,
+          }),
         };
         // A set read for another account before a change may be stale.
         if (inForce) updateMembership(group, inForce);

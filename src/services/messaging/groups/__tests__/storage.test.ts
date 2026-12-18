@@ -82,6 +82,19 @@ it('preserves boolean membership and rejects non-boolean values', () => {
   expect(parse(null)).toBeNull();
 });
 
+it('preserves natural membership change counts and rejects invalid values', () => {
+  const parse = (memberChanges: unknown) =>
+    parseAccount({
+      ...base,
+      groups: { [a.addr]: { ...invited, state: 'joined', memberChanges } },
+    });
+  expect(parse(0)?.groups[a.addr].memberChanges).toBe(0);
+  expect(parse(3)?.groups[a.addr].memberChanges).toBe(3);
+  expect(parse(-1)).toBeNull();
+  expect(parse(1.5)).toBeNull();
+  expect(parse('1')).toBeNull();
+});
+
 it('serializes account changes including callbacks that replace the record', async () => {
   const [, result] = await Promise.all([
     storage.updateAccountGroups(b.addr, (data) => {
