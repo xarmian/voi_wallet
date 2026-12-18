@@ -14,6 +14,7 @@ const mockParams = {
   fromAccount: { address: makeAddress(1) },
   requestNetworkId: undefined as string | undefined,
   assetId: undefined as number | undefined,
+  requestAssetId: undefined as number | undefined,
 };
 
 jest.mock('@react-navigation/native', () => ({
@@ -67,6 +68,7 @@ beforeEach(() => {
   mockParams.networkId = VOI;
   mockParams.requestNetworkId = ALGO;
   mockParams.assetId = undefined;
+  mockParams.requestAssetId = undefined;
 });
 
 const notice =
@@ -81,6 +83,7 @@ it('shows one notice and keeps confirmation available for a native payment', asy
 
 it('includes the asset ID on the send network', async () => {
   mockParams.assetId = 31566704;
+  mockParams.requestAssetId = 31566704;
   const view = await render(<TransactionConfirmationScreen />);
   expect(
     view.getByText(
@@ -89,6 +92,19 @@ it('includes the asset ID on the send network', async () => {
     )
   ).toBeTruthy();
 });
+
+it.each([
+  { assetId: 7, requestAssetId: 31566704 },
+  { assetId: 7, requestAssetId: undefined },
+])(
+  'leaves out the asset caveat for an asset the person picked (%j)',
+  async (ids) => {
+    Object.assign(mockParams, ids);
+    const view = await render(<TransactionConfirmationScreen />);
+    expect(view.getByText(notice)).toBeTruthy();
+    expect(view.queryByText(/Asset ID /)).toBeNull();
+  }
+);
 
 it('falls back to the original ID if the request network is no longer registered', async () => {
   mockParams.requestNetworkId = 'removed-network';

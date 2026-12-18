@@ -366,7 +366,7 @@ beforeEach(() => {
 
 describe('a route network that is not active', () => {
   it('shows the switch prompt instead of the form', async () => {
-    mockRouteParams = { networkId: ALGO };
+    mockRouteParams = { networkId: ALGO, paymentRequest: true };
     const screen = await render(<SendScreen />);
     await settle();
     expect(
@@ -382,8 +382,23 @@ describe('a route network that is not active', () => {
     ).not.toContain(ALGO);
   });
 
+  // AssetDetail opens Send with its network; left open across a switch, it
+  // is not a payment request and can't be used on the new network.
+  it('keeps the switch-only prompt for a Send that is not a payment request', async () => {
+    mockRouteParams = { networkId: ALGO, assetId: 31566704, assetName: 'USDC' };
+    const screen = await render(<SendScreen />);
+    await settle();
+    expect(screen.getByText(PROMPT)).toBeTruthy();
+    expect(screen.getByText('Switch')).toBeTruthy();
+    expect(screen.queryByText(/^Use on /)).toBeNull();
+  });
+
   it('clears the gate and remembers the request network when staying', async () => {
-    mockRouteParams = { networkId: ALGO, recipient: PAYEE };
+    mockRouteParams = {
+      networkId: ALGO,
+      recipient: PAYEE,
+      paymentRequest: true,
+    };
     const screen = await render(<SendScreen />);
     await fireEvent.press(screen.getByText('Use on Voi Network'));
     expect(mockSetParams.mock.calls[0][0]).toStrictEqual({
@@ -687,6 +702,37 @@ describe('options from the active account balance', () => {
       'Not available',
       "You don't hold this asset on Voi Network."
     );
+  });
+
+  it('names the active network when a request used here names an asset not held', async () => {
+    mockRouteParams = {
+      requestNetworkId: ALGO,
+      asset: '31566704',
+      recipient: PAYEE,
+      paymentRequest: true,
+    };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    expect(Alert.alert).toHaveBeenCalledWith(
+      'Not available',
+      "You don't hold this asset on Voi Network."
+    );
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('passes the request asset to confirmation only with the request network', async () => {
+    mockStoreBalance = storeBalance([holding(7)]);
+    mockRouteParams = { requestNetworkId: ALGO, assetId: 7, recipient: PAYEE };
+    const screen = await render(<SendScreen />);
+    await settle();
+    await prepareSend(screen);
+    await pressSend();
+    const params = mockNavigate.mock.calls[0][1];
+    expect(params.requestNetworkId).toBe(ALGO);
+    expect(params.requestAssetId).toBe(7);
+    expect(params.assetId).toBe(7);
   });
 
   it('uses the generic selection error until the balance has loaded', async () => {

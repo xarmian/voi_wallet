@@ -73,6 +73,8 @@ interface TransactionConfirmationParams {
   nftToken?: NFTToken;
   networkId?: string;
   requestNetworkId?: string;
+  /** The asset the payment request named, when it named one. */
+  requestAssetId?: number;
   assetImageUrl?: string;
 }
 
@@ -446,7 +448,12 @@ export default function TransactionConfirmationScreen() {
             confirmation
             requestNetworkId={params.requestNetworkId}
             networkId={selectedNetworkId}
-            assetId={params.assetId}
+            assetId={
+              params.requestAssetId !== undefined &&
+              params.assetId === params.requestAssetId
+                ? params.assetId
+                : undefined
+            }
           />
         </Animated.ScrollView>
 

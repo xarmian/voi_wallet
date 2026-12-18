@@ -89,6 +89,9 @@ interface SendScreenRouteParams {
   assetId?: number;
   accountId?: string;
   networkId?: string;
+  // Set by payment-request links (ARC-0090 payment URIs, voi://send): only
+  // these may be used on the active network instead of their own.
+  paymentRequest?: boolean;
   // The network a payment request was made for, set when the person chose
   // to use it on the active network instead.
   requestNetworkId?: string;
@@ -119,7 +122,13 @@ export default function SendScreen() {
     routeParams?.networkId,
     routeParams?.nftToken?.networkId,
   ].find((id) => !!id && id !== currentNetwork);
-  const canStay = requestedNetworkId && !routeParams?.nftToken;
+  // Only a payment request gated on its own network may be used here; a Send
+  // opened from an asset or an NFT keeps the switch-or-cancel gate.
+  const canStay =
+    !!requestedNetworkId &&
+    requestedNetworkId === routeParams?.networkId &&
+    routeParams?.paymentRequest === true &&
+    !routeParams?.nftToken;
   const stay = () => {
     navigation.setParams({
       networkId: undefined,
@@ -1257,9 +1266,14 @@ function SendForm() {
     try {
       const requestNetworkId = routeParams?.requestNetworkId;
       const sendNetworkId = contextNftToken?.networkId ?? effectiveNetworkId;
+      // requestAssetId lets the confirmation tell the request's asset from
+      // one the person picked instead.
       const requestParams =
         requestNetworkId && requestNetworkId !== sendNetworkId
-          ? { requestNetworkId }
+          ? {
+              requestNetworkId,
+              ...(initialAssetId ? { requestAssetId: initialAssetId } : {}),
+            }
           : {};
 
       // Handle ARC-72 NFT transfer
@@ -1327,7 +1341,10 @@ function SendForm() {
       }
 
       if (!selectedAsset) {
-        const routeNetwork = routeParams?.networkId as NetworkId | undefined;
+        // A request used on the active network is looked up there.
+        const routeNetwork = (routeParams?.networkId ??
+          (routeParams?.requestNetworkId ? currentNetwork : undefined)) as
+          NetworkId | undefined;
         if (optionsBuildFinished && routeNetwork) {
           Alert.alert(
             'Not available',
