@@ -1622,7 +1622,7 @@ describe('RekeyAccountScreen — signer-mode post-quantum hint', () => {
 describe('RekeyAccountScreen: proceed label ink', () => {
   it('uses the ink for the error fill once enabled, not while disabled', async () => {
     mockTheme = FILL_INK_THEME;
-    const { background, disabled, error, onError } = FILL_INK_THEME.colors;
+    const { textMuted, disabled, error, onError } = FILL_INK_THEME.colors;
     const screen = await render(<RekeyAccountScreen />);
     await settle();
     const drawn = () => {
@@ -1634,7 +1634,7 @@ describe('RekeyAccountScreen: proceed label ink', () => {
     };
 
     expect(screen.getByText('Rekey Account')).toBeDisabled();
-    expect(drawn()).toEqual({ fill: disabled, ink: background });
+    expect(drawn()).toEqual({ fill: disabled, ink: textMuted });
 
     await fireEvent.press(screen.getByText('Target Account'));
     await settle();
@@ -1688,3 +1688,20 @@ it('paints Important Notes with the warning tint in dark mode', async () => {
     darkTheme.colors.warningLight
   );
 });
+
+it.each([lightTheme, darkTheme])(
+  'uses the surface and muted text for the disabled rekey action in $mode mode',
+  async (theme) => {
+    mockTheme = theme;
+    const view = await render(<RekeyAccountScreen />);
+    await settle();
+    const label = view.getByText('Rekey Account');
+    expect(label).toBeDisabled();
+    expect(label.parent!.parent!).toHaveStyle({
+      backgroundColor: theme.colors.surface,
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+    });
+    expect(label).toHaveStyle({ color: theme.colors.textMuted });
+  }
+);
