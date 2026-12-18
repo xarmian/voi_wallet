@@ -223,7 +223,9 @@ export default function AirgapHomeScreen() {
 
       return (
         <Entrance key={item.id} delay={100 + index * 50}>
-          <View style={styles.accountItem}>
+          <View
+            style={[styles.accountItem, index === 0 && { borderTopWidth: 0 }]}
+          >
             <AccountAvatar address={item.address} size={40} account={item} />
             <View style={styles.accountInfo}>
               <View style={styles.accountNameRow}>
@@ -609,9 +611,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       borderTopColor: theme.colors.border,
       borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 10,
       paddingHorizontal: 0,
-      paddingVertical: 14,
+      paddingVertical: theme.spacing.md,
     },
     accountInfo: {
       flex: 1,

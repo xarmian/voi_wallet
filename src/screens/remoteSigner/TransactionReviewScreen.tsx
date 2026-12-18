@@ -702,16 +702,14 @@ export default function TransactionReviewScreen() {
             disabled={signBlocked}
           >
             {isSigning ? (
-              <ActivityIndicator size="small" color={theme.colors.buttonText} />
+              <ActivityIndicator size="small" color={theme.colors.card} />
             ) : (
               <>
                 <Ionicons
                   name="checkmark-circle-outline"
                   size={20}
                   color={
-                    signBlocked
-                      ? theme.colors.buttonText
-                      : theme.colors.onSuccess
+                    signBlocked ? theme.colors.card : theme.colors.onSuccess
                   }
                 />
                 <Text
@@ -999,8 +997,7 @@ const createStyles = (theme: Theme) =>
       flexBasis: 150,
     },
     buttonDisabled: {
-      backgroundColor: theme.colors.primary,
-      opacity: 0.5,
+      backgroundColor: theme.colors.textMuted,
     },
     signButtonText: {
       fontSize: theme.typography.body.fontSize,
@@ -1009,6 +1006,6 @@ const createStyles = (theme: Theme) =>
       flexShrink: 1,
     },
     signButtonTextDisabled: {
-      color: theme.colors.buttonText,
+      color: theme.colors.card,
     },
   });

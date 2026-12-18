@@ -8,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import { Theme } from '@/constants/themes';
+import { Theme, wallpaper } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
@@ -353,7 +353,12 @@ function KeyregConfirmContent() {
           </GlassCard>
 
           {error && (
-            <GlassSurface level={2} style={styles.errorBanner}>
+            <GlassSurface
+              level={2}
+              edgeColor={wallpaper.clear}
+              highlight={false}
+              style={styles.errorBanner}
+            >
               <Ionicons name="alert-circle" size={20} color={colors.error} />
               <Text style={styles.errorText}>{error}</Text>
             </GlassSurface>
@@ -491,7 +496,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
       gap: 8,
-      borderWidth: 1,
+      borderWidth: 2,
       borderColor: theme.colors.error,
     },
     errorText: {

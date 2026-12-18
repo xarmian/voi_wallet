@@ -61,7 +61,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { useButtonRowStyles } from '@/hooks/useButtonRowStyles';
 import { useEnlargedText, WRAPPED_ROW_ITEM } from '@/hooks/useEnlargedText';
-import { Theme } from '@/constants/themes';
+import { Theme, wallpaper } from '@/constants/themes';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   reviewGrant,
@@ -907,7 +907,12 @@ export function ConnectReview({
               {renderPermissions()}
               {renderAccounts()}
 
-              <GlassSurface level={2} style={styles.warningContainer}>
+              <GlassSurface
+                level={2}
+                edgeColor={wallpaper.clear}
+                highlight={false}
+                style={styles.warningContainer}
+              >
                 <Ionicons
                   name="warning"
                   size={24}
@@ -1126,7 +1131,7 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       marginBottom: 16,
       borderColor: theme.colors.warning,
-      borderWidth: 1,
+      borderWidth: 2,
     },
     warningText: {
       flex: 1,

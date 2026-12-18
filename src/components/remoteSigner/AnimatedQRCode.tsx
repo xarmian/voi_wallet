@@ -142,9 +142,7 @@ export function AnimatedQRCode({
     return (
       <View style={[styles.container, { width: size, height: size }]}>
         <View style={[styles.loadingContainer, { backgroundColor }]}>
-          <Text style={[styles.loadingText, { color: theme.colors.scrim }]}>
-            Encoding...
-          </Text>
+          <Text style={[styles.loadingText, { color }]}>Encoding...</Text>
         </View>
       </View>
     );

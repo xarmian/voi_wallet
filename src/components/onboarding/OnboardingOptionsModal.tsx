@@ -1,5 +1,5 @@
-import { scrims } from '@/constants/themes';
 import React from 'react';
+import { scrims } from '@/constants/themes';
 import {
   View,
   Text,

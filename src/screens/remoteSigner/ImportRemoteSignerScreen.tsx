@@ -458,7 +458,7 @@ export default function ImportRemoteSignerScreen() {
             <Text style={styles.deviceIdLabel}>Signer Device ID</Text>
             <Text style={styles.deviceId}>{verified.dev}</Text>
             <View style={styles.unverifiedRow}>
-              <Text style={styles.deviceNameUnverified}>
+              <Text style={styles.deviceNameUnverified} numberOfLines={1}>
                 {verified.name || 'Unnamed device'}
               </Text>
               <View style={styles.unverifiedTag}>
@@ -477,11 +477,12 @@ export default function ImportRemoteSignerScreen() {
             </Text>
           </View>
 
-          {verified.accounts.map((account) => (
+          {verified.accounts.map((account, index) => (
             <TouchableOpacity
               key={account.addr}
               style={[
                 styles.accountItem,
+                index === 0 && { borderTopWidth: 0 },
                 selectedAccountAddresses.has(account.addr) &&
                   styles.accountItemSelected,
               ]}
@@ -509,7 +510,10 @@ export default function ImportRemoteSignerScreen() {
                 </Text>
                 {account.label ? (
                   <View style={styles.unverifiedRow}>
-                    <Text style={styles.accountLabelUnverified}>
+                    <Text
+                      style={styles.accountLabelUnverified}
+                      numberOfLines={1}
+                    >
                       {account.label}
                     </Text>
                     <View style={styles.unverifiedTag}>
@@ -558,9 +562,14 @@ export default function ImportRemoteSignerScreen() {
             <Ionicons
               name="download-outline"
               size={20}
-              color={theme.colors.buttonText}
+              color={canImport ? theme.colors.buttonText : theme.colors.card}
             />
-            <Text style={styles.importButtonText}>
+            <Text
+              style={[
+                styles.importButtonText,
+                !canImport && { color: theme.colors.card },
+              ]}
+            >
               Import {selectedAccountAddresses.size} Account
               {selectedAccountAddresses.size !== 1 ? 's' : ''}
             </Text>
@@ -705,7 +714,6 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       gap: theme.spacing.xs,
       marginTop: 4,
-      flexWrap: 'wrap',
     },
     unverifiedTag: {
       paddingHorizontal: 6,
@@ -749,14 +757,14 @@ const createStyles = (theme: Theme) =>
     },
     confirmCardChecked: {
       borderColor: theme.colors.warning,
-      backgroundColor: theme.colors.surfaceElevated,
+      backgroundColor: theme.colors.warningLight,
       borderWidth: 2,
     },
     confirmText: {
       flex: 1,
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
-      lineHeight: 19,
+      lineHeight: theme.typography.body.lineHeight,
     },
     // Web styles
     webContainer: {
@@ -872,9 +880,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       borderTopColor: theme.colors.border,
       borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 10,
       paddingHorizontal: 16,
-      paddingVertical: 14,
+      paddingVertical: theme.spacing.md,
     },
     accountItemSelected: {
       backgroundColor: theme.colors.primaryLight,
@@ -908,8 +915,7 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.colors.buttonHighlight,
     },
     buttonDisabled: {
-      backgroundColor: theme.colors.primary,
-      opacity: 0.5,
+      backgroundColor: theme.colors.textMuted,
     },
     importButtonText: {
       fontSize: theme.typography.body.fontSize,

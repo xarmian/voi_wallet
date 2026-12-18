@@ -8,7 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
-import { Theme } from '@/constants/themes';
+import { Theme, wallpaper } from '@/constants/themes';
 import { GlassCard } from '@/components/common/GlassCard';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import UnifiedTransactionAuthModal from '@/components/UnifiedTransactionAuthModal';
@@ -409,7 +409,12 @@ function AppCallConfirmContent() {
           </GlassCard>
 
           {/* Warning */}
-          <GlassSurface level={2} style={styles.warningCard}>
+          <GlassSurface
+            level={2}
+            edgeColor={wallpaper.clear}
+            highlight={false}
+            style={styles.warningCard}
+          >
             <Ionicons name="alert-triangle" size={24} color={colors.warning} />
             <Text style={styles.warningCardText}>
               Application calls can execute smart contract code. Only proceed if
@@ -418,7 +423,12 @@ function AppCallConfirmContent() {
           </GlassSurface>
 
           {error && (
-            <GlassSurface level={2} style={styles.errorBanner}>
+            <GlassSurface
+              level={2}
+              edgeColor={wallpaper.clear}
+              highlight={false}
+              style={styles.errorBanner}
+            >
               <Ionicons name="alert-circle" size={20} color={colors.error} />
               <Text style={styles.errorText}>{error}</Text>
             </GlassSurface>
@@ -594,7 +604,7 @@ const createStyles = (theme: Theme) =>
       marginBottom: 16,
       gap: 12,
       borderColor: theme.colors.warning,
-      borderWidth: 1,
+      borderWidth: 2,
     },
     warningCardText: {
       color: theme.colors.warning,
@@ -609,7 +619,7 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.md,
       marginTop: 8,
       gap: 8,
-      borderWidth: 1,
+      borderWidth: 2,
       borderColor: theme.colors.error,
     },
     errorText: {

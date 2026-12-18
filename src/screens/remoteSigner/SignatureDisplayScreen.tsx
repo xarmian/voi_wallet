@@ -44,6 +44,9 @@ import { redactError } from '@/utils/logRedaction';
 import { assertSignableKeyreg } from '@/utils/keyregSafety';
 import { isCovered } from '@/utils/lockCover';
 
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white' } as const;
+
 type RouteParams = {
   SignatureDisplay: {
     request: RemoteSignerRequest;
@@ -248,12 +251,14 @@ export default function SignatureDisplayScreen() {
       </GlassSurface>
 
       {qrData && (
-        <AnimatedQRCode
-          data={qrData}
-          size={220}
-          showControls={true}
-          showFrameCounter={true}
-        />
+        <View style={styles.qrFrame}>
+          <AnimatedQRCode
+            data={qrData}
+            size={220}
+            showControls={true}
+            showFrameCounter={true}
+          />
+        </View>
       )}
 
       <GlassSurface level={2} style={styles.responseInfo}>
@@ -421,6 +426,11 @@ const createStyles = (theme: Theme) =>
       textAlign: 'center',
       marginTop: theme.spacing.sm,
       paddingHorizontal: theme.spacing.lg,
+    },
+    qrFrame: {
+      padding: 16,
+      backgroundColor: QR_COLORS.background,
+      borderRadius: theme.borderRadius.xl,
     },
     responseInfo: {
       width: '100%',

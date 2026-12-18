@@ -42,6 +42,9 @@ import SignerAuthModal from '@/components/remoteSigner/SignerAuthModal';
 import { AccountMetadata, AuthenticationRequiredError } from '@/types/wallet';
 import { formatAddress } from '@/utils/address';
 
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white', foreground: '#000000' } as const;
+
 /**
  * A frozen, signed pairing session ready to render as a QR.
  *
@@ -461,12 +464,7 @@ function ExportAccountsContent({
           {isSessionValid && session && (
             <GlassSurface level={2} style={styles.qrSection}>
               <Text style={styles.sectionTitle}>Scan with Wallet Device</Text>
-              <View
-                style={[
-                  styles.qrContainer,
-                  session.useAnimated && styles.animatedFrame,
-                ]}
-              >
+              <View style={styles.qrContainer}>
                 {session.useAnimated ? (
                   <AnimatedQRCode
                     data={session.encoded}
@@ -478,9 +476,8 @@ function ExportAccountsContent({
                   <QRCode
                     value={session.encoded}
                     size={220}
-                    backgroundColor={theme.colors.buttonText}
-                    // QR modules must stay pure black on white to scan
-                    color={theme.colors.scrim}
+                    backgroundColor={QR_COLORS.background}
+                    color={QR_COLORS.foreground}
                   />
                 )}
               </View>
@@ -706,13 +703,12 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 16,
     },
     qrContainer: {
-      backgroundColor: theme.colors.buttonText,
+      backgroundColor: QR_COLORS.background,
       borderRadius: theme.borderRadius.xl,
-      padding: 24,
+      padding: theme.spacing.lg,
       marginTop: theme.spacing.md,
       marginBottom: theme.spacing.md,
     },
-    animatedFrame: { backgroundColor: theme.glassLevels[1].fill, padding: 8 },
     qrHint: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,

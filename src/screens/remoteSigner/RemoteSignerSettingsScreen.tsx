@@ -316,12 +316,20 @@ export default function RemoteSignerSettingsScreen() {
             <TouchableOpacity
               style={[
                 styles.modeOption,
+                { borderTopWidth: 0 },
                 appMode === 'wallet' && styles.modeOptionSelected,
               ]}
               onPress={() => handleModeSwitch('wallet')}
               disabled={isModeSwitching}
             >
-              <View style={styles.modeIconContainer}>
+              <View
+                style={[
+                  styles.modeIconContainer,
+                  appMode === 'wallet' && {
+                    backgroundColor: theme.colors.surfaceElevated,
+                  },
+                ]}
+              >
                 <Ionicons
                   name="wallet-outline"
                   size={28}
@@ -363,7 +371,14 @@ export default function RemoteSignerSettingsScreen() {
               onPress={() => handleModeSwitch('signer')}
               disabled={isModeSwitching}
             >
-              <View style={styles.modeIconContainer}>
+              <View
+                style={[
+                  styles.modeIconContainer,
+                  appMode === 'signer' && {
+                    backgroundColor: theme.colors.surfaceElevated,
+                  },
+                ]}
+              >
                 <Ionicons
                   name="key-outline"
                   size={28}
@@ -465,7 +480,7 @@ export default function RemoteSignerSettingsScreen() {
             {appMode === 'signer' && (
               <>
                 <TouchableOpacity
-                  style={styles.actionItem}
+                  style={[styles.actionItem, { borderTopWidth: 0 }]}
                   onPress={() => navigation.navigate('SignRequestScanner')}
                 >
                   <View style={styles.actionIcon}>
@@ -517,7 +532,7 @@ export default function RemoteSignerSettingsScreen() {
             {appMode === 'wallet' && (
               <>
                 <TouchableOpacity
-                  style={styles.actionItem}
+                  style={[styles.actionItem, { borderTopWidth: 0 }]}
                   onPress={() => navigation.navigate('ImportRemoteSigner')}
                 >
                   <View style={styles.actionIcon}>
@@ -591,10 +606,13 @@ export default function RemoteSignerSettingsScreen() {
                     <Text style={styles.subsectionTitle}>
                       Paired Signer Devices ({pairedSigners.length})
                     </Text>
-                    {pairedSigners.map((signer) => (
+                    {pairedSigners.map((signer, index) => (
                       <View
                         key={signer.deviceId}
-                        style={styles.pairedSignerItem}
+                        style={[
+                          styles.pairedSignerItem,
+                          index === 0 && { borderTopWidth: 0 },
+                        ]}
                       >
                         <Ionicons
                           name="phone-portrait-outline"
@@ -819,9 +837,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       borderTopColor: theme.colors.border,
       borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 10,
       paddingHorizontal: 16,
-      paddingVertical: 14,
+      paddingVertical: theme.spacing.md,
     },
     modeOptionSelected: {
       backgroundColor: theme.colors.primaryLight,
@@ -854,8 +871,6 @@ const createStyles = (theme: Theme) =>
     },
     deviceInfoCard: {
       padding: theme.spacing.md,
-      borderTopColor: theme.colors.border,
-      borderTopWidth: StyleSheet.hairlineWidth,
       paddingTop: 10,
     },
     deviceInfoRow: {
@@ -893,8 +908,6 @@ const createStyles = (theme: Theme) =>
     },
     editNameContainer: {
       padding: theme.spacing.md,
-      borderTopColor: theme.colors.border,
-      borderTopWidth: StyleSheet.hairlineWidth,
       paddingTop: 10,
     },
     nameInput: {
@@ -944,9 +957,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       borderTopColor: theme.colors.border,
       borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 10,
       paddingHorizontal: 16,
-      paddingVertical: 14,
+      paddingVertical: theme.spacing.md,
     },
     actionIcon: {
       width: 44,
@@ -986,9 +998,8 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       borderTopColor: theme.colors.border,
       borderTopWidth: StyleSheet.hairlineWidth,
-      paddingTop: 10,
       paddingHorizontal: 16,
-      paddingVertical: 14,
+      paddingVertical: theme.spacing.md,
     },
     pairedSignerInfo: {
       flex: 1,

@@ -456,12 +456,20 @@ it('keeps the glass review of a grouped payment and app call complete through re
     expect(screen.getByText(text)).toBeVisible();
   }
   expect(screen.getAllByText('0.001 VOI')).toHaveLength(2);
-  const summaries = screen.container.queryAll(
-    (node) =>
-      StyleSheet.flatten(node.props.style)?.backgroundColor ===
-      lightTheme.glassLevels[2].fill
-  );
   await fireEvent.press(screen.getByText('Show Full Details'));
+  const summaries = screen
+    .getAllByText(/^\d+ of \d+$/)
+    .map((index) => index.parent!.parent!);
+  expect(new Set(summaries).size).toBe(mockRequest.txns.length);
+  for (const card of summaries) {
+    expect(
+      card.queryAll(
+        (node) =>
+          StyleSheet.flatten(node.props.style)?.backgroundColor ===
+          lightTheme.glassLevels[2].fill
+      )
+    ).toHaveLength(1);
+  }
   expect(screen.getByText(reserve)).toBeVisible();
   expect(screen.getByText('12345678')).toBeVisible();
   expect(screen.getAllByText('1000')).toHaveLength(2);
@@ -477,5 +485,4 @@ it('keeps the glass review of a grouped payment and app call complete through re
   expect(mockAuthVisible).toBe(false);
   await fireEvent.press(screen.getByLabelText('Sign All 2'));
   expect(mockAuthVisible).toBe(true);
-  expect(summaries.length).toBeGreaterThanOrEqual(2);
 });

@@ -4,7 +4,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { Theme } from '@/constants/themes';
+import { Theme, wallpaper } from '@/constants/themes';
 import type { VerifyVerdict } from '@/services/walletconnect/verifyContext';
 
 interface Props {
@@ -55,7 +55,12 @@ export default function DappVerifyNotice({
 
   if (verdict.kind === 'mismatch') {
     return (
-      <GlassSurface level={2} style={styles.mismatchContainer}>
+      <GlassSurface
+        level={2}
+        edgeColor={wallpaper.clear}
+        highlight={false}
+        style={styles.mismatchContainer}
+      >
         <Ionicons name="warning" size={24} color={theme.colors.warning} />
         <View style={styles.content}>
           <Text style={styles.mismatchTitle}>{"Website doesn't match"}</Text>
@@ -71,7 +76,12 @@ export default function DappVerifyNotice({
 
   if (verdict.kind === 'scam') {
     return (
-      <GlassSurface level={2} style={styles.scamContainer}>
+      <GlassSurface
+        level={2}
+        edgeColor={wallpaper.clear}
+        highlight={false}
+        style={styles.scamContainer}
+      >
         <View style={styles.scamHeader}>
           <Ionicons name="alert-circle" size={24} color={theme.colors.error} />
           <Text style={styles.scamTitle}>Reported as a scam</Text>

@@ -45,6 +45,9 @@ import { getNetworkConfig } from '@/services/network/config';
 import { useCurrentNetwork } from '@/store/networkStore';
 import { useSecureScreen } from '@/hooks/useSecureScreen';
 
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white' } as const;
+
 type TransferState =
   | 'disclaimer'
   | 'generating'
@@ -539,12 +542,7 @@ export function TransferToAirgapFlow({
             </View>
 
             {privateKeyQrData && (
-              <View
-                style={[
-                  styles.qrWrapper,
-                  { backgroundColor: theme.glassLevels[2].fill },
-                ]}
-              >
+              <View style={styles.qrWrapper}>
                 <AnimatedQRCode
                   data={privateKeyQrData}
                   size={220}
@@ -1044,6 +1042,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   qrWrapper: {
+    backgroundColor: QR_COLORS.background,
     padding: 16,
     borderRadius: 16,
   },

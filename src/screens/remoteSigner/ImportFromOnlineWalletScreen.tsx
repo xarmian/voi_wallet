@@ -49,6 +49,9 @@ import { useCurrentNetwork } from '@/store/networkStore';
 import { useWalletStore } from '@/store/walletStore';
 import { StandardAccountMetadata, AccountType } from '@/types/wallet';
 
+// QR scan colors stay fixed in both themes.
+const QR_COLORS = { background: 'white' } as const;
+
 // TASK-522: this screen stores a private key, so it needs a PIN first. It
 // cannot set one itself: carrying the key through PIN setup would lose the
 // verification QR step.
@@ -793,7 +796,7 @@ const createStyles = (theme: Theme) =>
     },
     qrWrapper: {
       padding: 16,
-      backgroundColor: theme.glassLevels[2].fill,
+      backgroundColor: QR_COLORS.background,
       borderRadius: theme.borderRadius.xl,
     },
 
