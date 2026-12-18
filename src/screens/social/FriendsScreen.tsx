@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import {
   View,
   Text,
@@ -19,7 +20,7 @@ import { Friend } from '@/types/social';
 import FriendListItem from '@/components/social/FriendListItem';
 import type { FriendsStackParamList } from '@/navigation/AppNavigator';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { ListEmptyState } from '@/components/common/ListEmptyState';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -28,6 +29,7 @@ import { GlassButton } from '@/components/common/GlassButton';
 export default function FriendsScreen() {
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
+  const { scrollY } = useHeaderFrost();
   const navigation =
     useNavigation<
       NativeStackNavigationProp<FriendsStackParamList, 'FriendsList'>
@@ -171,6 +173,7 @@ export default function FriendsScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Friends"
           showAccountSelector={false}
           onAccountSelectorPress={() => {}}
@@ -191,7 +194,7 @@ export default function FriendsScreen() {
         />
 
         {/* Search Bar */}
-        <BlurredContainer style={styles.searchContainer} borderRadius={0}>
+        <GlassSurface level={2} style={styles.searchContainer}>
           <View style={styles.searchInputContainer}>
             <Ionicons name="search" size={20} color={theme.colors.textMuted} />
             <TextInput
@@ -207,6 +210,7 @@ export default function FriendsScreen() {
               <TouchableOpacity
                 onPress={() => setSearchQuery('')}
                 accessibilityRole="button"
+                style={styles.clearButton}
                 accessibilityLabel="Clear search"
               >
                 <Ionicons
@@ -238,10 +242,12 @@ export default function FriendsScreen() {
               </Text>
             </TouchableOpacity>
           )}
-        </BlurredContainer>
+        </GlassSurface>
 
         {/* Friends List */}
         <SectionList
+          scrollEventThrottle={16}
+          onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           sections={sections}
           renderItem={renderFriendItem}
           renderSectionHeader={renderSectionHeader}
@@ -263,7 +269,7 @@ export default function FriendsScreen() {
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={11}
-          // Safe: rows pass `disableBlur`, so no BlurView is mounted inside
+          // Safe: rows use noBlur, so no BlurView is mounted inside
           // this VirtualizedList (see SafeBlurView's Android warning).
           removeClippedSubviews
           showsVerticalScrollIndicator={false}
@@ -294,46 +300,59 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     profileButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     searchContainer: {
-      paddingHorizontal: theme.spacing.sm,
-      paddingVertical: theme.spacing.sm,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: theme.spacing.sm,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: 4,
+      borderRadius: theme.borderRadius.lg,
     },
     searchInputContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.glassBackground,
-      borderRadius: theme.borderRadius.sm,
-      paddingHorizontal: theme.spacing.sm,
       gap: theme.spacing.sm,
     },
     searchExpandButton: {
+      minHeight: 44,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: theme.colors.border,
       flexDirection: 'row',
       alignItems: 'center',
       marginTop: theme.spacing.xs,
     },
     searchExpandText: {
+      flexShrink: 1,
       marginLeft: theme.spacing.xs,
       fontSize: 13,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
+    },
+    clearButton: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     searchInput: {
       flex: 1,
-      height: 44,
-      fontSize: 16,
+      minHeight: 44,
+      ...theme.typography.body,
       color: theme.colors.text,
     },
     listContent: {
       flexGrow: 1,
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       paddingBottom: theme.spacing.xxl + 60,
     },
     emptyListContent: {
       flexGrow: 1,
       justifyContent: 'center',
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
     },
     sectionHeader: {
       flexDirection: 'row',
@@ -342,20 +361,17 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.sm,
     },
-    sectionTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textMuted,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-    },
+    sectionTitle: { ...theme.typography.heading3, color: theme.colors.text },
     sectionCount: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textMuted,
+      ...theme.typography.caption,
+      fontWeight: '700',
+      color: theme.colors.primaryDark,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.pill,
+      paddingVertical: 4,
+      paddingHorizontal: 10,
     },
     emptyState: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.xl,
@@ -371,6 +387,9 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.primary,
       justifyContent: 'center',
       alignItems: 'center',
-      ...theme.shadows.lg,
+      ...theme.glowShadows.lg,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
+      borderTopColor: theme.glassLevels[2].highlight,
     },
   });

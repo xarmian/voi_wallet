@@ -7,7 +7,7 @@ import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import AccountAvatar from '@/components/account/AccountAvatar';
 import { formatAddress } from '@/utils/address';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { useTheme } from '@/contexts/ThemeContext';
 
 interface FriendListItemProps {
@@ -49,14 +49,7 @@ export default function FriendListItem({
   };
 
   return (
-    <BlurredContainer
-      style={styles.container}
-      borderRadius={theme.borderRadius.lg}
-      // Row of a virtualized list: BlurView must not be mounted inside a
-      // FlatList/SectionList (Android view recycling crashes — see
-      // SafeBlurView). Falls back to the solid glass background.
-      disableBlur
-    >
+    <GlassSurface level={2} noBlur style={styles.container}>
       <TouchableOpacity
         style={styles.touchable}
         onPress={() => onPress(friend)}
@@ -83,9 +76,7 @@ export default function FriendListItem({
           )}
           {friend.isFavorite && (
             <View style={styles.favoriteBadge}>
-              {/* Favourite gold — not a semantic theme role; kept literal so an
-                  NFT-generated palette cannot recolour the star. */}
-              <Ionicons name="star" size={12} color="#FFA500" />
+              <Ionicons name="star" size={12} color={theme.colors.warning} />
             </View>
           )}
         </View>
@@ -119,32 +110,33 @@ export default function FriendListItem({
         <Ionicons
           name="chevron-forward"
           size={20}
-          color={theme.colors.textMuted}
+          color={theme.colors.textSecondary}
         />
       </TouchableOpacity>
-    </BlurredContainer>
+    </GlassSurface>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
+      borderRadius: theme.borderRadius.xl,
       marginBottom: theme.spacing.sm,
     },
     touchable: {
       flexDirection: 'row',
       alignItems: 'center',
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
     },
     avatarContainer: {
       position: 'relative',
-      marginRight: theme.spacing.sm,
+      marginRight: theme.spacing.md,
     },
     avatar: {
       width: 48,
       height: 48,
       borderRadius: 24,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceElevated,
     },
     favoriteBadge: {
       position: 'absolute',
@@ -153,7 +145,7 @@ const createStyles = (theme: Theme) =>
       width: 18,
       height: 18,
       borderRadius: 9,
-      backgroundColor: theme.colors.glassBackground,
+      backgroundColor: theme.colors.surfaceElevated,
       justifyContent: 'center',
       alignItems: 'center',
       borderWidth: 1,
@@ -169,23 +161,23 @@ const createStyles = (theme: Theme) =>
       marginBottom: 2,
     },
     name: {
-      fontSize: 16,
+      ...theme.typography.body,
       fontWeight: '600',
       color: theme.colors.text,
       flex: 1,
     },
     bio: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       marginBottom: 2,
     },
     lastInteraction: {
       fontSize: 12,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     addressText: {
       fontSize: 12,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontFamily: 'monospace',
     },
   });

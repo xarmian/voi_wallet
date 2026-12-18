@@ -1,3 +1,5 @@
+import { GlassBanner } from '@/components/common/GlassBanner';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { formatAddress } from '@/utils/address';
 import { getBlockExplorerUrl } from '@/utils/blockExplorer';
 import React, {
@@ -33,7 +35,7 @@ import { useCurrentNetworkConfig } from '@/store/networkStore';
 import type { EnvoiNameInfo } from '@/services/envoi/types';
 import KeyboardAwareScrollView from '@/components/common/KeyboardAwareScrollView';
 import { NFTBackground } from '@/components/common/NFTBackground';
-import { BlurredContainer } from '@/components/common/BlurredContainer';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import { useTheme } from '@/contexts/ThemeContext';
 import { GlassButton } from '@/components/common/GlassButton';
@@ -59,6 +61,7 @@ export default function FriendProfileScreen() {
     enlarged && styles.detailValueWrapped,
   ];
   const { theme } = useTheme();
+  const { scrollY } = useHeaderFrost();
   const navigation = useNavigation();
   const route = useRoute<FriendProfileRouteProp>();
   const networkConfig = useCurrentNetworkConfig();
@@ -289,17 +292,19 @@ export default function FriendProfileScreen() {
             onAccountSelectorPress={() => {}}
           />
 
-          <View style={styles.emptyState}>
-            <Ionicons
-              name="alert-circle"
-              size={48}
-              color={theme.colors.textMuted}
-            />
+          <GlassSurface level={2} style={styles.emptyState}>
+            <View style={styles.iconTile}>
+              <Ionicons
+                name="alert-circle"
+                size={48}
+                color={theme.colors.textMuted}
+              />
+            </View>
             <Text style={styles.emptyTitle}>Friend not found</Text>
             <Text style={styles.emptySubtitle}>
               This friend may have been removed or is unavailable.
             </Text>
-          </View>
+          </GlassSurface>
         </SafeAreaView>
       </NFTBackground>
     );
@@ -311,6 +316,7 @@ export default function FriendProfileScreen() {
     <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title={friend.envoiName}
           showBackButton
           onBackPress={() => navigation.goBack()}
@@ -329,13 +335,17 @@ export default function FriendProfileScreen() {
                 name={friend.isFavorite ? 'star' : 'star-outline'}
                 size={24}
                 // Favourite gold is not a semantic theme role; kept literal.
-                color={friend.isFavorite ? '#FFA500' : theme.colors.text}
+                color={
+                  friend.isFavorite ? theme.colors.warning : theme.colors.text
+                }
               />
             </TouchableOpacity>
           }
         />
 
         <KeyboardAwareScrollView
+          scrollEventThrottle={16}
+          onScroll={(event) => scrollY.set(event.nativeEvent.contentOffset.y)}
           style={styles.scrollView}
           contentContainerStyle={styles.content}
           refreshControl={
@@ -354,10 +364,7 @@ export default function FriendProfileScreen() {
           />
 
           {pendingNameAddress ? (
-            <BlurredContainer
-              style={styles.card}
-              borderRadius={theme.borderRadius.lg}
-            >
+            <GlassBanner style={[styles.card, styles.noticeCard]}>
               <View accessible accessibilityRole="alert">
                 <View style={styles.noticeHeading}>
                   <Ionicons
@@ -381,30 +388,27 @@ export default function FriendProfileScreen() {
                   onPress={() =>
                     handleAddressChoice(keepSavedAddress, pendingNameAddress)
                   }
-                  style={buttonRow.button}
+                  style={[buttonRow.button, styles.choiceButton]}
                 />
                 <GlassButton
                   variant="secondary"
                   size="sm"
                   label="Switch to new address"
                   onPress={handleSwitchAddress}
-                  style={buttonRow.button}
+                  style={[buttonRow.button, styles.choiceButton]}
                 />
               </View>
-            </BlurredContainer>
+            </GlassBanner>
           ) : null}
 
           {/* Quick Actions */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Quick Actions</Text>
             <View style={[styles.actionRow, buttonRow.row]}>
               {isMessagingEnabled && (
                 <GlassButton
                   variant="secondary"
-                  size="sm"
+                  size="md"
                   label="Message"
                   icon="chatbubble"
                   onPress={handleMessage}
@@ -413,7 +417,7 @@ export default function FriendProfileScreen() {
               )}
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Send"
                 icon="paper-plane"
                 onPress={handleSend}
@@ -421,7 +425,7 @@ export default function FriendProfileScreen() {
               />
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Explorer"
                 icon="open-outline"
                 onPress={handleOpenExplorer}
@@ -431,20 +435,17 @@ export default function FriendProfileScreen() {
             <View style={[styles.actionRow, { marginTop: theme.spacing.sm }]}>
               <GlassButton
                 variant="secondary"
-                size="sm"
+                size="md"
                 label="Remove"
                 icon="trash"
                 onPress={handleRemoveFriend}
                 style={[styles.actionButton, styles.dangerButton]}
               />
             </View>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Account Details */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Account Details</Text>
             <View style={detailRow}>
               <Text style={styles.detailLabel}>Envoi Name</Text>
@@ -460,25 +461,19 @@ export default function FriendProfileScreen() {
               </View>
               <Ionicons name="copy" size={20} color={theme.colors.primary} />
             </TouchableOpacity>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Activity */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Activity</Text>
             <View style={detailRow}>
               <Text style={styles.detailLabel}>Added</Text>
               <Text style={detailValue}>{formatDate(friend.addedAt)}</Text>
             </View>
-          </BlurredContainer>
+          </GlassSurface>
 
           {/* Private Notes */}
-          <BlurredContainer
-            style={styles.card}
-            borderRadius={theme.borderRadius.lg}
-          >
+          <GlassSurface style={styles.card} level={2}>
             <Text style={styles.cardTitle}>Private Notes</Text>
             <Text style={styles.helperText}>
               Only you can see these notes. They stay on your device.
@@ -491,7 +486,7 @@ export default function FriendProfileScreen() {
               placeholder="Add details about this friend"
               placeholderTextColor={theme.colors.textMuted}
             />
-          </BlurredContainer>
+          </GlassSurface>
         </KeyboardAwareScrollView>
       </SafeAreaView>
     </NFTBackground>
@@ -507,27 +502,32 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     content: {
-      padding: theme.spacing.sm,
+      padding: theme.spacing.md,
       paddingBottom: theme.spacing.xxl,
     },
     favoriteButton: {
-      padding: theme.spacing.xs,
+      width: 44,
+      height: 44,
+      justifyContent: 'center',
+      alignItems: 'center',
     },
     card: {
-      padding: theme.spacing.lg,
-      marginBottom: theme.spacing.sm,
+      padding: theme.spacing.md,
+      marginBottom: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
     },
     cardTitle: {
-      fontSize: 16,
-      fontWeight: '600',
+      ...theme.typography.heading3,
       color: theme.colors.text,
-      marginBottom: theme.spacing.sm,
+      marginBottom: theme.spacing.md,
     },
+    noticeCard: { borderLeftWidth: 3, borderLeftColor: theme.colors.warning },
     noticeHeading: {
       flexDirection: 'row',
       gap: theme.spacing.sm,
     },
     noticeTitle: {
+      color: theme.colors.warning,
       flex: 1,
     },
     noticeBody: {
@@ -540,6 +540,7 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'space-between',
       gap: theme.spacing.sm,
     },
+    choiceButton: { minHeight: 44 },
     actionButton: {
       flex: 1,
     },
@@ -565,7 +566,7 @@ const createStyles = (theme: Theme) =>
     },
     detailLabel: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     detailValue: {
       fontSize: 14,
@@ -573,11 +574,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
     },
     addressContainer: {
+      minHeight: 48,
       flexDirection: 'row',
       alignItems: 'center',
       padding: theme.spacing.sm,
-      backgroundColor: theme.colors.glassBackground,
-      borderRadius: theme.borderRadius.sm,
+      backgroundColor: theme.colors.surfacePressed,
+      borderRadius: theme.borderRadius.md,
     },
     addressTextWrapper: {
       flex: 1,
@@ -585,7 +587,7 @@ const createStyles = (theme: Theme) =>
     },
     addressLabel: {
       fontSize: 12,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       marginBottom: 2,
     },
     addressValue: {
@@ -594,19 +596,28 @@ const createStyles = (theme: Theme) =>
       fontFamily: 'monospace',
     },
     helperText: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      ...theme.typography.bodySmall,
+      color: theme.colors.textSecondary,
       marginBottom: theme.spacing.sm,
     },
     notesInput: {
+      borderWidth: 1,
+      borderColor: theme.colors.inputBorder,
       minHeight: 100,
       padding: theme.spacing.sm,
-      borderRadius: theme.borderRadius.sm,
-      backgroundColor: theme.colors.glassBackground,
+      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.colors.surfacePressed,
       color: theme.colors.text,
       textAlignVertical: 'top',
     },
+    iconTile: {
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
+    },
     emptyState: {
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
@@ -620,7 +631,7 @@ const createStyles = (theme: Theme) =>
     },
     emptySubtitle: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
     },
