@@ -1,4 +1,5 @@
 import React from 'react';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import algosdk from 'algosdk';
 import {
   Alert,
@@ -280,10 +281,12 @@ it.each([
 ] as const)('New group keyboard avoidance on %s', async (os, behavior) => {
   jest.replaceProperty(Platform, 'OS', os);
   const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
-  await render(tree(NewGroupScreen, 40));
-  expect(view.mock.contexts.at(-1)).toMatchObject({
-    props: { behavior, keyboardVerticalOffset: 40 },
-  });
+  await render(
+    <TabBarInsets bottom={34}>{tree(NewGroupScreen, 40)}</TabBarInsets>
+  );
+  const props = view.mock.contexts.at(-1)!.props;
+  expect(props.enabled).not.toBe(false);
+  expect(props).toMatchObject({ behavior, keyboardVerticalOffset: 40 });
 });
 it('opens New group only from an empty search and checks pending again on focus', async () => {
   const v = await render(tree(NewMessageScreen));

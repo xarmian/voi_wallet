@@ -104,7 +104,6 @@ function Draft({
         showAccountSelector={false}
       />
       <KeyboardAvoidingView
-        enabled={details || !tabBar.inTabs}
         style={styles.expand}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         keyboardVerticalOffset={safeTop}

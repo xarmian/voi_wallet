@@ -1,4 +1,5 @@
 import React from 'react';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
 import { FABRadialMenu } from '@/components/navigation/FABRadialMenu';
 import { makeAddress } from '@/__tests__/fixtures/algorand';
 import { formatAddress } from '@/utils/address';
@@ -417,17 +418,21 @@ it('requires another Join press at the higher price', async () => {
   });
 });
 it.each([
-  ['android', 'height', 40],
-  ['ios', 'padding', 40],
+  ['chat', 'android', 'height', 40],
+  ['chat', 'ios', 'padding', 40],
+  ['direct', 'android', 'height', 0],
+  ['direct', 'ios', 'padding', 0],
 ] as const)(
-  'group chat keyboard avoidance on %s',
-  async (os, behavior, offset) => {
+  '%s keeps keyboard avoidance enabled in tabs on %s',
+  async (which, os, behavior, offset) => {
     jest.replaceProperty(Platform, 'OS', os);
+    mockAddress = 'G';
+    if (which === 'direct') mockChat = { friendAddress: 'A' };
     const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
-    await mount('chat', 40);
-    expect(view.mock.contexts.at(-1)).toMatchObject({
-      props: { behavior, keyboardVerticalOffset: offset },
-    });
+    await render(<TabBarInsets bottom={34}>{tree(which, 40)}</TabBarInsets>);
+    const props = view.mock.contexts.at(-1)!.props;
+    expect(props.enabled).not.toBe(false);
+    expect(props).toMatchObject({ behavior, keyboardVerticalOffset: offset });
   }
 );
 it.each([

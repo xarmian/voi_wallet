@@ -1,7 +1,4 @@
-import {
-  TabBarKeyboardSpacer,
-  useTabBarLayout,
-} from '@/components/navigation/TabBarInsets';
+import { TabBarKeyboardSpacer } from '@/components/navigation/TabBarInsets';
 import React, {
   useState,
   useEffect,
@@ -113,7 +110,6 @@ export default function ChatScreen() {
 }
 
 function Chat() {
-  const tabBar = useTabBarLayout();
   const styles = useThemedStyles(createStyles);
   const { theme } = useTheme();
   const navigation =
@@ -570,7 +566,6 @@ function Chat() {
       )}
 
       <KeyboardAvoidingView
-        enabled={!tabBar.inTabs}
         style={styles.content}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         // The parent includes the top inset and header in the child's layout.

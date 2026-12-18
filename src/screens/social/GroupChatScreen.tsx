@@ -321,7 +321,6 @@ function GroupChat({ group, address, ready }: GroupProps) {
             </ScrollView>
           )}
           <KeyboardAvoidingView
-            enabled={!tabBar.inTabs}
             style={styles.fill}
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             // Measured from its parent, which starts below the top inset; the
