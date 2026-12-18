@@ -432,7 +432,7 @@ export default function TransactionHistoryScreen() {
         </GlassSurface>
 
         {accountState.isTransactionsLoading && allTransactions.length === 0 ? (
-          <View style={styles.loadingContainer}>
+          <View style={[styles.loadingContainer, tabBar.aboveBar]}>
             <GlassSurface level={2} style={styles.stateCard}>
               <ActivityIndicator
                 size="large"
