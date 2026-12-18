@@ -1,5 +1,7 @@
 import React, {
   memo,
+  useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -13,6 +15,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { Image } from 'expo-image';
 import Svg, {
   Circle,
@@ -58,9 +61,30 @@ export const CoastBackdrop = memo(function CoastBackdrop({
   );
 });
 
+function useScreenFocused() {
+  const navigation = useContext(NavigationContext);
+  const subscribeFocus = useCallback(
+    (listener: () => void) => {
+      if (!navigation) return () => {};
+      const removeFocus = navigation.addListener('focus', listener);
+      const removeBlur = navigation.addListener('blur', listener);
+      return () => {
+        removeFocus();
+        removeBlur();
+      };
+    },
+    [navigation]
+  );
+  return useSyncExternalStore(
+    subscribeFocus,
+    () => navigation?.isFocused() ?? true
+  );
+}
+
 function AndroidWorld(props: LandscapeProps) {
   const key = rasterKey(props.colors);
   const uri = useSyncExternalStore(subscribe, () => getRasterUri(key));
+  const focused = useScreenFocused();
   const svgRef = useRef<Svg>(null);
   const { width, height } = useWindowDimensions();
   const [layout, setLayout] = useState<LayoutRectangle>();
@@ -68,12 +92,14 @@ function AndroidWorld(props: LandscapeProps) {
     layout && layout.width >= width * 0.9 && layout.height >= height * 0.9;
 
   useEffect(() => {
-    if (uri || !fullSize) return;
-    const timer = setTimeout(() => {
+    if (uri || !focused || !fullSize) return;
+    function capture() {
       if (svgRef.current) captureRaster(key, svgRef.current);
-    }, 1000);
+      timer = setTimeout(capture, 2000);
+    }
+    let timer = setTimeout(capture, 1000);
     return () => clearTimeout(timer);
-  }, [key, uri, fullSize]);
+  }, [key, uri, focused, fullSize]);
 
   if (uri) {
     return (

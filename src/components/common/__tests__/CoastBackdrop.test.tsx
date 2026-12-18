@@ -1,5 +1,6 @@
 import React from 'react';
 import { Dimensions, Platform, StyleSheet } from 'react-native';
+import { NavigationContext } from '@react-navigation/native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import Svg from 'react-native-svg';
 import * as coastRaster from '../coastRaster';
@@ -166,6 +167,91 @@ it('waits one second after both dimensions reach 90% of the window', async () =>
   );
   jest.advanceTimersByTime(1000);
   expect(capture).toHaveBeenCalledTimes(1);
+});
+
+async function renderScreen(focused: boolean) {
+  const listeners = new Map<string, () => void>();
+  const navigation = {
+    isFocused: () => focused,
+    addListener(event: string, listener: () => void) {
+      listeners.set(event, listener);
+      return () => listeners.delete(event);
+    },
+  };
+  await render(
+    <NavigationContext.Provider
+      value={
+        navigation as unknown as React.ContextType<typeof NavigationContext>
+      }
+    >
+      <CoastBackdrop variant="world" />
+    </NavigationContext.Provider>
+  );
+  await layout(1, 1);
+  return (next: boolean) =>
+    act(async () => {
+      focused = next;
+      listeners.get(next ? 'focus' : 'blur')?.();
+    });
+}
+
+it('waits for focus and cancels both the initial capture and retries on blur', async () => {
+  const capture = trackCaptures();
+  const setFocused = await renderScreen(false);
+  jest.advanceTimersByTime(5000);
+  expect(capture).not.toHaveBeenCalled();
+
+  await setFocused(true);
+  jest.advanceTimersByTime(999);
+  await setFocused(false);
+  jest.advanceTimersByTime(1000);
+  expect(capture).not.toHaveBeenCalled();
+
+  await setFocused(true);
+  jest.advanceTimersByTime(999);
+  expect(capture).not.toHaveBeenCalled();
+  jest.advanceTimersByTime(1);
+  expect(capture).toHaveBeenCalledTimes(1);
+  await setFocused(false);
+  jest.advanceTimersByTime(4000);
+  expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it('captures after one second and retries every two seconds outside a navigator', async () => {
+  const capture = trackCaptures();
+  await render(<CoastBackdrop variant="world" />);
+  await layout(1, 1);
+  jest.advanceTimersByTime(1000);
+  expect(capture).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1999);
+  expect(capture).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1);
+  expect(capture).toHaveBeenCalledTimes(2);
+  jest.advanceTimersByTime(2000);
+  expect(capture).toHaveBeenCalledTimes(3);
+});
+
+it('retries a silent SVG after four seconds on a focused screen', async () => {
+  jest.useFakeTimers();
+  const toDataURL = jest.fn<void, Parameters<Svg['toDataURL']>>();
+  const { captureRaster } = coastRaster;
+  jest.spyOn(coastRaster, 'captureRaster').mockImplementation((key, svg) => {
+    svg.toDataURL = toDataURL;
+    captureRaster(key, svg);
+  });
+  await renderScreen(true);
+  jest.advanceTimersByTime(1000);
+  expect(toDataURL).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(3999);
+  expect(toDataURL).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(1);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await toDataURL.mock.calls[1][0]('cG5n');
+  });
+  expect(images()).toHaveLength(1);
+  jest.advanceTimersByTime(4000);
+  expect(toDataURL).toHaveBeenCalledTimes(2);
 });
 
 it('cancels a pending capture when the view shrinks or unmounts', async () => {
