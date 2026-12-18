@@ -1,11 +1,15 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import UniversalHeader from '@/components/common/UniversalHeader';
 import {
   View,
   Text,
   StyleSheet,
   TextInput,
   TouchableOpacity,
-  FlatList,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
@@ -35,6 +39,7 @@ interface SearchResult {
 
 export default function AccountSearchScreen() {
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation =
     useNavigation<NativeStackNavigationProp<WalletStackParamList>>();
   const [searchQuery, setSearchQuery] = useState('');
@@ -251,7 +256,7 @@ export default function AccountSearchScreen() {
       const isCurrentlyFriend = friend !== null;
 
       return (
-        <View style={styles.resultCard}>
+        <GlassSurface level={2} noBlur style={styles.resultCard}>
           <TouchableOpacity
             style={styles.resultItem}
             onPress={() => handleResultPress(item)}
@@ -314,7 +319,7 @@ export default function AccountSearchScreen() {
               </Text>
             </TouchableOpacity>
           )}
-        </View>
+        </GlassSurface>
       );
     },
     [styles, handleResultPress, handleToggleFriend, getFriend, renderAvatar]
@@ -331,30 +336,34 @@ export default function AccountSearchScreen() {
 
     if (!hasSearched) {
       return (
-        <View style={styles.emptyState}>
-          <Ionicons name="search" size={64} color={styles.emptyIcon.color} />
+        <GlassSurface level={2} noBlur style={styles.emptyState}>
+          <View style={styles.iconTile}>
+            <Ionicons name="search" size={40} color={styles.emptyIcon.color} />
+          </View>
           <Text style={styles.emptyTitle}>Search for Accounts</Text>
           <Text style={styles.emptyText}>
             Enter an Algorand address or Envoi name to find users and view their
             profiles
           </Text>
-        </View>
+        </GlassSurface>
       );
     }
 
     if (searchResults.length === 0) {
       return (
-        <View style={styles.emptyState}>
-          <Ionicons
-            name="alert-circle-outline"
-            size={64}
-            color={styles.emptyIcon.color}
-          />
+        <GlassSurface level={2} noBlur style={styles.emptyState}>
+          <View style={styles.iconTile}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={40}
+              color={styles.emptyIcon.color}
+            />
+          </View>
           <Text style={styles.emptyTitle}>No Results Found</Text>
           <Text style={styles.emptyText}>
             We couldn&apos;t find any accounts matching your search
           </Text>
-        </View>
+        </GlassSurface>
       );
     }
 
@@ -362,96 +371,97 @@ export default function AccountSearchScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.keyboardAvoid}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => navigation.goBack()}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons
-              name="chevron-back"
-              size={24}
-              color={styles.headerText.color}
-            />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>Search Accounts</Text>
-          <View style={styles.headerSpacer} />
-        </View>
-
-        {/* Search Input */}
-        <View style={styles.searchContainer}>
-          <View style={styles.searchInputContainer}>
-            <Ionicons name="search" size={20} color={styles.searchIcon.color} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Address or Envoi name"
-              placeholderTextColor={styles.searchPlaceholder.color}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              onSubmitEditing={handleSearchSubmit}
-              returnKeyType="search"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoFocus
-            />
-            {searchQuery.length > 0 && (
-              <TouchableOpacity
-                onPress={() => {
-                  setSearchQuery('');
-                  setSearchResults([]);
-                  setHasSearched(false);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={20}
-                  color={styles.searchIcon.color}
-                />
-              </TouchableOpacity>
-            )}
-          </View>
-          <TouchableOpacity
-            style={styles.searchButton}
-            onPress={handleSearchSubmit}
-            disabled={isLoading || searchQuery.trim().length === 0}
-            accessibilityRole="button"
-            accessibilityLabel="Search accounts"
-            accessibilityState={{
-              disabled: isLoading || searchQuery.trim().length === 0,
-              busy: isLoading,
-            }}
-          >
-            <Text style={styles.searchButtonText}>Search</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Results */}
-        {isLoading ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={styles.loader.color} />
-            <Text style={styles.loadingText}>Searching...</Text>
-          </View>
-        ) : (
-          <FlatList
-            data={searchResults}
-            renderItem={renderSearchResult}
-            keyExtractor={(item) => item.name || item.address}
-            contentContainerStyle={styles.resultsList}
-            keyboardShouldPersistTaps="handled"
-            ListEmptyComponent={renderEmptyState}
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <KeyboardAvoidingView
+          style={styles.keyboardAvoid}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          {/* Header */}
+          <UniversalHeader
+            scrollY={scrollY}
+            title="Search Accounts"
+            showBackButton
+            backAccessibilityLabel="Go back"
+            onBackPress={() => navigation.goBack()}
+            showAccountSelector={false}
           />
-        )}
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+
+          {/* Search Input */}
+          <View style={styles.searchContainer}>
+            <GlassSurface level={2} style={styles.searchInputContainer}>
+              <Ionicons
+                name="search"
+                size={20}
+                color={styles.searchIcon.color}
+              />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Address or Envoi name"
+                placeholderTextColor={styles.searchPlaceholder.color}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                onSubmitEditing={handleSearchSubmit}
+                returnKeyType="search"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity
+                  onPress={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setHasSearched(false);
+                  }}
+                  accessibilityRole="button"
+                  style={styles.clearButton}
+                  accessibilityLabel="Clear search"
+                >
+                  <Ionicons
+                    name="close-circle"
+                    size={20}
+                    color={styles.searchIcon.color}
+                  />
+                </TouchableOpacity>
+              )}
+            </GlassSurface>
+            <TouchableOpacity
+              style={styles.searchButton}
+              onPress={handleSearchSubmit}
+              disabled={isLoading || searchQuery.trim().length === 0}
+              accessibilityRole="button"
+              accessibilityLabel="Search accounts"
+              accessibilityState={{
+                disabled: isLoading || searchQuery.trim().length === 0,
+                busy: isLoading,
+              }}
+            >
+              <Text style={styles.searchButtonText}>Search</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Results */}
+          {isLoading ? (
+            <GlassSurface level={2} noBlur style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={styles.loader.color} />
+              <Text style={styles.loadingText}>Searching...</Text>
+            </GlassSurface>
+          ) : (
+            <Animated.FlatList
+              onScroll={onScroll}
+              scrollEventThrottle={16}
+              data={searchResults}
+              renderItem={renderSearchResult}
+              keyExtractor={(item) => item.name || item.address}
+              contentContainerStyle={styles.resultsList}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={renderEmptyState}
+            />
+          )}
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -459,69 +469,45 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     keyboardAvoid: {
       flex: 1,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.md,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.surface,
-    },
-    backButton: {
-      padding: theme.spacing.xs,
-      borderRadius: theme.borderRadius.sm,
-    },
-    headerTitle: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.colors.text,
-      flex: 1,
-      textAlign: 'center',
-    },
-    headerSpacer: {
-      width: 32,
-    },
-    headerText: {
-      color: theme.colors.text,
     },
     searchContainer: {
       flexDirection: 'row',
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.md,
       gap: theme.spacing.sm,
-      backgroundColor: theme.colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
     },
     searchInputContainer: {
       flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.background,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.md,
       gap: theme.spacing.sm,
     },
     searchIcon: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
+    },
+    clearButton: {
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     searchInput: {
       flex: 1,
-      height: 44,
-      fontSize: 16,
+      minHeight: 44,
+      ...theme.typography.body,
       color: theme.colors.text,
     },
-    searchPlaceholder: {
-      color: theme.colors.textMuted,
-    },
+    searchPlaceholder: { color: theme.colors.textMuted },
     searchButton: {
+      minHeight: 48,
+      ...theme.glowShadows.sm,
       backgroundColor: theme.colors.primary,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       paddingHorizontal: theme.spacing.lg,
       justifyContent: 'center',
       alignItems: 'center',
@@ -532,6 +518,8 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     loadingContainer: {
+      margin: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
@@ -542,17 +530,16 @@ const createStyles = (theme: Theme) =>
     },
     loadingText: {
       fontSize: 16,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     resultsList: {
+      paddingHorizontal: theme.spacing.md,
       flexGrow: 1,
       paddingVertical: theme.spacing.sm,
     },
     resultCard: {
-      backgroundColor: theme.colors.card,
-      marginHorizontal: theme.spacing.md,
       marginVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
     },
     resultItem: {
@@ -573,39 +560,42 @@ const createStyles = (theme: Theme) =>
     },
     resultAddress: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       fontFamily: 'monospace',
       marginBottom: 4,
     },
     resultBio: {
       fontSize: 13,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       lineHeight: 18,
     },
     chevron: {
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
+    },
+    iconTile: {
+      backgroundColor: theme.colors.primaryLight,
+      padding: theme.spacing.md,
+      borderRadius: theme.borderRadius.lg,
     },
     emptyState: {
+      borderRadius: theme.borderRadius.xl,
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
       paddingHorizontal: theme.spacing.xl,
       paddingVertical: theme.spacing.xxl,
     },
-    emptyIcon: {
-      color: theme.colors.textMuted,
-      marginBottom: theme.spacing.lg,
-    },
+    emptyIcon: { color: theme.colors.primaryDark },
     emptyTitle: {
-      fontSize: 20,
-      fontWeight: '600',
+      marginTop: theme.spacing.lg,
+      ...theme.typography.heading2,
       color: theme.colors.text,
       marginBottom: theme.spacing.sm,
       textAlign: 'center',
     },
     emptyText: {
       fontSize: 14,
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
       textAlign: 'center',
       lineHeight: 20,
     },
@@ -616,6 +606,7 @@ const createStyles = (theme: Theme) =>
       backgroundColor: theme.colors.background,
     },
     friendButton: {
+      minHeight: 44,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -624,7 +615,7 @@ const createStyles = (theme: Theme) =>
       paddingHorizontal: theme.spacing.md,
       marginHorizontal: theme.spacing.md,
       marginBottom: theme.spacing.md,
-      borderRadius: theme.borderRadius.md,
+      borderRadius: theme.borderRadius.lg,
       gap: theme.spacing.xs,
     },
     friendButtonText: {
@@ -633,7 +624,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText,
     },
     friendButtonRemove: {
-      backgroundColor: 'transparent',
+      backgroundColor: theme.colors.errorLight,
       borderWidth: 1,
       borderColor: theme.colors.error,
     },

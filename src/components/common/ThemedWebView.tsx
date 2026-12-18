@@ -1,3 +1,4 @@
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, {
   useState,
   useRef,
@@ -418,22 +419,40 @@ const ThemedWebView = forwardRef<ThemedWebViewRef, ThemedWebViewProps>(
 
     // Render loading state
     const renderLoading = () => (
-      <View
-        style={[
-          styles.loadingContainer,
-          { backgroundColor: theme.colors.background },
-        ]}
-      >
-        <Ionicons
-          name={loadingIcon}
-          size={50}
-          color={theme.colors.textSecondary}
-        />
-        <Text
-          style={[styles.loadingText, { color: theme.colors.textSecondary }]}
+      <View style={styles.loadingContainer}>
+        <GlassSurface
+          level={2}
+          noBlur
+          fill={theme.colors.surfaceElevated}
+          style={{
+            borderRadius: theme.borderRadius.xl,
+            padding: theme.spacing.xl,
+            alignItems: 'center',
+          }}
         >
-          {loadingText}
-        </Text>
+          <View
+            style={{
+              backgroundColor: theme.colors.primaryLight,
+              borderRadius: theme.borderRadius.lg,
+              padding: theme.spacing.md,
+            }}
+          >
+            <Ionicons
+              name={loadingIcon}
+              size={40}
+              color={theme.colors.primaryDark}
+            />
+          </View>
+          <Text
+            style={[
+              theme.typography.body,
+              styles.loadingText,
+              { color: theme.colors.text },
+            ]}
+          >
+            {loadingText}
+          </Text>
+        </GlassSurface>
       </View>
     );
 
@@ -505,8 +524,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   loadingText: {
-    marginTop: 10,
-    fontSize: 16,
+    marginTop: 16,
+    fontWeight: '600',
+    textAlign: 'center',
   },
 });
 
