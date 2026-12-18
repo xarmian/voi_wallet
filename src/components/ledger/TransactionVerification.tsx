@@ -170,7 +170,7 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
           <View style={styles.signingStatusContainer}>
             <Text style={styles.value}>{resolvedSigningAddress}</Text>
             {isLedgerSigner ? (
-              <Text
+              <View
                 style={[
                   styles.signingBadge,
                   canSign
@@ -178,8 +178,17 @@ const TransactionVerification: React.FC<TransactionVerificationProps> = ({
                     : styles.signingBadgeWarning,
                 ]}
               >
-                Ledger
-              </Text>
+                <Text
+                  style={[
+                    styles.signingBadgeText,
+                    canSign
+                      ? styles.signingBadgeReadyText
+                      : styles.signingBadgeWarningText,
+                  ]}
+                >
+                  Ledger
+                </Text>
+              </View>
             ) : null}
           </View>
         </View>
@@ -333,18 +342,24 @@ const createStyles = (theme: Theme) =>
     },
     signingBadge: {
       borderRadius: theme.borderRadius.pill,
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '600',
       alignSelf: 'flex-start',
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
     },
+    signingBadgeText: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+    },
     signingBadgeReady: {
       backgroundColor: theme.colors.successLight,
+    },
+    signingBadgeReadyText: {
       color: theme.colors.success,
     },
     signingBadgeWarning: {
       backgroundColor: theme.colors.warningLight,
+    },
+    signingBadgeWarningText: {
       color: theme.colors.warning,
     },
     totalRow: {

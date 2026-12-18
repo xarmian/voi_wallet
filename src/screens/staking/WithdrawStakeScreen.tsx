@@ -479,9 +479,11 @@ function WithdrawStake() {
               </>
             )}
             {(error ?? blockText) && (
-              <Text style={styles.error} testID="withdraw-blocked">
-                {error ?? blockText}
-              </Text>
+              <View style={styles.errorContainer}>
+                <Text style={styles.error} testID="withdraw-blocked">
+                  {error ?? blockText}
+                </Text>
+              </View>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -536,13 +538,15 @@ const createStyles = (theme: Theme) =>
       paddingVertical: 6,
     },
     maxRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 8 },
-    error: {
-      ...theme.typography.body,
+    errorContainer: {
       padding: theme.spacing.sm,
       backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
-      color: theme.colors.error,
       marginTop: 8,
+    },
+    error: {
+      ...theme.typography.body,
+      color: theme.colors.error,
     },
     actions: { gap: 8, marginTop: theme.spacing.md },
   });

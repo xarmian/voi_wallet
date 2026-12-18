@@ -463,9 +463,12 @@ export default function ImportFromOnlineWalletScreen() {
               </GlassSurface>
             )}
 
-            <Text style={styles.instructionText}>
-              Show this QR code to your online wallet to complete the transfer:
-            </Text>
+            <View style={styles.instructionContainer}>
+              <Text style={styles.instructionText}>
+                Show this QR code to your online wallet to complete the
+                transfer:
+              </Text>
+            </View>
 
             {confirmationQrData && (
               <View style={styles.qrWrapper}>
@@ -785,14 +788,16 @@ const createStyles = (theme: Theme) =>
       fontFamily: 'monospace',
       color: theme.colors.textSecondary,
     },
-    instructionText: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.textSecondary,
-      textAlign: 'center',
+    instructionContainer: {
       backgroundColor: theme.glassLevels[2].fill,
       padding: 12,
       borderRadius: theme.borderRadius.lg,
       overflow: 'hidden',
+    },
+    instructionText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+      textAlign: 'center',
     },
     qrWrapper: {
       padding: 16,

@@ -541,9 +541,11 @@ function Details({
             testID="validator-stake"
           />
           {stakeBlocked && (
-            <Text style={styles.blocked} testID="validator-stake-blocked">
-              {stakeBlocked}
-            </Text>
+            <View style={styles.blockedContainer}>
+              <Text style={styles.blocked} testID="validator-stake-blocked">
+                {stakeBlocked}
+              </Text>
+            </View>
           )}
         </View>
       )}
@@ -589,13 +591,15 @@ const createStyles = (theme: Theme) =>
       marginTop: 2,
     },
     stake: { gap: 8, marginBottom: theme.spacing.md },
-    blocked: {
+    blockedContainer: {
       backgroundColor: theme.glassLevels[2].fill,
       borderWidth: 1,
       borderColor: theme.glassLevels[2].border,
       borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
+    },
+    blocked: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.warning,
       textAlign: 'center',

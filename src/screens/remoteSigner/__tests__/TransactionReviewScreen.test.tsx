@@ -459,7 +459,7 @@ it('keeps the glass review of a grouped payment and app call complete through re
   await fireEvent.press(screen.getByText('Show Full Details'));
   const summaries = screen
     .getAllByText(/^\d+ of \d+$/)
-    .map((index) => index.parent!.parent!);
+    .map((index) => index.parent!.parent!.parent!);
   expect(new Set(summaries).size).toBe(mockRequest.txns.length);
   for (const card of summaries) {
     expect(

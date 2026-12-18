@@ -451,11 +451,13 @@ function ExportAccountsContent({
           )}
 
           {selectedAccountIds.size > 0 && !isSessionValid && !isGenerating && (
-            <Text style={styles.generateHint}>
-              You&apos;ll be asked to authenticate. Each account is
-              cryptographically signed so the wallet can verify this device
-              controls it.
-            </Text>
+            <View style={styles.generateHintContainer}>
+              <Text style={styles.generateHint}>
+                You&apos;ll be asked to authenticate. Each account is
+                cryptographically signed so the wallet can verify this device
+                controls it.
+              </Text>
+            </View>
           )}
 
           {/* QR Code Display — only while the frozen session matches the current
@@ -684,17 +686,19 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.buttonText,
       flexShrink: 1,
     },
-    generateHint: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.textSecondary,
-      textAlign: 'center',
+    generateHintContainer: {
       marginTop: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
-      lineHeight: theme.typography.body.lineHeight,
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       paddingVertical: 12,
       overflow: 'hidden',
+    },
+    generateHint: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
+      textAlign: 'center',
+      lineHeight: theme.typography.body.lineHeight,
     },
     qrSection: {
       alignItems: 'center',

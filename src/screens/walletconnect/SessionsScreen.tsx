@@ -179,9 +179,11 @@ export default function SessionsScreen({ navigation }: Props) {
                 // Extract address from formatted account string
                 const address = account.split(':').pop() || '';
                 return (
-                  <Text key={account} style={styles.accountAddress}>
-                    {truncateAddress(address)}
-                  </Text>
+                  <View key={account} style={styles.accountBadge}>
+                    <Text style={styles.accountAddress}>
+                      {truncateAddress(address)}
+                    </Text>
+                  </View>
                 );
               })}
               {accounts.length > 3 && (
@@ -347,15 +349,17 @@ const createStyles = (theme: Theme) =>
       marginTop: 4,
       marginLeft: 24,
     },
-    accountAddress: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.primaryDark,
+    accountBadge: {
       backgroundColor: theme.colors.primaryLight,
       paddingHorizontal: 8,
       paddingVertical: 2,
       borderRadius: theme.borderRadius.md,
       marginRight: 6,
       marginBottom: 4,
+    },
+    accountAddress: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
     },
     moreAccounts: {
       fontSize: theme.typography.body.fontSize,

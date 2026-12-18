@@ -172,19 +172,20 @@ export default function MnemonicVerification({
     // escape available so the user is not stuck.
     return (
       <View testID={`${testIDPrefix}-root`}>
-        <Text
-          testID={`${testIDPrefix}-unavailable`}
-          accessibilityRole="alert"
+        <View
           style={[
-            styles.error,
-            {
-              color: theme.colors.error,
-              backgroundColor: theme.colors.errorLight,
-            },
+            styles.errorContainer,
+            { backgroundColor: theme.colors.errorLight },
           ]}
         >
-          Your recovery phrase is not available to confirm right now.
-        </Text>
+          <Text
+            testID={`${testIDPrefix}-unavailable`}
+            accessibilityRole="alert"
+            style={[styles.error, { color: theme.colors.error }]}
+          >
+            Your recovery phrase is not available to confirm right now.
+          </Text>
+        </View>
         {renderSkip()}
       </View>
     );
@@ -255,18 +256,19 @@ export default function MnemonicVerification({
         wrong answer does not count.
       </Text>
 
-      <Text
-        testID={`${testIDPrefix}-progress`}
+      <View
         style={[
-          styles.progress,
-          {
-            color: theme.colors.primaryDark,
-            backgroundColor: theme.colors.primaryLight,
-          },
+          styles.progressContainer,
+          { backgroundColor: theme.colors.primaryLight },
         ]}
       >
-        {`Question ${questionNumber} of ${totalQuestions}`}
-      </Text>
+        <Text
+          testID={`${testIDPrefix}-progress`}
+          style={[styles.progress, { color: theme.colors.primaryDark }]}
+        >
+          {`Question ${questionNumber} of ${totalQuestions}`}
+        </Text>
+      </View>
 
       <Text
         testID={`${testIDPrefix}-prompt`}
@@ -304,19 +306,20 @@ export default function MnemonicVerification({
       </View>
 
       {errorMessage !== null && (
-        <Text
-          testID={`${testIDPrefix}-error`}
-          accessibilityRole="alert"
+        <View
           style={[
-            styles.error,
-            {
-              color: theme.colors.error,
-              backgroundColor: theme.colors.errorLight,
-            },
+            styles.errorContainer,
+            { backgroundColor: theme.colors.errorLight },
           ]}
         >
-          {errorMessage}
-        </Text>
+          <Text
+            testID={`${testIDPrefix}-error`}
+            accessibilityRole="alert"
+            style={[styles.error, { color: theme.colors.error }]}
+          >
+            {errorMessage}
+          </Text>
+        </View>
       )}
 
       {renderSkip()}
@@ -337,15 +340,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
   },
-  progress: {
+  progressContainer: {
     alignSelf: 'center',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
+    marginBottom: 8,
+  },
+  progress: {
     fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
-    marginBottom: 8,
   },
   prompt: {
     fontSize: 20,
@@ -374,11 +379,13 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
   },
-  error: {
+  errorContainer: {
     padding: 12,
     borderRadius: 16,
-    fontSize: 16,
     marginBottom: 16,
+  },
+  error: {
+    fontSize: 16,
     textAlign: 'center',
     lineHeight: 22,
   },

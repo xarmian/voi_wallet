@@ -531,9 +531,9 @@ function StakeAmount() {
             : `Rewards accrue from your entry round; this epoch pays about ${pct}%.`}
         </Text>
         {r.warnings.map((w) => (
-          <Text key={w} style={styles.warning}>
-            {WARNING_TEXT[w]}
-          </Text>
+          <View key={w} style={styles.warningContainer}>
+            <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
+          </View>
         ))}
         <TouchableOpacity
           onPress={() => navigation.navigate('StakingHelp')}
@@ -629,11 +629,13 @@ function StakeAmount() {
             )}
             {fundsFailed ? (
               <View style={styles.fundsError} testID="stake-funds-error">
-                <Text style={styles.error}>
-                  {
-                    "Couldn't read this account's balance, so the amount can't be checked yet."
-                  }
-                </Text>
+                <View style={styles.errorContainer}>
+                  <Text style={styles.error}>
+                    {
+                      "Couldn't read this account's balance, so the amount can't be checked yet."
+                    }
+                  </Text>
+                </View>
                 <GlassButton
                   label="Retry"
                   size="md"
@@ -682,26 +684,32 @@ function StakeAmount() {
                   testID="stake-check-eligibility"
                 />
                 {nfd.status === 'notMet' && (
-                  <Text style={styles.warning}>
-                    {"This account doesn't own a segment of this NFD."}
-                  </Text>
+                  <View style={styles.warningContainer}>
+                    <Text style={styles.warning}>
+                      {"This account doesn't own a segment of this NFD."}
+                    </Text>
+                  </View>
                 )}
                 {nfd.status === 'error' && (
-                  <Text style={styles.warning}>
-                    {"Couldn't check with NFDomains. Try again."}
-                  </Text>
+                  <View style={styles.warningContainer}>
+                    <Text style={styles.warning}>
+                      {"Couldn't check with NFDomains. Try again."}
+                    </Text>
+                  </View>
                 )}
               </View>
             )}
             {check?.warnings.map((w) => (
-              <Text key={w} style={styles.warning}>
-                {WARNING_TEXT[w]}
-              </Text>
+              <View key={w} style={styles.warningContainer}>
+                <Text style={styles.warning}>{WARNING_TEXT[w]}</Text>
+              </View>
             ))}
             {(error ?? blockText) && (
-              <Text style={styles.error} testID="stake-blocked">
-                {error ?? blockText}
-              </Text>
+              <View style={styles.errorContainer}>
+                <Text style={styles.error} testID="stake-blocked">
+                  {error ?? blockText}
+                </Text>
+              </View>
             )}
             <View style={styles.actions}>
               <GlassButton
@@ -763,21 +771,25 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
       marginTop: 4,
     },
-    warning: {
-      ...theme.typography.body,
+    warningContainer: {
       padding: theme.spacing.sm,
       backgroundColor: theme.colors.warningLight,
       borderRadius: theme.borderRadius.md,
-      color: theme.colors.warning,
       marginTop: 4,
     },
-    error: {
+    warning: {
       ...theme.typography.body,
+      color: theme.colors.warning,
+    },
+    errorContainer: {
       padding: theme.spacing.sm,
       backgroundColor: theme.colors.errorLight,
       borderRadius: theme.borderRadius.md,
-      color: theme.colors.error,
       marginTop: 8,
+    },
+    error: {
+      ...theme.typography.body,
+      color: theme.colors.error,
     },
     actions: { gap: 8, marginTop: theme.spacing.md },
   });

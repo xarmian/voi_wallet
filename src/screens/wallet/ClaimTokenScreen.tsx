@@ -717,9 +717,11 @@ function ClaimToken() {
           </GlassCard>
 
           {postQuantumSigner === true && (
-            <Text style={[styles.errorText, styles.postQuantumNotice]}>
-              {POST_QUANTUM_CLAIM_COPY}
-            </Text>
+            <View style={styles.postQuantumNotice}>
+              <Text style={styles.postQuantumNoticeText}>
+                {POST_QUANTUM_CLAIM_COPY}
+              </Text>
+            </View>
           )}
           {!!buildError && (
             <ErrorStateView
@@ -936,8 +938,13 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      textAlign: 'center',
       marginBottom: theme.spacing.sm,
+      marginTop: 6,
+    },
+    postQuantumNoticeText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.error,
+      textAlign: 'center',
     },
     resolvedText: {
       fontSize: theme.typography.body.fontSize,

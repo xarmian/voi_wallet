@@ -260,18 +260,17 @@ export function AnimatedQRCode({
       )}
 
       {/* Size info */}
-      <Text
+      <View
         style={[
-          styles.sizeInfo,
-          {
-            color: theme.colors.textSecondary,
-            backgroundColor: theme.glassLevels[2].fill,
-          },
+          styles.sizeInfoContainer,
+          { backgroundColor: theme.glassLevels[2].fill },
         ]}
       >
-        {encodeResult.originalSize} bytes
-        {encodeResult.isAnimated && ` • ${encodeResult.fps} fps`}
-      </Text>
+        <Text style={[styles.sizeInfo, { color: theme.colors.textSecondary }]}>
+          {encodeResult.originalSize} bytes
+          {encodeResult.isAnimated && ` • ${encodeResult.fps} fps`}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -347,12 +346,14 @@ const styles = StyleSheet.create({
     height: 48,
     borderRadius: 24,
   },
-  sizeInfo: {
-    fontSize: 16,
+  sizeInfoContainer: {
     paddingVertical: 4,
     paddingHorizontal: 12,
     borderRadius: 12,
     overflow: 'hidden',
+  },
+  sizeInfo: {
+    fontSize: 16,
   },
 });
 

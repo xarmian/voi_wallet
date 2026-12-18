@@ -1,5 +1,5 @@
 import React, { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { GlassCard } from '@/components/common/GlassCard';
 import { useEnlargedText } from '@/hooks/useEnlargedText';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
@@ -50,52 +50,56 @@ export const ValidatorRow = memo(function ValidatorRow({
       variant="medium"
       noBlur
       animated={false}
-      padding="md"
+      padding="none"
       style={styles.card}
-      onPress={() => onPress(validator)}
-      accessibilityRole="button"
-      accessibilityLabel={`${title}, commission ${commission}, minimum ${minimum}`}
-      testID={`validator-row-${validator.id}`}
     >
-      <View style={styles.header}>
-        <Text style={styles.title}>{title}</Text>
-        {name ? (
-          <Text style={styles.id}>#{validator.id.toString()}</Text>
-        ) : null}
-      </View>
-      <View style={[styles.figures, enlarged && styles.figuresWrapped]}>
-        <Text style={styles.figure} numberOfLines={figureLines}>
-          Commission <Text style={styles.value}>{commission}</Text>
-        </Text>
-        <Text
-          style={styles.figure}
-          numberOfLines={figureLines}
-          maxFontSizeMultiplier={wordFit(minimum, styles.figure.fontSize)}
-        >
-          Min <Text style={styles.value}>{minimum}</Text>
-        </Text>
-      </View>
-      {saturation !== null && (
-        <View style={styles.saturation}>
-          <SaturationBar bps={saturation} />
-          <Text style={styles.saturationText}>
-            {formatBps(saturation, locale)} of saturation
+      <Pressable
+        style={({ pressed }) => [styles.pressTarget, pressed && styles.pressed]}
+        onPress={() => onPress(validator)}
+        accessibilityRole="button"
+        accessibilityLabel={`${title}, commission ${commission}, minimum ${minimum}`}
+        testID={`validator-row-${validator.id}`}
+      >
+        <View style={styles.header}>
+          <Text style={styles.title}>{title}</Text>
+          {name ? (
+            <Text style={styles.id}>#{validator.id.toString()}</Text>
+          ) : null}
+        </View>
+        <View style={[styles.figures, enlarged && styles.figuresWrapped]}>
+          <Text style={styles.figure} numberOfLines={figureLines}>
+            Commission <Text style={styles.value}>{commission}</Text>
+          </Text>
+          <Text
+            style={styles.figure}
+            numberOfLines={figureLines}
+            maxFontSizeMultiplier={wordFit(minimum, styles.figure.fontSize)}
+          >
+            Min <Text style={styles.value}>{minimum}</Text>
           </Text>
         </View>
-      )}
-      {badges && (
-        <View style={styles.badges}>
-          {badges.gated && <StakingBadge label="Gated" tone="info" />}
-          {badges.rewardToken && (
-            <StakingBadge label="Reward token" tone="success" />
-          )}
-          {badges.sunsetting && (
-            <StakingBadge label="Sunsetting" tone="warning" />
-          )}
-          {badges.full && <StakingBadge label="Full" tone="error" />}
-          {badges.capped && <StakingBadge label="Capped" tone="error" />}
-        </View>
-      )}
+        {saturation !== null && (
+          <View style={styles.saturation}>
+            <SaturationBar bps={saturation} />
+            <Text style={styles.saturationText}>
+              {formatBps(saturation, locale)} of saturation
+            </Text>
+          </View>
+        )}
+        {badges && (
+          <View style={styles.badges}>
+            {badges.gated && <StakingBadge label="Gated" tone="info" />}
+            {badges.rewardToken && (
+              <StakingBadge label="Reward token" tone="success" />
+            )}
+            {badges.sunsetting && (
+              <StakingBadge label="Sunsetting" tone="warning" />
+            )}
+            {badges.full && <StakingBadge label="Full" tone="error" />}
+            {badges.capped && <StakingBadge label="Capped" tone="error" />}
+          </View>
+        )}
+      </Pressable>
     </GlassCard>
   );
 });
@@ -103,12 +107,16 @@ export const ValidatorRow = memo(function ValidatorRow({
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
     card: { marginBottom: theme.spacing.md, ...theme.shadows.sm },
+    pressTarget: { padding: theme.spacing.md },
+    pressed: { opacity: 0.85 },
     header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     title: { flex: 1, ...theme.typography.heading3, color: theme.colors.text },
     id: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
     },
+    // Stack the two single-line figures by default. With enlarged text,
+    // let them share a row when they fit and wrap when they need more room.
     figures: {
       marginTop: theme.spacing.sm,
       gap: theme.spacing.sm,

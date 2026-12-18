@@ -1109,9 +1109,11 @@ function SwapForm() {
           />
 
           {postQuantumSigner === true && (
-            <Text style={[styles.errorText, styles.postQuantumNotice]}>
-              {POST_QUANTUM_SWAP_COPY}
-            </Text>
+            <View style={styles.postQuantumNotice}>
+              <Text style={styles.postQuantumNoticeText}>
+                {POST_QUANTUM_SWAP_COPY}
+              </Text>
+            </View>
           )}
 
           {/* Review Swap Button */}
@@ -1243,8 +1245,12 @@ const createStyles = (theme: Theme) =>
       borderTopColor: theme.glassLevels[2].highlight,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
-      textAlign: 'center',
       marginBottom: theme.spacing.sm,
+    },
+    postQuantumNoticeText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.error,
+      textAlign: 'center',
     },
     tokenSection: {
       marginBottom: theme.spacing.xs,

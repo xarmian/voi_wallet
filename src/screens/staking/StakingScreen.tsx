@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -327,14 +328,20 @@ function ValidatorsTab({ scrollY }: TabScrollProps) {
           variant="medium"
           noBlur
           animated={false}
-          padding="md"
+          padding="none"
           style={styles.referenceRow}
-          onPress={() => openValidator(found.id)}
-          accessibilityRole="button"
-          accessibilityLabel={`Open validator ${found.id}`}
-          testID="staking-open-reference"
         >
-          <View style={styles.referenceContent}>
+          <Pressable
+            style={({ pressed }) => [
+              styles.referenceContent,
+              styles.referenceTarget,
+              pressed && styles.referencePressed,
+            ]}
+            onPress={() => openValidator(found.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`Open validator ${found.id}`}
+            testID="staking-open-reference"
+          >
             <Ionicons
               name="open-outline"
               size={18}
@@ -343,7 +350,7 @@ function ValidatorsTab({ scrollY }: TabScrollProps) {
             <Text style={styles.referenceText}>
               Open validator #{found.id.toString()}
             </Text>
-          </View>
+          </Pressable>
         </GlassCard>
       );
     const message =
@@ -352,7 +359,11 @@ function ValidatorsTab({ scrollY }: TabScrollProps) {
         : lookup?.status === 'error'
           ? `Couldn't look up validator #${reference}`
           : `Looking up validator #${reference}…`;
-    return <Text style={styles.referenceNote}>{message}</Text>;
+    return (
+      <View style={styles.referenceNoteContainer}>
+        <Text style={styles.referenceNote}>{message}</Text>
+      </View>
+    );
   };
 
   const header = (
@@ -732,7 +743,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       gap: 8,
       backgroundColor: theme.colors.surfaceElevated,
-      borderWidth: 1,
+      borderWidth: 2,
       borderColor: theme.colors.warning,
       borderRadius: theme.borderRadius.md,
       paddingVertical: 8,
@@ -756,6 +767,8 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
     },
     referenceRow: { marginVertical: theme.spacing.xs },
+    referenceTarget: { padding: theme.spacing.md },
+    referencePressed: { opacity: 0.85 },
     referenceContent: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     referenceText: {
       flexShrink: 1,
@@ -763,12 +776,14 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.primaryDark,
     },
-    referenceNote: {
+    referenceNoteContainer: {
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.md,
+      paddingVertical: theme.spacing.sm,
+    },
+    referenceNote: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      paddingVertical: theme.spacing.sm,
       textAlign: 'center',
     },
     unrecognized: { marginBottom: theme.spacing.sm },

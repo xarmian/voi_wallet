@@ -849,7 +849,7 @@ function AssetDetailContent() {
             size="md"
             icon="swap-horizontal"
             label="Swap"
-            tint={theme.colors.appCall}
+            tint={theme.colors.swapAccent}
             onPress={() =>
               navigation.navigate('Swap', {
                 assetName,
@@ -896,7 +896,9 @@ function AssetDetailContent() {
         </TouchableOpacity>
       )}
 
-      <Text style={styles.transactionsTitle}>Transactions</Text>
+      <View style={styles.transactionsHeader}>
+        <Text style={styles.transactionsTitle}>Transactions</Text>
+      </View>
     </>
   );
 
@@ -1103,6 +1105,7 @@ const createStyles = (theme: Theme) =>
       gap: theme.spacing.xs,
     },
     loadingBalance: {
+      justifyContent: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
@@ -1203,15 +1206,17 @@ const createStyles = (theme: Theme) =>
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
-    transactionsTitle: {
-      ...theme.typography.heading3,
-      color: theme.colors.text,
+    transactionsHeader: {
       marginVertical: theme.spacing.md,
       alignSelf: 'flex-start',
       paddingHorizontal: theme.spacing.md,
       paddingVertical: theme.spacing.sm,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.glassLevels[2].fill,
+    },
+    transactionsTitle: {
+      ...theme.typography.heading3,
+      color: theme.colors.text,
     },
     emptyTransactions: {
       borderRadius: theme.borderRadius.xl,

@@ -638,9 +638,11 @@ export default function QRScanner({
 
       {scanned && (
         <View style={styles.processingContainer}>
-          <Text style={styles.processingText}>
-            {isProcessing ? 'Processing...' : 'Scanned! Tap to scan again'}
-          </Text>
+          <View style={styles.processingBadge}>
+            <Text style={styles.processingText}>
+              {isProcessing ? 'Processing...' : 'Scanned! Tap to scan again'}
+            </Text>
+          </View>
         </View>
       )}
     </View>
@@ -989,14 +991,16 @@ const createStyles = (theme: Theme) =>
       right: 0,
       alignItems: 'center',
     },
-    processingText: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.buttonText,
-      textAlign: 'center',
+    processingBadge: {
       backgroundColor: scrims.heavy,
       paddingHorizontal: 16,
       paddingVertical: 8,
       borderRadius: 16,
+    },
+    processingText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.buttonText,
+      textAlign: 'center',
     },
     permissionContainer: {
       justifyContent: 'center',

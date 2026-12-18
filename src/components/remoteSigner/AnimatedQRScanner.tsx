@@ -204,20 +204,19 @@ export function AnimatedQRScanner({
   if (!permission) {
     return (
       <View style={styles.permissionPage}>
-        <Text
+        <View
           style={[
-            styles.statusText,
+            styles.statusContainer,
             {
-              color: theme.colors.text,
               backgroundColor: theme.glassLevels[2].fill,
               borderRadius: theme.borderRadius.lg,
-              padding: 16,
-              overflow: 'hidden',
             },
           ]}
         >
-          Requesting camera permission...
-        </Text>
+          <Text style={[styles.statusText, { color: theme.colors.text }]}>
+            Requesting camera permission...
+          </Text>
+        </View>
       </View>
     );
   }
@@ -546,6 +545,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     fontSize: 16,
   },
+  statusContainer: { padding: 16, overflow: 'hidden' },
   statusText: {
     fontSize: 16,
     textAlign: 'center',

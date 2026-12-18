@@ -233,7 +233,9 @@ export default function AirgapHomeScreen() {
                   {item.label || 'Account'}
                 </Text>
                 {typeLabel && (
-                  <Text style={styles.accountTypeLabel}>{typeLabel}</Text>
+                  <View style={styles.accountTypeBadge}>
+                    <Text style={styles.accountTypeLabel}>{typeLabel}</Text>
+                  </View>
                 )}
               </View>
               <Text style={styles.accountAddress}>
@@ -631,15 +633,17 @@ const createStyles = (theme: Theme) =>
       fontWeight: '500',
       color: theme.colors.text,
     },
-    accountTypeLabel: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '500',
-      color: theme.colors.text,
+    accountTypeBadge: {
       backgroundColor: theme.colors.surface,
       paddingHorizontal: 6,
       paddingVertical: 2,
       borderRadius: theme.borderRadius.sm,
       marginLeft: theme.spacing.sm,
+    },
+    accountTypeLabel: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '500',
+      color: theme.colors.text,
     },
     accountAddress: {
       fontSize: theme.typography.body.fontSize,

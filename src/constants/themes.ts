@@ -97,6 +97,8 @@ export interface Theme {
     favorite: string;
     /** Purple marking application calls in transaction lists. */
     appCall: string;
+    /** Purple tint for swap actions. */
+    swapAccent: string;
     /** Ink for text and icons drawn on a solid `success` fill. */
     onSuccess: string;
     /** Ink for text and icons drawn on a solid `error` fill. */
@@ -416,6 +418,7 @@ export const lightTheme: Theme = {
     buttonHighlight: '#ffffff5c',
     favorite: '#FFA500',
     appCall: '#8B5CF6',
+    swapAccent: '#AF52DE',
     onSuccess: '#ffffff',
     onWarning: '#ffffff',
     onError: '#ffffff',
@@ -513,6 +516,7 @@ export const darkTheme: Theme = {
     buttonHighlight: '#ffffff5c',
     favorite: '#FFA500',
     appCall: '#8B5CF6',
+    swapAccent: '#AF52DE',
     onSuccess: '#062d25',
     onWarning: '#362004',
     onError: '#41051a',

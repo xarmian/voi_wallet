@@ -1,15 +1,15 @@
 /**
- * A validator's card on My stakes: a screen reader reaches the header (one
+ * On My stakes, a screen reader reaches the validator card header (one
  * button naming the validator, staked, rewards and pending reward token) and
  * each pool's Claim and Withdraw on their own, and at large text sizes the
- * figures wrap rather than truncate.
+ * figures wrap. Neither StakeGroupCard nor ValidatorRow mounts a blur view.
  */
 import React from 'react';
-import { ValidatorRow } from '../ValidatorRow';
 import { Platform, StyleSheet } from 'react-native';
 import { fireEvent, render, within } from '@testing-library/react-native';
 import { ALGO, validatorWith } from '@/services/reti/__tests__/ruleFixtures';
 import { StakeGroupCard } from '../StakeGroupCard';
+import { ValidatorRow } from '../ValidatorRow';
 import type { StakeGroup } from '../stakeGroups';
 
 jest.mock('@/contexts/ThemeContext', () => ({

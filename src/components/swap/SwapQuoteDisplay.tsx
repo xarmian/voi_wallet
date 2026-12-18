@@ -204,7 +204,7 @@ export const SwapQuoteDisplay: React.FC<SwapQuoteDisplayProps> = ({
       </View>
 
       {/* Quote Details */}
-      <View style={styles.quoteDetails}>
+      <View style={[styles.quoteDetails, loading && styles.contentLoading]}>
         {/* Rate */}
         <View style={styles.quoteRow}>
           <Text style={styles.quoteLabel}>Rate</Text>
@@ -422,12 +422,14 @@ const createStyles = (theme: Theme) =>
     },
     loadingOverlay: {
       ...StyleSheet.absoluteFill,
+      top: -theme.spacing.md,
       zIndex: 10,
-      padding: theme.spacing.md,
+      alignItems: 'center',
     },
-    contentLoading: { marginTop: theme.spacing.xxl },
+    contentLoading: { opacity: 0.5 },
     loadingBadge: {
-      minHeight: 44,
+      paddingHorizontal: theme.spacing.md,
+      paddingVertical: theme.spacing.xs,
       backgroundColor: theme.colors.surfaceElevated,
       borderColor: theme.glassLevels[3].border,
       borderTopColor: theme.glassLevels[3].highlight,

@@ -89,7 +89,6 @@ const createStyles = (theme: Theme) =>
     subMessage: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-
       textAlign: 'center',
       marginTop: theme.spacing.xs,
     },

@@ -390,9 +390,11 @@ export default function TransactionReviewScreen() {
             <Text style={styles.txnTypeLabel}>{typeLabel}</Text>
           </View>
           {isGroup && (
-            <Text style={styles.txnIndex}>
-              {index + 1} of {totalTxns}
-            </Text>
+            <View style={styles.txnIndexBadge}>
+              <Text style={styles.txnIndex}>
+                {index + 1} of {totalTxns}
+              </Text>
+            </View>
           )}
         </View>
 
@@ -606,16 +608,20 @@ export default function TransactionReviewScreen() {
             </Text>
           </View>
           {txnNetworkLabel.unknown && (
-            <Text style={styles.networkUnavailableText}>
-              {
-                "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
-              }
-            </Text>
+            <View style={styles.networkUnavailableNotice}>
+              <Text style={styles.networkUnavailableText}>
+                {
+                  "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
+                }
+              </Text>
+            </View>
           )}
           {unavailableNetworkName !== null && (
-            <Text style={styles.networkUnavailableText}>
-              {`Enable test networks to sign for ${unavailableNetworkName}`}
-            </Text>
+            <View style={styles.networkUnavailableNotice}>
+              <Text style={styles.networkUnavailableText}>
+                {`Enable test networks to sign for ${unavailableNetworkName}`}
+              </Text>
+            </View>
           )}
 
           {/* Transaction Group Summary */}
@@ -669,9 +675,11 @@ export default function TransactionReviewScreen() {
             decodedTransactions.map((txn, index) => (
               <View key={`full-${index}`}>
                 {isGroup && (
-                  <Text style={styles.fullDetailsTxnHeader}>
-                    Transaction {index + 1}
-                  </Text>
+                  <View style={styles.fullDetailsTxnHeaderContainer}>
+                    <Text style={styles.fullDetailsTxnHeader}>
+                      Transaction {index + 1}
+                    </Text>
+                  </View>
                 )}
                 {renderFullDetails(txn)}
               </View>
@@ -797,15 +805,17 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.primaryDark,
       fontWeight: '500',
     },
-    networkUnavailableText: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.error,
-      fontWeight: '600',
+    networkUnavailableNotice: {
       marginBottom: theme.spacing.md,
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: 12,
       paddingVertical: 10,
+    },
+    networkUnavailableText: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.error,
+      fontWeight: '600',
     },
     groupSummary: {
       flexDirection: 'row',
@@ -846,14 +856,16 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       flexShrink: 1,
     },
-    txnIndex: {
-      fontSize: theme.typography.body.fontSize,
-      color: theme.colors.textSecondary,
+    txnIndexBadge: {
       backgroundColor: theme.colors.surface,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: 2,
       borderRadius: theme.borderRadius.sm,
       flexShrink: 1,
+    },
+    txnIndex: {
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
     },
     amountContainer: {
       alignItems: 'center',
@@ -923,16 +935,18 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
-    fullDetailsTxnHeader: {
-      fontSize: theme.typography.body.fontSize,
-      fontWeight: '600',
-      color: theme.colors.primaryDark,
+    fullDetailsTxnHeaderContainer: {
       marginBottom: theme.spacing.sm,
       marginTop: theme.spacing.sm,
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       paddingHorizontal: 12,
       paddingVertical: 10,
+    },
+    fullDetailsTxnHeader: {
+      fontSize: theme.typography.body.fontSize,
+      fontWeight: '600',
+      color: theme.colors.primaryDark,
     },
     fullDetailRow: {
       marginBottom: theme.spacing.sm,

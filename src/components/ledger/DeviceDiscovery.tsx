@@ -108,11 +108,17 @@ const DeviceItem = ({
         </View>
         <View style={styles.deviceStatusContainer}>
           {isConnected ? (
-            <Text style={styles.connectedBadge}>Connected</Text>
+            <View style={[styles.statusBadge, styles.connectedBadge]}>
+              <Text style={styles.connectedBadgeText}>Connected</Text>
+            </View>
           ) : isRecentlyDiscovered ? (
-            <Text style={styles.availableBadge}>Available</Text>
+            <View style={[styles.statusBadge, styles.availableBadge]}>
+              <Text style={styles.availableBadgeText}>Available</Text>
+            </View>
           ) : (
-            <Text style={styles.rememberedBadge}>Remembered</Text>
+            <View style={[styles.statusBadge, styles.rememberedBadge]}>
+              <Text style={styles.rememberedBadgeText}>Remembered</Text>
+            </View>
           )}
         </View>
       </TouchableOpacity>
@@ -423,28 +429,30 @@ const createStyles = (theme: Theme) =>
     deviceStatusContainer: {
       alignItems: 'flex-end',
     },
-    connectedBadge: {
+    statusBadge: {
       paddingVertical: theme.spacing.xs,
       paddingHorizontal: theme.spacing.sm,
       borderRadius: theme.borderRadius.pill,
+    },
+    connectedBadge: {
       backgroundColor: theme.colors.successLight,
+    },
+    connectedBadgeText: {
       fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.success,
     },
     availableBadge: {
-      paddingVertical: theme.spacing.xs,
-      paddingHorizontal: theme.spacing.sm,
-      borderRadius: theme.borderRadius.pill,
       backgroundColor: theme.colors.primaryLight,
+    },
+    availableBadgeText: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     rememberedBadge: {
-      paddingVertical: theme.spacing.xs,
-      paddingHorizontal: theme.spacing.sm,
-      borderRadius: theme.borderRadius.pill,
       backgroundColor: theme.colors.disabled,
+    },
+    rememberedBadgeText: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textMuted,
       fontStyle: 'italic',

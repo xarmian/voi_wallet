@@ -426,7 +426,9 @@ export const TokenSelector: React.FC<TokenSelectorProps> = ({
               />
             )}
           </View>
-          <Text style={styles.tokenName}>{item.name}</Text>
+          <Text style={styles.tokenName} numberOfLines={2}>
+            {item.name}
+          </Text>
           <Text style={styles.tokenId}>ID: {item.id}</Text>
         </View>
 
