@@ -1667,11 +1667,7 @@ it('shows the entire formatted target and the wallet warning on glass', async ()
     color: lightTheme.colors.warning,
     fontSize: lightTheme.typography.body.fontSize,
   });
-  expect(
-    view.container.queryAll(
-      (n) =>
-        StyleSheet.flatten(n.props.style)?.backgroundColor ===
-        lightTheme.glassLevels[2].fill
-    ).length
-  ).toBeGreaterThan(0);
+  const box = StyleSheet.flatten(warning.parent!.props.style);
+  expect(box.borderColor).toBe(lightTheme.colors.warning);
+  expect(box.borderWidth).toBeGreaterThanOrEqual(2);
 });

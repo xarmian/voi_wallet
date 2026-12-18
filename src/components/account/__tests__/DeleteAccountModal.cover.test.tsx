@@ -145,3 +145,18 @@ it('keeps Cancel first and deletion gated and red in the glass dialog', async ()
     backgroundColor: lightTheme.colors.modalBackground,
   });
 });
+
+it('dims Delete until the confirmation matches', async () => {
+  const view = await render(element());
+  const deleteStyle = () =>
+    StyleSheet.flatten(
+      view.getByRole('button', { name: 'Delete account' }).props.style
+    );
+  expect(deleteStyle().opacity).toBe(0.5);
+  await fireEvent.changeText(
+    view.getByLabelText('Type DELETE to confirm account deletion'),
+    'DELETE'
+  );
+  expect(deleteStyle().opacity ?? 1).toBe(1);
+  expect(deleteStyle().backgroundColor).toBe(lightTheme.colors.error);
+});

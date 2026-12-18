@@ -126,15 +126,14 @@ const createStyles = (theme: Theme) =>
       padding: theme.spacing.md,
     },
     buttons: {
-      flexWrap: 'wrap',
       gap: theme.spacing.sm,
       flexDirection: 'row',
       justifyContent: 'flex-end',
       marginTop: theme.spacing.md,
     },
     button: {
-      flexBasis: 120,
-      flexGrow: 1,
+      flex: 1,
+      minWidth: 44,
       paddingVertical: theme.spacing.sm,
       alignItems: 'center',
       paddingHorizontal: theme.spacing.md,
@@ -143,13 +142,13 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
     },
     cancel: {
-      flexGrow: 2,
       backgroundColor: theme.colors.primary,
       borderTopWidth: 1,
       borderTopColor: theme.colors.buttonHighlight,
       ...theme.glowShadows.md,
     },
     cancelText: {
+      textAlign: 'center',
       ...theme.typography.body,
       color: theme.colors.buttonText,
       fontWeight: '700',
@@ -162,8 +161,6 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
     },
     disabled: {
-      opacity: 0.85,
-      borderWidth: 2,
-      borderColor: theme.colors.modalBackground,
+      opacity: 0.5,
     },
   });

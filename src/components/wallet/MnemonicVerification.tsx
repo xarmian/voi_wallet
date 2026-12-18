@@ -60,7 +60,6 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { GlassSurface } from '@/components/common/GlassSurface';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
@@ -172,12 +171,7 @@ export default function MnemonicVerification({
     // No phrase to ask about. Never silently "pass" — say so and leave the skip
     // escape available so the user is not stuck.
     return (
-      <GlassSurface
-        level={2}
-        noBlur
-        testID={`${testIDPrefix}-root`}
-        style={styles.panel}
-      >
+      <View testID={`${testIDPrefix}-root`}>
         <Text
           testID={`${testIDPrefix}-unavailable`}
           accessibilityRole="alert"
@@ -192,7 +186,7 @@ export default function MnemonicVerification({
           Your recovery phrase is not available to confirm right now.
         </Text>
         {renderSkip()}
-      </GlassSurface>
+      </View>
     );
   }
 
@@ -252,12 +246,7 @@ export default function MnemonicVerification({
   const totalQuestions = attempt.positions.length || VERIFICATION_WORD_COUNT;
 
   return (
-    <GlassSurface
-      level={2}
-      noBlur
-      testID={`${testIDPrefix}-root`}
-      style={styles.panel}
-    >
+    <View testID={`${testIDPrefix}-root`}>
       <Text style={[styles.title, { color: theme.colors.text }]}>
         Confirm your recovery phrase
       </Text>
@@ -331,12 +320,11 @@ export default function MnemonicVerification({
       )}
 
       {renderSkip()}
-    </GlassSurface>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { borderRadius: 20, padding: 16 },
   title: {
     fontSize: 24,
     fontWeight: 'bold',

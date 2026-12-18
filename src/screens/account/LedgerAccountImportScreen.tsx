@@ -649,7 +649,9 @@ const LedgerAccountImportScreen: React.FC<Props> = ({ navigation, route }) => {
                   </GlassSurface>
 
                   {statusMessage ? (
-                    <Text style={styles.statusMessage}>{statusMessage}</Text>
+                    <View style={styles.statusTile}>
+                      <Text style={styles.statusMessage}>{statusMessage}</Text>
+                    </View>
                   ) : null}
                 </View>
               }
@@ -773,10 +775,12 @@ const createStyles = (theme: Theme) =>
       fontWeight: '600',
       color: theme.colors.text,
     },
-    statusMessage: {
+    statusTile: {
       backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
+    },
+    statusMessage: {
       fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },

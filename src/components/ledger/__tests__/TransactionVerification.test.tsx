@@ -1,3 +1,5 @@
+import algosdk from 'algosdk';
+import { formatAddress } from '@/utils/address';
 import React from 'react';
 import { StyleSheet } from 'react-native';
 import { render } from '@testing-library/react-native';
@@ -8,13 +10,10 @@ jest.mock('@/contexts/ThemeContext', () => ({
   useTheme: () => ({ theme: require('@/constants/themes').lightTheme }),
 }));
 jest.mock('@/services/nft', () => ({}));
-jest.mock('@/utils/address', () => ({
-  formatAddress: (address: string) => address,
-}));
 
-const sender = 'A'.repeat(58);
-const signer = 'B'.repeat(58);
-const recipient = 'C'.repeat(58);
+const [sender, signer, recipient] = [1, 2, 3].map((byte) =>
+  algosdk.encodeAddress(new Uint8Array(32).fill(byte))
+);
 it.each([true, false])(
   'keeps the glass review complete for a native payment (%s) or ARC-200 app call',
   async (native) => {
@@ -44,12 +43,12 @@ it.each([true, false])(
       "You're sending",
       `12345.678901 ${symbol}`,
       'From',
-      sender,
+      formatAddress(sender),
       'Signing Address',
-      signer,
+      formatAddress(signer),
       'Ledger',
       'To',
-      recipient,
+      formatAddress(recipient),
       'Fee',
       '0.001000 VOI',
       'Note',

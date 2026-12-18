@@ -359,7 +359,14 @@ const LedgerConnectionModal: React.FC<LedgerConnectionModalProps> = ({
               disabled={connectionDisabled && !selectedDevice?.connected}
             >
               {connectionStatus === 'connecting' ? (
-                <ActivityIndicator size="small" color={colors.card} />
+                <ActivityIndicator
+                  size="small"
+                  color={
+                    connectionDisabled && !selectedDevice?.connected
+                      ? colors.card
+                      : colors.buttonText
+                  }
+                />
               ) : (
                 <Text
                   style={[

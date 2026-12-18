@@ -453,22 +453,20 @@ export default function FoundAccountsScreen() {
       case 'empty':
         return (
           <GlassSurface level={2} style={styles.center}>
-            <Ionicons
-              name="wallet-outline"
-              size={32}
-              color={theme.colors.primaryDark}
-              style={styles.icon}
-            />
+            <View style={styles.icon}>
+              <Ionicons
+                name="wallet-outline"
+                size={32}
+                color={theme.colors.primaryDark}
+              />
+            </View>
             <Text style={styles.body}>No accounts found on this device.</Text>
           </GlassSurface>
         );
       case 'error':
         return (
           <GlassSurface level={2} style={styles.card}>
-            <Ionicons
-              name="alert-circle-outline"
-              size={32}
-              color={theme.colors.error}
+            <View
               style={[
                 styles.icon,
                 {
@@ -476,7 +474,13 @@ export default function FoundAccountsScreen() {
                   backgroundColor: theme.colors.errorLight,
                 },
               ]}
-            />
+            >
+              <Ionicons
+                name="alert-circle-outline"
+                size={32}
+                color={theme.colors.error}
+              />
+            </View>
             <Text style={styles.body}>
               {"Couldn't check the accounts on this device."}
             </Text>

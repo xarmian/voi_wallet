@@ -213,7 +213,7 @@ export function AnimatedQRCode({
               styles.controlButton,
               {
                 backgroundColor: theme.glassLevels[1].fill,
-                borderColor: theme.glassLevels[1].highlight,
+                borderColor: theme.colors.primary,
                 borderWidth: 1,
               },
             ]}
@@ -246,7 +246,7 @@ export function AnimatedQRCode({
               styles.controlButton,
               {
                 backgroundColor: theme.glassLevels[1].fill,
-                borderColor: theme.glassLevels[1].highlight,
+                borderColor: theme.colors.primary,
                 borderWidth: 1,
               },
             ]}
