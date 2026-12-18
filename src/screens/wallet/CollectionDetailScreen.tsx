@@ -1,9 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import {
   View,
   Text,
   StyleSheet,
-  FlatList,
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
@@ -38,6 +41,7 @@ export default function CollectionDetailScreen() {
   const { collection } = route.params as CollectionDetailRouteParams;
   const activeAccount = useActiveAccount();
   const { theme, setNFTTheme } = useTheme();
+  const { scrollY, onScroll } = useHeaderFrost();
 
   // State
   const [activeTab, setActiveTab] = useState<TabType>('my-nfts');
@@ -186,16 +190,13 @@ export default function CollectionDetailScreen() {
   const displayTokens = activeTab === 'my-nfts' ? myTokens : allTokens;
 
   const renderTabs = () => (
-    <View
-      style={[styles.tabContainer, { borderBottomColor: theme.colors.border }]}
-    >
+    <GlassSurface level={2} style={styles.tabContainer}>
       <TouchableOpacity
         style={[
           styles.tab,
-          activeTab === 'my-nfts' && [
-            styles.activeTab,
-            { borderBottomColor: theme.colors.primary },
-          ],
+          activeTab === 'my-nfts' && {
+            backgroundColor: theme.colors.primaryLight,
+          },
         ]}
         onPress={() => setActiveTab('my-nfts')}
       >
@@ -205,7 +206,7 @@ export default function CollectionDetailScreen() {
             { color: theme.colors.text },
             activeTab === 'my-nfts' && [
               styles.activeTabText,
-              { color: theme.colors.primary },
+              { color: theme.colors.primaryDark },
             ],
           ]}
         >
@@ -215,10 +216,9 @@ export default function CollectionDetailScreen() {
       <TouchableOpacity
         style={[
           styles.tab,
-          activeTab === 'all-nfts' && [
-            styles.activeTab,
-            { borderBottomColor: theme.colors.primary },
-          ],
+          activeTab === 'all-nfts' && {
+            backgroundColor: theme.colors.primaryLight,
+          },
         ]}
         onPress={() => setActiveTab('all-nfts')}
       >
@@ -228,14 +228,14 @@ export default function CollectionDetailScreen() {
             { color: theme.colors.text },
             activeTab === 'all-nfts' && [
               styles.activeTabText,
-              { color: theme.colors.primary },
+              { color: theme.colors.primaryDark },
             ],
           ]}
         >
           All NFTs ({collection.totalSupply.toLocaleString()})
         </Text>
       </TouchableOpacity>
-    </View>
+    </GlassSurface>
   );
 
   const renderNFTItem = ({ item }: { item: NFTToken }) => {
@@ -247,70 +247,96 @@ export default function CollectionDetailScreen() {
 
     return (
       <TouchableOpacity
-        style={[styles.nftItem, { backgroundColor: theme.colors.card }]}
+        style={styles.nftItem}
         onPress={() => handleNFTPress(item)}
         onLongPress={() => handleNFTPressLong(item)}
         activeOpacity={0.8}
         disabled={isSettingTheme}
       >
-        <View style={styles.nftImageContainer}>
-          {isSettingTheme && (
-            <View style={styles.settingThemeOverlay}>
-              <ActivityIndicator size="small" color={theme.colors.primary} />
-            </View>
-          )}
-          {showImage ? (
-            <Image
-              source={{ uri: item.imageUrl! }}
-              style={styles.nftImage}
-              contentFit="cover"
-              cachePolicy="memory-disk"
-              recyclingKey={item.imageUrl}
-              onError={() => handleImageError(item.contractId, item.tokenId)}
-            />
-          ) : (
-            <View
-              style={[
-                styles.placeholderImage,
-                { backgroundColor: theme.colors.background },
-              ]}
-            >
-              <Ionicons
-                name="image-outline"
-                size={32}
-                color={theme.colors.textSecondary}
-              />
-            </View>
-          )}
-          {owned && activeTab === 'all-nfts' && (
-            <View
-              style={[
-                styles.ownedBadge,
-                { backgroundColor: theme.colors.background },
-              ]}
-            >
-              <Ionicons
-                name="checkmark-circle"
-                size={16}
-                color={theme.colors.success}
-              />
-            </View>
-          )}
-        </View>
-        <View style={styles.nftInfo}>
-          <Text
-            style={[styles.nftName, { color: theme.colors.text }]}
-            numberOfLines={2}
+        <GlassSurface
+          level={2}
+          noBlur
+          style={{ borderRadius: theme.borderRadius.xl, padding: 4 }}
+        >
+          <View
+            style={[
+              styles.nftImageContainer,
+              { borderRadius: theme.borderRadius.lg },
+            ]}
           >
-            {NFTService.getDisplayName(item)}
-          </Text>
-          <Text
-            style={[styles.nftContract, { color: theme.colors.textSecondary }]}
-            numberOfLines={1}
-          >
-            #{item.tokenId}
-          </Text>
-        </View>
+            {isSettingTheme && (
+              <View
+                style={[
+                  styles.settingThemeOverlay,
+                  { backgroundColor: theme.colors.scrim + '80' },
+                ]}
+              >
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.buttonText}
+                />
+              </View>
+            )}
+            {showImage ? (
+              <Image
+                source={{ uri: item.imageUrl! }}
+                style={styles.nftImage}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={item.imageUrl}
+                onError={() => handleImageError(item.contractId, item.tokenId)}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.placeholderImage,
+                  { backgroundColor: theme.colors.primaryLight },
+                ]}
+              >
+                <Ionicons
+                  name="image-outline"
+                  size={32}
+                  color={theme.colors.textSecondary}
+                />
+              </View>
+            )}
+            {owned && activeTab === 'all-nfts' && (
+              <View
+                style={[
+                  styles.ownedBadge,
+                  { backgroundColor: theme.colors.surfaceElevated },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark-circle"
+                  size={16}
+                  color={theme.colors.success}
+                />
+              </View>
+            )}
+          </View>
+          <View style={styles.nftInfo}>
+            <Text
+              style={[
+                theme.typography.bodySmall,
+                styles.nftName,
+                { color: theme.colors.text },
+              ]}
+              numberOfLines={2}
+            >
+              {NFTService.getDisplayName(item)}
+            </Text>
+            <Text
+              style={[
+                styles.nftContract,
+                { color: theme.colors.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              #{item.tokenId}
+            </Text>
+          </View>
+        </GlassSurface>
       </TouchableOpacity>
     );
   };
@@ -318,13 +344,27 @@ export default function CollectionDetailScreen() {
   const renderEmptyState = () => {
     const isMyNFTs = activeTab === 'my-nfts';
     return (
-      <View style={styles.emptyContainer}>
-        <Ionicons
-          name="images-outline"
-          size={64}
-          color={theme.colors.textSecondary}
-        />
-        <Text style={[styles.emptyTitle, { color: theme.colors.text }]}>
+      <GlassSurface level={2} noBlur style={styles.emptyContainer}>
+        <View
+          style={{
+            backgroundColor: theme.colors.primaryLight,
+            padding: 12,
+            borderRadius: theme.borderRadius.lg,
+          }}
+        >
+          <Ionicons
+            name="images-outline"
+            size={44}
+            color={theme.colors.textSecondary}
+          />
+        </View>
+        <Text
+          style={[
+            theme.typography.heading3,
+            styles.emptyTitle,
+            { color: theme.colors.text },
+          ]}
+        >
           {isMyNFTs ? 'No NFTs Owned' : 'No NFTs Found'}
         </Text>
         <Text
@@ -334,61 +374,63 @@ export default function CollectionDetailScreen() {
             ? "You don't own any NFTs from this collection yet"
             : 'This collection appears to be empty'}
         </Text>
-      </View>
+      </GlassSurface>
     );
   };
 
   const renderLoadingState = () => (
-    <View style={styles.loadingContainer}>
+    <GlassSurface level={2} noBlur style={styles.loadingContainer}>
       <ActivityIndicator size="large" color={theme.colors.primary} />
       <Text style={[styles.loadingText, { color: theme.colors.textSecondary }]}>
         Loading NFTs...
       </Text>
-    </View>
+    </GlassSurface>
   );
 
   return (
-    <SafeAreaView
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
-      edges={['top']}
-    >
-      <UniversalHeader
-        title={safeDappText(collection.name)}
-        subtitle={`${collection.totalSupply.toLocaleString()} items • ${collection.uniqueOwners.toLocaleString()} owners`}
-        onAccountSelectorPress={() => {}}
-        showAccountSelector={false}
-        showBackButton={true}
-        onBackPress={() => navigation.goBack()}
-      />
-
-      {renderTabs()}
-
-      {isLoading ? (
-        renderLoadingState()
-      ) : (
-        <FlatList
-          data={displayTokens}
-          renderItem={renderNFTItem}
-          keyExtractor={(item) => `${item.contractId}-${item.tokenId}`}
-          numColumns={2}
-          contentContainerStyle={styles.listContainer}
-          columnWrapperStyle={styles.row}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={onRefresh}
-              tintColor={theme.colors.primary}
-              colors={[theme.colors.primary]}
-            />
-          }
-          onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.5}
-          ListEmptyComponent={renderEmptyState}
-          ListFooterComponent={<ListFooterSpinner visible={loadingMore} />}
-          showsVerticalScrollIndicator={false}
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <UniversalHeader
+          scrollY={scrollY}
+          title={safeDappText(collection.name)}
+          subtitle={`${collection.totalSupply.toLocaleString()} items • ${collection.uniqueOwners.toLocaleString()} owners`}
+          onAccountSelectorPress={() => {}}
+          showAccountSelector={false}
+          showBackButton={true}
+          onBackPress={() => navigation.goBack()}
         />
-      )}
-    </SafeAreaView>
+
+        {renderTabs()}
+
+        {isLoading ? (
+          renderLoadingState()
+        ) : (
+          <Animated.FlatList
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            data={displayTokens}
+            renderItem={renderNFTItem}
+            keyExtractor={(item) => `${item.contractId}-${item.tokenId}`}
+            numColumns={2}
+            contentContainerStyle={styles.listContainer}
+            columnWrapperStyle={styles.row}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={onRefresh}
+                tintColor={theme.colors.primary}
+                colors={[theme.colors.primary]}
+              />
+            }
+            onEndReached={handleLoadMore}
+            onEndReachedThreshold={0.5}
+            ListEmptyComponent={renderEmptyState}
+            ListFooterComponent={<ListFooterSpinner visible={loadingMore} />}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -400,24 +442,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginTop: 12,
     marginHorizontal: 16,
-    paddingHorizontal: 4,
-    borderBottomWidth: 1,
+    padding: 4,
+    borderRadius: 16,
     // borderBottomColor supplied from the theme at the call site
   },
   tab: {
+    paddingHorizontal: 4,
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    minHeight: 44,
+    justifyContent: 'center',
+    borderRadius: 12,
   },
-  activeTab: {
-    borderBottomWidth: 2,
-  },
-  tabText: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
+
+  tabText: { textAlign: 'center', fontSize: 16, fontWeight: '500' },
   activeTabText: {
     fontWeight: '600',
   },
@@ -428,21 +467,10 @@ const styles = StyleSheet.create({
   row: {
     justifyContent: 'space-between',
   },
-  nftItem: {
-    borderRadius: 12,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-    width: itemSize,
-  },
+  nftItem: { marginBottom: 16, width: itemSize },
   nftImageContainer: {
     width: '100%',
-    height: itemSize,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
+    aspectRatio: 1,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -462,7 +490,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1,
@@ -478,10 +505,8 @@ const styles = StyleSheet.create({
     padding: 12,
   },
   nftName: {
-    fontSize: 14,
     fontWeight: '600',
     marginBottom: 4,
-    lineHeight: 18,
   },
   nftContract: {
     fontSize: 12,
@@ -491,8 +516,9 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 40,
-    paddingTop: 60,
+    padding: 24,
+    margin: 16,
+    borderRadius: 24,
   },
   emptyTitle: {
     fontSize: 18,
@@ -506,6 +532,8 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   loadingContainer: {
+    margin: 16,
+    borderRadius: 24,
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
