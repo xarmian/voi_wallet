@@ -12,7 +12,7 @@ import {
 import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { Ionicons } from '@/components/common/Ionicons';
 import { GlassSheet } from '@/components/common/GlassSheet';
-import { useThemedStyles, useThemeColors } from '@/hooks/useThemedStyles';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 import { AssetSortBy, AssetSortOrder } from '@/utils/assetFilterStorage';
 
@@ -40,7 +40,6 @@ export default function AssetFilterModal({
   onReset,
 }: AssetFilterModalProps) {
   const styles = useThemedStyles(createStyles);
-  useThemeColors();
 
   const [sortBy, setSortBy] = useState<AssetSortBy>(currentSettings.sortBy);
   const [sortOrder, setSortOrder] = useState<AssetSortOrder>(

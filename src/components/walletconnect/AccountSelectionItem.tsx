@@ -12,7 +12,6 @@ import {
 import { getNetworkConfig } from '@/services/network/config';
 
 import { truncateAddress } from '@/services/walletconnect/utils';
-import { useTheme } from '@/contexts/ThemeContext';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
 import { Theme } from '@/constants/themes';
 
@@ -49,7 +48,6 @@ export default function AccountSelectionItem({
   onToggleSelection,
   networkIds,
 }: AccountSelectionItemProps) {
-  useTheme();
   const styles = useThemedStyles(createStyles);
   // TASK-458: label from the last refresh's display-only rekey status; the
   // stored type is the fallback only when that is unknown. Display only:

@@ -42,7 +42,6 @@ import {
 import { useSignBuiltGroup } from '@/components/signing/useSignBuiltGroup';
 import { useStakingSubmit } from '@/components/staking/useStakingSubmit';
 import { useThemedStyles } from '@/hooks/useThemedStyles';
-import { useTheme } from '@/contexts/ThemeContext';
 import { Theme } from '@/constants/themes';
 import type { WalletStackParamList } from '@/navigation/AppNavigator';
 import { NetworkService } from '@/services/network';
@@ -115,7 +114,6 @@ interface Review {
 function WithdrawStake() {
   const styles = useThemedStyles(createStyles);
   const { scrollY, onScroll } = useHeaderFrost();
-  useTheme();
   const navigation = useNavigation<Nav>();
   const route = useRoute<Route>();
   const { networkId } = route.params;
