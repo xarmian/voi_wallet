@@ -15,11 +15,7 @@ import { GlassSurface } from '@/components/common/GlassSurface';
 import { Ionicons } from '@/components/common/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { Theme } from '@/constants/themes';
-import {
-  EdgeInsets,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 import { NFTBackground } from '@/components/common/NFTBackground';
 import UniversalHeader from '@/components/common/UniversalHeader';
@@ -124,9 +120,8 @@ export default function NumberFormatSettingsScreen() {
   const tabBar = useTabBarLayout();
   const navigation = useNavigation();
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
   const { scrollY, onScroll } = useHeaderFrost();
-  const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const updateWalletSettings = useWalletStore(
     (state) => state.updateWalletSettings
   );
@@ -154,7 +149,7 @@ export default function NumberFormatSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         <UniversalHeader
           scrollY={scrollY}
           title="Number Format"
@@ -164,9 +159,14 @@ export default function NumberFormatSettingsScreen() {
         />
 
         {/* Locale List */}
-        <GlassSurface level={2} style={styles.group}>
+        <GlassSurface
+          level={2}
+          style={[
+            styles.group,
+            { marginBottom: theme.spacing.md + tabBar.inset },
+          ]}
+        >
           <Animated.FlatList
-            contentContainerStyle={tabBar.content()}
             onScroll={onScroll}
             scrollEventThrottle={16}
             data={LOCALE_OPTIONS}
@@ -189,7 +189,7 @@ export default function NumberFormatSettingsScreen() {
   );
 }
 
-const createStyles = (theme: Theme, insets: EdgeInsets) =>
+const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -199,7 +199,6 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
       marginHorizontal: theme.spacing.md,
       marginTop: theme.spacing.md,
       borderRadius: theme.borderRadius.xl,
-      marginBottom: theme.spacing.md + insets.bottom,
     },
     localeItem: {
       borderBottomWidth: StyleSheet.hairlineWidth,

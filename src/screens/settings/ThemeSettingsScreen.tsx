@@ -19,11 +19,7 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { SettingsStackParamList } from '@/navigation/AppNavigator';
 import { Theme, ThemeMode } from '@/constants/themes';
-import {
-  EdgeInsets,
-  SafeAreaView,
-  useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/contexts/ThemeContext';
 import { safeDappText } from '@/utils/dappText';
 import { NFTBackground } from '@/components/common/NFTBackground';
@@ -103,7 +99,6 @@ export default function ThemeSettingsScreen() {
   const tabBar = useTabBarLayout();
   const navigation =
     useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
-  const insets = useSafeAreaInsets();
   const {
     theme,
     themeMode,
@@ -115,7 +110,7 @@ export default function ThemeSettingsScreen() {
     setNFTBackgroundEnabled,
   } = useTheme();
   const { scrollY, onScroll } = useHeaderFrost();
-  const styles = useMemo(() => createStyles(theme, insets), [theme, insets]);
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   const handleNFTToggle = async (enabled: boolean) => {
     await setNFTThemeEnabled(enabled);
@@ -135,7 +130,7 @@ export default function ThemeSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
         <UniversalHeader
           scrollY={scrollY}
           title="Theme"
@@ -263,7 +258,7 @@ export default function ThemeSettingsScreen() {
   );
 }
 
-const createStyles = (theme: Theme, insets: EdgeInsets) =>
+const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
@@ -273,7 +268,7 @@ const createStyles = (theme: Theme, insets: EdgeInsets) =>
     },
     listContainer: {
       paddingTop: 16,
-      paddingBottom: 16 + insets.bottom,
+      paddingBottom: 16,
     },
     section: { marginBottom: theme.spacing.lg },
     sectionTitle: {

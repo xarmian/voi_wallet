@@ -4,8 +4,11 @@
  */
 
 import React from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { TabBarInsets } from '@/components/navigation/TabBarInsets';
+import { tabBarHeight } from '@/components/navigation/tabBarGeometry';
+import { lightTheme } from '@/constants/themes';
 import NumberFormatSettingsScreen from '../NumberFormatSettingsScreen';
 
 const mockGoBack = jest.fn();
@@ -26,7 +29,7 @@ jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return {
     SafeAreaView: View,
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    useSafeAreaInsets: () => ({ top: 0, bottom: 34, left: 0, right: 0 }),
   };
 });
 jest.mock('@/components/common/UniversalHeader', () => () => null);
@@ -82,4 +85,23 @@ it('ignores a second tap while the first save is in flight', async () => {
   expect(mockUpdate).toHaveBeenCalledTimes(1);
   expect(mockUpdate).toHaveBeenCalledWith({ numberLocale: 'de-DE' });
   expect(mockGoBack).toHaveBeenCalledTimes(1);
+});
+
+it('clears the floating tabs once with a bottom safe area', async () => {
+  const view = await render(
+    <TabBarInsets bottom={34}>
+      <NumberFormatSettingsScreen />
+    </TabBarInsets>
+  );
+  let list = view.getByText('Japanese (Japan)').parent;
+  while (list && list.type !== 'RCTScrollView') list = list.parent;
+  expect(list).toBeTruthy();
+  expect(list?.props.scrollEnabled).not.toBe(false);
+  expect(
+    StyleSheet.flatten(list?.props.contentContainerStyle)?.paddingBottom ?? 0
+  ).toBe(0);
+  expect(list?.parent).toHaveStyle({
+    flexShrink: 1,
+    marginBottom: lightTheme.spacing.md + tabBarHeight(34),
+  });
 });
