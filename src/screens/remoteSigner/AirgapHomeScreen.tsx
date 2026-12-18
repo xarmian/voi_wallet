@@ -5,6 +5,7 @@
  * No network requests, no balance display - focused purely on transaction signing.
  */
 
+import { GlassSurface } from '@/components/common/GlassSurface';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
@@ -56,7 +57,7 @@ import {
   useWalletStore,
 } from '@/store/walletStore';
 import { AccountMetadata, AccountType } from '@/types/wallet';
-import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { useMotion } from '@/hooks/useMotion';
 import { useOwnKeyAccounts } from '@/hooks/useOwnKeyAccounts';
 import { filterAirgapSignableAccounts } from '@/services/wallet/ownKeyCustody';
 
@@ -72,6 +73,30 @@ const NO_ACCOUNTS: AccountMetadata[] = [];
 const HERO_SUBTITLE =
   'Offline transaction signing device.\n' +
   'Keep this device disconnected from the internet.';
+
+function Entrance({
+  delay,
+  children,
+  style,
+}: {
+  delay: number;
+  children: React.ReactNode;
+  style?: React.ComponentProps<typeof Animated.View>['style'];
+}) {
+  const motion = useMotion();
+  return (
+    <Animated.View
+      style={style}
+      entering={
+        motion.reduced
+          ? FadeIn.duration(motion.move)
+          : FadeInDown.delay(delay).springify()
+      }
+    >
+      {children}
+    </Animated.View>
+  );
+}
 
 export default function AirgapHomeScreen() {
   const navigation = useNavigation<NavigationProp>();
@@ -108,7 +133,7 @@ export default function AirgapHomeScreen() {
 
   // Animation for the shield icon
   const iconPulse = useSharedValue(1);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion, move } = useMotion();
 
   useEffect(() => {
     // DR-13: this is a resting screen with a permanent pulse — under Reduce
@@ -197,15 +222,12 @@ export default function AirgapHomeScreen() {
       const typeLabel = getAccountTypeLabel(item.type);
 
       return (
-        <Animated.View
-          key={item.id}
-          entering={FadeInDown.delay(100 + index * 50).springify()}
-        >
+        <Entrance key={item.id} delay={100 + index * 50}>
           <View style={styles.accountItem}>
             <AccountAvatar address={item.address} size={40} account={item} />
             <View style={styles.accountInfo}>
               <View style={styles.accountNameRow}>
-                <Text style={styles.accountName} numberOfLines={1}>
+                <Text style={styles.accountName}>
                   {item.label || 'Account'}
                 </Text>
                 {typeLabel && (
@@ -217,7 +239,7 @@ export default function AirgapHomeScreen() {
               </Text>
             </View>
           </View>
-        </Animated.View>
+        </Entrance>
       );
     },
     [styles]
@@ -232,7 +254,10 @@ export default function AirgapHomeScreen() {
           showsVerticalScrollIndicator={false}
         >
           {/* Header with account selector */}
-          <Animated.View entering={FadeIn.duration(300)} style={styles.header}>
+          <Animated.View
+            entering={FadeIn.duration(reducedMotion ? move : 300)}
+            style={styles.header}
+          >
             <View style={styles.headerContent}>
               <Text style={styles.headerTitle}>Voi Signer</Text>
               <Text style={styles.headerSubtitle}>
@@ -264,7 +289,7 @@ export default function AirgapHomeScreen() {
           </Animated.View>
 
           {/* Hero section - Mode indicator */}
-          <Animated.View entering={FadeInDown.delay(100).springify()}>
+          <Entrance delay={100}>
             <GlassCard
               variant="medium"
               borderGlow
@@ -302,10 +327,10 @@ export default function AirgapHomeScreen() {
                 </Text>
               </View>
             </GlassCard>
-          </Animated.View>
+          </Entrance>
 
           {/* Primary action - Scan Signing Request */}
-          <Animated.View entering={FadeInDown.delay(200).springify()}>
+          <Entrance delay={200}>
             <GlassButton
               variant="primary"
               size="lg"
@@ -316,11 +341,11 @@ export default function AirgapHomeScreen() {
               glow
               style={styles.primaryButton}
             />
-          </Animated.View>
+          </Entrance>
 
           {/* Secondary actions */}
-          <Animated.View
-            entering={FadeInDown.delay(300).springify()}
+          <Entrance
+            delay={300}
             style={[styles.secondaryActions, buttonRow.row]}
           >
             <View style={[styles.secondaryButtonWrapper, buttonRow.button]}>
@@ -343,10 +368,10 @@ export default function AirgapHomeScreen() {
                 fullWidth
               />
             </View>
-          </Animated.View>
+          </Entrance>
 
           {/* Settings action */}
-          <Animated.View entering={FadeInDown.delay(350).springify()}>
+          <Entrance delay={350}>
             <GlassButton
               variant="secondary"
               size="md"
@@ -355,11 +380,11 @@ export default function AirgapHomeScreen() {
               onPress={handleOpenSettings}
               fullWidth
             />
-          </Animated.View>
+          </Entrance>
 
           {/* Signable accounts section */}
-          <Animated.View entering={FadeInDown.delay(400).springify()}>
-            <GlassCard variant="light" padding="md">
+          <Entrance delay={400}>
+            <GlassCard variant="medium" padding="md">
               <View
                 style={[
                   styles.accountsHeader,
@@ -404,11 +429,11 @@ export default function AirgapHomeScreen() {
                 </View>
               )}
             </GlassCard>
-          </Animated.View>
+          </Entrance>
 
           {/* Info card */}
-          <Animated.View entering={FadeInDown.delay(500).springify()}>
-            <View style={styles.infoCard}>
+          <Entrance delay={500}>
+            <GlassSurface level={2} style={styles.infoCard}>
               <Ionicons
                 name="information-circle-outline"
                 size={20}
@@ -418,8 +443,8 @@ export default function AirgapHomeScreen() {
                 This device operates offline. Scan QR codes from your online
                 wallet to sign transactions securely.
               </Text>
-            </View>
-          </Animated.View>
+            </GlassSurface>
+          </Entrance>
         </ScrollView>
 
         {/* Account List Modal */}
@@ -478,12 +503,20 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     headerSubtitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
     accountButton: {
       padding: 4,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     accountButtonPlaceholder: {
       width: 36,
@@ -529,10 +562,7 @@ const createStyles = (theme: Theme) =>
     },
     secondaryButtonWrapper: {
       borderRadius: theme.borderRadius.lg,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(40, 40, 50, 0.9)'
-          : 'rgba(255, 255, 255, 0.85)',
+      backgroundColor: theme.colors.controlBackdrop,
       overflow: 'hidden',
     },
     accountsHeader: {
@@ -563,10 +593,12 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.xs + 2,
       paddingHorizontal: theme.spacing.sm + 2,
       gap: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
     },
     addAccountText: {
       color: theme.colors.buttonText,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
     },
     accountsList: {
@@ -575,17 +607,11 @@ const createStyles = (theme: Theme) =>
     accountItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      padding: theme.spacing.sm + 2,
-      borderRadius: theme.borderRadius.lg,
-      backgroundColor:
-        theme.mode === 'dark'
-          ? 'rgba(50, 50, 60, 0.95)'
-          : 'rgba(255, 255, 255, 0.8)',
-      borderWidth: 1,
-      borderColor:
-        theme.mode === 'dark'
-          ? 'rgba(255, 255, 255, 0.15)'
-          : theme.colors.glassBorder,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
+      paddingHorizontal: 0,
+      paddingVertical: 14,
     },
     accountInfo: {
       flex: 1,
@@ -596,16 +622,18 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       marginBottom: 2,
+      flexWrap: 'wrap',
+      rowGap: 6,
     },
     accountName: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     accountTypeLabel: {
-      fontSize: 11,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
-      color: theme.colors.textMuted,
+      color: theme.colors.text,
       backgroundColor: theme.colors.surface,
       paddingHorizontal: 6,
       paddingVertical: 2,
@@ -613,9 +641,9 @@ const createStyles = (theme: Theme) =>
       marginLeft: theme.spacing.sm,
     },
     accountAddress: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontFamily: 'monospace',
-      color: theme.colors.textMuted,
+      color: theme.colors.text,
     },
     emptyState: {
       alignItems: 'center',
@@ -623,7 +651,10 @@ const createStyles = (theme: Theme) =>
     },
     emptyIcon: {
       marginBottom: theme.spacing.md,
-      opacity: 0.5,
+      padding: 12,
+      backgroundColor: theme.colors.primaryLight,
+      borderRadius: theme.borderRadius.lg,
+      overflow: 'hidden',
     },
     emptyTitle: {
       fontSize: 17,
@@ -641,16 +672,13 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       padding: theme.spacing.md,
-      backgroundColor: theme.glass.light.backgroundColor,
-      borderRadius: theme.borderRadius.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.glassBorder,
+      borderRadius: theme.borderRadius.xl,
       gap: theme.spacing.sm,
     },
     infoText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
   });

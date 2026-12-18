@@ -5,6 +5,12 @@
  * device to import accounts as REMOTE_SIGNER accounts.
  */
 
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassButton } from '@/components/common/GlassButton';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useRef } from 'react';
 import {
   Alert,
@@ -12,7 +18,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
@@ -75,6 +80,7 @@ type ScreenState = 'scanning' | 'preview' | 'importing';
 export default function ImportRemoteSignerScreen() {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation();
 
   const addRemoteSignerAccount = useWalletStore(
@@ -328,7 +334,7 @@ export default function ImportRemoteSignerScreen() {
     if (Platform.OS === 'web') {
       return (
         <View style={styles.webContainer}>
-          <View style={styles.webContent}>
+          <GlassSurface level={2} style={styles.webContent}>
             <Ionicons
               name="qr-code-outline"
               size={64}
@@ -376,7 +382,7 @@ export default function ImportRemoteSignerScreen() {
               style={{ display: 'none' }}
             />
             <canvas ref={canvasRef as any} style={{ display: 'none' }} />
-          </View>
+          </GlassSurface>
         </View>
       );
     }
@@ -403,13 +409,15 @@ export default function ImportRemoteSignerScreen() {
     const isVerified = authStatus === 'v2-verified';
 
     return (
-      <ScrollView
+      <Animated.ScrollView
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         style={styles.previewContainer}
         contentContainerStyle={styles.previewContent}
       >
         {/* Trust status banner — the cryptographic verdict of verifyPairing. */}
         {isVerified ? (
-          <View style={styles.verifiedBanner}>
+          <GlassSurface level={2} style={styles.verifiedBanner}>
             <Ionicons
               name="shield-checkmark"
               size={24}
@@ -422,9 +430,9 @@ export default function ImportRemoteSignerScreen() {
                 below.
               </Text>
             </View>
-          </View>
+          </GlassSurface>
         ) : (
-          <View style={styles.warningBanner}>
+          <GlassSurface level={2} style={styles.warningBanner}>
             <Ionicons name="warning" size={24} color={theme.colors.warning} />
             <View style={styles.bannerText}>
               <Text style={styles.warningTitle}>Unauthenticated pairing</Text>
@@ -434,11 +442,11 @@ export default function ImportRemoteSignerScreen() {
                 the source.
               </Text>
             </View>
-          </View>
+          </GlassSurface>
         )}
 
         {/* Signer Device Info — Device ID is the trust-bearing identity. */}
-        <View style={styles.deviceCard}>
+        <GlassSurface level={2} style={styles.deviceCard}>
           <View style={styles.deviceIconContainer}>
             <Ionicons
               name="phone-portrait-outline"
@@ -450,7 +458,7 @@ export default function ImportRemoteSignerScreen() {
             <Text style={styles.deviceIdLabel}>Signer Device ID</Text>
             <Text style={styles.deviceId}>{verified.dev}</Text>
             <View style={styles.unverifiedRow}>
-              <Text style={styles.deviceNameUnverified} numberOfLines={1}>
+              <Text style={styles.deviceNameUnverified}>
                 {verified.name || 'Unnamed device'}
               </Text>
               <View style={styles.unverifiedTag}>
@@ -458,10 +466,10 @@ export default function ImportRemoteSignerScreen() {
               </View>
             </View>
           </View>
-        </View>
+        </GlassSurface>
 
         {/* Account Selection */}
-        <View style={styles.accountsSection}>
+        <GlassSurface level={2} style={styles.accountsSection}>
           <View style={styles.accountsHeader}>
             <Text style={styles.sectionTitle}>
               Select Accounts to Import ({selectedAccountAddresses.size}/
@@ -501,10 +509,7 @@ export default function ImportRemoteSignerScreen() {
                 </Text>
                 {account.label ? (
                   <View style={styles.unverifiedRow}>
-                    <Text
-                      style={styles.accountLabelUnverified}
-                      numberOfLines={1}
-                    >
+                    <Text style={styles.accountLabelUnverified}>
                       {account.label}
                     </Text>
                     <View style={styles.unverifiedTag}>
@@ -515,7 +520,7 @@ export default function ImportRemoteSignerScreen() {
               </View>
             </TouchableOpacity>
           ))}
-        </View>
+        </GlassSurface>
 
         {/* Active confirmation gate for an unauthenticated (v1) pairing. */}
         {authStatus === 'v1-unsigned' && (
@@ -561,43 +566,47 @@ export default function ImportRemoteSignerScreen() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.rescanButton} onPress={handleRescan}>
-            <Text style={styles.rescanButtonText}>Scan Different QR Code</Text>
-          </TouchableOpacity>
+          <GlassButton
+            variant="secondary"
+            label="Scan Different QR Code"
+            onPress={handleRescan}
+          />
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
     );
   };
 
   // Render importing state
   const renderImporting = () => (
-    <View style={styles.centerContainer}>
+    <GlassSurface level={2} style={styles.centerContainer}>
       <ActivityIndicator size="large" color={theme.colors.primary} />
       <Text style={styles.statusText}>Importing accounts...</Text>
-    </View>
+    </GlassSurface>
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Import Air-gapped Signer</Text>
-        <View style={styles.placeholder} />
-      </View>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>Import Air-gapped Signer</Text>
+          <View style={styles.placeholder} />
+        </SignerHeaderFrame>
 
-      {/* Content */}
-      {screenState === 'scanning' && renderScanning()}
-      {screenState === 'preview' && renderPreview()}
-      {screenState === 'importing' && renderImporting()}
-    </SafeAreaView>
+        {/* Content */}
+        {screenState === 'scanning' && renderScanning()}
+        {screenState === 'preview' && renderPreview()}
+        {screenState === 'importing' && renderImporting()}
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -605,37 +614,37 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
     },
     backButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
+      textAlign: 'center',
     },
     placeholder: {
-      width: 32,
+      width: 44,
     },
     centerContainer: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.xl,
+      padding: 24,
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
     },
     statusText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       marginTop: theme.spacing.md,
       textAlign: 'center',
@@ -649,48 +658,46 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.md,
-      backgroundColor: `${theme.colors.success}15`,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
       borderWidth: 1,
-      borderColor: `${theme.colors.success}40`,
+      borderColor: theme.colors.success,
     },
     warningBanner: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.md,
-      backgroundColor: `${theme.colors.warning}15`,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
       borderWidth: 1,
-      borderColor: `${theme.colors.warning}40`,
+      borderColor: theme.colors.warning,
     },
     bannerText: {
       flex: 1,
     },
     verifiedTitle: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.success,
     },
     verifiedSubtitle: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     warningTitle: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '700',
       color: theme.colors.warning,
     },
     warningSubtitle: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
     },
     // Unverified (user-supplied) markers
     unverifiedRow: {
@@ -698,6 +705,7 @@ const createStyles = (theme: Theme) =>
       alignItems: 'center',
       gap: theme.spacing.xs,
       marginTop: 4,
+      flexWrap: 'wrap',
     },
     unverifiedTag: {
       paddingHorizontal: 6,
@@ -706,25 +714,25 @@ const createStyles = (theme: Theme) =>
       backgroundColor: `${theme.colors.warning}20`,
     },
     unverifiedTagText: {
-      fontSize: 10,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.warning,
       textTransform: 'uppercase',
       letterSpacing: 0.3,
     },
     deviceIdLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 2,
     },
     deviceNameUnverified: {
       flexShrink: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     accountLabelUnverified: {
       flexShrink: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     // v1 active-confirmation gate
@@ -732,20 +740,21 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       gap: theme.spacing.sm,
-      backgroundColor: theme.colors.card,
+      backgroundColor: theme.glassLevels[2].fill,
       borderRadius: theme.borderRadius.lg,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
       borderWidth: 1,
-      borderColor: `${theme.colors.warning}40`,
+      borderColor: theme.colors.warning,
     },
     confirmCardChecked: {
       borderColor: theme.colors.warning,
-      backgroundColor: `${theme.colors.warning}12`,
+      backgroundColor: theme.colors.surfaceElevated,
+      borderWidth: 2,
     },
     confirmText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       lineHeight: 19,
     },
@@ -754,11 +763,14 @@ const createStyles = (theme: Theme) =>
       flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.xl,
+      padding: 16,
     },
     webContent: {
       alignItems: 'center',
       maxWidth: 400,
+      borderRadius: theme.borderRadius.xl,
+      padding: 20,
+      width: '100%',
     },
     webTitle: {
       fontSize: 24,
@@ -766,9 +778,11 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
       marginTop: theme.spacing.lg,
       marginBottom: theme.spacing.sm,
+      textAlign: 'center',
+      flexShrink: 1,
     },
     webDescription: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginBottom: theme.spacing.xl,
@@ -780,41 +794,44 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       backgroundColor: theme.colors.primary,
       paddingVertical: theme.spacing.md,
-      paddingHorizontal: theme.spacing.xl,
+      paddingHorizontal: 16,
       borderRadius: theme.borderRadius.lg,
       marginBottom: theme.spacing.md,
       width: '100%',
       gap: theme.spacing.sm,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     webButtonSecondary: {
-      backgroundColor: 'transparent',
+      backgroundColor: theme.glassLevels[1].fill,
       borderWidth: 1,
-      borderColor: theme.colors.primary,
+      borderColor: theme.colors.primaryDark,
+      borderTopColor: theme.colors.primaryDark,
     },
     webButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      textAlign: 'center',
+      flexShrink: 1,
     },
     webButtonTextSecondary: {
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
     },
     // Preview styles
     previewContainer: {
       flex: 1,
     },
     previewContent: {
-      padding: theme.spacing.lg,
+      padding: 16,
     },
     deviceCard: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.lg,
+      borderRadius: theme.borderRadius.xl,
+      padding: 16,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     deviceIconContainer: {
       width: 56,
@@ -829,35 +846,38 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     deviceId: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
     accountsSection: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: 16,
+      borderRadius: theme.borderRadius.xl,
     },
     accountsHeader: {
-      marginBottom: theme.spacing.md,
+      marginBottom: 10,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      flexWrap: 'wrap',
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.heading3.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
     },
     accountItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.md,
-      marginBottom: theme.spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
     },
     accountItemSelected: {
-      borderColor: theme.colors.primary,
-      backgroundColor: `${theme.colors.primary}15`,
+      backgroundColor: theme.colors.primaryLight,
     },
     accountCheckbox: {
       marginRight: theme.spacing.md,
@@ -866,13 +886,14 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     accountAddress: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
     previewActions: {
       marginTop: theme.spacing.md,
+      gap: 12,
     },
     importButton: {
       flexDirection: 'row',
@@ -882,22 +903,18 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       gap: theme.spacing.sm,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     buttonDisabled: {
-      backgroundColor: theme.colors.textMuted,
+      backgroundColor: theme.colors.primary,
+      opacity: 0.5,
     },
     importButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
-    },
-    rescanButton: {
-      alignItems: 'center',
-      paddingVertical: theme.spacing.md,
-      marginTop: theme.spacing.sm,
-    },
-    rescanButtonText: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      flexShrink: 1,
     },
   });

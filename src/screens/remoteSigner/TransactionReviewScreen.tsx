@@ -5,6 +5,11 @@
  * before signing on the air-gapped signer device.
  */
 
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Alert,
@@ -12,7 +17,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
@@ -135,6 +139,7 @@ const TRANSACTION_TYPE_ICONS: Record<TransactionDisplayType, string> = {
 export default function TransactionReviewScreen() {
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
   const navigation = useNavigation<any>();
   const route = useRoute<RouteProp<RouteParams, 'TransactionReview'>>();
 
@@ -370,13 +375,17 @@ export default function TransactionReviewScreen() {
     const typeIcon = TRANSACTION_TYPE_ICONS[txn.type];
 
     return (
-      <View key={index} style={styles.txnSummaryCard}>
+      <GlassSurface level={2} noBlur key={index} style={styles.txnSummaryCard}>
         <View style={styles.txnHeader}>
           <View style={styles.txnTypeContainer}>
             <Ionicons
               name={typeIcon as any}
               size={24}
-              color={theme.colors.primary}
+              color={
+                txn.type === 'app_call'
+                  ? theme.colors.appCall
+                  : theme.colors.primaryDark
+              }
             />
             <Text style={styles.txnTypeLabel}>{typeLabel}</Text>
           </View>
@@ -450,12 +459,12 @@ export default function TransactionReviewScreen() {
             </View>
           )}
         </View>
-      </View>
+      </GlassSurface>
     );
   };
 
   const renderFullDetails = (txn: DecodedTransactionInfo) => (
-    <View style={styles.fullDetailsContainer}>
+    <GlassSurface level={2} noBlur style={styles.fullDetailsContainer}>
       <Text style={styles.fullDetailsTitle}>Full Transaction Details</Text>
 
       <View style={styles.fullDetailRow}>
@@ -547,180 +556,186 @@ export default function TransactionReviewScreen() {
           <Text style={styles.fullDetailValueMono}>{txn.assetCloseTo}</Text>
         </View>
       )}
-    </View>
+    </GlassSurface>
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={handleReject}
-          accessibilityRole="button"
-          accessibilityLabel="Reject transaction"
-        >
-          <Ionicons name="close" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Review Transaction</Text>
-        <View style={styles.placeholder} />
-      </View>
-
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Request Info */}
-        {request.meta?.app && (
-          <View style={styles.dappInfo}>
-            <Ionicons
-              name="globe-outline"
-              size={16}
-              color={theme.colors.textSecondary}
-            />
-            <Text style={styles.dappName}>From: {request.meta.app}</Text>
-          </View>
-        )}
-
-        {/* Network Badge */}
-        <View style={styles.networkBadge}>
-          <Text
-            style={[
-              styles.networkText,
-              txnNetworkLabel.unknown && { color: theme.colors.error },
-            ]}
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={handleReject}
+            accessibilityRole="button"
+            accessibilityLabel="Reject transaction"
           >
-            Network: {txnNetworkLabel.text}
-          </Text>
-        </View>
-        {txnNetworkLabel.unknown && (
-          <Text style={styles.networkUnavailableText}>
-            {
-              "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
-            }
-          </Text>
-        )}
-        {unavailableNetworkName !== null && (
-          <Text style={styles.networkUnavailableText}>
-            {`Enable test networks to sign for ${unavailableNetworkName}`}
-          </Text>
-        )}
+            <Ionicons name="close" size={24} color={theme.colors.text} />
+          </TouchableOpacity>
+          <Text style={styles.title}>Review Transaction</Text>
+          <View style={styles.placeholder} />
+        </SignerHeaderFrame>
 
-        {/* Transaction Group Summary */}
-        {isGroup && (
-          <View style={styles.groupSummary}>
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.content}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* Request Info */}
+          {request.meta?.app && (
+            <View style={styles.dappInfo}>
+              <Ionicons
+                name="globe-outline"
+                size={16}
+                color={theme.colors.textSecondary}
+              />
+              <Text style={styles.dappName}>From: {request.meta.app}</Text>
+            </View>
+          )}
+
+          {/* Network Badge */}
+          <View style={styles.networkBadge}>
+            <Text
+              style={[
+                styles.networkText,
+                txnNetworkLabel.unknown && { color: theme.colors.error },
+              ]}
+            >
+              Network: {txnNetworkLabel.text}
+            </Text>
+          </View>
+          {txnNetworkLabel.unknown && (
+            <Text style={styles.networkUnavailableText}>
+              {
+                "This wallet can't sign for this network: its genesis hash isn't one this wallet knows. Nothing was signed."
+              }
+            </Text>
+          )}
+          {unavailableNetworkName !== null && (
+            <Text style={styles.networkUnavailableText}>
+              {`Enable test networks to sign for ${unavailableNetworkName}`}
+            </Text>
+          )}
+
+          {/* Transaction Group Summary */}
+          {isGroup && (
+            <GlassSurface level={2} style={styles.groupSummary}>
+              <Ionicons
+                name="layers-outline"
+                size={20}
+                color={theme.colors.primary}
+              />
+              <Text style={styles.groupText}>
+                Atomic Group: {totalTxns} transactions
+              </Text>
+            </GlassSurface>
+          )}
+
+          {hasDanger && (
+            <TransactionDangerBanner
+              dangers={dangerList}
+              acknowledged={dangerAcknowledged}
+              onToggleAcknowledged={() => setDangerAcknowledged((v) => !v)}
+            />
+          )}
+
+          {/* Transaction Cards */}
+          {isGroup
+            ? // Show all transactions in group
+              decodedTransactions.map((txn, index) =>
+                renderTransactionSummary(txn, index)
+              )
+            : // Show single transaction
+              renderTransactionSummary(currentTxn, 0)}
+
+          {/* Toggle Full Details */}
+          <TouchableOpacity
+            style={styles.toggleDetailsButton}
+            onPress={() => setShowFullDetails(!showFullDetails)}
+          >
+            <Text style={styles.toggleDetailsText}>
+              {showFullDetails ? 'Hide' : 'Show'} Full Details
+            </Text>
             <Ionicons
-              name="layers-outline"
+              name={showFullDetails ? 'chevron-up' : 'chevron-down'}
               size={20}
               color={theme.colors.primary}
             />
-            <Text style={styles.groupText}>
-              Atomic Group: {totalTxns} transactions
-            </Text>
-          </View>
-        )}
+          </TouchableOpacity>
 
-        {hasDanger && (
-          <TransactionDangerBanner
-            dangers={dangerList}
-            acknowledged={dangerAcknowledged}
-            onToggleAcknowledged={() => setDangerAcknowledged((v) => !v)}
-          />
-        )}
+          {/* Full Details (expandable) */}
+          {showFullDetails &&
+            decodedTransactions.map((txn, index) => (
+              <View key={`full-${index}`}>
+                {isGroup && (
+                  <Text style={styles.fullDetailsTxnHeader}>
+                    Transaction {index + 1}
+                  </Text>
+                )}
+                {renderFullDetails(txn)}
+              </View>
+            ))}
+        </Animated.ScrollView>
 
-        {/* Transaction Cards */}
-        {isGroup
-          ? // Show all transactions in group
-            decodedTransactions.map((txn, index) =>
-              renderTransactionSummary(txn, index)
-            )
-          : // Show single transaction
-            renderTransactionSummary(currentTxn, 0)}
+        {/* Action Buttons */}
+        <View style={styles.actionContainer}>
+          <TouchableOpacity
+            style={styles.rejectButton}
+            onPress={handleReject}
+            disabled={isSigning}
+          >
+            <Ionicons
+              name="close-circle-outline"
+              size={20}
+              color={theme.colors.error}
+            />
+            <Text style={styles.rejectButtonText}>Reject</Text>
+          </TouchableOpacity>
 
-        {/* Toggle Full Details */}
-        <TouchableOpacity
-          style={styles.toggleDetailsButton}
-          onPress={() => setShowFullDetails(!showFullDetails)}
-        >
-          <Text style={styles.toggleDetailsText}>
-            {showFullDetails ? 'Hide' : 'Show'} Full Details
-          </Text>
-          <Ionicons
-            name={showFullDetails ? 'chevron-up' : 'chevron-down'}
-            size={20}
-            color={theme.colors.primary}
-          />
-        </TouchableOpacity>
-
-        {/* Full Details (expandable) */}
-        {showFullDetails &&
-          decodedTransactions.map((txn, index) => (
-            <View key={`full-${index}`}>
-              {isGroup && (
-                <Text style={styles.fullDetailsTxnHeader}>
-                  Transaction {index + 1}
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={isGroup ? `Sign All ${totalTxns}` : 'Sign'}
+            accessibilityState={{ busy: isSigning }}
+            style={[styles.signButton, signBlocked && styles.buttonDisabled]}
+            onPress={handleSign}
+            disabled={signBlocked}
+          >
+            {isSigning ? (
+              <ActivityIndicator size="small" color={theme.colors.buttonText} />
+            ) : (
+              <>
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={20}
+                  color={
+                    signBlocked
+                      ? theme.colors.buttonText
+                      : theme.colors.onSuccess
+                  }
+                />
+                <Text
+                  style={[
+                    styles.signButtonText,
+                    signBlocked && styles.signButtonTextDisabled,
+                  ]}
+                >
+                  Sign {isGroup ? `All ${totalTxns}` : ''}
                 </Text>
-              )}
-              {renderFullDetails(txn)}
-            </View>
-          ))}
-      </ScrollView>
+              </>
+            )}
+          </TouchableOpacity>
+        </View>
 
-      {/* Action Buttons */}
-      <View style={styles.actionContainer}>
-        <TouchableOpacity
-          style={styles.rejectButton}
-          onPress={handleReject}
-          disabled={isSigning}
-        >
-          <Ionicons
-            name="close-circle-outline"
-            size={20}
-            color={theme.colors.error}
-          />
-          <Text style={styles.rejectButtonText}>Reject</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={isGroup ? `Sign All ${totalTxns}` : 'Sign'}
-          accessibilityState={{ busy: isSigning }}
-          style={[styles.signButton, signBlocked && styles.buttonDisabled]}
-          onPress={handleSign}
-          disabled={signBlocked}
-        >
-          {isSigning ? (
-            <ActivityIndicator size="small" color={theme.colors.buttonText} />
-          ) : (
-            <>
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={20}
-                color={
-                  signBlocked ? theme.colors.buttonText : theme.colors.onSuccess
-                }
-              />
-              <Text
-                style={[
-                  styles.signButtonText,
-                  signBlocked && styles.signButtonTextDisabled,
-                ]}
-              >
-                Sign {isGroup ? `All ${totalTxns}` : ''}
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-      </View>
-
-      {/* Authentication Modal */}
-      <SignerAuthModal
-        visible={showAuthModal}
-        onSuccess={handleAuthSuccess}
-        onCancel={handleAuthCancel}
-        transactionCount={totalTxns}
-      />
-    </SafeAreaView>
+        {/* Authentication Modal */}
+        <SignerAuthModal
+          visible={showAuthModal}
+          onSuccess={handleAuthSuccess}
+          onCancel={handleAuthCancel}
+          transactionCount={totalTxns}
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -728,112 +743,119 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
     },
     backButton: {
-      padding: theme.spacing.xs,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     title: {
       fontSize: 18,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
+      textAlign: 'center',
     },
     placeholder: {
-      width: 32,
+      width: 44,
     },
     content: {
       flex: 1,
     },
     scrollContent: {
-      padding: theme.spacing.lg,
-      paddingBottom: 100,
+      padding: 16,
+      paddingBottom: 24,
     },
     dappInfo: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.xs,
       marginBottom: theme.spacing.sm,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
     },
     dappName: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
+      flexShrink: 1,
     },
     networkBadge: {
-      backgroundColor: `${theme.colors.primary}15`,
-      paddingHorizontal: theme.spacing.sm,
-      paddingVertical: theme.spacing.xs,
-      borderRadius: theme.borderRadius.sm,
+      backgroundColor: theme.glassLevels[2].fill,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: theme.borderRadius.lg,
       alignSelf: 'flex-start',
       marginBottom: theme.spacing.md,
     },
     networkText: {
-      fontSize: 12,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       fontWeight: '500',
     },
     networkUnavailableText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.error,
       fontWeight: '600',
       marginBottom: theme.spacing.md,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
     },
     groupSummary: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
-      backgroundColor: theme.colors.card,
       padding: theme.spacing.md,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       marginBottom: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     groupText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontWeight: '500',
+      flexShrink: 1,
     },
     txnSummaryCard: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     txnHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
       marginBottom: theme.spacing.md,
+      flexWrap: 'wrap',
+      gap: 8,
     },
     txnTypeContainer: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: theme.spacing.sm,
+      flexShrink: 1,
     },
     txnTypeLabel: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
     },
     txnIndex: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       backgroundColor: theme.colors.surface,
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: 2,
       borderRadius: theme.borderRadius.sm,
+      flexShrink: 1,
     },
     amountContainer: {
       alignItems: 'center',
@@ -846,7 +868,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     amountUnit: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginTop: 2,
     },
@@ -857,76 +879,93 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
+      gap: 8,
+      flexWrap: 'wrap',
     },
     detailLabel: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
     },
     detailValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      flexShrink: 1,
+      textAlign: 'right',
     },
     toggleDetailsButton: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: theme.spacing.xs,
-      paddingVertical: theme.spacing.md,
+      paddingVertical: 10,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      minHeight: 48,
+      marginBottom: 8,
     },
     toggleDetailsText: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
       fontWeight: '500',
+      flexShrink: 1,
     },
     fullDetailsContainer: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.md,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     fullDetailsTitle: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
       marginBottom: theme.spacing.md,
     },
     fullDetailsTxnHeader: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: theme.spacing.sm,
       marginTop: theme.spacing.sm,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
     },
     fullDetailRow: {
       marginBottom: theme.spacing.sm,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
     },
     fullDetailLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 2,
     },
     fullDetailValue: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
     },
     fullDetailValueMono: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
     actionContainer: {
       flexDirection: 'row',
-      gap: theme.spacing.md,
-      padding: theme.spacing.lg,
-      backgroundColor: theme.colors.card,
+      gap: 12,
+      padding: 16,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
-      borderTopColor: theme.colors.border,
+      borderTopColor: theme.glassLevels[3].highlight,
+      flexWrap: 'wrap',
     },
     rejectButton: {
-      flex: 1,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -935,14 +974,17 @@ const createStyles = (theme: Theme) =>
       borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
       borderColor: theme.colors.error,
+      backgroundColor: theme.glassLevels[1].fill,
+      flexGrow: 1,
+      flexBasis: 108,
     },
     rejectButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.error,
+      flexShrink: 1,
     },
     signButton: {
-      flex: 2,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
@@ -950,14 +992,21 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.success,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      flexGrow: 2,
+      flexBasis: 150,
     },
     buttonDisabled: {
-      backgroundColor: theme.colors.textMuted,
+      backgroundColor: theme.colors.primary,
+      opacity: 0.5,
     },
     signButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.onSuccess,
+      flexShrink: 1,
     },
     signButtonTextDisabled: {
       color: theme.colors.buttonText,

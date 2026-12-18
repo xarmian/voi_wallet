@@ -142,9 +142,7 @@ export function AnimatedQRCode({
     return (
       <View style={[styles.container, { width: size, height: size }]}>
         <View style={[styles.loadingContainer, { backgroundColor }]}>
-          <Text
-            style={[styles.loadingText, { color: theme.colors.textSecondary }]}
-          >
+          <Text style={[styles.loadingText, { color: theme.colors.scrim }]}>
             Encoding...
           </Text>
         </View>
@@ -174,7 +172,10 @@ export function AnimatedQRCode({
       {/* Frame counter for animated QR */}
       {encodeResult.isAnimated && showFrameCounter && (
         <View
-          style={[styles.frameCounter, { backgroundColor: theme.colors.card }]}
+          style={[
+            styles.frameCounter,
+            { backgroundColor: theme.glassLevels[1].fill },
+          ]}
         >
           <Text style={[styles.frameCounterText, { color: theme.colors.text }]}>
             Frame {currentFrameIndex + 1} / {encodeResult.frameCount}
@@ -212,7 +213,11 @@ export function AnimatedQRCode({
           <TouchableOpacity
             style={[
               styles.controlButton,
-              { backgroundColor: theme.colors.card },
+              {
+                backgroundColor: theme.glassLevels[1].fill,
+                borderColor: theme.glassLevels[1].highlight,
+                borderWidth: 1,
+              },
             ]}
             onPress={handlePrevFrame}
             accessibilityRole="button"
@@ -241,7 +246,11 @@ export function AnimatedQRCode({
           <TouchableOpacity
             style={[
               styles.controlButton,
-              { backgroundColor: theme.colors.card },
+              {
+                backgroundColor: theme.glassLevels[1].fill,
+                borderColor: theme.glassLevels[1].highlight,
+                borderWidth: 1,
+              },
             ]}
             onPress={handleNextFrame}
             accessibilityRole="button"
@@ -253,7 +262,15 @@ export function AnimatedQRCode({
       )}
 
       {/* Size info */}
-      <Text style={[styles.sizeInfo, { color: theme.colors.textMuted }]}>
+      <Text
+        style={[
+          styles.sizeInfo,
+          {
+            color: theme.colors.textSecondary,
+            backgroundColor: theme.glassLevels[2].fill,
+          },
+        ]}
+      >
         {encodeResult.originalSize} bytes
         {encodeResult.isAnimated && ` • ${encodeResult.fps} fps`}
       </Text>
@@ -280,7 +297,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   loadingText: {
-    fontSize: 14,
+    fontSize: 16,
   },
   errorContainer: {
     flex: 1,
@@ -291,7 +308,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   errorText: {
-    fontSize: 12,
+    fontSize: 16,
     textAlign: 'center',
   },
   frameCounter: {
@@ -301,7 +318,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   frameCounterText: {
-    fontSize: 12,
+    fontSize: 16,
     fontWeight: '500',
   },
   animatedBadge: {
@@ -313,10 +330,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginBottom: 12,
   },
-  animatedBadgeText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
+  animatedBadgeText: { flexShrink: 1, fontSize: 16, fontWeight: '600' },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -324,9 +338,9 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   controlButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -336,7 +350,11 @@ const styles = StyleSheet.create({
     borderRadius: 24,
   },
   sizeInfo: {
-    fontSize: 11,
+    fontSize: 16,
+    paddingVertical: 4,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
 });
 

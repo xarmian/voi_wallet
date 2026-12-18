@@ -5,6 +5,7 @@
  * using the BC-UR protocol with fountain codes.
  */
 
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { redactError } from '@/utils/logRedaction';
 import { useCoverPaused } from '@/hooks/useCoverPaused';
 import { isCovered } from '@/utils/lockCover';
@@ -13,6 +14,7 @@ import {
   View,
   Text,
   StyleSheet,
+  ScrollView,
   TouchableOpacity,
   Dimensions,
 } from 'react-native';
@@ -20,6 +22,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
 import { URDecoder } from '@ngraveio/bc-ur';
+import { scrims } from '@/constants/themes';
 import { useTheme } from '@/contexts/ThemeContext';
 import {
   AnimatedQRService,
@@ -200,10 +203,19 @@ export function AnimatedQRScanner({
   // Handle permission
   if (!permission) {
     return (
-      <View
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
-        <Text style={[styles.statusText, { color: theme.colors.text }]}>
+      <View style={styles.permissionPage}>
+        <Text
+          style={[
+            styles.statusText,
+            {
+              color: theme.colors.text,
+              backgroundColor: theme.glassLevels[2].fill,
+              borderRadius: theme.borderRadius.lg,
+              padding: 16,
+              overflow: 'hidden',
+            },
+          ]}
+        >
           Requesting camera permission...
         </Text>
       </View>
@@ -212,11 +224,21 @@ export function AnimatedQRScanner({
 
   if (!permission.granted) {
     return (
-      <View
-        style={[styles.container, { backgroundColor: theme.colors.background }]}
-      >
-        <View style={styles.permissionContainer}>
+      <View style={styles.permissionPage}>
+        <GlassSurface
+          level={2}
+          style={[
+            styles.permissionContainer,
+            { borderRadius: theme.borderRadius.xl },
+          ]}
+        >
           <Ionicons
+            style={{
+              padding: 12,
+              borderRadius: theme.borderRadius.lg,
+              backgroundColor: theme.colors.primaryLight,
+              overflow: 'hidden',
+            }}
             name="camera-outline"
             size={48}
             color={theme.colors.textSecondary}
@@ -248,7 +270,7 @@ export function AnimatedQRScanner({
               Grant Permission
             </Text>
           </TouchableOpacity>
-        </View>
+        </GlassSurface>
       </View>
     );
   }
@@ -287,28 +309,28 @@ export function AnimatedQRScanner({
               style={[
                 styles.corner,
                 styles.topLeft,
-                { borderColor: theme.colors.primary },
+                { borderColor: theme.colors.buttonText },
               ]}
             />
             <View
               style={[
                 styles.corner,
                 styles.topRight,
-                { borderColor: theme.colors.primary },
+                { borderColor: theme.colors.buttonText },
               ]}
             />
             <View
               style={[
                 styles.corner,
                 styles.bottomLeft,
-                { borderColor: theme.colors.primary },
+                { borderColor: theme.colors.buttonText },
               ]}
             />
             <View
               style={[
                 styles.corner,
                 styles.bottomRight,
-                { borderColor: theme.colors.primary },
+                { borderColor: theme.colors.buttonText },
               ]}
             />
           </View>
@@ -317,74 +339,94 @@ export function AnimatedQRScanner({
 
         {/* Bottom section */}
         <View style={[styles.overlaySection, styles.overlayBottom]}>
-          {/* Instructions */}
-          <Text style={[styles.instructions, { color: 'white' }]}>
-            {instructionsText}
-          </Text>
-
-          {/* Animated QR indicator */}
-          {isAnimatedMode && (
-            <View
-              style={[
-                styles.animatedIndicator,
-                { backgroundColor: theme.colors.primary },
-              ]}
+          <ScrollView contentContainerStyle={styles.controls}>
+            {/* Instructions */}
+            <Text
+              style={[styles.instructions, { color: theme.colors.buttonText }]}
             >
-              <Ionicons
-                name="play-circle"
-                size={16}
-                color={theme.colors.buttonText}
-              />
-              <Text
-                style={[
-                  styles.animatedText,
-                  { color: theme.colors.buttonText },
-                ]}
-              >
-                Receiving animated QR...
-              </Text>
-            </View>
-          )}
+              {instructionsText}
+            </Text>
 
-          {/* Progress bar for animated QR */}
-          {isAnimatedMode && showProgress && (
-            <View style={[styles.progressContainer, { width: scanAreaSize }]}>
+            {/* Animated QR indicator */}
+            {isAnimatedMode && (
               <View
                 style={[
-                  styles.progressBar,
-                  { backgroundColor: 'rgba(255,255,255,0.3)' },
+                  styles.animatedIndicator,
+                  { backgroundColor: theme.colors.primary },
                 ]}
               >
+                <Ionicons
+                  name="play-circle"
+                  size={16}
+                  color={theme.colors.buttonText}
+                />
+                <Text
+                  style={[
+                    styles.animatedText,
+                    { color: theme.colors.buttonText },
+                  ]}
+                >
+                  Receiving animated QR...
+                </Text>
+              </View>
+            )}
+
+            {/* Progress bar for animated QR */}
+            {isAnimatedMode && showProgress && (
+              <View style={[styles.progressContainer, { width: scanAreaSize }]}>
                 <View
                   style={[
-                    styles.progressFill,
-                    {
-                      backgroundColor: theme.colors.primary,
-                      width: `${decodeState.progress}%`,
-                    },
+                    styles.progressBar,
+                    { backgroundColor: theme.colors.buttonHighlight },
                   ]}
-                />
+                >
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        backgroundColor: theme.colors.primary,
+                        width: `${decodeState.progress}%`,
+                      },
+                    ]}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.progressText,
+                    { color: theme.colors.buttonText },
+                  ]}
+                >
+                  {Math.round(decodeState.progress)}% •{' '}
+                  {decodeState.receivedCount} frames
+                </Text>
               </View>
-              <Text style={styles.progressText}>
-                {Math.round(decodeState.progress)}% •{' '}
-                {decodeState.receivedCount} frames
-              </Text>
-            </View>
-          )}
+            )}
 
-          {/* Reset button for animated QR */}
-          {isAnimatedMode && (
-            <TouchableOpacity
-              style={[
-                styles.resetButton,
-                { borderColor: 'rgba(255,255,255,0.5)' },
-              ]}
-              onPress={resetDecoder}
-            >
-              <Ionicons name="refresh" size={16} color="white" />
-              <Text style={styles.resetButtonText}>Reset Scanner</Text>
-            </TouchableOpacity>
-          )}
+            {/* Reset button for animated QR */}
+            {isAnimatedMode && (
+              <TouchableOpacity
+                style={[
+                  styles.resetButton,
+                  { borderColor: theme.colors.buttonHighlight },
+                ]}
+                onPress={resetDecoder}
+              >
+                <Ionicons
+                  name="refresh"
+                  size={16}
+                  color={theme.colors.buttonText}
+                />
+                <Text
+                  style={[
+                    styles.resetButtonText,
+                    { color: theme.colors.buttonText },
+                  ]}
+                >
+                  Reset Scanner
+                </Text>
+              </TouchableOpacity>
+            )}
+          </ScrollView>
         </View>
       </View>
     </View>
@@ -400,17 +442,18 @@ const styles = StyleSheet.create({
   },
   overlaySection: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    backgroundColor: scrims.strong,
   },
   overlayTop: {
     justifyContent: 'flex-end',
     alignItems: 'center',
     paddingBottom: 20,
   },
-  overlayBottom: {
+  overlayBottom: { paddingTop: 20 },
+  controls: {
     justifyContent: 'flex-start',
     alignItems: 'center',
-    paddingTop: 20,
+    paddingBottom: 12,
     gap: 12,
   },
   middleSection: {
@@ -453,7 +496,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 0,
   },
   instructions: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
     paddingHorizontal: 20,
   },
@@ -466,7 +509,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   animatedText: {
-    fontSize: 13,
+    flexShrink: 1,
+    fontSize: 16,
     fontWeight: '600',
   },
   progressContainer: {
@@ -485,28 +529,29 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   progressText: {
-    fontSize: 11,
-    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 16,
   },
   resetButton: {
+    minHeight: 44,
+    backgroundColor: scrims.medium,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 8,
+    borderRadius: 18,
     borderWidth: 1,
   },
   resetButtonText: {
-    fontSize: 12,
-    color: 'white',
+    flexShrink: 1,
+    fontSize: 16,
   },
   statusText: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
   },
+  permissionPage: { flex: 1, justifyContent: 'center', padding: 16 },
   permissionContainer: {
-    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -518,14 +563,16 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   permissionText: {
-    fontSize: 14,
+    fontSize: 16,
     textAlign: 'center',
     marginBottom: 8,
   },
   permissionButton: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: 24,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: 18,
   },
   permissionButtonText: {
     fontSize: 16,

@@ -12,6 +12,11 @@
  * 5. Display signed response QR for online wallet to scan
  */
 
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { SignerHeaderFrame } from '@/components/remoteSigner/SignerHeaderFrame';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -19,7 +24,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -75,6 +79,7 @@ export default function ImportFromOnlineWalletScreen() {
   const navigation = useNavigation<any>();
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
+  const { scrollY, onScroll } = useHeaderFrost();
 
   // Block OS screenshots / screen recordings: this airgap screen scans a QR
   // containing a PRIVATE KEY and then displays a signed-confirmation QR. No-op
@@ -301,8 +306,12 @@ export default function ImportFromOnlineWalletScreen() {
     switch (state) {
       case 'disclaimer':
         return (
-          <ScrollView contentContainerStyle={styles.scrollContent}>
-            <View style={styles.disclaimerContent}>
+          <Animated.ScrollView
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            contentContainerStyle={styles.scrollContent}
+          >
+            <GlassSurface level={2} style={styles.disclaimerContent}>
               <View style={styles.iconContainer}>
                 <Ionicons
                   name="airplane"
@@ -379,8 +388,8 @@ export default function ImportFromOnlineWalletScreen() {
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
-            </View>
-          </ScrollView>
+            </GlassSurface>
+          </Animated.ScrollView>
         );
 
       case 'scanning':
@@ -404,26 +413,30 @@ export default function ImportFromOnlineWalletScreen() {
 
       case 'importing':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={styles.statusText}>Importing account...</Text>
-          </View>
+          </GlassSurface>
         );
 
       case 'signing':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <ActivityIndicator size="large" color={theme.colors.primary} />
             <Text style={styles.statusText}>
               Signing verification transaction...
             </Text>
-          </View>
+          </GlassSurface>
         );
 
       case 'displaying_confirmation':
         return (
-          <View style={styles.confirmationContent}>
-            <View style={styles.successBanner}>
+          <Animated.ScrollView
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            contentContainerStyle={styles.confirmationContent}
+          >
+            <GlassSurface level={2} style={styles.successBanner}>
               <Ionicons
                 name="checkmark-circle"
                 size={24}
@@ -432,10 +445,10 @@ export default function ImportFromOnlineWalletScreen() {
               <Text style={styles.successBannerText}>
                 Account imported successfully!
               </Text>
-            </View>
+            </GlassSurface>
 
             {importedAccount && (
-              <View style={styles.accountCard}>
+              <GlassSurface level={2} style={styles.accountCard}>
                 <Text style={styles.accountLabel}>Imported Account</Text>
                 <Text style={styles.accountName}>
                   {importedAccount.label || 'Unnamed Account'}
@@ -444,7 +457,7 @@ export default function ImportFromOnlineWalletScreen() {
                   {importedAccount.address.slice(0, 8)}...
                   {importedAccount.address.slice(-8)}
                 </Text>
-              </View>
+              </GlassSurface>
             )}
 
             <Text style={styles.instructionText}>
@@ -462,13 +475,13 @@ export default function ImportFromOnlineWalletScreen() {
               </View>
             )}
 
-            <View style={styles.warningBanner}>
+            <GlassSurface level={2} style={styles.warningBanner}>
               <Ionicons name="warning" size={20} color={theme.colors.warning} />
               <Text style={styles.warningBannerText}>
                 Do not tap Done until you have scanned this QR code with your
                 online wallet
               </Text>
-            </View>
+            </GlassSurface>
 
             <TouchableOpacity
               style={[
@@ -496,12 +509,12 @@ export default function ImportFromOnlineWalletScreen() {
                 {doneCountdown > 0 ? `Done (${doneCountdown}s)` : 'Done'}
               </Text>
             </TouchableOpacity>
-          </View>
+          </Animated.ScrollView>
         );
 
       case 'complete':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <View style={styles.successIcon}>
               <Ionicons
                 name="checkmark-circle"
@@ -513,12 +526,12 @@ export default function ImportFromOnlineWalletScreen() {
             <Text style={styles.successSubtitle}>
               This account is now available for signing.
             </Text>
-          </View>
+          </GlassSurface>
         );
 
       case 'error':
         return (
-          <View style={styles.centeredContent}>
+          <GlassSurface level={2} style={styles.centeredContent}>
             <View style={styles.errorIcon}>
               <Ionicons
                 name="close-circle"
@@ -551,7 +564,7 @@ export default function ImportFromOnlineWalletScreen() {
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </GlassSurface>
         );
 
       default:
@@ -560,33 +573,35 @@ export default function ImportFromOnlineWalletScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.headerBackButton}
-          onPress={handleGoBack}
-          disabled={['importing', 'signing'].includes(state)}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-        >
-          <Ionicons
-            name="arrow-back"
-            size={24}
-            color={
-              ['importing', 'signing'].includes(state)
-                ? theme.colors.textMuted
-                : theme.colors.text
-            }
-          />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Import from Wallet</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <SignerHeaderFrame scrollY={scrollY}>
+          <TouchableOpacity
+            style={styles.headerBackButton}
+            onPress={handleGoBack}
+            disabled={['importing', 'signing'].includes(state)}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+          >
+            <Ionicons
+              name="arrow-back"
+              size={24}
+              color={
+                ['importing', 'signing'].includes(state)
+                  ? theme.colors.textMuted
+                  : theme.colors.text
+              }
+            />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Import from Wallet</Text>
+          <View style={styles.headerSpacer} />
+        </SignerHeaderFrame>
 
-      {/* Content */}
-      <View style={styles.content}>{renderContent()}</View>
-    </SafeAreaView>
+        {/* Content */}
+        <View style={styles.content}>{renderContent()}</View>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -594,18 +609,16 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
     },
     headerBackButton: {
-      padding: 8,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: theme.borderRadius.pill,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderWidth: 1,
+      borderColor: theme.glassLevels[2].border,
     },
     headerTitle: {
       flex: 1,
@@ -615,23 +628,25 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.text,
     },
     headerSpacer: {
-      width: 40,
+      width: 44,
     },
     content: {
       flex: 1,
     },
     scrollContent: {
-      padding: 24,
+      padding: 16,
     },
     centeredContent: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
       padding: 24,
       gap: 16,
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
     },
     statusText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.text,
       textAlign: 'center',
     },
@@ -640,6 +655,8 @@ const createStyles = (theme: Theme) =>
     disclaimerContent: {
       alignItems: 'center',
       gap: 20,
+      borderRadius: theme.borderRadius.xl,
+      padding: 16,
     },
     iconContainer: {
       width: 96,
@@ -659,7 +676,7 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'flex-start',
       padding: 16,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: `${theme.colors.warning}15`,
       borderWidth: 1,
       borderColor: theme.colors.warning,
@@ -667,8 +684,8 @@ const createStyles = (theme: Theme) =>
     },
     warningText: {
       flex: 1,
-      fontSize: 14,
-      lineHeight: 20,
+      fontSize: theme.typography.body.fontSize,
+      lineHeight: theme.typography.body.lineHeight,
       color: theme.colors.warning,
       fontWeight: '500',
     },
@@ -677,7 +694,7 @@ const createStyles = (theme: Theme) =>
       gap: 12,
     },
     infoTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
@@ -688,12 +705,15 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
     },
     infoPointText: {
       flex: 1,
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
 
     // Scanner styles
@@ -706,48 +726,47 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       padding: 12,
       margin: 16,
-      borderRadius: 8,
-      backgroundColor: theme.colors.card,
+      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.glassLevels[2].fill,
       gap: 8,
+      minHeight: 44,
     },
     backButtonText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
 
     // Confirmation styles
     confirmationContent: {
-      flex: 1,
       alignItems: 'center',
-      padding: 24,
+      padding: 16,
       gap: 16,
     },
     successBanner: {
       flexDirection: 'row',
       alignItems: 'center',
       padding: 12,
-      borderRadius: 8,
-      backgroundColor: `${theme.colors.success}15`,
+      borderRadius: theme.borderRadius.md,
       gap: 8,
       alignSelf: 'stretch',
+      borderColor: theme.colors.success,
+      borderWidth: 1,
     },
     successBannerText: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.success,
+      flexShrink: 1,
     },
     accountCard: {
       padding: 16,
-      borderRadius: 12,
-      backgroundColor: theme.colors.card,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderRadius: theme.borderRadius.xl,
       alignItems: 'center',
       alignSelf: 'stretch',
     },
     accountLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
       marginBottom: 4,
@@ -759,19 +778,23 @@ const createStyles = (theme: Theme) =>
       marginBottom: 4,
     },
     accountAddress: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontFamily: 'monospace',
-      color: theme.colors.textMuted,
+      color: theme.colors.textSecondary,
     },
     instructionText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
+      backgroundColor: theme.glassLevels[2].fill,
+      padding: 12,
+      borderRadius: theme.borderRadius.lg,
+      overflow: 'hidden',
     },
     qrWrapper: {
       padding: 16,
-      backgroundColor: 'white',
-      borderRadius: 16,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.xl,
     },
 
     // Button styles
@@ -781,45 +804,50 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       paddingVertical: 16,
       paddingHorizontal: 24,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       gap: 8,
       alignSelf: 'stretch',
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     primaryButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      flexShrink: 1,
     },
     primaryButtonDisabled: {
-      backgroundColor: theme.colors.border,
+      backgroundColor: theme.colors.surfaceElevated,
     },
     warningBanner: {
       flexDirection: 'row',
       alignItems: 'center',
       padding: 12,
-      borderRadius: 8,
-      backgroundColor: `${theme.colors.warning}15`,
+      borderRadius: theme.borderRadius.md,
       gap: 8,
       alignSelf: 'stretch',
+      borderColor: theme.colors.warning,
+      borderWidth: 1,
     },
     warningBannerText: {
       flex: 1,
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.warning,
     },
     cancelButton: {
       paddingVertical: 14,
       paddingHorizontal: 32,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       borderWidth: 1,
       borderColor: theme.colors.border,
       alignSelf: 'stretch',
       alignItems: 'center',
     },
     cancelButtonText: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.textSecondary,
     },
@@ -836,7 +864,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.success,
     },
     successSubtitle: {
-      fontSize: 15,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
@@ -853,7 +881,7 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.error,
     },
     errorMessage: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       paddingHorizontal: 20,
@@ -869,13 +897,17 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       paddingVertical: 14,
       paddingHorizontal: 32,
-      borderRadius: 12,
+      borderRadius: theme.borderRadius.lg,
       backgroundColor: theme.colors.primary,
       gap: 8,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     retryButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      flexShrink: 1,
     },
   });

@@ -6,6 +6,11 @@
  * in the wallet app on another device.
  */
 
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import UniversalHeader from '@/components/common/UniversalHeader';
 import React, { useState, useMemo } from 'react';
 import {
   Alert,
@@ -13,7 +18,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   Platform,
   ActivityIndicator,
 } from 'react-native';
@@ -67,13 +71,15 @@ export default function ExportAccountsScreen() {
 
   if (signableAccounts === null) {
     return (
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <ActivityIndicator
-          style={{ flex: 1 }}
-          size="large"
-          color={theme.colors.primary}
-        />
-      </SafeAreaView>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <ActivityIndicator
+            style={{ flex: 1 }}
+            size="large"
+            color={theme.colors.primary}
+          />
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
   return <ExportAccountsContent signableAccounts={signableAccounts} />;
@@ -87,6 +93,7 @@ function ExportAccountsContent({
   const { theme } = useTheme();
   const styles = useThemedStyles(createStyles);
   const navigation = useNavigation();
+  const { scrollY, onScroll } = useHeaderFrost();
 
   // Block OS screenshots / screen recordings while an account-pairing QR is on
   // screen (no-op on web/extension).
@@ -223,280 +230,295 @@ function ExportAccountsContent({
 
   if (!signerConfig) {
     return (
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => navigation.goBack()}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.title}>Export Accounts</Text>
-          <View style={styles.placeholder} />
-        </View>
-        <View style={styles.emptyState}>
-          <Ionicons
-            name="warning-outline"
-            size={48}
-            color={theme.colors.warning}
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <UniversalHeader
+            scrollY={scrollY}
+            title="Export Accounts"
+            showBackButton
+            backAccessibilityLabel="Go back"
+            onBackPress={() => navigation.goBack()}
+            showAccountSelector={false}
           />
-          <Text style={styles.emptyText}>
-            Signer mode not configured. Please set up signer mode first.
-          </Text>
-        </View>
-      </SafeAreaView>
+          <GlassSurface level={2} style={styles.emptyState}>
+            <Ionicons
+              name="warning-outline"
+              style={[
+                styles.stateIcon,
+                { backgroundColor: theme.colors.warningLight },
+              ]}
+              size={48}
+              color={theme.colors.warning}
+            />
+            <Text style={styles.emptyText}>
+              Signer mode not configured. Please set up signer mode first.
+            </Text>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
   if (signableAccounts.length === 0) {
     return (
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => navigation.goBack()}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-          >
-            <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-          </TouchableOpacity>
-          <Text style={styles.title}>Export Accounts</Text>
-          <View style={styles.placeholder} />
-        </View>
-        <View style={styles.emptyState}>
-          <Ionicons
-            name="wallet-outline"
-            size={48}
-            color={theme.colors.textSecondary}
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+          <UniversalHeader
+            scrollY={scrollY}
+            title="Export Accounts"
+            showBackButton
+            backAccessibilityLabel="Go back"
+            onBackPress={() => navigation.goBack()}
+            showAccountSelector={false}
           />
-          <Text style={styles.emptyText}>
-            No signable accounts found. Create or import an account first.
-          </Text>
-        </View>
-      </SafeAreaView>
+          <GlassSurface level={2} style={styles.emptyState}>
+            <Ionicons
+              name="wallet-outline"
+              style={[
+                styles.stateIcon,
+                { backgroundColor: theme.colors.primaryLight },
+              ]}
+              size={48}
+              color={theme.colors.textSecondary}
+            />
+            <Text style={styles.emptyText}>
+              No signable accounts found. Create or import an account first.
+            </Text>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={() => navigation.goBack()}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
+    <NFTBackground>
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header */}
+        <UniversalHeader
+          scrollY={scrollY}
+          title="Export Accounts"
+          showBackButton
+          backAccessibilityLabel="Go back"
+          onBackPress={() => navigation.goBack()}
+          showAccountSelector={false}
+        />
+
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.content}
+          contentContainerStyle={styles.scrollContent}
         >
-          <Ionicons name="arrow-back" size={24} color={theme.colors.text} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Export Accounts</Text>
-        <View style={styles.placeholder} />
-      </View>
-
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* Info Card */}
-        <View style={styles.infoCard}>
-          <Ionicons
-            name="qr-code-outline"
-            size={24}
-            color={theme.colors.primary}
-            style={styles.infoIcon}
-          />
-          <View style={styles.infoContent}>
-            <Text style={styles.infoTitle}>Export to Wallet</Text>
-            <Text style={styles.infoDescription}>
-              Scan this QR code with your online wallet device to import these
-              accounts as air-gapped signer accounts. You&apos;ll be able to
-              approve transactions from this device.
-            </Text>
-          </View>
-        </View>
-
-        {/* Device Info */}
-        <View style={styles.deviceInfo}>
-          <Text style={styles.deviceLabel}>Signer Device</Text>
-          <Text style={styles.deviceName}>{signerConfig.deviceName}</Text>
-          <Text style={styles.deviceId}>ID: {signerConfig.deviceId}</Text>
-        </View>
-
-        {/* Account Selection */}
-        <View style={styles.accountSection}>
-          <View style={styles.accountHeader}>
-            <Text style={styles.sectionTitle}>
-              Select Accounts ({selectedAccountIds.size}/
-              {signableAccounts.length})
-            </Text>
-            <View style={styles.selectButtons}>
-              <TouchableOpacity
-                onPress={selectAll}
-                style={styles.selectButton}
-                accessibilityRole="button"
-                accessibilityLabel="Select all accounts"
-              >
-                <Text style={styles.selectButtonText}>All</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={selectNone}
-                style={styles.selectButton}
-                accessibilityRole="button"
-                accessibilityLabel="Deselect all accounts"
-              >
-                <Text style={styles.selectButtonText}>None</Text>
-              </TouchableOpacity>
+          {/* Info Card */}
+          <GlassSurface level={2} style={styles.infoCard}>
+            <Ionicons
+              name="qr-code-outline"
+              size={24}
+              color={theme.colors.primary}
+              style={styles.infoIcon}
+            />
+            <View style={styles.infoContent}>
+              <Text style={styles.infoTitle}>Export to Wallet</Text>
+              <Text style={styles.infoDescription}>
+                Scan this QR code with your online wallet device to import these
+                accounts as air-gapped signer accounts. You&apos;ll be able to
+                approve transactions from this device.
+              </Text>
             </View>
-          </View>
+          </GlassSurface>
 
-          {signableAccounts.map((account: AccountMetadata) => (
+          {/* Device Info */}
+          <GlassSurface level={2} style={styles.deviceInfo}>
+            <Text style={styles.deviceLabel}>Signer Device</Text>
+            <Text style={styles.deviceName}>{signerConfig.deviceName}</Text>
+            <Text style={styles.deviceId}>ID: {signerConfig.deviceId}</Text>
+          </GlassSurface>
+
+          {/* Account Selection */}
+          <GlassSurface level={2} style={styles.accountSection}>
+            <View style={styles.accountHeader}>
+              <Text style={styles.sectionTitle}>
+                Select Accounts ({selectedAccountIds.size}/
+                {signableAccounts.length})
+              </Text>
+              <View style={styles.selectButtons}>
+                <TouchableOpacity
+                  onPress={selectAll}
+                  style={styles.selectButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select all accounts"
+                >
+                  <Text style={styles.selectButtonText}>All</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={selectNone}
+                  style={styles.selectButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Deselect all accounts"
+                >
+                  <Text style={styles.selectButtonText}>None</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {signableAccounts.map((account: AccountMetadata) => (
+              <TouchableOpacity
+                key={account.id}
+                style={[
+                  styles.accountItem,
+                  selectedAccountIds.has(account.id) &&
+                    styles.accountItemSelected,
+                ]}
+                onPress={() => toggleAccount(account.id)}
+                accessible
+                accessibilityRole="checkbox"
+                // The row renders the label above the address, but falls back to
+                // the address for both when unlabeled — announce it once.
+                accessibilityLabel={
+                  account.label
+                    ? `${account.label}, ${formatAddress(account.address)}`
+                    : formatAddress(account.address)
+                }
+                accessibilityState={{
+                  checked: selectedAccountIds.has(account.id),
+                }}
+              >
+                <View style={styles.accountCheckbox}>
+                  {selectedAccountIds.has(account.id) ? (
+                    <Ionicons
+                      name="checkbox"
+                      size={24}
+                      color={theme.colors.primary}
+                    />
+                  ) : (
+                    <Ionicons
+                      name="square-outline"
+                      size={24}
+                      color={theme.colors.textSecondary}
+                    />
+                  )}
+                </View>
+                <View style={styles.accountInfo}>
+                  <Text style={styles.accountName}>
+                    {account.label || formatAddress(account.address)}
+                  </Text>
+                  <Text style={styles.accountAddress}>
+                    {formatAddress(account.address)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </GlassSurface>
+
+          {/* Generate action — explicit, PIN-gated, async. Shown until a valid
+            (matching-selection) signed session exists. */}
+          {selectedAccountIds.size > 0 && !isSessionValid && (
             <TouchableOpacity
-              key={account.id}
               style={[
-                styles.accountItem,
-                selectedAccountIds.has(account.id) &&
-                  styles.accountItemSelected,
+                styles.generateButton,
+                isGenerating && styles.generateButtonDisabled,
               ]}
-              onPress={() => toggleAccount(account.id)}
-              accessible
-              accessibilityRole="checkbox"
-              // The row renders the label above the address, but falls back to
-              // the address for both when unlabeled — announce it once.
+              onPress={handleGeneratePress}
+              disabled={isGenerating}
+              accessibilityRole="button"
               accessibilityLabel={
-                account.label
-                  ? `${account.label}, ${formatAddress(account.address)}`
-                  : formatAddress(account.address)
+                isGenerating ? 'Generating pairing QR' : 'Generate pairing QR'
               }
               accessibilityState={{
-                checked: selectedAccountIds.has(account.id),
+                disabled: isGenerating,
+                busy: isGenerating,
               }}
             >
-              <View style={styles.accountCheckbox}>
-                {selectedAccountIds.has(account.id) ? (
-                  <Ionicons
-                    name="checkbox"
-                    size={24}
-                    color={theme.colors.primary}
+              {isGenerating ? (
+                <ActivityIndicator
+                  size="small"
+                  color={theme.colors.buttonText}
+                />
+              ) : (
+                <Ionicons
+                  name="qr-code-outline"
+                  size={20}
+                  color={theme.colors.buttonText}
+                />
+              )}
+              <Text style={styles.generateButtonText}>
+                {isGenerating ? 'Generating…' : 'Generate Pairing QR'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          {selectedAccountIds.size > 0 && !isSessionValid && !isGenerating && (
+            <Text style={styles.generateHint}>
+              You&apos;ll be asked to authenticate. Each account is
+              cryptographically signed so the wallet can verify this device
+              controls it.
+            </Text>
+          )}
+
+          {/* QR Code Display — only while the frozen session matches the current
+            selection. Static payloads render RAW JSON via the plain QRCode; only
+            multi-frame payloads use the BC-UR animated transport. */}
+          {isSessionValid && session && (
+            <GlassSurface level={2} style={styles.qrSection}>
+              <Text style={styles.sectionTitle}>Scan with Wallet Device</Text>
+              <View
+                style={[
+                  styles.qrContainer,
+                  session.useAnimated && styles.animatedFrame,
+                ]}
+              >
+                {session.useAnimated ? (
+                  <AnimatedQRCode
+                    data={session.encoded}
+                    size={220}
+                    showControls
+                    showFrameCounter
                   />
                 ) : (
-                  <Ionicons
-                    name="square-outline"
-                    size={24}
-                    color={theme.colors.textSecondary}
+                  <QRCode
+                    value={session.encoded}
+                    size={220}
+                    backgroundColor={theme.colors.buttonText}
+                    // QR modules must stay pure black on white to scan
+                    color={theme.colors.scrim}
                   />
                 )}
               </View>
-              <View style={styles.accountInfo}>
-                <Text style={styles.accountName}>
-                  {account.label || formatAddress(account.address)}
-                </Text>
-                <Text style={styles.accountAddress}>
-                  {formatAddress(account.address)}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
+              <Text style={styles.qrHint}>
+                Open the Voi Wallet app on your online device and scan this QR
+                code to import these accounts.
+              </Text>
+            </GlassSurface>
+          )}
 
-        {/* Generate action — explicit, PIN-gated, async. Shown until a valid
-            (matching-selection) signed session exists. */}
-        {selectedAccountIds.size > 0 && !isSessionValid && (
-          <TouchableOpacity
-            style={[
-              styles.generateButton,
-              isGenerating && styles.generateButtonDisabled,
-            ]}
-            onPress={handleGeneratePress}
-            disabled={isGenerating}
-            accessibilityRole="button"
-            accessibilityLabel={
-              isGenerating ? 'Generating pairing QR' : 'Generate pairing QR'
-            }
-            accessibilityState={{ disabled: isGenerating, busy: isGenerating }}
-          >
-            {isGenerating ? (
-              <ActivityIndicator size="small" color={theme.colors.buttonText} />
-            ) : (
+          {selectedAccountIds.size === 0 && (
+            <GlassSurface level={2} style={styles.noSelectionHint}>
               <Ionicons
-                name="qr-code-outline"
+                name="information-circle-outline"
                 size={20}
-                color={theme.colors.buttonText}
+                color={theme.colors.textSecondary}
               />
-            )}
-            <Text style={styles.generateButtonText}>
-              {isGenerating ? 'Generating…' : 'Generate Pairing QR'}
-            </Text>
-          </TouchableOpacity>
-        )}
+              <Text style={styles.noSelectionText}>
+                Select at least one account to generate the QR code
+              </Text>
+            </GlassSurface>
+          )}
+        </Animated.ScrollView>
 
-        {selectedAccountIds.size > 0 && !isSessionValid && !isGenerating && (
-          <Text style={styles.generateHint}>
-            You&apos;ll be asked to authenticate. Each account is
-            cryptographically signed so the wallet can verify this device
-            controls it.
-          </Text>
-        )}
-
-        {/* QR Code Display — only while the frozen session matches the current
-            selection. Static payloads render RAW JSON via the plain QRCode; only
-            multi-frame payloads use the BC-UR animated transport. */}
-        {isSessionValid && session && (
-          <View style={styles.qrSection}>
-            <Text style={styles.sectionTitle}>Scan with Wallet Device</Text>
-            <View style={styles.qrContainer}>
-              {session.useAnimated ? (
-                <AnimatedQRCode
-                  data={session.encoded}
-                  size={220}
-                  showControls
-                  showFrameCounter
-                />
-              ) : (
-                <QRCode
-                  value={session.encoded}
-                  size={220}
-                  backgroundColor="white"
-                  // QR modules must stay pure black on white to scan
-                  color="#000000"
-                />
-              )}
-            </View>
-            <Text style={styles.qrHint}>
-              Open the Voi Wallet app on your online device and scan this QR
-              code to import these accounts.
-            </Text>
-          </View>
-        )}
-
-        {selectedAccountIds.size === 0 && (
-          <View style={styles.noSelectionHint}>
-            <Ionicons
-              name="information-circle-outline"
-              size={20}
-              color={theme.colors.textSecondary}
-            />
-            <Text style={styles.noSelectionText}>
-              Select at least one account to generate the QR code
-            </Text>
-          </View>
-        )}
-      </ScrollView>
-
-      <SignerAuthModal
-        visible={showAuthModal}
-        onSuccess={handleAuthSuccess}
-        onCancel={handleAuthCancel}
-        transactionCount={selectedAccounts.length}
-        message={
-          selectedAccounts.length === 1
-            ? 'Sign pairing for 1 account'
-            : `Sign pairing for ${selectedAccounts.length} accounts`
-        }
-        biometricPromptMessage="Authenticate to sign this pairing"
-      />
-    </SafeAreaView>
+        <SignerAuthModal
+          visible={showAuthModal}
+          onSuccess={handleAuthSuccess}
+          onCancel={handleAuthCancel}
+          transactionCount={selectedAccounts.length}
+          message={
+            selectedAccounts.length === 1
+              ? 'Sign pairing for 1 account'
+              : `Sign pairing for ${selectedAccounts.length} accounts`
+          }
+          biometricPromptMessage="Authenticate to sign this pairing"
+        />
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -504,55 +526,37 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.surface,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: theme.spacing.lg,
-      paddingVertical: theme.spacing.md,
-      backgroundColor: theme.colors.card,
-      borderBottomWidth: 1,
-      borderBottomColor: theme.colors.border,
-    },
-    backButton: {
-      padding: theme.spacing.xs,
-    },
-    title: {
-      fontSize: 18,
-      fontWeight: '600',
-      color: theme.colors.text,
-    },
-    placeholder: {
-      width: 32,
     },
     content: {
       flex: 1,
     },
     scrollContent: {
-      padding: theme.spacing.lg,
+      padding: 16,
+    },
+    stateIcon: {
+      padding: 12,
+      borderRadius: theme.borderRadius.lg,
+      overflow: 'hidden',
     },
     emptyState: {
-      flex: 1,
       justifyContent: 'center',
       alignItems: 'center',
-      padding: theme.spacing.xl,
+      padding: 24,
+      borderRadius: theme.borderRadius.xl,
+      marginVertical: 'auto',
+      marginHorizontal: 16,
     },
     emptyText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.md,
     },
     infoCard: {
       flexDirection: 'row',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     infoIcon: {
       marginRight: theme.spacing.md,
@@ -562,53 +566,55 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     infoTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
-      color: theme.colors.primary,
+      color: theme.colors.primaryDark,
       marginBottom: 4,
     },
     infoDescription: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     deviceInfo: {
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
+      borderRadius: theme.borderRadius.xl,
       padding: theme.spacing.md,
       marginBottom: theme.spacing.lg,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
     },
     deviceLabel: {
-      fontSize: 12,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       marginBottom: 4,
     },
     deviceName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
     },
     deviceId: {
-      fontSize: 12,
-      color: theme.colors.textMuted,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.textSecondary,
       marginTop: 4,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
     },
     accountSection: {
-      marginBottom: theme.spacing.lg,
+      marginBottom: 16,
+      borderRadius: theme.borderRadius.xl,
     },
     accountHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: theme.spacing.md,
+      marginBottom: 10,
+      paddingHorizontal: 16,
+      paddingTop: 12,
+      flexWrap: 'wrap',
     },
     sectionTitle: {
-      fontSize: 16,
+      fontSize: theme.typography.heading3.fontSize,
       fontWeight: '600',
       color: theme.colors.text,
+      flexShrink: 1,
     },
     selectButtons: {
       flexDirection: 'row',
@@ -617,28 +623,30 @@ const createStyles = (theme: Theme) =>
     selectButton: {
       paddingHorizontal: theme.spacing.sm,
       paddingVertical: theme.spacing.xs,
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.md,
+      backgroundColor: theme.glassLevels[1].fill,
+      borderRadius: theme.borderRadius.pill,
       borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderColor: theme.glassLevels[2].border,
+      minHeight: 44,
+      minWidth: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     selectButtonText: {
-      fontSize: 14,
-      color: theme.colors.primary,
+      fontSize: theme.typography.body.fontSize,
+      color: theme.colors.primaryDark,
     },
     accountItem: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: theme.colors.card,
-      borderRadius: theme.borderRadius.lg,
-      padding: theme.spacing.md,
-      marginBottom: theme.spacing.sm,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
+      borderTopColor: theme.colors.border,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      paddingTop: 10,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
     },
     accountItemSelected: {
-      borderColor: theme.colors.primary,
-      backgroundColor: `${theme.colors.primary}15`,
+      backgroundColor: theme.colors.primaryLight,
     },
     accountCheckbox: {
       marginRight: theme.spacing.md,
@@ -647,12 +655,12 @@ const createStyles = (theme: Theme) =>
       flex: 1,
     },
     accountName: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '500',
       color: theme.colors.text,
     },
     accountAddress: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
       marginTop: 2,
@@ -666,40 +674,51 @@ const createStyles = (theme: Theme) =>
       paddingVertical: theme.spacing.md,
       borderRadius: theme.borderRadius.lg,
       marginTop: theme.spacing.sm,
+      minHeight: 48,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
     },
     generateButtonDisabled: {
       opacity: 0.6,
     },
     generateButtonText: {
-      fontSize: 16,
+      fontSize: theme.typography.body.fontSize,
       fontWeight: '600',
       color: theme.colors.buttonText,
+      flexShrink: 1,
     },
     generateHint: {
-      fontSize: 13,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       marginTop: theme.spacing.sm,
       paddingHorizontal: theme.spacing.md,
-      lineHeight: 18,
+      lineHeight: theme.typography.body.lineHeight,
+      backgroundColor: theme.glassLevels[2].fill,
+      borderRadius: theme.borderRadius.lg,
+      paddingVertical: 12,
+      overflow: 'hidden',
     },
     qrSection: {
       alignItems: 'center',
       marginTop: theme.spacing.md,
+      borderRadius: theme.borderRadius.xl,
+      paddingVertical: 16,
     },
     qrContainer: {
-      backgroundColor: 'white',
+      backgroundColor: theme.colors.buttonText,
       borderRadius: theme.borderRadius.xl,
-      padding: theme.spacing.lg,
+      padding: 24,
       marginTop: theme.spacing.md,
       marginBottom: theme.spacing.md,
     },
+    animatedFrame: { backgroundColor: theme.glassLevels[1].fill, padding: 8 },
     qrHint: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
       textAlign: 'center',
       paddingHorizontal: theme.spacing.lg,
-      lineHeight: 20,
+      lineHeight: theme.typography.body.lineHeight,
     },
     noSelectionHint: {
       flexDirection: 'row',
@@ -707,9 +726,11 @@ const createStyles = (theme: Theme) =>
       justifyContent: 'center',
       padding: theme.spacing.lg,
       gap: theme.spacing.sm,
+      borderRadius: theme.borderRadius.xl,
     },
     noSelectionText: {
-      fontSize: 14,
+      fontSize: theme.typography.body.fontSize,
       color: theme.colors.textSecondary,
+      flexShrink: 1,
     },
   });
