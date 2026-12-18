@@ -9,6 +9,11 @@ import {
   Share,
   Alert,
 } from 'react-native';
+import { Ionicons } from '@/components/common/Ionicons';
+import { Theme } from '@/constants/themes';
+import { useThemedStyles } from '@/hooks/useThemedStyles';
+import { NFTBackground } from '@/components/common/NFTBackground';
+import { GlassSurface } from '@/components/common/GlassSurface';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { debugLogger, LogEntry } from '@/services/debug/logger';
 import {
@@ -25,6 +30,7 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
   visible,
   onClose,
 }) => {
+  const styles = useThemedStyles(createStyles);
   // The initial snapshot is seeded by the lazy initializer (covers a first
   // mount with visible already true, which the old effect handled post-mount).
   const [logs, setLogs] = useState<LogEntry[]>(() =>
@@ -75,11 +81,11 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
   const getLogColor = (level: 'log' | 'warn' | 'error') => {
     switch (level) {
       case 'error':
-        return '#ff4444';
+        return styles.error.color;
       case 'warn':
-        return '#ffaa00';
+        return styles.warning.color;
       default:
-        return '#666666';
+        return styles.log.color;
     }
   };
 
@@ -123,9 +129,9 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
-      <View style={styles.modalWrapper}>
+      <NFTBackground>
         <SafeAreaView style={styles.container}>
-          <View style={styles.header}>
+          <GlassSurface level={3} style={styles.header}>
             <Text style={styles.title}>Debug Logs</Text>
             <View style={styles.headerButtons}>
               <TouchableOpacity
@@ -147,42 +153,56 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
                 <Text style={styles.closeButtonText}>Close</Text>
               </TouchableOpacity>
             </View>
-          </View>
+          </GlassSurface>
 
           <ScrollView
             style={styles.logsContainer}
             contentContainerStyle={styles.logsContent}
             showsVerticalScrollIndicator={true}
           >
-            {logs.length === 0 ? (
-              <Text style={styles.noLogsText}>
-                No debug logs yet. Try connecting to your Ledger device.
-              </Text>
-            ) : (
-              logs.map((log, index) => (
-                <View key={index} style={styles.logEntry}>
-                  <View style={styles.logHeader}>
-                    <Text style={styles.timestamp}>
-                      {formatTimestamp(log.timestamp)}
-                    </Text>
-                    <Text
-                      style={[styles.level, { color: getLogColor(log.level) }]}
-                    >
-                      {log.level.toUpperCase()}
-                    </Text>
+            <GlassSurface level={2} noBlur style={styles.group}>
+              {logs.length === 0 ? (
+                <View style={styles.noLogs}>
+                  <View style={styles.emptyTile}>
+                    <Ionicons
+                      name="document-text-outline"
+                      size={32}
+                      color={styles.log.color}
+                    />
                   </View>
-                  <Text style={styles.message}>{log.message}</Text>
-                  {log.data && (
-                    <Text style={styles.data}>
-                      {JSON.stringify(log.data, null, 2)}
-                    </Text>
-                  )}
+                  <Text style={styles.noLogsText}>
+                    No debug logs yet. Try connecting to your Ledger device.
+                  </Text>
                 </View>
-              ))
-            )}
+              ) : (
+                logs.map((log, index) => (
+                  <View key={index} style={styles.logEntry}>
+                    <View style={styles.logHeader}>
+                      <Text style={styles.timestamp}>
+                        {formatTimestamp(log.timestamp)}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.level,
+                          { color: getLogColor(log.level) },
+                        ]}
+                      >
+                        {log.level.toUpperCase()}
+                      </Text>
+                    </View>
+                    <Text style={styles.message}>{log.message}</Text>
+                    {log.data && (
+                      <Text style={styles.data}>
+                        {JSON.stringify(log.data, null, 2)}
+                      </Text>
+                    )}
+                  </View>
+                ))
+              )}
+            </GlassSurface>
           </ScrollView>
 
-          <View style={styles.footer}>
+          <GlassSurface level={3} style={styles.footer}>
             <Text style={styles.footerText}>
               Showing {logs.length} log entries
             </Text>
@@ -190,136 +210,140 @@ export const DebugLogsModal: React.FC<DebugLogsModalProps> = ({
               Offline skips: {counters.offlineSkips}
               {skippedScopes ? ` (${skippedScopes})` : ''}
             </Text>
-          </View>
+          </GlassSurface>
         </SafeAreaView>
-      </View>
+      </NFTBackground>
     </Modal>
   );
 };
 
-const styles = StyleSheet.create({
-  modalWrapper: {
-    flex: 1,
-    backgroundColor: '#ffffff',
-  },
-  container: {
-    flex: 1,
-    backgroundColor: '#ffffff',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    backgroundColor: '#f8f9fa',
-    minHeight: 60, // Ensure minimum height for buttons
-  },
-  title: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#333333',
-    flex: 1, // Allow title to take available space
-  },
-  headerButtons: {
-    flexDirection: 'row',
-    gap: 6,
-    flexShrink: 0, // Prevent buttons from shrinking
-  },
-  button: {
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 6,
-    minWidth: 60, // Ensure buttons are tappable
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  shareButton: {
-    backgroundColor: '#007AFF',
-  },
-  shareButtonText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  clearButton: {
-    backgroundColor: '#ff4444',
-  },
-  clearButtonText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  closeButton: {
-    backgroundColor: '#666666',
-  },
-  closeButtonText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  logsContainer: {
-    flex: 1,
-  },
-  logsContent: {
-    padding: 16,
-  },
-  noLogsText: {
-    textAlign: 'center',
-    color: '#666666',
-    fontSize: 16,
-    marginTop: 40,
-  },
-  logEntry: {
-    backgroundColor: '#f8f9fa',
-    padding: 12,
-    marginBottom: 8,
-    borderRadius: 8,
-    borderLeftWidth: 4,
-    borderLeftColor: '#007AFF',
-  },
-  logHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  timestamp: {
-    fontSize: 12,
-    color: '#666666',
-    fontFamily: 'Courier',
-  },
-  level: {
-    fontSize: 12,
-    fontWeight: '600',
-    fontFamily: 'Courier',
-  },
-  message: {
-    fontSize: 14,
-    color: '#333333',
-    fontFamily: 'Courier',
-    lineHeight: 18,
-  },
-  data: {
-    fontSize: 12,
-    color: '#666666',
-    fontFamily: 'Courier',
-    marginTop: 4,
-    backgroundColor: '#ffffff',
-    padding: 8,
-    borderRadius: 4,
-  },
-  footer: {
-    padding: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#e0e0e0',
-    backgroundColor: '#f8f9fa',
-  },
-  footerText: {
-    textAlign: 'center',
-    fontSize: 12,
-    color: '#666666',
-  },
-});
+const createStyles = (theme: Theme) =>
+  StyleSheet.create({
+    log: { color: theme.colors.textSecondary },
+    warning: { color: theme.colors.warning },
+    error: { color: theme.colors.error },
+    group: { borderRadius: theme.borderRadius.xl },
+    container: {
+      flex: 1,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      flexWrap: 'wrap',
+      gap: theme.spacing.sm,
+      minHeight: 60, // Ensure minimum height for buttons
+    },
+    title: {
+      ...theme.typography.heading2,
+      color: theme.colors.text,
+    },
+    headerButtons: {
+      flexDirection: 'row',
+      gap: 6,
+      flexWrap: 'wrap',
+      maxWidth: '100%',
+    },
+    button: {
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: theme.borderRadius.md,
+      minHeight: 44,
+      minWidth: 60, // Ensure buttons are tappable
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    shareButton: {
+      backgroundColor: theme.colors.primary,
+      ...theme.glowShadows.sm,
+    },
+    shareButtonText: {
+      color: theme.colors.buttonText,
+      ...theme.typography.bodySmall,
+      fontWeight: '600',
+    },
+    clearButton: {
+      backgroundColor: theme.colors.errorLight,
+    },
+    clearButtonText: {
+      color: theme.colors.error,
+      ...theme.typography.bodySmall,
+      fontWeight: '600',
+    },
+    closeButton: {
+      backgroundColor: theme.colors.primaryLight,
+    },
+    closeButtonText: {
+      color: theme.colors.primaryDark,
+      ...theme.typography.bodySmall,
+      fontWeight: '600',
+    },
+    logsContainer: {
+      flex: 1,
+    },
+    logsContent: {
+      padding: 16,
+    },
+    noLogs: {
+      alignItems: 'center',
+      padding: theme.spacing.xl,
+      gap: theme.spacing.md,
+    },
+    emptyTile: {
+      padding: theme.spacing.sm,
+      borderRadius: theme.borderRadius.lg,
+      backgroundColor: theme.colors.primaryLight,
+    },
+    noLogsText: {
+      ...theme.typography.body,
+      textAlign: 'center',
+      color: theme.colors.textSecondary,
+    },
+    logEntry: {
+      padding: theme.spacing.md,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.border,
+    },
+    logHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
+    timestamp: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontFamily: 'Courier',
+    },
+    level: {
+      ...theme.typography.caption,
+      fontWeight: '600',
+      fontFamily: 'Courier',
+    },
+    message: {
+      ...theme.typography.mono,
+      color: theme.colors.text,
+      fontFamily: 'Courier',
+    },
+    data: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontFamily: 'Courier',
+      marginTop: 4,
+      backgroundColor: theme.colors.surfacePressed,
+      padding: 8,
+      borderRadius: 4,
+    },
+    footer: {
+      padding: 16,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.border,
+    },
+    footerText: {
+      textAlign: 'center',
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+    },
+  });

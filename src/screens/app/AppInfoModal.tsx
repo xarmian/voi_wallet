@@ -4,9 +4,12 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  ScrollView,
   ActivityIndicator,
 } from 'react-native';
+import { GlassSurface } from '@/components/common/GlassSurface';
+import Animated from 'react-native-reanimated';
+import { useHeaderFrost } from '@/hooks/useHeaderFrost';
+import { NFTBackground } from '@/components/common/NFTBackground';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRoute, RouteProp } from '@react-navigation/native';
 import { Ionicons } from '@/components/common/Ionicons';
@@ -77,6 +80,7 @@ function AppInfoContent() {
   const leave = useLeaveRoute();
   const route = useRoute<AppInfoModalRouteProp>();
   const params = route.params as AppInfoParams;
+  const { scrollY, onScroll } = useHeaderFrost();
   const styles = useThemedStyles(createStyles);
   const colors = useThemeColors();
 
@@ -247,213 +251,224 @@ function AppInfoContent() {
 
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        <UniversalHeader
-          title="Application Info"
-          showBackButton
-          onBackPress={handleClose}
-          onAccountSelectorPress={() => {}}
-          showAccountSelector={false}
-        />
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.loadingText}>Loading application info...</Text>
-        </View>
-      </SafeAreaView>
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <UniversalHeader
+            title="Application Info"
+            showBackButton
+            onBackPress={handleClose}
+            onAccountSelectorPress={() => {}}
+            showAccountSelector={false}
+          />
+          <GlassSurface level={2} style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={colors.primaryDark} />
+            <Text style={styles.loadingText}>Loading application info...</Text>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
     );
   }
 
   if (error) {
     return (
+      <NFTBackground>
+        <SafeAreaView style={styles.container} edges={['top']}>
+          <UniversalHeader
+            title="Application Info"
+            showBackButton
+            onBackPress={handleClose}
+            onAccountSelectorPress={() => {}}
+            showAccountSelector={false}
+          />
+          <GlassSurface level={2} style={styles.errorContainer}>
+            <View style={styles.errorTile}>
+              <Ionicons name="alert-circle" size={36} color={colors.error} />
+            </View>
+            <Text style={styles.errorTitle}>Failed to Load</Text>
+            <Text style={styles.errorMessage}>{error}</Text>
+            <TouchableOpacity style={styles.retryButton} onPress={loadAppInfo}>
+              <Text style={styles.retryButtonText}>Retry</Text>
+            </TouchableOpacity>
+          </GlassSurface>
+        </SafeAreaView>
+      </NFTBackground>
+    );
+  }
+
+  return (
+    <NFTBackground>
       <SafeAreaView style={styles.container} edges={['top']}>
         <UniversalHeader
+          scrollY={scrollY}
           title="Application Info"
           showBackButton
           onBackPress={handleClose}
           onAccountSelectorPress={() => {}}
           showAccountSelector={false}
         />
-        <View style={styles.errorContainer}>
-          <Ionicons name="alert-circle" size={48} color={colors.error} />
-          <Text style={styles.errorTitle}>Failed to Load</Text>
-          <Text style={styles.errorMessage}>{error}</Text>
-          <TouchableOpacity style={styles.retryButton} onPress={loadAppInfo}>
-            <Text style={styles.retryButtonText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
-    );
-  }
 
-  return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <UniversalHeader
-        title="Application Info"
-        showBackButton
-        onBackPress={handleClose}
-        onAccountSelectorPress={() => {}}
-        showAccountSelector={false}
-      />
-
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-      >
-        {/* App Overview */}
-        <GlassCard style={styles.card}>
-          <View style={styles.appHeader}>
-            <View style={styles.appIconContainer}>
-              <Ionicons name="cube" size={32} color={colors.primary} />
-            </View>
-            <View style={styles.appHeaderText}>
-              <Text style={styles.appId}>App #{params.appId}</Text>
-              <Text style={styles.networkName}>{networkConfig.name}</Text>
-            </View>
-          </View>
-        </GlassCard>
-
-        {/* Creator */}
-        {appInfo?.creator && (
+        <Animated.ScrollView
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+        >
+          {/* App Overview */}
           <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Creator</Text>
-            <Text style={styles.addressText}>
-              {formatAddress(appInfo.creator)}
-            </Text>
-            <Text style={styles.fullAddress} selectable>
-              {appInfo.creator}
-            </Text>
-          </GlassCard>
-        )}
-
-        {/* State Schema */}
-        {(appInfo?.globalStateSchema || appInfo?.localStateSchema) && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>State Schema</Text>
-
-            {appInfo.globalStateSchema && (
-              <View style={styles.schemaSection}>
-                <Text style={styles.schemaLabel}>Global State</Text>
-                <Text style={styles.schemaValue}>
-                  {appInfo.globalStateSchema.numUint} uint,{' '}
-                  {appInfo.globalStateSchema.numByteSlice} bytes
-                </Text>
+            <View style={styles.appHeader}>
+              <View style={styles.appIconContainer}>
+                <Ionicons name="cube" size={32} color={colors.primaryDark} />
               </View>
-            )}
-
-            {appInfo.localStateSchema && (
-              <View style={styles.schemaSection}>
-                <Text style={styles.schemaLabel}>Local State</Text>
-                <Text style={styles.schemaValue}>
-                  {appInfo.localStateSchema.numUint} uint,{' '}
-                  {appInfo.localStateSchema.numByteSlice} bytes
-                </Text>
+              <View style={styles.appHeaderText}>
+                <Text style={styles.appId}>App #{params.appId}</Text>
+                <Text style={styles.networkName}>{networkConfig.name}</Text>
               </View>
-            )}
-          </GlassCard>
-        )}
-
-        {/* Box Value (if queried) */}
-        {params.queryParams?.box && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Box Value</Text>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Key:</Text>
-              <Text style={styles.queryKey} numberOfLines={1}>
-                {params.queryParams.box}
-              </Text>
-            </View>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Value:</Text>
-              <Text style={styles.queryValue} selectable>
-                {boxValue ?? 'Loading...'}
-              </Text>
             </View>
           </GlassCard>
-        )}
 
-        {/* Global Value (if queried) */}
-        {params.queryParams?.global && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Global State Value</Text>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Key:</Text>
-              <Text style={styles.queryKey} numberOfLines={1}>
-                {params.queryParams.global}
-              </Text>
-            </View>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Value:</Text>
-              <Text style={styles.queryValue} selectable>
-                {globalValue !== null
-                  ? JSON.stringify(globalValue)
-                  : 'Loading...'}
-              </Text>
-            </View>
-          </GlassCard>
-        )}
-
-        {/* Local Value (if queried) */}
-        {params.queryParams?.local && params.queryParams?.algorandaddress && (
-          <GlassCard style={styles.card}>
-            <Text style={styles.cardTitle}>Local State Value</Text>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Account:</Text>
-              <Text style={styles.queryKey} numberOfLines={1}>
-                {formatAddress(params.queryParams.algorandaddress)}
-              </Text>
-            </View>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Key:</Text>
-              <Text style={styles.queryKey} numberOfLines={1}>
-                {params.queryParams.local}
-              </Text>
-            </View>
-            <View style={styles.queryResult}>
-              <Text style={styles.queryLabel}>Value:</Text>
-              <Text style={styles.queryValue} selectable>
-                {localValue !== null
-                  ? JSON.stringify(localValue)
-                  : 'Loading...'}
-              </Text>
-            </View>
-          </GlassCard>
-        )}
-
-        {/* Global State Preview */}
-        {appInfo?.globalState &&
-          Object.keys(appInfo.globalState).length > 0 && (
+          {/* Creator */}
+          {appInfo?.creator && (
             <GlassCard style={styles.card}>
-              <Text style={styles.cardTitle}>Global State</Text>
-              {Object.entries(appInfo.globalState)
-                .slice(0, 10)
-                .map(([key, value]) => (
-                  <View key={key} style={styles.stateRow}>
-                    <Text style={styles.stateKey} numberOfLines={1}>
-                      {key}
-                    </Text>
-                    <Text style={styles.stateValue} numberOfLines={1}>
-                      {typeof value === 'object'
-                        ? JSON.stringify(value)
-                        : String(value)}
-                    </Text>
-                  </View>
-                ))}
-              {Object.keys(appInfo.globalState).length > 10 && (
-                <Text style={styles.moreText}>
-                  +{Object.keys(appInfo.globalState).length - 10} more entries
-                </Text>
+              <Text style={styles.cardTitle}>Creator</Text>
+              <Text style={styles.addressText}>
+                {formatAddress(appInfo.creator)}
+              </Text>
+              <Text style={styles.fullAddress} selectable>
+                {appInfo.creator}
+              </Text>
+            </GlassCard>
+          )}
+
+          {/* State Schema */}
+          {(appInfo?.globalStateSchema || appInfo?.localStateSchema) && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>State Schema</Text>
+
+              {appInfo.globalStateSchema && (
+                <View style={styles.schemaSection}>
+                  <Text style={styles.schemaLabel}>Global State</Text>
+                  <Text style={styles.schemaValue}>
+                    {appInfo.globalStateSchema.numUint} uint,{' '}
+                    {appInfo.globalStateSchema.numByteSlice} bytes
+                  </Text>
+                </View>
+              )}
+
+              {appInfo.localStateSchema && (
+                <View style={styles.schemaSection}>
+                  <Text style={styles.schemaLabel}>Local State</Text>
+                  <Text style={styles.schemaValue}>
+                    {appInfo.localStateSchema.numUint} uint,{' '}
+                    {appInfo.localStateSchema.numByteSlice} bytes
+                  </Text>
+                </View>
               )}
             </GlassCard>
           )}
-      </ScrollView>
 
-      {/* Close Button */}
-      <View style={styles.buttonContainer}>
-        <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
-          <Text style={styles.closeButtonText}>Close</Text>
-        </TouchableOpacity>
-      </View>
-    </SafeAreaView>
+          {/* Box Value (if queried) */}
+          {params.queryParams?.box && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Box Value</Text>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Key:</Text>
+                <Text style={styles.queryKey} numberOfLines={1}>
+                  {params.queryParams.box}
+                </Text>
+              </View>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Value:</Text>
+                <Text style={styles.queryValue} selectable>
+                  {boxValue ?? 'Loading...'}
+                </Text>
+              </View>
+            </GlassCard>
+          )}
+
+          {/* Global Value (if queried) */}
+          {params.queryParams?.global && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Global State Value</Text>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Key:</Text>
+                <Text style={styles.queryKey} numberOfLines={1}>
+                  {params.queryParams.global}
+                </Text>
+              </View>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Value:</Text>
+                <Text style={styles.queryValue} selectable>
+                  {globalValue !== null
+                    ? JSON.stringify(globalValue)
+                    : 'Loading...'}
+                </Text>
+              </View>
+            </GlassCard>
+          )}
+
+          {/* Local Value (if queried) */}
+          {params.queryParams?.local && params.queryParams?.algorandaddress && (
+            <GlassCard style={styles.card}>
+              <Text style={styles.cardTitle}>Local State Value</Text>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Account:</Text>
+                <Text style={styles.queryKey} numberOfLines={1}>
+                  {formatAddress(params.queryParams.algorandaddress)}
+                </Text>
+              </View>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Key:</Text>
+                <Text style={styles.queryKey} numberOfLines={1}>
+                  {params.queryParams.local}
+                </Text>
+              </View>
+              <View style={styles.queryResult}>
+                <Text style={styles.queryLabel}>Value:</Text>
+                <Text style={styles.queryValue} selectable>
+                  {localValue !== null
+                    ? JSON.stringify(localValue)
+                    : 'Loading...'}
+                </Text>
+              </View>
+            </GlassCard>
+          )}
+
+          {/* Global State Preview */}
+          {appInfo?.globalState &&
+            Object.keys(appInfo.globalState).length > 0 && (
+              <GlassCard style={styles.card}>
+                <Text style={styles.cardTitle}>Global State</Text>
+                {Object.entries(appInfo.globalState)
+                  .slice(0, 10)
+                  .map(([key, value]) => (
+                    <View key={key} style={styles.stateRow}>
+                      <Text style={styles.stateKey} numberOfLines={1}>
+                        {key}
+                      </Text>
+                      <Text style={styles.stateValue} numberOfLines={1}>
+                        {typeof value === 'object'
+                          ? JSON.stringify(value)
+                          : String(value)}
+                      </Text>
+                    </View>
+                  ))}
+                {Object.keys(appInfo.globalState).length > 10 && (
+                  <Text style={styles.moreText}>
+                    +{Object.keys(appInfo.globalState).length - 10} more entries
+                  </Text>
+                )}
+              </GlassCard>
+            )}
+        </Animated.ScrollView>
+
+        {/* Close Button */}
+        <View style={styles.buttonContainer}>
+          <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
+            <Text style={styles.closeButtonText}>Close</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    </NFTBackground>
   );
 }
 
@@ -461,10 +476,13 @@ const createStyles = (theme: Theme) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
     },
     loadingContainer: {
-      flex: 1,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: 'auto',
+      borderRadius: theme.borderRadius.xl,
+      flexShrink: 1,
+      paddingVertical: theme.spacing.xl,
       justifyContent: 'center',
       alignItems: 'center',
       gap: 16,
@@ -474,28 +492,36 @@ const createStyles = (theme: Theme) =>
       color: theme.colors.textSecondary,
     },
     errorContainer: {
-      flex: 1,
+      marginHorizontal: theme.spacing.md,
+      marginVertical: 'auto',
+      borderRadius: theme.borderRadius.xl,
+      flexShrink: 1,
       justifyContent: 'center',
       alignItems: 'center',
       padding: 32,
       gap: 16,
     },
-    errorTitle: {
-      fontSize: 20,
-      fontWeight: '600',
-      color: theme.colors.text,
+    errorTile: {
+      backgroundColor: theme.colors.errorLight,
+      borderRadius: theme.borderRadius.lg,
+      padding: theme.spacing.md,
     },
+    errorTitle: { ...theme.typography.heading2, color: theme.colors.text },
     errorMessage: {
       fontSize: 14,
       color: theme.colors.textSecondary,
       textAlign: 'center',
     },
     retryButton: {
-      paddingHorizontal: 24,
-      paddingVertical: 12,
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
-      borderRadius: 8,
-      marginTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: theme.spacing.lg,
     },
     retryButtonText: {
       color: theme.colors.buttonText,
@@ -508,17 +534,11 @@ const createStyles = (theme: Theme) =>
       padding: 16,
       paddingBottom: 100,
     },
-    card: {
-      marginBottom: 16,
-      padding: 16,
-    },
+    card: { marginBottom: theme.spacing.md },
     cardTitle: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: theme.colors.textSecondary,
-      marginBottom: 12,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
+      ...theme.typography.heading3,
+      color: theme.colors.text,
+      marginBottom: theme.spacing.sm,
     },
     appHeader: {
       flexDirection: 'row',
@@ -529,18 +549,14 @@ const createStyles = (theme: Theme) =>
       width: 56,
       height: 56,
       borderRadius: 12,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.primaryLight,
       justifyContent: 'center',
       alignItems: 'center',
     },
     appHeaderText: {
       flex: 1,
     },
-    appId: {
-      fontSize: 24,
-      fontWeight: '700',
-      color: theme.colors.text,
-    },
+    appId: { ...theme.typography.heading2, color: theme.colors.text },
     networkName: {
       fontSize: 14,
       color: theme.colors.textSecondary,
@@ -561,7 +577,7 @@ const createStyles = (theme: Theme) =>
       flexDirection: 'row',
       justifyContent: 'space-between',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
     },
     schemaLabel: {
@@ -585,7 +601,7 @@ const createStyles = (theme: Theme) =>
       fontSize: 13,
       color: theme.colors.text,
       fontFamily: 'monospace',
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.surfacePressed,
       padding: 8,
       borderRadius: 4,
     },
@@ -593,7 +609,7 @@ const createStyles = (theme: Theme) =>
       fontSize: 14,
       color: theme.colors.text,
       fontWeight: '500',
-      backgroundColor: theme.colors.surface,
+      backgroundColor: theme.colors.surfacePressed,
       padding: 12,
       borderRadius: 8,
       fontFamily: 'monospace',
@@ -601,7 +617,7 @@ const createStyles = (theme: Theme) =>
     stateRow: {
       flexDirection: 'row',
       paddingVertical: 8,
-      borderBottomWidth: 1,
+      borderBottomWidth: StyleSheet.hairlineWidth,
       borderBottomColor: theme.colors.border,
       gap: 12,
     },
@@ -627,15 +643,19 @@ const createStyles = (theme: Theme) =>
     buttonContainer: {
       padding: 16,
       paddingBottom: 32,
-      backgroundColor: theme.colors.background,
+      backgroundColor: theme.glassLevels[3].fill,
       borderTopWidth: 1,
       borderTopColor: theme.colors.border,
     },
     closeButton: {
-      paddingVertical: 16,
-      borderRadius: 12,
+      ...theme.glowShadows.md,
       backgroundColor: theme.colors.primary,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.buttonHighlight,
+      borderRadius: theme.borderRadius.lg,
+      minHeight: 48,
       alignItems: 'center',
+      justifyContent: 'center',
     },
     closeButtonText: {
       fontSize: 16,
