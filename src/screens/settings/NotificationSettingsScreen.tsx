@@ -9,7 +9,6 @@ import {
   View,
   Text,
   StyleSheet,
-  Switch,
   Alert,
   ActivityIndicator,
   TextInput,
@@ -17,6 +16,7 @@ import {
   Linking,
   TouchableOpacity,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import Animated from 'react-native-reanimated';
@@ -114,17 +114,11 @@ function SettingToggle({
           </Text>
         )}
       </View>
-      <Switch
+      <ThemedSwitch
         value={value}
         onValueChange={onValueChange}
         disabled={disabled}
-        trackColor={{
-          false: theme.colors.glassBorder,
-          true: theme.colors.primary,
-        }}
         hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
-        thumbColor={theme.colors.buttonText}
-        ios_backgroundColor={theme.colors.glassBorder}
       />
     </View>
   );

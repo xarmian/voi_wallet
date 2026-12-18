@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GlassSurface } from '@/components/common/GlassSurface';
-import { View, Text, StyleSheet, TextInput, Switch } from 'react-native';
+import { View, Text, StyleSheet, TextInput } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { Ionicons } from '@/components/common/Ionicons';
 import { ScannedAccount } from '@/utils/accountQRParser';
 import AccountAvatar from '@/components/account/AccountAvatar';
@@ -141,17 +142,15 @@ export default function AccountImportItem({
         </View>
 
         {/* Selection toggle */}
-        <Switch
+        <ThemedSwitch
           value={isSelected}
           onValueChange={() => onToggleSelection(account.id)}
           disabled={!canBeSelected}
           trackColor={{
-            false: theme.colors.border,
             true: canBeSelected
               ? `${theme.colors.primary}80`
               : theme.colors.border,
           }}
-          thumbColor={theme.colors.buttonText}
           style={{ minHeight: 44 }}
         />
       </View>

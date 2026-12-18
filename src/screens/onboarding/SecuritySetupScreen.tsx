@@ -3,7 +3,8 @@ import { LockTile } from '@/components/common/LockTile';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
 import { useWalletStore } from '@/store/walletStore';
 import React, { useRef, useState } from 'react';
-import { View, Text, StyleSheet, Pressable, Alert, Switch } from 'react-native';
+import { View, Text, StyleSheet, Pressable, Alert } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { RouteProp } from '@react-navigation/native';
@@ -1044,15 +1045,10 @@ export default function SecuritySetupScreen({ navigation, route }: Props) {
                         Enable Biometric Authentication
                       </Text>
                     </View>
-                    <Switch
+                    <ThemedSwitch
                       hitSlop={8}
                       value={biometricEnabled}
                       onValueChange={setBiometricEnabled}
-                      trackColor={{
-                        false: theme.colors.border,
-                        true: theme.colors.primary,
-                      }}
-                      thumbColor={theme.colors.buttonText}
                     />
                   </GlassSurface>
                 )}

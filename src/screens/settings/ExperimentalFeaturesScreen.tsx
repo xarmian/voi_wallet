@@ -6,7 +6,8 @@
  */
 
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, Switch } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { GlassBanner } from '@/components/common/GlassBanner';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -93,16 +94,10 @@ function SettingToggle({
           </Text>
         )}
       </View>
-      <Switch
+      <ThemedSwitch
         value={value}
         onValueChange={onValueChange}
-        trackColor={{
-          false: theme.colors.glassBorder,
-          true: theme.colors.primary,
-        }}
         hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
-        thumbColor={theme.colors.buttonText}
-        ios_backgroundColor={theme.colors.glassBorder}
       />
     </View>
   );

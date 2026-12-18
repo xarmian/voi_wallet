@@ -22,8 +22,8 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
-  Switch,
 } from 'react-native';
+import { ThemedSwitch } from '@/components/common/ThemedSwitch';
 import { GlassSurface } from '@/components/common/GlassSurface';
 import Animated from 'react-native-reanimated';
 import { useHeaderFrost } from '@/hooks/useHeaderFrost';
@@ -253,7 +253,7 @@ export default function NetworkSettingsScreen() {
                   value.
                 </Text>
               </View>
-              <Switch
+              <ThemedSwitch
                 hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                 value={showTestNetworks}
                 onValueChange={(shown) => void handleShowTestNetworks(shown)}
@@ -271,7 +271,7 @@ export default function NetworkSettingsScreen() {
                   Home also shows the account&apos;s value on every mainnet.
                 </Text>
               </View>
-              <Switch
+              <ThemedSwitch
                 hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
                 value={crossNetworkTotalEnabled}
                 onValueChange={setCrossNetworkTotalEnabled}
