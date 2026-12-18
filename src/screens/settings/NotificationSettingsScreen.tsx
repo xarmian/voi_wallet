@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Notification Settings Screen
  *
@@ -718,7 +721,7 @@ export default function NotificationSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title="Notifications"
@@ -910,7 +913,7 @@ export default function NotificationSettingsScreen() {
           }}
           onAccountSelect={handleAccountSelect}
         />
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }

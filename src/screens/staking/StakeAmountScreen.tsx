@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Stake with a Réti validator: an amount, the checks the contract would
  * make, then a group built from fresh reads, a summary taken from its bytes,
@@ -16,7 +19,6 @@ import React, {
   useState,
 } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
   useNavigation,
@@ -579,7 +581,7 @@ function StakeAmount() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
+    <TabBarForm>
       <UniversalHeader
         scrollY={scrollY}
         title="Stake"
@@ -738,13 +740,12 @@ function StakeAmount() {
           </GlassCard>
         )}
       </Animated.ScrollView>
-    </SafeAreaView>
+    </TabBarForm>
   );
 }
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { flex: 1 },
     content: { padding: theme.spacing.md, paddingBottom: 40 },
     card: { marginBottom: theme.spacing.md, gap: 4 },
     cardTitle: {

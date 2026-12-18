@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -8,7 +11,6 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@/components/common/Ionicons';
 import WholeWordText from '@/components/common/WholeWordText';
 import {
@@ -545,7 +547,7 @@ export default function NFTScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           title="NFTs"
           subtitle={
@@ -606,15 +608,12 @@ export default function NFTScreen() {
             navigation.navigate('Settings', { screen: 'AddWatchAccount' });
           }}
         />
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   tabContainer: {
     paddingHorizontal: 16,
     paddingTop: 12,

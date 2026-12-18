@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Staking: the Réti validators on the active network and the active account's
  * stakes, with a way to withdraw from each pool (WithdrawStakeScreen builds
@@ -19,7 +22,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   useFocusEffect,
   useNavigation,
@@ -140,7 +142,7 @@ function Staking() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={['top']}>
+      <TabBarForm>
         <UniversalHeader
           scrollY={scrollY}
           title="Staking"
@@ -159,7 +161,7 @@ function Staking() {
         ) : (
           <MyStakesTab scrollY={scrollY} />
         )}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }
@@ -693,7 +695,6 @@ function StakeGroupWithToken(
 
 const createStyles = (theme: Theme) =>
   StyleSheet.create({
-    container: { flex: 1 },
     tabs: {
       flexDirection: 'row',
       marginHorizontal: theme.spacing.md,

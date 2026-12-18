@@ -1,4 +1,7 @@
-import { useTabBarLayout } from '@/components/navigation/TabBarInsets';
+import {
+  TabBarForm,
+  useTabBarLayout,
+} from '@/components/navigation/TabBarInsets';
 /**
  * Remote Signer Settings Screen
  *
@@ -276,7 +279,7 @@ export default function RemoteSignerSettingsScreen() {
 
   return (
     <NFTBackground>
-      <SafeAreaView style={styles.container} edges={tabBar.safeEdges}>
+      <TabBarForm edges={tabBar.safeEdges}>
         {/* Header */}
         <SignerHeaderFrame scrollY={scrollY}>
           <TouchableOpacity
@@ -754,7 +757,7 @@ export default function RemoteSignerSettingsScreen() {
             }}
           />
         )}
-      </SafeAreaView>
+      </TabBarForm>
     </NFTBackground>
   );
 }

@@ -232,12 +232,12 @@ beforeEach(() => {
   mockCheckSend.mockReset().mockResolvedValue({ quote: { total: 1000n } });
   mockApprove.mockResolvedValue({ confirmed: true });
 });
-function mount(child: React.ReactNode) {
+function mount(child: React.ReactNode, top = 0) {
   return render(
     <SafeAreaProvider
       initialMetrics={{
         frame: { x: 0, y: 0, width: 375, height: 800 },
-        insets: { top: 0, left: 0, right: 0, bottom: 0 },
+        insets: { top, left: 0, right: 0, bottom: 0 },
       }}
     >
       <ThemeProvider>{child}</ThemeProvider>
@@ -443,6 +443,17 @@ it('shows storage and both fees for a two-transaction token payment', async () =
   expect(v.getByText(/Group fee.*0\.002 VOI/)).toBeTruthy();
   expect(v.getByText(/199\.9695 VOI/)).toBeTruthy();
 });
+it('includes the group container top inset when avoiding the keyboard in the proposal form', async () => {
+  const Screen = require('../GroupProposeScreen').default;
+  const view = jest.spyOn(KeyboardAvoidingView.prototype, 'render');
+  try {
+    await mount(<Screen />, 40);
+    expect(view.mock.contexts.at(-1)?.props.keyboardVerticalOffset).toBe(40);
+  } finally {
+    view.mockRestore();
+  }
+});
+
 it('builds a payment against spendable funds and routes only its ID to review', async () => {
   const Screen = require('../GroupProposeScreen').default;
   const v = await mount(<Screen />);

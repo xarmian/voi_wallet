@@ -11,6 +11,7 @@ import {
   TextInput,
   TouchableOpacity,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import UniversalHeader from '@/components/common/UniversalHeader';
 import NetworkBadge from '@/components/network/NetworkBadge';
@@ -63,6 +64,7 @@ const assetKey = (a: AssetBalance) =>
     : 'asa-' + a.assetId;
 function Propose({ group, address, ready }: GroupProps) {
   const tabBar = useTabBarLayout();
+  const { top } = useSafeAreaInsets();
   const row = useGroupThread(group);
   const { finished, retry } = useGroupRead(group, ready);
   const { balance, failed, retry: retryBalance } = useGroupBalance(row, ready);
@@ -295,6 +297,7 @@ function Propose({ group, address, ready }: GroupProps) {
       <KeyboardAvoidingView
         style={styles.expand}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={top}
       >
         <ScrollView
           keyboardShouldPersistTaps="handled"
